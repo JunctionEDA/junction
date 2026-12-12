@@ -36,14 +36,40 @@ const MAX_BANDS = 6;
 /** Half the side of the square the painter is told it draws into, in mm: nothing on a board is culled. */
 const R = 4000;
 
-/** Instance layout: a.xy, b.xy, c.xy, colour (RGBA8), flags + depth, atlas rectangle (u16 × 4): ten 32-bit words. */
+/** Instance layout: a.xy, b.xy, c.xy, colour (RGBA8), flags (9 bits) + depth (23), atlas rectangle (u16 × 4): ten 32-bit words. */
 const STRIDE = 10;
 /** flags: a segment; its caps at a and at b (2 bits each); a hairline; a text run (a quad of the atlas) */
 const F_SEG = 1, CAP_BUTT = 1, CAP_SQUARE = 2, F_HAIR = 32, F_TEXT = 64, F_SDF = 128;
-const FLAG_BITS = 256;
+/** not darkened by a highlight (u_dim): what the highlight names, a selected item, what no item draws */
+const F_LIT = 256;
+const FLAG_BITS = 512;
 const capBits = (c: string | undefined): number => c === "butt" ? CAP_BUTT : c === "square" ? CAP_SQUARE : 0;
 
-export interface Band { s: number; count: number; atlas: Atlas | null; tex: WebGLTexture | null; data: Float32Array; buf: WebGLBuffer | null; vao: WebGLVertexArrayObject | null; used: number; ms: number; renderMs: number; fillMs: number }
+/** What one item (or "" for what no one item draws) draws in one slot of the drawing order: instances, depths counted from 1. */
+interface Run { f: Float32Array; n: number; ops: number }
+/**
+ * One slot of the painter's order (a layer's pass, its net names, the ratsnest …): the runs of the items that draw there,
+ * in item order, laid into one GPU buffer when it changed.
+ */
+interface Chunk {
+  z: number; phase: number; runs: Map<string, Run>; data: Float32Array | null; count: number; ops: number; buf: WebGLBuffer | null; vao: WebGLVertexArrayObject | null;
+  /** laid out again before it is drawn (a run came, went or changed its size) */
+  dirty: boolean;
+  /** where each run sits in `data` (words) and the depth it follows on from, while the layout holds */
+  at: Map<string, [number, number]>;
+  /** the words of `data` rewritten in place since the last upload (a run of the same size: a move, a colour) */
+  lo: number; hi: number;
+  /** its buffer holds `data` as laid out (so a patch may go up alone) */
+  sent: boolean;
+}
+export interface Band {
+  s: number; chunks: Chunk[]; atlas: Atlas | null; tex: WebGLTexture | null; texVer: number;
+  /** the items' drawing order (their index), for a run inserted later */
+  order: Map<string, number>;
+  used: number; ms: number; renderMs: number; fillMs: number;
+}
+/** The instances of a band (all its chunks). */
+export function bandCount(b: Band): number { let n = 0; for (const c of b.chunks) for (const r of c.runs.values()) n += r.n; return n; }
 
 // ---------------------------------------------------------------- colours
 const COLORS = new Map<string, number>();
@@ -80,12 +106,14 @@ export function rgba8(c: string, alpha?: number): number {
  * translucent stroke or fill share one, so where its segments or triangles overlap the colour is laid once, as the
  * canvas strokes a path once.
  */
-class Builder {
-  f = new Float32Array(1 << 16); u = new Uint32Array(this.f.buffer); n = 0;
-  z = 0; private shared = false;
+class Builder implements Run {
+  f = new Float32Array(1 << 8); u = new Uint32Array(this.f.buffer); n = 0;
+  ops = 0; private shared = false; lastOp = -1;
+  /** what is added now is F_LIT */
+  lit = 0;
   /** The next stroke or fill: a translucent one shares one depth. */
-  op(translucent: boolean): void { this.shared = translucent; if (translucent) this.z++; }
-  private depth(): number { if (!this.shared) this.z++; return Math.min(this.z, 8388607) * FLAG_BITS; }
+  op(translucent: boolean): void { this.shared = translucent; if (translucent) this.ops++; }
+  private depth(): number { if (!this.shared) this.ops++; return this.ops * FLAG_BITS + this.lit; }
   private grow(): void { const f = new Float32Array(this.f.length * 2); f.set(this.f); this.f = f; this.u = new Uint32Array(f.buffer); }
   tri(a: Pt, b: Pt, c: Pt, col: number): void {
     if (this.n * STRIDE + STRIDE > this.f.length) this.grow();
@@ -202,6 +230,8 @@ function addLine(B: Builder, it: Extract<PlotItem, { k: "line" }>, hair: number)
 const ATLAS_MAX = 4096, RUN_MAX = 512;
 export class Atlas {
   size = 512; ctx: CanvasRenderingContext2D | null; x = 0; y = 0; row = 0; runs = new Map<string, number[]>();
+  /** bumped as runs are placed: the band's texture is uploaded again */
+  ver = 0;
   cv!: HTMLCanvasElement;
   constructor() {
     if (typeof document === "undefined") { this.ctx = null; return; }   // no canvas to raster into (node): the text is unported
@@ -219,7 +249,7 @@ export class Atlas {
       this.ctx.drawImage(old, 0, 0);
       if (this.x === 0 && this.row === 0) { /* a new row was begun past the old edge: it is still free */ }
     }
-    const r = [this.x, this.y, this.x + w, this.y + h]; this.x += w + 1; this.row = Math.max(this.row, h + 1);
+    const r = [this.x, this.y, this.x + w, this.y + h]; this.x += w + 1; this.row = Math.max(this.row, h + 1); this.ver++;
     return r;
   }
 }
@@ -294,11 +324,15 @@ export function toDistanceField(px: Uint8ClampedArray, w: number, h: number): vo
   }
 }
 
+/** What a pass drew, by slot ("z|phase") and item. */
+export interface Recording { runs: Map<string, Map<string, Run>>; atlas: Atlas | null; unported: string | null; ms: number; renderMs: number; fillMs: number }
+type RenderFn = (d: unknown, c: unknown, v: unknown, o: unknown) => void;
+
 /**
- * The board recorded at scale `s` (device px per mm): the painter's pass over everything, as instances.  `unported` is
- * set when the pass drew something the GPU path does not show.
+ * The painter's pass at scale `s` (device px per mm), as instances by slot and item (opts.ids limits it to some items;
+ * what no item draws comes along).  `unported` is set when the pass drew something the GPU path does not show.
  */
-export function recordBand(doc: unknown, view: { ppm: number; zoom: number; dpr?: number }, opts: Record<string, unknown>, render: (d: unknown, c: unknown, v: unknown, o: unknown) => void, Rec: RecorderCtor): { band: Band; unported: string | null } {
+export function record(doc: unknown, view: { ppm: number; zoom: number; dpr?: number }, opts: Record<string, unknown>, render: RenderFn, Rec: RecorderCtor, atlas0: Atlas | null = null): Recording {
   const t0 = performance.now(), dpr = view.dpr || 1, s = view.ppm * view.zoom * dpr;
   const W = Math.ceil(2 * R * s), H = W;
   const rec = new Rec(W, H, [1 / s, 0, 0, 1 / s, -R, -R]);
@@ -306,14 +340,22 @@ export function recordBand(doc: unknown, view: { ppm: number; zoom: number; dpr?
   const r = rec as unknown as Record<string, unknown>;
   const no = (what: string) => () => { if (!unported) unported = what; };
   r.drawImage = no("bitmap"); r.clip = no("clip"); r.putImageData = no("bitmap");
+  // the slot and item what is drawn next belongs to (render's opts.trace): items from `at` on, until the next
+  const tags: { at: number; key: string; owner: string; lit: boolean }[] = [];
+  let tag = { at: 0, key: "-1000000000|0", owner: "", lit: true };
+  const trace = (z: number, phase: number, owner: string, lit: boolean) => {
+    const key = z + "|" + phase;
+    if (key === tag.key && owner === tag.owner && lit === tag.lit) return;
+    tag = { at: rec.items.length, key, owner, lit }; tags.push(tag);
+  };
   // a canvas font's text (an outline face): rasterised once into the atlas, drawn as a quad in the painter's order
-  const texts: { at: number; run: TextRun }[] = []; let atlas: Atlas | null = null;
+  const texts: { at: number; run: TextRun; key: string; owner: string; lit: boolean }[] = []; let atlas: Atlas | null = atlas0;
   for (const m of ["fillText", "strokeText"] as const) {
     r[m] = (text: string, x: number, y: number) => {
       const st = rec as unknown as { font: string; textAlign: string; textBaseline: string; fillStyle: string; strokeStyle: string; lineWidth: number; lineJoin: string; globalAlpha: number; getTransform(): DOMMatrix2DInit };
       const run = atlasRun(atlas || (atlas = new Atlas()), String(text), x, y, m === "strokeText", st, s);
       if (!run) { if (!unported) unported = atlas && atlas.ctx ? "text atlas full" : "text"; return; }
-      texts.push({ at: rec.items.length, run });
+      texts.push({ at: rec.items.length, run, key: tag.key, owner: tag.owner, lit: tag.lit });
     };
   }
   let gco = "source-over";
@@ -324,16 +366,25 @@ export function recordBand(doc: unknown, view: { ppm: number; zoom: number; dpr?
     const f = r[m] as (...a: unknown[]) => void;
     r[m] = (...a: unknown[]) => { const n0 = rec.items.length; f.apply(rec, a); ops++; for (let i = n0; i < rec.items.length; i++) opOf[i] = ops; };
   }
-  render(doc, rec, { ppm: view.ppm, zoom: view.zoom, dpr, x0: -R, y0: -R, panX: 0, panY: 0 }, opts);
+  render(doc, rec, { ppm: view.ppm, zoom: view.zoom, dpr, x0: -R, y0: -R, panX: 0, panY: 0 }, Object.assign({}, opts, { trace }));
   const renderMs = performance.now() - t0; fillMs = 0;
-  const B = new Builder(), hair = Math.max(1, dpr) / s * 1.001;
-  let lastOp = -1, ti = 0;
-  const textsBefore = (i: number) => { while (ti < texts.length && texts[ti].at <= i) { const t = texts[ti++].run; B.op(false); B.text(t.o, t.U, t.V, t.col, t.rect, t.sdf); } };
+  const runs = new Map<string, Map<string, Run>>();
+  const builder = (key: string, owner: string): Builder => {
+    let m = runs.get(key); if (!m) runs.set(key, m = new Map());
+    let B = m.get(owner) as Builder | undefined; if (!B) m.set(owner, B = new Builder());
+    return B;
+  };
+  const hair = Math.max(1, dpr) / s * 1.001;
+  let ti = 0, gi = -1, cur = { at: 0, key: "-1000000000|0", owner: "", lit: true }, B = builder(cur.key, cur.owner); B.lit = F_LIT;
+  const textsBefore = (i: number) => {
+    while (ti < texts.length && texts[ti].at <= i) { const t = texts[ti++], TB = builder(t.key, t.owner), l0 = TB.lit; TB.lit = t.lit ? F_LIT : 0; TB.op(false); TB.text(t.run.o, t.run.U, t.run.V, t.run.col, t.run.rect, t.run.sdf); TB.lit = l0; }
+  };
   for (let i = 0; i < rec.items.length; i++) {
     textsBefore(i);
+    while (gi + 1 < tags.length && tags[gi + 1].at <= i) { cur = tags[++gi]; B = builder(cur.key, cur.owner); B.lit = cur.lit ? F_LIT : 0; }
     const it = rec.items[i];
-    if (opOf[i] !== lastOp || it.alpha === undefined) B.op(it.alpha !== undefined);
-    lastOp = opOf[i];
+    if (opOf[i] !== B.lastOp || it.alpha === undefined) B.op(it.alpha !== undefined);
+    B.lastOp = opOf[i];
     if (it.k === "line") addLine(B, it, hair);
     else if (it.k === "fill") { const col = rgba8(it.color, it.alpha === undefined ? 1 : it.alpha); if (col >= 16777216) addFill(B, it.polys, col, !!it.evenOdd); }
     else if (it.k === "circle") {
@@ -343,7 +394,96 @@ export function recordBand(doc: unknown, view: { ppm: number; zoom: number; dpr?
     }
   }
   textsBefore(Infinity);
-  return { band: { s, count: B.n, atlas, tex: null, data: B.f.subarray(0, B.n * STRIDE), buf: null, vao: null, used: 0, ms: performance.now() - t0, renderMs, fillMs }, unported };
+  for (const m of runs.values()) for (const [o, b] of m) if (!b.n) m.delete(o);
+  return { runs, atlas, unported, ms: performance.now() - t0, renderMs, fillMs };
+}
+
+const chunkKey = (z: number, phase: number) => z + "|" + phase;
+function newChunk(key: string): Chunk {
+  const [z, phase] = key.split("|").map(Number);
+  return { z, phase, runs: new Map(), data: null, count: 0, ops: 0, buf: null, vao: null, dirty: true, at: new Map(), lo: Infinity, hi: -1, sent: false };
+}
+function sortChunks(b: Band): void { b.chunks.sort((x, y) => x.z - y.z || x.phase - y.phase); }
+
+/** A band from a pass over the whole board. */
+export function bandOf(rc: Recording, s: number, order: Map<string, number>): Band {
+  const b: Band = { s, chunks: [], atlas: rc.atlas, tex: null, texVer: -1, order, used: 0, ms: rc.ms, renderMs: rc.renderMs, fillMs: rc.fillMs };
+  for (const [key, m] of rc.runs) { const c = newChunk(key); c.runs = m; b.chunks.push(c); }
+  sortChunks(b);
+  return b;
+}
+
+/**
+ * Swap in what a pass over some items drew: every run of `owners` (the items passed, and "" for what no item draws) is
+ * taken out and the new ones put in their place, in item order (`order`).  Only the chunks that changed are laid out again.
+ */
+export function applyRecording(b: Band, rc: Recording, owners: Set<string>, order: Map<string, number>): void {
+  if (!sameOrder(b.order, order)) for (const c of b.chunks) c.dirty = true;
+  b.order = order;
+  const byKey = new Map(b.chunks.map((c) => [chunkKey(c.z, c.phase), c]));
+  // a run that keeps its size and depths is written over the old one where it lies; anything else lays the chunk out again
+  for (const c of b.chunks) {
+    const m = rc.runs.get(chunkKey(c.z, c.phase));
+    for (const o of owners) {
+      const old = c.runs.get(o), nw = m && m.get(o);
+      if (!old && !nw) continue;
+      if (old && nw && !c.dirty && c.data && old.n === nw.n && old.ops === nw.ops && c.at.has(o)) {
+        const [at, base] = c.at.get(o)!, len = nw.n * STRIDE;
+        c.data.set(nw.f.subarray(0, len), at);
+        if (base) { const u = new Uint32Array(c.data.buffer); for (let k = at + 7; k < at + len; k += STRIDE) u[k] += base * FLAG_BITS; }
+        c.lo = Math.min(c.lo, at); c.hi = Math.max(c.hi, at + len);
+      } else c.dirty = true;
+      if (nw) c.runs.set(o, nw); else c.runs.delete(o);
+    }
+  }
+  let added = false;
+  for (const [key, m] of rc.runs) {
+    if (byKey.has(key)) continue;
+    const c = newChunk(key); c.runs = m; b.chunks.push(c); byKey.set(key, c); added = true;
+  }
+  if (added) sortChunks(b);
+}
+/** The items in both keep their order from one to the other. */
+function sameOrder(a: Map<string, number>, b: Map<string, number>): boolean {
+  if (a === b) return true;
+  let last = -1;
+  for (const id of a.keys()) { const v = b.get(id); if (v === undefined) continue; if (v < last) return false; last = v; }
+  return true;
+}
+
+/** A band's instances as the GPU draws them, end to end (each chunk's depths after those before it): for the tests. */
+export function flatten(b: Band): { data: Float32Array; count: number } {
+  for (const c of b.chunks) if (c.dirty || !c.data) { layout(c, b.order); c.dirty = false; c.sent = false; }
+  let n = 0; for (const c of b.chunks) n += c.count;
+  const f = new Float32Array(n * STRIDE), u = new Uint32Array(f.buffer);
+  let at = 0, zb = 0;
+  for (const c of b.chunks) {
+    f.set(c.data!.subarray(0, c.count * STRIDE), at);
+    for (let k = at + 7; k < at + c.count * STRIDE; k += STRIDE) u[k] += zb * FLAG_BITS;
+    at += c.count * STRIDE; zb += c.ops;
+  }
+  return { data: f, count: n };
+}
+
+/** A chunk's runs in item order, laid end to end, their depths following on. */
+function layout(c: Chunk, order: Map<string, number>): void {
+  const owners = [...c.runs.keys()];
+  if (owners.length > 1) {
+    const idx = (o: string) => o === "" ? -1 : order.has(o) ? order.get(o)! : 1e9;
+    owners.sort((x, y) => idx(x) - idx(y));
+  }
+  let n = 0; for (const o of owners) n += c.runs.get(o)!.n;
+  const f = new Float32Array(n * STRIDE), u = new Uint32Array(f.buffer);
+  let at = 0, base = 0;
+  c.at.clear(); c.lo = Infinity; c.hi = -1;
+  for (const o of owners) {
+    const r = c.runs.get(o)!, len = r.n * STRIDE;
+    c.at.set(o, [at, base]);
+    f.set(r.f.subarray(0, len), at);
+    if (base) for (let k = at + 7; k < at + len; k += STRIDE) u[k] += base * FLAG_BITS;
+    at += len; base += r.ops;
+  }
+  c.data = f; c.count = n; c.ops = base;
 }
 
 // ---------------------------------------------------------------- GL
@@ -354,12 +494,14 @@ uniform vec2 u_off;     // device px of the recording's x = 0 / y = 0
 uniform vec2 u_res;     // the canvas, device px
 uniform float u_minw;   // a hairline's width, device px
 uniform vec2 u_atlas;   // atlas size, px
+uniform float u_zbase;  // the depths of the chunks drawn before this one
+uniform float u_dim;    // a highlight's darkening of what it leaves out (1: none)
 out vec4 v_col; out vec2 v_p; out vec2 v_uv; flat out float v_z; flat out vec2 v_a; flat out vec2 v_b; flat out float v_hw; flat out int v_f;
 void main() {
-  int f = int(a_flags & 255u); int i = gl_VertexID;
-  v_z = float(a_flags >> 8u);
+  int f = int(a_flags & 511u); int i = gl_VertexID;
+  v_z = float(a_flags >> 9u) + u_zbase;
   vec2 p;
-  v_col = a_col; v_f = f; v_a = a_a; v_b = a_b; v_hw = 0.0;
+  v_col = (f & 256) != 0 ? a_col : vec4(a_col.rgb * u_dim, a_col.a); v_f = f; v_a = a_a; v_b = a_b; v_hw = 0.0;
   v_uv = vec2(0.0);
   if ((f & 64) != 0) {
     vec2 q = i == 0 || i == 3 ? vec2(0.0, 0.0) : i == 1 ? vec2(1.0, 0.0) : i == 2 || i == 4 ? vec2(1.0, 1.0) : vec2(0.0, 1.0);
@@ -430,9 +572,11 @@ export class GlBoard {
   bands: Band[] = [];
   private tick = 0;
   private blank: WebGLTexture | null = null;
+  /** bytes sent to the GPU by the last draw */
+  sentBytes = 0;
   constructor() {
     this.canvas = document.createElement("canvas");
-    this.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; this.prog = null; for (const b of this.bands) { b.buf = null; b.vao = null; b.tex = null; } }, false);
+    this.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; this.prog = null; for (const b of this.bands) { b.tex = null; b.texVer = -1; for (const c of b.chunks) { c.buf = null; c.vao = null; c.sent = false; } } }, false);
     this.canvas.addEventListener("webglcontextrestored", () => { this.lost = false; this.init(); }, false);   // init makes a new texture: the atlas is uploaded again
     this.gl = this.canvas.getContext("webgl2", { antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: false, depth: true, stencil: false, powerPreference: "high-performance" }) as WebGL2RenderingContext | null;
     if (this.gl) this.init();
@@ -450,7 +594,7 @@ export class GlBoard {
     gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.error("gl-board link", gl.getProgramInfoLog(p)); return; }
     this.prog = p;
-    for (const k of ["u_s", "u_off", "u_res", "u_minw", "u_tex", "u_atlas"]) this.u[k] = gl.getUniformLocation(p, k);
+    for (const k of ["u_s", "u_off", "u_res", "u_minw", "u_tex", "u_atlas", "u_zbase", "u_dim"]) this.u[k] = gl.getUniformLocation(p, k);
     this.blank = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.blank); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
   }
   /** Forget every recording (the document or what it is drawn with changed). */
@@ -471,6 +615,8 @@ export class GlBoard {
     for (const b of this.bands) { const k = Math.abs(Math.log(s / b.s)); if (k < bk) { bk = k; best = b; } }
     return best;
   }
+  /** Drop every recording but `b` (it was brought up to a change the others were not). */
+  keepOnly(b: Band): void { for (const d of this.bands) if (d !== b) this.free(d); this.bands = this.bands.filter((d) => d === b); }
   add(b: Band): void {
     this.bands.push(b);
     if (this.bands.length > MAX_BANDS) {
@@ -480,38 +626,50 @@ export class GlBoard {
   }
   private free(b: Band): void {
     const gl = this.gl; if (!gl) return;
-    if (b.buf) gl.deleteBuffer(b.buf); if (b.vao) gl.deleteVertexArray(b.vao); if (b.tex) gl.deleteTexture(b.tex);
-    b.buf = null; b.vao = null; b.tex = null;
+    for (const c of b.chunks) { if (c.buf) gl.deleteBuffer(c.buf); if (c.vao) gl.deleteVertexArray(c.vao); c.buf = null; c.vao = null; c.sent = false; }
+    if (b.tex) gl.deleteTexture(b.tex);
+    b.tex = null; b.texVer = -1;
   }
-  private upload(b: Band): boolean {
+  /** The chunk's instances into its buffer (laid out again first when its runs changed). */
+  private upload(c: Chunk, order: Map<string, number>): boolean {
     const gl = this.gl!;
-    const buf = gl.createBuffer(), vao = gl.createVertexArray(); if (!buf || !vao) return false;
-    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, b.data, gl.STATIC_DRAW);
-    const S = STRIDE * 4;
-    for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 2, gl.FLOAT, false, S, i * 8); gl.vertexAttribDivisor(i, 1); }
-    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, S, 24); gl.vertexAttribDivisor(3, 1);
-    gl.enableVertexAttribArray(4); gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, S, 28); gl.vertexAttribDivisor(4, 1);
-    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.UNSIGNED_SHORT, true, S, 32); gl.vertexAttribDivisor(5, 1);
-    gl.bindVertexArray(null);
-    b.buf = buf; b.vao = vao;
-    if (b.atlas) {
-      b.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, b.tex);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b.atlas.cv);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (!c.data || c.dirty) { layout(c, order); c.sent = false; }
+    if (!c.buf || !c.vao) {
+      const buf = gl.createBuffer(), vao = gl.createVertexArray(); if (!buf || !vao) return false;
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      const S = STRIDE * 4;
+      for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 2, gl.FLOAT, false, S, i * 8); gl.vertexAttribDivisor(i, 1); }
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, S, 24); gl.vertexAttribDivisor(3, 1);
+      gl.enableVertexAttribArray(4); gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, S, 28); gl.vertexAttribDivisor(4, 1);
+      gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.UNSIGNED_SHORT, true, S, 32); gl.vertexAttribDivisor(5, 1);
+      gl.bindVertexArray(null);
+      c.buf = buf; c.vao = vao;
     }
+    gl.bindBuffer(gl.ARRAY_BUFFER, c.buf);
+    if (c.sent && !c.dirty && c.hi > c.lo) { gl.bufferSubData(gl.ARRAY_BUFFER, c.lo * 4, c.data!, c.lo, c.hi - c.lo); this.sentBytes += (c.hi - c.lo) * 4; }
+    else { gl.bufferData(gl.ARRAY_BUFFER, c.data!, gl.STATIC_DRAW); this.sentBytes += c.data!.byteLength; }
+    c.dirty = false; c.sent = true; c.lo = Infinity; c.hi = -1;
     return true;
+  }
+  private texture(b: Band): void {
+    const gl = this.gl!;
+    if (!b.atlas || !b.atlas.cv || b.texVer === b.atlas.ver) return;
+    if (!b.tex) b.tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, b.tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b.atlas.cv);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    b.texVer = b.atlas.ver;
   }
   /**
    * Draw band `b` for a view at scale `s` whose document x = 0 lands at device px `tx` (and y at `ty`) into a W × H
    * canvas, on a transparent background.
    */
-  draw(b: Band, W: number, H: number, s: number, tx: number, ty: number, dpr: number): boolean {
+  draw(b: Band, W: number, H: number, s: number, tx: number, ty: number, dpr: number, dim = 1): boolean {
     if (!this.ok) return false;
     const gl = this.gl!;
     if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
-    if (!b.vao && !this.upload(b)) return false;
     b.used = ++this.tick;
     gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clearDepth(0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.GREATER); gl.depthMask(true);
@@ -522,10 +680,20 @@ export class GlBoard {
     gl.uniform2f(this.u.u_off, tx, ty);
     gl.uniform2f(this.u.u_res, W, H);
     gl.uniform1f(this.u.u_minw, Math.max(1, dpr));
+    gl.uniform1f(this.u.u_dim, dim);
+    this.sentBytes = 0;
+    this.texture(b);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, b.tex || this.blank);
     gl.uniform1i(this.u.u_tex, 0); gl.uniform2f(this.u.u_atlas, b.atlas ? b.atlas.size : 1, b.atlas ? b.atlas.size : 1);
-    gl.bindVertexArray(b.vao);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, b.count);
+    let zb = 0;
+    for (const c of b.chunks) {
+      if ((c.dirty || !c.vao || c.hi > c.lo) && !this.upload(c, b.order)) return false;
+      if (!c.count) continue;
+      gl.uniform1f(this.u.u_zbase, zb);
+      gl.bindVertexArray(c.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, c.count);
+      zb += c.ops;
+    }
     gl.bindVertexArray(null);
     return true;
   }

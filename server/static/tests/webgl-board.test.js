@@ -12,7 +12,14 @@ const esbuild = require("esbuild");
 const K = globalThis.KiCadCanvas;
 const out = esbuild.buildSync({ entryPoints: [webPath("domains", "pcb", "editor", "gl-board.ts")], bundle: true, format: "cjs", write: false, platform: "node", logLevel: "silent" });
 const G = { exports: {} }; new Function("module", "exports", "require", out.outputFiles[0].text)(G, G.exports, require);
-const { recordBand, rgba8, toDistanceField } = G.exports;
+const { record, bandOf, applyRecording, bandCount, flatten, rgba8, toDistanceField } = G.exports;
+/** A pass as one band; its instances laid out in order (what the GPU gets). */
+function recordBand(doc, view, opts, render, Rec) {
+  const rc = record(doc, view, opts, render, Rec);
+  const b = bandOf(rc, 1, new Map());
+  const fl = flatten(b);
+  return { band: Object.assign(b, fl), rc, unported: rc.unported };
+}
 
 let passed = 0, failed = 0;
 function test(name, fn) { try { fn(); passed++; } catch (e) { failed++; console.error("FAIL", name + ":", e.message); } }
@@ -37,7 +44,7 @@ test("a segment, a translucent polyline and a fill come out as instances, the po
   assert.strictEqual(unported, null);
   const u = new Uint32Array(band.data.buffer, band.data.byteOffset, band.count * STRIDE);
   const flags = [], depth = [];
-  for (let i = 0; i < band.count; i++) { flags.push(u[i * STRIDE + 7] & 255); depth.push(u[i * STRIDE + 7] >>> 8); }
+  for (let i = 0; i < band.count; i++) { flags.push(u[i * STRIDE + 7] & 511); depth.push(u[i * STRIDE + 7] >>> 9); }
   const segs = flags.map((f, i) => [f, i]).filter(([f]) => f & 1).map(([, i]) => i);
   assert(segs.length >= 3, "segments " + segs.length);
   // the translucent polyline's two segments share a depth, apart from the opaque one before it
@@ -67,6 +74,38 @@ test("the demo board records (its outline-font text unported with no canvas to r
   assert(unported === null || unported === "text", "unported " + unported);
   assert(band.count > 1000, "instances " + band.count);
   assert(ms < 5000, "record took " + ms + " ms");
+});
+
+test("an item recorded again after a selection or a delete gives what a fresh pass gives, instance for instance", () => {
+  const f = path.join(__dirname, "..", "..", "..", "demos", "video", "video.kicad_pcb");
+  if (!fs.existsSync(f)) return;
+  const doc = K.parseDoc(fs.readFileSync(f, "utf8"), "kicad_pcb");
+  const view = { ppm: 8, zoom: 1, dpr: 1 }, base = { grid: 0, background: false };
+  const order = () => { const m = new Map(); let i = 0; for (const id of doc.items.keys()) m.set(id, i++); return m; };
+  const same = (a, b, what) => {
+    const x = flatten(a), y = flatten(b);
+    assert.strictEqual(x.count, y.count, what + ": instances " + x.count + " vs " + y.count);
+    const ux = new Uint32Array(x.data.buffer), uy = new Uint32Array(y.data.buffer);
+    for (let i = 0; i < ux.length; i++) if (ux[i] !== uy[i]) throw new Error(what + ": word " + i + " (instance " + Math.floor(i / STRIDE) + ") differs");
+  };
+  const band = bandOf(record(doc, view, base, K.render, K.plot.PlotRecorder), 8, order());
+  const fps = [...doc.items.values()].filter((it) => it.kind === "footprint").map((it) => it.id);
+  // select two footprints: only they (and what no item draws) are recorded again
+  const sel = new Set([fps[3], fps[10]]);
+  applyRecording(band, record(doc, view, Object.assign({}, base, { selected: sel, ids: new Set(sel) }), K.render, K.plot.PlotRecorder), new Set([...sel, ""]), order());
+  same(band, bandOf(record(doc, view, Object.assign({}, base, { selected: sel }), K.render, K.plot.PlotRecorder), 8, order()), "selected");
+  // a footprint moved: its runs keep their size and are written over the old ones in place
+  const moved = doc.items.get(fps[20]);
+  const shifted = (g) => { const c = Object.assign({}, g); for (const k of ["x", "x1", "x2", "cx"]) if (typeof c[k] === "number") c[k] += 0.5; if (Array.isArray(c.pts)) c.pts = c.pts.map((p) => [p[0] + 0.5, p[1]]); delete c._bb; return c; };
+  moved.geom = moved.geom.map(shifted); moved.bbox = moved.bbox && [moved.bbox[0] + 0.5, moved.bbox[1], moved.bbox[2] + 0.5, moved.bbox[3]];
+  applyRecording(band, record(doc, view, Object.assign({}, base, { selected: sel, ids: new Set([fps[20]]) }), K.render, K.plot.PlotRecorder), new Set([fps[20], ""]), order());
+  const patched = band.chunks.filter((c) => c.hi > c.lo).length;
+  assert(patched > 0, "no chunk patched in place");
+  same(band, bandOf(record(doc, view, Object.assign({}, base, { selected: sel }), K.render, K.plot.PlotRecorder), 8, order()), "moved");
+  // and one of them deleted
+  doc.items.delete(fps[3]);
+  applyRecording(band, record(doc, view, Object.assign({}, base, { selected: sel, ids: new Set([fps[3]]) }), K.render, K.plot.PlotRecorder), new Set([fps[3], ""]), order());
+  same(band, bandOf(record(doc, view, Object.assign({}, base, { selected: sel }), K.render, K.plot.PlotRecorder), 8, order()), "deleted");
 });
 
 test("distance field: 0.5 on a square's edge, ~1 deep inside, ~0 far outside", () => {

@@ -10,7 +10,7 @@ keywords: [webgl, webgl2, gpu, renderer, canvas, zoom, lag, slow, firefox, perfo
 
 In the browser the board editor draws your board with **WebGL2**, the way KiCad's desktop app draws it with OpenGL. The board is turned into one list of shapes (tracks, arcs, pads, zones, text) once, and the graphics card draws that list each frame. Zooming and panning only change where it is drawn, so they stay smooth on big boards, in Firefox as well as Chrome and Safari.
 
-The list is made again when the board changes. When changes come one after another, like dragging a part, the editor draws with the 2D canvas until you stop, then goes back to WebGL.
+When you select, move, edit or delete something, or a collaborator does, only the shapes of what changed are made again, so a click or a drag costs a few milliseconds even on a big board. Highlighting a net only changes how the rest is shaded. Changing a setting that touches the whole board, like the colour theme or a layer's visibility, makes the whole list again.
 
 ## When it uses the 2D canvas
 
