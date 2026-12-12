@@ -137,7 +137,7 @@ private:
 
 
 /**
- * Fetches a newer engine bundle at start-up: GET https://junctioneda.com/api/desktop/engine?abi=..&sch_abi=..,
+ * Fetches a newer engine bundle at start-up: GET https://junctioneda.com/api/desktop/engine?abi=..&sch_abi=..&offer=2,
  * then the files, then `junction-engine-host selftest` (signature, hashes, interfaces, a DRC on a small board, and
  * both modules compiled into the cache so the first real run starts at once).  Runs on KiCad's thread pool.
  */

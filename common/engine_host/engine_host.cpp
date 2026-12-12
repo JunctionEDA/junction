@@ -784,13 +784,15 @@ wxString ENGINE_UPDATER::CheckNow( PROGRESS_REPORTER* aReporter )
     if( !ENGINE_BUNDLES::UseNewerEngines() )
         return wxS( "newer engines are turned off" );
 
-    std::string url = std::string( ENGINE_QUERY_ENDPOINT ) + "?abi=" + std::to_string( ENGINE_BUNDLES::BOARD_ABI )
-                      + "&sch_abi=" + std::to_string( ENGINE_BUNDLES::SCHEMATIC_ABI );
+    // offer=2 tells the server this desktop reads an offer safely.  2.4.0 and 2.4.1 crashed on any offer (see the
+    // files loop below) and do not send it, so the server never offers them an engine.
+    std::string query = "?abi=" + std::to_string( ENGINE_BUNDLES::BOARD_ABI )
+                        + "&sch_abi=" + std::to_string( ENGINE_BUNDLES::SCHEMATIC_ABI ) + "&offer=2";
+    std::string url = std::string( ENGINE_QUERY_ENDPOINT ) + query;
     wxString base;
 
     if( wxGetEnv( wxS( "JX_ENGINE_SERVER" ), &base ) && !base.IsEmpty() )
-        url = std::string( base.ToUTF8() ) + "/api/desktop/engine?abi=" + std::to_string( ENGINE_BUNDLES::BOARD_ABI )
-              + "&sch_abi=" + std::to_string( ENGINE_BUNDLES::SCHEMATIC_ABI );
+        url = std::string( base.ToUTF8() ) + "/api/desktop/engine" + query;
 
     std::stringstream body;
     std::string       err;

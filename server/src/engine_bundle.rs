@@ -7,9 +7,9 @@
 //! is built into the host, tools/engine-host/src/bundle.rs).  Without the key no bundle is offered: a desktop keeps
 //! the engine it was installed with.
 //!
-//!   GET /api/desktop/engine?abi=5&sch_abi=1     what the desktop asks at start-up: the signed manifest and where the
-//!                                               files are, or 404 when there is nothing for its interfaces
-//!   GET /api/desktop/engine/files/{name}        one file of the bundle (gzip-compressed when the caller takes it)
+//!   GET /api/desktop/engine?abi=5&sch_abi=1&offer=2   what the desktop asks at start-up: the signed manifest and where the
+//!                                                     files are, or 404 when there is nothing for its interfaces
+//!   GET /api/desktop/engine/files/{name}              one file of the bundle (gzip-compressed when the caller takes it)
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -65,11 +65,15 @@ fn none(msg: &str) -> Response {
     (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "public, max-age=300")], axum::Json(json!({ "error": msg }))).into_response()
 }
 
-/// GET /api/desktop/engine?abi=&sch_abi=
+/// GET /api/desktop/engine?abi=&sch_abi=&offer=2 (desktops without offer=2 crash on an offer: never offered one)
 pub async fn manifest(State(state): State<AppState>, Query(q): Query<std::collections::HashMap<String, String>>) -> Response {
-    // ENGINE_OFFER_PAUSED=1 stops offering without touching the signing key (2.4.1 crashes on any offer)
+    // ENGINE_OFFER_PAUSED=1 stops offering without touching the signing key (kept for emergencies: desktops before 2.4.2 are never offered one, see offer=2 below)
     if std::env::var("ENGINE_OFFER_PAUSED").is_ok_and(|v| !v.is_empty() && v != "0") {
         return none("engine updates are paused");
+    }
+    // Desktops before 2.4.2 crash on any offer (they iterate a freed json temporary) and do not send offer=2.
+    if q.get("offer").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) < 2 {
+        return none("this desktop version takes engine updates once it is updated to 2.4.2 or later");
     }
     let Some(b) = bundle() else { return none("this server has no desktop engine") };
     let Some(sig) = &b.signature else { return none("this server does not sign engine bundles") };
