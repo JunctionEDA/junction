@@ -5,8 +5,8 @@
 import { KICAD_BASE_VERSION } from "./version";
 
 /** eeschema/sch_file_versions.h */
-export const SEXPR_SCHEMATIC_FILE_VERSION = 20261106;
-export const SEXPR_SYMBOL_LIB_FILE_VERSION = 20261106;
+export const SEXPR_SCHEMATIC_FILE_VERSION = 20261130;
+export const SEXPR_SYMBOL_LIB_FILE_VERSION = 20261130;
 /** pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h */
 export const SEXPR_BOARD_FILE_VERSION = 20261031;
 export const SEXPR_FOOTPRINT_LIB_FILE_VERSION = 20261031;
@@ -45,6 +45,7 @@ const SCHEMATIC_TOKEN_VERSIONS = new Map<string, number>([
   ["pin_map", 20260629], ["pin_map_override", 20260629], ["pin_maps", 20260629], ["symbol_override", 20260722],
   ["arrow", 20260818], ["arrow_open", 20260818], ["end_shape", 20260818], ["square", 20260818],
   ["start_shape", 20260818], ["custom_property", 20261106], ["opacity", 20261025], ["rotate", 20261025],
+  ["number_display", 20261123], ["stack_icon_on_name", 20261123],
 ]);
 const SYMBOL_LIB_TOKEN_VERSIONS = new Map<string, number>([
   ["face", 20220102], ["line_spacing", 20220102], ["private", 20220126], ["text_box", 20220126],
@@ -59,7 +60,8 @@ const SYMBOL_LIB_TOKEN_VERSIONS = new Map<string, number>([
   ["entry", 20260629], ["identity", 20260629], ["library_default", 20260629], ["map", 20260629], ["mode", 20260629],
   ["named_map", 20260629], ["pin_map", 20260629], ["pin_map_override", 20260629], ["pin_maps", 20260629],
   ["arrow", 20260710], ["arrow_open", 20260710], ["end_shape", 20260710], ["square", 20260710],
-  ["start_shape", 20260710], ["custom_property", 20261106],
+  ["start_shape", 20260710], ["custom_property", 20261106], ["number_display", 20261123],
+  ["stack_icon_on_name", 20261123],
 ]);
 const BOARD_TOKEN_VERSIONS = new Map<string, number>([
   ["cells", 20240202], ["cols", 20240202], ["column_count", 20240202], ["column_widths", 20240202],
@@ -116,7 +118,8 @@ const SCHEMATIC_VERSION_FEATURES = new Map<number, string>([
   [20260629, "Pin-to-pad maps (issue #2282)"], [20260722, "Dedicated variant symbol_override token"],
   [20260818, "Line ending shapes"], [20260830, "Custom user properties"],
   [20261015, "Custom user properties for shapes"], [20261025, "Reference image rotation and opacity"],
-  [20261106, "Custom user properties for pins and sheet pins"],
+  [20261106, "Custom user properties for pins and sheet pins"], [20261113, "Rule area variants"],
+  [20261123, "Stacked pin number display modes"], [20261130, "Line endings on elliptical arcs"],
 ]);
 const SYMBOL_LIB_VERSION_FEATURES = new Map<number, string>([
   [20220102, "Fonts."], [20220126, "Text boxes."], [20220331, "Text colors."],
@@ -126,6 +129,7 @@ const SYMBOL_LIB_VERSION_FEATURES = new Map<number, string>([
   [20260622, "Escaped special chars in stacked pin notation"], [20260629, "Pin-to-pad maps (issue #2282)"],
   [20260710, "Line ending shapes"], [20260830, "Custom user properties"],
   [20261015, "Custom user properties for shapes"], [20261106, "Custom user properties for pins and sheet pins"],
+  [20261123, "Stacked pin number display modes"], [20261130, "Line endings on elliptical arcs"],
 ]);
 const BOARD_VERSION_FEATURES = new Map<number, string>([
   [20240202, "Tables"], [20240225, "Rationalization of solder_paste_margin"], [20240609, "Add 'tenting' keyword"],
@@ -151,6 +155,15 @@ const BOARD_VERSION_FEATURES = new Map<number, string>([
   [20261031, "Non-component pads"],
 ]);
 
+/** *_NESTED_TOKEN_VERSIONS: [parent, token, version] for a token that is new only inside that parent (start_shape on
+ * elliptical arcs since 20261130, rule area instances/variant since 20261113). */
+type NestedToken = [string, string, number];
+const NESTED: Record<FormatDomain, NestedToken[]> = {
+  sch: [["rule_area", "instances", 20261113], ["rule_area", "variant", 20261113], ["ellipse_arc", "start_shape", 20261130], ["ellipse_arc", "end_shape", 20261130]],
+  symlib: [["ellipse_arc", "start_shape", 20261130], ["ellipse_arc", "end_shape", 20261130]],
+  pcb: [],
+};
+
 const TOKENS: Record<FormatDomain, Map<string, number>> = { sch: SCHEMATIC_TOKEN_VERSIONS, symlib: SYMBOL_LIB_TOKEN_VERSIONS, pcb: BOARD_TOKEN_VERSIONS };
 const VALUES: Record<FormatDomain, Map<string, number>> = { sch: SCHEMATIC_VALUE_ATOM_VERSIONS, symlib: SYMBOL_LIB_VALUE_ATOM_VERSIONS, pcb: BOARD_VALUE_ATOM_VERSIONS };
 const FEATURES: Record<FormatDomain, Map<number, string>> = { sch: SCHEMATIC_VERSION_FEATURES, symlib: SYMBOL_LIB_VERSION_FEATURES, pcb: BOARD_VERSION_FEATURES };
@@ -166,7 +179,8 @@ const isTokenChar = (c: number): boolean => isTokenStart(c) || (c >= 48 && c <= 
  * token right after "(" is looked up in the token table, any other bare word in the value-atom table.
  */
 export function minimumFileFormatVersion(body: string, domain: FormatDomain): FormatRequirement {
-  const tokens = TOKENS[domain], values = VALUES[domain];
+  const tokens = TOKENS[domain], values = VALUES[domain], nested = NESTED[domain];
+  const open: string[] = [];
   const req: FormatRequirement = { version: 0, feature: null };
   const require = (v: number): void => { if (v > req.version) { req.version = v; req.feature = versionFeature(domain, v); } };
   let i = 0; const n = body.length;
@@ -175,9 +189,18 @@ export function minimumFileFormatVersion(body: string, domain: FormatDomain): Fo
     if (ch === 34) { let j = i + 1; while (j < n && body.charCodeAt(j) !== 34) j += body.charCodeAt(j) === 92 ? 2 : 1; i = j < n ? j + 1 : n; continue; }
     if (ch === 40) {
       let j = i + 1;
-      if (j < n && isTokenStart(body.charCodeAt(j))) { while (j < n && isTokenChar(body.charCodeAt(j))) j++; const v = tokens.get(body.slice(i + 1, j)); if (v !== undefined) require(v); }
+      let token = "";
+      if (j < n && isTokenStart(body.charCodeAt(j))) {
+        while (j < n && isTokenChar(body.charCodeAt(j))) j++;
+        token = body.slice(i + 1, j);
+        const v = tokens.get(token); if (v !== undefined) require(v);
+        const parent = open.length ? open[open.length - 1] : null;
+        if (parent !== null) for (const [p, t, nv] of nested) if (p === parent && t === token) require(nv);
+      }
+      open.push(token);
       i = j; continue;
     }
+    if (ch === 41) { open.pop(); i++; continue; }
     if (isTokenStart(ch)) { let j = i; while (j < n && isTokenChar(body.charCodeAt(j))) j++; const v = values.get(body.slice(i, j)); if (v !== undefined) require(v); i = j; continue; }
     i++;
   }

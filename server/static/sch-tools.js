@@ -3096,7 +3096,7 @@
   var KICAD_BASE_VERSION = "10.99.0";
 
   // web/domains/pcb/canvas/format-version.ts
-  var SEXPR_SCHEMATIC_FILE_VERSION = 20261106;
+  var SEXPR_SCHEMATIC_FILE_VERSION = 20261130;
   var GENERATOR_VERSION = KICAD_BASE_VERSION.split(".").slice(0, 2).join(".");
 
   // web/domains/pcb/tools/sch-tools/ref-prefix.ts

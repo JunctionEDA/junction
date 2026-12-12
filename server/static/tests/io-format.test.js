@@ -205,7 +205,7 @@ test("the fold accepts a KiCad 5 (page …) as the paper slot and writes the edi
 const FV = load("canvas/format-version.ts");
 const GV = FV.GENERATOR_VERSION;
 test("format versions: this tree's constants, GetMajorMinorVersion, and MinimumFileFormatVersion's scan", () => {
-  assert.strictEqual(FV.SEXPR_SCHEMATIC_FILE_VERSION, 20261106); assert.strictEqual(FV.SEXPR_BOARD_FILE_VERSION, 20261031);
+  assert.strictEqual(FV.SEXPR_SCHEMATIC_FILE_VERSION, 20261130); assert.strictEqual(FV.SEXPR_BOARD_FILE_VERSION, 20261031);
   assert.strictEqual(FV.SEXPR_FOOTPRINT_LIB_FILE_VERSION, 20261031); assert.strictEqual(FV.SEXPR_FOOTPRINT_LIB_HEADER_VERSION, 20261028);
   const base = /KICAD_BASE_VERSION = "(\d+)\.(\d+)/.exec(require("fs").readFileSync(webPath("canvas/version.ts"), "utf8"));
   assert.strictEqual(GV, base[1] + "." + base[2]);

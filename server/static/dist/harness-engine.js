@@ -18056,7 +18056,8 @@ function versionFeature(domain, version3) {
   return f5 === void 0 ? null : f5;
 }
 function minimumFileFormatVersion(body, domain) {
-  const tokens = TOKENS[domain], values = VALUES[domain];
+  const tokens = TOKENS[domain], values = VALUES[domain], nested = NESTED[domain];
+  const open6 = [];
   const req = { version: 0, feature: null };
   const require2 = (v) => {
     if (v > req.version) {
@@ -18076,12 +18077,24 @@ function minimumFileFormatVersion(body, domain) {
     }
     if (ch === 40) {
       let j = i + 1;
+      let token2 = "";
       if (j < n3 && isTokenStart(body.charCodeAt(j))) {
         while (j < n3 && isTokenChar(body.charCodeAt(j))) j++;
-        const v = tokens.get(body.slice(i + 1, j));
+        token2 = body.slice(i + 1, j);
+        const v = tokens.get(token2);
         if (v !== void 0) require2(v);
+        const parent = open6.length ? open6[open6.length - 1] : null;
+        if (parent !== null) {
+          for (const [p, t, nv] of nested) if (p === parent && t === token2) require2(nv);
+        }
       }
+      open6.push(token2);
       i = j;
+      continue;
+    }
+    if (ch === 41) {
+      open6.pop();
+      i++;
       continue;
     }
     if (isTokenStart(ch)) {
@@ -18096,13 +18109,13 @@ function minimumFileFormatVersion(body, domain) {
   }
   return req;
 }
-var SEXPR_SCHEMATIC_FILE_VERSION, SEXPR_SYMBOL_LIB_FILE_VERSION, SEXPR_BOARD_FILE_VERSION, SEXPR_FOOTPRINT_LIB_FILE_VERSION, SEXPR_FOOTPRINT_LIB_HEADER_VERSION, GENERATOR_VERSION, GENERATOR, SCHEMATIC_TOKEN_VERSIONS, SYMBOL_LIB_TOKEN_VERSIONS, BOARD_TOKEN_VERSIONS, BOARD_VALUE_ATOM_VERSIONS, SCHEMATIC_VALUE_ATOM_VERSIONS, SYMBOL_LIB_VALUE_ATOM_VERSIONS, SCHEMATIC_VERSION_FEATURES, SYMBOL_LIB_VERSION_FEATURES, BOARD_VERSION_FEATURES, TOKENS, VALUES, FEATURES, isTokenStart, isTokenChar;
+var SEXPR_SCHEMATIC_FILE_VERSION, SEXPR_SYMBOL_LIB_FILE_VERSION, SEXPR_BOARD_FILE_VERSION, SEXPR_FOOTPRINT_LIB_FILE_VERSION, SEXPR_FOOTPRINT_LIB_HEADER_VERSION, GENERATOR_VERSION, GENERATOR, SCHEMATIC_TOKEN_VERSIONS, SYMBOL_LIB_TOKEN_VERSIONS, BOARD_TOKEN_VERSIONS, BOARD_VALUE_ATOM_VERSIONS, SCHEMATIC_VALUE_ATOM_VERSIONS, SYMBOL_LIB_VALUE_ATOM_VERSIONS, SCHEMATIC_VERSION_FEATURES, SYMBOL_LIB_VERSION_FEATURES, BOARD_VERSION_FEATURES, NESTED, TOKENS, VALUES, FEATURES, isTokenStart, isTokenChar;
 var init_format_version = __esm({
   "web/domains/pcb/canvas/format-version.ts"() {
     "use strict";
     init_version();
-    SEXPR_SCHEMATIC_FILE_VERSION = 20261106;
-    SEXPR_SYMBOL_LIB_FILE_VERSION = 20261106;
+    SEXPR_SCHEMATIC_FILE_VERSION = 20261130;
+    SEXPR_SYMBOL_LIB_FILE_VERSION = 20261130;
     SEXPR_BOARD_FILE_VERSION = 20261031;
     SEXPR_FOOTPRINT_LIB_FILE_VERSION = 20261031;
     SEXPR_FOOTPRINT_LIB_HEADER_VERSION = 20261028;
@@ -18198,7 +18211,9 @@ var init_format_version = __esm({
       ["start_shape", 20260818],
       ["custom_property", 20261106],
       ["opacity", 20261025],
-      ["rotate", 20261025]
+      ["rotate", 20261025],
+      ["number_display", 20261123],
+      ["stack_icon_on_name", 20261123]
     ]);
     SYMBOL_LIB_TOKEN_VERSIONS = /* @__PURE__ */ new Map([
       ["face", 20220102],
@@ -18250,7 +18265,9 @@ var init_format_version = __esm({
       ["end_shape", 20260710],
       ["square", 20260710],
       ["start_shape", 20260710],
-      ["custom_property", 20261106]
+      ["custom_property", 20261106],
+      ["number_display", 20261123],
+      ["stack_icon_on_name", 20261123]
     ]);
     BOARD_TOKEN_VERSIONS = /* @__PURE__ */ new Map([
       ["cells", 20240202],
@@ -18414,7 +18431,10 @@ var init_format_version = __esm({
       [20260830, "Custom user properties"],
       [20261015, "Custom user properties for shapes"],
       [20261025, "Reference image rotation and opacity"],
-      [20261106, "Custom user properties for pins and sheet pins"]
+      [20261106, "Custom user properties for pins and sheet pins"],
+      [20261113, "Rule area variants"],
+      [20261123, "Stacked pin number display modes"],
+      [20261130, "Line endings on elliptical arcs"]
     ]);
     SYMBOL_LIB_VERSION_FEATURES = /* @__PURE__ */ new Map([
       [20220102, "Fonts."],
@@ -18432,7 +18452,9 @@ var init_format_version = __esm({
       [20260710, "Line ending shapes"],
       [20260830, "Custom user properties"],
       [20261015, "Custom user properties for shapes"],
-      [20261106, "Custom user properties for pins and sheet pins"]
+      [20261106, "Custom user properties for pins and sheet pins"],
+      [20261123, "Stacked pin number display modes"],
+      [20261130, "Line endings on elliptical arcs"]
     ]);
     BOARD_VERSION_FEATURES = /* @__PURE__ */ new Map([
       [20240202, "Tables"],
@@ -18478,6 +18500,11 @@ var init_format_version = __esm({
       [20261030, "Live stackup tables"],
       [20261031, "Non-component pads"]
     ]);
+    NESTED = {
+      sch: [["rule_area", "instances", 20261113], ["rule_area", "variant", 20261113], ["ellipse_arc", "start_shape", 20261130], ["ellipse_arc", "end_shape", 20261130]],
+      symlib: [["ellipse_arc", "start_shape", 20261130], ["ellipse_arc", "end_shape", 20261130]],
+      pcb: []
+    };
     TOKENS = { sch: SCHEMATIC_TOKEN_VERSIONS, symlib: SYMBOL_LIB_TOKEN_VERSIONS, pcb: BOARD_TOKEN_VERSIONS };
     VALUES = { sch: SCHEMATIC_VALUE_ATOM_VERSIONS, symlib: SYMBOL_LIB_VALUE_ATOM_VERSIONS, pcb: BOARD_VALUE_ATOM_VERSIONS };
     FEATURES = { sch: SCHEMATIC_VERSION_FEATURES, symlib: SYMBOL_LIB_VERSION_FEATURES, pcb: BOARD_VERSION_FEATURES };
@@ -115767,13 +115794,17 @@ ${formatComponentList(target2.components)}`);
         const i0 = copper.indexOf(pair2[0]), i1 = copper.indexOf(pair2[1]), i = copper.indexOf(layer4);
         return i0 >= 0 && i1 >= 0 && i >= 0 ? i >= Math.min(i0, i1) && i <= Math.max(i0, i1) : pair2.includes(layer4);
       }
+      var clrCache = null;
       function drawClearanceOutlines(c, ctx, cpx) {
         const doc2 = ctx.doc, s2 = settingsOf22(ctx), layer4 = S7.layer;
         const hidden22 = appGlobal(() => editorState().hiddenLayers, null);
         const hl = appGlobal(() => editorState().highlightIds || null, null);
         const sel = new Set(selectionIds2(ctx));
         const objHide = appGlobal(() => editorState().renderOpts?.objects?.hide || null, null);
-        const list = clearanceOutlines(doc2, s2, layer4, { tracks: S7.trackClearance === CLEARANCE_MODE.ALWAYS, pads: S7.padClearance !== false, netName: (net) => netNameOf3(ctx, net), hidden: hidden22, objHide });
+        const tracks = S7.trackClearance === CLEARANCE_MODE.ALWAYS, pads = S7.padClearance !== false;
+        const key32 = [doc2.version, S7.docVer, layer4, tracks, pads, hidden22 ? [...hidden22].join() : "", objHide ? [...objHide].join() : ""].join("|");
+        const cc2 = clrCache;
+        const list = cc2 && cc2.doc === doc2 && cc2.s === s2 && cc2.dru === S7.druSrc && cc2.key === key32 ? cc2.list : (clrCache = { doc: doc2, s: s2, dru: S7.druSrc, key: key32, list: clearanceOutlines(doc2, s2, layer4, { tracks, pads, netName: (net) => netNameOf3(ctx, net), hidden: hidden22, objHide }) }).list;
         if (!list.length) return;
         const KC3 = K24;
         c.save();
@@ -132294,7 +132325,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       act2("showNetInRatsnest", "Show Net in Ratsnest", "", (ctx) => setRatsnestNets(ctx, true));
       function highlightNetAt(ctx, at32, useSelection = false) {
         bind(ctx);
-        const nl = netlist(ctx.doc);
+        const nl = netlistCached(ctx.doc);
         let keys = /* @__PURE__ */ new Set();
         if (useSelection) for (const it of selectedItems(ctx)) {
           if (it.kind !== "footprint" && K24.kid(it.node, "net")) {
@@ -132347,7 +132378,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       function highlightNetChainAt(ctx, at32) {
         bind(ctx);
         const p = at32 || (ctx.cursor ? ctx.cursor.slice() : cursorPoint2(ctx));
-        const nl = netlist(ctx.doc), key32 = nl.table.key(netUnder(ctx.doc, p[0], p[1], null));
+        const nl = netlistCached(ctx.doc), key32 = nl.table.key(netUnder(ctx.doc, p[0], p[1], null));
         const sig = key32 ? netChainOf(ctx.doc, key32) : "";
         if (!sig && S7.hlChain || sig && sig === S7.hlChain) {
           S7.hlChain = "";
@@ -132407,7 +132438,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           if (shownHighlight().length) showHighlight(ctx, []);
           return null;
         }
-        const nl = netlist(ctx.doc), found = names2.filter((n22) => nl.nets.has(n22));
+        const nl = netlistCached(ctx.doc), found = names2.filter((n22) => nl.nets.has(n22));
         showHighlight(ctx, found, nl);
         if (!found.length) return null;
         const net = nl.nets.get(found[0]);
@@ -132429,7 +132460,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           highlightIds(ctx, null);
           return;
         }
-        const n22 = nl || netlist(ctx.doc);
+        const n22 = nl || netlistCached(ctx.doc);
         const ids = /* @__PURE__ */ new Set();
         for (const k of keys) for (const id of netHighlightIds(ctx.doc, k, n22)) ids.add(id);
         highlightIds(ctx, ids, keys);
@@ -223396,6 +223427,12 @@ var init_netchains = __esm({
 function addMsgHook(h3) {
   (msgHookList || (msgHookList = [])).push(h3);
 }
+function scheduleMsgPanel() {
+  if (!msgPending) msgPending = window.setTimeout(() => {
+    msgPending = 0;
+    updateMsgPanel();
+  }, 0);
+}
 function updateMsgPanel() {
   const doc2 = E.kdoc;
   const P5 = window.PcbTools;
@@ -223654,7 +223691,7 @@ function footprintMsgPanel(doc2) {
     { title: `Doc: ${kidText("descr")}`, value: `Keywords: ${kidText("tags")}` }
   ];
 }
-var msgHookList, lastKey4, settingsSrc, settings2, measureCtx2, sizesSrc, sizes;
+var msgHookList, lastKey4, settingsSrc, settings2, msgPending, measureCtx2, sizesSrc, sizes;
 var init_msgpanel = __esm({
   "web/domains/pcb/editor/msgpanel.ts"() {
     "use strict";
@@ -223670,6 +223707,7 @@ var init_msgpanel = __esm({
     lastKey4 = "";
     settingsSrc = void 0;
     settings2 = null;
+    msgPending = 0;
     measureCtx2 = null;
     sizesSrc = void 0;
     sizes = null;
@@ -223858,7 +223896,7 @@ function drawCanvas() {
   const force = E.renderFull === "rest" || E.renderFull === "zoomEnd" ? E.renderFull : E.renderFull !== false;
   E.renderFull = false;
   if (force && E.comments && E.comments.length) drawComments();
-  updateMsgPanel();
+  scheduleMsgPanel();
   const localSelection = canvasSelection();
   const peers = peerPaintIds(E.kdoc);
   const selected2 = peers.selected.size ? /* @__PURE__ */ new Set([...localSelection || [], ...peers.selected]) : localSelection;
@@ -237324,7 +237362,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     return id ? ctx.doc.items.get(id) || null : null;
   }
   var KICAD_BASE_VERSION2 = "10.99.0";
-  var SEXPR_SCHEMATIC_FILE_VERSION2 = 20261106;
+  var SEXPR_SCHEMATIC_FILE_VERSION2 = 20261130;
   var GENERATOR_VERSION2 = KICAD_BASE_VERSION2.split(".").slice(0, 2).join(".");
   var REF_PREFIX_FIELD2 = "Reference Prefix";
   var str22 = (v) => v === void 0 || v === null ? "" : String(v);

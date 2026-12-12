@@ -9,6 +9,7 @@ const K = globalThis.KiCadCanvas, sch = globalThis.CollabTools.sch, _ = sch._, I
 const { kid, kids, str, num, atOf, ptsOf } = K;
 // GetMajorMinorVersion(): what every writer puts in (generator_version …) (canvas/format-version.ts GENERATOR_VERSION)
 const GENERATOR_VERSION = /KICAD_BASE_VERSION = "(\d+\.\d+)/.exec(fs.readFileSync(require("./web-path").webPath("canvas/version.ts"), "utf8"))[1];
+const SCH_VERSION = /SEXPR_SCHEMATIC_FILE_VERSION = (\d+)/.exec(fs.readFileSync(require("./web-path").webPath("canvas/format-version.ts"), "utf8"))[1];
 
 const SHEET = `(kicad_sch (version 20250114) (generator "eeschema") (generator_version "9.0") (uuid "root-uuid") (paper "A4")
   (lib_symbols
@@ -1005,7 +1006,7 @@ test("copy: the desktop's clipboard format — (lib_symbols …) then the items,
   const trees = K.parseAll(text); assert.deepStrictEqual(trees.map((t) => t[0]), ["lib_symbols", "symbol", "wire", "label"]);
   assert.strictEqual(K.uuidOf(trees[1]), "s1", "copied items keep their identity on the clipboard (paste renews it)");
   const wrapped = sch.clipboardText(d, [d.items.get("l1")], { wrap: true });
-  assert.ok(wrapped.startsWith(`(kicad_sch (version 20261106) (generator "eeschema") (generator_version "${GENERATOR_VERSION}")\n(label "NETA"`), wrapped);
+  assert.ok(wrapped.startsWith(`(kicad_sch (version ${SCH_VERSION}) (generator "eeschema") (generator_version "${GENERATOR_VERSION}")\n(label "NETA"`), wrapped);
   assert.deepStrictEqual(K.parseDoc(wrapped).items.get("l1").kind, "label");
   const parsed = sch.parseClipboard(text); assert.strictEqual(parsed.nodes.length, 3); assert.strictEqual(parsed.libs.length, 1);
   assert.strictEqual(sch.parseClipboard("hello world"), null); assert.strictEqual(sch.parseClipboard(""), null);
