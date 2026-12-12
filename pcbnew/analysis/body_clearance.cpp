@@ -689,14 +689,14 @@ std::optional<std::vector<BODY_SOLID>> PartSolids( const std::string& aLib, cons
         if( rx( name, "Horizontal" ) && fab )
         {
             const BOX& f = *fab;
-            double far = along ? ( std::fabs( f.y0 - cy ) > std::fabs( f.y1 - cy ) ? f.y0 : f.y1 )
+            double far_ = along ? ( std::fabs( f.y0 - cy ) > std::fabs( f.y1 - cy ) ? f.y0 : f.y1 )
                                : ( std::fabs( f.x0 - cx ) > std::fabs( f.x1 - cx ) ? f.x0 : f.x1 );
-            double nearE = along ? ( far == f.y0 ? f.y1 : f.y0 ) : ( far == f.x0 ? f.x1 : f.x0 );
-            double split = nearE + ( far - nearE ) * 0.55;
+            double nearE = along ? ( far_ == f.y0 ? f.y1 : f.y0 ) : ( far_ == f.x0 ? f.x1 : f.x0 );
+            double split = nearE + ( far_ - nearE ) * 0.55;
             BOX    pb = along ? BOX{ f.x0, std::min( nearE, split ), f.x1, std::max( nearE, split ) }
                               : BOX{ std::min( nearE, split ), f.y0, std::max( nearE, split ), f.y1 };
-            BOX    tb = along ? BOX{ f.x0, std::min( split, far ), f.x1, std::max( split, far ) }
-                              : BOX{ std::min( split, far ), f.y0, std::max( split, far ), f.y1 };
+            BOX    tb = along ? BOX{ f.x0, std::min( split, far_ ), f.x1, std::max( split, far_ ) }
+                              : BOX{ std::min( split, far_ ), f.y0, std::max( split, far_ ), f.y1 };
             out.push_back( prism( tb, 0, 1.3 ) );
             out.push_back( prism( pb, 0, 4.4 ) );
             thtLeads( pads, 1.5, out );
@@ -2211,7 +2211,7 @@ FOLD_MODEL FoldModel( const BOARD* aBoard, const std::vector<BEND_AREA>& bends, 
             FOLD_BEND& b = B[bi];
             int        lo = sides[bi][0], hi = sides[bi][1];
 
-            if( b.near >= 0 )
+            if( b.near_ >= 0 )
                 continue;
 
             int farSide;
@@ -2232,8 +2232,8 @@ FOLD_MODEL FoldModel( const BOARD* aBoard, const std::vector<BEND_AREA>& bends, 
                 continue;
             }
 
-            b.near = r;
-            b.far = farSide;
+            b.near_ = r;
+            b.far_ = farSide;
             m.regions[farSide].motion = compose( m.regions[r].motion, beyond( b ) );
             m.regions[farSide].via = m.regions[r].via;
             m.regions[farSide].via.push_back( !b.name.empty() ? b.name : b.id );
@@ -2244,7 +2244,7 @@ FOLD_MODEL FoldModel( const BOARD* aBoard, const std::vector<BEND_AREA>& bends, 
 
     for( const FOLD_BEND& b : B )
     {
-        if( b.near < 0 )
+        if( b.near_ < 0 )
             m.warnings.push_back( ( !b.name.empty() ? b.name : std::string( "A bend" ) )
                                   + " does not join two pieces of the board (it does not cross the flex from edge "
                                     "to edge), so nothing folds there." );
@@ -2297,8 +2297,8 @@ BV3 FoldPoint( const FOLD_MODEL& m, double x, double y, double z )
     {
         size_t bi = (size_t) ( -g - 2 );
 
-        if( bi < m.bends.size() && m.bends[bi].near >= 0 )
-            return applyR( m.regions[m.bends[bi].near].motion, rollPoint( m.bends[bi], x, y, z ) );
+        if( bi < m.bends.size() && m.bends[bi].near_ >= 0 )
+            return applyR( m.regions[m.bends[bi].near_].motion, rollPoint( m.bends[bi], x, y, z ) );
     }
 
     return { x, y, z };

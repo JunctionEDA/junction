@@ -18,6 +18,7 @@
 // router/route.ts, lines 2139 to 2365: the ladder's rescue rungs, its feedback to the global plan, the search on half
 // the grid pitch, and the pass that takes vias out again.
 
+#include <unordered_set>
 #include "ar_router.h"
 #include "ar_ladder.h"
 #include "ar_router_util.h"
@@ -873,7 +874,7 @@ bool Router::fineLay( const ConnP& conn )
             used += o->feat->vias;
     }
 
-    double maxVias = std::min( { gd.maxVias - used, viaCap, !opts.maxViasPerConnection ? INF : std::max( 0.0, *opts.maxViasPerConnection ) } );
+    double maxVias = std::min( { viaBudget( *conn, gd ) - used, viaCap, !opts.maxViasPerConnection ? INF : std::max( 0.0, *opts.maxViasPerConnection ) } );
 
     if( extraVias && maxVias >= 1 && maxVias < INF )
         maxVias += extraVias;

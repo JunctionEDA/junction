@@ -77,8 +77,8 @@ double maxH( const Lane& F, double lo, double hi, double rs )
 
         if( i0 <= i1 )
         {
-            const double far = std::fabs( i0 - tf ) > std::fabs( i1 - tf ) ? i0 : i1;
-            h = std::max( h, F.a + std::fabs( far - tf ) / rs );
+            const double far_ = std::fabs( i0 - tf ) > std::fabs( i1 - tf ) ? i0 : i1;
+            h = std::max( h, F.a + std::fabs( far_ - tf ) / rs );
         }
     }
 
@@ -716,12 +716,12 @@ std::vector<int> minCostFlow( int n, const std::vector<std::array<double, 4>>& e
     return out;
 }
 
-FanResult fanout( const std::vector<FanRow>& rows, Jobs& jobs, const FanCtx& ctx, double depth, double spread, bool small )
+FanResult fanout( const std::vector<FanRow>& rows, Jobs& jobs, const FanCtx& ctx, double depth, double spread, bool isSmall )
 {
     Book               book;
     std::vector<Boxed> boxed;
 
-    if( small )   // every via escape small, as the AI's hand fan-out of a 0.4 mm QFN has it
+    if( isSmall )   // every via escape small, as the AI's hand fan-out of a 0.4 mm QFN has it
     {
         for( auto& [name, j] : jobs )
         {
@@ -901,7 +901,7 @@ FanResult fanout( const std::vector<FanRow>& rows, Jobs& jobs, const FanCtx& ctx
 
         for( const FanJobP& j : rj )
         {
-            if( j->near >= shortD )
+            if( j->near_ >= shortD )
                 active.push_back( j );
         }
 

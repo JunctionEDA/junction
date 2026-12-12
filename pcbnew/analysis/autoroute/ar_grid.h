@@ -174,7 +174,7 @@ Box    bboxOf( const Shape& s );
 
 /// Add (sign = 1) or take away (sign = -1) a shape grown by `grow` in an occupancy map.
 void stamp( const Grid& G, U16& map, const Shape& s, double grow, int sign );
-void stamp( const Grid& G, U16& map, const Shape& s, double grow, int sign, double far, const U8* near );
+void stamp( const Grid& G, U16& map, const Shape& s, double grow, int sign, double far_, const U8* near_ );
 
 /// Scan-fill a polygon: calls span(ix0, ix1, iy) for the runs of cell centres inside it.
 void fillPoly( const Grid& G, const std::vector<Pt>& pts, const std::function<void( int, int, int )>& span );

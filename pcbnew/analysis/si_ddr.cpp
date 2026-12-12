@@ -251,20 +251,20 @@ DDR_RESULT DdrTiming( const PHYSICS& m, const DDR_OPTIONS& o )
 
     const auto& tvAll = timingTable();
     const auto& tv = tvAll.count( family ) ? tvAll.at( family ) : tvAll.at( "ddr3" );
-    int         near = tv.begin()->first;
+    int         near_ = tv.begin()->first;
 
     for( auto& [k, v] : tv )
-        if( std::abs( k - rate ) < std::abs( near - rate ) )
-            near = k;
+        if( std::abs( k - rate ) < std::abs( near_ - rate ) )
+            near_ = k;
 
-    const std::array<double, 4>& base = tv.at( near );
+    const std::array<double, 4>& base = tv.at( near_ );
     DDR_RESULT                   out;
     out.timing.tDs = o.tDsPs ? *o.tDsPs : base[0];
     out.timing.tDh = o.tDhPs ? *o.tDhPs : base[1];
     out.timing.tIs = o.tIsPs ? *o.tIsPs : base[2];
     out.timing.tIh = o.tIhPs ? *o.tIhPs : base[3];
     out.timing.source = std::string( ( o.tDsPs && *o.tDsPs ) || ( o.tIsPs && *o.tIsPs ) ? "given, else " : "" )
-                        + "JEDEC " + Upper( family ) + "-" + std::to_string( near )
+                        + "JEDEC " + Upper( family ) + "-" + std::to_string( near_ )
                         + " base values (no slew derating)";
 
     if( family == "ddr4" || family == "lpddr4" )

@@ -18,6 +18,7 @@
 // router/route.ts, lines 1701 to 1892: mitred corners, laying a found route and taking one up again, and which
 // routes to take up for a connection that cannot get through.
 
+#include <unordered_set>
 #include "ar_router.h"
 #include "ar_ripcut.h"
 #include "ar_router_util.h"
@@ -768,7 +769,7 @@ std::optional<std::vector<ConnP>> Router::cutForInner( const ConnP& conn, const 
     const int        cx[2] = { (int) jsRound( ( conn->a->p[0] - G.ox ) / G.g ), (int) jsRound( ( conn->b->p[0] - G.ox ) / G.g ) },
                      cy[2] = { (int) jsRound( ( conn->a->p[1] - G.oy ) / G.g ), (int) jsRound( ( conn->b->p[1] - G.oy ) / G.g ) };
     const int        span = std::max( std::abs( cx[0] - cx[1] ), std::abs( cy[0] - cy[1] ) );
-    const bool       vias = allowVias && gd.allowVias && gd.maxVias > 0 && !( opts.maxViasPerConnection && *opts.maxViasPerConnection <= 0 )
+    const bool       vias = allowVias && gd.allowVias && viaBudget( *conn, gd ) > 0 && !( opts.maxViasPerConnection && *opts.maxViasPerConnection <= 0 )
                             && std::count_if( rt.begin(), rt.end(), []( uint8_t r ) { return r != 0; } ) > 1;
 
     for( int mg : { (int) std::max( 40.0, jsRound( span * 0.5 ) ), std::max( G.W, G.H ) } )

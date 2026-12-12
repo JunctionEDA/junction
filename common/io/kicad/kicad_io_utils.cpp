@@ -19,6 +19,7 @@
 
 #include "io/kicad/kicad_io_utils.h"
 
+#include <span>
 #include <algorithm>
 
 #include <wx/buffer.h>
@@ -534,6 +535,9 @@ static const TOKEN_VERSION SCHEMATIC_TOKEN_VERSIONS[] = {
     // 20261025  Reference image rotation and opacity
     { "opacity", 20261025 },
     { "rotate", 20261025 },
+    // 20261123  Stacked pin number display modes
+    { "number_display", 20261123 },
+    { "stack_icon_on_name", 20261123 },
 };
 
 static const TOKEN_VERSION SYMBOL_LIB_TOKEN_VERSIONS[] = {
@@ -607,6 +611,9 @@ static const TOKEN_VERSION SYMBOL_LIB_TOKEN_VERSIONS[] = {
     // token sits in.  The token therefore carries the newest of those versions: a file that
     // uses custom properties at all is written at a version every one of them fits in.
     { "custom_property", 20261106 },
+    // 20261123  Stacked pin number display modes
+    { "number_display", 20261123 },
+    { "stack_icon_on_name", 20261123 },
 };
 
 static const TOKEN_VERSION BOARD_TOKEN_VERSIONS[] = {
@@ -793,6 +800,30 @@ static const TOKEN_VERSION SYMBOL_LIB_VALUE_ATOM_VERSIONS[] = {
     { "demorgan", 20250324 },
 };
 
+/*
+ * Tokens that are old on their own but new inside one parent: line endings were written for
+ * arcs since 20260818 and only reached elliptical arcs in 20261130, and rule areas took
+ * per-variant instances in 20261113.  An older parser rejects them in that parent.
+ */
+struct NESTED_TOKEN_VERSION
+{
+    const char* m_parent;
+    const char* m_token;
+    int         m_version;
+};
+
+static const NESTED_TOKEN_VERSION SCHEMATIC_NESTED_TOKEN_VERSIONS[] = {
+    { "rule_area", "instances", 20261113 },
+    { "rule_area", "variant", 20261113 },
+    { "ellipse_arc", "start_shape", 20261130 },
+    { "ellipse_arc", "end_shape", 20261130 },
+};
+
+static const NESTED_TOKEN_VERSION SYMBOL_LIB_NESTED_TOKEN_VERSIONS[] = {
+    { "ellipse_arc", "start_shape", 20261130 },
+    { "ellipse_arc", "end_shape", 20261130 },
+};
+
 static const VERSION_FEATURE SCHEMATIC_VERSION_FEATURES[] = {
     { 20200512, "Add support for exclude from BOM." },
     { 20200602, "Add support for exclude from board." },
@@ -831,6 +862,9 @@ static const VERSION_FEATURE SCHEMATIC_VERSION_FEATURES[] = {
     { 20261015, "Custom user properties for shapes" },
     { 20261025, "Reference image rotation and opacity" },
     { 20261106, "Custom user properties for pins and sheet pins" },
+    { 20261113, "Rule area variants" },
+    { 20261123, "Stacked pin number display modes" },
+    { 20261130, "Line endings on elliptical arcs" },
 };
 
 static const VERSION_FEATURE SYMBOL_LIB_VERSION_FEATURES[] = {
@@ -850,6 +884,8 @@ static const VERSION_FEATURE SYMBOL_LIB_VERSION_FEATURES[] = {
     { 20260830, "Custom user properties" },
     { 20261015, "Custom user properties for shapes" },
     { 20261106, "Custom user properties for pins and sheet pins" },
+    { 20261123, "Stacked pin number display modes" },
+    { 20261130, "Line endings on elliptical arcs" },
 };
 
 static const VERSION_FEATURE BOARD_VERSION_FEATURES[] = {
@@ -1058,6 +1094,16 @@ FORMAT_VERSION_REQUIREMENT MinimumFileFormatVersion( const std::string& aBody,
     const std::unordered_map<std::string_view, int>& tokens = tokenTable( aDomain );
     const std::unordered_map<std::string_view, int>& values = valueAtomTable( aDomain );
 
+    std::span<const NESTED_TOKEN_VERSION> nested;
+
+    if( aDomain == FILE_FORMAT_DOMAIN::SCHEMATIC )
+        nested = SCHEMATIC_NESTED_TOKEN_VERSIONS;
+    else if( aDomain == FILE_FORMAT_DOMAIN::SYMBOL_LIB )
+        nested = SYMBOL_LIB_NESTED_TOKEN_VERSIONS;
+
+    // The open lists, innermost last (an unnamed list holds an empty name)
+    std::vector<std::string_view> open;
+
     FORMAT_VERSION_REQUIREMENT requirement;
 
     auto require =
@@ -1092,20 +1138,40 @@ FORMAT_VERSION_REQUIREMENT MinimumFileFormatVersion( const std::string& aBody,
 
         if( ch == '(' )
         {
-            size_t j = i + 1;
+            size_t           j = i + 1;
+            std::string_view token;
 
             if( j < n && isTokenStart( aBody[j] ) )
             {
                 while( j < n && isTokenChar( aBody[j] ) )
                     ++j;
 
-                const std::string_view token( aBody.data() + i + 1, j - i - 1 );
+                token = std::string_view( aBody.data() + i + 1, j - i - 1 );
 
                 if( auto it = tokens.find( token ); it != tokens.end() )
                     require( it->second, versionFeature( aDomain, it->second ) );
+
+                if( !open.empty() )
+                {
+                    for( const NESTED_TOKEN_VERSION& entry : nested )
+                    {
+                        if( open.back() == entry.m_parent && token == entry.m_token )
+                            require( entry.m_version, versionFeature( aDomain, entry.m_version ) );
+                    }
+                }
             }
 
+            open.push_back( token );
             i = j;
+            continue;
+        }
+
+        if( ch == ')' )
+        {
+            if( !open.empty() )
+                open.pop_back();
+
+            ++i;
             continue;
         }
 

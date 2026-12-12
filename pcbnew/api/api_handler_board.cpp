@@ -51,6 +51,7 @@
 #include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
 #include <widgets/appearance_controls.h>
+#include <widgets/mdw_member_index.h>
 
 #include <api/common/types/base_types.pb.h>
 
@@ -769,6 +770,7 @@ HANDLER_RESULT<RunActionResponse> API_HANDLER_BOARD::handleRunAction(
         return tl::unexpected( *busy );
 
     RunActionResponse response;
+    MDW_SILENT_SAVE silent;
 
     // No parameter: the action keeps its own (layerBottom -> B.Cu). Passing `true` here was left
     // over from the old aNow argument and overrode it (KiCad #26073).

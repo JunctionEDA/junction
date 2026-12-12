@@ -547,6 +547,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     toolsMenu->Add( PCB_ACTIONS::testpointManager );
     toolsMenu->Add( PCB_ACTIONS::enclosureFromBoard );
     toolsMenu->Add( PCB_ACTIONS::reuseLayout );
+    toolsMenu->Add( PCB_ACTIONS::layoutCandidates );
 
     if( ADVANCED_CFG::GetCfg().m_EnableGenerators )
     {
@@ -568,6 +569,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
 
     toolsMenu->AppendSeparator();
     toolsMenu->Add( PCB_ACTIONS::collect3DModels );
+    toolsMenu->Add( PCB_ACTIONS::extract3DModels );
 
     toolsMenu->AppendSeparator();
     toolsMenu->Add( PCB_ACTIONS::boardReannotate );

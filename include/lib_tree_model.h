@@ -161,6 +161,11 @@ public:
     /// ("lcsc", "mouser", "digikey", "farnell") or a library kind ("official", "project",
     /// "dblib").  Empty uses the adapter's tag for the item's library, if any.
     wxString                     m_Origin;
+    /// Children were matched by an outside search; they skip local scoring and keep their order
+    bool                         m_IsExternalResultsGroup;
+
+    /// Shown greyed because it cannot be chosen here
+    bool                         m_Unavailable;
 
 protected:
     std::vector<SEARCH_TERM> m_sourceSearchTerms;

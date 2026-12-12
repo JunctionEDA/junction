@@ -26,7 +26,7 @@ export function shapeFor(here: string[], rest: string[]): string {
   return "passive";
 }
 
-export function globalizeLabels(doc: any, h: { added: (doc: any, node: any) => any; removed: (doc: any, it: any) => any }, opts: { names?: string[]; all?: boolean } = {}): { changes: any[]; converted: string[]; ids: string[] } {
+export function globalizeLabels(doc: any, h: { added: (doc: any, node: any) => any; removed: (doc: any, it: any) => any }, opts: { names?: string[]; all?: boolean; kind?: "global_label" | "hierarchical_label" } = {}): { changes: any[]; converted: string[]; ids: string[] } {
   const s = SCH(), k = K(); if (!s) throw new ToolError("The schematic tools are not loaded.");
   const wires: { it: any; a: number[]; b: number[] }[] = [], labels: any[] = [], pinAt = new Map<string, { ref: string; type: string }[]>(), junctions = new Set<string>(); let sheets = 0;
   for (const it of doc.items.values() as Iterable<any>) {
@@ -57,6 +57,14 @@ export function globalizeLabels(doc: any, h: { added: (doc: any, node: any) => a
     if (stays) fixedNames.add(k.str(l.node[1]));
   }
   const changes: any[] = [], converted: string[] = [], ids: string[] = [];
+  const kind = opts.kind === "hierarchical_label" ? "hierarchical_label" : "global_label";
+  // the ports of a sub-sheet: a global label of one of the names becomes a hierarchical one where it stands, shape kept
+  if (kind === "hierarchical_label" && want) for (const l of labels) {
+    if (l.kind !== "global_label" || !want.has(k.str(l.node[1]))) continue;
+    const at = k.atOf(l.node); const node = s._.labelNode(kind, k.str(l.node[1]), [at[0], at[1]], at[2] || 0);
+    const was = k.kid(l.node, "shape"), sh = node.find((c: any) => Array.isArray(c) && c[0] === "shape"); if (sh && was) sh[1] = k.str(was[1]);
+    changes.push(h.removed(doc, l)); const c = h.added(doc, node); changes.push(c); ids.push(l.id, c.id); converted.push(k.str(l.node[1]));
+  }
   for (const l of labels) {
     if (l.kind !== "label") continue; const text = k.str(l.node[1]); if ((want && !want.has(text)) || fixedNames.has(text)) continue;
     if (!opts.all && !want && (count.get(text) || 0) < 2 && !sheets) continue;      // a name used once on a single sheet goes nowhere: it names its wire
@@ -80,7 +88,7 @@ export function globalizeLabels(doc: any, h: { added: (doc: any, node: any) => a
       }
     } else if (!here.length) continue;      // a label in free space
     const rest = (netTypes.get(text) || []).slice(); for (const t of here) { const j = rest.indexOf(t); if (j >= 0) rest.splice(j, 1); }
-    const node = s._.labelNode("global_label", text, place, turn); const sh = node.find((c: any) => Array.isArray(c) && c[0] === "shape"); if (sh) sh[1] = shapeFor(here, rest);
+    const node = s._.labelNode(kind, text, place, turn); const sh = node.find((c: any) => Array.isArray(c) && c[0] === "shape"); if (sh) sh[1] = shapeFor(here, rest);
     changes.push(h.removed(doc, l)); const c = h.added(doc, node); changes.push(c); ids.push(l.id, c.id); converted.push(text);
   }
   return { changes, converted, ids };

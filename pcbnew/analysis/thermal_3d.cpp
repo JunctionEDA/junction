@@ -1218,10 +1218,10 @@ json Thermal3dSolve( const THERMAL3D_INPUT& aIn, const json& r )
                 }
             }
 
-            double near = resolution == "coarse" ? 0.5 : resolution == "normal" ? 0.25 : 0.15;
-            double far = resolution == "coarse" ? 2.0 : resolution == "normal" ? 1.0 : 0.6;
-            std::vector<std::array<double, 3>> ref = { { 0, 2, near } };
-            return buildLines( 0, top, lv, ref, far, resolution == "coarse" ? 0.04 : 0.012 );
+            double near_ = resolution == "coarse" ? 0.5 : resolution == "normal" ? 0.25 : 0.15;
+            double far_ = resolution == "coarse" ? 2.0 : resolution == "normal" ? 1.0 : 0.6;
+            std::vector<std::array<double, 3>> ref = { { 0, 2, near_ } };
+            return buildLines( 0, top, lv, ref, far_, resolution == "coarse" ? 0.04 : 0.012 );
         };
 
         if( topMax > 0 )

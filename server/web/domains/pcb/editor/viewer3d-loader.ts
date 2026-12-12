@@ -51,14 +51,34 @@ let loading: Promise<Viewer3DGlobal> | null = null;
 
 function viewerGlobal(): Viewer3DGlobal | undefined { return (window as unknown as { KiCadViewer3D?: Viewer3DGlobal }).KiCadViewer3D; }
 
-/** Fetch the viewer bundle once; its URL carries the same cache-busting version as the editor's own script. */
+/** The viewer bundle's URL: it carries the same cache-busting version as the editor's own script. */
+function viewerUrl(): string {
+  const own = document.querySelector<HTMLScriptElement>('script[src*="/static/dist/editor.js"]');
+  const query = own ? (own.getAttribute("src") || "").split("?")[1] : "";
+  return "/static/dist/viewer3d.js" + (query ? "?" + query : "");
+}
+
+// With a board open and the page idle, the browser is told the bundle will be wanted (a low-priority fetch into its
+// cache, not run), so the first Alt+3 after a release does not wait for the download.
+let hinted = false;
+function hintViewer(): void {
+  if (hinted || viewerGlobal() || loading || !boardDoc()) return;
+  hinted = true;
+  const l = document.createElement("link"); l.rel = "prefetch"; l.as = "script"; l.href = viewerUrl(); document.head.appendChild(l);
+}
+{
+  const idle = (fn: () => void): void => { const ric = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback; if (ric) ric(fn, { timeout: 10000 }); else setTimeout(fn, 3000); };
+  let timer = 0;
+  const later = (): void => { if (hinted || timer) return; timer = window.setTimeout(() => { timer = 0; idle(hintViewer); }, 2500); };
+  setTimeout(() => { later(); const stop = app.subscribe(() => { if (hinted) stop(); else later(); }); }, 0);
+}
+
+/** Fetch the viewer bundle once. */
 export function loadViewer(): Promise<Viewer3DGlobal> {
   const ready = viewerGlobal(); if (ready) return Promise.resolve(ready);
   if (loading) return loading;
   loading = new Promise<Viewer3DGlobal>((resolve, reject) => {
-    const own = document.querySelector<HTMLScriptElement>('script[src*="/static/dist/editor.js"]');
-    const query = own ? (own.getAttribute("src") || "").split("?")[1] : "";
-    const s = document.createElement("script"); s.src = "/static/dist/viewer3d.js" + (query ? "?" + query : "");
+    const s = document.createElement("script"); s.src = viewerUrl();
     s.onload = () => { const g = viewerGlobal(); if (g) resolve(g); else reject(new Error("viewer3d.js did not register")); };
     s.onerror = () => reject(new Error("could not load viewer3d.js"));
     document.head.appendChild(s);

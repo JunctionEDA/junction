@@ -39,6 +39,12 @@
 #include "dialog_tools_menu.h"
 #include "dialog_enclosure.h"
 #include "dialog_layout_reuse.h"
+#include "dialog_layout_candidates.h"
+#include "analysis_json.h"
+#include <collab/collab_session.h>
+#include <widgets/wx_infobar.h>
+#include <wx/weakref.h>
+#include <wx/app.h>
 #include "collab/pcb_collab_tool.h"
 #include "off_grid.h"
 #include "board_extras.h"
@@ -611,7 +617,133 @@ int BOARD_ANALYSIS_TOOL::Requirements( const TOOL_EVENT& aEvent )
             frame->GetToolManager()->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &items );
     };
 
+    host.runAssertions = [frame]( const nlohmann::json& aRequest )
+    {
+        nlohmann::json rq = aRequest;
+        rq["kind"] = "design_assertions";
+        return ANALYSIS::RunAnalysisJson( frame->GetBoard(), rq );
+    };
+    host.showItems = [frame]( const std::vector<std::string>& aIds, const std::optional<std::pair<double, double>>& aAt )
+    {
+        EDA_ITEMS items;
+
+        for( const std::string& id : aIds )
+        {
+            BOARD_ITEM* it = frame->GetBoard()->ResolveItem( KIID( id ), true );
+
+            if( it && it->Type() != PCB_NETINFO_T )
+                items.push_back( it );
+        }
+
+        frame->GetToolManager()->RunAction( ACTIONS::selectionClear );
+
+        if( !items.empty() )
+            frame->GetToolManager()->RunAction<EDA_ITEMS*>( ACTIONS::selectItems, &items );
+
+        if( aAt )
+            frame->FocusOnLocation( VECTOR2I( pcbIUScale.mmToIU( aAt->first ), pcbIUScale.mmToIU( aAt->second ) ) );
+    };
+
     DIALOG_REQUIREMENTS dlg( frame, project, host );
+    dlg.ShowModal();
+    return 0;
+}
+
+
+void BOARD_ANALYSIS_TOOL::AssertionsAfterSave()
+{
+    PCB_EDIT_FRAME*  frame = getEditFrame<PCB_EDIT_FRAME>();
+    PCB_COLLAB_TOOL* collab = m_toolMgr->GetTool<PCB_COLLAB_TOOL>();
+    wxString         project = collab ? collab->ProjectId() : wxString();
+    wxString         docId = collab ? collab->DocId() : wxString();
+
+    if( project.IsEmpty() || !frame )
+        return;
+
+    wxWeakRef<PCB_EDIT_FRAME> alive( frame );
+
+    // the requirements are read off the UI thread, the board is measured on it, the outcome is kept off it again
+    COLLAB_SESSION::Get().RunAsync(
+            [project, docId, alive]()
+            {
+                nlohmann::json list = ANALYSIS::FetchAssertions( project );
+
+                if( list.empty() || !wxTheApp )
+                    return;
+
+                wxTheApp->CallAfter(
+                        [project, docId, alive, list]()
+                        {
+                            if( !alive || !alive->GetBoard() )
+                                return;
+
+                            nlohmann::json rq = nlohmann::json::object();
+                            rq["kind"] = "design_assertions";
+                            rq["assertions"] = list;
+                            nlohmann::json run = ANALYSIS::RunAnalysisJson( alive->GetBoard(), rq );
+
+                            if( !run.is_object() || !run.contains( "results" ) || !run["results"].is_array() )
+                                return;
+
+                            // say which requirements fail, the ones this save broke first
+                            std::map<long long, bool> was;
+
+                            for( const nlohmann::json& r : list )
+                                if( r.contains( "was" ) )
+                                    was[r.value( "id", 0LL )] = r["was"].get<bool>();
+
+                            wxString broke, failing;
+                            int      failed = 0;
+
+                            for( const nlohmann::json& r : run["results"] )
+                            {
+                                if( r.value( "pass", false ) )
+                                    continue;
+
+                                failed++;
+                                wxString key = wxString::FromUTF8( r.value( "key", std::string() ) );
+                                auto     it = was.find( r.value( "id", 0LL ) );
+                                wxString& to = it != was.end() && it->second ? broke : failing;
+                                to << ( to.IsEmpty() ? wxS( "" ) : wxS( ", " ) ) << key;
+                            }
+
+                            if( !broke.IsEmpty() )
+                            {
+                                alive->GetInfoBar()->ShowMessageFor( wxString::Format( _( "Design assertions that now fail: %s (Inspect > Requirements... has the "
+                                                                                          "figures)." ), broke ),
+                                                                     10000, wxICON_WARNING );
+                            }
+                            else if( failed )
+                            {
+                                alive->SetStatusText( wxString::Format( _( "%d design assertions fail: %s" ), failed, failing ) );
+                            }
+
+                            COLLAB_SESSION::Get().RunAsync( [project, docId, run]() { ANALYSIS::KeepAssertionResults( project, docId, run ); } );
+                        } );
+            } );
+}
+
+
+int BOARD_ANALYSIS_TOOL::LayoutCandidates( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME*          frame = getEditFrame<PCB_EDIT_FRAME>();
+    PCB_SELECTION_TOOL*      selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+    PCB_COLLAB_TOOL*         collab = m_toolMgr->GetTool<PCB_COLLAB_TOOL>();
+    std::vector<std::string> refs;
+
+    if( frame->GetBoard()->Footprints().empty() )
+    {
+        frame->ShowInfoBarMsg( _( "Layout Candidates: the board has no footprints" ) );
+        return 0;
+    }
+
+    for( EDA_ITEM* it : selTool->GetSelection() )
+    {
+        if( it->Type() == PCB_FOOTPRINT_T )
+            refs.push_back( std::string( static_cast<FOOTPRINT*>( it )->GetReference().ToUTF8() ) );
+    }
+
+    DIALOG_LAYOUT_CANDIDATES dlg( frame, refs, collab ? collab->ProjectId() : wxString(), collab ? collab->DocId() : wxString() );
     dlg.ShowModal();
     return 0;
 }
@@ -656,6 +788,7 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::TestpointManager, PCB_ACTIONS::testpointManager.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::EnclosureFromBoard, PCB_ACTIONS::enclosureFromBoard.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ReuseLayout, PCB_ACTIONS::reuseLayout.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::LayoutCandidates, PCB_ACTIONS::layoutCandidates.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::Panelize, PCB_ACTIONS::panelize.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::AlignHolesToCentres, PCB_ACTIONS::alignHolesToCentres.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::OptimizeSwaps, PCB_ACTIONS::optimizeSwaps.MakeEvent() );

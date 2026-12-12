@@ -165,15 +165,24 @@ export function nestPolys(paths: Polys): { outer: Pt[]; holes: Pt[][] }[] {
   const areas = paths.map(shoelace);
   let big = 0; for (let i = 1; i < areas.length; i++) if (Math.abs(areas[i]) > Math.abs(areas[big])) big = i;
   const sign = Math.sign(areas[big]) || 1;
-  const outs: { outer: Pt[]; holes: Pt[][]; a: number }[] = [];
+  const outs: { outer: Pt[]; holes: Pt[][]; a: number; x0: number; y0: number; x1: number; y1: number }[] = [];
   const holes: Pt[][] = [];
-  paths.forEach((p, i) => { if (Math.sign(areas[i]) === sign) outs.push({ outer: p, holes: [], a: Math.abs(areas[i]) }); else holes.push(p); });
+  paths.forEach((p, i) => {
+    if (Math.sign(areas[i]) !== sign) { holes.push(p); return; }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of p) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+    outs.push({ outer: p, holes: [], a: Math.abs(areas[i]), x0, y0, x1, y1 });
+  });
+  // the smallest outer that holds the hole: tried smallest first, and only those whose box holds the point
+  const byArea = outs.slice().sort((a, b) => a.a - b.a);
+  const holder = (x: number, y: number): (typeof outs)[number] | null => {
+    for (const o of byArea) if (x >= o.x0 && x <= o.x1 && y >= o.y0 && y <= o.y1 && inside(o.outer, x, y)) return o;
+    return null;
+  };
   for (const h of holes) {
     // a point well inside the hole's first edge: the middle of the edge, nudged across it into the hole
     const mx = (h[0][0] + h[1 % h.length][0]) / 2, my = (h[0][1] + h[1 % h.length][1]) / 2;
-    let best: (typeof outs)[number] | null = null;
-    for (const o of outs) if (inside(o.outer, mx, my) && (!best || o.a < best.a)) best = o;
-    if (!best) for (const o of outs) if (inside(o.outer, h[0][0], h[0][1]) && (!best || o.a < best.a)) best = o;
+    const best = holder(mx, my) || holder(h[0][0], h[0][1]);
     if (best) best.holes.push(h);
   }
   return outs.map((o) => ({ outer: o.outer, holes: o.holes }));
@@ -256,9 +265,34 @@ export class Tris {
   }
 }
 
+/** A polygon with more corners than this (its holes included) is cut into tiles before it is triangulated. */
+const TILE_CORNERS = 1500;
+type Nested = { outer: Pt[]; holes: Pt[][] };
+/**
+ * A polygon cut along the middle of its box, and its halves again, until each piece is small: what
+ * SHAPE_POLY_SET::CacheTriangulation's partitioning (SHAPE_POLY_SET::partitionPolyIntoRegularCellGrid) is for.  Ear
+ * clipping joins every hole to the outline by searching the whole outline, so a pour or a solder mask with thousands
+ * of openings takes time with the square of its size in one piece and next to none in tiles.  The pieces cover
+ * exactly the polygon; a face is flat, so the cuts do not show.
+ */
+function tiles(p: Nested, depth = 0): Nested[] {
+  let n = p.outer.length; for (const h of p.holes) n += h.length;
+  if (n <= TILE_CORNERS || depth >= 12) return [p];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const q of p.outer) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+  const flat = [p.outer, ...p.holes], wide = x1 - x0 >= y1 - y0, mid = wide ? (x0 + x1) / 2 : (y0 + y1) / 2;
+  if (!((wide ? x1 - x0 : y1 - y0) > 0.01)) return [p];
+  const half = (lo: boolean): Pt[] => (wide
+    ? [[lo ? x0 - 1 : mid, y0 - 1], [lo ? mid : x1 + 1, y0 - 1], [lo ? mid : x1 + 1, y1 + 1], [lo ? x0 - 1 : mid, y1 + 1]]
+    : [[x0 - 1, lo ? y0 - 1 : mid], [x1 + 1, lo ? y0 - 1 : mid], [x1 + 1, lo ? mid : y1 + 1], [x0 - 1, lo ? mid : y1 + 1]]);
+  const out: Nested[] = [];
+  for (const lo of [true, false]) for (const piece of nestPolys(intersect(flat, [half(lo)]))) out.push(...tiles(piece, depth + 1));
+  return out.length ? out : [p];
+}
+
 /** ConvertPolygonToTriangles + addTopAndBottomTriangles: the polygons' caps at zTop (facing +Z) and zBot (facing −Z). */
 function caps(out: Tris, polys: Polys, zTop: number, zBot: number, top = true, bot = true): void {
-  for (const p of nestPolys(polys)) {
+  for (const p of nestPolys(polys).flatMap(tiles)) {
     const c2 = p.outer.map((q) => new Vector2(q[0], q[1])), h2 = p.holes.map((h) => h.map((q) => new Vector2(q[0], q[1])));
     const faces = ShapeUtils.triangulateShape(c2, h2);
     const all = p.outer.concat(...p.holes);
@@ -410,6 +444,28 @@ const isFrontLayer = (l: string): boolean => /^F\./.test(l);
  * board body, barrels and plugs are always built (the scene shows or hides them).
  */
 export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTIONS, enabled: (layer: string) => boolean = () => true): Board3D {
+  const b = boardBuilder(doc, opts);
+  for (const layer of b.layerOrder) if (enabled(layer) || b.always(layer)) b.build(layer);
+  return b.board3D;
+}
+
+/**
+ * board3D in steps, for a caller that builds a layer only when it is first shown (BOARD_ADAPTER builds the layers
+ * Is3dLayerEnabled names; a board's inner copper and user layers are most of its polygons and are not drawn until
+ * their Appearance row is on) or that draws between the steps.  `layerOrder` is every step in the order board3D
+ * takes them: "board" (the body), the copper layers top down, the technical layers, then "barrels" and "plugs".
+ * `build` adds a step's meshes to `board3D.meshes` (once) and returns them.
+ */
+export interface BoardBuilder {
+  board3D: Board3D;
+  layerOrder: string[];
+  /** a step that is built whether its layer is enabled or not (the body, the barrels, the plugs) */
+  always(layer: string): boolean;
+  built(layer: string): boolean;
+  build(layer: string): LayerMesh[];
+}
+
+export function boardBuilder(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTIONS): BoardBuilder {
   const stack = stack3D(doc, opts.thicknessScale);
   const full = boardModel(doc, (doc as unknown as { setupNode?: SNode | null }).setupNode || null);
   // render.show_zones: zone fills on copper and technical layers only when on (the masks keep theirs)
@@ -500,11 +556,12 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
   };
 
   // ---- the board body: m_boardWithHoles, −T/2 … T/2 (renderBoardBody's ApplyScalePosition)
+  const cavs = cavities3D(doc, stack, copper);
+  const buildBody = (): void => {
   let withHoles = subtract(subtract(board, TH_ODP), NPTH_ODP);
   for (const p of [CB_F, CB_B, CS_F, CS_B, BD_F, BD_B]) if (p.length) withHoles = subtract(withHoles, p);
   // cavities (fab/cavities.ts): the body is cut into slabs at each cavity's floor and ceiling, each slab less the
   // cavities that span it, so a pocket shows where embedded parts sit (Junction's; KiCad has no cavities)
-  const cavs = cavities3D(doc, stack, copper);
   if (!cavs.length) push("board", "body", withHoles, { top: stack.body / 2, bot: -stack.body / 2 }, "all");
   else {
     const T2 = stack.body / 2, zs = Array.from(new Set([T2, -T2, ...cavs.flatMap((c) => [c.lo, c.hi])])).filter((z) => z >= -T2 - 1e-9 && z <= T2 + 1e-9).sort((a, b) => a - b);
@@ -514,6 +571,7 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
       push("board", "body", cut.length ? subtract(withHoles, union(cut)) : withHoles, { top: hi, bot: lo }, "all");
     }
   }
+  };
   const cavityCut = (layer: string): Polys => {
     const cu = /\.Cu$/.test(layer), front = isFrontLayer(layer);
     const hit = cavs.filter((c) => (cu ? c.removed.includes(layer) : c.open && (c.side === "top") === front && /^[FB]\.(Mask|SilkS|Paste|Adhes)$/.test(layer)));
@@ -523,9 +581,7 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
   // ---- the layers (bgWorker's loop over the layer map, then the masks of renderSolderMaskLayer)
   const polysOf = new Map<string, Polys>();
   const get = (l: string): Polys => { let p = polysOf.get(l); if (!p) { p = layerPolys(m, l, log); polysOf.set(l, p); } return p; };
-  const maskWanted = opts.subtractMaskFromSilk || opts.differentiatePlatedCopper;
-  for (const layer of copper) {
-    if (!enabled(layer)) continue;
+  const buildCopper = (layer: string): void => {
     const raw = get(layer), z = layerZPos(stack, layer);
     // DrawCulled( showThickness, outerTH, viaHoles, anti_board )
     let faces = intersect(raw, board);
@@ -553,15 +609,12 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
       }
       if (out.length) push(layer, "offboard", subtract(union(out), isFrontLayer(layer) ? FRONT_OD : BACK_OD), z, "none");
     }
-  }
+  };
   // techLayerList: LSET::AllNonCuMask() less Edge.Cuts and Margin
-  for (const layer of TECH_LAYERS) {
-    if (layer === "Edge.Cuts" || layer === "Margin") continue;
+  const buildTech = (layer: string): void => {
     const mask = /\.Mask$/.test(layer);
-    if (!enabled(layer) && !(mask && maskWanted)) continue;
-    const raw = enabled(layer) ? get(layer) : [];
+    const raw = get(layer);
     if (mask) {
-      if (!enabled(layer)) continue;
       // renderSolderMaskLayer: the board, less the openings and the through holes, nonCopper thick from the face
       const front = layer === "F.Mask";
       const zPos = front ? stack.z.get("F.Mask")!.bot : stack.z.get("B.Mask")!.top;
@@ -571,7 +624,7 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
       // the via covers of generateViaCovers, drawn with the mask (DrawTop / DrawBot at 4 × the non-copper thickness)
       const cover = viaCovers(m, vias, stack, front, unitsPerMm, zPos, plating);
       if (cover.count) meshes.push({ layer, kind: "cover", tris: cover, zTop: zPos, zBot: zPos, polys: [] });
-      continue;
+      return;
     }
     const silk = /\.SilkS$/.test(layer);
     let faces = raw;
@@ -581,20 +634,39 @@ export function board3D(doc: FabDoc, opts: RenderOptions3D = DEFAULT_RENDER_OPTI
     const ct = cavityCut(layer); if (ct.length) faces = subtract(faces, ct);
     const kind: LayerKind = silk ? "silk" : /\.Paste$/.test(layer) ? "paste" : /\.Adhes$/.test(layer) ? "adhesive" : "user";
     push(layer, kind, faces, layerZPos(stack, layer), opts.copperThickness ? "all" : "holes");
-  }
+  };
 
   // ---- the hole barrels (generateViasAndPads) and the post-machining plugs (backfillPostMachine)
-  if (opts.platedBarrels) {
+  const buildBarrels = (): void => {
+    if (!opts.platedBarrels) return;
     const barrels = new Tris();
     complexHoles(barrels, m, vias, pads, stack, copper, doc, plating);
     const simple = simpleShells(vias, pads, m, plating, board);
     const zt = layerZPos(stack, "F.Cu").top, zb = layerZPos(stack, "B.Cu").bot;
     if (simple.length) slab(barrels, simple, zt, zb, "all");
     if (barrels.count) meshes.push({ layer: "barrels", kind: "barrels", tris: barrels, zTop: zt, zBot: zb, polys: simple });
-  }
-  const plugs = backfill(vias, pads, stack, copper, doc, plating);
-  if (plugs.count) meshes.push({ layer: "plugs", kind: "plugs", tris: plugs, zTop: stack.body / 2, zBot: -stack.body / 2, polys: [] });
-  return { stack, board, meshes, copper, bbox: bb, unitsPerMm };
+  };
+  const buildPlugs = (): void => {
+    const plugs = backfill(vias, pads, stack, copper, doc, plating);
+    if (plugs.count) meshes.push({ layer: "plugs", kind: "plugs", tris: plugs, zTop: stack.body / 2, zBot: -stack.body / 2, polys: [] });
+  };
+  const tech = TECH_LAYERS.filter((l) => l !== "Edge.Cuts" && l !== "Margin");
+  const fixed = new Set(["board", "barrels", "plugs"]), done = new Set<string>();
+  const isCopper = new Set(copper);
+  return {
+    board3D: { stack, board, meshes, copper, bbox: bb, unitsPerMm },
+    layerOrder: ["board", ...copper, ...tech, "barrels", "plugs"],
+    always: (layer) => fixed.has(layer),
+    built: (layer) => done.has(layer),
+    build(layer) {
+      if (done.has(layer)) return [];
+      done.add(layer);
+      const from = meshes.length;
+      if (layer === "board") buildBody(); else if (layer === "barrels") buildBarrels(); else if (layer === "plugs") buildPlugs();
+      else if (isCopper.has(layer)) buildCopper(layer); else if (tech.includes(layer)) buildTech(layer);
+      return meshes.slice(from);
+    },
+  };
 }
 
 /** The board's cavities in the 3D frame: each outline with the Z range it takes out (from the copper layers' Z, as the

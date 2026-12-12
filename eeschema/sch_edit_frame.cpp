@@ -63,6 +63,7 @@
 #include <project/project_file.h>
 #include <project/net_settings.h>
 #include <sch_edit_frame.h>
+#include <eeschema_helpers.h>
 #include <symbol_chooser_frame.h>
 #include <sch_painter.h>
 #include <sch_marker.h>
@@ -71,6 +72,9 @@
 #include <sch_rule_area.h>
 #include <variant_proxy_undo_item.h>
 #include <settings/settings_manager.h>
+#include <settings/common_settings.h>
+#include <widgets/mdw_library_notice.h>
+#include <widgets/mdw_status_pill.h>
 #include <advanced_config.h>
 #include <connectivity/conn_facade.h>
 #include <sim/simulator_frame.h>
@@ -94,6 +98,7 @@
 #include <tools/ee_grid_helper.h>
 #include <tools/ee_graphic_tool.h>
 #include <tools/sch_inspection_tool.h>
+#include <tools/sch_mdw_part_tool.h>
 #include <tools/sch_point_editor.h>
 #include <tools/sch_design_block_control.h>
 #include <sch_io/sch_io_mgr.h>
@@ -521,6 +526,15 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     updateTitle();
     m_toolManager->GetTool<SCH_NAVIGATE_TOOL>()->ResetHistory();
 
+    if( GetStatusBar() )
+    {
+        m_workspacePill = new MDW_STATUS_PILL( GetStatusBar() );
+        m_workspacePill->PlaceInStatusBar( 7 );
+        UpdateWorkspacePill();
+    }
+
+    m_libraryUpdates = WatchTeamLibraryUpdates( this );
+
     m_apiHandler = std::make_unique<API_HANDLER_SCH>( this );
     Pgm().GetApiServer().RegisterHandler( m_apiHandler.get() );
     subscribeConnectivity();
@@ -661,6 +675,9 @@ void SCH_EDIT_FRAME::OnCrossProbeFlashTimer( wxTimerEvent& aEvent )
 
 SCH_EDIT_FRAME::~SCH_EDIT_FRAME()
 {
+    // The loader hands this frame's schematic to callers, so it must not outlive the frame
+    EESCHEMA_HELPERS::SetSchEditFrame( nullptr );
+
     m_crossProbeFlashing = false;
     m_crossProbeFlashTimer.Stop();
 
@@ -799,6 +816,7 @@ void SCH_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new SCH_EDIT_TABLE_TOOL );
     m_toolManager->RegisterTool( new SCH_GROUP_TOOL );
     m_toolManager->RegisterTool( new SCH_INSPECTION_TOOL );
+    m_toolManager->RegisterTool( new SCH_MDW_PART_TOOL );
     m_toolManager->RegisterTool( new SCH_DESIGN_BLOCK_CONTROL );
     m_toolManager->RegisterTool( new SCH_EDITOR_CONTROL );
     m_toolManager->RegisterTool( new SCH_FIND_REPLACE_TOOL );
@@ -838,7 +856,7 @@ void SCH_EDIT_FRAME::setupUIConditions()
     ACTION_MANAGER*       mgr = m_toolManager->GetActionManager();
     SCH_EDITOR_CONDITIONS cond( this );
 
-    wxASSERT( mgr );
+    wxCHECK2( mgr, return );
 
     auto hasElements =
             [ this ] ( const SELECTION& aSel )
@@ -1246,6 +1264,11 @@ wxString SCH_EDIT_FRAME::GetFullScreenDesc() const
 
 void SCH_EDIT_FRAME::CreateDefaultScreens()
 {
+    // Resetting the schematic frees its hierarchy, so tools must let go of it first
+    if( m_toolManager )
+        m_toolManager->ResetTools( TOOL_BASE::SUPERMODEL_RELOAD );
+
+    releaseSchematic();
     m_schematic->CreateDefaultScreens();
     SetScreen( Schematic().RootScreen() );
 
@@ -1254,6 +1277,24 @@ void SCH_EDIT_FRAME::CreateDefaultScreens()
         SCH_SCREEN* screen = new SCH_SCREEN( m_schematic );
         SetScreen( screen );
     }
+}
+
+
+void SCH_EDIT_FRAME::destroySymbolFieldsTable()
+{
+    if( !m_symbolFieldsTableDialog )
+        return;
+
+    // A destroyed window lives on until the next idle, so it must stop reaching into the schematic now
+    m_symbolFieldsTableDialog->DetachFromSchematic();
+    m_symbolFieldsTableDialog->Destroy();
+    m_symbolFieldsTableDialog = nullptr;
+}
+
+
+void SCH_EDIT_FRAME::releaseSchematic()
+{
+    destroySymbolFieldsTable();
 }
 
 
@@ -1359,6 +1400,10 @@ bool SCH_EDIT_FRAME::canCloseWindow( wxCloseEvent& aEvent )
     if( !Kiway().PlayerClose( FRAME_SIMULATOR, false ) )   // Can close the simulator?
         return false;
 
+    // CvPcb saves its assignments back into this schematic, so it closes first and asks about unsaved ones
+    if( !Kiway().PlayerClose( FRAME_CVPCB, false ) )
+        return false;
+
     if( m_symbolFieldsTableDialog
         && !m_symbolFieldsTableDialog->Close( false ) ) // Can close the symbol fields table?
     {
@@ -1455,11 +1500,7 @@ void SCH_EDIT_FRAME::doCloseWindow()
         m_ercDialog = nullptr;
     }
 
-    if( m_symbolFieldsTableDialog )
-    {
-        m_symbolFieldsTableDialog->Destroy();
-        m_symbolFieldsTableDialog = nullptr;
-    }
+    destroySymbolFieldsTable();
 
     // Make sure local settings are persisted
     if( Prj().GetLocalSettings().ShouldAutoSave() )
@@ -1510,6 +1551,15 @@ void SCH_EDIT_FRAME::FocusSearch()
 SEVERITY SCH_EDIT_FRAME::GetSeverity( int aErrorCode ) const
 {
     return Schematic().ErcSettings().GetSeverity( aErrorCode );
+}
+
+
+bool SCH_EDIT_FRAME::HandleApiRequest( const std::string& aRequest, std::string& aResponse )
+{
+    if( !m_apiHandler )
+        return false;
+
+    return m_apiHandler->HandleInternalApiRequest( aRequest, aResponse );
 }
 
 
@@ -1699,11 +1749,7 @@ void SCH_EDIT_FRAME::ProjectChanged()
     SCH_BASE_FRAME::ProjectChanged();
 
     // Drop the symbol fields table so export paths re-bind to the new project (#22395).
-    if( m_symbolFieldsTableDialog )
-    {
-        m_symbolFieldsTableDialog->Destroy();
-        m_symbolFieldsTableDialog = nullptr;
-    }
+    destroySymbolFieldsTable();
 
     registerHistorySaver();
     m_designBlocksPane->ProjectChanged();
@@ -2008,6 +2054,23 @@ void SCH_EDIT_FRAME::AutoRotateItem( SCH_SCREEN* aScreen, SCH_ITEM* aItem )
 }
 
 
+void SCH_EDIT_FRAME::UpdateWorkspacePill()
+{
+    if( !m_workspacePill )
+        return;
+
+    // Resolved at each refresh, so moving to another sheet only needs the refresh
+    m_workspacePill->TrackProject( Prj().GetProjectFullName(),
+                                   Pgm().MdwFrameworkOrNull() != nullptr,
+                                   [this]() -> wxString
+                                   {
+                                       SCH_SCREEN* screen = GetScreen();
+
+                                       return screen ? screen->GetFileName() : wxString();
+                                   } );
+}
+
+
 void SCH_EDIT_FRAME::updateTitle()
 {
     SCH_SCREEN* screen = GetScreen();
@@ -2295,6 +2358,8 @@ void SCH_EDIT_FRAME::CommonSettingsChanged( int aFlags )
 {
     SCH_BASE_FRAME::CommonSettingsChanged( aFlags );
 
+    UpdateWorkspacePill();
+
     SCHEMATIC_SETTINGS& settings = Schematic().Settings();
 
     ShowAllIntersheetRefs( settings.m_IntersheetRefsShow );
@@ -2436,7 +2501,10 @@ void SCH_EDIT_FRAME::SetScreen( BASE_SCREEN* aScreen )
     // SetSheetNumberAndCount() dereferences the current sheet's screen, which is absent on the
     // unload paths that pass a null screen.
     if( aScreen )
+    {
         SetSheetNumberAndCount();
+        sendCurrentSheetPath();
+    }
 
     GetCanvas()->DisplaySheet( static_cast<SCH_SCREEN*>( aScreen ) );
 
@@ -2692,6 +2760,7 @@ void SCH_EDIT_FRAME::DisplayCurrentSheet()
     }
 
     updateTitle();
+    UpdateWorkspacePill();
 
     HardRedraw();   // Ensure all items are redrawn (especially the drawing-sheet items)
 
@@ -2709,6 +2778,12 @@ void SCH_EDIT_FRAME::DisplayCurrentSheet()
 
     m_schematic->OnSchSheetChanged();
 
+    sendCurrentSheetPath();
+}
+
+
+void SCH_EDIT_FRAME::sendCurrentSheetPath()
+{
     std::string sheetPath = TO_UTF8( GetCurrentSheet().PathAsString() );
     Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_SCH_SHEET_CHANGED, sheetPath, this );
 }
@@ -2837,11 +2912,7 @@ wxGenericTreeCtrl* SCH_EDIT_FRAME::GetNetNavigator()
 
 void SCH_EDIT_FRAME::onCloseSymbolFieldsTableDialog( wxCommandEvent& aEvent )
 {
-    if( m_symbolFieldsTableDialog )
-    {
-        m_symbolFieldsTableDialog->Destroy();
-        m_symbolFieldsTableDialog = nullptr;
-    }
+    destroySymbolFieldsTable();
 }
 
 
@@ -3415,6 +3486,12 @@ void SCH_EDIT_FRAME::SetSchematic( SCHEMATIC* aSchematic )
         ClearUndoRedoList();
         ClearRepeatItemsList();
         SetScreen( nullptr );
+
+        // Tools must let go of the outgoing schematic before it is freed
+        if( m_toolManager )
+            m_toolManager->ResetTools( TOOL_BASE::SUPERMODEL_RELOAD );
+
+        releaseSchematic();
         m_schematic->SetProject( nullptr );
 
         // Detach before the outgoing schematic (and its tracker) is freed.

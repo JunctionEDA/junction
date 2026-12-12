@@ -998,7 +998,7 @@ void check( const OJ& j, const KEY ( &keys )[N], const std::string& where, J& pr
         if( !k )
         {
             // the nearest known name, for the common slip of a letter or of the case
-            std::string near;
+            std::string near_;
             auto        lower = []( std::string v ) { for( char& c : v ) c = (char) std::tolower( (unsigned char) c ); return v; };
             std::string want = lower( it.key() );
             want.erase( std::remove( want.begin(), want.end(), '_' ), want.end() );
@@ -1006,11 +1006,11 @@ void check( const OJ& j, const KEY ( &keys )[N], const std::string& where, J& pr
             for( const KEY& c : keys )
             {
                 if( lower( c.name ) == want )
-                    near = c.name;
+                    near_ = c.name;
             }
 
             problems.push_back( { { "field", field },
-                                  { "message", "there is no option \"" + field + "\"" + ( near.empty() ? "" : "; did you mean \"" + where + near + "\"?" ) } } );
+                                  { "message", "there is no option \"" + field + "\"" + ( near_.empty() ? "" : "; did you mean \"" + where + near_ + "\"?" ) } } );
             continue;
         }
 
@@ -1164,8 +1164,8 @@ J AutorouteJson( const BOARD* aBoard, const J& aRequest )
 
     RouteOptions ropts = OptionsFromJson( opts );
 
-    if( ropts.pours.on )
-        AddConstraintCurrents( aBoard, ropts.pours );
+    // the currents size a supply's tracks whether or not pours are asked for (Router::ownWidth)
+    AddConstraintCurrents( aBoard, ropts.pours );
 
     RouteResult r = Route( *doc, ropts, progress, onRouter );
 

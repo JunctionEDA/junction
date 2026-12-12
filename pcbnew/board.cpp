@@ -1726,7 +1726,7 @@ void BOARD::BulkRemoveStaleTeardrops( BOARD_COMMIT& aCommit )
 void BOARD::Remove( BOARD_ITEM* aBoardItem, REMOVE_MODE aRemoveMode )
 {
     // find these calls and fix them!  Don't send me no stinking' nullptr.
-    wxASSERT( aBoardItem );
+    wxCHECK2( aBoardItem, return );
 
     // This is redundant with BOARD_COMMIT::Push but necessary to support SWIG interaction
     // until the SWIG API is completely removed (since it doesn't use the commit system)
@@ -3319,6 +3319,40 @@ void BOARD::SynchronizeNetsAndNetClasses( bool aResetTrackAndViaSizes )
             bds.SetCustomDiffPairViaGap( bds.GetCustomDiffPairGap() );
     }
 
+    NET_LISTENER_VIEW view;
+    view.nets.reserve( m_NetInfo.GetNetCount() );
+
+    for( NETINFO_ITEM* net : m_NetInfo )
+    {
+        wxString netclasses;
+
+        if( const NETCLASS* netclass = net->GetNetClass() )
+        {
+            for( const NETCLASS* constituent : netclass->GetConstituentNetclasses() )
+                netclasses << constituent->GetName() << '\n';
+        }
+
+        view.nets.emplace_back( net->GetNetCode(), net->GetNetname(), net->GetNetChain(), netclasses );
+    }
+
+    auto addNetclass = [&]( const NETCLASS& aNetclass )
+    {
+        view.netclasses.emplace_back( aNetclass.GetName(), aNetclass.GetPriority(), aNetclass.GetPcbColor(),
+                                      aNetclass.GetTuningProfile() );
+    };
+
+    addNetclass( *defaultNetClass );
+
+    for( const auto& [name, netclass] : bds.m_NetSettings->GetNetclasses() )
+        addNetclass( *netclass );
+
+    view.netColors = bds.m_NetSettings->GetNetColorAssignments();
+
+    // Listeners rebuild every net, so spare them syncs that change nothing they show
+    if( view == m_notifiedNetView )
+        return;
+
+    m_notifiedNetView = std::move( view );
     InvokeListeners( &BOARD_LISTENER::OnBoardNetSettingsChanged, *this );
 }
 
@@ -3953,14 +3987,17 @@ void BOARD::ResetNetHighLight()
 
 void BOARD::SetHighLightNet( int aNetCode, bool aMulti )
 {
-    bool already = m_highLight.m_netCodes.count( aNetCode );
+    std::set<int>& codes = m_highLight.m_netCodes;
 
-    if( !already )
+    // A single net replaces a multi-net highlight even when it is one of its nets
+    const bool unchanged = aMulti ? codes.contains( aNetCode ) : codes.size() == 1 && codes.contains( aNetCode );
+
+    if( !unchanged )
     {
         if( !aMulti )
-            m_highLight.m_netCodes.clear();
+            codes.clear();
 
-        m_highLight.m_netCodes.insert( aNetCode );
+        codes.insert( aNetCode );
         InvokeListeners( &BOARD_LISTENER::OnBoardHighlightNetChanged, *this );
     }
 }
@@ -4143,7 +4180,8 @@ bool BOARD::cmp_drawings::operator()( const BOARD_ITEM* aFirst, const BOARD_ITEM
 
 
 void BOARD::ConvertBrdLayerToPolygonalContours( PCB_LAYER_ID aLayer, SHAPE_POLY_SET& aOutlines,
-                                                KIGFX::RENDER_SETTINGS* aRenderSettings ) const
+                                                KIGFX::RENDER_SETTINGS* aRenderSettings,
+                                                const std::function<bool( const PCB_TEXT& )>& aFPTextFilter ) const
 {
     int maxError = GetDesignSettings().m_MaxError;
 
@@ -4153,7 +4191,9 @@ void BOARD::ConvertBrdLayerToPolygonalContours( PCB_LAYER_ID aLayer, SHAPE_POLY_
         if( !track->IsOnLayer( aLayer ) )
             continue;
 
-        track->TransformShapeToPolygon( aOutlines, aLayer, 0, maxError, ERROR_INSIDE );
+        int margin = IsSolderMaskLayer( aLayer ) ? track->GetSolderMaskExpansion() : 0;
+
+        track->TransformShapeToPolygon( aOutlines, aLayer, margin, maxError, ERROR_INSIDE );
     }
 
     // convert pads and other copper items in footprints
@@ -4163,7 +4203,8 @@ void BOARD::ConvertBrdLayerToPolygonalContours( PCB_LAYER_ID aLayer, SHAPE_POLY_
 
         footprint->TransformFPShapesToPolySet( aOutlines, aLayer, 0, maxError, ERROR_INSIDE, true, /* include text */
                                                true,                                               /* include shapes */
-                                               false /* include private items */ );
+                                               false, /* include private items */
+                                               aFPTextFilter );
 
         for( const ZONE* zone : footprint->Zones() )
         {

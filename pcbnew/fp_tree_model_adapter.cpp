@@ -69,7 +69,10 @@ void FP_TREE_MODEL_ADAPTER::AddLibraries( EDA_BASE_FRAME* aParent )
         for( FOOTPRINT* fp : footprints )
             treeItems.push_back( fp );
 
-        DoAddLibrary( libName, *m_libs->GetLibraryDescription( libName ), treeItems, pinned, true );
+        LIB_TREE_NODE_LIBRARY& node =
+                DoAddLibrary( libName, *m_libs->GetLibraryDescription( libName ), treeItems, pinned, true );
+
+        RefreshLifecycle( node );
 
         // The tag each row of the chooser shows in front of its name (the web chooser's badge)
         std::optional<const LIBRARY_TABLE_ROW*> row =
@@ -81,6 +84,8 @@ void FP_TREE_MODEL_ADAPTER::AddLibraries( EDA_BASE_FRAME* aParent )
             SetLibraryOrigin( libName, wxS( "official" ) );
     }
 
+    FollowLifecycle();
+
     m_tree.AssignIntrinsicRanks( m_shownColumns );
 }
 
@@ -91,5 +96,5 @@ wxString FP_TREE_MODEL_ADAPTER::GenerateInfo( LIB_ID const& aLibId, int aUnit )
     if( IsSourceLibId( aLibId ) )
         return wxEmptyString;
 
-    return GenerateFootprintInfo( m_libs, aLibId );
+    return GenerateFootprintInfo( m_libs, aLibId ) + lifecycleInfo( aLibId );
 }

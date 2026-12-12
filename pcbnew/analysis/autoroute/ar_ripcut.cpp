@@ -32,8 +32,8 @@ namespace
 const double SHAPE_PIECE = 1.5;
 
 /// Grid cells (window-local) within `grow` of a shape.
-template <typename OUT>
-void cells( const Grid& G, const Win& win, const Shape& s, double grow, OUT out )
+template <typename OUT_FN>
+void cells( const Grid& G, const Win& win, const Shape& s, double grow, OUT_FN out )
 {
     const int ww = win.x1 - win.x0 + 1;
 

@@ -271,7 +271,11 @@ struct FILE_HEADER
 {
     struct LAYER_MAP_ENTRY
     {
+        // Meaning unknown. Small value.
         uint32_t m_A;
+
+        // Key of the 0x2A LAYER_LIST block holding the subclass names for this
+        // class.
         uint32_t m_LayerList0x2A;
     };
 
@@ -389,12 +393,21 @@ struct FILE_HEADER
     uint32_t m_UnitsDivisor;
 
     /**
-     * The layer maps is a list of groups of two numbers.
+     * All versions of Allegro PCB files observed so far have 28 layer map entries,
+     * indexed by Allegro layer CLASS.
      *
-     * All files so far seem to have 25 entries, but unsure if that
-     * is a universal value. But there's no obvious nearby value of '25'.
+     * But this appears to be embedded in a region with space for up to 64 entries,
+     * so this could be either reserved or normally-unused space. So if we find
+     * layer maps with values in this region is could be possible.
      */
-    std::array<LAYER_MAP_ENTRY, 25> m_LayerMap;
+    static constexpr size_t LAYER_MAP_ENTRY_COUNT = 28;
+
+    /**
+     * The layer map is a list of entry counts for each Allegro layer class.
+     *
+     * Entries with a zero in either field are considered empty.
+     */
+    std::array<LAYER_MAP_ENTRY, LAYER_MAP_ENTRY_COUNT> m_LayerMap;
 
     uint32_t GetStringsCount() const
     {
@@ -792,8 +805,8 @@ struct BLK_0x08_PIN_NUMBER
 
 
 /**
- * Intermediate link between copper fills and their parent shapes. Appears in fill-to-shape
- * resolution chains. Not directly imported.
+ * Found in net-assignment chains for ETCH shapes, pads, and vias on tested boards.
+ * Despite this struct's name, it does not link a calculated fill to its source BOUNDARY.
  */
 struct BLK_0x09_FILL_LINK
 {
@@ -839,8 +852,33 @@ struct BLK_0x0A_DRC
 
 
 /**
- * Pin definition with shape type, drill character, coordinates, and size. Contains
- * version-dependent fields for the pad shape and drill character encoding.
+ * Decode a packed Allegro drill character field into a string.
+ *
+ * A four-byte buffer holding a NUL-terminated ASCII string of up to three
+ * characters.
+ *
+ * A zero first byte means the figure has no name.
+ */
+inline std::string UnpackDrillChars( uint32_t aPacked )
+{
+    std::string chars;
+
+    for( int ii = 0; ii < 4; ++ii )
+    {
+        const char ch = static_cast<char>( ( aPacked >> ( ii * 8 ) ) & 0xFF );
+
+        if( ch == '\0' || ch < ' ' || ch > '~' )
+            break;
+
+        chars.push_back( ch );
+    }
+
+    return chars;
+}
+
+
+/**
+ * Pin definition with marker shape, drill character string, coordinates and size.
  */
 struct BLK_0x0C_PIN_DEF
 {
@@ -871,15 +909,22 @@ struct BLK_0x0C_PIN_DEF
     uint32_t m_Unknown1;
     uint32_t m_Unknown2;
 
-    COND_LT<FMT_VER::V_172, uint8_t>  m_Shape;
-    COND_LT<FMT_VER::V_172, uint8_t>  m_DrillChar;
-    COND_LT<FMT_VER::V_172, uint16_t> m_UnknownPadding; // or drill char?
+    uint8_t m_Shape; ///< Marker shape, one of the values from MARKER_SHAPE enum
 
-    COND_GE<FMT_VER::V_172, uint32_t> m_Shape16x;
-    COND_GE<FMT_VER::V_172, uint32_t> m_DrillChars;
-    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown_16x;
+    /**
+     * pre-V172: first drill character. Redundant with m_DrillChars.
+     * V172 and later: 0, or a 0x01 flag in a few figures (ABX00162 board)
+     */
+    uint8_t  m_DrillChar;
+    uint16_t m_UnknownPadding; ///< always 0
 
-    uint32_t m_Unknown4;
+    /**
+     * The drill character string, NUL terminated. Empty when the figure has no name.
+     */
+    uint32_t m_DrillChars;
+
+    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown3;
+    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown4;
 
     COND_GE<FMT_VER::V_180, uint32_t> m_Unknown5;
 
@@ -892,10 +937,10 @@ struct BLK_0x0C_PIN_DEF
 
     COND_GE_LT<FMT_VER::V_174, FMT_VER::V_180, uint32_t> m_Unknown8;
 
-    uint32_t GetShape() const
-    {
-        return m_Shape16x.value_or( m_Shape.value_or( 0 ) );
-    }
+    /**
+     * Return the drill characters as a string.
+     */
+    std::string GetDrillChars() const { return UnpackDrillChars( m_DrillChars ); }
 };
 
 
@@ -966,25 +1011,37 @@ struct BLK_0x0F_FUNCTION_SLOT
 
     uint32_t m_Key;
 
-    uint32_t m_SlotName;
+    uint32_t m_SlotNameStrId;
 
+    /// Always zero so far.
     COND_GE<FMT_VER::V_174, uint32_t> m_Unknown1;
 
-    std::array<char, 32> m_CompDeviceType;
+    /// Component device type as a fixed-length string (V190 and below)
+    COND_LT<FMT_VER::V_190, std::array<char, 32>> m_CompDeviceType;
+    /// Pointer to the component device type string (V190 and above)
+    COND_GE<FMT_VER::V_190, uint32_t> m_CompDeviceTypeStrId;
 
-    COND_GE<FMT_VER::V_190, uint32_t> m_CompDeviceTypePtr;
+    // Next slot in this component's chain, or the owning 0x06 when last
+    uint32_t m_Next;
 
-    COND_GE<FMT_VER::V_172, uint32_t> m_Next;
+    // Direct back-reference to the owning 0x06 (V172+)
+    COND_GE<FMT_VER::V_172, uint32_t> m_ParentComponentPtr;
 
-    uint32_t m_Ptr0x06;
-    uint32_t m_Ptr0x11;
+    /// Pointer to the head of the pin name list (0x11) for this slot
+    /// For example an ORGATE may have "O", "I1", "I0" as its pin names.
+    uint32_t m_PinNamePtr;
 
+    /// Always zero so far.
     uint32_t m_Unknown2;
 
-    std::string GetCompDeviceTypeStr() const
+    /// Get the component device type as a string (in V190 and below)
+    std::optional<std::string> GetCompDeviceTypeStr() const
     {
+        if( !m_CompDeviceType.has_value() )
+            return std::nullopt;
+
         // The string is stored as a fixed-length array, but is null-terminated
-        return std::string( m_CompDeviceType.data(), strnlen( m_CompDeviceType.data(), m_CompDeviceType.size() ) );
+        return std::string( m_CompDeviceType->data(), strnlen( m_CompDeviceType->data(), m_CompDeviceType->size() ) );
     }
 };
 
@@ -1000,14 +1057,22 @@ struct BLK_0x10_FUNCTION_INST
 
     uint32_t m_Key;
 
-    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown1;
+    /// Next function instance of the same component, or the owning 0x07 at the end
+    COND_GE<FMT_VER::V_172, uint32_t> m_Next;
 
+    /// Pointer to the component instance (0x07) this function instance belongs to
     uint32_t m_ComponentInstPtr;
 
-    COND_GE<FMT_VER::V_174, uint32_t> m_Unknown2;
+    /// Always zero so far.
+    COND_GE<FMT_VER::V_174, uint32_t> m_Unknown1;
 
-    uint32_t m_PtrX12;
-    uint32_t m_Unknown3;
+    /// Pointer to the first pin instance (0x12) for this function instance
+    /// Zero in versions above V172
+    uint32_t m_FirstPinInstance16x;
+    /// Pointer to the first pin instance (0x12) for this function instance
+    /// Zero in versions below V172
+    uint32_t m_FirstPinInstance;
+
     uint32_t m_FunctionName;
     uint32_t m_Slots; // 0x0F?
     uint32_t m_Fields;     // Presumably a pointer to a string
@@ -1038,22 +1103,30 @@ struct BLK_0x11_PIN_NAME
 
 
 /**
- * Cross-reference between objects. Exact semantics not fully understood; appears in
- * component and function instance chains.
+ * Three-way cross-reference between a placed pad, a function instance, and a pin name.
+ *
+ * 0x10 FUNCTION_INST object have a list of 0x12 PIN_INSTANCE objects.
  */
-struct BLK_0x12_XREF
+struct BLK_0x12_PIN_INST
 {
     static constexpr uint8_t BLOCK_TYPE_CODE = 0x12;
 
     uint8_t  m_Type;
     uint16_t m_R;
     uint32_t m_Key;
-    uint32_t m_Ptr1;
-    uint32_t m_Ptr2;
-    uint32_t m_Ptr3;
+    /// Pointer to the next 0x12 PIN_INST object or back to the parent
+    /// 0x10 FUNCTION_INST object
+    uint32_t m_Next;
+    /// Pointer to 0x11 PIN_NAME object
+    uint32_t m_PtrPinName;
+    /// Pointer to the 0x32 PLACED_PAD object
+    uint32_t m_PtrPad;
+    /// Always zero so far.
     uint32_t m_Unknown1;
 
+    /// Always zero so far.
     COND_GE<FMT_VER::V_165, uint32_t> m_Unknown2;
+    /// Always zero so far.
     COND_GE<FMT_VER::V_174, uint32_t> m_Unknown3;
 };
 
@@ -1264,11 +1337,11 @@ struct BLK_0x1C_PADSTACK
         uint32_t m_DrillOffsetX;
         uint32_t m_DrillOffsetY;
 
-        // Drill char presumably somewhere in here - can cross-match with 0x0C PIN_DEF to find
+        // Drill mark shape, the same enum as the 0x0C figures' shape byte
         uint8_t m_DrillMarkShape;
         // Mask or enum of pad flags, including plating
         uint8_t m_Flags;
-        // An ASCII char, or 0x00
+        // First drill character, or 0x00. Normally repeats the low byte of m_DrillChars.
         uint8_t m_DrillChar;
         uint8_t m_D;
 
@@ -1288,7 +1361,14 @@ struct BLK_0x1C_PADSTACK
 
         uint32_t m_TolerancePos;
         uint32_t m_ToleranceNeg;
-        uint32_t m_Unknown_2;
+
+        /**
+         * The drill character string, NUL terminated.
+         * Normally the first character repeats m_DrillChar, but a few
+         * padstacks leave m_DrillChar at 0.
+         */
+        uint32_t m_DrillChars;
+
         uint32_t m_SlotX;
         uint32_t m_SlotY;
         uint32_t m_Unknown_3;
@@ -1349,7 +1429,7 @@ struct BLK_0x1C_PADSTACK
         uint32_t m_DrillMarkSizeX;
         uint32_t m_DrillMarkSizeY;
         uint32_t m_DrillMarkShape;
-        uint32_t m_DrillChars; // Presumably 4 drill chars
+        uint32_t m_DrillChars; ///< NUL terminated within four bytes
 
         // Probably holds secondary drill parameters and other new V17.2 features
         std::array<uint32_t, 21> m_UnknownArr3;
@@ -1495,6 +1575,25 @@ struct BLK_0x1C_PADSTACK
         };
         return std::visit( Visitor{}, m_Header );
     }
+
+    /**
+     * Return the drill characters as a string.
+     */
+    std::string GetDrillChars() const
+    {
+        struct Visitor
+        {
+            std::string operator()( const HEADER_v16x& h ) const
+            {
+                return UnpackDrillChars( h.m_DrillChars );
+            }
+            std::string operator()( const HEADER_v17x& h ) const
+            {
+                return UnpackDrillChars( h.m_DrillChars );
+            }
+        };
+        return std::visit( Visitor{}, m_Header );
+    }
 };
 
 
@@ -1577,24 +1676,34 @@ struct BLK_0x1F_PADSTACK_DIM
 
 
 /**
- * Unknown purpose.
+ * One hatch direction of the fill (e.g. of a 0x28 SHAPE)
  *
- * Seems to contain one or two fixed-size arrays of uint32 values
- * (but they could be some set of fields).
+ * A hatched shape points at one of these through BLK_0x28_SHAPE::m_HatchPtr. The block owns the
+ * hatch lines Allegro drew for its direction, so the geometry can be reproduced exactly rather
+ * than re-hatched from the outline.
  *
- * This block is sometimes used at the parent of, e.g. line segments.
+ * m_Next leads to the next direction and the last one leads back to the shape, so a hatched
+ * shape and its hatch blocks form a ring.
  *
- * Only seen so far in Project Olympus 15061-1b.brd
+ * Only seen so far in Project Olympus 15061-1b.brd, on MANUFACTURING:SMD_TO_THRU_PIN, as two
+ * directions at 45 and 135 degrees.
  */
-struct BLK_0x20_UNKNOWN
+struct BLK_0x20_HATCH
 {
     static constexpr uint8_t BLOCK_TYPE_CODE = 0x20;
 
-    uint8_t                 m_Type;
-    uint16_t                m_R;
-    uint32_t                m_Key;
-    uint32_t                m_Next;
-    std::array<uint32_t, 7> m_UnknownArray1;
+    uint8_t  m_Type;
+    uint16_t m_R; ///< 1287 in every sample seen
+    uint32_t m_Key;
+    uint32_t m_Next; ///< next hatch direction, or the owning shape to close the ring
+
+    uint32_t m_FirstSegmentPtr; ///< key of the first hatch line segment
+    uint32_t m_LineWidth;       ///< width of the hatch lines
+    uint32_t m_Spacing;         ///< distance between hatch lines
+    uint32_t m_Unknown1;        ///< 0 in every sample
+    uint32_t m_Unknown2;        ///< 0 in every sample
+    uint32_t m_Unknown3;        ///< 1 on the first direction, 3 on the second; undecoded
+    uint32_t m_Angle;           ///< hatch angle in millidegrees: 45000 is 45 degrees
 
     COND_GE<FMT_VER::V_174, std::array<uint32_t, 10>> m_UnknownArray2;
 };
@@ -1698,8 +1807,15 @@ struct BLK_0x24_RECT
 
 
 /**
- * Match group indirection for differential pairs and match groups.
- * NET.m_MatchGroupPtr -> 0x26 -> m_GroupPtr -> 0x2C TABLE -> group name string (V172+).
+ * Indirection used for match groups and, on tested boards, calculated copper fills.
+ * For a NET match group: NET.m_MatchGroupPtr -> this block -> m_GroupPtr -> 0x2C TABLE.
+ * For a fill: ETCH shape.m_TablePtr -> this block -> m_GroupPtr -> the same 0x2C TABLE
+ * as its source BOUNDARY.
+ * For a BOUNDARY in a module or replicate group: shape.m_TablePtr -> this block ->
+ * m_MemberPtr -> the boundary's 0x2C TABLE, with m_GroupPtr naming the parent group.
+ * Non-zone boundaries use the same indirection but point m_MemberPtr back at the 0x28
+ * shape instead of at a table.
+ * The exact Cadence name for this record is not known.
  */
 struct BLK_0x26_MATCH_GROUP
 {
@@ -1724,13 +1840,24 @@ struct BLK_0x26_MATCH_GROUP
  * material stackup, color palette, and constraint manager state. NOT a heap pointer table.
  *
  * Pre-V172 uses runtime heap pointer format. V172+ uses compact indices that match
- * geometric block keys. The block extends to an offset defined in the header (m_0x27_End).
- * Not imported directly since it is a display/navigation structure, not design data.
+ * geometric block keys. The block extends to an offset defined in the header (m_0x27_End),
+ * or to the end of the file when that offset is zero. Not imported directly since it is a
+ * display/navigation structure, not design data.
  */
 struct BLK_0x27_CSTRMGR_XREF
 {
     static constexpr uint8_t BLOCK_TYPE_CODE = 0x27;
 
+    /**
+     * Non-zero values from the table, in file order.
+     *
+     * Values in this table appear to be references to other blocks, specifically of "non-container"
+     * types like SEGMENT, ARC, 0x31 strings, 0x32 placed pads, 0x23 ratlines etc.
+     *
+     * Depending on what these values are and how they are used (if useful at all), we may
+     * need to store them in a map, vector of vectors, or some other structure to represent
+     * the relationships.
+     */
     std::vector<uint32_t> m_Refs;
 };
 
@@ -1741,41 +1868,100 @@ struct BLK_0x27_CSTRMGR_XREF
  * m_LL_Shapes), computed copper fills (on net assignment chains), board outline, keepout
  * areas, place bounds, and custom pad shapes (shape symbol type 0x16).
  *
- * Zone net resolution follows m_Ptr7 (V172+) or m_Ptr7_16x (pre-V172) through a
- * 0x2C TABLE and 0x37 pointer array to reach the owning 0x1B NET.
+ * A BOUNDARY's m_TablePtr (V172+) or m_TablePtr_16x (pre-V172) leads through a
+ * 0x2C TABLE and 0x37 pointer array to its 0x1B NET record when one is present.
+ * A grouped BOUNDARY reaches that table through a 0x26 group indirection.
  */
 struct BLK_0x28_SHAPE
 {
+    enum FLAGS
+    {
+        FILLED = 0x1,
+        DYNAMIC_SHAPE = 0x1000,
+    };
+
     static constexpr uint8_t BLOCK_TYPE_CODE = 0x28;
 
     uint8_t    m_Type;
     LAYER_INFO m_Layer;
     uint32_t   m_Key;
     uint32_t   m_Next;
-    uint32_t   m_Ptr1;
-    uint32_t   m_Unknown1;
 
-    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown2;
+    /**
+     * Parent of the shape. Can be a 0x2B footprint definition, 0x2D placed instance,
+     * 0x04 net assignment, or the a list terminator of the list that contains this shape.
+     */
+    uint32_t m_ParentPtr;
+    uint32_t m_Unknown1; ///< 0 on most board. Sometimes holds values that are not block keys
+
+    /**
+     * Flags for the shape.
+     *
+     * In earlier versions, these flags come later (m_Flags16x).
+     *
+     * Measured values include 0, 1, 2, 0x101, 0x1001, 0x3001 and 0x8001.
+     *
+     * See FLAGS for the meaning of the bits.
+     */
+    COND_GE<FMT_VER::V_172, uint32_t> m_Flags;
+
     COND_GE<FMT_VER::V_172, uint32_t> m_Unknown3;
 
-    uint32_t m_Ptr2;
+    uint32_t m_Ptr2; ///< 0x28 or 0x2D or 0 (usually 0)
+
+    /**
+     * Net-assignment chain entry (0x09) or track (0x05) for this shape, or 0.
+     */
     uint32_t m_Ptr3;
+
+    /**
+     * First 0x34 KEEPOUT block, or 0 when there is none.
+     *
+     * This defines holes in the shape.
+     */
     uint32_t m_FirstKeepoutPtr;
+
+    /**
+     * 0x01 or 0x15/0x16/0x17 segment or arc block, which forms the
+     * outline of the shape.
+     */
     uint32_t m_FirstSegmentPtr;
-    uint32_t m_Unknown4;
-    uint32_t m_Unknown5;
 
-    COND_GE<FMT_VER::V_172, uint32_t> m_TablePtr;
+    /**
+     * First 0x20 HATCH block, or 0 when there is no hatching
+     */
+    uint32_t m_HatchPtr;
 
-    uint32_t m_Ptr6;
+    /**
+     * Flags for the shape, stored here before V172 (see m_Flags).
+     */
+    COND_LT<FMT_VER::V_172, uint32_t> m_Flags16x;
 
-    COND_LT<FMT_VER::V_172, uint32_t> m_TablePtr_16x;
+    /**
+     * A 0x03 FIELD block holding a property of this shape, or 0.
+     *
+     * Roles seen include CLIP_DRAWING (0x88), 0x0110 and several file-local ones.
+     */
+    uint32_t m_FieldPtr;
+
+    /**
+     * A 0x2C TABLE, or a 0x26 MATCH_GROUP that resolves to one.
+     */
+    uint32_t m_TablePtr;
+
+    /**
+     * Always 0.
+     */
+    COND_GE<FMT_VER::V_172, uint32_t> m_UnusedZero;
 
     std::array<int32_t, 4> m_Coords;
 
-    uint32_t GetTablePtr() const
+    uint32_t GetFlags() const
     {
-        return m_TablePtr.value_or( m_TablePtr_16x.value_or( 0 ) );
+        if( m_Flags.has_value() )
+            return m_Flags.value();
+
+        return m_Flags16x.value_or( 0 );
     }
 };
 
@@ -2166,12 +2352,26 @@ struct BLK_0x32_PLACED_PAD
     uint32_t m_ParentFp;
     uint32_t m_Track;
     uint32_t m_PadPtr;
-    uint32_t m_Ptr6;
+
+    /**
+     * 0x12 pin instance binding this pad to a function instance and pin name, 0 if unnamed.
+     *
+     * The field is always present, but non-zero only before V_172.
+     */
+    uint32_t m_PinInstance;
+
     uint32_t m_Ratline;
     uint32_t m_PtrPinNumber;
     uint32_t m_NextInCompInst;
 
-    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown2;
+    /**
+     * The 0x07 component instance that owns this pad, duplicating the parent 0x2D's
+     * m_InstRef.
+     *
+     * Zero for pads owned by an 0x2B library definition instead of
+     * a placed instance.
+     */
+    COND_GE<FMT_VER::V_172, uint32_t> m_ComponentInst;
 
     uint32_t m_NameText;
     uint32_t m_Ptr11;

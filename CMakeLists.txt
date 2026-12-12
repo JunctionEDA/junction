@@ -1153,6 +1153,7 @@ add_subdirectory( api )
 add_subdirectory( resources )
 add_subdirectory( thirdparty )
 add_subdirectory( libs )
+add_subdirectory( mdw/runtime )
 add_subdirectory( common )
 add_subdirectory( 3d-viewer )
 # The headless engines of the web editor as native programs (pcbnew/wasm_engine, eeschema/wasm_engine).

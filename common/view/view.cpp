@@ -38,6 +38,7 @@
 #include <geometry/shape_poly_set.h>
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <chrono>
 #include <cinttypes>
 #include <cmath>
@@ -248,6 +249,7 @@ static RETAINED_GROUP_ORDER retainedOrderKey( VIEW_ITEM* aItem, int aPriority, c
     key.bbox = { aBBox.GetLeft(), aBBox.GetTop(), aBBox.GetRight(), aBBox.GetBottom() };
     key.className = aItem->GetClass();
     key.lodScale = std::isnan( aLodScale ) ? std::numeric_limits<double>::infinity() : aLodScale;
+    key.tiebreak = aItem->ViewOrderTiebreak();
 
     return key;
 }
@@ -1204,6 +1206,11 @@ void VIEW::recolorAllLayers( bool aReplace, const std::function<bool( int )>& aL
 
         if( ctx.IsUpdating() )
         {
+            std::bitset<VIEW_MAX_LAYERS> recolored;
+
+            for( int layer = 0; layer < VIEW_MAX_LAYERS; ++layer )
+                recolored[layer] = !aLayers || aLayers( layer );
+
             for( VIEW_ITEM* item : *m_allItems )
             {
                 if( !item )
@@ -1216,7 +1223,8 @@ void VIEW::recolorAllLayers( bool aReplace, const std::function<bool( int )>& aL
 
                 for( int layer : viewData->m_layers )
                 {
-                    if( aLayers && !aLayers( layer ) )
+                    // Only layers in range hold groups
+                    if( layer < 0 || layer >= VIEW_MAX_LAYERS || !recolored[layer] )
                         continue;
 
                     int group = viewData->getGroup( layer );
@@ -2102,7 +2110,7 @@ void VIEW::updateBbox( VIEW_ITEM* aItem )
 {
     std::vector<int> layers = aItem->ViewGetLayers();
 
-    wxASSERT( aItem->m_viewPrivData ); //must have a viewPrivData
+    wxCHECK2( aItem->m_viewPrivData, return ); //must have a viewPrivData
 
     const BOX2I  new_bbox = aItem->ViewBBox();
 
@@ -2475,6 +2483,10 @@ void VIEW::UpdateAllItems( int aUpdateFlags )
 {
     if( aUpdateFlags == NONE )
         return;
+
+    // The layer fades follow the same settings as the colours
+    if( aUpdateFlags & COLOR )
+        m_sceneLayersStale = true;
 
     for( VIEW_ITEM* item : *m_allItems )
     {

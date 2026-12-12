@@ -3,8 +3,9 @@
 # (server/scripts/build-engine.mjs) unpacks it from.  Run after link.sh; commit the three files it writes.
 set -e
 ROOT=${JX_WASM_ROOT:-$HOME/wasm-scratch}
+source $ROOT/emsdk/emsdk_env.sh 2>/dev/null   # for emcc --version below, as link.sh does
 OUT=${1:-$ROOT/build/wasm/out}
-HERE=$(cd "$(dirname "$0")" && pwd); DST=$HERE/../../server/vendor/junction-engine
+HERE=$(cd "$(dirname "$0")" && pwd); DST=${JX_ENGINE_DST:-$HERE/../../server/vendor/junction-engine}
 mkdir -p $DST
 for f in junction-engine.wasm junction-engine.js; do brotli -q 11 -f -o $DST/$f.br $OUT/$f; done
 SHA=$(cat $OUT/junction-engine.wasm $OUT/junction-engine.js | sha256sum | cut -d' ' -f1)
@@ -20,7 +21,7 @@ cat > $DST/build-meta.json <<META
   "emscripten": "${EMV}",
   "threads": false,
   "built": "${BUILT}",
-  "wasmBytes": $(stat -c %s $OUT/junction-engine.wasm),
+  "wasmBytes": $(wc -c < $OUT/junction-engine.wasm | tr -d " "),
   "sha256": "${SHA}"
 }
 META
@@ -35,7 +36,7 @@ if [ -f $OUT/junction-sch-engine.wasm ]; then
   "abi": ${ABI:-1},
   "emscripten": "${EMV}",
   "threads": false,
-  "wasmBytes": $(stat -c %s $OUT/junction-sch-engine.wasm),
+  "wasmBytes": $(wc -c < $OUT/junction-sch-engine.wasm | tr -d " "),
   "sha256": "${SHA}"
 }
 META

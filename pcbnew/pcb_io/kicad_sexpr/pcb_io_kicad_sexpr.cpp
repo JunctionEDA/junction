@@ -230,6 +230,22 @@ void FP_CACHE::Load()
 
         do
         {
+            // A library of thousands of files would otherwise hold up an abort, such as on quit
+            if( m_owner->m_loadCancelled.load() )
+            {
+                // Left empty and dirty so the next validation reads the whole library again
+                m_footprints.clear();
+                m_cache_dirty = true;
+                THROW_IO_ERRORF( _( "Loading footprint library '%s' was cancelled." ), m_lib_raw_path );
+            }
+
+            if( m_owner->m_progressReporter && !m_owner->m_progressReporter->KeepRefreshing() )
+            {
+                m_footprints.clear();
+                m_cache_dirty = true;
+                THROW_IO_CANCELLED();
+            }
+
             fn.SetFullName( fullName );
 
             // Queue I/O errors so only files that fail to parse don't get loaded.
@@ -622,7 +638,7 @@ BOARD_ITEM* PCB_IO_KICAD_SEXPR::Parse( const wxString& aClipboardSourceInput )
 }
 
 
-void PCB_IO_KICAD_SEXPR::FormatFootprintLibFile( FOOTPRINT* aFootprint ) const
+void PCB_IO_KICAD_SEXPR::SyncEmbeddedFonts( FOOTPRINT* aFootprint )
 {
     // If we've requested to embed the fonts in the footprint, do so.  Otherwise, clear the
     // embedded fonts from the footprint.  Embedded fonts will be used if available.
@@ -630,6 +646,12 @@ void PCB_IO_KICAD_SEXPR::FormatFootprintLibFile( FOOTPRINT* aFootprint ) const
         aFootprint->EmbedFonts();
     else
         aFootprint->GetEmbeddedFiles()->ClearEmbeddedFonts();
+}
+
+
+void PCB_IO_KICAD_SEXPR::FormatFootprintLibFile( FOOTPRINT* aFootprint ) const
+{
+    SyncEmbeddedFonts( aFootprint );
 
     formatInitialComments( aFootprint );
 
@@ -1244,7 +1266,7 @@ void PCB_IO_KICAD_SEXPR::format( const BOARD* aBoard ) const
                                                                aBoard->Tracks().end() );
     std::set<PCB_POINT*, PCB_POINT::cmp_points> sorted_points( aBoard->Points().begin(),
                                                                aBoard->Points().end() );
-    std::set<BOARD_ITEM*, BOARD_ITEM::ptr_cmp> sorted_zones( aBoard->Zones().begin(),
+    std::set<ZONE*, ZONE::cmp_zones>           sorted_zones( aBoard->Zones().begin(),
                                                              aBoard->Zones().end() );
     std::set<BOARD_ITEM*, BOARD_ITEM::ptr_cmp> sorted_groups( aBoard->Groups().begin(),
                                                               aBoard->Groups().end() );
@@ -1549,11 +1571,13 @@ void PCB_IO_KICAD_SEXPR::format( const PCB_SHAPE* aShape ) const
     case SHAPE_T::POLY:
         if( aShape->IsPolyShapeValid() )
         {
-            const SHAPE_POLY_SET& poly = aShape->GetPolyShape();
-            const SHAPE_LINE_CHAIN& outline = poly.Outline( 0 );
-
             m_out->Print( "(%s_poly", prefix.c_str() );
-            formatPolyPts( outline, parentFP );
+
+            // Inverting the transform rounds each vertex and drifts on every save
+            if( aShape->LibraryPolyMatchesBoard() )
+                formatPolyPts( aShape->GetLibPoly().COutline( 0 ) );
+            else
+                formatPolyPts( aShape->GetPolyShape().COutline( 0 ), parentFP );
         }
         else
         {
@@ -2081,16 +2105,14 @@ void PCB_IO_KICAD_SEXPR::format( const FOOTPRINT* aFootprint, bool aInLibFile ) 
     Format( &aFootprint->Reference() );
     Format( &aFootprint->Value() );
 
-    std::set<PAD*, FOOTPRINT::cmp_pads> sorted_pads( aFootprint->Pads().begin(),
-                                                     aFootprint->Pads().end() );
+    std::set<PAD*, FOOTPRINT::cmp_pads>            sorted_pads( aFootprint->Pads().begin(), aFootprint->Pads().end() );
     std::set<BOARD_ITEM*, FOOTPRINT::cmp_drawings> sorted_drawings(
             aFootprint->GraphicalItems().begin(),
             aFootprint->GraphicalItems().end() );
     std::set<PCB_POINT*, PCB_POINT::cmp_points> sorted_points(
             aFootprint->Points().begin(),
             aFootprint->Points().end() );
-    std::set<ZONE*, FOOTPRINT::cmp_zones> sorted_zones( aFootprint->Zones().begin(),
-                                                        aFootprint->Zones().end() );
+    std::set<ZONE*, ZONE::cmp_zones>          sorted_zones( aFootprint->Zones().begin(), aFootprint->Zones().end() );
     std::set<BOARD_ITEM*, PCB_GROUP::ptr_cmp> sorted_groups( aFootprint->Groups().begin(),
                                                              aFootprint->Groups().end() );
     std::set<BOARD_ITEM*, PCB_GROUP::ptr_cmp> sorted_constraints( aFootprint->Constraints().begin(),
@@ -2098,22 +2120,22 @@ void PCB_IO_KICAD_SEXPR::format( const FOOTPRINT* aFootprint, bool aInLibFile ) 
 
     // Save drawing elements.
 
-    for( BOARD_ITEM* gr : sorted_drawings )
+    for( const BOARD_ITEM* gr : sorted_drawings )
         Format( gr );
 
-    for( PCB_POINT* point : sorted_points )
+    for( const PCB_POINT* point : sorted_points )
         Format( point );
 
     // Save pads.
-    for( PAD* pad : sorted_pads )
+    for( const PAD* pad : sorted_pads )
         Format( pad );
 
     // Save zones.
-    for( BOARD_ITEM* zone : sorted_zones )
+    for( const ZONE* zone : sorted_zones )
         Format( zone );
 
     // Save groups.
-    for( BOARD_ITEM* group : sorted_groups )
+    for( const BOARD_ITEM* group : sorted_groups )
         Format( group );
 
     // Save geometric constraints, after the items they reference.
@@ -2629,28 +2651,28 @@ void PCB_IO_KICAD_SEXPR::format( const PAD* aPad ) const
                       formatInternalUnits( aPad->GetLocalClearance().value() ).c_str() );
     }
 
-    if( aPad->GetLocalZoneConnection() != ZONE_CONNECTION::INHERITED )
+    if( aPad->GetLocalZoneConnection( F_Cu ) != ZONE_CONNECTION::INHERITED )
     {
         m_out->Print( "(zone_connect %d)",
-                      static_cast<int>( aPad->GetLocalZoneConnection() ) );
+                      static_cast<int>( aPad->GetLocalZoneConnection( F_Cu ) ) );
     }
 
-    if( aPad->GetLocalThermalSpokeWidthOverride().has_value() )
+    if( aPad->GetLocalThermalSpokeWidthOverride( F_Cu ).has_value() )
     {
         m_out->Print( "(thermal_bridge_width %s)",
-                      formatInternalUnits( aPad->GetLocalThermalSpokeWidthOverride().value() ).c_str() );
+                      formatInternalUnits( aPad->GetLocalThermalSpokeWidthOverride( F_Cu ).value() ).c_str() );
     }
 
-    if( aPad->GetThermalSpokeAngle() != aPad->Padstack().DefaultThermalSpokeAngleForShape() )
+    if( aPad->GetThermalSpokeAngle( F_Cu ) != aPad->Padstack().DefaultThermalSpokeAngleForShape( F_Cu ) )
     {
         m_out->Print( "(thermal_bridge_angle %s)",
-                      EDA_UNIT_UTILS::FormatAngle( aPad->GetThermalSpokeAngle() ).c_str() );
+                      EDA_UNIT_UTILS::FormatAngle( aPad->GetThermalSpokeAngle( F_Cu ) ).c_str() );
     }
 
-    if( aPad->GetLocalThermalGapOverride().has_value() )
+    if( aPad->GetLocalThermalGapOverride( F_Cu ).has_value() )
     {
         m_out->Print( "(thermal_gap %s)",
-                      formatInternalUnits( aPad->GetLocalThermalGapOverride().value() ).c_str() );
+                      formatInternalUnits( aPad->GetLocalThermalGapOverride( F_Cu ).value() ).c_str() );
     }
 
     auto anchorShape =
@@ -2842,9 +2864,9 @@ void PCB_IO_KICAD_SEXPR::format( const PAD* aPad ) const
 
                 EDA_ANGLE defaultLayerAngle = ANGLE_90;
 
-                if( aPad->GetShape( aLayer ) == PAD_SHAPE::CIRCLE ||
-                    ( aPad->GetShape( aLayer ) == PAD_SHAPE::CUSTOM
-                      && aPad->GetAnchorPadShape( aLayer ) == PAD_SHAPE::CIRCLE ) )
+                if( aPad->GetShape( aLayer ) == PAD_SHAPE::CIRCLE
+                    || (   aPad->GetShape( aLayer ) == PAD_SHAPE::CUSTOM
+                        && aPad->GetAnchorPadShape( aLayer ) == PAD_SHAPE::CIRCLE ) )
                 {
                     defaultLayerAngle = ANGLE_45;
                 }
@@ -3241,7 +3263,7 @@ void PCB_IO_KICAD_SEXPR::format( const PCB_GENERATED_TABLE* aTable ) const
 
     switch( aTable->Type() )
     {
-    case PCB_DRILL_CHART_T:   m_out->Print( "(drill_chart " ); break;
+    case PCB_DRILL_CHART_T:   m_out->Print( "(drill_chart " );   break;
     case PCB_STACKUP_TABLE_T: m_out->Print( "(stackup_table " ); break;
 
     default:
@@ -4404,6 +4426,10 @@ void PCB_IO_KICAD_SEXPR::FootprintEnumerate( wxArrayString& aFootprintNames,
         if( !dir.IsOpened() )
             THROW_IO_ERRORF( _( "Footprint library '%s' not found." ), aLibPath );
     }
+    catch( const IO_CANCELLED& )
+    {
+        throw;
+    }
     catch( const IO_ERROR& ioe )
     {
         errorMsg = ioe.What();
@@ -4430,6 +4456,10 @@ const FOOTPRINT* PCB_IO_KICAD_SEXPR::getFootprint( const wxString& aLibraryPath,
     try
     {
         validateCache( aLibraryPath, checkModified );
+    }
+    catch( const IO_CANCELLED& )
+    {
+        throw;
     }
     catch( const IO_ERROR& )
     {
@@ -4753,9 +4783,12 @@ bool PCB_IO_KICAD_SEXPR::DeleteLibrary( const wxString& aLibraryPath,
 
 bool PCB_IO_KICAD_SEXPR::IsLibraryWritable( const wxString& aLibraryPath )
 {
-    init( nullptr );
+    wxFileName libPath;
+    libPath.SetPath( aLibraryPath );
 
-    validateCache( aLibraryPath );
+    // createNewLibrary() takes this throw as "no such library".
+    if( !libPath.IsOk() || !libPath.DirExists() )
+        THROW_IO_ERRORF( _( "Footprint library '%s' not found." ), aLibraryPath );
 
-    return m_cache->IsWritable();
+    return libPath.IsDirWritable();
 }

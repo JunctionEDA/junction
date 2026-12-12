@@ -252,10 +252,10 @@ PAGE_LAYOUT layout( const PDF_PAGE& aPage, double aCellGap = 0.6 )
         if( !out.vertical.empty() )
         {
             VPHRASE& v = out.vertical.back();
-            bool     near = std::fabs( v.x0 - w->x0 ) < 1.5
+            bool     closeEnough = std::fabs( v.x0 - w->x0 ) < 1.5
                         && ( w->dir == 1 ? v.top - w->bottom < w->size * 0.8 : w->top - v.bottom < w->size * 0.8 );
 
-            if( near )
+            if( closeEnough )
             {
                 v.text += " " + w->text;
                 v.top = std::min( v.top, w->top );
@@ -1198,15 +1198,15 @@ int columnOf( const std::vector<COLUMN>& aCols, double x0, double x1 )
     if( best < 0 )
     {
         // no overlap: the nearest column within a few points
-        double near = 6;
+        double nearest = 6;
 
         for( size_t i = 0; i < aCols.size(); i++ )
         {
             double d = std::max( aCols[i].x0 - x1, x0 - aCols[i].x1 );
 
-            if( d < near )
+            if( d < nearest )
             {
-                near = d;
+                nearest = d;
                 best = (int) i;
             }
         }

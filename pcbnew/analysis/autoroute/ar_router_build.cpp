@@ -19,6 +19,7 @@
 // to connect), the fan-out before routing, and the rule classes.
 
 #include "ar_router.h"
+#include "../constraint_model.h"
 
 #include "../bga_fanout.h"   // JsNumber
 #include "ar_names.h"
@@ -387,7 +388,7 @@ JsMap<std::string, std::vector<ObstacleP>> Router::collectObstacles()
                     continue;
 
                 const Pt a{ p.x + sg * ax[0] * half, p.y + sg * ax[1] * half }, b{ a[0] + sg * ax[0] * lane, a[1] + sg * ax[1] * lane };
-                bool     far = false;
+                bool     far_ = false;
 
                 if( fan && pitch <= 0.65 && !isSupply( c->net ) && !zoned.count( c->net ) )
                 {
@@ -397,14 +398,14 @@ JsMap<std::string, std::vector<ObstacleP>> Router::collectObstacles()
                         {
                             if( jsHypot( q[0] - p.x, q[1] - p.y ) > FAN_FAR_MM )
                             {
-                                far = true;
+                                far_ = true;
                                 break;
                             }
                         }
                     }
                 }
 
-                if( far )
+                if( far_ )
                 {
                     const double k = jsRound( ( -( p.x - cx ) * ax[1] + ( p.y - cy ) * ax[0] ) / pitch );
                     const double depth = FAN_ROWS_MM[(int) std::fmod( std::fmod( k, 3 ) + 3, 3 )];
@@ -1203,7 +1204,7 @@ void Router::build()
                 groupOf.set( r, name );
         }
 
-        std::vector<FP*> chips, small;
+        std::vector<FP*> chips, smallParts;
 
         for( FP& f : fps )
         {
@@ -1214,7 +1215,7 @@ void Router::build()
         for( FP& f : fps )
         {
             if( f.pads->size() < 5 && !groupOf.has( f.ref ) )
-                small.push_back( &f );
+                smallParts.push_back( &f );
         }
 
         for( FP* c : chips )
@@ -1252,7 +1253,7 @@ void Router::build()
             return best <= lim ? best : INF;
         };
 
-        for( FP* f : small )
+        for( FP* f : smallParts )
         {
             double      best = INF;
             std::string owner;
@@ -1274,7 +1275,7 @@ void Router::build()
 
         for( int round = 0; round < 2; round++ )
         {
-            for( FP* f : small )
+            for( FP* f : smallParts )
             {
                 if( groupOf.has( f->ref ) )
                     continue;
@@ -1282,7 +1283,7 @@ void Router::build()
                 double      best = INF;
                 std::string owner;
 
-                for( FP* o : small )
+                for( FP* o : smallParts )
                 {
                     const std::string* g = groupOf.get( o->ref );
 
@@ -1889,7 +1890,7 @@ void Router::build()
             bool    ok = false;
         };
 
-        auto near = [&]( size_t i, size_t j )
+        auto near_ = [&]( size_t i, size_t j )
         {
             EDGE best;
 
@@ -1937,7 +1938,7 @@ void Router::build()
                 if( inTree[j] )
                     continue;
 
-                const EDGE   e = near( k, j );
+                const EDGE   e = near_( k, j );
                 const double c = cost( k, j, e );
 
                 if( !bestTo[j].ok || c < bestCost[j] )
@@ -2243,7 +2244,7 @@ void Router::fanout()
             const ConnP&     c = e->conns[0];
             const RuleClassP cls = c->cls;
             const NetInfoP   net = netOf( c->net );
-            double           near = INF;
+            double           near_ = INF;
             Pt               partner = e->other[0]->p;
             bool             off = true;
 
@@ -2251,9 +2252,9 @@ void Router::fanout()
             {
                 const double d = jsHypot( o->p[0] - pad->p[0], o->p[1] - pad->p[1] );
 
-                if( d < near )
+                if( d < near_ )
                 {
-                    near = d;
+                    near_ = d;
                     partner = o->p;
                 }
 
@@ -2274,11 +2275,11 @@ void Router::fanout()
 
             // leaving supply pins out too cost Ember 3 (17 -> 20 open)
             if( pairName( c->net ) || kindOf( c->net ) == "rf" || crowd || net->guide.hasAllowed )
-                near = 0;
+                near_ = 0;
 
             FanJobP j = std::make_shared<FanJob>();
             j->pad = pad; j->net = c->net; j->w = std::min( cls->width, pad->across ); j->clr = cls->clr; j->viaD = cls->viaD;
-            j->viaDrill = cls->viaDrill; j->partner = partner; j->near = near;
+            j->viaDrill = cls->viaDrill; j->partner = partner; j->near_ = near_;
             j->offLayer = off && net->guide.allowVias && allowVias;
 
             // the smallest via the rules allow, for a pin the class's via cannot leave (0.4 / 0.2 mm beside a 0.4 mm pitch row)
@@ -2692,7 +2693,7 @@ std::string Router::kindFor( const std::string& netKey )
 
             {
                 // a Uint8Array in route.ts: the count wraps at 256
-                U16          near( (size_t) G.W * G.H, 0 );
+                U16          near_( (size_t) G.W * G.H, 0 );
                 const double reach = opts.sepNearPads ? *opts.sepNearPads : 1.2;
 
                 for( auto& [k, list] : G.obstacles )
@@ -2700,14 +2701,14 @@ std::string Router::kindFor( const std::string& netKey )
                     for( const ObstacleP& ob : list )
                     {
                         if( ob->pad )
-                            stamp( G, near, *ob->shape, reach, 1 );
+                            stamp( G, near_, *ob->shape, reach, 1 );
                     }
                 }
 
-                G.nearPad.assign( near.size(), 0 );
+                G.nearPad.assign( near_.size(), 0 );
 
-                for( size_t i = 0; i < near.size(); i++ )
-                    G.nearPad[i] = (uint8_t) near[i];
+                for( size_t i = 0; i < near_.size(); i++ )
+                    G.nearPad[i] = (uint8_t) near_[i];
             }
 
             G.sep = [quiet, noisy, sens, loud]( const std::string& a, const std::string& b ) -> double
@@ -2766,6 +2767,62 @@ double Router::powerWidth( const std::string& netKey )
     return opts.powerWidth && *opts.powerWidth > 0 ? *opts.powerWidth : std::min( 0.5, std::max( 0.3, w * 2 ) );
 }
 
+/// The vias a connection of a net may use.  A USB data line takes none (guideFor), with one exception: the
+/// connection that joins a reversible connector's twin pins (USB-C A6/B6, A7/B7).  The four pads alternate D-, D+,
+/// D-, D+ in one row, so on one layer the second twin can only be reached by a track round the whole connector
+/// (the Artix-7 board: D- 16 mm longer than D+, under the receptacle).  That one short link may hop under the other
+/// line with two vias; the path from the connector to the chip still takes none.
+double Router::viaBudget( const Conn& c, const Guide& gd )
+{
+    if( !gd.twinHop || gd.maxVias > 0 || !c.a || !c.b )
+        return gd.maxVias;
+
+    const std::string* ra = padNames.get( key3( c.a->p ) );
+    const std::string* rb = padNames.get( key3( c.b->p ) );
+
+    if( ra && rb && !ra->empty() && !rb->empty() && partOfName( *ra ) == partOfName( *rb ) )
+        return 2;
+
+    return gd.maxVias;
+}
+
+/// The width a net runs at where nothing narrows it: its plan's, else the one its impedance asks for, else its net
+/// class's; and never less than IPC-2221 asks for the current the net is known to carry (the Constraint Manager's,
+/// or pours.currents), at the outer copper's thickness and the allowed temperature rise.
+double Router::ownWidth( const std::string& netKey )
+{
+    const NetPlan* plan = opts.planOf( netKey );
+
+    if( plan && plan->width > 0 )
+        return plan->width;
+
+    if( const double zw = zWidth.value( netKey, 0 ) )
+        return zw;
+
+    const MNetclass nc = s.netclassOf( netKey );
+    double          w = std::max( nc.hasTrack ? nc.track_width : s.trackWidth, s.minTrackWidth );
+
+    if( const double* amps = opts.pours.currents.get( netKey ) )
+    {
+        if( *amps > 0 )
+        {
+            double thick = 0.035;
+
+            for( const STACKUP_LAYER& sl : m.stackup.layers )
+            {
+                if( sl.copper && !m.copper.empty() && sl.name == m.copper[0] && sl.thickness > 0 && sl.thickness < 1 )
+                    thick = sl.thickness;
+            }
+
+            const double rise = opts.pours.tempRise > 0 ? opts.pours.tempRise : 10;
+            // to the hundredth of a millimetre above, and no wider than 3 mm: beyond that the net wants a pour
+            w = std::max( w, std::min( 3.0, std::ceil( CM::Ipc2221Width( *amps, rise, thick, false ) * 100 - 1e-6 ) / 100 ) );
+        }
+    }
+
+    return w;
+}
+
 /// The cluster a connection lies inside (both its pads belong to parts of one cluster), or "".
 std::string Router::groupFor( const Conn& c )
 {
@@ -2804,6 +2861,7 @@ Guide Router::guideFor( const std::string& netKey )
                          && !!pairName( netKey );
     g.allowVias = allowVias && !( plan.allowVias && !*plan.allowVias );
     g.maxVias = usbData ? 0 : !plan.maxVias ? INF : std::max( 0.0, *plan.maxVias );
+    g.twinHop = usbData;
 
     for( const Box& b : plan.avoid )
     {

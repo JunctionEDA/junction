@@ -62,7 +62,7 @@ struct MAIN_PATH_LINK
     int         count = 0;        ///< connections between them
     std::vector<std::string> nets;
     double      mm = 0;           ///< centre to centre
-    bool        far = false;      ///< further apart than maxMm
+    bool        far_ = false;      ///< further apart than maxMm
 };
 
 struct MAIN_PATH_RESULT

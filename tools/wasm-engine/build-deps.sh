@@ -6,7 +6,7 @@ source $ROOT/emsdk/emsdk_env.sh 2>/dev/null
 SYS="$(em-config CACHE)/sysroot"
 EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sWASM_LEGACY_EXCEPTIONS=1"
 F="-O2 $EH -pthread -matomics -mbulk-memory -DHB_NO_PRAGMA_GCC_DIAGNOSTIC_ERROR -w"
-cm() { emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$F" -DCMAKE_CXX_FLAGS="$F" -DBUILD_SHARED_LIBS=OFF "$@"; }
+cm() { emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$F" -DCMAKE_CXX_FLAGS="$F" -DBUILD_SHARED_LIBS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "$@"; }
 # zlib into the emscripten sysroot
 mkdir -p $ROOT/build/zlib && cd $ROOT/build/zlib
 cm $ROOT/src/zlib -DZLIB_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=$ROOT/build/zlib/inst >/dev/null

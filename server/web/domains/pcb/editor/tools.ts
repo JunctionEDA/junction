@@ -223,9 +223,10 @@ export function commitChanges(changes: KChange[] | null | undefined, label?: str
     // the schematic's whole library (Rescue Symbols' UpdateSymbolLinks): undo puts the library back as it stands now
     if (c.typeName === KiCadCanvas.LIB_SYMBOLS_TYPE && E.kdoc && E.kdoc.lib) { inverse.push(KiCadCanvas.libSymbolsChange(E.kdoc.lib as Map<string, SNode>, KiCadCanvas.serialize)); continue; }
     if (c.kind === "ADDED") inverse.push({ id: c.id, kind: "REMOVED", typeName: c.typeName, properties: [] });
-    else if (c.kind === "REMOVED" && it) inverse.push({ id: c.id, kind: "ADDED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) });
+    // a board item goes back with its net names (boardChangeExtras): a fragment alone lands with no net
+    else if (c.kind === "REMOVED" && it) inverse.push(KiCadCanvas.boardChangeExtras(E.kdoc, it, { id: c.id, kind: "ADDED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) }));
     else if (c.kind === "MODIFIED" && c.id === "footprint" && E.kdoc && E.kdoc.fpEditor) inverse.push({ id: c.id, kind: "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.footprintDoc.footprintHeaderSexpr(E.kdoc) });   // the Footprint Editor's own footprint
-    else if (c.kind === "MODIFIED" && it) inverse.push({ id: c.id, kind: "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) });
+    else if (c.kind === "MODIFIED" && it) inverse.push(KiCadCanvas.boardChangeExtras(E.kdoc, it, { id: c.id, kind: "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) }));
     else if (c.typeName === "BOARD_SETUP" && E.kdoc && (c.properties || []).some((p) => p.name === "variants")) {
       // the board's design variant registry (Update PCB): undo puts back the section as it stands now
       const d = E.kdoc as KDoc & { boardSetup?: { variants?: SNode | null }; variantsNode?: SNode | null }, cur = (d.boardSetup && d.boardSetup.variants) || d.variantsNode || null;
@@ -285,16 +286,21 @@ function moduleTakesUndo(which: string) {
   try { return !!m.undoRedo(toolCtx(), which); } catch (e) { console.warn(e); return false; }
 }
 
+/** Called after an undo or a redo changed the document (commitObservers hear commits only). */
+export const undoObservers: (() => void)[] = [];
+function undoDone(): void { for (const f of undoObservers) { try { f(); } catch (e) { console.error(e); } } }
+
 export function undoLast() {
   if (moduleTakesUndo("undo")) return;
   const e = undoStack.pop(); if (!e) return;   // ACTIONS::undo is disabled (undoCond): its hotkey runs nothing and says nothing
-  const redo = e.changes.map((c): KChange => { const it = E.kdoc.items.get(c.id); return c.kind === "REMOVED" ? c : (it ? { id: c.id, kind: c.kind === "ADDED" ? "ADDED" : "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) } : c); });
+  const redo = e.changes.map((c): KChange => { const it = E.kdoc.items.get(c.id); return c.kind === "REMOVED" ? c : (it ? KiCadCanvas.boardChangeExtras(E.kdoc, it, { id: c.id, kind: c.kind === "ADDED" ? "ADDED" : "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(E.kdoc, it) }) : c); });
   // a step held only by its hooks (a variant command) sends no empty op; one that wrote other documents takes them back
   // in the same transaction (the other documents' inverses in reverse order of the commit)
   const otherInv = e.others ? e.others.slice().reverse().map((o) => ({ docId: o.docId, changes: o.inverse })) : undefined;
   if (e.inverse.length) { applyChanges(e.inverse); sendOp(e.inverse, false, otherInv); }
   if (e.undoOthers) e.undoOthers();   // one commit over several sheets (Edit Text and Graphics) undoes them all
   redoStack.push({ label: e.label, changes: redo, inverse: e.inverse, undoOthers: e.undoOthers, redoOthers: e.redoOthers, others: e.others }); publishUndo();   // pcbnew / eeschema say nothing on an undo
+  undoDone();
 }
 
 export function redoLast() {
@@ -303,6 +309,7 @@ export function redoLast() {
   if (e.changes.length) { applyChanges(e.changes); sendOp(e.changes, false, e.others ? e.others.map((o) => ({ docId: o.docId, changes: o.changes })) : undefined); }
   if (e.redoOthers) e.redoOthers();
   undoStack.push(e); publishUndo();
+  undoDone();
 }
 
 /** The active module's tools and menu actions ({id: {label, key, run(ctx)}}), for the toolbar and the menus. */

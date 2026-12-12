@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <limits>
@@ -528,9 +529,9 @@ struct NEAR_SET
 
         double px = x + dx, py = y + dy;
         long   ci = (long) std::floor( ( px - m_x0 ) / m_cell ), cj = (long) std::floor( ( py - m_y0 ) / m_cell );
-        long   far = std::max( { std::abs( ci ), std::abs( ci - m_nx + 1 ), std::abs( cj ), std::abs( cj - m_ny + 1 ) } );
+        long   far_ = std::max( { std::abs( ci ), std::abs( ci - m_nx + 1 ), std::abs( cj ), std::abs( cj - m_ny + 1 ) } );
 
-        for( long r = 0; r <= far; r++ )
+        for( long r = 0; r <= far_; r++ )
         {
             // a point in ring r is more than r - 1 cells away along one axis, so at least that far in L1
             if( r >= 1 && best < ( r - 1 ) * m_cell - 1e-7 )
@@ -1081,7 +1082,7 @@ PLACE_OPTIONS PlaceOptions( const nlohmann::json& a )
             PLACE_SPEC s;
             s.ref = f["ref"].get<std::string>();
             s.group = f.value( "group", std::string() );
-            s.near = f.value( "near", std::string() );
+            s.near_ = f.value( "near", std::string() );
             s.side = f.value( "side", std::string() );
             s.edge = f.value( "edge", std::string() );
             s.anchor = f.value( "anchor", false );
@@ -1128,6 +1129,9 @@ PLACE_OPTIONS PlaceOptions( const nlohmann::json& a )
 
     if( a.contains( "maxFill" ) && a["maxFill"].is_number() )
         o.maxFill = a["maxFill"].get<double>();
+
+    if( a.contains( "seed" ) && a["seed"].is_number() )
+        o.seed = (int) a["seed"].get<double>();
 
     o.fit = a.value( "fit", false );
     return o;
@@ -1310,8 +1314,8 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
 
     for( PART* p : loose )
     {
-        if( p->spec && !p->spec->near.empty() && byRef.count( p->spec->near ) && !byRef[p->spec->near]->group.empty() )
-            join( byRef[p->spec->near]->group, p );
+        if( p->spec && !p->spec->near_.empty() && byRef.count( p->spec->near_ ) && !byRef[p->spec->near_]->group.empty() )
+            join( byRef[p->spec->near_]->group, p );
     }
 
     std::vector<PART*> rest, big;
@@ -1539,11 +1543,11 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
 
             auto nearDown = [&]( const PART* p ) -> bool
             {
-                if( !p->spec || p->spec->near.empty() )
+                if( !p->spec || p->spec->near_.empty() )
                     return false;
 
                 return std::any_of( down.begin(), down.end(),
-                                    [&]( const PART* q ) { return q->ref == p->spec->near; } );
+                                    [&]( const PART* q ) { return q->ref == p->spec->near_; } );
             };
 
             std::vector<PART*> todo;
@@ -1583,11 +1587,11 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
                 todo.erase( todo.begin() );
                 PART* nearPart = nullptr;
 
-                if( p->spec && !p->spec->near.empty() )
+                if( p->spec && !p->spec->near_.empty() )
                 {
                     for( PART* q : down )
                     {
-                        if( q->ref == p->spec->near )
+                        if( q->ref == p->spec->near_ )
                         {
                             nearPart = q;
                             break;
@@ -2677,6 +2681,40 @@ PLACE_RESULT Autoplace( const BOARD* aBoard, const PLACE_OPTIONS& opts )
 
                               return c < 0;
                           } );
+
+        // a seed (Layout Candidates) jitters the order of the free blocks: each may trade places with the next two or
+        // three, so every seed is a different but still largest-first placement.  Seed 0 keeps the order above.
+        if( opts.seed != 0 )
+        {
+            uint32_t st = (uint32_t) opts.seed * 2654435761u + 0x6D2B79F5u;
+            auto     rnd = [&st]()
+            {
+                // mulberry32: the same numbers on every platform
+                uint32_t t = ( st += 0x6D2B79F5u );
+                t = ( t ^ ( t >> 15 ) ) * ( t | 1u );
+                t ^= t + ( t ^ ( t >> 7 ) ) * ( t | 61u );
+                return (double) ( t ^ ( t >> 14 ) ) / 4294967296.0;
+            };
+
+            std::vector<size_t> slots;
+
+            for( size_t i = 0; i < order.size(); i++ )
+            {
+                if( !order[i]->fixed && order[i]->edge.empty() )
+                    slots.push_back( i );
+            }
+
+            std::vector<std::pair<double, BLOCK*>> keyed;
+
+            for( size_t k = 0; k < slots.size(); k++ )
+                keyed.emplace_back( (double) k + rnd() * 3.0, order[slots[k]] );
+
+            std::stable_sort( keyed.begin(), keyed.end(),
+                              []( const std::pair<double, BLOCK*>& a, const std::pair<double, BLOCK*>& b ) { return a.first < b.first; } );
+
+            for( size_t k = 0; k < slots.size(); k++ )
+                order[slots[k]] = keyed[k].second;
+        }
 
         lanes.clear();
 

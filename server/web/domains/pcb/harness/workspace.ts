@@ -20,6 +20,7 @@ import { reviewDesign } from "../ai/review";
 import { renderPicture } from "../mcp/picture";
 import * as library from "../ai/library";
 import { buildProposal, writeRules, type EditLine } from "../ai/proposals";
+import { sheetFiles } from "../ai/hierarchy";
 import { simulateEm, type EmIO } from "../sim/em-run";
 import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError, TopologyError } from "../sim/integrity-run";
 import { collect as bomCollect } from "../parts/bom";
@@ -133,6 +134,15 @@ export class Workspace {
       engineAnalysis: board ? (request: Record<string, unknown>) => nodeEngineAnalysis(input(), request) : undefined,
       api: { state, toolCtx: () => ({ setHighlight: nothing, setSelection: nothing }), applyView: nothing, requestRender: nothing } };
     W.CollabEditor = ed; design.forgetDocs();
+    // the project's other documents are read as they stand here, parsed once (a sheet's part needs the other sheets' references)
+    design.planned.doc = (id: string) => { const d = this.docs.find((x) => x.docId === id); if (!d || d === h) return null; try { return this.parsed(d); } catch { return null; } };
+    // a new sub-sheet (the add_sheet edit) is one more file of the project, written with the rest when it is saved
+    sheetFiles.ensure = async (path: string, seed: string) => {
+      const have = this.docs.find((d) => d.path === path); if (have) return { docId: have.docId, path: have.path, created: false };
+      const made: Held = { docId: `local-s${this.docs.length + 1}-${Date.now().toString(36)}`, path, docType: "kicad_sch", text: seed, kdoc: null, changes: new Map(), basis: {}, lines: [], dirty: true };
+      this.docs.push(made); const entry = { docId: made.docId, path, docType: "kicad_sch" }; entries.push(entry); all.push(entry);
+      return { docId: made.docId, path, created: true };
+    };
     return ed;
   }
 

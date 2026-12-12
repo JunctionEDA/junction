@@ -17,6 +17,7 @@
 
 // router/route.ts, lines 1449 to 1615: the search for one connection, and the global plan's glue.
 
+#include <unordered_set>
 #include "ar_router.h"
 #include "ar_router_util.h"
 
@@ -319,7 +320,7 @@ std::optional<Found> Router::findInner( const ConnP& conn, bool soft, std::vecto
 
         extra = [mate, reach, before, g, Wlen]( const std::vector<Node>& nodes )
         {
-            auto near = [&]( int ix, int iy, int l )
+            auto near_ = [&]( int ix, int iy, int l )
             {
                 for( size_t i = 0; i + 1 < mate.size(); i++ )
                 {
@@ -354,7 +355,7 @@ std::optional<Found> Router::findInner( const ConnP& conn, bool soft, std::vecto
 
                 for( int k = 0; k < n; k++ )
                 {
-                    if( !near( a.ix + sx * k, a.iy + sy * k, a.l ) )
+                    if( !near_( a.ix + sx * k, a.iy + sy * k, a.l ) )
                         lone += step;
                 }
             }
@@ -371,7 +372,7 @@ std::optional<Found> Router::findInner( const ConnP& conn, bool soft, std::vecto
             used += c->feat->vias;
     }
 
-    double maxVias = std::min( { gd.maxVias - used, viaCap, !opts.maxViasPerConnection ? INF : std::max( 0.0, *opts.maxViasPerConnection ) } );
+    double maxVias = std::min( { viaBudget( *conn, gd ) - used, viaCap, !opts.maxViasPerConnection ? INF : std::max( 0.0, *opts.maxViasPerConnection ) } );
 
     if( extraVias && maxVias >= 1 && maxVias < INF )
         maxVias += extraVias;   // the ladder's rescue: one via above the limit (a limit of none stays none)

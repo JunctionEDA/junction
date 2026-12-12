@@ -26,6 +26,7 @@
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <tuple>
 
 #include <board.h>
 #include <pcb_track.h>
@@ -234,12 +235,12 @@ void PCB_IO_PADS::loadNets()
 
 void PCB_IO_PADS::loadFootprints()
 {
-    const auto& decals = m_parser->GetPartDecals();
-    const auto& part_types = m_parser->GetPartTypes();
-    const auto& partInstanceAttrs = m_parser->GetPartInstanceAttrs();
-    const auto& parts = m_parser->GetParts();
+    const std::map<std::string, PADS_IO::PART_DECAL>&                decals = m_parser->GetPartDecals();
+    const std::map<std::string, PADS_IO::PART_TYPE>&                 part_types = m_parser->GetPartTypes();
+    const std::map<std::string, std::map<std::string, std::string>>& part_attrs = m_parser->GetPartInstanceAttrs();
+    const std::vector<PADS_IO::PART>&                                parts = m_parser->GetParts();
 
-    for( const auto& pads_part : parts )
+    for( const PADS_IO::PART& pads_part : parts )
     {
         FOOTPRINT* footprint = new FOOTPRINT( m_loadBoard );
         footprint->SetReference( pads_part.name );
@@ -311,7 +312,7 @@ void PCB_IO_PADS::loadFootprints()
         }
 
         LIB_ID fpid;
-        fpid.SetLibItemName( PADS_COMMON::ConvertText( decal_name ) );
+        fpid.SetLibItemName( LIB_ID::FixIllegalLibItemChars( PADS_COMMON::ConvertText( decal_name ) ) );
         footprint->SetFPID( fpid );
 
         footprint->SetValue( pads_part.decal );
@@ -363,7 +364,7 @@ void PCB_IO_PADS::loadFootprints()
                 };
 
         footprint->SetPosition( VECTOR2I( partCoordScaler( pads_part.location.x, true ),
-                                           partCoordScaler( pads_part.location.y, false ) ) );
+                                          partCoordScaler( pads_part.location.y, false ) ) );
 
         // Both PADS and KiCad use counter-clockwise positive rotation convention.
         // The Y-axis flip (PADS Y-up vs KiCad Y-down) does not affect rotation direction,
@@ -383,9 +384,9 @@ void PCB_IO_PADS::loadFootprints()
             partType = &ptIt->second;
 
         const std::map<std::string, std::string>* instanceAttrs = nullptr;
-        auto iaIt = partInstanceAttrs.find( pads_part.name );
+        auto iaIt = part_attrs.find( pads_part.name );
 
-        if( iaIt != partInstanceAttrs.end() )
+        if( iaIt != part_attrs.end() )
             instanceAttrs = &iaIt->second;
 
         auto applyAttributes =
@@ -850,32 +851,44 @@ void PCB_IO_PADS::loadFootprints()
                         if( layer_def.sizeA <= 0 )
                             continue;
 
-                        // RT/ST are thermal relief spoke patterns for plane layers.
-                        // RA/SA are anti-pad (clearance) shapes for plane layers.
-                        // KiCad computes thermal reliefs from zone settings, so skip
-                        // these to avoid overwriting the actual pad shape.  However,
-                        // the presence of RT/ST indicates this pad should have thermal
-                        // relief rather than a solid connection to copper pours.
+                        // RT/ST are thermal relief spoke patterns for plane layers.  RA/SA are anti-pad
+                        // (clearance) shapes for plane layers.  KiCad computes thermal reliefs from zone settings,
+                        // so skip these to avoid overwriting the actual pad shape.  However, the presence of RT/ST
+                        // indicates this pad should have thermal relief rather than a solid connection to copper
+                        // pours.
                         if( PADS_IO::IsThermalReliefPadRow( layer_def ) )
                         {
-                            pad->SetLocalZoneConnection( ZONE_CONNECTION::THERMAL );
+                            // Note that neither the Kicad GUI nor the PADS importer currently supports these being
+                            // different on different layers.
 
-                            if( layer_def.thermal_spoke_width > 0 )
-                                pad->SetLocalThermalSpokeWidthOverride( decalScaler( layer_def.thermal_spoke_width ) );
+                            pad->Padstack().ForEachUniqueLayer(
+                                    [&]( PCB_LAYER_ID layer )
+                                    {
+                                        pad->Padstack().ZoneConnection( layer ) = ZONE_CONNECTION::THERMAL;
 
-                            if( layer_def.thermal_outer_diameter > layer_def.sizeA )
-                            {
-                                double gap = ( layer_def.thermal_outer_diameter - layer_def.sizeA ) / 2.0;
-                                int    scaledGap = decalScaler( gap );
+                                        if( layer_def.thermal_spoke_width > 0 )
+                                        {
+                                            int scaledWidth = decalScaler( layer_def.thermal_spoke_width );
+                                            pad->Padstack().ThermalSpokeWidth( layer ) = scaledWidth;
+                                        }
 
-                                // An override of 0 reads as "inherit the zone gap", so only
-                                // apply it when the relief gap survives rounding to nm.
-                                if( scaledGap > 0 )
-                                    pad->SetLocalThermalGapOverride( scaledGap );
-                            }
+                                        if( layer_def.thermal_outer_diameter > layer_def.sizeA )
+                                        {
+                                            double gap = ( layer_def.thermal_outer_diameter - layer_def.sizeA ) / 2.0;
+                                            int    scaledGap = decalScaler( gap );
 
-                            if( layer_def.thermal_spoke_orientation != 0.0 )
-                                pad->SetThermalSpokeAngleDegrees( layer_def.thermal_spoke_orientation );
+                                            // An override of 0 reads as "inherit the zone gap", so only
+                                            // apply it when the relief gap survives rounding to nm.
+                                            if( scaledGap > 0 )
+                                                pad->Padstack().ThermalGap( layer ) = scaledGap;
+                                        }
+
+                                        if( layer_def.thermal_spoke_orientation != 0.0 )
+                                        {
+                                            EDA_ANGLE orientation( layer_def.thermal_spoke_orientation, DEGREES_T );
+                                            pad->Padstack().ThermalSpokeAngle( layer ) = orientation;
+                                        }
+                                    } );
 
                             continue;
                         }
@@ -1269,6 +1282,31 @@ void PCB_IO_PADS::loadReuseBlockGroups()
 }
 
 
+// A test point via with copper on both outer layers is an ordinary via, not an in-circuit pad
+static bool isPlainViaTestPoint( const PADS_IO::TEST_POINT& aTestPoint, const PADS_IO::PARSER& aParser )
+{
+    auto it = aParser.GetViaDefs().find( aTestPoint.symbol_name );
+
+    if( aTestPoint.type != "VIA" || it == aParser.GetViaDefs().end() )
+        return false;
+
+    int  layerCount = aParser.GetParameters().layer_count;
+    bool hasTop = false;
+    bool hasBottom = false;
+
+    for( const PADS_IO::PAD_STACK_LAYER& row : it->second.stack )
+    {
+        if( row.sizeA <= 0.0 || !PADS_IO::IsCopperPadRow( row ) )
+            continue;
+
+        hasTop |= row.layer == PADS_LAYER_MAPPER::LAYER_PAD_STACK_TOP || row.layer == 1;
+        hasBottom |= row.layer == PADS_LAYER_MAPPER::LAYER_PAD_STACK_BOTTOM || row.layer == layerCount;
+    }
+
+    return hasTop && hasBottom;
+}
+
+
 void PCB_IO_PADS::loadTestPoints()
 {
     const std::vector<PADS_IO::TEST_POINT>&        test_points = m_parser->GetTestPoints();
@@ -1276,6 +1314,9 @@ void PCB_IO_PADS::loadTestPoints()
 
     for( const PADS_IO::TEST_POINT& tp : test_points )
     {
+        if( isPlainViaTestPoint( tp, *m_parser ) )
+            continue;
+
         FOOTPRINT* footprint = new FOOTPRINT( m_loadBoard );
 
         wxString refDes = wxString::Format( wxT( "TP%d" ), m_testPointIndex++ );
@@ -1384,13 +1425,16 @@ void PCB_IO_PADS::loadTracksAndVias()
     const std::vector<PADS_IO::ROUTE>& routes = m_parser->GetRoutes();
     std::set<std::pair<int, int>>      placedThroughVias;
 
+    // Each pin pair of a signal restates the trunk it shares with the others
+    std::set<std::tuple<int, PCB_LAYER_ID, int, VECTOR2I, VECTOR2I>> placedTracks;
+
     // Build a position set for test-point vias so we don't also place a bare
     // PCB_VIA at those locations; loadTestPoints() already creates footprints.
     std::set<std::pair<int, int>> testPointPositions;
 
     for( const PADS_IO::TEST_POINT& tp : m_parser->GetTestPoints() )
     {
-        if( tp.type == "VIA" )
+        if( tp.type == "VIA" && !isPlainViaTestPoint( tp, *m_parser ) )
             testPointPositions.emplace( scaleCoord( tp.x, true ), scaleCoord( tp.y, false ) );
     }
 
@@ -1448,6 +1492,11 @@ void PCB_IO_PADS::loadTracksAndVias()
                 }
                 else
                 {
+                    auto [lo, hi] = std::minmax( start, end );
+
+                    if( !placedTracks.emplace( net->GetNetCode(), track_layer, track_width, lo, hi ).second )
+                        continue;
+
                     PCB_TRACK* track = new PCB_TRACK( m_loadBoard );
                     track->SetNet( net );
                     track->SetWidth( track_width );
@@ -1727,6 +1776,9 @@ void PCB_IO_PADS::loadCopperShapes()
 
             if( net )
                 zone->SetNet( net );
+
+            // PADS copper is solid, spokes cannot reach a pad in a narrow shape
+            zone->SetPadConnection( ZONE_CONNECTION::FULL );
 
             SHAPE_LINE_CHAIN outline;
             m_converter->AppendArcPoints( outline, copper.outline );

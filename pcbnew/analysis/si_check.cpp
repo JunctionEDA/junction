@@ -968,7 +968,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
             refLen.emplace_back( k, v );
         };
 
-        double total = 0, solid = 0, gap = 0, edge = 0, far = 0, antenna = 0;
+        double total = 0, solid = 0, gap = 0, edge = 0, far_ = 0, antenna = 0;
         int    splits = 0, fenceN = 0, unfenced = 0, perforations = 0;
         bool   hasUnfencedAt = false;
         PT     unfencedAt;
@@ -1237,7 +1237,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
                 else if( state == STATE::GAP )
                     gap += len;
                 else if( state == STATE::FAR_ )
-                    far += len;
+                    far_ += len;
 
                 std::string refKey = ref.valid ? refName( ref ) : std::string();
 
@@ -1850,7 +1850,7 @@ SI_RESULT SiCheck( const PHYSICS& m, const SI_OPTIONS& o )
         row.solidPct = total - antenna > 0 ? JsRound( 1000 * solid / ( total - antenna ) ) / 10 : 0;
         row.gapMm = R2( gap );
         row.edgeMm = R2( edge );
-        row.farMm = R2( far );
+        row.farMm = R2( far_ );
         row.splits = splits;
         row.vias = (int) vias.size();
 

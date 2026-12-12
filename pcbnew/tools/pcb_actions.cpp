@@ -1836,6 +1836,13 @@ TOOL_ACTION PCB_ACTIONS::collect3DModels( TOOL_ACTION_ARGS()
         .Tooltip( _( "Collect footprint 3D models and embed them into the board" ) )
         .Icon( BITMAPS::import3d ) );
 
+TOOL_ACTION PCB_ACTIONS::extract3DModels( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.EditorControl.extract3DModels" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Extract Embedded 3D Models" ) )
+        .Tooltip( _( "Write embedded 3D models to the project folder and link to them there" ) )
+        .Icon( BITMAPS::export3d ) );
+
 
 // Track & via size control
 TOOL_ACTION PCB_ACTIONS::trackWidthInc( TOOL_ACTION_ARGS()
@@ -2792,6 +2799,14 @@ TOOL_ACTION PCB_ACTIONS::reuseLayout( TOOL_ACTION_ARGS()
         .Tooltip( _( "Place the selected chip's decoupling capacitors, crystal and other small parts as they were "
                      "placed round the same chip on another board, with their tracks and vias" ) )
         .Icon( BITMAPS::copy ) );
+
+TOOL_ACTION PCB_ACTIONS::layoutCandidates( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.layoutCandidates" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Layout Candidates..." ) )
+        .Tooltip( _( "Run Auto Place several ways, compare the results side by side by the length left to route, "
+                     "crossings and congestion, apply one or save them as branches" ) )
+        .Icon( BITMAPS::mode_module ) );
 
 TOOL_ACTION PCB_ACTIONS::optimizeSwaps( TOOL_ACTION_ARGS()
         .Name( "pcbnew.BoardAnalysis.optimizeSwaps" )

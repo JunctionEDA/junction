@@ -39,6 +39,7 @@
 #include <string_utils.h>
 #include <trace_helpers.h>
 #include <io/kicad/kicad_io_utils.h>
+#include <kiplatform/io.h>
 
 
 SCH_IO_KICAD_SEXPR_LIB_CACHE::SCH_IO_KICAD_SEXPR_LIB_CACHE( const wxString& aFullPathAndFileName ) :
@@ -50,6 +51,30 @@ SCH_IO_KICAD_SEXPR_LIB_CACHE::SCH_IO_KICAD_SEXPR_LIB_CACHE( const wxString& aFul
 
 SCH_IO_KICAD_SEXPR_LIB_CACHE::~SCH_IO_KICAD_SEXPR_LIB_CACHE()
 {
+}
+
+
+/// The folder's own behavior, which the platform's path format does not tell
+static bool isFolderCaseSensitive( const wxString& aFolder )
+{
+    wxString probe;
+    wxString error;
+
+    // The writer's own exclusive create, named with upper-case letters and never matching the *.kicad_sym load filter
+    FILE* fp = KIPLATFORM::IO::OpenUniqueSiblingTempFile( wxFileName( aFolder, wxS( "KiCadCase" ) ).GetFullPath(),
+                                                          wxS( "wb" ), &probe, &error );
+
+    if( !fp )
+        THROW_IO_ERROR( error );
+
+    fclose( fp );
+
+    wxFileName folded( probe );
+    folded.SetFullName( folded.GetFullName().Lower() );
+
+    const bool sensitive = !wxFileExists( folded.GetFullPath() );
+    wxRemoveFile( probe );
+    return sensitive;
 }
 
 
@@ -69,6 +94,10 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Load()
                  wxString::Format( wxT( "Cannot use relative file paths in sexpr plugin to open library '%s'." ),
                                    m_libFileName.GetFullPath() ) );
 
+    // Snapshot the file time before parsing, so a library that throws partway through still
+    // reloads once its file changes
+    m_fileModTime = GetLibModificationTime();
+
     if( !m_libFileName.IsDir() )
     {
         wxLogTrace( traceSchLegacyPlugin, "Loading sexpr symbol library file '%s'",
@@ -76,7 +105,7 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Load()
 
         FILE_LINE_READER reader( m_libFileName.GetFullPath() );
 
-        SCH_IO_KICAD_SEXPR_PARSER parser( &reader );
+        SCH_IO_KICAD_SEXPR_PARSER parser( &reader, m_progressReporter );
 
         parser.ParseLib( m_symbols );
 
@@ -123,6 +152,10 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Load()
 
             do
             {
+                // A folder of thousands of files would otherwise hold up an abort, such as on quit
+                if( m_loadCancelled && m_loadCancelled->load() )
+                    THROW_IO_ERRORF( _( "Loading symbol library '%s' was cancelled." ), m_libFileName.GetPath() );
+
                 tmp.SetFullName( libFileName );
                 wxString sourceFilePath = tmp.GetFullPath();
 
@@ -137,7 +170,7 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Load()
                 try
                 {
                     FILE_LINE_READER reader( sourceFilePath );
-                    SCH_IO_KICAD_SEXPR_PARSER parser( &reader );
+                    SCH_IO_KICAD_SEXPR_PARSER parser( &reader, m_progressReporter );
 
                     parser.ParseLib( m_symbols );
                     SetFileFormatVersionAtLoad( parser.GetParsedRequiredVersion() );
@@ -174,6 +207,10 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Load()
                         errorCache += warning;
                     }
                 }
+                catch( const IO_CANCELLED& )
+                {
+                    throw;
+                }
                 catch( const IO_ERROR& ioe )
                 {
                     // Mark that we had a parse error - saving would lose symbols
@@ -197,10 +234,6 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Load()
         updateParentSymbolLinks();
         IncrementModifyHash();
     }
-
-    // Remember the file modification time of library file when the cache snapshot was made,
-    // so that in a networked environment we will reload the cache as needed.
-    m_fileModTime = GetLibModificationTime();
 }
 
 
@@ -284,6 +317,22 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Save( const std::optional<bool>& aOpt )
         // Group symbols by their source file to preserve multi-symbol files
         std::map<wxString, std::vector<LIB_SYMBOL*>> symbolsByFile;
 
+        // Spellings of one file on a case-insensitive filesystem must share a group, or one write replaces another
+        const bool                   caseSensitive = isFolderCaseSensitive( fn.GetPath() );
+        std::map<wxString, wxString> fileForKey;
+
+        auto fileKey =
+                [caseSensitive]( const wxString& aPath )
+                {
+                    return caseSensitive ? aPath : aPath.Lower();
+                };
+
+        auto addToFile =
+                [&]( const wxString& aPath, LIB_SYMBOL* aSymbol )
+                {
+                    symbolsByFile[fileForKey.emplace( fileKey( aPath ), aPath ).first->second].push_back( aSymbol );
+                };
+
         for( const auto& [ name, symbol ] : m_symbols )
         {
             auto it = m_symbolSourceFiles.find( name );
@@ -291,7 +340,7 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Save( const std::optional<bool>& aOpt )
             if( it != m_symbolSourceFiles.end() )
             {
                 // Symbol has a known source file - group it with others from that file
-                symbolsByFile[ it->second ].push_back( symbol );
+                addToFile( it->second, symbol );
             }
             else
             {
@@ -300,7 +349,7 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Save( const std::optional<bool>& aOpt )
                 saveFn.SetName( EscapeString( name, CTX_FILENAME ) );
                 saveFn.SetExt( FILEEXT::KiCadSymbolLibFileExtension );
 
-                symbolsByFile[ saveFn.GetFullPath() ].push_back( symbol );
+                addToFile( saveFn.GetFullPath(), symbol );
             }
         }
 
@@ -342,7 +391,7 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::Save( const std::optional<bool>& aOpt )
         // Remove files for deleted symbols that are no longer needed
         for( const wxString& deadFile : m_pendingFileDeletes )
         {
-            if( symbolsByFile.find( deadFile ) == symbolsByFile.end() && wxFileExists( deadFile ) )
+            if( !fileForKey.contains( fileKey( deadFile ) ) && wxFileExists( deadFile ) )
             {
                 wxRemoveFile( deadFile );
             }
@@ -549,7 +598,7 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::SaveSymbol( LIB_SYMBOL* aSymbol, OUTPUTFORMAT
     {
         std::shared_ptr<LIB_SYMBOL> parent = aSymbol->GetParent().lock();
 
-        wxASSERT( parent );
+        wxCHECK2( parent, return );
 
         // Prefer the recorded parent name over dereferencing the live parent pointer. The parent
         // LIB_SYMBOL uses a null_deleter shared_ptr, so the weak_ptr's control block can outlive the
@@ -802,6 +851,12 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::savePin( SCH_PIN* aPin, OUTPUTFORMATTER& aFor
                       EDA_UNIT_UTILS::FormatInternalUnits( schIUScale, aPin->GetNumberTextSize() ).c_str(),
                       EDA_UNIT_UTILS::FormatInternalUnits( schIUScale, aPin->GetNumberTextSize() ).c_str() );
 
+    // Omitted at the default so symbols that never opted in keep byte-identical output
+    if( aPin->GetNumberDisplay() != PIN_NUMBER_DISPLAY::ALL )
+        aFormatter.Print( "(number_display %s)", getPinNumberDisplayToken( aPin->GetNumberDisplay() ) );
+
+    if( aPin->GetStackIconOnName() )
+        aFormatter.Print( "(stack_icon_on_name yes)" );
 
     for( const std::pair<const wxString, SCH_PIN::ALT>& alt : aPin->GetAlternates() )
     {
@@ -958,6 +1013,15 @@ void SCH_IO_KICAD_SEXPR_LIB_CACHE::formatLibraryHeader( OUTPUTFORMATTER& aFormat
     aFormatter.Print( "(kicad_symbol_lib (version %d) (generator \"kicad_symbol_editor\") "
                       "(generator_version \"%s\")",
                       aVersion,
+                      GetMajorMinorVersion().c_str().AsChar() );
+}
+
+
+void SCH_IO_KICAD_SEXPR_LIB_CACHE::FormatLibraryHeader( OUTPUTFORMATTER& aFormatter )
+{
+    aFormatter.Print( "(kicad_symbol_lib (version %d) (generator \"kicad_symbol_editor\") "
+                      "(generator_version \"%s\")",
+                      SEXPR_SYMBOL_LIB_FILE_VERSION,
                       GetMajorMinorVersion().c_str().AsChar() );
 }
 

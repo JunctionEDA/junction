@@ -25,6 +25,7 @@ import { CUSTOM_COLORS, FAB_STACKUPS, fabSourceJson, matchFabOptions, type Board
 import { COPPER_FINISHES, boardFinish, setupWithStackup, stackupLayers, stackupText } from "../canvas/board-setup";
 import { BOARD_OPS, SHEET_OPS, boardOp, prepareBlock, prepareBoardOp, sheetOp } from "./board-ops";
 import { candidateLine, findLayouts, pickCandidate, type ReuseCandidate } from "./layout-reuse";
+import { childOf, homePath, isHierarchy, joinPath, loadSheets, nextPage, otherRefs, projectNetlist, sheetField, sheetFiles, type SheetDoc } from "./hierarchy";
 
 const W = window as any;
 const SCH = (): any => (W.CollabTools && W.CollabTools.sch) || null;
@@ -137,8 +138,14 @@ function moveItem(doc: any, it: any, x: number, y: number, rot: number | undefin
   return modified(doc, it, node);
 }
 
+/** Where the open sheet hangs in the project's hierarchy, read before a proposal is built (fetchSources): the path
+ *  its items record, the references the other sheets use, and the pages given out in this proposal. */
+let HIER: { path: string; home: string | null; refs: Set<string>; sheets: SheetDoc[]; pages: string[] } | null = null;
+const hierHere = (doc: any): typeof HIER => (HIER && openEntry() && HIER.path === openEntry()!.path && doc === ED()?.kdoc ? HIER : null);
+
 function nextRef(doc: any, prefix: string, taken: Set<string>): string {
   for (const it of doc.items.values()) if (it.kind === "symbol" && it.ref) taken.add(it.ref);
+  const h = hierHere(doc); if (h) for (const r of h.refs) taken.add(r);   // one numbering over the whole hierarchy
   let n = 1; while (taken.has(prefix + n)) n++;
   taken.add(prefix + n); return prefix + n;
 }
@@ -151,7 +158,9 @@ function instanceHome(doc: any): { project: string; path: string } | null {
   const st = ED()?.api?.state || {}; const all: any[] = (st.project && st.project.docs) || projectDocs();
   const pro = all.find((d: any) => d && (d.docType === "kicad_pro" || /\.kicad_pro$/.test(d.path || "")));
   const project = found.project || (pro ? String(pro.path).split("/").pop()!.replace(/\.kicad_pro$/, "") : String((st.project && st.project.name) || ""));
-  const path = found.path || (doc.uuid ? "/" + doc.uuid : "");
+  // an empty sub-sheet has nothing to read the path from: it is the path of the sheet symbols that show it
+  const h = hierHere(doc);
+  const path = found.path || (h && h.home) || (doc.uuid ? "/" + doc.uuid : "");
   return project && path ? { project, path } : null;
 }
 
@@ -168,6 +177,7 @@ function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: s
   const unit = e.unit === undefined ? 1 : num(e.unit, "unit"); if (unit !== 1) { const un = k.kid(node, "unit"); if (un) un[1] = unit; }
   const refP = prop("Reference"); let ref = typeof e.reference === "string" && e.reference ? e.reference : "";
   if (ref && unit === 1 && findByRef(doc, ref).length) throw new ToolError(`reference ${ref} is already used on this sheet`);
+  { const h = hierHere(doc); if (ref && unit === 1 && h && h.refs.has(ref)) throw new ToolError(`reference ${ref} is already used on another sheet of this project; a part is drawn on one sheet (remove it there first to move it)`); }
   if (!ref) { const cur = refP ? k.str(refP[2]) : "U?"; ref = nextRef(doc, /^#/.test(cur) ? cur.replace(/\?$/, "") + "0" : cur.replace(/\?$/, "") || "U", taken); } else taken.add(ref);
   if (refP) refP[2] = ref;
   if (typeof e.value === "string" && e.value) { const v = prop("Value"); if (v) v[2] = e.value; }
@@ -234,7 +244,9 @@ function points(e: Edit): number[][] {
 function boardNet(doc: any, name: string): any {
   // a net of a sheet's local label is "/NAME" on the board: either spelling finds it
   const all = PCB().boardNets(doc); const bare = String(name).replace(/^\//, "");
-  const n = all.find((x: any) => x.name === name) || all.find((x: any) => x.name === "/" + bare) || all.find((x: any) => x.name === bare);
+  let n = all.find((x: any) => x.name === name) || all.find((x: any) => x.name === "/" + bare) || all.find((x: any) => x.name === bare);
+  // a local net of a sub-sheet carries the sheet's path ("/Power/EN"): its bare name finds it when only one sheet has it
+  if (!n) { const deep = all.filter((x: any) => String(x.name).endsWith("/" + bare)); if (deep.length === 1) n = deep[0]; else if (deep.length > 1) throw new ToolError(`"${name}" is a net of several sheets on the board (${deep.map((x: any) => x.name).join(", ")}); give its full name`); }
   if (!n) throw new ToolError(`there is no net "${name}" on the board`);
   return n;
 }
@@ -264,9 +276,28 @@ async function planSync(board: any, e: Edit): Promise<SyncPlan> {
   const k = K(); const P = PCB(); const s = SCH(); if (!s) throw new ToolError("The schematic tools are not loaded.");
   const sheets = projectDocs().filter((d) => d.docType === "kicad_sch" && (!e.schematic || d.path === e.schematic || d.path.endsWith("/" + e.schematic)));
   if (!sheets.length) throw new ToolError(e.schematic ? `there is no schematic ${e.schematic} in this project` : "this project has no schematic");
-  const parts = new Map<string, { ref: string; value: string; fpid: string; fields: Record<string, string>; pins: Map<string, string>; path: string; sheetfile: string }>(); const netNames = new Set<string>(); const lone = new Set<string>();   // lone: a pin on its own keeps KiCad's unconnected-(…) net on its pad, but is not counted as a net to route
+  const parts = new Map<string, { ref: string; value: string; fpid: string; fields: Record<string, string>; pins: Map<string, string>; path: string; sheetfile: string; sheetname?: string }>(); const netNames = new Set<string>(); const lone = new Set<string>();   // lone: a pin on its own keeps KiCad's unconnected-(…) net on its pad, but is not counted as a net to route
   const problems: string[] = [];
-  for (const sh of sheets) {
+  // A project with sub-sheets is read as one hierarchy (the editor's own netlist, canvas/pcb-netlist.ts): sheet pins
+  // join their hierarchical labels, a sub-sheet's local nets carry its path, and each part is tied to its symbol by
+  // the path of sheets above it.  A named single file, or a project of flat files, is read file by file as before.
+  let hier = false;
+  if (!e.schematic && sheets.length > 1) {
+    const all = await loadSheets();
+    if (isHierarchy(all)) {
+      hier = true; const nl = projectNetlist(all);
+      for (const w of (nl.warnings || []) as string[]) if (problems.length < 8) problems.push(w);
+      for (const c of nl.components as any[]) {
+        if (!c.ref || /^#/.test(c.ref) || c.excludeFromBoard) continue;
+        if (parts.has(c.ref)) { problems.push(`reference ${c.ref} is used by two parts; annotate the schematic so each part has its own`); continue; }
+        const fields: Record<string, string> = Object.assign({}, c.fields, { Reference: c.ref, Value: c.value || "", Footprint: c.footprint || "" });
+        const pins = new Map<string, string>(); for (const [pad, pn] of c.pins as Map<string, { net: string }>) if (pn && pn.net) pins.set(String(pad), pn.net);
+        parts.set(c.ref, { ref: c.ref, value: c.value || "", fpid: c.footprint || "", fields, pins, path: (c.paths && c.paths[0]) || "", sheetfile: c.sheetFile || "", sheetname: c.sheetName || "/" });
+      }
+      for (const [name, pins] of nl.nets as Map<string, unknown[]>) { if (/^unconnected-\(/.test(name)) lone.add(name); else if (pins.length) netNames.add(name); }
+    }
+  }
+  for (const sh of hier ? [] : sheets) {
     const { doc } = await resolveDoc(sh.path);
     const multi = sheets.length > 1; const nets = schNets(doc);
     const local = (n: { board: string }) => n.board;   // as desktop KiCad names it, so its schematic parity check agrees; unnamed nets are named from a pin, unique across sheets
@@ -326,6 +357,12 @@ async function planSync(board: any, e: Edit): Promise<SyncPlan> {
         what.push(`pad ${num} ${cur || "no net"} → ${want || "no net"}`);
       }
       const vp = k.kids(node, "property").find((q: any) => k.str(q[1]) === "Value"); if (vp && part.value && k.str(vp[2]) !== part.value) { what.push(`value ${k.str(vp[2])} → ${part.value}`); vp[2] = part.value; }
+      // a part that moved to another sheet keeps its footprint, place and routing: only its tie to the symbol follows
+      if (hier && part.path) {
+        const tie: [string, string][] = [["path", part.path], ["sheetname", part.sheetname || "/"], ["sheetfile", part.sheetfile]]; let moved2 = false;
+        for (const [key, val] of tie) { const cur = k.kid(node, key); if (cur) { if (k.str(cur[1]) !== val) { cur[1] = val; moved2 = true; } } else if (key === "path") { const at = node.findIndex((c: any) => Array.isArray(c) && (c[0] === "attr" || c[0] === "fp_line" || c[0] === "fp_text" || c[0] === "pad")); if (at >= 0) node.splice(at, 0, tie.map((t) => [t[0], t[1]])[0]); else node.push([key, val]); moved2 = true; } }
+        if (moved2) what.push(`now on sheet ${part.sheetname || "/"}`);
+      }
       if (what.length) updates.push({ item: have, node, what: what.slice(0, 4).join(", ") + (what.length > 4 ? ` and ${what.length - 4} more` : ""), padNets });
       continue;
     }
@@ -353,7 +390,7 @@ async function planSync(board: any, e: Edit): Promise<SyncPlan> {
       }
       // tie the footprint to its symbol the way KiCad does, by the symbol's uuid path, so update and parity match on it
       if (part.path) { const at = node.findIndex((c: any) => Array.isArray(c) && (c[0] === "attr" || c[0] === "fp_line" || c[0] === "fp_text" || c[0] === "pad"));
-        const tie = [["path", part.path], ["sheetname", "/"], ["sheetfile", part.sheetfile]]; if (at >= 0) node.splice(at, 0, ...tie); else node.push(...tie); }
+        const tie = [["path", part.path], ["sheetname", part.sheetname || "/"], ["sheetfile", part.sheetfile]]; if (at >= 0) node.splice(at, 0, ...tie); else node.push(...tie); }
       P.translateNode(node, x, y);
       adds.push({ ref, value: part.value, fpid, x, y, node, padNets });
     } catch (err) { problems.push(`${ref}: ${err instanceof Error ? err.message : String(err)}`); }
@@ -833,6 +870,46 @@ async function planAlignCentres(doc: any, e: Edit): Promise<AlignCentresPlan | u
 /** What an edit needs from a library or a vendor is fetched first, so that building stays one synchronous pass over the document. */
 async function fetchSources(edits: Edit[] | undefined): Promise<void> {
   const doc = ED()?.kdoc; if (!doc || !Array.isArray(edits)) return;
+  HIER = null;
+  if (doc.type === "sch") {
+    // the hierarchy the sheet is part of: read once, when an edit needs it (a part's instance path and reference, a new sheet's page)
+    const open = openEntry(); const many = projectDocs().filter((d) => d.docType === "kicad_sch").length > 1;
+    const needs = edits.some((e) => e && typeof e === "object" && (e.op === "add_sheet" || e.op === "sheet_pins" || (many && (e.op === "add_symbol" || e.op === "place_design_block"))));
+    if (open && needs) {
+      try { const sheets = await loadSheets(); HIER = { path: open.path, home: homePath(sheets, open.path), refs: otherRefs(sheets, open.path), sheets, pages: [] }; }
+      catch { HIER = null; }
+    }
+    // a new sub-sheet's file is made first (one after the other: two sheets of one call may show the same file)
+    for (const e of edits) {
+      if (!e || typeof e !== "object" || (e.op !== "add_sheet" && e.op !== "sheet_pins")) continue;
+      try {
+        const here = HIER ? HIER.sheets.find((s) => s.path === HIER!.path) || null : null;
+        if (e.op === "add_sheet") {
+          const name = text(e.name, "name"); if (/[\/]/.test(name)) throw new ToolError("a sheet's name cannot hold a slash");
+          let file = String(typeof e.file === "string" && e.file.trim() ? e.file : name.toLowerCase().replace(/[^a-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "sheet").trim().replace(/\\/g, "/").replace(/^\/+/, "");
+          if (!/\.kicad_sch$/i.test(file)) file += ".kicad_sch";
+          const dir = open ? open.path.split("/").slice(0, -1).join("/") : ""; const target = joinPath(dir, file);
+          if (open && target === open.path) throw new ToolError("a sheet cannot show its own file");
+          const have = projectDocs().find((d) => d.docType === "kicad_sch" && d.path === target);
+          if (have) e.__sheet = { file, path: target, created: false };
+          else {
+            if (!sheetFiles.ensure) throw new ToolError("a new sheet file cannot be made from here");
+            const made = await sheetFiles.ensure(target, SCH()._.emptySheetDoc(Number(doc.version) || 0));
+            e.__sheet = { file, path: made.path || target, created: made.created };
+          }
+        } else {
+          const want = text(e.sheet, "sheet").toLowerCase().replace(/\.kicad_sch$/, "");
+          const it = Array.from(doc.items.values() as Iterable<any>).find((x) => x.kind === "sheet" && (sheetField(x.node, "name").toLowerCase() === want || sheetField(x.node, "file").toLowerCase().replace(/\.kicad_sch$/, "").split("/").pop() === want || x.id === e.sheet));
+          if (!it) throw new ToolError(`there is no sheet symbol "${e.sheet}" on this sheet; its sheets are: ${Array.from(doc.items.values() as Iterable<any>).filter((x) => x.kind === "sheet").map((x) => sheetField(x.node, "name")).join(", ") || "(none)"}`);
+          const child = here && HIER ? childOf(HIER.sheets, here, it.node) : null;
+          const labels: { name: string; shape: string }[] = [];
+          if (child) for (const o of child.doc.items.values() as Iterable<any>) if (o.kind === "hierarchical_label") { const sh = K().kid(o.node, "shape"); const nm = K().str(o.node[1]); if (!labels.some((l) => l.name === nm)) labels.push({ name: nm, shape: sh ? K().str(sh[1]) : "input" }); }
+          labels.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+          e.__pins = { id: it.id, labels, found: !!child };
+        }
+      } catch (err) { e.__error = err instanceof Error ? err.message : String(err); }
+    }
+  }
   await Promise.all(edits.map(async (e) => {
     if (!e || typeof e !== "object") return;
     try {
@@ -1010,11 +1087,90 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
         }
         case "globalize_labels": {
           // plain labels on wire ends become global labels with a direction shape (a stub that goes elsewhere says so)
-          schOnly(e.op); const res = globalizeLabels(doc, { added, removed }, { names: Array.isArray(e.names) ? e.names.map(String) : undefined, all: e.all === true });
-          if (!res.converted.length) throw new ToolError("there is no plain label on a wire end or a pin to make global");
+          schOnly(e.op); if (e.kind !== undefined && e.kind !== "global_label" && e.kind !== "hierarchical_label") throw new ToolError("globalize_labels: kind is global_label (the default) or hierarchical_label (the ports of a sub-sheet; give names)");
+          const hk = e.kind === "hierarchical_label"; if (hk && !(Array.isArray(e.names) && e.names.length)) throw new ToolError("globalize_labels with kind hierarchical_label: names lists the nets that leave this sheet through its sheet pins");
+          const res = globalizeLabels(doc, { added, removed }, { names: Array.isArray(e.names) ? e.names.map(String) : undefined, all: e.all === true, kind: hk ? "hierarchical_label" : undefined });
+          if (!res.converted.length) throw new ToolError(hk ? "there is no label of those names on a wire end or a pin to make hierarchical" : "there is no plain label on a wire end or a pin to make global");
           changes.push(...res.changes);
-          lines.push({ kind: "modify", text: `${res.converted.length} label${res.converted.length > 1 ? "s" : ""} made global with a direction shape: ${Array.from(new Set(res.converted)).slice(0, 12).join(", ")}`, ids: res.ids });
+          lines.push({ kind: "modify", text: `${res.converted.length} label${res.converted.length > 1 ? "s" : ""} made ${hk ? "hierarchical" : "global"} with a direction shape: ${Array.from(new Set(res.converted)).slice(0, 12).join(", ")}`, ids: res.ids });
           details.push({ globalize_labels: { converted: res.converted.length, names: Array.from(new Set(res.converted)) } });
+          break;
+        }
+        case "add_sheet": {
+          // Place > Draw Sheet: a sheet symbol for a sub-sheet whose file is a document of the project (made empty when
+          // it was not there, see fetchSources).  The sheet's parts are then drawn in that document.
+          schOnly(e.op); const m = e.__sheet as { file: string; path: string; created: boolean } | undefined; if (!m) throw new ToolError("add_sheet: the sheet's file could not be worked out");
+          const name = text(e.name, "name"); const sheetsHere = Array.from(doc.items.values() as Iterable<any>).filter((x) => x.kind === "sheet");
+          if (sheetsHere.some((x) => sheetField(x.node, "name").toLowerCase() === name.toLowerCase())) throw new ToolError(`this sheet already has a sheet named "${name}"`);
+          const g = 1.27, snap = (v: number) => Math.round(v / g) * g;
+          const w = snap(e.width === undefined ? 40.64 : num(e.width, "width")), h = snap(e.height === undefined ? 20.32 : num(e.height, "height"));
+          if (w < 5.08 || h < 5.08) throw new ToolError("a sheet symbol is at least 5.08 mm wide and high");
+          let x: number, y: number;
+          if (e.x !== undefined || e.y !== undefined) { x = snap(num(e.x, "x")); y = snap(num(e.y, "y")); }
+          else {
+            // the next free place in rows of sheet symbols, under what is drawn on the sheet
+            const boxes: number[][] = sheetsHere.map((it) => { const a = k.atOf(it.node), sz = k.kid(it.node, "size"); return [a[0], a[1], a[0] + Number(sz ? sz[1] : 0), a[1] + Number(sz ? sz[2] : 0)]; });
+            for (const pg of (e.__taken as number[][] | undefined) || []) boxes.push(pg);
+            let floor = 25.4; for (const it of doc.items.values() as Iterable<any>) { if (it.kind === "sheet" || !it.bbox || !isFinite(it.bbox[3])) continue; floor = Math.max(floor, snap(it.bbox[3] + 12.7)); }
+            const top = boxes.length ? Math.min(floor, Math.min(...boxes.map((b) => b[1]))) : floor;
+            x = 25.4; y = snap(top);
+            const hits = () => boxes.some((b) => x < b[2] + 10 && x + w > b[0] - 10 && y < b[3] + 10 && y + h > b[1] - 10);
+            for (let i = 0; i < 400 && hits(); i++) { x = snap(x + w + 15.24); if (x + w > 25.4 + 4 * (40.64 + 15.24)) { x = 25.4; y = snap(y + h + 15.24); } }
+          }
+          for (const o of edits) if (o && o.op === "add_sheet" && o !== e) { (o.__taken = o.__taken || []).push([x, y, x + w, y + h]); }
+          const node = SCH()._.sheetNode([x, y], [x + w, y + h], name, m.file);
+          const home = instanceHome(doc); const hh = hierHere(doc);
+          if (home) { const page = String(nextPage(hh ? hh.sheets : [], hh ? hh.pages : [])); if (hh) hh.pages.push(page); node.push(["instances", ["project", home.project, ["path", home.path, ["page", page]]]]); }
+          const c = added(doc, node); changes.push(c);
+          lines.push({ kind: "add", text: `Add sheet "${name}" (${m.path}${m.created ? ", a new file" : ""}) at (${fmt(x)}, ${fmt(y)})`, ids: [c.id] });
+          details.push({ add_sheet: { name, document: m.path, created: m.created, id: c.id } });
+          break;
+        }
+        case "sheet_pins": {
+          // Place > Sheet Pins, all at once: a pin on the sheet symbol for each hierarchical label of its sub-sheet that
+          // has none (inputs on the left, the rest on the right), the symbol grown to hold them.  labels: true ends each
+          // new pin in a short wire with the pin's name on it, so two sheets' pins of one name are joined here.
+          schOnly(e.op); const m = e.__pins as { id: string; labels: { name: string; shape: string }[]; found: boolean } | undefined; if (!m) throw new ToolError("sheet_pins: the sheet could not be read");
+          const it = doc.items.get(m.id); if (!it) throw new ToolError("sheet_pins: the sheet symbol is gone");
+          const shapes = ["input", "output", "bidirectional", "tri_state", "passive"];
+          let want: { name: string; shape: string; side?: string }[];
+          if (Array.isArray(e.ports) && e.ports.length) want = e.ports.map((q: any) => { const o = typeof q === "string" ? { name: q } : q || {}; const nm = text(o.name, "ports[].name"); const lab = m.labels.find((l) => l.name === nm);
+            if (o.shape !== undefined && !shapes.includes(o.shape)) throw new ToolError("a sheet pin's shape is input, output, bidirectional, tri_state or passive");
+            if (o.edge !== undefined && !["left", "right", "top", "bottom"].includes(o.edge)) throw new ToolError("a sheet pin's edge is left, right, top or bottom");
+            return { name: nm, shape: o.shape || (lab ? lab.shape : "bidirectional"), side: o.edge }; });
+          else { if (!m.found) throw new ToolError("sheet_pins: the sheet's file is not a document of this project, so its hierarchical labels cannot be read; give ports"); want = m.labels; }
+          const node = k.cloneNode(it.node); const have = new Set<string>(k.kids(node, "pin").map((p: any) => k.str(p[1])));
+          const fresh = want.filter((p, i) => !have.has(p.name) && want.findIndex((q) => q.name === p.name) === i);
+          if (!fresh.length) throw new ToolError(want.length ? "every one of those pins is on the sheet symbol already" : "the sub-sheet has no hierarchical labels: a net leaves a sub-sheet through a hierarchical label (add_label kind hierarchical_label), or by a global label, which needs no pin");
+          touch(it, e.op);
+          const a = k.atOf(node), sz = k.kid(node, "size"); const x0 = a[0], y0 = a[1], w = Number(sz[1]); let h = Number(sz[2]); const g = 2.54, r = (v: number) => Math.round(v * 1e4) / 1e4;
+          const used: Record<string, Set<number>> = { left: new Set(), right: new Set(), top: new Set(), bottom: new Set() };
+          for (const p of k.kids(node, "pin")) { const pa = k.atOf(p); const side = Math.abs(pa[0] - x0) < 1e-3 ? "left" : Math.abs(pa[0] - (x0 + w)) < 1e-3 ? "right" : Math.abs(pa[1] - y0) < 1e-3 ? "top" : "bottom"; used[side].add(Math.round((side === "left" || side === "right" ? pa[1] - y0 : pa[0] - x0) * 100)); }
+          const placed: { name: string; side: string; x: number; y: number }[] = [];
+          for (const p of fresh) {
+            const side = p.side || (p.shape === "input" ? "left" : "right"); const vertical = side === "left" || side === "right";
+            let off = g; while (used[side].has(Math.round(off * 100))) off += g; used[side].add(Math.round(off * 100));
+            if (vertical && off > h - g / 2) h = off + g;
+            if (!vertical && off > w - g / 2) throw new ToolError(`the sheet symbol is too narrow for another pin on its ${side}; put it on the left or right`);
+            placed.push({ name: p.name, side, x: side === "left" ? x0 : side === "right" ? x0 + w : x0 + off, y: side === "top" ? y0 : side === "bottom" ? -1 : y0 + off });
+            const pin = SCH()._.sheetPinNode(p.name, [0, 0], side); pin[2] = p.shape; (pin as any).__off = off;
+            const at = node.findIndex((c: any) => Array.isArray(c) && c[0] === "instances"); if (at >= 0) node.splice(at, 0, pin); else node.push(pin);
+          }
+          const grew = h - Number(sz[2]); sz[2] = r(h);
+          // the pins take their places on the grown symbol; the file name under it moves down with its edge
+          for (const p of k.kids(node, "pin")) { const off = (p as any).__off as number | undefined; const pa = k.atOf(p);
+            if (off !== undefined) { const pl = placed.find((q) => q.name === k.str(p[1]))!; if (pl.side === "bottom") pl.y = y0 + h; k.setAt(p, r(pl.x), r(pl.y), pa[2] || 0); delete (p as any).__off; }
+            else if (grew > 0 && Math.abs(pa[1] - (y0 + h - grew)) < 1e-3) k.setAt(p, pa[0], r(y0 + h), pa[2] || 0); }
+          if (grew > 0) { const fp = k.kids(node, "property").find((q: any) => /^Sheet ?file$/i.test(k.str(q[1]))); if (fp) { const fa = k.atOf(fp); k.setAt(fp, fa[0], r(fa[1] + grew), fa[2] || 0); } }
+          changes.push(modified(doc, it, node)); const ids = [it.id];
+          if (e.labels === true) for (const pl of placed) {
+            if (pl.side !== "left" && pl.side !== "right") continue;
+            const len = Math.max(5.08, Math.ceil((k.textWidth(pl.name, 1.27, 0) + 1.27) / 1.27) * 1.27); const far = pl.side === "left" ? pl.x - len : pl.x + len;
+            const cw = added(doc, SCH()._.lineNode("wire", [r(pl.x), r(pl.y)], [r(far), r(pl.y)])); changes.push(cw); ids.push(cw.id);
+            const cl = added(doc, SCH()._.labelNode("label", pl.name, [r(far), r(pl.y)], pl.side === "left" ? 0 : 180)); changes.push(cl); ids.push(cl.id);
+          }
+          lines.push({ kind: "modify", text: `Sheet "${sheetField(it.node, "name")}": add pin${placed.length > 1 ? "s" : ""} ${placed.map((p) => p.name).slice(0, 16).join(", ")}${placed.length > 16 ? ` and ${placed.length - 16} more` : ""}`, ids });
+          details.push({ sheet_pins: { sheet: sheetField(it.node, "name"), added: placed.map((p) => ({ name: p.name, side: p.side, x: r(p.x), y: r(p.y) })) } });
           break;
         }
         case "add_junction": case "add_no_connect": {
@@ -2136,7 +2292,7 @@ const RULE_KEYS: [string, string][] = [["clearance", "clearance"], ["track_width
 /** The rules of a set_rules edit written into a .kicad_pro: the net class's own values, and the board-wide minimums. */
 export function writeRules(pro: any, r: Record<string, number | string>): void {
   if (Object.keys(r).every((key) => key === "pro_edits")) { for (const ed of JSON.parse(String(r.pro_edits)) as { path: string[]; value: unknown }[]) setPath(pro, ed.path, ed.value); return; }
-  const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 0 } }; if (!Array.isArray(ns.classes)) ns.classes = [];
+  const ns = pro.net_settings = pro.net_settings || { classes: [], meta: { version: 4 } }; if (!Array.isArray(ns.classes)) ns.classes = [];
   const name = String(r.net_class || "Default"); let c = ns.classes.find((x: any) => x && x.name === name);
   if (!c) { c = { bus_width: 12, clearance: 0.2, diff_pair_gap: 0.25, diff_pair_via_gap: 0.25, diff_pair_width: 0.2, line_style: 0, microvia_diameter: 0.3, microvia_drill: 0.1, name,
     pcb_color: "rgba(0, 0, 0, 0.000)", schematic_color: "rgba(0, 0, 0, 0.000)", track_width: 0.2, via_diameter: 0.4, via_drill: 0.25, wire_width: 6 }; ns.classes.push(c); }

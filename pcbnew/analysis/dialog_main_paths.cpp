@@ -224,7 +224,7 @@ void DIALOG_MAIN_PATHS::showResult()
     m_rails->DeleteAllItems();
     m_selLink = m_selRail = -1;
 
-    int far = 0;
+    int far_ = 0;
 
     for( const MAIN_PATH_LINK& L : m_res.links )
     {
@@ -234,9 +234,9 @@ void DIALOG_MAIN_PATHS::showResult()
         m_links->SetItem( i, 3, num( L.mm ) );
         m_links->SetItem( i, 4, joined( L.nets ) );
 
-        if( L.far )
+        if( L.far_ )
         {
-            far++;
+            far_++;
             m_links->SetItemTextColour( i, FAR_.Darkened( 0.2 ).ToColour() );
         }
     }
@@ -265,8 +265,8 @@ void DIALOG_MAIN_PATHS::showResult()
         html += wxString::Format( _( "%d device pair(s) are connected, %d connection(s) in all." ), (int) m_res.links.size(),
                                   (int) m_res.lines.size() );
 
-    if( far )
-        html += wxString::Format( _( "<br><font color='#cc3333'>%d pair(s) stand further apart than %s mm.</font>" ), far,
+    if( far_ )
+        html += wxString::Format( _( "<br><font color='#cc3333'>%d pair(s) stand further apart than %s mm.</font>" ), far_,
                                   num( m_opts.maxMm ) );
 
     if( !m_res.links.empty() && m_opts.mode == "main" )
@@ -298,7 +298,7 @@ void DIALOG_MAIN_PATHS::restyle()
         const MAIN_PATH_LINK& L = m_res.links[i];
         const bool            sel = (long) i == m_selLink;
         const double          w = std::min( 1.6, 0.12 + 0.07 * L.count );
-        KIGFX::COLOR4D        c = sel ? LINK_SEL : L.far ? FAR_ : m_opts.mode == "power" ? RAIL : LINK;
+        KIGFX::COLOR4D        c = sel ? LINK_SEL : L.far_ ? FAR_ : m_opts.mode == "power" ? RAIL : LINK;
 
         // a selected rail lights only the pairs it feeds
         if( m_selRail >= 0 && m_selRail < (long) m_res.rails.size() )

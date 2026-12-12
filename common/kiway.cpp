@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <cstring>
 
 #include <app_monitor.h>
@@ -237,11 +238,10 @@ KIFACE* KIWAY::KiFACE( FACE_T aFaceId, bool doLoad )
         wxString dname = dso_search_path( aFaceId );
 
         // Insert DLL search path for kicad_3dsg from build dir
-        const wxString& buildRoot = PATHS::GetBuildRoot();
-
         if( PATHS::RunningFromBuildDir() )
         {
-            wxFileName myPath;
+            const wxString& buildRoot = PATHS::GetBuildRoot();
+            wxFileName      myPath;
 
             if( !buildRoot.IsEmpty() )
                 myPath.AssignDir( buildRoot );
@@ -306,7 +306,7 @@ KIFACE* KIWAY::KiFACE( FACE_T aFaceId, bool doLoad )
             KIFACE* kiface = ki_getter( &m_kiface_version[aFaceId], KIFACE_VERSION, &Pgm() );
 
             // KIFACE_GETTER_FUNC function comment (API) says the non-NULL is unconditional.
-            wxASSERT_MSG( kiface, wxT( "attempted DSO has a bug, failed to return a KIFACE*" ) );
+            wxCHECK_MSG( kiface, nullptr, wxT( "attempted DSO has a bug, failed to return a KIFACE*" ) );
 
             wxDllType dsoHandle = dso.Detach();
 
@@ -404,6 +404,34 @@ KIWAY_PLAYER* KIWAY::GetPlayerFrame( FRAME_T aFrameType )
 }
 
 
+namespace
+{
+
+// The frames that read the libraries a preload loads
+const FRAME_T LIBRARY_FRAMES[] = { FRAME_SCH,        FRAME_SCH_SYMBOL_EDITOR, FRAME_SCH_VIEWER,
+                                   FRAME_PCB_EDITOR, FRAME_FOOTPRINT_EDITOR,  FRAME_FOOTPRINT_VIEWER };
+
+} // namespace
+
+
+bool KIWAY::hasLibraryPlayer( FACE_T aFace )
+{
+    for( FRAME_T frame : LIBRARY_FRAMES )
+    {
+        if( KifaceType( frame ) == aFace && GetPlayerFrame( frame ) )
+            return true;
+    }
+
+    return false;
+}
+
+
+bool KIWAY::IsLibraryPreloadWanted( FACE_T aFace )
+{
+    return !( m_ctl & KFCTL_CPP_PROJECT_SUITE ) || hasLibraryPlayer( aFace );
+}
+
+
 KIWAY_PLAYER* KIWAY::Player( FRAME_T aFrameType, bool doCreate, wxTopLevelWindow* aParent )
 {
     // Since this will be called from python, cannot assume that code will
@@ -439,6 +467,12 @@ KIWAY_PLAYER* KIWAY::Player( FRAME_T aFrameType, bool doCreate, wxTopLevelWindow
                 return nullptr;
             }
 
+            // The manager skips its preload while no editor is open, so the first editor of a face loads for all
+            // The schematic editor preloads for itself once its project is open
+            const bool preload = ( m_ctl & KFCTL_CPP_PROJECT_SUITE ) && aFrameType != FRAME_SCH
+                                 && std::ranges::find( LIBRARY_FRAMES, aFrameType ) != std::end( LIBRARY_FRAMES )
+                                 && !hasLibraryPlayer( face_type );
+
             frame = (KIWAY_PLAYER*) kiface->CreateKiWindow(
                                             aParent,    // Parent window of frame in modal mode,
                                                         // NULL in non modal mode
@@ -448,7 +482,12 @@ KIWAY_PLAYER* KIWAY::Player( FRAME_T aFrameType, bool doCreate, wxTopLevelWindow
                                                         // were passed to KIFACE::OnKifaceStart()
                                             );
             if( frame )
+            {
                 m_playerFrameId[aFrameType].store( frame->GetId() );
+
+                if( preload )
+                    kiface->PreloadLibraries( this );
+            }
 
             return frame;
         }
@@ -481,13 +520,8 @@ bool KIWAY::PlayerClose( FRAME_T aFrameType, bool doForce )
     wxString msg = wxString::Format( "Closing window type %d", aFrameType );
     APP_MONITOR::AddNavigationBreadcrumb( msg, "kiway.playerclose" );
 
-    if( frame->NonUserClose( doForce ) )
-    {
-        m_playerFrameId[aFrameType] = wxID_NONE;
-        return true;
-    }
-
-    return false;
+    // A forced close that a blocking dialog refused still reports success, so ask whether the entry was cleared
+    return frame->NonUserClose( doForce ) && !GetPlayerFrame( aFrameType );
 }
 
 
@@ -820,6 +854,14 @@ bool KIWAY::ProcessApiCloseDocument( KIWAY::FACE_T aFace, const KIFACE::DOCUMENT
     }
 
     return kiface->HandleApiCloseDocument( aSpec, aServer, aError );
+}
+
+
+bool KIWAY::ProcessApiRequest( KIWAY::FACE_T aFace, const std::string& aRequest, std::string& aResponse )
+{
+    KIFACE* kiface = KiFACE( aFace );
+
+    return kiface && kiface->HandleApiRequest( aRequest, aResponse );
 }
 
 

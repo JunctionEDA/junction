@@ -208,7 +208,7 @@ static PCB_LAYER_ID copperOf( const PAD* p )
 /// through-hole-only thermal is solid for an SMD pad.
 static bool solidJoin( const PAD* aPad, const FOOTPRINT* aFp, const ZONE* aZone )
 {
-    ZONE_CONNECTION c = aPad->GetLocalZoneConnection();
+    ZONE_CONNECTION c = aPad->GetLocalZoneConnection( F_Cu );
 
     if( c == ZONE_CONNECTION::INHERITED )
         c = aFp->GetLocalZoneConnection();
@@ -528,17 +528,17 @@ std::vector<DFA_FINDING> DfaFindings( const PHYSICS& aPhys, const DFA_OPTIONS& o
                 if( pads.size() != 2 )
                     continue;
 
-                bool small = true;
+                bool isSmall = true;
 
                 for( const PAD* p : pads )
                 {
                     VECTOR2I sz = p->GetSize( copperOf( p ) );
 
                     if( !isSmd( p ) || mmOf( sz.x ) * mmOf( sz.y ) > 0.5 )
-                        small = false;   // 0402 and smaller: larger parts carry enough paste
+                        isSmall = false;   // 0402 and smaller: larger parts carry enough paste
                 }
 
-                if( !small )
+                if( !isSmall )
                     continue;
 
                 bool solid[2];

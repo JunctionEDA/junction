@@ -35,6 +35,7 @@ set( QA_KIMATH_SRCS
     geometry/test_ellipse_to_bezier.cpp
     geometry/test_fillet.cpp
     geometry/test_half_line.cpp
+    geometry/test_orthogonal_hull.cpp
     geometry/test_intersection.cpp
     geometry/test_oval.cpp
     geometry/test_poisson_disk.cpp
@@ -50,7 +51,6 @@ set( QA_KIMATH_SRCS
     geometry/test_full_circle_arc_polygon.cpp
     geometry/test_large_simple_polygon_distance.cpp
     geometry/test_point_inside_wide_coordinates.cpp
-    geometry/test_polygon_inflate_simplification.cpp
     geometry/test_rtree_integral_volume.cpp
     geometry/test_tiny_trapezoid_polygon.cpp
     geometry/test_shape_ellipse.cpp

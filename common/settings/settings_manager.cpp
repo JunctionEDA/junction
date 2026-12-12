@@ -33,6 +33,7 @@
 #include <kiplatform/environment.h>
 #include <kiplatform/io.h>
 #include <kiway.h>
+#include <mail_type.h>
 #include <lockfile.h>
 #include <macros.h>
 #include <pgm_base.h>
@@ -52,6 +53,7 @@
 #include <text_eval/text_eval_vcs.h>
 #include <wildcards_and_files_ext.h>
 #include <env_vars.h>
+#include <common.h>
 #include <libraries/library_manager.h>
 
 
@@ -268,8 +270,11 @@ void SETTINGS_MANAGER::FlushAndRelease( JSON_SETTINGS* aSettings, bool aSave )
 }
 
 
-COLOR_SETTINGS* SETTINGS_MANAGER::GetColorSettings( const wxString& aName )
+COLOR_SETTINGS* SETTINGS_MANAGER::GetColorSettings( const wxString& aName, bool* aFound )
 {
+    if( aFound )
+        *aFound = true;
+
     // Find settings the fast way
     if( m_color_settings.count( aName ) )
         return m_color_settings.at( aName );
@@ -293,6 +298,9 @@ COLOR_SETTINGS* SETTINGS_MANAGER::GetColorSettings( const wxString& aName )
 
         if( !ret )
         {
+            if( aFound )
+                *aFound = false;
+
             ret = registerColorSettings( aName );
             *ret = *m_color_settings.at( COLOR_SETTINGS::COLOR_BUILTIN_DEFAULT );
             ret->SetFilename( DEFAULT_THEME );
@@ -301,6 +309,9 @@ COLOR_SETTINGS* SETTINGS_MANAGER::GetColorSettings( const wxString& aName )
 
         return ret;
     }
+
+    if( aFound )
+        *aFound = false;
 
     // This had better work
     return m_color_settings.at( COLOR_SETTINGS::COLOR_BUILTIN_DEFAULT );
@@ -428,7 +439,7 @@ void SETTINGS_MANAGER::loadAllColorSettings()
     auto               it = env.find( ENV_VAR::GetVersionedEnvVarName( wxS( "3RD_PARTY" ) ) );
 
     if( it != env.end() && !it->second.GetValue().IsEmpty() )
-        third_party_path.SetPath( it->second.GetValue() );
+        third_party_path.SetPath( ExpandEnvVarSubstitutions( it->second.GetValue(), nullptr ) );
     else
         third_party_path.SetPath( PATHS::GetDefault3rdPartyPath() );
 
@@ -543,7 +554,7 @@ void SETTINGS_MANAGER::SaveColorSettings( COLOR_SETTINGS* aSettings, const std::
 
 wxString SETTINGS_MANAGER::GetPathForSettingsFile( JSON_SETTINGS* aSettings )
 {
-    wxASSERT( aSettings );
+    wxCHECK( aSettings, wxEmptyString );
 
     switch( aSettings->GetLocation() )
     {
@@ -731,7 +742,7 @@ bool SETTINGS_MANAGER::MigrateFromPreviousVersion( const wxString& aSourcePath )
 
 bool SETTINGS_MANAGER::GetPreviousVersionPaths( std::vector<wxString>* aPaths )
 {
-    wxASSERT( aPaths );
+    wxCHECK( aPaths, false );
 
     aPaths->clear();
 
@@ -1116,7 +1127,12 @@ bool SETTINGS_MANAGER::LoadProject( const wxString& aFullPath, bool aSetActive, 
 
     wxString fn( path.GetName() );
 
-    PROJECT_LOCAL_SETTINGS* settings = new PROJECT_LOCAL_SETTINGS( m_projects[fullPath], fn );
+    BOARD_OPACITY_DEFAULTS opacityDefaults;
+
+    if( m_common_settings )
+        opacityDefaults = m_common_settings->m_BoardOpacityDefaults;
+
+    PROJECT_LOCAL_SETTINGS* settings = new PROJECT_LOCAL_SETTINGS( m_projects[fullPath], fn, opacityDefaults );
 
     if( aSetActive )
         settings = RegisterSettings( settings );
@@ -1322,6 +1338,28 @@ std::vector<wxString> SETTINGS_MANAGER::GetOpenProjects() const
 }
 
 
+bool SETTINGS_MANAGER::ProjectFileReplaced( PROJECT& aProject )
+{
+    bool loaded = aProject.GetProjectFile().LoadFromFile( aProject.GetProjectPath() );
+
+    if( !m_kiway || &aProject != &Prj() )
+        return loaded;
+
+    // Editors cache what they resolved from the settings, such as each net's netclass
+    for( auto [frame, mail] : { std::pair( FRAME_SCH, MAIL_SCH_PROJECT_SETTINGS_CHANGED ),
+                                std::pair( FRAME_PCB_EDITOR, MAIL_PCB_PROJECT_SETTINGS_CHANGED ) } )
+    {
+        if( m_kiway->Player( frame, false ) )
+        {
+            std::string payload;
+            m_kiway->ExpressMail( frame, mail, payload );
+        }
+    }
+
+    return loaded;
+}
+
+
 bool SETTINGS_MANAGER::SaveProject( const wxString& aFullPath, PROJECT* aProject )
 {
     if( !aProject )
@@ -1348,7 +1386,11 @@ bool SETTINGS_MANAGER::SaveProject( const wxString& aFullPath, PROJECT* aProject
     // Project file is "real" data; report all save errors
     project->SaveToFile( projectPath );
 
-    return !project->LastSaveFailed();
+    if( project->LastSaveFailed() )
+        return false;
+
+    aProject->NotifyGitRefresh();
+    return true;
 }
 
 
@@ -1379,7 +1421,7 @@ void SETTINGS_MANAGER::SaveProjectAs( const wxString& aFullPath, PROJECT* aProje
     aProject->GetLocalSettings().SetReadOnly( aProject->IsReadOnly() );
 
     project->SetFilename( fn.GetName() );
-    project->SaveToFile( fn.GetPath() );
+    project->SaveToFile( fn.GetPath(), true );
 
     aProject->GetLocalSettings().SetFilename( fn.GetName() );
     aProject->GetLocalSettings().SaveToFile( fn.GetPath() );
@@ -1405,7 +1447,7 @@ bool SETTINGS_MANAGER::SaveProjectCopy( const wxString& aFullPath, PROJECT* aPro
     project->SetReadOnly( false );
 
     project->SetFilename( fn.GetName() );
-    const bool projectOk = project->SaveToFile( fn.GetPath() );
+    const bool projectOk = project->SaveToFile( fn.GetPath(), true );
     project->SetFilename( oldName );
 
     // PROJECT_LOCAL_SETTINGS save is best-effort: SaveToFile returns false for

@@ -447,11 +447,66 @@ class Project:
 
     sheet = schematic
 
+    def sheets(self) -> list:
+        """The schematic's sheet files, the root sheet first: project.sheet(name) opens one."""
+        root = self._root_path()
+        paths = [d["path"] for d in self._docs if d["type"] == "schematic"]
+        return ([root] if root in paths else []) + [q for q in paths if q != root]
+
+    def _root_path(self) -> str | None:
+        """The root sheet's file: the one named after the project, else the first schematic."""
+        schs = [d["path"] for d in self._docs if d["type"] == "schematic"]
+        stem = lambda q: re.sub(r"\\.kicad_sch$", "", q.rsplit("/", 1)[-1]).lower()
+        return next((q for q in schs if stem(q) == str(self.name).lower()), schs[0] if schs else None)
+
+    def new_sheet(self, name: str, title: str | None = None, file: str | None = None, parent=None, at=None, size=None) -> "Schematic":
+        """A hierarchical sub-sheet: a new schematic file (\`file\`, else the name in lower case, .kicad_sch) and its
+        sheet symbol "name" on the parent sheet (the root sheet unless \`parent\`, a Schematic or a sheet's name, is
+        given), at \`at\` (else the next free place in a row) with \`size\` (width, height).  Returns the sub-sheet as a
+        Schematic, to draw on like any sheet (sch.build, place, connect); \`title\` goes into its title block.  A
+        design is split by function, one sub-sheet per block (power, MCU, memory, connectors).  Nets cross sheets
+        by name: supplies by their power symbols and signals by global labels need nothing more (what sch.build
+        draws); hierarchical labels (build(ports=..., hierarchical=True)) need parent.sheet_pins(name).  References
+        are numbered over the whole project, and board.sync() reads every sheet.  A file that exists is shown,
+        not replaced."""
+        par = parent if isinstance(parent, Schematic) else self._doc(parent, "schematic") if parent else self._doc(self._root_path(), "schematic")
+        e: dict = {"op": "add_sheet", "name": name}
+        if file:
+            e["file"] = file
+        if at is not None:
+            e["x"], e["y"] = _r(at[0]), _r(at[1])
+        if size is not None:
+            e["width"], e["height"] = _r(size[0]), _r(size[1])
+        par.flush()
+        par._edit(e)
+        res = par.flush() or {}
+        made = next((x["add_sheet"] for x in res.get("details") or [] if "add_sheet" in x), None)
+        if not made:
+            raise HarnessError(f"The sheet {name} was not made.")
+        path = made["document"]
+        if not any(d["path"] == path for d in self._docs):
+            self._docs.append({"path": path, "type": "schematic"})
+        sch = self._doc(path, "schematic")
+        if title:
+            sch.title(title)
+        return sch
+
     def board(self) -> "Board":
         return self._doc(None, "board")
 
     def _doc(self, name, kind):
+        if not name and kind == "schematic":
+            name = self._root_path()      # the schematic of a project with sub-sheets is its root sheet
         hits = [d for d in self._docs if d["type"] == kind and (not name or name.lower() in (d["path"].lower(), d["path"].lower().rsplit("/", 1)[-1], re.sub(r"\\.kicad_\\w+$", "", d["path"].lower().rsplit("/", 1)[-1])))]
+        if not hits and name and kind == "schematic":
+            # a sheet another script made since this one started: read the project's documents again
+            try:
+                fresh = self.transport.call("documents").get("documents", [])
+            except HarnessError:
+                fresh = []
+            if len(fresh) > len(self._docs):
+                self._docs = fresh
+                return self._doc(name, kind)
         if not hits:
             raise HarnessError(f"This project has no {kind}{' named ' + name if name else ''}. Its documents are: {', '.join(self.documents()) or 'none'}.")
         path = hits[0]["path"]
@@ -1484,6 +1539,24 @@ class Schematic(_Doc):
         self.project.note(f"{self.path}: the drawing ({round(w)} x {round(h)} mm) does not fit on {sizes[-1][0]}; split it over several sheets.")
         return {"paper": was, "was": was, "moved": [0, 0], "fits": False}
 
+    def sheet_pins(self, sheet: str, pins: list | None = None, labels: bool = True) -> list:
+        """Bring a sub-sheet's hierarchical labels out as pins of its sheet symbol on this sheet (Place > Sheet Pins,
+        all at once): \`sheet\` is the symbol's name or file; a pin is added for every hierarchical label of the
+        sub-sheet that has none, inputs on the left and the rest on the right, and the symbol grows to hold them.
+        pins=[names or {"name", "shape", "side"}] adds those instead.  labels=True ends each new pin in a short wire
+        carrying the pin's name, so the pins of two sheets that share a name are joined here without drawing; pass
+        False to wire them yourself (the result gives each pin's point).  Returns [{"name", "side", "x", "y"}]."""
+        e: dict = {"op": "sheet_pins", "sheet": sheet}
+        if pins:
+            e["ports"] = [({"edge" if k == "side" else k: v for k, v in q.items()}) if isinstance(q, dict) else {"name": str(q)} for q in pins]
+        if labels:
+            e["labels"] = True
+        self.flush()
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["sheet_pins"] for x in res.get("details") or [] if "sheet_pins" in x), {})
+        return d.get("added", [])
+
     def title(self, title: str | None = None, rev: str | None = None, date: str | None = None, company: str | None = None) -> None:
         """Fill in the sheet's title block (File, Page Settings): title, revision, date, company.  Lines not given stay as
         they are, except the date, which is set to today whenever the title or the revision is."""
@@ -1640,7 +1713,8 @@ class Schematic(_Doc):
     # ---- a whole sheet from a netlist
     def build(self, parts: dict, nets: dict, groups: dict | None = None, no_connect: list | None = None,
               notes: dict | None = None, frames: bool = True, labels: list | None = None, swap_pins: bool = True,
-              supplies: dict | None = None, global_labels: bool = True, review: bool = True) -> dict:
+              supplies: dict | None = None, global_labels: bool = True, review: bool = True,
+              ports: list | None = None, hierarchical: bool = False) -> dict:
         """Draw a schematic from a netlist in one call.
 
         parts: {ref: {"lib": "Device:R", "value": "10k", "footprint": "...", "fields": {...}}} (lib may be a
@@ -1658,6 +1732,12 @@ class Schematic(_Doc):
         "amps": (min, typ, max)}} writes the supply list on the sheet; "review" in the result is what the house checklist
         (sch.review()) still finds, so fix that before reporting the sheet done (review=False skips it).  Returns counts, anything that did
         not connect, and "overlaps": what the layout check still finds (0 for a clean sheet).
+
+        On a sub-sheet (project.new_sheet) give this sheet's parts and nets only.  ports=[names] are the nets that go
+        on to other sheets: each gets a label here even when only one of its pins is on this sheet, a global label
+        (joined to its name on every sheet, nothing more to do), or with hierarchical=True a hierarchical label,
+        which parent.sheet_pins(name) then brings out as pins of the sheet symbol.  Supplies cross sheets by their
+        power symbols and are not ports.
         """
         if set(parts) & set(self.refs()):      # these parts are on the sheet already: it is the same design run again, so the
             self.clear()                       # sheet is redrawn, and what comes out identical is left alone when the plan is drawn
@@ -1718,7 +1798,7 @@ class Schematic(_Doc):
                     nets_b[n] = keep
         intent = self._intent(parts, nets_b)
         drawer = Blocks(self, parts, nets_b, groups, intent, _GROUND, arrange_pins=swap_pins)
-        drawer.force |= set(labels or []) | forced
+        drawer.force |= set(labels or []) | forced | set(ports or [])
         drawer.subs = split
         for subs in split.values():
             for name, mine in subs:
@@ -1768,6 +1848,11 @@ class Schematic(_Doc):
         self.flush()
         if global_labels:      # a name at the end of a wire sends the net elsewhere: it is a global label with a direction, not text
             self.globalize()
+        if ports:              # the nets that leave this sheet: by name everywhere (global), or through the sheet symbol's pins
+            if hierarchical:
+                self.globalize(*ports, kind="hierarchical_label")
+            elif global_labels:
+                self.globalize(*ports, all=True)
         # ---- 3. measure each block as drawn, and what its heading and notes need
         blocks = []
         for gname, band in bands:
@@ -6107,22 +6192,26 @@ def _project_review(self, level: str | None = "warning") -> dict:
 
 # ---------------------------------------------------------------- schematic
 
-def _globalize(self, *names: str, all: bool = False) -> int:   # noqa: A002
+def _globalize(self, *names: str, all: bool = False, kind: str | None = None) -> int:   # noqa: A002
     """Turn the plain labels that sit on a wire end or straight on a pin into global labels with a direction shape
     (input, output, bidirectional, passive, from the pins on the wire).  A net that continues somewhere else by name must
     say so; a plain label reads as the name of a wire.  Names in the middle of a wire stay as they are.  Without names
-    every label whose name is used more than once is converted; \`all=True\` converts single ones too.  Returns the count."""
+    every label whose name is used more than once is converted; \`all=True\` converts single ones too.  On a sub-sheet
+    kind="hierarchical_label" with names makes those nets' labels (plain or global) hierarchical: the sheet's ports,
+    which the parent's sheet_pins() brings out.  Returns the count."""
     self.flush()
     e: dict = {"op": "globalize_labels"}
     if names:
         e["names"] = list(names)
     if all:
         e["all"] = True
+    if kind:
+        e["kind"] = kind
     self._edit(e)
     try:
         res = self.flush() or {}
     except HarnessError as err:
-        if "no plain label" in str(err):
+        if "no plain label" in str(err) or "no label of those names" in str(err):
             return 0
         raise
     d = next((x["globalize_labels"] for x in res.get("details") or [] if "globalize_labels" in x), {})
@@ -15509,7 +15598,7 @@ def lookup(mpn: str, project=None) -> dict:
         elif not out["datasheet"] and own.get("datasheet_candidates"):
             out["datasheet_candidates"] = own["datasheet_candidates"]
     return out
-`;var E=`"""Schematic symbols drawn from a pin list.
+`;var j=`"""Schematic symbols drawn from a pin list.
 
 A symbol is a rectangle with the pins sorted onto its sides the way KiCad's library convention
 (KLC) asks: supplies on top, grounds at the bottom, inputs on the left, outputs on the right,
@@ -15699,9 +15788,9 @@ def symbol(name: str, pins: list, reference: str = "U", footprint: str = "", dat
 def library(symbols: list) -> str:
     """A .kicad_sym file holding the given symbol texts."""
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
-`;var p=require("node:fs"),X=globalThis,Q=p.constants;process.binding=e=>{if(e==="constants")return{fs:Q};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete X[e]}catch{}var Y=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function j(){let e=Buffer.alloc(65536);for(;;){let s=i.indexOf(`
-`);if(s>=0){let t=i.slice(0,s);return i=i.slice(s+1),t}let n=0;try{n=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")n=0;else throw t}n||process.exit(0),i+=Y.write(e.subarray(0,n))}}function d(e){let s=Buffer.from(JSON.stringify(e)+`
-`,"utf8"),n=0;for(;n<s.length;)try{n+=p.writeSync(1,s,n,s.length-n)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",k],["kicad_harness/twins.py",v],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",E]],Z=`
+`;var p=require("node:fs"),X=globalThis,Q=p.constants;process.binding=e=>{if(e==="constants")return{fs:Q};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete X[e]}catch{}var Y=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function E(){let e=Buffer.alloc(65536);for(;;){let n=i.indexOf(`
+`);if(n>=0){let t=i.slice(0,n);return i=i.slice(n+1),t}let s=0;try{s=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")s=0;else throw t}s||process.exit(0),i+=Y.write(e.subarray(0,s))}}function d(e){let n=Buffer.from(JSON.stringify(e)+`
+`,"utf8"),s=0;for(;s<n.length;)try{s+=p.writeSync(1,n,s,n.length-s)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",k],["kicad_harness/twins.py",v],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",j]],Z=`
 import json, sys, traceback
 sys.path.insert(0, "/kh")
 import kicad_harness as kh
@@ -15737,6 +15826,6 @@ def __kc_run(code, dry=False):
     if project is not None and project.log:
         out["notes"] = project.log[-60:]
     return json.dumps(out)
-`;async function $(){let e=JSON.parse(j()),s=String(process.argv[2]||""),n=[],t=0,f=r=>{t<2e5&&(n.push(r),t+=r.length+1)},{loadPyodide:A}=require(s+"pyodide.js"),a=await A({indexURL:s,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),j())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of J)a.FS.writeFile("/kh/"+r,l);a.runPython(Z);let C=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(C(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
-`).filter(Boolean).slice(-1)[0]||"The script failed."}}o.done=!0,o.output=n.join(`
+`;async function $(){let e=JSON.parse(E()),n=String(process.argv[2]||""),s=[],t=0,f=r=>{t<2e5&&(s.push(r),t+=r.length+1)},{loadPyodide:A}=require(n+"pyodide.js"),a=await A({indexURL:n,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),E())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of J)a.FS.writeFile("/kh/"+r,l);a.runPython(Z);let F=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(F(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
+`).filter(Boolean).slice(-1)[0]||"The script failed."}}o.done=!0,o.output=s.join(`
 `),d(o),process.exit(0)}$().catch(e=>{try{d({done:!0,ok:!1,error:"The Python runtime could not be started: "+String(e&&e.message||e),output:""})}finally{process.exit(1)}});

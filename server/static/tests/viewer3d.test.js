@@ -477,5 +477,34 @@ test("layers3d: backdrill and counterbore: complex barrels, cut-outs and plugs",
   near(G.polysArea(meshOf(b, "F.Cu", "copper").polys), Math.PI * (1 - 0.64) + ringArea(0.4, 0.2 + 0.01), 0.03, "F.Cu: pad less counterbore, via ring less hole");
 });
 
+test("the board built a layer at a time (boardBuilder) is the board built at once", () => {
+  const whole = G.board3D(doc, G.DEFAULT_RENDER_OPTIONS);
+  const b = G.boardBuilder(doc, G.DEFAULT_RENDER_OPTIONS);
+  assert.deepStrictEqual(b.layerOrder.slice(0, 3), ["board", "F.Cu", "B.Cu"]);
+  assert.strictEqual(b.layerOrder[b.layerOrder.length - 1], "plugs");
+  // only what is asked for is built, and a step is built once
+  assert.strictEqual(b.board3D.meshes.length, 0);
+  const body = b.build("board"); assert(body.length >= 1 && body.every((m) => m.kind === "body"));
+  assert.strictEqual(b.build("board").length, 0, "built once"); assert(b.built("board") && !b.built("F.Cu"));
+  // out of order, then the rest: the same meshes as board3D's, triangle for triangle
+  b.build("B.Cu"); for (const l of b.layerOrder) b.build(l);
+  const key = (m) => m.layer + "/" + m.kind;
+  assert.deepStrictEqual(b.board3D.meshes.map(key).sort(), whole.meshes.map(key).sort());
+  for (const m of whole.meshes) { const o = b.board3D.meshes.find((x) => key(x) === key(m)); assert.strictEqual(o.tris.count, m.tris.count, key(m)); assert.deepStrictEqual(o.tris.pos, m.tris.pos, key(m)); }
+});
+
+test("a polygon with many holes is triangulated in tiles that cover exactly its area", () => {
+  // a 60 x 60 pour with 30 x 30 round openings: far more corners than one tile takes
+  const holes = []; for (let i = 0; i < 30; i++) for (let j = 0; j < 30; j++) holes.push(`(gr_circle (center ${1 + i * 2} ${1 + j * 2}) (end ${1.6 + i * 2} ${1 + j * 2}) (stroke (width 0) (type solid)) (fill solid) (layer "F.Mask"))`);
+  const text = `${HEAD}\n${edge("(gr_rect (start 0 0) (end 60 60)")}\n${holes.join("\n")}\n)`;
+  const d = K.parseDoc(text, "kicad_pcb");
+  const b = G.board3D(d, G.DEFAULT_RENDER_OPTIONS, (l) => l === "F.Mask");
+  const mask = b.meshes.find((m) => m.layer === "F.Mask" && m.kind === "mask"); assert(mask, "mask mesh");
+  near(mask.tris.faceArea(1), G.polysArea(mask.polys), 1e-3, "top face area");
+  near(mask.tris.faceArea(-1), G.polysArea(mask.polys), 1e-3, "bottom face area");
+  assert(mask.polys.length === 901 && mask.polys.reduce((n, q) => n + q.length, 0) > 1500, "one outline with 900 openings, more corners than a tile");
+  near(G.polysArea(mask.polys), 3600 - 900 * Math.PI * 0.36, 20, "board less the openings");
+});
+
 console.log(`viewer3d: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

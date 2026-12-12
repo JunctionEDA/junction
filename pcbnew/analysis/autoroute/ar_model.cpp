@@ -1509,16 +1509,16 @@ std::unique_ptr<MDoc> ReadModel( const BOARD* aBoard, const std::vector<const PC
                 p.drill.push_back( drill.y / 1e6 );
 
             p.copper = padCopper( pad, p );
-            p.zoneConnect = static_cast<int>( pad->GetLocalZoneConnection() );
+            p.zoneConnect = static_cast<int>( pad->GetLocalZoneConnection( F_Cu ) );
 
             if( p.zoneConnect < 0 )
                 p.zoneConnect = static_cast<int>( fp->GetLocalZoneConnection() );
 
             p.circle = pad->GetShape( F_Cu ) == PAD_SHAPE::CIRCLE
                        || ( pad->GetShape( F_Cu ) == PAD_SHAPE::CUSTOM && pad->GetAnchorPadShape( F_Cu ) == PAD_SHAPE::CIRCLE );
-            p.thermalAngle = pad->GetThermalSpokeAngle().AsDegrees();
-            p.thermalGap = pad->GetLocalThermalGapOverride().has_value() ? *pad->GetLocalThermalGapOverride() / 1e6 : -1;
-            p.thermalSpokeWidth = pad->GetLocalThermalSpokeWidthOverride().has_value() ? *pad->GetLocalThermalSpokeWidthOverride() / 1e6 : -1;
+            p.thermalAngle = pad->GetThermalSpokeAngle( F_Cu ).AsDegrees();
+            p.thermalGap = pad->GetLocalThermalGapOverride( F_Cu ).has_value() ? *pad->GetLocalThermalGapOverride( F_Cu ) / 1e6 : -1;
+            p.thermalSpokeWidth = pad->GetLocalThermalSpokeWidthOverride( F_Cu ).has_value() ? *pad->GetLocalThermalSpokeWidthOverride( F_Cu ) / 1e6 : -1;
             it.pads.push_back( std::move( p ) );
         }
 

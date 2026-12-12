@@ -13,7 +13,7 @@ import * as THREE from "three";
 import { Body, BodyClass, boardBodies } from "./bodies";
 import { ModelRef, ModelStore, placeMesh } from "./models";
 import { EXTRA_LAYERS, RGBA, colorStamp, layerColor } from "./colors";
-import { DEFAULT_RENDER_OPTIONS, type Board3D, type LayerMesh, type RenderOptions3D, board3D, layerZPos } from "./layers3d";
+import { DEFAULT_RENDER_OPTIONS, type Board3D, type LayerMesh, type BoardBuilder, type RenderOptions3D, boardBuilder, layerZPos } from "./layers3d";
 import { BoardShape, Hole, Pt, boardShape, polyArea } from "./outline";
 
 /** The rows of the Appearance panel (KiCad: 3d-viewer/dialogs/appearance_controls_3D.cpp). */
@@ -393,6 +393,27 @@ function meshShown(m: LayerMesh, v: Visibility, inner: boolean): boolean {
   }
 }
 
+/** Is a step of the board builder (layers3d.ts boardBuilder: a layer, "board", "barrels", "plugs") drawn under this visibility? */
+function stepShown(layer: string, v: Visibility, inner: boolean): boolean {
+  if (layer === "board") return true;      // the body is always built: the scene's size and thickness are its
+  if (layer === "plugs") return v.board;
+  if (layer === "barrels") return v.barrels;
+  if (/\.Cu$/.test(layer)) return meshShown({ layer, kind: "copper" } as LayerMesh, v, inner);
+  if (/\.Mask$/.test(layer)) return meshShown({ layer, kind: "mask" } as LayerMesh, v, inner);
+  if (/\.SilkS$/.test(layer)) return meshShown({ layer, kind: "silk" } as LayerMesh, v, inner);
+  if (/\.Paste$/.test(layer)) return v.paste;
+  return meshShown({ layer, kind: "user" } as LayerMesh, v, inner);
+}
+
+/**
+ * How much of the board a BoardScene builds at once.  "shown" (the default): the layers the visibility shows, the
+ * rest when their Appearance row is first turned on (BOARD_ADAPTER::CreateLayers builds what Is3dLayerEnabled names;
+ * a multilayer board's inner copper and its user layers are most of its polygons and are not drawn by default).
+ * "all": every layer.  "steps": the body and the parts now, the shown layers one per buildNext() call, so the
+ * caller can draw in between.
+ */
+export type BuildMode = "shown" | "all" | "steps";
+
 export class BoardScene {
   readonly group = new THREE.Group();
   readonly stats: BoardStats;
@@ -414,29 +435,36 @@ export class BoardScene {
   modelPoint(p: Pt): Pt { return this.toModel(p); }
   private models: ModelStore | null = null;
   private vis: Visibility;
+  private builder: BoardBuilder;
+  private enabled: (layer: string) => boolean;
+  private centre: Pt = [0, 0];
+  /** the steps of a "steps" build still to do (buildNext) */
+  private pending: string[] = [];
   /** kept for callers that ask; the layer meshes are rebuilt from the document every time */
   readonly reusedGeometry = false;
 
   /** `prev` is the scene being replaced (its parts' models stay in the store); `render` the EDA_3D_VIEWER_SETTINGS render options. */
-  constructor(doc: KDoc, vis: Visibility, _prev?: BoardScene | null, models?: ModelStore | null, render: RenderOptions3D = DEFAULT_RENDER_OPTIONS) {
+  constructor(doc: KDoc, vis: Visibility, _prev?: BoardScene | null, models?: ModelStore | null, render: RenderOptions3D = DEFAULT_RENDER_OPTIONS, build: BuildMode = "shown") {
     this.opts = { ...render };
     const shape: BoardShape = boardShape(doc);
     const b = shape.bbox; const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     const toModel = (p: Pt): Pt => [p[0] - cx, cy - p[1]];
     // Is3dLayerEnabled: the layers the board has (BOARD::IsLayerEnabled), every one built so the Appearance rows only show or hide
     const has = (l: string): boolean => !!doc.layers && (doc.layers.has(l) || /\.Cu$/.test(l));
-    this.layers = board3D(doc as never, this.opts, has);
+    this.builder = boardBuilder(doc as never, this.opts);
+    this.layers = this.builder.board3D;
+    this.enabled = (l) => this.builder.always(l) || has(l);
     const thickness = this.layers.stack.body;
     this.size = { w: b[2] - b[0], h: b[3] - b[1], t: thickness };
+    this.centre = [cx, cy];
+    this.vis = { ...vis }; this.colorKey = colorStamp();
+    this.stats = { outlines: shape.outlines.length, cutouts: 0, holes: 0, bodies: 0, models: 0, missingModels: [], replacedModels: [], fallbackOutline: shape.fallback, thickness, layers: 0, triangles: 0 };
+    this.addStep("board");
+    const inner = this.innerShown(vis);
+    const first = this.builder.layerOrder.filter((l) => this.enabled(l) && (build === "all" || stepShown(l, vis, inner)));
+    if (build === "steps") this.pending = first; else for (const l of first) this.addStep(l);
     // the web keeps the front of the laminate at z = 0 (the parts sit on it); KiCad's Z has the middle there
     const zShift = -thickness / 2;
-    let triangles = 0;
-    for (const def of this.layers.meshes) {
-      const mesh = new THREE.Mesh(layerGeometry(def, cx, cy, zShift), new THREE.MeshPhongMaterial());
-      mesh.name = "layer-" + def.kind + "-" + def.layer; mesh.userData.layer = def.layer; mesh.userData.kind = def.kind;
-      this.meshes.push({ def, mesh }); this.group.add(mesh); triangles += def.tris.count;
-    }
-    this.applyMaterials();
     let cutouts = 0; for (const o of shape.outlines) cutouts += o.cutouts.length;
     const body = this.layers.meshes.find((m) => m.kind === "body");
     const holes = body ? body.polys.length - shape.outlines.length - cutouts : 0;
@@ -444,29 +472,70 @@ export class BoardScene {
     // embedded parts stand on their inner layer's copper, inside their cavity (fab/cavities.ts)
     for (const b of this.bodyList) if (b.inner && this.layers.stack.z.has(b.inner)) { const z = layerZPos(this.layers.stack, b.inner); b.face = (b.back ? z.bot : z.top) + zShift; }
     this.toModel = toModel; this.thickness = thickness; this.models = models || null; this.vis = vis;
-    this.stats = { outlines: shape.outlines.length, cutouts, holes: Math.max(0, holes), bodies: this.bodyList.length, models: 0, missingModels: [], replacedModels: [],
-      fallbackOutline: shape.fallback, thickness, layers: this.layers.meshes.length, triangles };
+    this.stats.cutouts = cutouts; this.stats.holes = Math.max(0, holes); this.stats.bodies = this.bodyList.length;
     this.buildBodies();
     this.applyVisibility(vis, false);
+  }
+
+  /** "Do not show inner layers when it is displaying the board and board body is opaque enough" (opacity_min 0.8) */
+  private innerShown(v: Visibility): boolean { return !(v.board && layerColor("board")[3] > 0.8); }
+
+  /** Build one step of the board (layers3d.ts boardBuilder) and add its meshes to the scene; nothing for a step already built. */
+  private addStep(layer: string): void {
+    if (this.builder.built(layer)) return;
+    const zShift = -this.layers.stack.body / 2;
+    for (const def of this.builder.build(layer)) {
+      const mesh = new THREE.Mesh(layerGeometry(def, this.centre[0], this.centre[1], zShift), this.materialOf(def));
+      mesh.name = "layer-" + def.kind + "-" + def.layer; mesh.userData.layer = def.layer; mesh.userData.kind = def.kind;
+      mesh.renderOrder = def.kind === "body" || def.kind === "plugs" ? 1 : def.kind === "mask" || def.kind === "cover" ? 2 : 0;
+      mesh.visible = meshShown(def, this.vis, this.innerShown(this.vis));
+      this.meshes.push({ def, mesh }); this.group.add(mesh);
+      this.stats.layers++; this.stats.triangles += def.tris.count;
+    }
+  }
+
+  /** The steps a "steps" build has still to do. */
+  get pendingSteps(): number { return this.pending.length; }
+
+  /** Build the next step of a "steps" build that is still shown; false once nothing is left to build. */
+  buildNext(): boolean {
+    const inner = this.innerShown(this.vis);
+    while (this.pending.length) {
+      const l = this.pending.shift()!;
+      if (this.builder.built(l) || !stepShown(l, this.vis, inner)) continue;
+      this.addStep(l); break;
+    }
+    return this.pending.length > 0;
+  }
+
+  /** The layers the visibility shows that are not built yet (and not waiting in a "steps" build): built now. */
+  private buildShown(): void {
+    const inner = this.innerShown(this.vis);
+    for (const l of this.builder.layerOrder) if (!this.builder.built(l) && !this.pending.includes(l) && this.enabled(l) && stepShown(l, this.vis, inner)) this.addStep(l);
   }
 
   /** The render options the board was built with. */
   get renderOptions(): RenderOptions3D { return { ...this.opts }; }
 
   /** Each mesh's material from the current layer colours (colors.ts), redone when they change. */
+  private materialOf(def: LayerMesh): THREE.MeshPhongMaterial {
+    const m = layerMaterial(def, this.opts);
+    const see = m.transparency > 0;
+    const mat = new THREE.MeshPhongMaterial({ color: new THREE.Color().setRGB(m.diffuse[0], m.diffuse[1], m.diffuse[2], THREE.SRGBColorSpace),
+      specular: new THREE.Color().setRGB(Math.min(1, m.specular[0]), Math.min(1, m.specular[1]), Math.min(1, m.specular[2]), THREE.SRGBColorSpace), shininess: m.shininess,
+      // a disk of the via covers is drawn on its side only (DrawTop / DrawBot); everything else is closed
+      side: def.kind === "cover" ? THREE.DoubleSide : THREE.FrontSide,
+      transparent: see, opacity: 1 - m.transparency });
+    const off = polygonOffset(def.kind);
+    if (off) { mat.polygonOffset = true; mat.polygonOffsetFactor = off[0]; mat.polygonOffsetUnits = off[1]; }
+    return mat;
+  }
+
   private applyMaterials(): void {
     this.colorKey = colorStamp();
     for (const { def, mesh } of this.meshes) {
-      const m = layerMaterial(def, this.opts); const old = mesh.material as THREE.Material;
-      const see = m.transparency > 0;
-      const mat = new THREE.MeshPhongMaterial({ color: new THREE.Color().setRGB(m.diffuse[0], m.diffuse[1], m.diffuse[2], THREE.SRGBColorSpace),
-        specular: new THREE.Color().setRGB(Math.min(1, m.specular[0]), Math.min(1, m.specular[1]), Math.min(1, m.specular[2]), THREE.SRGBColorSpace), shininess: m.shininess,
-        // a disk of the via covers is drawn on its side only (DrawTop / DrawBot); everything else is closed
-        side: def.kind === "cover" ? THREE.DoubleSide : THREE.FrontSide,
-        transparent: see, opacity: 1 - m.transparency });
-      const off = polygonOffset(def.kind);
-      if (off) { mat.polygonOffset = true; mat.polygonOffsetFactor = off[0]; mat.polygonOffsetUnits = off[1]; }
-      mesh.material = mat; old.dispose();
+      const old = mesh.material as THREE.Material;
+      mesh.material = this.materialOf(def); old.dispose();
       // Redraw's order: copper and the other layers, the models, the board body, then the transparent masks
       mesh.renderOrder = def.kind === "body" || def.kind === "plugs" ? 1 : def.kind === "mask" || def.kind === "cover" ? 2 : 0;
     }
@@ -550,8 +619,8 @@ export class BoardScene {
     this.vis = { ...v };
     if (rebuild) this.buildBodies();
     if (recompose && colorStamp() !== this.colorKey) this.applyMaterials();
-    // "Do not show inner layers when it is displaying the board and board body is opaque enough" (opacity_min 0.8)
-    const inner = !(v.board && layerColor("board")[3] > 0.8);
+    if (recompose) this.buildShown();
+    const inner = this.innerShown(v);
     for (const { def, mesh } of this.meshes) mesh.visible = meshShown(def, v, inner);
     for (const cls of ["tht", "smd", "virtual"] as BodyClass[]) { const b = this.bodies[cls]; if (b) b.visible = v[cls]; }
   }

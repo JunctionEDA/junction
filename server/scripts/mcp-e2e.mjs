@@ -164,7 +164,7 @@ const T = () => tokens.access_token;
   check('a notification is accepted with 202', note.status === 202);
   check('ping', JSON.stringify((await rpc(T(), 'ping')).result) === '{}');
   const list = (await rpc(T(), 'tools/list')).result.tools;
-  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 79 && list.some((t) => t.name === 'plan_routes') && list.some((t) => t.name === 'main_paths') && list.some((t) => t.name === 'enclosure_from_board') && list.some((t) => t.name === 'layout_reuse') && list.some((t) => t.name === 'team_integrations') && list.some((t) => t.name === 'enterprise') && list.some((t) => t.name === 'kicad_export') && list.some((t) => t.name === 'ideas') && list.some((t) => t.name === 'import_gerbers') && list.some((t) => t.name === 'git_sync') && list.some((t) => t.name === 'hdi') && list.some((t) => t.name === 'bom_export') && list.some((t) => t.name === 'drawings') && list.some((t) => t.name === 'systems') && list.some((t) => t.name === 'harnesses') && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.some((t) => t.name === 'cancel_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
+  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 81 && list.some((t) => t.name === 'layout_candidates') && list.some((t) => t.name === 'design_assertions') && list.some((t) => t.name === 'plan_routes') && list.some((t) => t.name === 'main_paths') && list.some((t) => t.name === 'enclosure_from_board') && list.some((t) => t.name === 'layout_reuse') && list.some((t) => t.name === 'team_integrations') && list.some((t) => t.name === 'enterprise') && list.some((t) => t.name === 'kicad_export') && list.some((t) => t.name === 'ideas') && list.some((t) => t.name === 'import_gerbers') && list.some((t) => t.name === 'git_sync') && list.some((t) => t.name === 'hdi') && list.some((t) => t.name === 'bom_export') && list.some((t) => t.name === 'drawings') && list.some((t) => t.name === 'systems') && list.some((t) => t.name === 'harnesses') && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.some((t) => t.name === 'cancel_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
   check('the assistant\'s editor-only tools are not offered', !list.some((t) => ['focus_view', 'open_document', 'propose_changes'].includes(t.name)));
   const unknown = await rpc(T(), 'nope/nothing');
   check('an unknown method is a JSON-RPC error', unknown.error && unknown.error.code === -32601);
@@ -473,6 +473,42 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
   check('get_library_part where_used adds the placements', !glp.isError && glp.data.where_used && Array.isArray(glp.data.where_used.projects), glp.text.slice(0, 300));
   const pr = await call(T(), 'part_revisions', { project: NAME, action: 'release', kind: 'symbol', id: 'Nope:Missing' });
   check('part_revisions release of a part the project does not own says so', pr.isError && /project's own|not one of this project's/.test(pr.text), pr.text.slice(0, 200));
+}
+
+// ------------------------------------------------------------------ layout candidates and design assertions
+
+// both run on KiCad's engine (wasm), where this server was built with it
+if (fs.existsSync(new URL('../static/dist/pyodide/junction-engine.wasm', import.meta.url))) {
+  const found = await call(T(), 'layout_candidates', { project: NAME, document: pcbPath, count: 3 });
+  const cands = found.isError ? [] : found.data.candidates;
+  check('layout_candidates find: scored placements, best first, beside the board as it stands', cands.length >= 1 && cands[0].rank === 1 && cands[0].score === 100 && cands.every((c, i) => !i || c.cost >= cands[i - 1].cost) && cands.every((c) => typeof c.metrics.ratsnest === 'number' && c.moves >= 1) && typeof found.data.current.score === 'number', found.text.slice(0, 400));
+  if (cands.length) {
+    const best = cands[0].candidate;
+    const at = async () => { const c = await call(T(), 'list_components', { project: NAME, document: pcbPath }); return JSON.stringify(c.data.components.map((x) => [x.ref, x.x, x.y])); };
+    const was = await at();
+    const put = await call(T(), 'layout_candidates', { project: NAME, document: pcbPath, mode: 'apply', candidate: best, count: 3 });
+    const moved = await at();
+    check('layout_candidates apply places the named candidate as one change', !put.isError && put.data.applied === true && put.data.change_id > 0 && moved !== was, put.text.slice(0, 300));
+    const back = await call(T(), 'undo_changes', { project: NAME, change_id: put.data.change_id });
+    check('and undo_changes takes the placement back', !back.isError && await at() === was, back.text.slice(0, 200));
+    const br = await call(T(), 'layout_candidates', { project: NAME, document: pcbPath, mode: 'branches', candidates: [best], count: 3 });
+    check('layout_candidates branches saves the candidate as a branch and leaves main alone', !br.isError && br.data.branches.length === 1 && br.data.branches[0].branch === `Layout ${best}` && !!br.data.branches[0].project && br.data.branches[0].project !== projectId && await at() === was, br.text.slice(0, 300));
+    const none = await call(T(), 'layout_candidates', { project: NAME, document: pcbPath, mode: 'apply', candidate: 'Z', count: 3 });
+    check('a candidate the run did not make is named as such', none.isError && /no candidate Z/.test(none.text), none.text.slice(0, 200));
+  }
+  const parsed = await call(T(), 'design_assertions', { project: NAME, action: 'parse', assertion: 'routed VOUT\nmatch A B 3 mm' });
+  check('design_assertions parse reads the good line and says what is wrong with the other', !parsed.isError && parsed.data.lines.length >= 1 && parsed.data.errors.length === 1 && /match A B 3 mm/.test(parsed.data.errors[0].line), parsed.text.slice(0, 400));
+  const a1 = await call(T(), 'design_assertions', { project: NAME, action: 'add', title: 'VOUT is routed', assertion: 'routed VOUT' });
+  const a2 = await call(T(), 'design_assertions', { project: NAME, action: 'add', title: 'R1 sits on R2', assertion: 'distance R1 R2 <= 1 mm' });
+  const a3 = await call(T(), 'design_assertions', { project: NAME, action: 'add', title: 'Nonsense', assertion: 'match A B 3 mm' });
+  check('design_assertions add keeps a requirement with its check, and refuses text it cannot read', !a1.isError && !!a1.data.key && a1.data.assertion === 'routed VOUT' && !a2.isError && a3.isError, a1.text.slice(0, 200) + a3.text.slice(0, 200));
+  const run = await call(T(), 'design_assertions', { project: NAME, action: 'run' });
+  const byKey = (k) => run.data.results.find((x) => x.key === k);
+  check('design_assertions run measures each one and keeps the outcome', !run.isError && run.data.passed === 1 && run.data.failed === 1 && run.data.kept === true && byKey(a1.data.key).pass === true && byKey(a2.data.key).pass === false && run.data.failing.join() === a2.data.key, run.text.slice(0, 500));
+  const listed = await call(T(), 'design_assertions', { project: NAME });
+  check('the requirements now say met and failed', !listed.isError && listed.data.assertions.find((x) => x.key === a1.data.key).status === 'met' && listed.data.assertions.find((x) => x.key === a2.data.key).status === 'failed', listed.text.slice(0, 400));
+  const strict = await call(T(), 'design_assertions', { project: NAME, action: 'run', strict: true });
+  check('design_assertions run strict is an error while one fails', strict.isError && /ASSERTIONS_FAILED: 1 of 2/.test(strict.text) && strict.text.includes(a2.data.key), strict.text.slice(0, 300));
 }
 
 // ------------------------------------------------------------------ design blocks, the footprint wizard, SPICE extras

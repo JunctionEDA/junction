@@ -33,6 +33,7 @@
 #include <component_classes/component_class_manager.h>
 #include <netinfo.h>
 #include <footprint.h>
+#include <generators/pcb_via_stitch.h>
 #include <netlist_reader/pcb_netlist_utils.h>
 #include <pad.h>
 #include <pcb_group.h>
@@ -304,10 +305,7 @@ bool BOARD_NETLIST_UPDATER::updateComponentClass( FOOTPRINT* aFootprint, COMPONE
     FOOTPRINT* copy = nullptr;
 
     if( !m_isDryRun && !m_commit.GetStatus( aFootprint ) )
-    {
         copy = static_cast<FOOTPRINT*>( aFootprint->Clone() );
-        copy->SetParentGroup( nullptr );
-    }
 
     wxString msg;
 
@@ -335,7 +333,7 @@ bool BOARD_NETLIST_UPDATER::updateComponentClass( FOOTPRINT* aFootprint, COMPONE
     }
     else
     {
-        wxASSERT_MSG( newClass != nullptr, "Component class should not be nullptr" );
+        wxCHECK_MSG( newClass != nullptr, false, "Component class should not be nullptr" );
 
         aFootprint->SetStaticComponentClass( newClass );
 
@@ -477,10 +475,7 @@ bool BOARD_NETLIST_UPDATER::updateFootprintParameters( FOOTPRINT* aFootprint, CO
     FOOTPRINT* copy = nullptr;
 
     if( !m_commit.GetStatus( aFootprint ) )
-    {
         copy = static_cast<FOOTPRINT*>( aFootprint->Clone() );
-        copy->SetParentGroup( nullptr );
-    }
 
     bool       changed = false;
 
@@ -1059,10 +1054,7 @@ bool BOARD_NETLIST_UPDATER::updateFootprintGroup( FOOTPRINT* aPcbFootprint, COMP
     FOOTPRINT* copy = nullptr;
 
     if( !m_isDryRun && !m_commit.GetStatus( aPcbFootprint ) )
-    {
         copy = static_cast<FOOTPRINT*>( aPcbFootprint->Clone() );
-        copy->SetParentGroup( nullptr );
-    }
 
     bool changed = false;
 
@@ -1148,10 +1140,7 @@ bool BOARD_NETLIST_UPDATER::updateComponentPadConnections( FOOTPRINT* aFootprint
     FOOTPRINT* copy = nullptr;
 
     if( !m_isDryRun && !m_commit.GetStatus( aFootprint ) )
-    {
         copy = static_cast<FOOTPRINT*>( aFootprint->Clone() );
-        copy->SetParentGroup( nullptr );
-    }
 
     bool changed = false;
 
@@ -1404,10 +1393,7 @@ bool BOARD_NETLIST_UPDATER::updateComponentUnits( FOOTPRINT* aFootprint, COMPONE
     FOOTPRINT* copy = nullptr;
 
     if( !m_commit.GetStatus( aFootprint ) )
-    {
         copy = static_cast<FOOTPRINT*>( aFootprint->Clone() );
-        copy->SetParentGroup( nullptr );
-    }
 
     aFootprint->SetUnitInfo( newUnits );
 
@@ -1488,10 +1474,7 @@ void BOARD_NETLIST_UPDATER::applyComponentVariants( COMPONENT* aComponent,
         FOOTPRINT* copy = nullptr;
 
         if( !m_isDryRun && !m_commit.GetStatus( footprint ) )
-        {
             copy = static_cast<FOOTPRINT*>( footprint->Clone() );
-            copy->SetParentGroup( nullptr );
-        }
 
         bool changed = false;
 
@@ -2058,6 +2041,55 @@ bool BOARD_NETLIST_UPDATER::updateCopperZoneNets( NETLIST& aNetlist )
                 m_reporter->Report( msg, RPT_SEVERITY_WARNING );
                 ++m_warningCount;
             }
+        }
+    }
+
+    auto renamed =
+            [&]( const wxString& aNetName ) -> wxString
+            {
+                if( aNetName.IsEmpty() || netlistNetnames.count( aNetName ) )
+                    return aNetName;
+
+                auto it = m_oldToNewNets.find( aNetName );
+                return it != m_oldToNewNets.end() ? it->second : aNetName;
+            };
+
+    // Via stitch areas follow a renamed net the same way their loose vias do
+    for( PCB_GENERATOR* generator : m_board->Generators() )
+    {
+        PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( generator );
+
+        if( !stitch )
+            continue;
+
+        const wxString netName = stitch->GetNetName();
+        const wxString guardedName = stitch->GetGuardedNetName();
+        const wxString newNetName = renamed( netName );
+        const wxString newGuardedName = renamed( guardedName );
+
+        if( newNetName == netName && newGuardedName == guardedName )
+            continue;
+
+        if( !m_isDryRun )
+        {
+            m_commit.Modify( stitch );
+
+            if( newNetName != netName )
+                stitch->SetNetName( newNetName );
+
+            if( newGuardedName != guardedName )
+                stitch->SetGuardedNetName( newGuardedName );
+        }
+
+        for( const auto& [from, to] : { std::pair( netName, newNetName ), std::pair( guardedName, newGuardedName ) } )
+        {
+            if( from == to )
+                continue;
+
+            msg.Printf( m_isDryRun ? _( "Reconnect via stitching from %s to %s." )
+                                   : _( "Reconnected via stitching from %s to %s." ),
+                        EscapeHTML( UnescapeString( from ) ), EscapeHTML( UnescapeString( to ) ) );
+            m_reporter->Report( msg, RPT_SEVERITY_ACTION );
         }
     }
 

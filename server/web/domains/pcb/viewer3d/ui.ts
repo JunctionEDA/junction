@@ -240,6 +240,8 @@ export class ViewerWindow {
   /** the last build's statistics and time (tests) */
   lastBuildMs = 0;
   builds = 0;
+  /** the status bar shows the parts' models line (it is not replaced by the reload time of the same load) */
+  private modelLine = false;
 
   constructor(opts: OpenOptions) {
     ensureStyle();
@@ -263,7 +265,7 @@ export class ViewerWindow {
     try {
       this.viewer = new Viewer(this.stage);
       this.viewer.useModels(true);
-      this.viewer.onModels = (st) => this.statusEl.replaceChildren(...modelStatus(st, this.opts.selectRef));
+      this.viewer.onModels = (st) => { this.modelLine = true; this.statusEl.replaceChildren(...modelStatus(st, this.opts.selectRef)); };
       this.restoreSettings();
       window.addEventListener(RENDER_OPTIONS_EVENT, this.onRenderOptions);
     }
@@ -541,7 +543,8 @@ export class ViewerWindow {
     if (this.settings.useEditorCopper && this.opts.editorColor) {
       for (const [key, layer] of [["copperTop", "F.Cu"], ["copperBottom", "B.Cu"]] as const) { const c = parseCss(this.opts.editorColor(layer)); if (c) o[key] = c; }
     }
-    setColorOverride(o); this.reload(false);
+    // colours only: the materials are made again (BoardScene.applyVisibility), the geometry is what it was
+    setColorOverride(o); if (this.viewer) this.viewer.setVisibility({});
   }
 
   /** The board's enabled layers by name (for the User.N rows), null before a board is shown. */
@@ -846,10 +849,18 @@ export class ViewerWindow {
     if (!doc || doc.type !== "pcb") { this.setStatus("No board is open"); return; }
     const t0 = performance.now();
     try {
-      const st = this.viewer.setDoc(doc, fit);
-      this.lastBuildMs = performance.now() - t0; this.builds++;
-      // EDA_3D_CANVAS reports "Reload time %.3f s" in its status bar
-      this.setStatus(`Reload time ${(this.lastBuildMs / 1000).toFixed(3)} s` + (st.fallbackOutline ? "  —  no closed Edge.Cuts outline: using the board's bounding box" : ""));
+      // EDA_3D_CANVAS reports "Reload time %.3f s" in its status bar once the board is in; the layers come a task
+      // each (Viewer.setDoc steps), so the window and the editor behind it answer while a large board loads
+      const build = ++this.builds;
+      this.viewer.onBuilt = (_ms, st) => {
+        if (build !== this.builds || this.closed) return;
+        this.lastBuildMs = performance.now() - t0;
+        // the parts' models may have landed first: their line stays
+        if (!this.modelLine) this.setStatus(`Reload time ${(this.lastBuildMs / 1000).toFixed(3)} s` + (st.fallbackOutline ? "  —  no closed Edge.Cuts outline: using the board's bounding box" : ""));
+      };
+      this.modelLine = false;
+      if (!this.viewer.stats) this.setStatus("Loading...");
+      this.viewer.setDoc(doc, fit, { steps: true });
     } catch (e) {
       console.warn("3D viewer: could not build the board", e);
       this.setStatus("Could not build the board: " + (e instanceof Error ? e.message : String(e)));

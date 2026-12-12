@@ -665,13 +665,13 @@ void PANEL_DESIGN_BLOCK_CHOOSER::setLibraryRows( const wxString& aDesc, bool aBu
     {
         const nlohmann::json& it = m_libraryItems[row];
         wxString              id = jsonText( it, "id" );
-        wxString              name = wxString( LIB_ID::FixIllegalChars( jsonText( it, "name" ), false ).wx_str() );
+        wxString              name = wxString( LIB_ID::FixIllegalLibItemChars( jsonText( it, "name" ) ).wx_str() );
 
         if( id.IsEmpty() || name.IsEmpty() )
             continue;
 
         wxString nickname = LIB_TREE_MODEL_ADAPTER::SourceLibPrefix()
-                            + wxString( LIB_ID::FixIllegalChars( wxS( "library/" ) + id, true ).wx_str() );
+                            + wxString( LIB_ID::FixIllegalLibNicknameChars( wxS( "library/" ) + id ).wx_str() );
 
         if( out.rowOf.count( nickname ) )
             continue;

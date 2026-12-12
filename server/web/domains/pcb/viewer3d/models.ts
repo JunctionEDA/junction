@@ -315,11 +315,13 @@ export function vendorPlaced(mesh: ModelMesh, headers: { get(name: string): stri
 
 const RUNTIME = "/static/pyodide/";
 const WORKER = `
-let occt = null;
+let ready = null;
 self.onmessage = async (e) => {
   const { id, bytes, base } = e.data;
   try {
-    if (!occt) { importScripts(base + "occt-import-js.js"); occt = await occtimportjs({ locateFile: (f) => base + f }); }
+    // one runtime for every file: a board asks for all its models at once, and each message used to start its own
+    if (!ready) { importScripts(base + "occt-import-js.js"); ready = occtimportjs({ locateFile: (f) => base + f }); }
+    const occt = await ready;
     const r = occt.ReadStepFile(new Uint8Array(bytes), { linearUnit: "millimeter", linearDeflectionType: "absolute_value", linearDeflection: 0.02, angularDeflection: 0.5 });
     self.postMessage({ id, result: r });
   } catch (err) { self.postMessage({ id, error: String(err && err.message || err) }); }
@@ -327,14 +329,17 @@ self.onmessage = async (e) => {
 
 export type ModelState = ModelMesh | "missing";
 
-/** Fetches and tessellates models, one at a time, and keeps them for the life of the page. */
+/** Workers that tessellate side by side (each its own OpenCascade): a board's models are independent files. */
+const POOL = Math.max(1, Math.min(4, (typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2) - 1));
+
+/** Fetches and tessellates models, a few at a time, and keeps them for the life of the page. */
 export class ModelStore {
   private have = new Map<string, ModelState>();
   private swapped = new Map<string, string>();
   private generated = new Map<string, string>();
   private bodies = new Map<string, string>();
   private asked = new Map<string, Promise<void>>();
-  private worker: Worker | null = null;
+  private pool: { w: Worker; busy: number }[] = [];
   private waiting = new Map<number, (r: { result?: any; error?: string }) => void>();
   private seq = 0;
   private dead = false;
@@ -380,20 +385,28 @@ export class ModelStore {
     for (const fn of Array.from(this.listeners)) fn();
   }
 
-  private tessellate(bytes: ArrayBuffer): Promise<any> {
-    if (this.dead) return Promise.resolve(null);
-    if (!this.worker) {
+  /** A worker of the pool: the idle one, a new one while the pool has room, else the one with the least to do. */
+  private pickWorker(): { w: Worker; busy: number } | null {
+    const idle = this.pool.find((x) => !x.busy); if (idle) return idle;
+    if (this.pool.length < POOL) {
       try {
         const blob = new Blob([WORKER], { type: "application/javascript" });
-        this.worker = new Worker(URL.createObjectURL(blob));
-        this.worker.onmessage = (e: MessageEvent) => { const done = this.waiting.get(e.data.id); if (done) { this.waiting.delete(e.data.id); done(e.data); } };
-        this.worker.onerror = () => { this.dead = true; for (const done of this.waiting.values()) done({ error: "worker" }); this.waiting.clear(); };
-      } catch { this.dead = true; return Promise.resolve(null); }
+        const w = new Worker(URL.createObjectURL(blob)); const slot = { w, busy: 0 };
+        w.onmessage = (e: MessageEvent) => { const done = this.waiting.get(e.data.id); if (done) { this.waiting.delete(e.data.id); slot.busy--; done(e.data); } };
+        w.onerror = () => { this.dead = true; for (const done of this.waiting.values()) done({ error: "worker" }); this.waiting.clear(); };
+        this.pool.push(slot); return slot;
+      } catch { if (!this.pool.length) { this.dead = true; return null; } }
     }
+    return this.pool.reduce((a, c) => (c.busy < a.busy ? c : a));
+  }
+
+  private tessellate(bytes: ArrayBuffer): Promise<any> {
+    if (this.dead) return Promise.resolve(null);
+    const slot = this.pickWorker(); if (!slot) return Promise.resolve(null);
     const id = ++this.seq; const base = new URL(RUNTIME, location.href).href;
     return new Promise((resolve) => {
       this.waiting.set(id, (r) => resolve(r.error ? null : r.result));
-      this.worker!.postMessage({ id, bytes, base }, [bytes]);
+      slot.busy++; slot.w.postMessage({ id, bytes, base }, [bytes]);
     });
   }
 }

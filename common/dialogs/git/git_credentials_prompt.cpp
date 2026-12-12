@@ -26,15 +26,20 @@
 #include <wx/app.h>
 #include <wx/utils.h>
 #include <wx/weakref.h>
+#include <wx/intl.h>
+#include <wx/log.h>
+#include <wx/msgdlg.h>
 #include <mutex>
 #include <git/git_backend.h>
+#include <widgets/wx_progress_reporters.h>
+#include <git/git_clone_handler.h>
 #include <git/kicad_git_common.h>
 #include <git/kicad_git_memory.h>
+#include <git/kigit_platform.h>
 #include <git/kigit_ssh_keys.h>
 #include <pgm_base.h>
 #include <project.h>
 #include <project/project_local_settings.h>
-#include <kiplatform/secrets.h>
 #include <trace_helpers.h>
 #include <widgets/kistatusbar.h>
 
@@ -47,7 +52,7 @@ static void resolveMissingRemote( KIGIT_COMMON* aCommon )
 
     // A status read holds the lock for moments at a time, so a short wait usually gets it
     wxBusyCursor                 busy;
-    std::unique_lock<std::mutex> lock = aCommon->TryLockActionFor( KIGIT_COMMON::ACTION_LOCK_WAIT );
+    KIGIT::ACTION_LOCK           lock = aCommon->TryLockActionFor( KIGIT_COMMON::ACTION_LOCK_WAIT );
 
     if( !lock.owns_lock() )
     {
@@ -121,6 +126,9 @@ KIGIT::PROMPT_ANSWER KIGIT::PromptForCredentials( wxWindow* aParent, KIGIT_COMMO
     if( shownUsername.IsEmpty() && aProject )
         shownUsername = aProject->GetLocalSettings().m_GitRepoUsername;
 
+    if( shownUsername.IsEmpty() )
+        shownUsername = PlatformServices().getAccount( CredentialRealm( identity.remote ) );
+
     wxWeakRef<wxWindow>    parent( aParent );
     DIALOG_GIT_CREDENTIALS dlg( aParent, identity.remote, aExplanation, identity.connType, shownUsername,
                                 initialSSHKey( aCommon, aProject ) );
@@ -151,26 +159,24 @@ KIGIT::PROMPT_ANSWER KIGIT::PromptForCredentials( wxWindow* aParent, KIGIT_COMMO
         return refusal( parent, aParent != nullptr );
     }
 
-    wxString username = entered.username ? *entered.username : identity.username;
-
-    if( dlg.SaveCredentials() )
+    // Held by the transfer's worker, so it names no window; the prompt may be long gone when it runs
+    KIGIT_COMMON::CREDENTIAL_SAVER save =
+            []( const wxString& aUrl, const wxString& aUsername, const wxString& aPassword )
     {
-        // A locked keyring prompts to unlock, which must not hold the event loop
-        KIPLATFORM::SECRETS::StoreSecretAsync(
-                identity.remote, username, entered.password,
-                [parent]( bool aStored )
-                {
-                    if( !aStored && parent )
-                    {
-                        DisplayInfoMessage( parent, _( "The credentials could not be saved to the system keychain, "
-                                                       "so they are kept for this session only." ) );
-                    }
-                } );
+        SaveCredentialAsync( aUrl, aUsername, aPassword,
+                             []( bool aStored )
+                             {
+                                 if( !aStored )
+                                 {
+                                     DisplayInfoMessage( nullptr, _( "The credentials could not be saved to the "
+                                                                     "system keychain, so they are kept for this "
+                                                                     "session only." ) );
+                                 }
+                             } );
+    };
 
-        // Windows answers inline, so a failed save has already shown its message
-        if( askerGone( parent, aParent != nullptr ) )
-            return PROMPT_ANSWER::ABANDONED;
-    }
+    // A typo the server refuses never reaches the keychain
+    aCommon->SaveWhenAccepted( dlg.SaveCredentials() ? save : KIGIT_COMMON::CREDENTIAL_SAVER() );
 
     // A correction only in the session would be reverted by the next attach.
     if( aProject )
@@ -189,14 +195,21 @@ KIGIT::PROMPT_ANSWER KIGIT::PromptForCredentials( wxWindow* aParent, KIGIT_COMMO
 }
 
 
-KIGIT::PROMPT_ANSWER KIGIT::PromptToTrustHost( wxWindow* aParent, const HOST_KEY_FAILURE& aFailure,
-                                               bool aRetriedAfterTrust )
+static wxString hostLabel( const KIGIT::HOST_KEY_FAILURE& aFailure )
 {
-    wxWeakRef<wxWindow> parent( aParent );
-    wxString            host = aFailure.host;
+    wxString host = aFailure.host;
 
     if( aFailure.port != 22 )
         host << wxS( ":" ) << aFailure.port;
+
+    return host;
+}
+
+
+KIGIT::PROMPT_ANSWER KIGIT::AskToTrustHost( wxWindow* aParent, const HOST_KEY_FAILURE& aFailure,
+                                            bool aRetriedAfterTrust )
+{
+    wxWeakRef<wxWindow> parent( aParent );
 
     if( !MayOfferTrust( aFailure, aRetriedAfterTrust ) )
     {
@@ -218,24 +231,32 @@ KIGIT::PROMPT_ANSWER KIGIT::PromptToTrustHost( wxWindow* aParent, const HOST_KEY
     }
 
     // Enter must never trust a server
-    auto dlg = KICAD_MESSAGE_DIALOG( aParent, wxString::Format( question, host, aFailure.fingerprint ),
+    auto dlg = KICAD_MESSAGE_DIALOG( aParent, wxString::Format( question, hostLabel( aFailure ), aFailure.fingerprint ),
                                      _( "Verify Server" ), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING | wxCENTER );
     dlg.SetYesNoLabels( _( "&Connect" ), _( "Cancel" ) );
 
     if( dlg.ShowModal() != wxID_YES || askerGone( parent, aParent != nullptr ) )
         return refusal( parent, aParent != nullptr );
 
-    if( !AddKnownHost( aFailure ) )
-    {
-        DisplayErrorMessage( aParent,
-                             wxString::Format( _( "The key for %s could not be saved, so the connection was not "
-                                                  "made. Check that your .ssh folder can be written to." ),
-                                               host ),
-                             KnownHostsPath() );
-        return refusal( parent, aParent != nullptr );
-    }
-
     return PROMPT_ANSWER::ACCEPTED;
+}
+
+
+KIGIT::PROMPT_ANSWER KIGIT::PromptToTrustHost( wxWindow* aParent, const HOST_KEY_FAILURE& aFailure,
+                                               bool aRetriedAfterTrust )
+{
+    wxWeakRef<wxWindow> parent( aParent );
+    PROMPT_ANSWER       answer = AskToTrustHost( aParent, aFailure, aRetriedAfterTrust );
+
+    if( answer != PROMPT_ANSWER::ACCEPTED || AddKnownHost( aFailure ) )
+        return answer;
+
+    DisplayErrorMessage( aParent,
+                         wxString::Format( _( "The key for %s could not be saved, so the connection was not "
+                                              "made. Check that your .ssh folder can be written to." ),
+                                           hostLabel( aFailure ) ),
+                         KnownHostsPath() );
+    return refusal( parent, aParent != nullptr );
 }
 
 
@@ -295,6 +316,68 @@ KIGIT::TRANSFER_RETRY KIGIT::AnswerTransferFailure( wxWindow* aParent, const std
 }
 
 
+KIGIT::CLONE_OUTCOME KIGIT::CloneWithPrompts( wxWindow* aParent, KIGIT_COMMON& aCommon, const wxString& aUrl,
+                                              const wxString& aPath, const wxString& aUsername,
+                                              const wxString& aPassword, const wxString& aSSHKey )
+{
+    bool retriedAfterTrust = false;
+
+    while( true )
+    {
+        bool     cloned = false;
+        bool     cancelled = false;
+        wxString error;
+        wxString details;
+
+        std::optional<KIGIT::HOST_KEY_FAILURE> hostKey;
+
+        // Scoped, so the progress window is gone before a prompt below
+        {
+            GIT_CLONE_HANDLER cloneHandler( &aCommon );
+
+            cloneHandler.SetRemote( aUrl );
+            cloneHandler.SetClonePath( aPath );
+            cloneHandler.SetUsername( aUsername );
+            cloneHandler.SetPassword( aPassword );
+            cloneHandler.SetSSHKey( aSSHKey );
+
+            cloneHandler.SetProgressReporter(
+                    std::make_unique<WX_PROGRESS_REPORTER>( aParent, _( "Clone Repository" ), 1, PR_CAN_ABORT ) );
+
+            cloned = cloneHandler.PerformClone();
+            cancelled = !cloned && cloneHandler.IsThisOperationCancelled();
+
+            if( !cloned )
+            {
+                KIGIT_ERROR_MESSAGE message = cloneHandler.PopError();
+                error = message.summary;
+                details = message.details;
+                hostKey = cloneHandler.GetHostKeyFailure();
+            }
+        }
+
+        if( cloned )
+            return CLONE_OUTCOME::CLONED;
+
+        // Cancelling from the progress dialog is not an error
+        if( cancelled )
+            return CLONE_OUTCOME::CANCELLED;
+
+        if( hostKey )
+        {
+            if( PromptToTrustHost( aParent, *hostKey, retriedAfterTrust ) != PROMPT_ANSWER::ACCEPTED )
+                return CLONE_OUTCOME::CANCELLED;
+
+            retriedAfterTrust = true;
+            continue;
+        }
+
+        DisplayErrorMessage( aParent, error, details );
+        return CLONE_OUTCOME::FAILED;
+    }
+}
+
+
 void KIGIT::ClearSyncWarnings( wxWindow* aWindow )
 {
     for( wxWindow* window = aWindow; window; window = window->GetParent() )
@@ -327,38 +410,19 @@ KIGIT::GIT_IDENTITY KIGIT::ReadGitIdentity( KIGIT_COMMON& aCommon )
 {
     GIT_IDENTITY identity;
 
-    if( !aCommon.GetRepo() )
-        return identity;
-
-    GIT_CONFIG_HANDLER handler( &aCommon );
-    identity.config.hasName = GetGitBackend()->GetConfigString( &handler, "user.name", identity.config.authorName );
-    identity.config.hasEmail = GetGitBackend()->GetConfigString( &handler, "user.email", identity.config.authorEmail );
-
-    git_signature* signature = nullptr;
-    identity.configured = git_signature_default( &signature, aCommon.GetRepo() ) == GIT_OK;
-    GitSignaturePtr signaturePtr( signature );
+    ReadAuthorConfig( aCommon.GetRepo(), identity.local, identity.global );
     return identity;
 }
 
 
-GitUserConfig KIGIT::ResolveGitIdentity( const GIT_IDENTITY& aIdentity, const COMMON_SETTINGS::GIT& aPreferences,
-                                         const wxString& aUserName )
+GitUserConfig KIGIT::PrefillAuthor( const GIT_IDENTITY& aIdentity )
 {
-    GitUserConfig config = aIdentity.config;
+    GitUserConfig author = ResolveAuthor( Pgm().GetCommonSettings()->m_Git, aIdentity.local, aIdentity.global );
 
-    if( !aPreferences.useDefaultAuthor )
-    {
-        if( config.authorName.IsEmpty() )
-            config.authorName = aPreferences.authorName;
+    if( author.authorName.IsEmpty() )
+        author.authorName = wxGetUserName();
 
-        if( config.authorEmail.IsEmpty() )
-            config.authorEmail = aPreferences.authorEmail;
-    }
-
-    if( config.authorName.IsEmpty() )
-        config.authorName = aUserName;
-
-    return config;
+    return author;
 }
 
 
@@ -383,7 +447,7 @@ bool KIGIT::EditGitIdentity( wxWindow* aParent, EDA_BASE_FRAME* aFrame, const st
 
     wxWeakRef<EDA_BASE_FRAME> frame( aFrame );
     wxWeakRef<wxWindow>       parent( aParent );
-    GitUserConfig config = ResolveGitIdentity( aIdentity, Pgm().GetCommonSettings()->m_Git, wxGetUserName() );
+    GitUserConfig config = PrefillAuthor( aIdentity );
 
     {
         DIALOG_GIT_IDENTITY dlg( aParent, _( "Set Author" ), config.authorName, config.authorEmail );
@@ -401,7 +465,7 @@ bool KIGIT::EditGitIdentity( wxWindow* aParent, EDA_BASE_FRAME* aFrame, const st
     bool saved = false;
 
     {
-        std::unique_lock<std::mutex> lock = KIGIT::WaitForActionLock( *aCommon, aParent );
+        KIGIT::ACTION_LOCK lock = KIGIT::WaitForActionLock( *aCommon, aParent );
 
         if( !lock.owns_lock() )
             return false;
@@ -429,5 +493,7 @@ bool KIGIT::EnsureGitIdentity( wxWindow* aParent, EDA_BASE_FRAME* aFrame, const 
     if( !identitySessionCurrent( aFrame, aCommon ) )
         return false;
 
-    return aIdentity.configured || EditGitIdentity( aParent, aFrame, aCommon, aIdentity );
+    GitUserConfig author = ResolveAuthor( Pgm().GetCommonSettings()->m_Git, aIdentity.local, aIdentity.global );
+
+    return ( author.hasName && author.hasEmail ) || EditGitIdentity( aParent, aFrame, aCommon, aIdentity );
 }

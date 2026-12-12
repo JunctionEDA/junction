@@ -53,7 +53,7 @@ static void ensureProjectGitignore( const wxString& aProjectPath )
 }
 
 
-// Add .gitattributes entries that route KiCad design files through our merge
+// Add attributes entries that route KiCad design files through our merge
 // drivers. The drivers themselves are registered with libgit2 at kiface init
 // (KIGIT_PCB_MERGE::Apply etc.); the attribute file tells git which paths to
 // route to which driver.
@@ -61,7 +61,7 @@ static void ensureProjectGitignore( const wxString& aProjectPath )
 // Append-only: existing user entries are preserved. If a path glob is already
 // present with any merge=... value, we leave it alone — never overwrite a
 // user's choice.
-static void ensureProjectGitattributes( const wxString& aProjectPath )
+static void ensureProjectGitattributes( const wxFileName& aAttrFile )
 {
     static const std::pair<wxString, wxString> kicadEntries[] = {
         { wxS( "*.kicad_pcb" ),  wxS( "merge=kicad-pcb" ) },
@@ -70,7 +70,11 @@ static void ensureProjectGitattributes( const wxString& aProjectPath )
         { wxS( "*.kicad_mod" ),  wxS( "merge=kicad-fp" ) },
     };
 
-    wxFileName attrFile( aProjectPath, wxS( ".gitattributes" ) );
+    wxFileName attrFile( aAttrFile );
+
+    // info/ is absent from a repository created without a template
+    if( !attrFile.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) )
+        return;
 
     // Map glob -> existing merge driver, if any.
     std::set<wxString> existingPatterns;
@@ -141,9 +145,8 @@ static wxString resolveKicadCliPath()
 }
 
 
-// Set a string config key, but only if not already present so the user's
-// custom config is never stomped. Returns true if anything was written.
-static bool setConfigIfMissing( git_config* aConfig, const char* aKey, const wxString& aValue )
+// Write aKey to aTarget only when aConfig lacks it, so a user's own setting is never replaced
+static bool setConfigIfMissing( git_config* aConfig, git_config* aTarget, const char* aKey, const wxString& aValue )
 {
     git_config_entry* entry = nullptr;
     int               result = git_config_get_entry( &entry, aConfig, aKey );
@@ -157,7 +160,7 @@ static bool setConfigIfMissing( git_config* aConfig, const char* aKey, const wxS
 
     std::string val( aValue.ToUTF8() );
 
-    if( git_config_set_string( aConfig, aKey, val.c_str() ) != 0 )
+    if( git_config_set_string( aTarget, aKey, val.c_str() ) != 0 )
     {
         wxLogTrace( traceGit, "git_config_set_string('%s') failed: %s",
                     aKey, KIGIT_COMMON::GetLastGitError() );
@@ -173,7 +176,7 @@ static bool setConfigIfMissing( git_config* aConfig, const char* aKey, const wxS
 // files through us. Append-only at the config level too: any existing
 // merge.kicad-* or mergetool.kicad config entry is preserved. `merge.tool`
 // is only set to "kicad" when the user hasn't already picked a tool.
-static void ensureMergeDriverConfig( const wxString& aProjectPath )
+static void ensureMergeDriverConfig( git_repository* aRepo )
 {
     const wxString cliPath = resolveKicadCliPath();
 
@@ -185,20 +188,9 @@ static void ensureMergeDriverConfig( const wxString& aProjectPath )
         return;
     }
 
-    git_repository* repo = nullptr;
-
-    if( git_repository_open( &repo, aProjectPath.ToUTF8() ) != 0 )
-    {
-        wxLogTrace( traceGit, "git_repository_open failed: %s",
-                    KIGIT_COMMON::GetLastGitError() );
-        return;
-    }
-
-    KIGIT::GitRepositoryPtr repoPtr( repo );
-
     git_config* config = nullptr;
 
-    if( git_repository_config( &config, repo ) != 0 )
+    if( git_repository_config( &config, aRepo ) != 0 )
     {
         wxLogTrace( traceGit, "git_repository_config failed: %s",
                     KIGIT_COMMON::GetLastGitError() );
@@ -206,6 +198,16 @@ static void ensureMergeDriverConfig( const wxString& aProjectPath )
     }
 
     KIGIT::GitConfigPtr configPtr( config );
+    git_config*         local = nullptr;
+
+    // Command-line git reads only the repository's own file, never a level attached in-process
+    if( git_config_open_level( &local, config, GIT_CONFIG_LEVEL_LOCAL ) != 0 )
+    {
+        wxLogTrace( traceGit, "Cannot open the repository config: %s", KIGIT_COMMON::GetLastGitError() );
+        return;
+    }
+
+    KIGIT::GitConfigPtr localPtr( local );
 
     // Per-format merge driver entries. Command-line `git merge` invokes the
     // configured driver command for paths tagged `merge=kicad-*` in
@@ -239,10 +241,10 @@ static void ensureMergeDriverConfig( const wxString& aProjectPath )
 
     for( const DRIVER_ENTRY& d : drivers )
     {
-        setConfigIfMissing( config, d.nameKey, wxString::FromUTF8( d.humanName ) );
+        setConfigIfMissing( config, local, d.nameKey, wxString::FromUTF8( d.humanName ) );
 
         wxString cmd = wxT( "\"" ) + cliPath + wxT( "\" " ) + wxString::FromUTF8( d.cliCommand );
-        setConfigIfMissing( config, d.driverKey, cmd );
+        setConfigIfMissing( config, local, d.driverKey, cmd );
     }
 
     // `git mergetool --tool=kicad` entry. Variables expanded by git:
@@ -251,12 +253,12 @@ static void ensureMergeDriverConfig( const wxString& aProjectPath )
     wxString mergetoolCmd = wxT( "\"" ) + cliPath + wxT( "\" mergetool "
                                                           "\"$BASE\" \"$LOCAL\" \"$REMOTE\" "
                                                           "--output \"$MERGED\"" );
-    setConfigIfMissing( config, "mergetool.kicad.cmd", mergetoolCmd );
-    setConfigIfMissing( config, "mergetool.kicad.trustExitCode", wxT( "true" ) );
+    setConfigIfMissing( config, local, "mergetool.kicad.cmd", mergetoolCmd );
+    setConfigIfMissing( config, local, "mergetool.kicad.trustExitCode", wxT( "true" ) );
 
     // merge.tool — only opt in when the user hasn't already picked a tool,
     // so existing meld/kdiff3/etc. setups stay untouched.
-    setConfigIfMissing( config, "merge.tool", wxT( "kicad" ) );
+    setConfigIfMissing( config, local, "merge.tool", wxT( "kicad" ) );
 }
 
 
@@ -279,17 +281,47 @@ InitResult GIT_INIT_HANDLER::InitializeRepository( const wxString& aPath )
     InitResult result = GetGitBackend()->InitializeRepository( this, aPath );
 
     if( result == InitResult::Success )
-        ApplyKicadGitConventions( aPath );
+    {
+        git_repository* repo = nullptr;
+
+        if( git_repository_open( &repo, aPath.ToUTF8() ) == 0 )
+        {
+            KIGIT::GitRepositoryPtr repoPtr( repo );
+            ApplyKicadGitConventions( repo, false );
+        }
+        else
+        {
+            wxLogTrace( traceGit, "git_repository_open failed: %s", KIGIT_COMMON::GetLastGitError() );
+        }
+    }
 
     return result;
 }
 
 
-void ApplyKicadGitConventions( const wxString& aProjectPath )
+void ApplyKicadGitConventions( git_repository* aRepo, bool aClone )
 {
-    ensureProjectGitignore( aProjectPath );
-    ensureProjectGitattributes( aProjectPath );
-    ensureMergeDriverConfig( aProjectPath );
+    const char* workdir = git_repository_workdir( aRepo );
+
+    if( !workdir )
+        return;
+
+    const wxString projectPath = wxString::FromUTF8( workdir );
+
+    // A clone belongs to the team, so nothing may be written into its work tree
+    if( aClone )
+    {
+        wxFileName infoAttributes( wxString::FromUTF8( git_repository_path( aRepo ) ), wxS( "attributes" ) );
+        infoAttributes.AppendDir( wxS( "info" ) );
+        ensureProjectGitattributes( infoAttributes );
+    }
+    else
+    {
+        ensureProjectGitignore( projectPath );
+        ensureProjectGitattributes( wxFileName( projectPath, wxS( ".gitattributes" ) ) );
+    }
+
+    ensureMergeDriverConfig( aRepo );
 }
 
 

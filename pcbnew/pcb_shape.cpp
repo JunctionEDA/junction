@@ -113,6 +113,34 @@ static void transformPolyVertices( SHAPE_POLY_SET& aPoly, const TRANSFORM_TRS& a
 }
 
 
+static bool samePolyShape( const SHAPE_POLY_SET& aFirst, const SHAPE_POLY_SET& aSecond )
+{
+    if( aFirst.OutlineCount() != aSecond.OutlineCount() )
+        return false;
+
+    for( int ii = 0; ii < aFirst.OutlineCount(); ++ii )
+    {
+        const SHAPE_POLY_SET::POLYGON& first = aFirst.CPolygon( ii );
+        const SHAPE_POLY_SET::POLYGON& second = aSecond.CPolygon( ii );
+
+        if( first.size() != second.size() )
+            return false;
+
+        for( size_t jj = 0; jj < first.size(); ++jj )
+        {
+            // Points alone miss a flattened arc, whose sampled vertices stay put
+            if( first[jj].IsClosed() != second[jj].IsClosed() || first[jj] != second[jj]
+                || first[jj].CShapes() != second[jj].CShapes() || first[jj].CArcs() != second[jj].CArcs() )
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+
 namespace
 {
 struct BOARD_ELLIPSE
@@ -454,33 +482,29 @@ void PCB_SHAPE::SetLayer( PCB_LAYER_ID aLayer )
 
 int PCB_SHAPE::GetSolderMaskExpansion() const
 {
-    int margin = 0;
+    const BOARD*       board = GetBoard();
+    std::optional<int> margin;
 
-    if( GetBoard() && GetBoard()->GetDesignSettings().m_DRCEngine
-        && GetBoard()->GetDesignSettings().m_DRCEngine->HasRulesForConstraintType( SOLDER_MASK_EXPANSION_CONSTRAINT ) )
+    if( board && board->GetDesignSettings().m_DRCEngine
+        && board->GetDesignSettings().m_DRCEngine->HasRulesForConstraintType( SOLDER_MASK_EXPANSION_CONSTRAINT ) )
     {
-        DRC_CONSTRAINT              constraint;
-        std::shared_ptr<DRC_ENGINE> drcEngine = GetBoard()->GetDesignSettings().m_DRCEngine;
-
-        constraint = drcEngine->EvalRules( SOLDER_MASK_EXPANSION_CONSTRAINT, this, nullptr, m_layer );
+        DRC_CONSTRAINT constraint = board->GetDesignSettings().m_DRCEngine->EvalRules( SOLDER_MASK_EXPANSION_CONSTRAINT,
+                                                                                       this, nullptr, m_layer );
 
         if( constraint.m_Value.HasOpt() )
             margin = constraint.m_Value.Opt();
     }
-    else if( m_solderMaskMargin.has_value() )
-    {
-        margin = m_solderMaskMargin.value();
-    }
-    else if( const BOARD* board = GetBoard() )
-    {
+
+    if( !margin.has_value() )
+        margin = m_solderMaskMargin;
+
+    if( !margin.has_value() && board )
         margin = board->GetDesignSettings().m_SolderMaskExpansion;
-    }
 
-    // Ensure the resulting mask opening has a non-negative size
-    if( margin < 0 && !IsSolidFill() )
-        margin = std::max( margin, -GetWidth() / 2 );
+    if( IsSolidFill() )
+        return margin.value_or( 0 );
 
-    return margin;
+    return std::max( margin.value_or( 0 ), -GetWidth() / 2 );
 }
 
 
@@ -1401,6 +1425,20 @@ SHAPE_POLY_SET PCB_SHAPE::GetLibraryPolyShape() const
 }
 
 
+bool PCB_SHAPE::LibraryPolyMatchesBoard() const
+{
+    const FOOTPRINT* fp = transformFp();
+
+    if( !fp )
+        return false;
+
+    SHAPE_POLY_SET rebaked = m_libPoly;
+
+    transformPolyVertices( rebaked, fp->GetTransform(), false );
+    return samePolyShape( rebaked, GetPolyShape() );
+}
+
+
 void PCB_SHAPE::SetArcGeometry( const VECTOR2I& aStart, const VECTOR2I& aMid, const VECTOR2I& aEnd )
 {
     EDA_SHAPE::SetArcGeometry( aStart, aMid, aEnd );
@@ -1616,8 +1654,8 @@ void PCB_SHAPE::SetIsProxyItem( bool aIsProxy )
     {
         if( GetShape() == SHAPE_T::SEGMENT )
         {
-            if( parentPad && parentPad->GetLocalThermalSpokeWidthOverride().has_value() )
-                SetWidth( parentPad->GetLocalThermalSpokeWidthOverride().value() );
+            if( parentPad && parentPad->GetLocalThermalSpokeWidthOverride( m_layer ).has_value() )
+                SetWidth( parentPad->GetLocalThermalSpokeWidthOverride( m_layer ).value() );
             else
                 SetWidth( pcbIUScale.mmToIU( ZONE_THERMAL_RELIEF_COPPER_WIDTH_MM ) );
         }
@@ -1967,6 +2005,9 @@ bool PCB_SHAPE::operator==( const PCB_SHAPE& aOther ) const
         return false;
 
     if( m_isKnockout != other.m_isKnockout )
+        return false;
+
+    if( m_proxyItem != other.m_proxyItem )
         return false;
 
     if( m_isLocked != other.m_isLocked )

@@ -286,12 +286,12 @@ nlohmann::json Router::plannerReport()
 
         for( const auto& [d, q] : found )
         {
-            bool near = false;
+            bool near_ = false;
 
             for( const Pt& k : kept )
-                near = near || std::hypot( k[0] - q[0], k[1] - q[1] ) < std::max( cls.viaD, g * 2 );
+                near_ = near_ || std::hypot( k[0] - q[0], k[1] - q[1] ) < std::max( cls.viaD, g * 2 );
 
-            if( near )
+            if( near_ )
                 continue;
 
             kept.push_back( q );

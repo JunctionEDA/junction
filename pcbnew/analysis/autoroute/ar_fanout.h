@@ -59,7 +59,7 @@ struct FanJob
     std::string net;
     double      w = 0, clr = 0, viaD = 0, viaDrill = 0;
     Pt          partner{};
-    double      near = 0;
+    double      near_ = 0;
     bool        offLayer = false;
     std::optional<std::string> blocker;
     bool        hasSmall = false;   ///< the smallest via the rules allow, tried where the class's via fits nowhere
@@ -131,7 +131,7 @@ struct FanResult
 
 /// Escape the jobs' pads of each row (see fanout.ts).
 FanResult fanout( const std::vector<FanRow>& rows, JsMap<std::string, FanJobP>& jobs, const FanCtx& ctx, double depth = 0,
-                  double spread = 0, bool small = false );
+                  double spread = 0, bool isSmall = false );
 
 } // namespace AR
 } // namespace ANALYSIS

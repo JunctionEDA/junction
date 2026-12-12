@@ -137,7 +137,7 @@ struct FOLD_BEND
     std::vector<BPT> poly;
     BPT              s0{}, U{}, V{};
     double           w = 0, R = 0, theta = 0, sigma = 1;
-    int              near = -1, far = -1;
+    int              near_ = -1, far_ = -1;
 };
 
 struct FOLD_REGION

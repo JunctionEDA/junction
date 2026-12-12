@@ -103,6 +103,8 @@ interface KiCadCanvasApi {
   moveItem(doc: KDoc, item: KItem, x: number, y: number, IU: number): void;
   replaceChange(doc: KDoc, item: KItem): KChange;
   addChange(doc: KDoc, item: KItem): KChange;
+  /** a board change with its net names, pad nets and group members (canvas/edit.ts) */
+  boardChangeExtras(doc: KDoc | null | undefined, item: Pick<KItem, "kind" | "node">, change: KChange): KChange;
   removeChange(item: KItem): KChange;
   typeNameOf(item: Pick<KItem, "kind"> & Partial<Pick<KItem, "docType">>): string;
   render(doc: KDoc, ctx: CanvasRenderingContext2D, view: KView, opts?: KRenderOpts): void;

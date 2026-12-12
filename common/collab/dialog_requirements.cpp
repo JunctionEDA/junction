@@ -272,7 +272,163 @@ std::string RequirementsCsv( const json& aRows )
     return out;
 }
 
+json FetchAssertions( const wxString& aProjectId, wxString* aError )
+{
+    wxString                server = COLLAB_SESSION::ServerUrl();
+    wxString                token = COLLAB_AUTH::StoredToken( server );
+    COLLAB_REST::ERROR_INFO err;
+    std::optional<json>     got = COLLAB_REST::CallJson( server, token, wxS( "GET" ),
+                                                         wxS( "/api/projects/" ) + aProjectId + wxS( "/requirements" ), nullptr, &err );
+    json                    list = json::array();
+
+    if( !got )
+    {
+        if( aError )
+            *aError = COLLAB_REST::DescribeError( err );
+
+        return list;
+    }
+
+    if( got->contains( "requirements" ) && ( *got )["requirements"].is_array() )
+    {
+        for( const json& r : ( *got )["requirements"] )
+        {
+            std::string text = r.value( "assertion", std::string() );
+
+            if( text.empty() )
+                continue;
+
+            json row = { { "id", r.value( "id", 0LL ) }, { "key", r.value( "key", std::string() ) }, { "text", text } };
+
+            // what it was the last time, so a save can say which requirement an edit broke
+            if( r.contains( "result" ) && r["result"].is_object() && r["result"].contains( "pass" ) && r["result"]["pass"].is_boolean() )
+                row["was"] = r["result"]["pass"];
+
+            list.push_back( row );
+        }
+    }
+
+    return list;
+}
+
+
+void KeepAssertionResults( const wxString& aProjectId, const wxString& aDocId, const json& aRun )
+{
+    if( !aRun.is_object() || !aRun.contains( "results" ) || !aRun["results"].is_array() )
+        return;
+
+    json results = json::array();
+
+    for( const json& r : aRun["results"] )
+    {
+        json lines = json::array();
+
+        for( const json& l : r.value( "lines", json::array() ) )
+        {
+            json o = { { "line", l.value( "line", std::string() ) }, { "check", l.value( "check", std::string() ) },
+                       { "pass", l.value( "pass", false ) },         { "unit", l.value( "unit", std::string() ) },
+                       { "limit", l.value( "limit", std::string() ) }, { "detail", l.value( "detail", std::string() ) } };
+
+            if( l.contains( "measured" ) )
+                o["measured"] = l["measured"];
+
+            lines.push_back( o );
+        }
+
+        results.push_back( { { "id", r.value( "id", 0LL ) }, { "pass", r.value( "pass", false ) }, { "lines", lines } } );
+    }
+
+    json body = json::object();
+    body["results"] = results;
+
+    if( !aDocId.IsEmpty() )
+        body["docId"] = std::string( aDocId.ToUTF8() );
+
+    // kept on a best effort: a viewer measures too, and is refused here
+    wxString server = COLLAB_SESSION::ServerUrl();
+    COLLAB_REST::CallJson( server, COLLAB_AUTH::StoredToken( server ), wxS( "POST" ),
+                           wxS( "/api/projects/" ) + aProjectId + wxS( "/requirements/results" ), &body, nullptr );
+}
+
+
+json RunProjectAssertions( const wxString& aProjectId, const wxString& aDocId,
+                           const std::function<json( const json& )>& aRun, wxString* aError )
+{
+    if( !aRun || aProjectId.IsEmpty() )
+        return json();
+
+    wxString err;
+    json     list = FetchAssertions( aProjectId, &err );
+
+    if( list.empty() )
+    {
+        if( aError )
+            *aError = err;
+
+        return json();
+    }
+
+    json rq = json::object();
+    rq["assertions"] = list;
+    json run = aRun( rq );
+
+    if( !run.is_object() || !run.contains( "results" ) || !run["results"].is_array() )
+    {
+        if( aError )
+            *aError = run.is_object() && run.contains( "error" ) && run["error"].is_string()
+                              ? wxString::FromUTF8( run["error"].get<std::string>() )
+                              : _( "The board engine could not measure the assertions." );
+
+        return json();
+    }
+
+    KeepAssertionResults( aProjectId, aDocId, run );
+    return run;
+}
+
 } // namespace ANALYSIS
+
+
+/// "Pass 41.2 mm", "Fail 52.1 mm (1/2)", "not run yet", or "" for a requirement without an assertion.
+static std::string checkText( const json& aRow )
+{
+    if( aRow.value( "assertion", std::string() ).empty() )
+        return "";
+
+    if( !aRow.contains( "result" ) || !aRow["result"].is_object() || !aRow["result"].contains( "lines" ) || !aRow["result"]["lines"].is_array()
+        || aRow["result"]["lines"].empty() )
+        return "not run yet";
+
+    const json& lines = aRow["result"]["lines"];
+    const json* show = &lines[0];
+    int         bad = 0;
+
+    for( const json& l : lines )
+    {
+        if( !l.value( "pass", false ) )
+        {
+            if( !bad )
+                show = &l;
+
+            bad++;
+        }
+    }
+
+    std::string t = aRow["result"].value( "pass", false ) ? "Pass" : "Fail";
+
+    if( show->contains( "measured" ) && ( *show )["measured"].is_number() )
+    {
+        char buf[48];
+        snprintf( buf, sizeof( buf ), " %g", ( *show )["measured"].get<double>() );
+        std::string unit = show->value( "unit", std::string() );
+        t += buf + ( unit == "%" ? std::string( "%" ) : unit.empty() ? std::string() : " " + unit );
+    }
+
+    if( lines.size() > 1 )
+        t += " (" + std::to_string( lines.size() - bad ) + "/" + std::to_string( lines.size() ) + ")";
+
+    return t;
+}
 
 
 DIALOG_REQUIREMENTS::DIALOG_REQUIREMENTS( wxWindow* aParent, const wxString& aProjectId,
@@ -292,8 +448,19 @@ DIALOG_REQUIREMENTS::DIALOG_REQUIREMENTS( wxWindow* aParent, const wxString& aPr
     m_list->AppendColumn( _( "Title" ), wxLIST_FORMAT_LEFT, FromDIP( 240 ) );
     m_list->AppendColumn( _( "Status" ), wxLIST_FORMAT_LEFT, FromDIP( 70 ) );
     m_list->AppendColumn( _( "Linked to" ), wxLIST_FORMAT_LEFT, FromDIP( 270 ) );
-    m_list->AppendColumn( _( "Verification" ), wxLIST_FORMAT_LEFT, FromDIP( 160 ) );
+    m_list->AppendColumn( _( "Verification" ), wxLIST_FORMAT_LEFT, FromDIP( 120 ) );
+    m_list->AppendColumn( _( "Assertion" ), wxLIST_FORMAT_LEFT, FromDIP( 200 ) );
+    m_list->AppendColumn( _( "Check" ), wxLIST_FORMAT_LEFT, FromDIP( 110 ) );
     outer->Add( m_list, 1, wxEXPAND | wxALL, 8 );
+
+    // the lines of the picked requirement's assertion, each with what was measured
+    m_detail = new wxListCtrl( this, wxID_ANY, wxDefaultPosition, wxSize( -1, FromDIP( 110 ) ), wxLC_REPORT | wxLC_SINGLE_SEL );
+    m_detail->AppendColumn( _( "Check" ), wxLIST_FORMAT_LEFT, FromDIP( 300 ) );
+    m_detail->AppendColumn( _( "Limit" ), wxLIST_FORMAT_LEFT, FromDIP( 120 ) );
+    m_detail->AppendColumn( _( "Measured" ), wxLIST_FORMAT_LEFT, FromDIP( 100 ) );
+    m_detail->AppendColumn( _( "Result" ), wxLIST_FORMAT_LEFT, FromDIP( 460 ) );
+    outer->Add( m_detail, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8 );
+    m_detail->Hide();
 
     m_summary = new wxStaticText( this, wxID_ANY, wxEmptyString );
     m_summary->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
@@ -306,8 +473,9 @@ DIALOG_REQUIREMENTS::DIALOG_REQUIREMENTS( wxWindow* aParent, const wxString& aPr
     m_delete = new wxButton( this, wxID_ANY, _( "Delete" ) );
     m_import = new wxButton( this, wxID_ANY, _( "Import CSV..." ) );
     m_export = new wxButton( this, wxID_ANY, _( "Export as CSV..." ) );
+    m_run = new wxButton( this, wxID_ANY, _( "Run Assertions" ) );
 
-    for( wxButton* b : { m_add, m_edit, m_link, m_delete, m_import, m_export } )
+    for( wxButton* b : { m_add, m_edit, m_link, m_delete, m_run, m_import, m_export } )
         row->Add( b, 0, wxRIGHT, 4 );
 
     outer->Add( row, 0, wxALL, 8 );
@@ -325,7 +493,36 @@ DIALOG_REQUIREMENTS::DIALOG_REQUIREMENTS( wxWindow* aParent, const wxString& aPr
 
                       if( m_picked >= 0 && m_picked < (int) m_rows.size() )
                           highlight( m_rows[m_picked] );
+
+                      showDetail();
                   } );
+    m_run->Bind( wxEVT_BUTTON, [this]( wxCommandEvent& ) { runAssertions(); } );
+    m_detail->Bind( wxEVT_LIST_ITEM_SELECTED,
+                    [this]( wxListEvent& aEvent )
+                    {
+                        if( m_picked < 0 || m_picked >= (int) m_rows.size() || !m_host.showItems )
+                            return;
+
+                        auto it = m_fresh.find( m_rows[m_picked].value( "id", 0LL ) );
+
+                        if( it == m_fresh.end() || aEvent.GetIndex() < 0 || aEvent.GetIndex() >= (long) it->second.size() )
+                            return;
+
+                        const json&              l = it->second[aEvent.GetIndex()];
+                        std::vector<std::string> ids;
+
+                        if( l.contains( "ids" ) && l["ids"].is_array() )
+                            for( const json& id : l["ids"] )
+                                if( id.is_string() )
+                                    ids.push_back( id.get<std::string>() );
+
+                        std::optional<std::pair<double, double>> at;
+
+                        if( l.contains( "at" ) && l["at"].is_array() && l["at"].size() == 2 )
+                            at = std::make_pair( l["at"][0].get<double>(), l["at"][1].get<double>() );
+
+                        m_host.showItems( ids, at );
+                    } );
     m_list->Bind( wxEVT_LIST_ITEM_ACTIVATED,
                   [this]( wxListEvent& aEvent )
                   {
@@ -421,6 +618,10 @@ void DIALOG_REQUIREMENTS::load()
         m_list->SetItem( k, 2, u8( st ) );
         m_list->SetItem( k, 3, links );
         m_list->SetItem( k, 4, u8( str( row, "verification" ) ) );
+        std::string as = str( row, "assertion" );
+        std::replace( as.begin(), as.end(), '\n', ';' );
+        m_list->SetItem( k, 5, u8( as ) );
+        m_list->SetItem( k, 6, u8( checkText( row ) ) );
 
         if( st == "met" )
             m_list->SetItemTextColour( k, wxColour( 26, 127, 55 ) );
@@ -449,6 +650,97 @@ void DIALOG_REQUIREMENTS::buttons()
     m_link->Enable( picked && m_host.selectedRefs && !m_host.selectedRefs().empty() );
     m_delete->Enable( picked );
     m_export->Enable( !m_rows.empty() );
+
+    bool any = false;
+
+    for( const json& row : m_rows )
+        any = any || !str( row, "assertion" ).empty();
+
+    m_run->Enable( any && !!m_host.runAssertions );
+}
+
+
+void DIALOG_REQUIREMENTS::showDetail()
+{
+    m_detail->DeleteAllItems();
+    bool show = m_picked >= 0 && m_picked < (int) m_rows.size() && !str( m_rows[m_picked], "assertion" ).empty();
+
+    if( show != m_detail->IsShown() )
+    {
+        m_detail->Show( show );
+        Layout();
+    }
+
+    if( !show )
+        return;
+
+    const json& row = m_rows[m_picked];
+    auto        it = m_fresh.find( row.value( "id", 0LL ) );
+    json        lines = it != m_fresh.end() ? it->second
+                        : row.contains( "result" ) && row["result"].is_object() && row["result"].contains( "lines" ) ? row["result"]["lines"]
+                                                                                                                         : json::array();
+
+    if( lines.empty() )
+    {
+        m_detail->InsertItem( 0, m_host.runAssertions ? _( "Not measured yet: Run Assertions." )
+                                                      : _( "Not measured yet: open the board and choose Run Assertions." ) );
+        return;
+    }
+
+    for( const json& l : lines )
+    {
+        long        k = m_detail->InsertItem( m_detail->GetItemCount(), u8( str( l, "line" ) ) );
+        bool        pass = l.value( "pass", false );
+        std::string unit = str( l, "unit" );
+        m_detail->SetItem( k, 1, u8( str( l, "limit" ) ) );
+
+        if( l.contains( "measured" ) && l["measured"].is_number() )
+            m_detail->SetItem( k, 2, wxString::Format( wxS( "%g" ), l["measured"].get<double>() ) + ( unit == "%" ? wxS( "%" ) : unit.empty() ? wxS( "" ) : wxS( " " ) + u8( unit ) ) );
+
+        m_detail->SetItem( k, 3, ( pass ? _( "Pass" ) : _( "Fail" ) ) + ( str( l, "detail" ).empty() ? wxString() : wxS( ": " ) + u8( str( l, "detail" ) ) ) );
+        m_detail->SetItemTextColour( k, pass ? wxColour( 26, 127, 55 ) : wxColour( 209, 36, 47 ) );
+    }
+}
+
+
+void DIALOG_REQUIREMENTS::runAssertions()
+{
+    if( !m_host.runAssertions )
+    {
+        wxMessageBox( _( "Assertions are measured on the board: open the board, then Inspect > Requirements... and Run Assertions." ),
+                      _( "Requirements" ), wxOK | wxICON_INFORMATION, this );
+        return;
+    }
+
+    wxBusyCursor busy;
+    wxString     err;
+    json         run = ANALYSIS::RunProjectAssertions( m_projectId, wxString(), m_host.runAssertions, &err );
+
+    if( run.is_null() )
+    {
+        wxMessageBox( err.IsEmpty() ? _( "No requirement carries an assertion yet." ) : err, _( "Requirements" ), wxOK | wxICON_INFORMATION, this );
+        return;
+    }
+
+    long long keep = m_picked >= 0 && m_picked < (int) m_rows.size() ? m_rows[m_picked].value( "id", 0LL ) : -1;
+    m_fresh.clear();
+
+    for( const json& r : run["results"] )
+        m_fresh[r.value( "id", 0LL )] = r.value( "lines", json::array() );
+
+    load();
+
+    for( size_t i = 0; i < m_rows.size(); i++ )
+    {
+        if( m_rows[i].value( "id", 0LL ) == keep )
+        {
+            m_list->SetItemState( (long) i, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED );
+            m_list->EnsureVisible( (long) i );
+        }
+    }
+
+    m_summary->SetLabel( wxString::Format( _( "%d of %d assertions pass. " ), run.value( "passed", 0 ), run.value( "passed", 0 ) + run.value( "failed", 0 ) )
+                         + m_summary->GetLabel() );
 }
 
 
@@ -541,6 +833,17 @@ void DIALOG_REQUIREMENTS::edit( const json* aRow )
     textBox->Add( text, 1, wxEXPAND | wxALL, 4 );
     outer->Add( textBox, 1, wxEXPAND | wxLEFT | wxRIGHT, 8 );
 
+    wxStaticBoxSizer* assertBox = new wxStaticBoxSizer( wxVERTICAL, &dlg, _( "Assertion" ) );
+    wxTextCtrl* assertion = new wxTextCtrl( assertBox->GetStaticBox(), wxID_ANY, aRow ? u8( str( *aRow, "assertion" ) ) : wxString(),
+                                            wxDefaultPosition, wxSize( -1, FromDIP( 60 ) ), wxTE_MULTILINE );
+    assertion->SetHint( wxS( "length USB_DP USB_DN <= 50 mm" ) );
+    wxStaticText* assertNote = new wxStaticText( assertBox->GetStaticBox(), wxID_ANY,
+            _( "One check per line, measured on the board: length, match, impedance, decap, ir_drop, vias, width, routed, distance." ) );
+    assertNote->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+    assertBox->Add( assertion, 1, wxEXPAND | wxALL, 4 );
+    assertBox->Add( assertNote, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
+    outer->Add( assertBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8 );
+
     json links = aRow ? aRow->value( "links", json::array() ) : json::array();
     wxStaticBoxSizer* linkBox = new wxStaticBoxSizer( wxVERTICAL, &dlg, _( "Linked to" ) );
     wxWindow*         lb = linkBox->GetStaticBox();
@@ -630,7 +933,27 @@ void DIALOG_REQUIREMENTS::edit( const json* aRow )
             continue;
         }
 
+        // the engine reads the assertion before it is kept: a line it cannot read would fail for ever
+        if( m_host.runAssertions && !trim( s8( assertion->GetValue() ) ).empty() )
+        {
+            json prq = json::object();
+            prq["parse"] = s8( assertion->GetValue() );
+            json     parsed = m_host.runAssertions( prq );
+            wxString bad;
+
+            if( parsed.is_object() && parsed.contains( "errors" ) )
+                for( const json& e : parsed["errors"] )
+                    bad << wxS( "\"" ) << u8( str( e, "line" ) ) << wxS( "\": " ) << u8( str( e, "message" ) ) << wxS( "\n" );
+
+            if( !bad.IsEmpty() )
+            {
+                wxMessageBox( bad, _( "Requirements" ), wxOK | wxICON_WARNING, &dlg );
+                continue;
+            }
+        }
+
         json body = { { "title", s8( title->GetValue() ) },
+                      { "assertion", s8( assertion->GetValue() ) },
                       { "text", s8( text->GetValue() ) },
                       { "status", statuses()[std::max( 0, status->GetSelection() )].first },
                       { "verification", s8( verif->GetValue() ) },

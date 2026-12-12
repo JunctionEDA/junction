@@ -474,7 +474,7 @@ bool DESIGN_BLOCK_PANE::AddLibraryBlock( const nlohmann::json& aBlock, LIB_ID& a
     }
 
     wxString id = text( aBlock, "id" );
-    wxString name = wxString( LIB_ID::FixIllegalChars( text( aBlock, "name" ), false ).wx_str() );
+    wxString name = wxString( LIB_ID::FixIllegalLibItemChars( text( aBlock, "name" ) ).wx_str() );
 
     if( id.IsEmpty() || name.IsEmpty() )
         return false;
