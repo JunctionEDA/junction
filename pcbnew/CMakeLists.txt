@@ -554,6 +554,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/layout_reuse.cpp
     analysis/layout_candidates.cpp
     analysis/design_assertions.cpp
+    analysis/design_inputs.cpp
     analysis/testpoints.cpp
     analysis/panelize.cpp
     analysis/board_extras.cpp
@@ -606,6 +607,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/board_analysis_tool.cpp
     analysis/dialog_board_analysis.cpp
     analysis/dialog_thermal_3d.cpp
+    analysis/heat_inputs_panel.cpp
     analysis/dialog_em_simulation.cpp
     analysis/dialog_inspect_checks.cpp
     analysis/dialog_inspect_more.cpp

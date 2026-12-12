@@ -31,6 +31,7 @@
 #include <project.h>
 #include "analysis_json.h"
 #include "si_common.h"
+#include "heat_inputs_panel.h"
 #include <pcb_edit_frame.h>
 #include <pcb_draw_panel_gal.h>
 #include <view/view.h>
@@ -1263,6 +1264,9 @@ DIALOG_POWER_INTEGRITY::DIALOG_POWER_INTEGRITY( PCB_EDIT_FRAME* aFrame ) :
     wxStaticBoxSizer* load = box( m_left, m_leftSizer, _( "Load" ) );
     m_current = textRow( m_left, load, _( "Total current (A):" ), wxString::FromUTF8( Num( s_pi.current ) ) );
     m_loads = textRow( m_left, load, _( "Per part or pin:" ), s_pi.loads, _( "optional: U1=0.25, U3.7=50mA" ) );
+    m_dcFrom = new wxStaticText( load->GetStaticBox(), wxID_ANY, _( "Working out the rails' loads..." ) );
+    m_dcFrom->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+    load->Add( m_dcFrom, 0, wxEXPAND | wxALL, 4 );
 
     wxStaticBoxSizer* limits = box( m_left, m_leftSizer, _( "Limits" ) );
     m_maxPct = textRow( m_left, limits, _( "Drop allowed (%):" ), wxString::FromUTF8( Num( s_pi.maxPct ) ) );
@@ -1328,6 +1332,52 @@ DIALOG_POWER_INTEGRITY::DIALOG_POWER_INTEGRITY( PCB_EDIT_FRAME* aFrame ) :
 
     setSummary( supplies.empty() ? _( "No supply net with copper was found by name (3V3, +5V, VBUS …): choose the net." )
                                  : _( "Choose the supply net and run." ) );
+
+    // the rails' sources, loads and currents from the design, then again once the parts' datasheets are read
+    m_inputs = BoardDesignInputs( aFrame->GetBoard(), nlohmann::json::object() );
+    nlohmann::json           sheets = m_inputs.value( "datasheets", nlohmann::json::array() );
+    std::vector<std::string> missing;
+    nlohmann::json           known = DATASHEET_FACTS_JOB::Known( sheets, &missing );
+    m_sheetsTotal = sheets.size();
+
+    if( !known.empty() )
+        m_inputs = BoardDesignInputs( aFrame->GetBoard(), known );
+
+    // the busiest rail first when no net was chosen before
+    for( const nlohmann::json& r : m_inputs.value( "rails", nlohmann::json::array() ) )
+    {
+        int at = m_net->FindString( wxString::FromUTF8( r.value( "net", std::string() ) ) );
+
+        if( r.value( "current_a", 0.0 ) <= 0 || at == wxNOT_FOUND )
+            continue;
+
+        if( s_pi.net.IsEmpty() )
+            m_net->SetSelection( at );
+
+        if( s_ac.net.IsEmpty() )
+            m_acNet->SetSelection( at );
+
+        break;
+    }
+
+    m_net->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& e ) { e.Skip(); fillDc(); } );
+    m_acNet->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& e ) { e.Skip(); fillAc(); } );
+    fillDc();
+    fillAc();
+
+    if( !missing.empty() )
+    {
+        m_job = DATASHEET_FACTS_JOB::Start( this, sheets,
+                                            [this]( const nlohmann::json& aFacts, const std::vector<std::string>& aRead,
+                                                    const std::vector<std::string>& aFailed )
+                                            {
+                                                m_sheetsRead = aRead;
+                                                m_sheetsFailed = aFailed;
+                                                m_inputs = BoardDesignInputs( m_frame->GetBoard(), aFacts );
+                                                fillDc();
+                                                fillAc();
+                                            } );
+    }
     finishDialogSettings();
     SetSize( FromDIP( wxSize( 1060, 820 ) ) );
 }
@@ -1389,6 +1439,116 @@ void DIALOG_POWER_INTEGRITY::buildAc( const PAGE& p )
                          if( e.GetIndex() >= 0 && e.GetIndex() < (long) m_capsShown.size() )
                              focusOn( m_capsShown[e.GetIndex()].at.x, m_capsShown[e.GetIndex()].at.y );
                      } );
+}
+
+
+DIALOG_POWER_INTEGRITY::~DIALOG_POWER_INTEGRITY()
+{
+    if( m_job )
+        m_job->Cancel();
+}
+
+
+const nlohmann::json* DIALOG_POWER_INTEGRITY::railOf( const wxString& aNet ) const
+{
+    std::string net = aNet.ToStdString( wxConvUTF8 );
+
+    for( const nlohmann::json& r : m_inputs.value( "rails", nlohmann::json::array() ) )
+        if( r.value( "net", std::string() ) == net && r.value( "current_a", 0.0 ) > 0 )
+            return &r;
+
+    return nullptr;
+}
+
+
+void DIALOG_POWER_INTEGRITY::put( wxTextCtrl* aField, const wxString& aValue, const std::string& aNet )
+{
+    auto it = m_filled.find( aField );
+
+    // typed over for this net: left alone
+    if( it != m_filled.end() && it->second.second == aNet && aField->GetValue() != it->second.first )
+        return;
+
+    aField->ChangeValue( aValue );
+    m_filled[aField] = { aValue, aNet };
+}
+
+
+static wxString ampsText( double a )
+{
+    return a < 0.1 ? wxString::FromUTF8( Num( a * 1000, 1 ) + "mA" ) : wxString::FromUTF8( Num( a, 3 ) );
+}
+
+
+void DIALOG_POWER_INTEGRITY::fillDc()
+{
+    const nlohmann::json* r = railOf( m_net->GetStringSelection() );
+    bool                  reading = m_job && m_sheetsRead.empty() && m_sheetsFailed.empty();
+    wxString              sheets = DatasheetsLine( m_sheetsTotal, m_sheetsRead, m_sheetsFailed, reading );
+
+    if( !r )
+    {
+        m_dcFrom->SetLabel( _( "Nothing on this net is known to draw current: give the load current." ) );
+        return;
+    }
+
+    std::string net = r->value( "net", std::string() );
+    wxString    src, loads;
+
+    for( const nlohmann::json& s : r->value( "source", nlohmann::json::array() ) )
+        src << ( src.IsEmpty() ? wxString() : wxString( wxS( ", " ) ) ) << wxString::FromUTF8( s.get<std::string>() );
+
+    for( auto it = ( *r )["loads"].begin(); it != ( *r )["loads"].end(); ++it )
+        loads << ( loads.IsEmpty() ? wxString() : wxString( wxS( ", " ) ) ) << wxString::FromUTF8( it.key() ) << wxS( "=" )
+              << ampsText( it->get<double>() );
+
+    if( !src.IsEmpty() )
+        put( m_source, src, net );
+
+    put( m_current, wxString::FromUTF8( Num( r->value( "current_a", 0.0 ), 3 ) ), net );
+    put( m_loads, loads, net );
+    m_dcFrom->SetLabel( wxString::Format( _( "%s: %s V (%s) from %s, %s A worked out from its loads. %s" ), wxString::FromUTF8( net ),
+                                          wxString::FromUTF8( Num( r->value( "volts", 0.0 ) ) ),
+                                          wxString::FromUTF8( r->value( "volts_from", std::string() ) ),
+                                          wxString::FromUTF8( r->value( "source_ref", std::string( "?" ) ) ),
+                                          wxString::FromUTF8( Num( r->value( "current_a", 0.0 ), 3 ) ), sheets ) );
+    m_dcFrom->Wrap( FromDIP( 290 ) );
+    m_left->Layout();
+}
+
+
+void DIALOG_POWER_INTEGRITY::fillAc()
+{
+    const nlohmann::json* r = railOf( m_acNet->GetStringSelection() );
+
+    if( !r )
+        return;
+
+    std::string net = r->value( "net", std::string() );
+    double      amps = r->value( "current_a", 0.0 );
+    std::string best;
+    double      most = 0;
+
+    for( auto it = ( *r )["loads"].begin(); it != ( *r )["loads"].end(); ++it )
+    {
+        bool series = false;
+
+        for( const nlohmann::json& p : m_inputs.value( "parts", nlohmann::json::array() ) )
+            if( p.value( "ref", std::string() ) == it.key()
+                && ( p.value( "from", std::string() ) == "series" || p.value( "from", std::string() ) == "regulator" ) )
+                series = true;
+
+        if( !series && it->get<double>() > most )
+        {
+            most = it->get<double>();
+            best = it.key();
+        }
+    }
+
+    put( m_acStep, wxString::FromUTF8( Num( std::max( 0.05, std::round( amps * 500 ) / 1000 ), 3 ) ), net );
+
+    if( !best.empty() )
+        put( m_acLoad, wxString::FromUTF8( best ), net );
 }
 
 
@@ -1501,6 +1661,10 @@ std::function<void()> DIALOG_POWER_INTEGRITY::prepareRun( wxString& aError )
         m_acOptions = PDN_OPTIONS();
         m_acOptions.net = s_ac.net.ToStdString( wxConvUTF8 );
 
+        if( const nlohmann::json* r = railOf( s_ac.net ) )
+            if( r->value( "volts_from", std::string() ) != "its name" && r->value( "volts", 0.0 ) > 0 )
+                m_acOptions.volts = r->value( "volts", 0.0 );
+
         if( s_ac.target > 0 )
             m_acOptions.targetOhm = s_ac.target;
 
@@ -1566,6 +1730,11 @@ std::function<void()> DIALOG_POWER_INTEGRITY::prepareRun( wxString& aError )
     m_options.maxDropPct = s_pi.maxPct > 0 ? s_pi.maxPct : 3;
     m_options.riseC = s_pi.rise > 0 ? s_pi.rise : 10;
     m_options.cell = s_pi.cell > 0 ? s_pi.cell : -1;
+
+    // the rail's voltage from its regulator's feedback divider when the name does not say it
+    if( const nlohmann::json* r = railOf( s_pi.net ) )
+        if( r->value( "volts_from", std::string() ) != "its name" && r->value( "volts", 0.0 ) > 0 )
+            m_options.volts = r->value( "volts", 0.0 );
 
     // the board is read here, on the main thread; the solve works on that snapshot only
     m_phys = ReadBoard( m_frame->GetBoard() );
@@ -1726,18 +1895,12 @@ void DIALOG_POWER_INTEGRITY::restyle()
 DIALOG_THERMAL_MAP::DIALOG_THERMAL_MAP( PCB_EDIT_FRAME* aFrame ) :
         DIALOG_BOARD_ANALYSIS( aFrame, _( "Thermal Map" ) )
 {
-    std::unique_ptr<PHYSICS> phys = ReadBoard( aFrame->GetBoard() );
-    std::vector<std::string> supplies = SupplyNets( *phys );
-    wxString                 railHint;
-
-    for( size_t i = 0; i < supplies.size() && i < 3; i++ )
-        railHint << ( i ? wxS( ", " ) : wxString() ) << wxString::FromUTF8( supplies[i] ) << wxS( "=0.5" );
-
-    railHint << ( railHint.IsEmpty() ? wxString( wxS( "+3V3=0.5, VBUS=1.2" ) ) : wxString() ) << _( " (A)" );
-
-    wxStaticBoxSizer* heat = box( m_left, m_leftSizer, _( "Heat" ) );
-    m_powers = textRow( m_left, heat, _( "Part power:" ), s_th.powers, _( "U1=0.8, U3=250mW (else the Power field)" ) );
-    m_rails = textRow( m_left, heat, _( "Rail current:" ), s_th.rails, railHint );
+    // the parts' power and limits and the rails' currents, worked out from the design and the parts' datasheets
+    wxStaticBoxSizer* heatParts = box( m_left, m_leftSizer, _( "Heat sources" ) );
+    wxStaticBoxSizer* heat = box( m_left, m_leftSizer, _( "Rail currents" ) );
+    m_heat = std::make_unique<HEAT_INPUTS_PANEL>( this, aFrame->GetBoard(), heatParts->GetStaticBox(), heatParts,
+                                                  heat->GetStaticBox(), heat,
+                                                  [this]( double x, double y ) { focusOn( x, y ); } );
     m_couple = new wxCheckBox( heat->GetStaticBox(), wxID_ANY, _( "Couple with the DC drop" ) );
     m_couple->SetToolTip( _( "Solve the rails' copper loss and temperature together: hot copper has more resistance." ) );
     m_couple->SetValue( s_th.couple );
@@ -1749,7 +1912,6 @@ DIALOG_THERMAL_MAP::DIALOG_THERMAL_MAP( PCB_EDIT_FRAME* aFrame ) :
 
     wxStaticBoxSizer* limits = box( m_left, m_leftSizer, _( "Limits" ) );
     m_boardMax = textRow( m_left, limits, _( "Board under (°C):" ), wxString::FromUTF8( Num( s_th.boardMax ) ) );
-    m_limits = textRow( m_left, limits, _( "Part limits:" ), s_th.limits, _( "U1=105 (else the Max Temp field)" ) );
 
     wxStaticBoxSizer* map = box( m_left, m_leftSizer, _( "Map" ) );
     m_layer = choiceRow( m_left, map, _( "Layer:" ) );
@@ -1761,12 +1923,13 @@ DIALOG_THERMAL_MAP::DIALOG_THERMAL_MAP( PCB_EDIT_FRAME* aFrame ) :
     map->Add( m_showOnBoard, 0, wxALL, 4 );
 
     note( m_left, m_leftSizer,
-          _( "The board is solved for its steady temperature over every copper layer of its stackup: each net's pours, "
-             "pads, tracks and via barrels spread the heat, the laminate joins the layers, and both faces lose it to the "
-             "air by convection and radiation. The parts' power goes in under their pads (a part's Power field, the value "
-             "given here, or a linear regulator's (Vin - Vout) I); each rail's copper heats as I²R from the DC drop "
-             "solve, and its resistance follows the temperature it reaches. A part is held to its Max Temp field (else "
-             "85 °C for a chip, 125 °C for a passive). Fill the zones first." ) );
+          _( "The parts' power is worked out from the design: a Power field when a part has one, else its datasheet's "
+             "supply current at the rail it sits on, a regulator's loss from its input, output and efficiency, LED and "
+             "termination currents from their resistors, and a typical figure for what the part is when nothing better is "
+             "known. Select a part to see how its number was found. The board is then solved for its steady temperature "
+             "over every copper layer of its stackup; each rail's copper heats as I²R from the DC drop solve. A part is "
+             "held to its datasheet's Tj max or Max Temp field (else 85 °C for a chip, 125 °C for a passive). Fill the "
+             "zones first." ) );
 
     m_partList = list( m_right, m_rightSizer, _( "Parts" ),
                        { _( "Part" ), _( "Power" ), _( "From" ), _( "Board" ), _( "Junction" ), _( "Limit" ), _( "Margin" ), wxString() }, 120 );
@@ -1782,17 +1945,17 @@ DIALOG_THERMAL_MAP::DIALOG_THERMAL_MAP( PCB_EDIT_FRAME* aFrame ) :
     m_layer->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& ) { restyle(); } );
     m_showOnBoard->Bind( wxEVT_CHECKBOX, [this]( wxCommandEvent& ) { s_th.show = m_showOnBoard->GetValue(); restyle(); } );
 
-    setSummary( _( "Give the parts' power (or a Power field on them) and the rails' current, and run." ) );
+    setSummary( _( "The parts' power and the rails' current are worked out from the design and its datasheets; type over any of them, then run." ) );
     finishDialogSettings();
     SetSize( FromDIP( wxSize( 1060, 800 ) ) );
 }
 
 
+DIALOG_THERMAL_MAP::~DIALOG_THERMAL_MAP() = default;
+
+
 std::function<void()> DIALOG_THERMAL_MAP::prepareRun( wxString& aError )
 {
-    s_th.powers = m_powers->GetValue();
-    s_th.rails = m_rails->GetValue();
-    s_th.limits = m_limits->GetValue();
     s_th.couple = m_couple->GetValue();
     s_th.ambient = numOf( m_ambient, 25 );
     s_th.airflow = numOf( m_airflow, 0 );
@@ -1800,19 +1963,40 @@ std::function<void()> DIALOG_THERMAL_MAP::prepareRun( wxString& aError )
     s_th.cell = numOf( m_cell, 0 );
 
     m_options = THERMAL_OPTIONS();
-    m_options.powers = parseValues( s_th.powers, "W" );
-    m_options.limits = parseValues( s_th.limits, "C" );
+    auto pairsOf = []( const nlohmann::json& aMap )
+    {
+        std::vector<std::pair<std::string, double>> out;
+
+        for( auto it = aMap.begin(); it != aMap.end(); ++it )
+            if( it->is_number() )
+                out.emplace_back( it.key(), it->get<double>() );
+
+        return out;
+    };
+
+    m_options.powers = pairsOf( m_heat->Powers() );
+    m_options.limits = pairsOf( m_heat->Limits() );
+    m_options.thetaJb = pairsOf( m_heat->ThetaJb() );
     m_options.couple = s_th.couple;
     m_options.ambientC = s_th.ambient;
     m_options.airflowMs = s_th.airflow > 0 ? s_th.airflow : 0;
     m_options.boardMaxC = s_th.boardMax > 0 ? s_th.boardMax : 105;
     m_options.cell = s_th.cell > 0 ? s_th.cell : -1;
 
-    for( const auto& [net, amps] : parseValues( s_th.rails, "A" ) )
+    nlohmann::json rails = m_heat->Rails();
+
+    for( auto it = rails.begin(); it != rails.end(); ++it )
     {
         THERMAL_RAIL rail;
-        rail.net = net;
-        rail.current = amps;
+        rail.net = it.key();
+        rail.current = it->value( "current", -1.0 );
+        rail.volts = it->value( "volts", -1.0 );
+        rail.loads = pairsOf( it->value( "loads", nlohmann::json::object() ) );
+
+        for( const nlohmann::json& s : it->value( "source", nlohmann::json::array() ) )
+            if( s.is_string() )
+                rail.source.push_back( s.get<std::string>() );
+
         m_options.rails.push_back( rail );
     }
 
@@ -1862,7 +2046,8 @@ void DIALOG_THERMAL_MAP::showResult()
     {
         long i = m_partList->InsertItem( m_partList->GetItemCount(), wxString::FromUTF8( p.ref ) );
         m_partList->SetItem( i, 1, p.watts > 0 ? wxString::FromUTF8( Num( p.watts * 1000, 0 ) + " mW" ) : wxString() );
-        m_partList->SetItem( i, 2, from.count( p.powerFrom ) ? from.at( p.powerFrom ) : wxString() );
+        m_partList->SetItem( i, 2, p.powerFrom == "given" && !m_heat->From( p.ref ).IsEmpty() ? m_heat->From( p.ref )
+                                   : from.count( p.powerFrom ) ? from.at( p.powerFrom ) : wxString() );
         m_partList->SetItem( i, 3, wxString::FromUTF8( Num( p.boardC, 1 ) + " °C" ) );
         m_partList->SetItem( i, 4, std::isfinite( p.junctionC ) ? wxString::FromUTF8( Num( p.junctionC, 1 ) + " °C" ) : wxString() );
         m_partList->SetItem( i, 5, wxString::FromUTF8( Num( p.maxC, 0 ) + " °C" ) );
@@ -2435,6 +2620,53 @@ void DIALOG_SIGNAL_INTEGRITY::buildDdr( const PAGE& p )
     m_dRate = textRow( p.left, mem, _( "Data rate (MT/s):" ), wxString::FromUTF8( Js( s_ddr.rate ) ) );
     m_dController = textRow( p.left, mem, _( "Controller:" ), s_ddr.controller, _( "found: U1" ) );
     m_dMemories = textRow( p.left, mem, _( "Memories:" ), s_ddr.memories, _( "found by part: U2, U3" ) );
+
+    // the family, rate, controller and memories worked out from the part numbers (design_inputs.cpp): the rate is the
+    // lower of what the memory's speed grade and the controller's data sheet allow
+    {
+        nlohmann::json   d = BoardDesignInputs( m_frame->GetBoard(), nlohmann::json::object() );
+        wxStaticText*    found = new wxStaticText( mem->GetStaticBox(), wxID_ANY, wxString() );
+        found->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+        mem->Add( found, 0, wxEXPAND | wxALL, 4 );
+
+        if( d.contains( "ddr" ) && d["ddr"].is_object() )
+        {
+            const nlohmann::json& x = d["ddr"];
+            static const char*    fams[] = { "", "ddr2", "ddr3", "ddr4", "lpddr4" };
+            std::string           fam = x.value( "family", std::string() );
+
+            if( s_ddr.family <= 0 )
+                for( int i = 1; i < 5; i++ )
+                    if( fam == fams[i] )
+                        m_dFamily->SetSelection( i );
+
+            if( !( s_ddr.rate > 0 ) && x.value( "rate_mts", 0.0 ) > 0 )
+                m_dRate->ChangeValue( wxString::FromUTF8( Js( x.value( "rate_mts", 0.0 ) ) ) );
+
+            if( s_ddr.controller.Strip( wxString::both ).IsEmpty() )
+                m_dController->ChangeValue( wxString::FromUTF8( x.value( "controller", std::string() ) ) );
+
+            if( s_ddr.memories.Strip( wxString::both ).IsEmpty() )
+            {
+                wxString mems;
+
+                for( const nlohmann::json& m : x.value( "memories", nlohmann::json::array() ) )
+                    mems << ( mems.IsEmpty() ? wxString() : wxString( wxS( ", " ) ) ) << wxString::FromUTF8( m.get<std::string>() );
+
+                m_dMemories->ChangeValue( mems );
+            }
+
+            wxString famUp = wxString::FromUTF8( fam ).Upper();
+            found->SetLabel( wxString::Format( _( "%s at %s MT/s: %s." ), famUp, wxString::FromUTF8( Js( x.value( "rate_mts", 0.0 ) ) ),
+                                               wxString::FromUTF8( x.value( "rate_from", std::string() ) ) ) );
+        }
+        else
+        {
+            found->SetLabel( _( "No DDR memory part was recognised: the family is found from the net names." ) );
+        }
+
+        found->Wrap( FromDIP( 290 ) );
+    }
 
     wxStaticBoxSizer* pins = box( p.left, p.leftSizer, _( "Pins" ) );
     m_dModels = textRow( p.left, pins, _( "Pin models:" ), s_ddr.models, _( "U2 = mt41k.ibs" ) );

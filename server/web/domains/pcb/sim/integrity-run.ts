@@ -212,7 +212,10 @@ export function simulatePower(ctx: FabContext, a: any): { result: any; svg?: str
   const out: any[] = []; const failed: { net: string; why: string }[] = []; let worst: IrResult | null = null;
   for (const net of nets.slice(0, 12)) {
     try {
-      const r = irDropModel(m, irArgs(Object.assign({}, a, { source: undefined, loads: undefined, volts: undefined }), net)); out.push(brief(r, false));
+      // the rail's own source, loads and voltage when they were worked out from the design (design_inputs)
+      const rail = Array.isArray(a.__rails) ? a.__rails.find((x: any) => x.net === net || bare(x.net) === bare(net)) : null;
+      const given = rail && rail.current_a > 0 ? { source: rail.source && rail.source.length ? rail.source : undefined, loads: rail.loads, volts: rail.volts_from !== "its name" ? rail.volts : undefined } : { source: undefined, loads: undefined, volts: undefined };
+      const r = irDropModel(m, irArgs(Object.assign({}, a, given), net)); out.push(brief(r, false));
       if (r.worst && (!worst || !worst.worst || r.worst.drop_pct > worst.worst.drop_pct)) worst = r;
     } catch (e) { failed.push({ net: bare(net), why: e instanceof Error ? e.message : String(e) }); }
   }

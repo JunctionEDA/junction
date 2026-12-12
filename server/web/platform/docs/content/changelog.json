@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-12",
+    "date": "2026-12-12",
+    "items": [
+      {"title": "Thermal, power and DDR inputs filled in for you", "summary": "Thermal Map, 3D Thermal Simulation, Power Integrity and DDR Timing no longer ask you to type the parts' power, the rails' currents or the data rate. Each part's power comes from its Power field, its datasheet (read in the background) or what the part is; regulator losses, LED and termination currents and each rail's load are worked out, and the DDR rate from the memory's speed grade and the controller's limit. Every number says where it came from and can be typed over. The AI tools do the same.", "doc": "analysis/design-inputs"}
+    ]
+  },
+  {
     "id": "2026-12-11",
     "date": "2026-12-11",
     "items": [

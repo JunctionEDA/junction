@@ -13,9 +13,8 @@ keywords: [thermal, temperature, heat, hot spot, power dissipation, ldo, regulat
 
 ## Where the heat comes from
 
-- Each part's power: set it in the dialog, or in the part's `Power` or `Pd` field.
-- Linear regulators are worked out for you: (Vin − Vout) × current.
-- Current in the copper: give a rail's current and its I²R heating is included (and the copper's resistance rises as it heats).
+- Each part's power is filled in for you from its `Power` field, its datasheet or what the part is, and regulators' losses from their input, output and efficiency ([Inputs worked out for you](/docs/analysis/design-inputs)). Type over any number in **Heat sources**.
+- Current in the copper: each rail's current is worked out from its loads, and its I²R heating is included (the copper's resistance rises as it heats).
 
 ## How it spreads
 

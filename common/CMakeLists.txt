@@ -1106,6 +1106,7 @@ set( COMMON_SRCS
     datasheet/ipc7351.cpp
     datasheet/symbol_builder.cpp
     datasheet/datasheet_part.cpp
+    datasheet/datasheet_power.cpp
     column_formatter.cpp
     commit.cpp
     draw_panel_gal.cpp
