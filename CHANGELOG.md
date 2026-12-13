@@ -4,6 +4,67 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
+## 2.4.2 (2026-12-13)
+
+Crash fixes from the reports 2.4.0 and 2.4.1 sent in, the web-only tools moved
+into the desktop app, and upstream KiCad merged through December.
+
+### Crash fixes
+- macOS: no more crash at start-up when junctioneda.com offers a newer board
+  engine. The server also stops offering engines to 2.4.0 and 2.4.1, which
+  crash on one.
+- macOS 26: New Project no longer crashes after the template is chosen. macOS
+  26 runs save panels out of process, and every file dialog (new project,
+  embed file, new library, import) now copes with that.
+- Pasting a copied symbol always gives it and its pins new ids, which fixes
+  "Duplicate connectivity source identity" errors.
+- Linux: the tarball brings fallback copies of the libraries it was built
+  with, and the launcher uses only the ones the system lacks, so newer
+  distributions such as Ubuntu 26.04 no longer abort loading the 3D viewer.
+- Windows: crash reports carry each module's build stamp, so they can be
+  matched to the exact build.
+- Opening a library with an unreadable footprint, exporting STEP with a
+  degenerate B-spline, and a zone fill deadlock on tied legacy zones no longer
+  crash or hang.
+
+### Desktop
+- Tools that were browser-only now have native dialogs: Inspect > Power
+  Integrity, Thermal Map, Signal Integrity (waveform, eye, DDR timing), AC
+  power impedance and EM Simulation; manufacturing checks, clearance matrix,
+  off-grid items and reliability; Constraint Manager and Requirements; design
+  rule sets, library drift, live DRC; Tune Match Group; Fanout BGA, Retrace and
+  Assign Net by Clicking; 3D Body Clearance; Part Libraries and the vendor BOM.
+- Route > Autoroute in the desktop app, on the same C++ router as the browser.
+- ActiveRoute and Route Multiple Tracks, Sketch Route, Route Bus and Sketch
+  Placement, Route Planner and Main Path View.
+- Symbol and footprint from a datasheet, Enclosure from Board, panels of
+  different boards, 3D thermal simulation, Reuse Past Layout.
+- Choose Symbol shows a vendor part's details next to the footprint preview,
+  streams each vendor's results as they arrive and lists recently used parts.
+- Stock KiCad 10 can join a Junction project live through a plugin.
+- Junction's own help links, names and title block where KiCad was left over;
+  the setup wizard's welcome text is no longer cut off.
+- About 30 bugs from KiCad's own tracker fixed, plus upstream KiCad's fixes
+  (Altium 3D bodies, Allegro and CADSTAR import, fields tables, router, DRC).
+
+### Web
+- The board is drawn with WebGL2: smoother pan and zoom on large boards, and
+  the 3D viewer opens at once.
+- Analysis inputs (part power, rail currents, DDR rates) are filled in from
+  the design and the parts' datasheets.
+- Layout Candidates, design assertions, the part price chip on the canvas, and
+  the design blocks Library with a Community browser.
+- Autorouter: supply tracks sized from their current, ground and power pours
+  designed for high-current boards, and live progress with stop and cancel.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.2-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.4.2-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.2-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
 ## 2.4.1 (2026-12-02)
 
 Vendor parts in the desktop choosers, and a fix-up for 2.4.0 found by the new

@@ -3185,7 +3185,7 @@ var PRODUCT_VERSION;
 var init_product_version = __esm({
   "web/domains/pcb/generated/product-version.ts"() {
     "use strict";
-    PRODUCT_VERSION = "2.4.1";
+    PRODUCT_VERSION = "2.4.2";
   }
 });
 
