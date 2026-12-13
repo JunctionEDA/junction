@@ -128442,7 +128442,7 @@ Press <esc> to cancel all; double-click to finish`;
         return out2;
       }
       function splitRefSuffixes(fps, suffixes, suffixMode) {
-        const splits = /* @__PURE__ */ new Map(), groups2 = /* @__PURE__ */ new Map(), grouped = /* @__PURE__ */ new Set();
+        const splits = /* @__PURE__ */ new Map(), groups2 = /* @__PURE__ */ new Map(), grouped2 = /* @__PURE__ */ new Set();
         const segs2 = (p) => p.split("/").filter(Boolean);
         const groupKey2 = (fp, sp) => (segs2(fp.path).pop() || "") + "\0" + sp.base;
         for (const fp of fps) {
@@ -128475,7 +128475,7 @@ Press <esc> to cancel all; double-click to finish`;
           if (!entry2) continue;
           sp.base = base22;
           sp.suffix = suffix;
-          grouped.add(fp.id);
+          grouped2.add(fp.id);
           const k = groupKey2(fp, sp);
           let g2 = groups2.get(k);
           if (!g2) {
@@ -128489,7 +128489,7 @@ Press <esc> to cancel all; double-click to finish`;
         }
         for (const fp of fps) {
           const sp = splits.get(fp.id);
-          if (!grouped.has(fp.id)) continue;
+          if (!grouped2.has(fp.id)) continue;
           const g2 = groups2.get(groupKey2(fp, sp));
           if (g2 && g2.suffixed) {
             sp.representative = g2.representative;
@@ -160803,6 +160803,400 @@ var init_bodies = __esm({
   }
 });
 
+// web/domains/pcb/parts/lifecycle.ts
+function lifecycleOf(status) {
+  const s2 = String(status || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+  if (!s2) return "unknown";
+  if (/obsolete|no longer manufactured|end of life|\beol\b/.test(s2)) return /end of life|\beol\b/.test(s2) && !/obsolete/.test(s2) ? "lastbuy" : "obsolete";
+  if (/last time buy|\bltb\b/.test(s2)) return "lastbuy";
+  if (/not (recommended )?for new design|\bnrnd\b|not recommended/.test(s2)) return "nrnd";
+  if (/discontinued|no longer stocked/.test(s2)) return "discontinued";
+  if (/preliminary|pre release|sample/.test(s2)) return "preliminary";
+  if (/new product/.test(s2)) return "new";
+  if (/active|stocked|production|direct ship|in stock/.test(s2)) return "active";
+  return "unknown";
+}
+function partHealth(part, need = 1) {
+  if (!part) return { severity: "ok", label: "", why: "", lifecycle: "unknown" };
+  const lc2 = lifecycleOf(part.lifecycle);
+  const l = LIFE[lc2];
+  let severity = l.severity;
+  const labels = l.label && lc2 !== "active" && lc2 !== "new" ? [l.label] : [];
+  const why2 = l.why && severity !== "ok" ? [l.why] : [];
+  const stock = part.stock;
+  const at7 = part.vendor_name ? ` at ${part.vendor_name}` : "";
+  if (typeof stock === "number") {
+    if (stock <= 0) {
+      severity = worse(severity, "bad");
+      labels.push("No stock");
+      why2.push(`none in stock${at7}`);
+    } else if (stock < need) {
+      severity = worse(severity, "bad");
+      labels.push("Short");
+      why2.push(`only ${stock.toLocaleString("en-US")} in stock${at7}, ${need.toLocaleString("en-US")} needed`);
+    } else if (stock < need * 5) {
+      severity = worse(severity, "warn");
+      labels.push("Low stock");
+      why2.push(`${stock.toLocaleString("en-US")} in stock${at7}: under five builds' worth`);
+    }
+  }
+  const label = labels.join(" \xB7 ") || (lc2 === "active" || lc2 === "new" ? l.label : "");
+  return { severity, label, why: why2.length ? why2.join("; ") : l.why, lifecycle: lc2 };
+}
+var LIFE, RANK, worse;
+var init_lifecycle = __esm({
+  "web/domains/pcb/parts/lifecycle.ts"() {
+    "use strict";
+    LIFE = {
+      active: { severity: "ok", label: "Active", why: "in production" },
+      new: { severity: "ok", label: "New", why: "a new product" },
+      unknown: { severity: "ok", label: "", why: "" },
+      preliminary: { severity: "info", label: "Preliminary", why: "not yet in full production" },
+      nrnd: { severity: "warn", label: "NRND", why: "not recommended for new designs" },
+      discontinued: { severity: "warn", label: "Discontinued", why: "no longer stocked by the vendor" },
+      lastbuy: { severity: "bad", label: "Last buy", why: "end of life: last time buy" },
+      obsolete: { severity: "bad", label: "Obsolete", why: "obsolete: no longer made" }
+    };
+    RANK = { ok: 0, info: 1, warn: 2, bad: 3 };
+    worse = (a, b) => RANK[a] >= RANK[b] ? a : b;
+  }
+});
+
+// web/domains/pcb/parts/bom.ts
+function fieldsOf(K24, node2) {
+  const out2 = {};
+  for (const p of K24.kids(node2, "property")) out2[K24.str(p[1])] = K24.str(p[2]);
+  return out2;
+}
+function vendorRef(f5) {
+  let vendor = null, vendorId = "", mpn = "", manufacturer = "";
+  for (const [name, value] of Object.entries(f5)) {
+    const v = value.trim();
+    if (!v || v === "~") continue;
+    if (!mpn && MPN_FIELD.test(name)) mpn = v;
+    if (!manufacturer && MAKER_FIELD.test(name)) manufacturer = v;
+    for (const [id, re] of VENDOR_FIELDS2) if (re.test(name.trim()) && (!vendor || id === "lcsc" && vendor !== "lcsc")) {
+      vendor = id;
+      vendorId = v;
+    }
+  }
+  return { vendor, vendorId, mpn, manufacturer };
+}
+function collect(K24, doc2, isSch4, others = []) {
+  const lines = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Set();
+  for (const src of [{ name: "", doc: doc2 }, ...others]) for (const it of src.doc.items.values()) {
+    if (it.kind !== (isSch4 ? "symbol" : "footprint")) continue;
+    const f5 = fieldsOf(K24, it.node);
+    const ref = f5.Reference || it.ref || "";
+    if (!ref || ref.startsWith("#")) continue;
+    if (isSch4) {
+      if (!flag2(K24, it.node, "in_bom", true) || flag2(K24, it.node, "dnp", false)) continue;
+      if (seen.has(ref)) {
+        const l = [...lines.values()].find((x) => x.refs.includes(ref));
+        if (l && !src.name) l.ids.push(it.id);
+        continue;
+      }
+    } else {
+      const attr = K24.kid(it.node, "attr");
+      if (attr && (attr.includes("exclude_from_bom") || attr.includes("dnp") || attr.includes("board_only"))) continue;
+    }
+    seen.add(ref);
+    const v = vendorRef(f5);
+    const value = f5.Value || it.value || "";
+    const footprint = isSch4 ? f5.Footprint || "" : K24.str(it.node[1]);
+    const key4 = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}`;
+    let line3 = lines.get(key4);
+    if (!line3) {
+      line3 = { key: key4, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f5["Part Choices"] || void 0, fields: f5 };
+      lines.set(key4, line3);
+    } else if (!line3.choices && f5["Part Choices"]) line3.choices = f5["Part Choices"];
+    line3.refs.push(ref);
+    if (!src.name) line3.ids.push(it.id);
+    else if (!line3.elsewhere.includes(src.name)) line3.elsewhere.push(src.name);
+  }
+  const out2 = [...lines.values()];
+  for (const l of out2) l.refs.sort(natural);
+  return out2.sort((a, b) => natural(a.refs[0], b.refs[0]));
+}
+var VENDOR_FIELDS2, MPN_FIELD, MAKER_FIELD, flag2, natural;
+var init_bom = __esm({
+  "web/domains/pcb/parts/bom.ts"() {
+    "use strict";
+    init_lifecycle();
+    VENDOR_FIELDS2 = [
+      ["lcsc", /^(lcsc|jlc|jlcpcb)(\s*(part|pn|p\/n))?\s*(#|no\.?|number)?$/i],
+      ["mouser", /^mouser(\s*(part|pn|p\/n))?\s*(#|no\.?|number)?$/i],
+      ["digikey", /^digi-?key(\s*(part|pn|p\/n))?\s*(#|no\.?|number)?$/i],
+      ["farnell", /^(farnell|newark|element14)(\s*(part|pn|p\/n|order\s*code))?\s*(#|no\.?|number)?$/i]
+    ];
+    MPN_FIELD = /^(mpn|mfr\.?\s*(part|pn|p\/n)(\s*(#|no\.?|number))?|manufacturer\s*part(\s*(#|no\.?|number))?|part\s*number)$/i;
+    MAKER_FIELD = /^(manufacturer|mfr\.?|mfg\.?)$/i;
+    flag2 = (K24, node2, key4, def) => {
+      const k = K24.kid(node2, key4);
+      return k ? K24.str(k[1]) !== "no" : def;
+    };
+    natural = (a, b) => a.localeCompare(b, "en", { numeric: true });
+  }
+});
+
+// web/domains/pcb/parts/bom-checks.ts
+function parseChoices(text7) {
+  const out2 = [];
+  for (const raw2 of String(text7 || "").split(/[;\n]+/)) {
+    const t = raw2.trim();
+    if (!t || t === "~") continue;
+    const m = /^([A-Za-z0-9-]+)\s*[:=]\s*(.+)$/.exec(t);
+    const v = m ? VENDOR_IDS[m[1].toLowerCase()] : void 0;
+    if (m && v !== void 0) out2.push(v ? { vendor: v, id: m[2].trim(), mpn: "" } : { vendor: null, id: "", mpn: m[2].trim() });
+    else out2.push({ vendor: null, id: "", mpn: t });
+  }
+  return out2;
+}
+function footprintSize(fp) {
+  const m = /(?:^|[_\-:])(01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)(?:[_\-]|Metric|$)/.exec(fp);
+  return m ? m[1] : "";
+}
+function packageSize(pkg) {
+  const m = /\b(01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)\b/.exec(String(pkg || ""));
+  return m ? m[1] : "";
+}
+function bomChecks(lines, boards = 1, alternates) {
+  const out2 = [];
+  const add4 = (c) => out2.push(Object.assign({ keys: [] }, c));
+  for (const l of lines) {
+    const need = l.refs.length * Math.max(1, boards);
+    if (!l.value.trim() || l.value === "~") add4({ code: "missing_value", severity: "warning", refs: l.refs, keys: [l.key], text: `${l.refs.join(", ")}: no value` });
+    if (!l.vendor && !l.mpn) {
+      add4({ code: "no_part_choice", severity: "error", refs: l.refs, keys: [l.key], text: `${l.value || l.refs[0]}: no vendor part or manufacturer part number, so it cannot be bought` });
+      continue;
+    }
+    if (l.err && !l.part) add4({ code: "not_found", severity: "error", refs: l.refs, keys: [l.key], text: `${l.vendorId || l.mpn}: ${l.err}` });
+    const p = l.part;
+    if (!p) continue;
+    const others = parseChoices(l.choices).filter((c) => {
+      const me3 = choiceOf(l);
+      return !me3 || !sameChoice(c, me3);
+    });
+    const okAlt = others.find((c) => {
+      const ap = alternates ? alternates.get(choiceText(c)) : void 0;
+      return ap ? partHealth(ap, need).severity === "ok" : false;
+    }) || (alternates ? void 0 : others[0]);
+    const lc2 = lifecycleOf(p.lifecycle);
+    if (lc2 === "obsolete" || lc2 === "lastbuy") add4({ code: "obsolete", severity: "error", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId}: ${lc2 === "obsolete" ? "obsolete" : "last time buy"}${okAlt ? `; approved alternate ${choiceText(okAlt)}` : "; no approved alternate"}`, alternate: okAlt });
+    else if (lc2 === "nrnd" || lc2 === "discontinued") add4({ code: "nrnd", severity: "warning", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId}: ${lc2 === "nrnd" ? "not recommended for new designs" : "discontinued by the vendor"}${okAlt ? `; approved alternate ${choiceText(okAlt)}` : ""}`, alternate: okAlt });
+    if (p.stock !== null && p.stock !== void 0) {
+      if (p.stock < need) add4({ code: "out_of_stock", severity: "error", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId}: ${p.stock} in stock at ${p.vendor_name || l.vendor}, ${need} needed${okAlt ? `; approved alternate ${choiceText(okAlt)}` : ""}`, alternate: okAlt });
+      else if (p.stock < need * 5) add4({ code: "low_stock", severity: "warning", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId}: ${p.stock} in stock, less than five builds (${need * 5})` });
+    }
+    const fs2 = footprintSize(l.footprint), ps = packageSize(p.package);
+    if (fs2 && ps && fs2 !== ps) add4({ code: "package_mismatch", severity: "error", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId} is a ${ps} part on a ${fs2} footprint` });
+  }
+  const byPart = /* @__PURE__ */ new Map(), byValue = /* @__PURE__ */ new Map();
+  for (const l of lines) {
+    const pk = l.vendor ? `${l.vendor}:${l.vendorId.toLowerCase()}` : l.mpn ? `mpn:${l.mpn.toLowerCase()}` : "";
+    if (pk) {
+      const a = byPart.get(pk) || [];
+      a.push(l);
+      byPart.set(pk, a);
+    }
+    const vk = `${norm3(l.value)}|${fpName(l.footprint)}`;
+    if (norm3(l.value) && l.footprint) {
+      const a = byValue.get(vk) || [];
+      a.push(l);
+      byValue.set(vk, a);
+    }
+  }
+  for (const [k, ls] of byPart) {
+    const vals = new Set(ls.map((l) => `${norm3(l.value)}|${fpName(l.footprint)}`));
+    if (vals.size < 2) continue;
+    add4({ code: "duplicate_part", severity: "warning", refs: ls.flatMap((l) => l.refs), keys: ls.map((l) => l.key), text: `${k.replace(/^mpn:/, "")} is used for ${ls.map((l) => `${l.value} (${fpName(l.footprint) || "no footprint"})`).join(" and ")}` });
+  }
+  for (const ls of byValue.values()) {
+    const parts = new Set(ls.map((l) => l.vendor ? `${l.vendor}:${l.vendorId}` : l.mpn ? `mpn:${l.mpn}` : ""));
+    parts.delete("");
+    if (parts.size < 2) continue;
+    add4({ code: "inconsistent_part", severity: "info", refs: ls.flatMap((l) => l.refs), keys: ls.map((l) => l.key), text: `${ls[0].value} ${fpName(ls[0].footprint)} is bought as ${parts.size} different parts (${Array.from(parts).join(", ")}): one part would order fewer lines` });
+  }
+  const order = { error: 0, warning: 1, info: 2 };
+  return out2.sort((a, b) => order[a.severity] - order[b.severity]);
+}
+var VENDOR_IDS, CHOICES_FIELD, choiceText, sameChoice, norm3, fpName, choiceOf;
+var init_bom_checks = __esm({
+  "web/domains/pcb/parts/bom-checks.ts"() {
+    "use strict";
+    init_lifecycle();
+    init_bom();
+    VENDOR_IDS = { lcsc: "lcsc", jlc: "lcsc", jlcpcb: "lcsc", mouser: "mouser", digikey: "digikey", "digi-key": "digikey", farnell: "farnell", newark: "farnell", element14: "farnell", mpn: "" };
+    CHOICES_FIELD = "Part Choices";
+    choiceText = (c) => c.vendor ? `${c.vendor === "lcsc" ? "LCSC" : c.vendor === "digikey" ? "DigiKey" : c.vendor === "mouser" ? "Mouser" : c.vendor === "farnell" ? "Farnell" : c.vendor}:${c.id}` : `MPN:${c.mpn}`;
+    sameChoice = (a, b) => a.vendor ? a.vendor === b.vendor && a.id.toLowerCase() === b.id.toLowerCase() : !b.vendor && a.mpn.toLowerCase() === b.mpn.toLowerCase();
+    norm3 = (s2) => String(s2 || "").trim().toLowerCase().replace(/\s+/g, "").replace(/µ|μ/g, "u").replace(/ω|ohm/g, "");
+    fpName = (s2) => (s2.includes(":") ? s2.slice(s2.indexOf(":") + 1) : s2).toLowerCase();
+    choiceOf = (l) => l.vendor ? { vendor: l.vendor, id: l.vendorId, mpn: l.mpn } : l.mpn ? { vendor: null, id: "", mpn: l.mpn } : null;
+  }
+});
+
+// web/domains/pcb/parts/supply.ts
+function priceOffer(o, need) {
+  const breaks = [...o.prices || []].filter((b2) => b2 && b2.price > 0 && b2.qty > 0).sort((a, b2) => a.qty - b2.qty);
+  const buy = breaks.length ? Math.max(need, breaks[0].qty) : need;
+  let b = null;
+  for (const x of breaks) if (x.qty <= buy) b = x;
+  const unit2 = b ? b.price : null, currency = b && b.currency || breaks[0] && breaks[0].currency || "USD";
+  const total2 = unit2 === null ? null : unit2 * buy;
+  return { offer: o, buy, unit: unit2, total: total2, currency, usd: total2 === null ? null : toUsd(total2, currency), covers: typeof o.stock === "number" && o.stock >= need };
+}
+function bestOffer(offers, need) {
+  const priced = offers.map((o) => priceOffer(o, need));
+  const ok2 = priced.filter((p) => p.covers && p.usd !== null).sort((a, b) => a.usd - b.usd);
+  if (ok2.length) return ok2[0];
+  const rest = priced.sort((a, b) => (b.offer.stock || 0) - (a.offer.stock || 0) || (a.usd ?? Infinity) - (b.usd ?? Infinity));
+  return rest[0] || null;
+}
+function supplyRisk(offers, need, alternates = 0) {
+  const factors = [];
+  const add4 = (f5) => factors.push(f5);
+  const byVendor = /* @__PURE__ */ new Map();
+  for (const o of offers) if (typeof o.stock === "number") byVendor.set(o.vendor, Math.max(byVendor.get(o.vendor) || 0, o.stock));
+  const stock = [...byVendor.values()].reduce((a, b) => a + b, 0);
+  const filling = [...byVendor.values()].filter((s2) => s2 >= need).length;
+  const leads = offers.map((o) => o.lead_weeks).filter((w) => typeof w === "number" && w > 0);
+  const lead = leads.length ? Math.min(...leads) : null;
+  let worst = "", worstPts = 0;
+  for (const o of offers) {
+    const lc2 = lifecycleOf(o.lifecycle);
+    const pts2 = lc2 === "obsolete" || lc2 === "discontinued" ? 40 : lc2 === "lastbuy" ? 30 : lc2 === "nrnd" ? 20 : lc2 === "preliminary" ? 5 : 0;
+    if (pts2 > worstPts) {
+      worstPts = pts2;
+      worst = `${o.lifecycle} at ${o.vendor_name || o.vendor}`;
+    }
+  }
+  if (!offers.length) {
+    add4({ code: "no_offers", points: 60, text: "no distributor lists this part number" });
+  } else {
+    const builds = need > 0 ? stock / need : Infinity;
+    if (stock <= 0) add4({ code: "no_stock", points: 40, text: "no distributor has any in stock" });
+    else if (builds < 1) add4({ code: "short", points: 30, text: `only ${stock.toLocaleString("en-US")} in stock across distributors, ${need.toLocaleString("en-US")} needed` });
+    else if (builds < 5) add4({ code: "thin_stock", points: 15, text: `stock covers ${Math.floor(builds)} build${Math.floor(builds) === 1 ? "" : "s"}` });
+    else if (builds < 20) add4({ code: "thin_stock", points: 5, text: `stock covers ${Math.floor(builds)} builds` });
+    if (lead !== null) {
+      const base4 = lead > 26 ? 20 : lead > 12 ? 10 : lead > 8 ? 5 : 0;
+      if (base4) add4({ code: "lead_time", points: builds < 5 ? base4 * 2 : base4, text: `factory lead time ${lead} weeks${builds < 5 ? " and little stock to bridge it" : ""}` });
+    }
+    if (stock > 0) {
+      if (filling === 1) add4({ code: "single_distributor", points: 15, text: "only one distributor can fill the order" });
+      else if (filling === 2) add4({ code: "few_distributors", points: 5, text: "only two distributors can fill the order" });
+    }
+    if (worstPts) add4({ code: "lifecycle", points: worstPts, text: worst });
+  }
+  if (alternates <= 0) add4({ code: "no_alternate", points: 10, text: "no approved alternate (single source)" });
+  const score = Math.min(100, factors.reduce((a, f5) => a + f5.points, 0));
+  return { score, level: riskLevel(score), factors, stock, distributors: byVendor.size, lead_weeks: lead, lifecycle: worst };
+}
+var USD_PER, toUsd, riskLevel;
+var init_supply = __esm({
+  "web/domains/pcb/parts/supply.ts"() {
+    "use strict";
+    init_lifecycle();
+    USD_PER = { USD: 1, EUR: 1.08, GBP: 1.27, CHF: 1.13, CAD: 0.73, AUD: 0.66, NZD: 0.6, SGD: 0.74, HKD: 0.128, CNY: 0.14, INR: 0.012, MYR: 0.21, SEK: 0.094, DKK: 0.145, NOK: 0.093, PLN: 0.25, CZK: 0.043, HUF: 28e-4, JPY: 67e-4 };
+    toUsd = (amount, currency) => amount * (USD_PER[(currency || "USD").toUpperCase()] ?? 1);
+    riskLevel = (score) => score < 20 ? "low" : score < 40 ? "medium" : score < 70 ? "high" : "critical";
+  }
+});
+
+// web/domains/pcb/parts/price-chip.ts
+function moneyText(value, currency) {
+  const cur2 = (currency || "USD").toUpperCase(), n3 = value.toFixed(value < 0.1 ? 4 : value < 10 ? 3 : 2);
+  return SIGN[cur2] ? SIGN[cur2] + n3 : `${n3} ${cur2}`;
+}
+function listingPrice(prices, stock) {
+  const breaks = [];
+  if (Array.isArray(prices)) for (const p of prices) {
+    if (!p || typeof p !== "object" || typeof p.price !== "number" || !(p.price > 0)) continue;
+    const qty = typeof p.qty === "number" ? Math.max(1, p.qty) : 1, cur2 = (typeof p.currency === "string" && p.currency ? p.currency : "USD").toUpperCase();
+    breaks.push({ qty, price: p.price, currency: cur2, text: moneyText(p.price, cur2) });
+  }
+  breaks.sort((a, b) => a.qty - b.qty);
+  const first2 = breaks[0];
+  const price_text = first2 ? first2.text + (first2.qty > 1 ? ` at ${grouped(first2.qty)}+` : "") : "No price";
+  const n3 = typeof stock === "number" ? Math.trunc(stock) : null;
+  const stock_text = n3 === null ? "Stock unknown" : n3 <= 0 ? "Out of stock" : `${grouped(n3)} in stock`;
+  return { breaks, unit: first2 ? first2.price : null, currency: first2 ? first2.currency : null, min_qty: first2 ? first2.qty : null, stock: n3, price_text, stock_text, text: `${price_text} \xB7 ${stock_text}` };
+}
+function priceChipItem(fields, key4 = "chip") {
+  const r = vendorRef(fields), hasVendor = !!r.vendor && !!r.vendorId;
+  if (!r.mpn && !hasVendor) return null;
+  const item = { key: key4 };
+  if (r.mpn) item.mpn = r.mpn;
+  if (r.manufacturer) item.manufacturer = r.manufacturer;
+  if (hasVendor) {
+    item.vendor = r.vendor;
+    item.id = r.vendorId;
+  }
+  return item;
+}
+function priceChip(fields, line3, qty = 1) {
+  const ref = vendorRef(fields), item = priceChipItem(fields, "chip");
+  qty = qty > 0 ? qty : 1;
+  if (!item) return { state: "none", item: null, qty, level: "none", text: "No part number", why: "Add an MPN (with Manufacturer) or an LCSC, Mouser, DigiKey or Farnell part number field to see its price and stock." };
+  if (!line3 || typeof line3 !== "object") return { state: "ask", item, qty, level: "none", text: "Pricing...", why: "" };
+  const offers = Array.isArray(line3.offers) ? line3.offers : [];
+  const mpn = line3.mpn || ref.mpn, maker = line3.manufacturer || ref.manufacturer;
+  let alternates = 0;
+  for (const [k, v] of Object.entries(fields)) if (k === CHOICES_FIELD) alternates = parseChoices(v).length;
+  const risk = supplyRisk(offers, qty, alternates), best = bestOffer(offers, qty);
+  const factors = risk.factors.filter((f5) => f5.code !== "no_alternate").map((f5) => f5.text);
+  const out2 = { state: "unpriced", item, qty, mpn, manufacturer: maker, stock: risk.stock, distributors: risk.distributors, lead_weeks: risk.lead_weeks, level: risk.level, score: risk.score, factors, offers: offers.length, text: "", why: "" };
+  const stock = `${risk.stock.toLocaleString("en-US")} in stock`;
+  if (!offers.length) return { ...out2, text: "Not listed", why: `no distributor lists ${mpn || "this part"}`, level: "critical" };
+  if (!best || typeof best.unit !== "number") return { ...out2, text: `No price \xB7 ${stock}`, why: factors.length ? factors[0] : "no distributor gives a price" };
+  const o = best.offer, health = partHealth(o, qty), unit2 = best.unit, currency = best.currency;
+  const vendorName = o.vendor_name || o.vendor || "";
+  return {
+    ...out2,
+    state: "priced",
+    unit: unit2,
+    currency,
+    buy: best.buy,
+    total: best.total,
+    usd: best.usd,
+    vendor: o.vendor || "",
+    vendor_name: vendorName,
+    vendor_id: o.vendor_id || "",
+    url: o.url || "",
+    lifecycle: health.lifecycle,
+    health: health.label,
+    text: `${moneyText(unit2, currency)} \xB7 ${stock}`,
+    why: [`${moneyText(unit2, currency)} each at ${vendorName} for ${best.buy.toLocaleString("en-US")}`, ...factors].join("; ")
+  };
+}
+async function quotePriceChip(fields, qty = 1, refresh = false) {
+  const item = priceChipItem(fields, "chip");
+  if (!item) return priceChip(fields, null, qty);
+  try {
+    const r = await fetch("/api/parts/quote", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: [item], refresh: refresh || void 0 }) });
+    if (!r.ok) return { ...priceChip(fields, null, qty), state: "unpriced", text: "Price unavailable", why: `the server answered ${r.status}` };
+    const j = await r.json();
+    const line3 = (j.lines || []).find((l) => l.key === "chip") || (j.lines || [])[0];
+    return line3 ? priceChip(fields, line3, qty) : { ...priceChip(fields, null, qty), state: "unpriced", text: "Price unavailable", why: "no answer for this part" };
+  } catch (e) {
+    return { ...priceChip(fields, null, qty), state: "unpriced", text: "Price unavailable", why: e instanceof Error ? e.message : String(e) };
+  }
+}
+var SIGN, grouped;
+var init_price_chip = __esm({
+  "web/domains/pcb/parts/price-chip.ts"() {
+    "use strict";
+    init_bom();
+    init_bom_checks();
+    init_lifecycle();
+    init_supply();
+    SIGN = { USD: "$", EUR: "\u20AC", GBP: "\xA3", CNY: "\xA5", JPY: "\xA5", CAD: "CA$", AUD: "A$", INR: "\u20B9" };
+    grouped = (n3) => n3.toLocaleString("en-US");
+  }
+});
+
 // web/domains/pcb/ai/library.ts
 async function getJson(url, what) {
   let resp;
@@ -161031,6 +161425,17 @@ function footprintNode2(fpid, sexpr, ref, value, fields, nets2) {
   }
   return out2;
 }
+function priceFacts(prices, stock) {
+  const p = listingPrice(prices, stock);
+  return {
+    stock: p.stock,
+    unit_price: p.unit ?? void 0,
+    currency: p.currency ?? void 0,
+    min_qty: p.min_qty !== null && p.min_qty > 1 ? p.min_qty : void 0,
+    price_breaks: p.breaks.length ? p.breaks.map((b) => ({ qty: b.qty, price: b.price })) : void 0,
+    price_text: p.text
+  };
+}
 async function findParts(input) {
   const kind = input.kind === "footprint" ? "footprint" : "symbol";
   const ws = words(String(input.query || ""));
@@ -161064,18 +161469,7 @@ async function findParts(input) {
   if (kind === "symbol" && input.vendor !== "none") {
     try {
       const v = await getJson(`/api/parts/search?q=${encodeURIComponent(String(input.query))}${input.vendor ? `&vendor=${encodeURIComponent(input.vendor)}` : ""}`, "vendor search");
-      out2.vendor_parts = (v.results || []).slice(0, 15).map((p) => ({
-        vendor: p.vendor,
-        id: p.vendor_id,
-        mpn: p.mpn,
-        manufacturer: p.manufacturer,
-        description: (p.description || "").slice(0, 140),
-        package: p.package,
-        stock: p.stock,
-        unit_price: p.prices && p.prices[0] ? `${p.prices[0].price} ${p.prices[0].currency}` : void 0,
-        assembly: p.assembly || void 0,
-        datasheet: p.datasheet || void 0
-      }));
+      out2.vendor_parts = (v.results || []).slice(0, 15).map((p) => ({ vendor: p.vendor, id: p.vendor_id, mpn: p.mpn, manufacturer: p.manufacturer, description: (p.description || "").slice(0, 140), package: p.package, ...priceFacts(p.prices, p.stock), assembly: p.assembly || void 0, datasheet: p.datasheet || void 0 }));
       if (v.errors && v.errors.length) out2.vendor_errors = v.errors.map((e) => e.message);
     } catch (e) {
       out2.vendor_errors = [e instanceof Error ? e.message : String(e)];
@@ -161122,7 +161516,7 @@ async function getLibraryPart(input) {
   if (input.vendor) {
     const id2 = String(input.id || "");
     const part = await vendorPart(input.vendor, id2);
-    const out2 = { vendor: part.vendor, id: part.vendor_id, mpn: part.mpn, manufacturer: part.manufacturer, description: part.description, package: part.package, datasheet: part.datasheet || void 0, fields: part.fields };
+    const out2 = { vendor: part.vendor, id: part.vendor_id, mpn: part.mpn, manufacturer: part.manufacturer, description: part.description, package: part.package, datasheet: part.datasheet || void 0, ...priceFacts(part.prices, part.stock), url: part.url || void 0, fields: part.fields };
     if (part.cad && part.cad.symbol) {
       const s2 = await vendorSymbol(input.vendor, id2);
       out2.symbol = symbolFacts(s2.libId, s2.node);
@@ -161145,6 +161539,7 @@ var W3, SCH2, PCB, r36, cache2, libList, libItem, vendorPart, SCRATCH_SCH, SCRAT
 var init_library = __esm({
   "web/domains/pcb/ai/library.ts"() {
     "use strict";
+    init_price_chip();
     init_design();
     W3 = window;
     SCH2 = () => W3.CollabTools && W3.CollabTools.sch;
@@ -161896,7 +162291,7 @@ function boxGap(a, b) {
   const axes = [...a.ax, ...b.ax];
   for (const x of a.ax) for (const y of b.ax) {
     const c = cross(x, y);
-    if (Math.hypot(c[0], c[1], c[2]) > 1e-6) axes.push(norm3(c));
+    if (Math.hypot(c[0], c[1], c[2]) > 1e-6) axes.push(norm4(c));
   }
   const d = sub2(b.c, a.c);
   let best = -Infinity;
@@ -162170,10 +162565,10 @@ function foldedSvg(m, parts, o = {}) {
     const x12 = x * Math.cos(yaw) - y * Math.sin(yaw), y12 = x * Math.sin(yaw) + y * Math.cos(yaw);
     return [x12, -(y12 * Math.sin(pitch) + z2 * Math.cos(pitch)), y12 * Math.cos(pitch) - z2 * Math.sin(pitch)];
   };
-  const light = norm3([0.3, -0.5, 0.8]);
+  const light = norm4([0.3, -0.5, 0.8]);
   const polys = [];
   const shade2 = (hex2, n3) => {
-    const k = 0.45 + 0.55 * Math.abs(dot2(norm3(n3), light));
+    const k = 0.45 + 0.55 * Math.abs(dot2(norm4(n3), light));
     const v = parseInt(hex2.slice(1), 16);
     const c = [v >> 16 & 255, v >> 8 & 255, v & 255].map((q6) => Math.round(q6 * k));
     return `rgb(${c[0]},${c[1]},${c[2]})`;
@@ -162235,7 +162630,7 @@ function boardThickness(doc2) {
   const t = Number(doc2.thickness);
   return t > 0 ? t : 1.6;
 }
-var sub2, add2, mul3, dot2, cross, norm3, r37, corners, ID, apply2, rotV, moveBox;
+var sub2, add2, mul3, dot2, cross, norm4, r37, corners, ID, apply2, rotV, moveBox;
 var init_body3d = __esm({
   "web/domains/pcb/mech/body3d.ts"() {
     "use strict";
@@ -162247,7 +162642,7 @@ var init_body3d = __esm({
     mul3 = (a, s2) => [a[0] * s2, a[1] * s2, a[2] * s2];
     dot2 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    norm3 = (a) => {
+    norm4 = (a) => {
       const l = Math.hypot(a[0], a[1], a[2]) || 1;
       return [a[0] / l, a[1] / l, a[2] / l];
     };
@@ -162337,385 +162732,6 @@ var init_erc_rules = __esm({
       "ref_suffix_mismatch"
     ];
     IGNORE = ["single_global_label", "footprint_filter", "simulation_model_issue", "four_way_junction"];
-  }
-});
-
-// web/domains/pcb/parts/lifecycle.ts
-function lifecycleOf(status) {
-  const s2 = String(status || "").trim().toLowerCase().replace(/[_-]+/g, " ");
-  if (!s2) return "unknown";
-  if (/obsolete|no longer manufactured|end of life|\beol\b/.test(s2)) return /end of life|\beol\b/.test(s2) && !/obsolete/.test(s2) ? "lastbuy" : "obsolete";
-  if (/last time buy|\bltb\b/.test(s2)) return "lastbuy";
-  if (/not (recommended )?for new design|\bnrnd\b|not recommended/.test(s2)) return "nrnd";
-  if (/discontinued|no longer stocked/.test(s2)) return "discontinued";
-  if (/preliminary|pre release|sample/.test(s2)) return "preliminary";
-  if (/new product/.test(s2)) return "new";
-  if (/active|stocked|production|direct ship|in stock/.test(s2)) return "active";
-  return "unknown";
-}
-function partHealth(part, need = 1) {
-  if (!part) return { severity: "ok", label: "", why: "", lifecycle: "unknown" };
-  const lc2 = lifecycleOf(part.lifecycle);
-  const l = LIFE[lc2];
-  let severity = l.severity;
-  const labels = l.label && lc2 !== "active" && lc2 !== "new" ? [l.label] : [];
-  const why2 = l.why && severity !== "ok" ? [l.why] : [];
-  const stock = part.stock;
-  const at7 = part.vendor_name ? ` at ${part.vendor_name}` : "";
-  if (typeof stock === "number") {
-    if (stock <= 0) {
-      severity = worse(severity, "bad");
-      labels.push("No stock");
-      why2.push(`none in stock${at7}`);
-    } else if (stock < need) {
-      severity = worse(severity, "bad");
-      labels.push("Short");
-      why2.push(`only ${stock.toLocaleString("en-US")} in stock${at7}, ${need.toLocaleString("en-US")} needed`);
-    } else if (stock < need * 5) {
-      severity = worse(severity, "warn");
-      labels.push("Low stock");
-      why2.push(`${stock.toLocaleString("en-US")} in stock${at7}: under five builds' worth`);
-    }
-  }
-  const label = labels.join(" \xB7 ") || (lc2 === "active" || lc2 === "new" ? l.label : "");
-  return { severity, label, why: why2.length ? why2.join("; ") : l.why, lifecycle: lc2 };
-}
-var LIFE, RANK, worse;
-var init_lifecycle = __esm({
-  "web/domains/pcb/parts/lifecycle.ts"() {
-    "use strict";
-    LIFE = {
-      active: { severity: "ok", label: "Active", why: "in production" },
-      new: { severity: "ok", label: "New", why: "a new product" },
-      unknown: { severity: "ok", label: "", why: "" },
-      preliminary: { severity: "info", label: "Preliminary", why: "not yet in full production" },
-      nrnd: { severity: "warn", label: "NRND", why: "not recommended for new designs" },
-      discontinued: { severity: "warn", label: "Discontinued", why: "no longer stocked by the vendor" },
-      lastbuy: { severity: "bad", label: "Last buy", why: "end of life: last time buy" },
-      obsolete: { severity: "bad", label: "Obsolete", why: "obsolete: no longer made" }
-    };
-    RANK = { ok: 0, info: 1, warn: 2, bad: 3 };
-    worse = (a, b) => RANK[a] >= RANK[b] ? a : b;
-  }
-});
-
-// web/domains/pcb/parts/bom.ts
-function fieldsOf(K24, node2) {
-  const out2 = {};
-  for (const p of K24.kids(node2, "property")) out2[K24.str(p[1])] = K24.str(p[2]);
-  return out2;
-}
-function vendorRef(f5) {
-  let vendor = null, vendorId = "", mpn = "", manufacturer = "";
-  for (const [name, value] of Object.entries(f5)) {
-    const v = value.trim();
-    if (!v || v === "~") continue;
-    if (!mpn && MPN_FIELD.test(name)) mpn = v;
-    if (!manufacturer && MAKER_FIELD.test(name)) manufacturer = v;
-    for (const [id, re] of VENDOR_FIELDS2) if (re.test(name.trim()) && (!vendor || id === "lcsc" && vendor !== "lcsc")) {
-      vendor = id;
-      vendorId = v;
-    }
-  }
-  return { vendor, vendorId, mpn, manufacturer };
-}
-function collect(K24, doc2, isSch4, others = []) {
-  const lines = /* @__PURE__ */ new Map();
-  const seen = /* @__PURE__ */ new Set();
-  for (const src of [{ name: "", doc: doc2 }, ...others]) for (const it of src.doc.items.values()) {
-    if (it.kind !== (isSch4 ? "symbol" : "footprint")) continue;
-    const f5 = fieldsOf(K24, it.node);
-    const ref = f5.Reference || it.ref || "";
-    if (!ref || ref.startsWith("#")) continue;
-    if (isSch4) {
-      if (!flag2(K24, it.node, "in_bom", true) || flag2(K24, it.node, "dnp", false)) continue;
-      if (seen.has(ref)) {
-        const l = [...lines.values()].find((x) => x.refs.includes(ref));
-        if (l && !src.name) l.ids.push(it.id);
-        continue;
-      }
-    } else {
-      const attr = K24.kid(it.node, "attr");
-      if (attr && (attr.includes("exclude_from_bom") || attr.includes("dnp") || attr.includes("board_only"))) continue;
-    }
-    seen.add(ref);
-    const v = vendorRef(f5);
-    const value = f5.Value || it.value || "";
-    const footprint = isSch4 ? f5.Footprint || "" : K24.str(it.node[1]);
-    const key4 = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}`;
-    let line3 = lines.get(key4);
-    if (!line3) {
-      line3 = { key: key4, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f5["Part Choices"] || void 0, fields: f5 };
-      lines.set(key4, line3);
-    } else if (!line3.choices && f5["Part Choices"]) line3.choices = f5["Part Choices"];
-    line3.refs.push(ref);
-    if (!src.name) line3.ids.push(it.id);
-    else if (!line3.elsewhere.includes(src.name)) line3.elsewhere.push(src.name);
-  }
-  const out2 = [...lines.values()];
-  for (const l of out2) l.refs.sort(natural);
-  return out2.sort((a, b) => natural(a.refs[0], b.refs[0]));
-}
-var VENDOR_FIELDS2, MPN_FIELD, MAKER_FIELD, flag2, natural;
-var init_bom = __esm({
-  "web/domains/pcb/parts/bom.ts"() {
-    "use strict";
-    init_lifecycle();
-    VENDOR_FIELDS2 = [
-      ["lcsc", /^(lcsc|jlc|jlcpcb)(\s*(part|pn|p\/n))?\s*(#|no\.?|number)?$/i],
-      ["mouser", /^mouser(\s*(part|pn|p\/n))?\s*(#|no\.?|number)?$/i],
-      ["digikey", /^digi-?key(\s*(part|pn|p\/n))?\s*(#|no\.?|number)?$/i],
-      ["farnell", /^(farnell|newark|element14)(\s*(part|pn|p\/n|order\s*code))?\s*(#|no\.?|number)?$/i]
-    ];
-    MPN_FIELD = /^(mpn|mfr\.?\s*(part|pn|p\/n)(\s*(#|no\.?|number))?|manufacturer\s*part(\s*(#|no\.?|number))?|part\s*number)$/i;
-    MAKER_FIELD = /^(manufacturer|mfr\.?|mfg\.?)$/i;
-    flag2 = (K24, node2, key4, def) => {
-      const k = K24.kid(node2, key4);
-      return k ? K24.str(k[1]) !== "no" : def;
-    };
-    natural = (a, b) => a.localeCompare(b, "en", { numeric: true });
-  }
-});
-
-// web/domains/pcb/parts/bom-checks.ts
-function parseChoices(text7) {
-  const out2 = [];
-  for (const raw2 of String(text7 || "").split(/[;\n]+/)) {
-    const t = raw2.trim();
-    if (!t || t === "~") continue;
-    const m = /^([A-Za-z0-9-]+)\s*[:=]\s*(.+)$/.exec(t);
-    const v = m ? VENDOR_IDS[m[1].toLowerCase()] : void 0;
-    if (m && v !== void 0) out2.push(v ? { vendor: v, id: m[2].trim(), mpn: "" } : { vendor: null, id: "", mpn: m[2].trim() });
-    else out2.push({ vendor: null, id: "", mpn: t });
-  }
-  return out2;
-}
-function footprintSize(fp) {
-  const m = /(?:^|[_\-:])(01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)(?:[_\-]|Metric|$)/.exec(fp);
-  return m ? m[1] : "";
-}
-function packageSize(pkg) {
-  const m = /\b(01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)\b/.exec(String(pkg || ""));
-  return m ? m[1] : "";
-}
-function bomChecks(lines, boards = 1, alternates) {
-  const out2 = [];
-  const add4 = (c) => out2.push(Object.assign({ keys: [] }, c));
-  for (const l of lines) {
-    const need = l.refs.length * Math.max(1, boards);
-    if (!l.value.trim() || l.value === "~") add4({ code: "missing_value", severity: "warning", refs: l.refs, keys: [l.key], text: `${l.refs.join(", ")}: no value` });
-    if (!l.vendor && !l.mpn) {
-      add4({ code: "no_part_choice", severity: "error", refs: l.refs, keys: [l.key], text: `${l.value || l.refs[0]}: no vendor part or manufacturer part number, so it cannot be bought` });
-      continue;
-    }
-    if (l.err && !l.part) add4({ code: "not_found", severity: "error", refs: l.refs, keys: [l.key], text: `${l.vendorId || l.mpn}: ${l.err}` });
-    const p = l.part;
-    if (!p) continue;
-    const others = parseChoices(l.choices).filter((c) => {
-      const me3 = choiceOf(l);
-      return !me3 || !sameChoice(c, me3);
-    });
-    const okAlt = others.find((c) => {
-      const ap = alternates ? alternates.get(choiceText(c)) : void 0;
-      return ap ? partHealth(ap, need).severity === "ok" : false;
-    }) || (alternates ? void 0 : others[0]);
-    const lc2 = lifecycleOf(p.lifecycle);
-    if (lc2 === "obsolete" || lc2 === "lastbuy") add4({ code: "obsolete", severity: "error", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId}: ${lc2 === "obsolete" ? "obsolete" : "last time buy"}${okAlt ? `; approved alternate ${choiceText(okAlt)}` : "; no approved alternate"}`, alternate: okAlt });
-    else if (lc2 === "nrnd" || lc2 === "discontinued") add4({ code: "nrnd", severity: "warning", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId}: ${lc2 === "nrnd" ? "not recommended for new designs" : "discontinued by the vendor"}${okAlt ? `; approved alternate ${choiceText(okAlt)}` : ""}`, alternate: okAlt });
-    if (p.stock !== null && p.stock !== void 0) {
-      if (p.stock < need) add4({ code: "out_of_stock", severity: "error", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId}: ${p.stock} in stock at ${p.vendor_name || l.vendor}, ${need} needed${okAlt ? `; approved alternate ${choiceText(okAlt)}` : ""}`, alternate: okAlt });
-      else if (p.stock < need * 5) add4({ code: "low_stock", severity: "warning", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId}: ${p.stock} in stock, less than five builds (${need * 5})` });
-    }
-    const fs2 = footprintSize(l.footprint), ps = packageSize(p.package);
-    if (fs2 && ps && fs2 !== ps) add4({ code: "package_mismatch", severity: "error", refs: l.refs, keys: [l.key], text: `${p.mpn || l.vendorId} is a ${ps} part on a ${fs2} footprint` });
-  }
-  const byPart = /* @__PURE__ */ new Map(), byValue = /* @__PURE__ */ new Map();
-  for (const l of lines) {
-    const pk = l.vendor ? `${l.vendor}:${l.vendorId.toLowerCase()}` : l.mpn ? `mpn:${l.mpn.toLowerCase()}` : "";
-    if (pk) {
-      const a = byPart.get(pk) || [];
-      a.push(l);
-      byPart.set(pk, a);
-    }
-    const vk = `${norm4(l.value)}|${fpName(l.footprint)}`;
-    if (norm4(l.value) && l.footprint) {
-      const a = byValue.get(vk) || [];
-      a.push(l);
-      byValue.set(vk, a);
-    }
-  }
-  for (const [k, ls] of byPart) {
-    const vals = new Set(ls.map((l) => `${norm4(l.value)}|${fpName(l.footprint)}`));
-    if (vals.size < 2) continue;
-    add4({ code: "duplicate_part", severity: "warning", refs: ls.flatMap((l) => l.refs), keys: ls.map((l) => l.key), text: `${k.replace(/^mpn:/, "")} is used for ${ls.map((l) => `${l.value} (${fpName(l.footprint) || "no footprint"})`).join(" and ")}` });
-  }
-  for (const ls of byValue.values()) {
-    const parts = new Set(ls.map((l) => l.vendor ? `${l.vendor}:${l.vendorId}` : l.mpn ? `mpn:${l.mpn}` : ""));
-    parts.delete("");
-    if (parts.size < 2) continue;
-    add4({ code: "inconsistent_part", severity: "info", refs: ls.flatMap((l) => l.refs), keys: ls.map((l) => l.key), text: `${ls[0].value} ${fpName(ls[0].footprint)} is bought as ${parts.size} different parts (${Array.from(parts).join(", ")}): one part would order fewer lines` });
-  }
-  const order = { error: 0, warning: 1, info: 2 };
-  return out2.sort((a, b) => order[a.severity] - order[b.severity]);
-}
-var VENDOR_IDS, CHOICES_FIELD, choiceText, sameChoice, norm4, fpName, choiceOf;
-var init_bom_checks = __esm({
-  "web/domains/pcb/parts/bom-checks.ts"() {
-    "use strict";
-    init_lifecycle();
-    init_bom();
-    VENDOR_IDS = { lcsc: "lcsc", jlc: "lcsc", jlcpcb: "lcsc", mouser: "mouser", digikey: "digikey", "digi-key": "digikey", farnell: "farnell", newark: "farnell", element14: "farnell", mpn: "" };
-    CHOICES_FIELD = "Part Choices";
-    choiceText = (c) => c.vendor ? `${c.vendor === "lcsc" ? "LCSC" : c.vendor === "digikey" ? "DigiKey" : c.vendor === "mouser" ? "Mouser" : c.vendor === "farnell" ? "Farnell" : c.vendor}:${c.id}` : `MPN:${c.mpn}`;
-    sameChoice = (a, b) => a.vendor ? a.vendor === b.vendor && a.id.toLowerCase() === b.id.toLowerCase() : !b.vendor && a.mpn.toLowerCase() === b.mpn.toLowerCase();
-    norm4 = (s2) => String(s2 || "").trim().toLowerCase().replace(/\s+/g, "").replace(/µ|μ/g, "u").replace(/ω|ohm/g, "");
-    fpName = (s2) => (s2.includes(":") ? s2.slice(s2.indexOf(":") + 1) : s2).toLowerCase();
-    choiceOf = (l) => l.vendor ? { vendor: l.vendor, id: l.vendorId, mpn: l.mpn } : l.mpn ? { vendor: null, id: "", mpn: l.mpn } : null;
-  }
-});
-
-// web/domains/pcb/parts/supply.ts
-function priceOffer(o, need) {
-  const breaks = [...o.prices || []].filter((b2) => b2 && b2.price > 0 && b2.qty > 0).sort((a, b2) => a.qty - b2.qty);
-  const buy = breaks.length ? Math.max(need, breaks[0].qty) : need;
-  let b = null;
-  for (const x of breaks) if (x.qty <= buy) b = x;
-  const unit2 = b ? b.price : null, currency = b && b.currency || breaks[0] && breaks[0].currency || "USD";
-  const total2 = unit2 === null ? null : unit2 * buy;
-  return { offer: o, buy, unit: unit2, total: total2, currency, usd: total2 === null ? null : toUsd(total2, currency), covers: typeof o.stock === "number" && o.stock >= need };
-}
-function bestOffer(offers, need) {
-  const priced = offers.map((o) => priceOffer(o, need));
-  const ok2 = priced.filter((p) => p.covers && p.usd !== null).sort((a, b) => a.usd - b.usd);
-  if (ok2.length) return ok2[0];
-  const rest = priced.sort((a, b) => (b.offer.stock || 0) - (a.offer.stock || 0) || (a.usd ?? Infinity) - (b.usd ?? Infinity));
-  return rest[0] || null;
-}
-function supplyRisk(offers, need, alternates = 0) {
-  const factors = [];
-  const add4 = (f5) => factors.push(f5);
-  const byVendor = /* @__PURE__ */ new Map();
-  for (const o of offers) if (typeof o.stock === "number") byVendor.set(o.vendor, Math.max(byVendor.get(o.vendor) || 0, o.stock));
-  const stock = [...byVendor.values()].reduce((a, b) => a + b, 0);
-  const filling = [...byVendor.values()].filter((s2) => s2 >= need).length;
-  const leads = offers.map((o) => o.lead_weeks).filter((w) => typeof w === "number" && w > 0);
-  const lead = leads.length ? Math.min(...leads) : null;
-  let worst = "", worstPts = 0;
-  for (const o of offers) {
-    const lc2 = lifecycleOf(o.lifecycle);
-    const pts2 = lc2 === "obsolete" || lc2 === "discontinued" ? 40 : lc2 === "lastbuy" ? 30 : lc2 === "nrnd" ? 20 : lc2 === "preliminary" ? 5 : 0;
-    if (pts2 > worstPts) {
-      worstPts = pts2;
-      worst = `${o.lifecycle} at ${o.vendor_name || o.vendor}`;
-    }
-  }
-  if (!offers.length) {
-    add4({ code: "no_offers", points: 60, text: "no distributor lists this part number" });
-  } else {
-    const builds = need > 0 ? stock / need : Infinity;
-    if (stock <= 0) add4({ code: "no_stock", points: 40, text: "no distributor has any in stock" });
-    else if (builds < 1) add4({ code: "short", points: 30, text: `only ${stock.toLocaleString("en-US")} in stock across distributors, ${need.toLocaleString("en-US")} needed` });
-    else if (builds < 5) add4({ code: "thin_stock", points: 15, text: `stock covers ${Math.floor(builds)} build${Math.floor(builds) === 1 ? "" : "s"}` });
-    else if (builds < 20) add4({ code: "thin_stock", points: 5, text: `stock covers ${Math.floor(builds)} builds` });
-    if (lead !== null) {
-      const base4 = lead > 26 ? 20 : lead > 12 ? 10 : lead > 8 ? 5 : 0;
-      if (base4) add4({ code: "lead_time", points: builds < 5 ? base4 * 2 : base4, text: `factory lead time ${lead} weeks${builds < 5 ? " and little stock to bridge it" : ""}` });
-    }
-    if (stock > 0) {
-      if (filling === 1) add4({ code: "single_distributor", points: 15, text: "only one distributor can fill the order" });
-      else if (filling === 2) add4({ code: "few_distributors", points: 5, text: "only two distributors can fill the order" });
-    }
-    if (worstPts) add4({ code: "lifecycle", points: worstPts, text: worst });
-  }
-  if (alternates <= 0) add4({ code: "no_alternate", points: 10, text: "no approved alternate (single source)" });
-  const score = Math.min(100, factors.reduce((a, f5) => a + f5.points, 0));
-  return { score, level: riskLevel(score), factors, stock, distributors: byVendor.size, lead_weeks: lead, lifecycle: worst };
-}
-var USD_PER, toUsd, riskLevel;
-var init_supply = __esm({
-  "web/domains/pcb/parts/supply.ts"() {
-    "use strict";
-    init_lifecycle();
-    USD_PER = { USD: 1, EUR: 1.08, GBP: 1.27, CHF: 1.13, CAD: 0.73, AUD: 0.66, NZD: 0.6, SGD: 0.74, HKD: 0.128, CNY: 0.14, INR: 0.012, MYR: 0.21, SEK: 0.094, DKK: 0.145, NOK: 0.093, PLN: 0.25, CZK: 0.043, HUF: 28e-4, JPY: 67e-4 };
-    toUsd = (amount, currency) => amount * (USD_PER[(currency || "USD").toUpperCase()] ?? 1);
-    riskLevel = (score) => score < 20 ? "low" : score < 40 ? "medium" : score < 70 ? "high" : "critical";
-  }
-});
-
-// web/domains/pcb/parts/price-chip.ts
-function moneyText(value, currency) {
-  const cur2 = (currency || "USD").toUpperCase(), n3 = value.toFixed(value < 0.1 ? 4 : value < 10 ? 3 : 2);
-  return SIGN[cur2] ? SIGN[cur2] + n3 : `${n3} ${cur2}`;
-}
-function priceChipItem(fields, key4 = "chip") {
-  const r = vendorRef(fields), hasVendor = !!r.vendor && !!r.vendorId;
-  if (!r.mpn && !hasVendor) return null;
-  const item = { key: key4 };
-  if (r.mpn) item.mpn = r.mpn;
-  if (r.manufacturer) item.manufacturer = r.manufacturer;
-  if (hasVendor) {
-    item.vendor = r.vendor;
-    item.id = r.vendorId;
-  }
-  return item;
-}
-function priceChip(fields, line3, qty = 1) {
-  const ref = vendorRef(fields), item = priceChipItem(fields, "chip");
-  qty = qty > 0 ? qty : 1;
-  if (!item) return { state: "none", item: null, qty, level: "none", text: "No part number", why: "Add an MPN (with Manufacturer) or an LCSC, Mouser, DigiKey or Farnell part number field to see its price and stock." };
-  if (!line3 || typeof line3 !== "object") return { state: "ask", item, qty, level: "none", text: "Pricing...", why: "" };
-  const offers = Array.isArray(line3.offers) ? line3.offers : [];
-  const mpn = line3.mpn || ref.mpn, maker = line3.manufacturer || ref.manufacturer;
-  let alternates = 0;
-  for (const [k, v] of Object.entries(fields)) if (k === CHOICES_FIELD) alternates = parseChoices(v).length;
-  const risk = supplyRisk(offers, qty, alternates), best = bestOffer(offers, qty);
-  const factors = risk.factors.filter((f5) => f5.code !== "no_alternate").map((f5) => f5.text);
-  const out2 = { state: "unpriced", item, qty, mpn, manufacturer: maker, stock: risk.stock, distributors: risk.distributors, lead_weeks: risk.lead_weeks, level: risk.level, score: risk.score, factors, offers: offers.length, text: "", why: "" };
-  const stock = `${risk.stock.toLocaleString("en-US")} in stock`;
-  if (!offers.length) return { ...out2, text: "Not listed", why: `no distributor lists ${mpn || "this part"}`, level: "critical" };
-  if (!best || typeof best.unit !== "number") return { ...out2, text: `No price \xB7 ${stock}`, why: factors.length ? factors[0] : "no distributor gives a price" };
-  const o = best.offer, health = partHealth(o, qty), unit2 = best.unit, currency = best.currency;
-  const vendorName = o.vendor_name || o.vendor || "";
-  return {
-    ...out2,
-    state: "priced",
-    unit: unit2,
-    currency,
-    buy: best.buy,
-    total: best.total,
-    usd: best.usd,
-    vendor: o.vendor || "",
-    vendor_name: vendorName,
-    vendor_id: o.vendor_id || "",
-    url: o.url || "",
-    lifecycle: health.lifecycle,
-    health: health.label,
-    text: `${moneyText(unit2, currency)} \xB7 ${stock}`,
-    why: [`${moneyText(unit2, currency)} each at ${vendorName} for ${best.buy.toLocaleString("en-US")}`, ...factors].join("; ")
-  };
-}
-async function quotePriceChip(fields, qty = 1, refresh = false) {
-  const item = priceChipItem(fields, "chip");
-  if (!item) return priceChip(fields, null, qty);
-  try {
-    const r = await fetch("/api/parts/quote", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: [item], refresh: refresh || void 0 }) });
-    if (!r.ok) return { ...priceChip(fields, null, qty), state: "unpriced", text: "Price unavailable", why: `the server answered ${r.status}` };
-    const j = await r.json();
-    const line3 = (j.lines || []).find((l) => l.key === "chip") || (j.lines || [])[0];
-    return line3 ? priceChip(fields, line3, qty) : { ...priceChip(fields, null, qty), state: "unpriced", text: "Price unavailable", why: "no answer for this part" };
-  } catch (e) {
-    return { ...priceChip(fields, null, qty), state: "unpriced", text: "Price unavailable", why: e instanceof Error ? e.message : String(e) };
-  }
-}
-var SIGN;
-var init_price_chip = __esm({
-  "web/domains/pcb/parts/price-chip.ts"() {
-    "use strict";
-    init_bom();
-    init_bom_checks();
-    init_lifecycle();
-    init_supply();
-    SIGN = { USD: "$", EUR: "\u20AC", GBP: "\xA3", CNY: "\xA5", JPY: "\xA5", CAD: "CA$", AUD: "A$", INR: "\u20B9" };
   }
 });
 
@@ -189707,6 +189723,14 @@ var init_preview = __esm({
   }
 });
 
+// web/domains/pcb/library/price-details.ts
+var init_price_details = __esm({
+  "web/domains/pcb/library/price-details.ts"() {
+    "use strict";
+    init_price_chip();
+  }
+});
+
 // web/domains/pcb/library/pinned.ts
 function read2(key4) {
   try {
@@ -189761,6 +189785,7 @@ var init_chooser = __esm({
     init_sources();
     init_fpchoice();
     init_model3d();
+    init_price_details();
     init_kselect();
     init_dom2();
     init_browse_cells();
@@ -226326,15 +226351,15 @@ function placeBlockBoard(e, env) {
   const probe2 = scratchOf(env.doc);
   const first2 = P5.pasteChanges(probe2, text7, [0, 0], opts2);
   if (!first2.changes.length) throw new ToolError(`design block ${libId} has nothing to place on a board`);
-  const grouped = /* @__PURE__ */ new Set();
+  const grouped2 = /* @__PURE__ */ new Set();
   for (const id of first2.ids) {
     const it = probe2.items.get(id);
-    if (it && (it.kind === "group" || it.kind === "generated")) for (const m of (k.kid(it.node, "members") || []).slice(1)) grouped.add(k.str(m));
+    if (it && (it.kind === "group" || it.kind === "generated")) for (const m of (k.kid(it.node, "members") || []).slice(1)) grouped2.add(k.str(m));
   }
   let ref = null;
   for (const id of first2.ids) {
     const it = probe2.items.get(id);
-    if (!it || grouped.has(id) || it.kind === "group" || it.kind === "generated") continue;
+    if (!it || grouped2.has(id) || it.kind === "group" || it.kind === "generated") continue;
     const p = P5.anchorOf(it);
     if (!ref || p[0] < ref[0] || p[0] === ref[0] && p[1] < ref[1]) ref = p;
   }
@@ -245340,7 +245365,7 @@ ${body}
       const rf = refField(f5), b = rf ? str18(rf[2]) : "", u = kid13(f5, "unit"), unit3 = u ? num23(u[1], 1) : 1;
       for (const p of screenPaths) setInstanceOn(f5, Object.assign({}, p, { shown: p.path === here.path }), b.endsWith("?") ? b : storedRef2(sc.rs, b, p.path || ""), unit3);
     }
-    const grouped = /* @__PURE__ */ new Set();
+    const grouped2 = /* @__PURE__ */ new Set();
     for (let i = fresh2.length - 1; i >= 0; i--) {
       const g2 = fresh2[i];
       if (g2[0] !== "group") continue;
@@ -245353,7 +245378,7 @@ ${body}
       const mn = ["members", ...members];
       if (mi > 0) g2[mi] = mn;
       else g2.push(mn);
-      for (const m of members) grouped.add(m);
+      for (const m of members) grouped2.add(m);
     }
     for (const g2 of fresh2) if (g2[0] === "group" && str18(g2[1])) {
       let name = str18(g2[1]);
@@ -245427,7 +245452,7 @@ ${body}
       ref = conn || pos2;
     }
     if (!ref) {
-      const units2 = fresh2.filter((n3) => !grouped.has(idOf(n3)));
+      const units2 = fresh2.filter((n3) => !grouped2.has(idOf(n3)));
       let lead = null, lp = [0, 0], conn = null, cp2 = [0, 0];
       for (const n3 of units2) {
         const p = posOf(n3);
@@ -245455,7 +245480,7 @@ ${body}
     if (!o.noJunctions) changes.push(...junctionsForNew(doc2, items));
     const ids = items.map((it) => it.id);
     if (o.group !== void 0 && items.length) {
-      const members = fresh2.filter((n3) => !grouped.has(idOf(n3))).map(idOf).filter(Boolean);
+      const members = fresh2.filter((n3) => !grouped2.has(idOf(n3))).map(idOf).filter(Boolean);
       const { item, change } = addNode(doc2, ["group", uniqueGroupName(doc2, o.group), ["uuid", K24.newUuid()], ...o.groupLibId ? [["lib_id", o.groupLibId]] : [], ["members", ...members]]);
       changes.push(change);
       ids.push(item.id);
