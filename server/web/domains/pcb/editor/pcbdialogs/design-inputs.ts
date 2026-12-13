@@ -5,7 +5,7 @@
 // chips.  The parts' datasheets are read for their power facts (common/datasheet/datasheet_power.cpp, op "power" on
 // the schematic engine): supply and quiescent current, thermal resistances, Tj max, efficiency, DRAM IDD.  A datasheet
 // is fetched once (the server fetches the PDF) and its facts are kept by address in this browser.
-import { engineAnalysis, engineDatasheet, engineHasAnalysis, engineSync, engineUsable } from "../../engine/bridge";
+import { engineAnalysis, engineDatasheet, engineHasAnalysis, engineStats, engineSync, engineUsable } from "../../engine/bridge";
 import { fetchDatasheetPdf } from "../datasheet";
 import { grid, h, type GridApi } from "./ui";
 
@@ -85,6 +85,11 @@ function factsFor(sheets: DiSheet[]): { byRef: Record<string, Facts>; status: De
  */
 export async function designInputs(request: Record<string, unknown> = {}, progress?: (d: DesignInputs, reading: number) => void, o: { datasheets?: boolean } = {}): Promise<DesignInputs | null> {
   // the engine may still be loading with the editor when a dialog opens: wait for it
+  // (a big board takes a while to load into it), up to a minute and a half
+  for (let t = 0; t < 180 && engineUsable() && !designInputsUsable() && engineStats().phase !== "live"; t++) {
+    if (t === 0) void engineSync().catch(() => false);
+    await new Promise((r) => setTimeout(r, 500));
+  }
   if (engineUsable() && !designInputsUsable()) { try { await engineSync(); } catch { /* answered below */ } }
   if (!designInputsUsable()) return null;
   const ask = async (byRef: Record<string, Facts>, status: DesignInputs["sheets"]): Promise<DesignInputs | null> => {
