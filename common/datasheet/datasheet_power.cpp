@@ -326,7 +326,7 @@ struct RAW
 
 struct HINT_KEYS
 {
-    std::string mpn, mpnKey, tiCode, grade, width, fpKey, fpFamily;
+    std::string mpn, mpnKey, tiCode, grade, width, die, fpKey, fpFamily;
     int         pins = 0;
 };
 
@@ -341,9 +341,13 @@ HINT_KEYS hintKeys( const POWER_HINTS& h )
     std::smatch m;
 
     // TI's package letters: the letters after the part number's last digits, less the reel letter
-    // (TLV62569DBVR -> DBV, TPS51200DRCR -> DRC)
-    if( std::regex_search( k.mpn, m, std::regex( R"(\d([A-Z]{3,4})[RT]?(?:[-:].*)?$)" ) ) )
-        k.tiCode = m[1].str().substr( 0, 3 );
+    // (TLV62569DBVR -> DBV, TPS51200DRCR -> DRC, TLV75518PDBVR -> DBV)
+    if( std::regex_search( k.mpn, m, std::regex( R"(\d[A-Z]*?([A-Z]{3})[RT]?(?:[-:].*)?$)" ) ) )
+        k.tiCode = m[1].str();
+
+    // Micron's die revision after the colon: MT41K256M16TW-107:P -> P
+    if( std::regex_search( k.mpn, m, std::regex( R"(:([A-Z])$)" ) ) )
+        k.die = m[1].str();
 
     // a DRAM's speed grade and width: MT41K256M16TW-107 -> "-107", x16
     if( std::regex_search( k.mpn, m, std::regex( R"(-(\d{2,3}[A-Z]?)(?::|$|\s))" ) ) )
@@ -493,9 +497,11 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
         int         score;
         int         page;
         int         order;
+        double      x;
     };
 
     std::vector<THERMAL_CAND> thermal;
+    std::map<std::string, int> iddRank;
     int                       order = 0;
 
     for( size_t pi = 0; pi < aText.pages.size(); pi++ )
@@ -522,6 +528,9 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
         };
 
         std::vector<SEGMENT> segments;
+
+        char   lastWhich = 0;   ///< the thermal metric of a row per package, for the rows under it
+        size_t lastLi = 0;
 
         for( size_t li = 0; li < lines.size(); li++ )
         {
@@ -596,7 +605,6 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
             // ---- thermal resistances: a row per metric, a column per package (TI), or a row per package (ST)
             {
                 char which = 0;
-
                 if( has( low, R"(junction[- ](to[- ])?ambient|r\s*(theta|th)\s*\(?\s*j\s*-?\s*a\b|theta\s*j\s*-?\s*a\b|\btheta_?ja\b|rthja|rth\(j-a\)|rthj-amb)" ) )
                     which = 'a';
                 else if( has( low, R"(junction[- ](to[- ])?board.*(resistance)|r\s*theta\s*jb|theta\s*jb\b|rthjb)" ) )
@@ -608,6 +616,17 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
                 else if( has( low, R"(junction[- ]to[- ]case\s*\(?top|r\s*theta\s*jc\s*\(?top|theta\s*jc\s*\(?top)" )
                          || ( has( low, R"(junction[- ](to[- ])?case|theta\s*jc\b|rthjc)" ) && !has( low, R"(bot)" ) ) )
                     which = 'c';
+
+                // SiLabs: "Thermal Resistance θJA QFN20 Packages 60" then "QFN24 Packages 30" on the rows under it
+                if( !which && lastWhich && li - lastLi <= 3
+                    && has( low, R"(^\s*(qfn|dfn|sot|soic|tssop|msop|bga|wlcsp|lga|son|qfp|lqfp|tqfp)\s*-?\d+)" ) )
+                    which = lastWhich;
+
+                if( which )
+                {
+                    lastWhich = which;
+                    lastLi = li;
+                }
 
                 if( which && !has( low, R"(see|refer|note|defined|measured|calculated|characterization parameter\.)" ) )
                 {
@@ -673,6 +692,14 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
                         }
                     }
 
+                    // TI tables with a block of rows measured on the EVM over the JEDEC block: the JEDEC
+                    // figures are the ones comparable between parts
+                    int evm = 0;
+
+                    for( size_t j = li > 0 ? li - 1 : 0; j < lines.size() && j <= li + 1; j++ )
+                        if( has( lowerOf( lines[j].text() ), R"(^\s*evm\b)" ) )
+                            evm = -20;
+
                     if( thermalPage && !nums.empty() && nums.size() <= 8 )
                     {
                         double half = 30;
@@ -686,7 +713,8 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
                             std::string head = nums.size() > 1  ? columnHeading( lines, li, n->cx(), half )
                                                : !around.empty() ? around
                                                                  : l.text( -1e9, n->x0 - 1 );
-                            thermal.push_back( { which, cellNumber( n->text ), head, packageScore( head, k ), page, order++ } );
+                            thermal.push_back( { which, cellNumber( n->text ), head, packageScore( head, k ) + evm, page, order++,
+                                                 n->cx() } );
                         }
                     }
                 }
@@ -829,6 +857,21 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
         // ---- DRAM IDD tables: a row per IDD current, a column per speed grade, rows per width
         std::string iddKey;
 
+        // one IDD table per die revision: the part's own wins, then a table that names none
+        int dieRank = 1;
+
+        if( !k.die.empty() )
+        {
+            for( const LINE& l : lines )
+            {
+                std::smatch m;
+                std::string t = upperOf( l.text() );
+
+                if( std::regex_search( t, m, std::regex( R"(DIE REV\.?\s*([A-Z])\b)" ) ) )
+                    dieRank = m[1].str() == k.die ? 2 : std::min( dieRank, 0 );
+            }
+        }
+
         for( size_t li = 0; li < lines.size(); li++ )
         {
             const LINE& l = lines[li];
@@ -839,16 +882,35 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
             std::string w0 = upperOf( l.words[0].text );
             std::smatch m;
 
-            if( std::regex_match( w0, m, std::regex( R"((IDD\d[A-Z0-9]*|IPP\d[A-Z0-9]*)(\(?\d?\)?)?)" ) ) )
-                iddKey = m[1].str();
-            else if( !std::regex_match( w0, std::regex( R"(X\d+.*)" ) ) )
+            // the symbol is the first word, or follows the parameter's name (Micron: "Self refresh IDD6 ALL 15 ...")
+            bool keyHere = false;
+
+            for( const WORD& w : l.words )
             {
-                if( !iddKey.empty() && l.words.size() > 2 && std::isnan( cellNumber( l.words[0].text ) ) )
+                std::string wu = upperOf( w.text );
+
+                if( std::regex_match( wu, m, std::regex( R"((IDD\d[A-Z0-9]*|IPP\d[A-Z0-9]*)(\(?\d?\)?)?)" ) ) )
+                {
+                    iddKey = m[1].str();
+                    keyHere = true;
+                    break;
+                }
+            }
+
+            if( !keyHere && !std::regex_match( w0, std::regex( R"(X\d+.*)" ) ) )
+            {
+                // a width row whose wrapped parameter name comes first ("exit x16 12 12 12") stays with its symbol
+                bool widthHere = std::regex_search( upperOf( l.text() ), std::regex( R"(\bX(4|8|16|32)\b)" ) );
+
+                if( !iddKey.empty() && !widthHere && l.words.size() > 2 && std::isnan( cellNumber( l.words[0].text ) ) )
                     iddKey.clear();
 
                 if( iddKey.empty() )
                     continue;
             }
+
+            if( iddKey.empty() )
+                continue;
 
             std::string up = upperOf( l.text() );
             std::vector<std::string> widths;
@@ -867,10 +929,13 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
 
             for( size_t wi = 1; wi < l.words.size(); wi++ )
             {
+                // what follows the unit is the notes column (Micron: "mA 1, 2")
+                if( upperOf( l.words[wi].text ) == "MA" )
+                    break;
+
                 double v = cellNumber( l.words[wi].text );
 
-                if( !std::isnan( v ) && v > 0 && v < 2000 && l.words[wi].text.find( '.' ) == std::string::npos
-                    && !std::regex_match( upperOf( l.words[wi].text ), std::regex( R"(X\d+)" ) ) )
+                if( !std::isnan( v ) && v > 0 && v < 2000 && std::regex_match( l.words[wi].text, std::regex( R"(\d+)" ) ) )
                     nums.push_back( &l.words[wi] );
             }
 
@@ -886,15 +951,37 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
 
             if( !k.grade.empty() )
             {
+                // the columns are headed by the grade (-107) or by its data rate (DDR3L-1866)
+                std::string rate;
+
+                if( out.speedGrades.count( k.grade ) )
+                    rate = std::to_string( (int) std::lround( out.speedGrades[k.grade] ) );
+
+                // the nearest heading line above that names it, however far up the table it is
+                double gx = NAN;
+
+                for( int i = (int) li - 1; i >= 0 && std::isnan( gx ); i-- )
+                {
+                    for( const WORD& w : lines[i].words )
+                    {
+                        std::string t = upperOf( w.text );
+
+                        if( t.find( k.grade ) != std::string::npos
+                            || ( !rate.empty() && std::regex_search( t, std::regex( "(^|[^0-9])" + rate + "($|[^0-9])" ) ) ) )
+                        {
+                            gx = w.cx();
+                            break;
+                        }
+                    }
+                }
+
                 for( const WORD* n : nums )
                 {
-                    std::string head = upperOf( columnHeading( lines, li, n->cx(), half, 30 ) );
-
-                    if( head.find( k.grade ) != std::string::npos )
+                    if( !std::isnan( gx ) && std::fabs( n->cx() - gx ) < 60
+                        && ( !pick || std::fabs( n->cx() - gx ) < std::fabs( pick->cx() - gx ) ) )
                     {
                         pick = n;
                         col = k.grade;
-                        break;
                     }
                 }
             }
@@ -914,8 +1001,13 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
             r.label = iddKey;
             r.column = col;
 
-            if( !out.idd.count( iddKey ) || ( col != "largest" && out.idd[iddKey].column == "largest" ) )
+            int rank = dieRank * 2 + ( col != "largest" ? 1 : 0 );
+
+            if( !out.idd.count( iddKey ) || rank > iddRank[iddKey] )
+            {
                 out.idd[iddKey] = r;
+                iddRank[iddKey] = rank;
+            }
         }
     }
 
@@ -938,18 +1030,31 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
     }
 
     // ---- the thermal metrics: the column (or row) of the package the footprint is, else the first
+    const THERMAL_CAND* ja = nullptr;
+
     for( char which : { 'a', 'b', 'c', 't', 'p' } )
     {
         const THERMAL_CAND* best = nullptr;
 
+        // the other metrics sit in the junction-to-ambient figure's column, even where their own
+        // heading is cut short
+        auto scoreOf = [&]( const THERMAL_CAND& c )
+        {
+            return c.score + ( ja && c.page == ja->page && std::fabs( c.x - ja->x ) < 15 ? 3 : 0 );
+        };
+
         for( const THERMAL_CAND& c : thermal )
         {
-            if( c.which != which )
+            if( c.which != which || std::isnan( c.value ) )
                 continue;
 
-            if( !best || c.score > best->score || ( c.score == best->score && c.order < best->order && c.page <= best->page ) )
+            if( !best || scoreOf( c ) > scoreOf( *best )
+                || ( scoreOf( c ) == scoreOf( *best ) && c.order < best->order && c.page <= best->page ) )
                 best = &c;
         }
+
+        if( which == 'a' )
+            ja = best;
 
         if( !best )
             continue;
@@ -968,7 +1073,7 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
         int candidates = 0;
 
         for( const THERMAL_CAND& c : thermal )
-            candidates += c.which == which ? 1 : 0;
+            candidates += c.which == which && c.page == best->page ? 1 : 0;
 
         if( which == 'a' && candidates > 1 && best->score == 0 )
             out.notes.push_back( "The thermal table lists several packages and none matched the footprint; the first was taken." );
@@ -1001,10 +1106,12 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
                 continue;
             }
 
-            if( !supply || has( lab, R"(limit|short|inrush|peak|pulse|bias|offset|per pin|i/o|injected|leak|sink|sourc|clamp|charge|pull)" ) )
+            // absolute maximum ratings are limits, not what the part draws
+            if( !supply || has( r.caption, R"(absolute)" )
+                || has( lab, R"(limit|short|inrush|peak|pulse|bias|offset|per pin|i/o|injected|leak|sink|sunk|sourc|clamp|charge|pull)" ) )
                 continue;
 
-            if( has( own, R"(quiescent|ground current|\biq\b|\bi\s?q\b|not switching|no load)" ) && !has( own, R"(shutdown)" ) )
+            if( has( own, R"(quiescent|ground current|\biq\b|\bi\s?q\b|not switching|no load|\bi\s?out\s*=\s*0\s*m?a\b)" ) && !has( own, R"(shutdown)" ) )
                 keep( out.iq, row, false );
 
             if( standby || has( lab, R"(quiescent)" ) )
@@ -1014,11 +1121,11 @@ POWER_FACTS ReadPowerFacts( const PDF_TEXT& aText, const POWER_HINTS& aHints )
         }
         else if( r.kind == 'V' )
         {
-            if( has( lab, R"(feedback|\bvfb\b|\bv\s?fb\b|reference voltage|regulation voltage)" ) && !has( lab, R"(accuracy|hysteresis|threshold)" ) )
+            if( has( lab, R"(feedback|\bvfb\b|\bv\s?fb\b|reference voltage|regulation voltage)" ) && !has( lab, R"(accuracy|hysteresis|threshold|timing|input)" ) )
                 keep( out.vfb, row, false );
             else if( has( lab, R"(forward voltage|\bvf\b|\bv\s?f\b)" ) )
                 keep( out.vf, row, false );
-            else if( has( lab, R"(output voltage\b|\bvout\b)" ) && !has( lab, R"(accuracy|range|tolerance|ripple|noise|drop|line|load|regulation|low|high|threshold|swing)" ) )
+            else if( has( lab, R"(output voltage\b|\bvout\b)" ) && !has( r.caption, R"(absolute)" ) && !has( lab, R"(accuracy|range|tolerance|ripple|noise|drop|line|load|regulation|low|high|threshold|swing)" ) )
                 keep( out.vout, row, false );
         }
         else if( r.kind == 'W' )

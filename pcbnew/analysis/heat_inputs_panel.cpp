@@ -535,8 +535,10 @@ void HEAT_INPUTS_PANEL::fill()
         m_rails->SetCellValue( r, RC_VOLTS, num( x.value( "volts", 0.0 ), 3 ) );
         m_rails->SetCellValue( r, RC_AMPS, num( t != s_typed.end() ? t->second : amps, 3 ) );
         m_rails->SetCellValue( r, RC_FROM, t != s_typed.end() ? _( "Typed" )
-                                                              : wxString::FromUTF8( x.value( "source_ref", std::string( "?" ) ) + " ("
-                                                                                    + x.value( "source_kind", std::string( "source" ) ) + ")" ) );
+                                                              : x.value( "source_ref", std::string() ).empty()
+                                                                        ? _( "Its loads (no source found)" )
+                                                                        : wxString::FromUTF8( x.value( "source_ref", std::string() ) + " ("
+                                                                                              + x.value( "source_kind", std::string( "source" ) ) + ")" ) );
 
         for( int c : { RC_NET, RC_VOLTS, RC_FROM } )
             m_rails->SetReadOnly( r, c );

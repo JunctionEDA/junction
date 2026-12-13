@@ -302,7 +302,7 @@ export function openPowerIntegrity(ctx: ToolCtx): void {
     if (r.source.length) put("source", source, r.source.join(", "), r.net);
     put("current", current, Math.round(r.current_a * 1000) / 1000, r.net);
     put("loads", loads, Object.entries(r.loads).map(([ref, a]) => `${ref}=${amps(a)}`).join(", "), r.net);
-    dcFrom.textContent = `${r.net}: ${r.volts} V (${r.volts_from}) from ${r.source_ref || "?"}, ${fmt(r.current_a, 3)} A worked out from its loads${inputs ? "; " + sheetsLine(inputs) : ""}`;
+    dcFrom.textContent = `${r.net}: ${r.volts} V (${r.volts_from}) ${r.source_ref ? `from ${r.source_ref}` : "(no regulator or connector found feeding it: give the source)"}, ${fmt(r.current_a, 3)} A worked out from its loads${inputs ? "; " + sheetsLine(inputs) : ""}`;
   };
   const fillAc = (): void => {
     const r = railOf(acNet.get()); if (!r) { acFrom.textContent = ""; return; }

@@ -5,7 +5,7 @@
 // chips.  The parts' datasheets are read for their power facts (common/datasheet/datasheet_power.cpp, op "power" on
 // the schematic engine): supply and quiescent current, thermal resistances, Tj max, efficiency, DRAM IDD.  A datasheet
 // is fetched once (the server fetches the PDF) and its facts are kept by address in this browser.
-import { engineAnalysis, engineDatasheet, engineHasAnalysis } from "../../engine/bridge";
+import { engineAnalysis, engineDatasheet, engineHasAnalysis, engineSync, engineUsable } from "../../engine/bridge";
 import { fetchDatasheetPdf } from "../datasheet";
 import { grid, h, type GridApi } from "./ui";
 
@@ -84,6 +84,8 @@ function factsFor(sheets: DiSheet[]): { byRef: Record<string, Facts>; status: De
  * then the final answer is returned.  Null when the engine cannot work them out here.
  */
 export async function designInputs(request: Record<string, unknown> = {}, progress?: (d: DesignInputs, reading: number) => void, o: { datasheets?: boolean } = {}): Promise<DesignInputs | null> {
+  // the engine may still be loading with the editor when a dialog opens: wait for it
+  if (engineUsable() && !designInputsUsable()) { try { await engineSync(); } catch { /* answered below */ } }
   if (!designInputsUsable()) return null;
   const ask = async (byRef: Record<string, Facts>, status: DesignInputs["sheets"]): Promise<DesignInputs | null> => {
     const a = await engineAnalysis({ kind: "design_inputs", ...request, facts: byRef });
@@ -167,7 +169,7 @@ export function heatPanel(focus: (at: [number, number]) => void): HeatPanel {
     }));
     railGrid.setRows(d.rails.filter((r) => r.current_a > 0).map((r) => {
       autoVal.set(`r|${r.net}|a`, r.current_a); const e = typed.get(`r|${r.net}|a`);
-      return { net: r.net, v: String(r.volts), a: e !== undefined ? e : r.current_a, src: e !== undefined ? "Typed" : `${r.source_ref || "?"} (${r.source_kind || "source"})` };
+      return { net: r.net, v: String(r.volts), a: e !== undefined ? e : r.current_a, src: e !== undefined ? "Typed" : r.source_ref ? `${r.source_ref} (${r.source_kind || "source"})` : "Its loads (no source found)" };
     }));
     sheets.textContent = sheetsLine(d, reading);
   };
