@@ -714,6 +714,119 @@ DESIGN_INPUTS DesignInputs( const PHYSICS& m, const json& aFacts )
         regs.push_back( g );
     }
 
+    // ---- power management chips not recognised by name (multi-output PMICs such as IRPS5401): a switch pin (SW, LX,
+    // PHASE ...) whose net runs through an inductor to another net is a buck output, one per inductor
+    std::set<int> pmicInductors;   // every phase's inductor, also those of a second phase into the same rail
+
+    {
+        static const std::regex PHASE_PIN( R"(^(SW|LX|PH|PHASE|SWN|SWOUT)(_?[A-Z0-9]{1,3})?$)", std::regex::icase );
+        static const std::regex VIN_PIN( R"(^(P?VIN|VCC_?IN|PVCC|VDD_?IN)(_?[A-Z0-9]{1,3})?$)", std::regex::icase );
+        std::set<int> taken;
+        std::set<std::string> outs;
+
+        for( const REG& g : regs )
+        {
+            if( g.inductor >= 0 )
+                taken.insert( g.inductor );
+
+            outs.insert( g.output );
+        }
+
+        for( int fi = 0; fi < F; fi++ )
+        {
+            const std::string& k = kinds[fi];
+
+            if( k == "inductor" || k == "connector" || k == "resistor" || k == "capacitor" || k == "ferrite" || k == "led"
+                || k == "diode" || k == "transistor" || k == "fuse" || k == "ldo" || k == "vtt" || k == "boost" )
+                continue;
+
+            const PHYS_FP&           f = m.footprints[fi];
+            std::vector<REG>         found;
+            std::vector<std::string> ins;
+
+            for( int p : f.pads )
+            {
+                const PHYS_PAD& pd = m.pads[p];
+
+                if( !pd.net.empty() && !IsGround( pd.net ) && std::regex_match( pd.pinFunction, VIN_PIN )
+                    && std::find( ins.begin(), ins.end(), pd.net ) == ins.end() )
+                    ins.push_back( pd.net );
+            }
+
+            for( int p : f.pads )
+            {
+                const PHYS_PAD& pd = m.pads[p];
+
+                if( pd.net.empty() || rails.count( pd.net ) || IsGround( pd.net ) || !std::regex_match( pd.pinFunction, PHASE_PIN ) )
+                    continue;
+
+                for( int q : netPads[pd.net] )
+                {
+                    int ofi = m.pads[q].fp;
+
+                    if( ofi == fi || kinds[ofi] != "inductor" || m.footprints[ofi].pads.size() != 2 || taken.count( ofi ) )
+                        continue;
+
+                    for( int r : m.footprints[ofi].pads )
+                    {
+                        const std::string& o = m.pads[r].net;
+
+                        if( o == pd.net || o.empty() || IsGround( o ) )
+                            continue;
+
+                        taken.insert( ofi );
+                        pmicInductors.insert( ofi );
+
+                        // two phases into one rail: one output with both inductors' current
+                        bool again = false;
+
+                        for( const REG& h : found )
+                            if( h.output == o )
+                                again = true;
+
+                        if( again || outs.count( o ) )
+                            continue;
+
+                        REG g;
+                        g.fi = fi;
+                        g.kind = "buck";
+                        g.output = o;
+                        g.outPad = m.pads[r].Name( m );
+                        g.inductor = ofi;
+                        found.push_back( g );
+                        outs.insert( o );
+                    }
+                }
+            }
+
+            if( found.empty() )
+                continue;
+
+            // the input: the highest rail on its VIN pins that it does not make itself
+            std::vector<std::string> in;
+
+            for( const std::string& n : ins )
+                if( !outs.count( n ) )
+                    in.push_back( n );
+
+            std::stable_sort( in.begin(), in.end(), []( const std::string& a, const std::string& b ) { return VoltsOf( a ) > VoltsOf( b ); } );
+
+            for( REG& g : found )
+            {
+                if( !in.empty() )
+                    g.inputs = { in.front() };
+
+                rails.insert( g.output );
+                regs.push_back( g );
+            }
+
+            for( const std::string& n : in )
+                rails.insert( n );
+
+            kinds[fi] = "buck";
+        }
+    }
+
     // ---- each regulator's output voltage when the net's name does not say: its feedback divider
     for( REG& g : regs )
     {
@@ -794,6 +907,8 @@ DESIGN_INPUTS DesignInputs( const PHYSICS& m, const json& aFacts )
     for( const REG& g : regs )
         if( g.inductor >= 0 )
             buckInductors.insert( g.inductor );
+
+    buckInductors.insert( pmicInductors.begin(), pmicInductors.end() );
 
     auto hasConnector = [&]( const std::string& net )
     {
@@ -1473,10 +1588,14 @@ DESIGN_INPUTS DesignInputs( const PHYSICS& m, const json& aFacts )
     }
 
     // ---- regulators' and series parts' heat
+    std::set<int> regSeen;
+
     for( const REG& g : regs )
     {
         DI_PART& p = parts[g.fi];
-        p.watts = g.loss;
+        bool     more = !regSeen.insert( g.fi ).second;   // one more output of a multi-output chip
+        std::string before = more ? p.why + "; " : std::string();
+        p.watts = ( more ? p.watts : 0 ) + g.loss;
         p.from = "regulator";
         double vin = !g.inputs.empty() ? railOf( g.inputs[0] ).volts : -1;
         double vout = railOf( g.output ).volts;
@@ -1488,6 +1607,8 @@ DESIGN_INPUTS DesignInputs( const PHYSICS& m, const json& aFacts )
         else
             p.why = "a switching regulator: " + sci( g.iout, "A" ) + " at " + Num( vout ) + " V from " + Num( vin ) + " V, "
                     + Num( std::isfinite( g.eff ) ? g.eff * 100 : 0, 0 ) + " % efficient (" + g.effFrom + ")";
+
+        p.why = before + p.why;
 
         if( !g.inputs.empty() )
             p.rails.push_back( { g.inputs[0], g.iin } );

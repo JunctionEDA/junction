@@ -208,7 +208,6 @@ private:
     std::shared_ptr<ANALYSIS::DATASHEET_FACTS_JOB>  m_job;
     std::map<wxTextCtrl*, std::pair<wxString, std::string>> m_filled;   ///< field -> (value put, net)
     wxStaticText*                                   m_dcFrom = nullptr;
-    wxStaticText*                                   m_acFrom = nullptr;
 };
 
 

@@ -1507,10 +1507,12 @@ void DIALOG_POWER_INTEGRITY::fillDc()
 
     put( m_current, wxString::FromUTF8( Num( r->value( "current_a", 0.0 ), 3 ) ), net );
     put( m_loads, loads, net );
-    m_dcFrom->SetLabel( wxString::Format( _( "%s: %s V (%s) from %s, %s A worked out from its loads. %s" ), wxString::FromUTF8( net ),
+    std::string srcRef = r->value( "source_ref", std::string() );
+    wxString    fromText = srcRef.empty() ? _( "(no regulator or connector found feeding it: give the source)" )
+                                          : wxString::Format( _( "from %s" ), wxString::FromUTF8( srcRef ) );
+    m_dcFrom->SetLabel( wxString::Format( _( "%s: %s V (%s) %s, %s A worked out from its loads. %s" ), wxString::FromUTF8( net ),
                                           wxString::FromUTF8( Num( r->value( "volts", 0.0 ) ) ),
-                                          wxString::FromUTF8( r->value( "volts_from", std::string() ) ),
-                                          wxString::FromUTF8( r->value( "source_ref", std::string( "?" ) ) ),
+                                          wxString::FromUTF8( r->value( "volts_from", std::string() ) ), fromText,
                                           wxString::FromUTF8( Num( r->value( "current_a", 0.0 ), 3 ) ), sheets ) );
     m_dcFrom->Wrap( FromDIP( 290 ) );
     m_left->Layout();
