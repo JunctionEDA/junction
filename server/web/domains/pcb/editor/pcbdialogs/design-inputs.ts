@@ -85,8 +85,8 @@ function factsFor(sheets: DiSheet[]): { byRef: Record<string, Facts>; status: De
  */
 export async function designInputs(request: Record<string, unknown> = {}, progress?: (d: DesignInputs, reading: number) => void, o: { datasheets?: boolean } = {}): Promise<DesignInputs | null> {
   // the engine may still be loading with the editor when a dialog opens: wait for it
-  // (a big board takes a while to load into it), up to a minute and a half
-  for (let t = 0; t < 180 && engineUsable() && !designInputsUsable() && engineStats().phase !== "live"; t++) {
+  // (a big board takes a while to load into it), up to four minutes
+  for (let t = 0; t < 480 && engineUsable() && !designInputsUsable() && engineStats().phase !== "live"; t++) {
     if (t === 0) void engineSync().catch(() => false);
     await new Promise((r) => setTimeout(r, 500));
   }
