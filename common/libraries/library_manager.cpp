@@ -836,11 +836,20 @@ void LIBRARY_MANAGER::AbortAsyncLoads( bool aCancelPlugins )
 
     for( const std::unique_ptr<LIBRARY_MANAGER_ADAPTER>& adapter : m_adapters | std::views::values )
     {
-        aborts.push_back( std::async( std::launch::async,
-                                      [&adapter, aCancelPlugins]()
-                                      {
-                                          adapter->AbortAsyncLoad( aCancelPlugins );
-                                      } ) );
+        try
+        {
+            aborts.push_back( std::async( std::launch::async,
+                                          [&adapter, aCancelPlugins]()
+                                          {
+                                              adapter->AbortAsyncLoad( aCancelPlugins );
+                                          } ) );
+        }
+        catch( const std::system_error& )
+        {
+            // No thread to be had (out of threads, or a build without threads such as the wasm
+            // engine): this one aborts here, as the stampers in the preload do
+            adapter->AbortAsyncLoad( aCancelPlugins );
+        }
     }
 
     for( std::future<void>& abort : aborts )
