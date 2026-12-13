@@ -274579,7 +274579,9 @@ function simulatePower(ctx, a) {
   let worst = null;
   for (const net of nets2.slice(0, 12)) {
     try {
-      const r = irDropModel(m, irArgs(Object.assign({}, a, { source: void 0, loads: void 0, volts: void 0 }), net));
+      const rail = Array.isArray(a.__rails) ? a.__rails.find((x) => x.net === net || bare(x.net) === bare(net)) : null;
+      const given = rail && rail.current_a > 0 ? { source: rail.source && rail.source.length ? rail.source : void 0, loads: rail.loads, volts: rail.volts_from !== "its name" ? rail.volts : void 0 } : { source: void 0, loads: void 0, volts: void 0 };
+      const r = irDropModel(m, irArgs(Object.assign({}, a, given), net));
       out2.push(brief(r, false));
       if (r.worst && (!worst || !worst.worst || r.worst.drop_pct > worst.worst.drop_pct)) worst = r;
     } catch (e) {
