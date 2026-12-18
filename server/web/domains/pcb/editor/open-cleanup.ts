@@ -2,6 +2,7 @@
 // the project, applied locally and sent with the first change): the project, the sheet shown, the hierarchy's sheets
 // and how the project was opened.
 import { state } from "./appstore";
+import { scopeKey } from "./pcbscope";
 import { sheetDoc, sheetInstances } from "./panels/hierarchy";
 import { rootSchematic } from "./doc";
 import { projectJson } from "../dialogs/project";
@@ -11,7 +12,7 @@ import { screenTree } from "./rescue-symbols-logic";
 export { foldedIntoRescue, originalSheet, sheetOpened, takeOpenCleanup, withSheetUuids } from "./open-cleanup-core";
 
 setOpenCleanupHost({
-  projectKey: () => String((state.project && state.project.projectId) || ""),
+  projectKey: () => scopeKey(state.project && state.project.projectId),
   docId: () => state.docId,
   sheets: () => {
     const out: { docId: string; doc: KDoc }[] = [];

@@ -48,7 +48,7 @@ function user(login, name, githubId) {
   sql(`INSERT INTO users (github_id, login, name) VALUES (${githubId}, '${login}', '${name}') ON CONFLICT (github_id) DO NOTHING`);
   return Number(sql(`SELECT id FROM users WHERE github_id = ${githubId}`));
 }
-/** Wait until `fn` is true in the page.  Opening another PCB loads the page again: a wait that the reload cuts short starts over. */
+/** Wait until `fn` is true in the page (a wait that a navigation cuts short starts over). */
 const until = async (page, fn, arg, ms = 20000) => {
   const end = Date.now() + ms;
   for (;;) {
@@ -63,7 +63,7 @@ const views = (page, name) => page.$$eval(`#doctabs [data-el-tab][data-tab-name=
 const view = (page, pcb, which) => page.click(`#doctabs [data-el-tab][data-tab-name="${pcb}"] [data-pcb-view=${which}]`);
 const tab = (name) => `#doctabs [data-el-tab][data-tab-name="${name}"]`;
 /** The schematic or board editor has a document on screen: the one the tab says, read, drawn. */
-const drawn = (page, type) => until(page, (type) => { const s = window.appState(); return s.view === 'editor' && s.document.hasDoc && s.document.doc && s.document.doc.docType === type && !!document.querySelector('#doctabs [data-el-tab][aria-selected=true]'); }, type, 40000);
+const drawn = (page, type) => until(page, (type) => { const s = window.appState(); return s.view === 'editor' && s.document.hasDoc && s.document.doc && s.document.doc.docType === type && (!s.project || s.project.docs.some((d) => d.docId === s.document.docId)) && !!document.querySelector('#doctabs [data-el-tab][aria-selected=true]'); }, type, 40000);
 /** What the open KiCad document holds: its symbols or footprints by reference. */
 const refs = (page) => page.evaluate(() => window.appState().document.items.map((i) => i.ref).filter(Boolean).sort());
 const rowNames = (page) => page.$$eval('[data-home-rows] [data-row-id]', (els) => els.map((e) => `${e.dataset.rowKind[0]}:${e.dataset.rowName}`));
@@ -112,7 +112,7 @@ const errors = [];
 async function open(uid, login, size = { width: 1500, height: 900 }) {
   const ctx = await browser.newContext({ viewport: size });
   const page = await ctx.newPage();
-  // the app's state, or an empty one while the page is still loading (opening another PCB loads the page again)
+  // the app's state, or an empty one while the page is still loading
   await page.addInitScript(() => { window.appState = () => (window.CollabApp ? window.CollabApp.getState() : { view: '', project: { pcb: null, docs: [], allDocs: [] }, document: { docId: null, doc: null, hasDoc: false, items: [] }, viewport: {} }); });
   page.on('pageerror', (e) => errors.push(`${login}: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(`${login} (console): ${m.text().slice(0, 300)}`); });
@@ -171,7 +171,8 @@ try {
   await shot(alice, '04-add-menu');
   check('"+" offers a PCB, a part studio, an assembly, a folder and files', (await alice.$$eval('[role=menu] [data-add]', (els) => els.map((e) => e.dataset.add))).join() === 'pcb,part_studio,assembly,folder,import,import-folder');
   await alice.click('[data-add=pcb]');
-  await until(alice, () => { const s = window.appState(); return !!s.project && !!s.project.pcb && s.project.pcb.name === 'PCB 2' && s.document.hasDoc && !!document.querySelector('#doctabs [data-el-tab][aria-selected=true]'); }, null, 40000);
+  // the page stays (no reload): wait for the new PCB's own sheet, not just its binding with the last sheet still up
+  await until(alice, () => { const s = window.appState(); return !!s.project && !!s.project.pcb && s.project.pcb.name === 'PCB 2' && s.document.hasDoc && s.project.docs.some((d) => d.docId === s.document.docId) && !!document.querySelector('#doctabs [data-el-tab][data-tab-name="PCB 2"] [data-pcb-view=schematic][aria-selected=true]'); }, null, 40000);
   check('a second PCB from "+"', (await tabs(alice)).join() === 'Home,PCB 1,>PCB 2' && (await views(alice, 'PCB 2')).join() === '>Schematic,Board,BOM', `${await tabs(alice)}`);
   check('with several PCBs, only the open one shows its views', (await views(alice, 'PCB 1')).length === 0);
   await alice.click('[data-doc-add]'); await alice.click('[data-add=part_studio]');
@@ -241,8 +242,10 @@ try {
   check('the quantity follows the number of boards', await until(alice, () => document.querySelector('[data-bom-line] td:nth-child(3)').textContent === '10'));
 
   // ---------------------------------------------------------------- 6. THE POINT: PCB 2 is not Amp
+  await alice.evaluate(() => { window.__samePage = 1; });
   await alice.click(tab('PCB 2'));
   check('opening another PCB opens ITS schematic', await drawn(alice, 'kicad_sch') && (await app(alice)).pcb?.name === 'PCB 2' && (await refs(alice)).length === 0, JSON.stringify((await app(alice)).pcb));
+  check('in the same page: switching PCBs does not load the page again', await alice.evaluate(() => window.__samePage === 1));
   s = await app(alice);
   check('its editor sees none of Amp\'s files: no sheet, no board, no library table, no footprint', !s.docs.some((p) => /Amp|mylib|fp-lib-table/.test(p)) && s.docs.filter((p) => p.endsWith('.kicad_pro')).join() === 'PCB 2.kicad_pro', JSON.stringify(s.docs));
   await view(alice, 'PCB 2', 'board');
@@ -261,6 +264,11 @@ try {
   await until(alice, () => { const s = window.appState(); return !!s.project && !!s.project.pcb && s.project.pcb.name === 'Amp' && s.document.hasDoc; }, null, 40000);
   await view(alice, 'Amp', 'board'); await drawn(alice, 'kicad_pcb');
   check('back in Amp: its board still has R1', (await refs(alice)).join() === 'R1', `${await refs(alice)}`);
+  check('and still the same page after going back and forth', await alice.evaluate(() => window.__samePage === 1));
+  {
+    const r3 = await updateFromSchematic(alice);
+    check('back in Amp, Update PCB from Schematic reads Amp\'s schematic again: R1 is matched, and stays the one part', /R1/.test(r3) && (await refs(alice)).join() === 'R1', r3.replace(/\s+/g, ' ').slice(-200));
+  }
 
   // ---------------------------------------------------------------- 7. deep links
   s = await app(alice);
@@ -345,7 +353,8 @@ try {
   await alice.keyboard.type('sens');
   check('typing narrows it', (await alice.$$eval('[data-tab-list] [data-list-tab]', (els) => els.map((e) => e.textContent))).length === 1);
   await alice.keyboard.press('Enter');
-  check('Enter opens the tab found', await until(alice, () => { const s = window.appState(); return !!s.project && !!s.project.pcb && s.project.pcb.name === 'Sensor' && s.document.hasDoc; }, null, 40000) && !(await alice.$('[data-tab-list]')), `${await tabs(alice)}`);
+  // in the same page a PCB's tab reopens the view it was left on (Sensor's was its BOM, in section 6)
+  check('Enter opens the tab found', await until(alice, () => !!document.querySelector('#doctabs [data-el-tab][data-tab-name="Sensor"][aria-selected=true]') && !document.querySelector('[data-tab-list]'), null, 40000), `${await tabs(alice)}`);
   // the keyboard
   const before = (await tabs(alice)).findIndex((t) => t.startsWith('>'));
   await alice.keyboard.press('Alt+PageDown');

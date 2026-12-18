@@ -27,7 +27,7 @@ import { applyVariantToDoc, refreshVariantNames } from "./variant";
 import { fpEntryFor, fpParam, isFpPrivate, isFpReadOnlyLib, onFootprintOpened, privateText } from "./fpedit";
 import { editorDocs, firstDoc, rootSchematicOf, topLevelSheetsOf, type TopLevelSheet } from "./bootpick";
 import { closeHostedDoc, isHostedDoc, isShellView, openHostedDoc } from "./dochost";
-import { bindPcb, boundPcb, installPathScope, pcbBoundBefore, unbindPcb, viewOf } from "./pcbscope";
+import { PCB_BOUND_EVENT, bindPcb, boundPcb, installPathScope, pcbBoundBefore, unbindPcb, viewOf } from "./pcbscope";
 import { cadEnabled } from "../../../shared/cad";
 import { HOME_TAB, pcbOfDoc, pcbsOf, type Pcb } from "../../../platform/doctabs/pcbs";
 import { offerWrlMigrationOnLoad } from "./pcbdialogs/migrate-3d-models";
@@ -480,9 +480,13 @@ function enterPcb(pcb: Pcb<DocEntry>, docId: string): boolean {
   const how = bindPcb(pid, pcb);
   if (how === "reload") { location.assign(`/p/${pid}/edit?doc=${encodeURIComponent(docId)}`); return false; }
   if (how === "bound") {
-    // nothing of a project file or of custom rules has been read for this PCB yet
-    E.proSettings = null; E.druText = null;
+    // nothing of a project file, custom rules or the hierarchy has been read for this PCB yet (the caches keyed
+    // on pcbscope's scopeKey start afresh by themselves)
+    E.proSettings = null; E.druText = null; hierarchyLearned = null;
+    // what is remembered by a sheet's path (relative to the PCB's folder, so another PCB may have the same one)
+    sheetNames.clear(); sheetPages.clear(); sheetHumanPaths.clear();
     applyProjectDocs(allDocs());
+    window.dispatchEvent(new CustomEvent(PCB_BOUND_EVENT, { detail: { projectId: pid, key: pcb.key } }));
   }
   return true;
 }
@@ -656,15 +660,18 @@ async function refreshFromGithub(result: GithubPullResult): Promise<void> {
 
 export function rootSchematic(): DocEntry | undefined {
   const pro = state.project!.docs.find((d) => d.docType === "kicad_pro");
-  if (pro && E.proSettings === null) { E.proSettings = ""; api(`/api/docs/${pro.docId}/content`).then((t) => { E.proSettings = typeof t === "string" ? t : JSON.stringify(t); if (CollabTools.pcb && CollabTools.pcb.setDesignSettings) { try { CollabTools.pcb.setDesignSettings(E.proSettings); } catch (e) { /* module without rules */ } }
+  // a file read for one PCB lands only while that PCB is still bound (another may have been opened meanwhile)
+  const proHere = (): boolean => !!state.project && state.project.docs.some((d) => d.docId === pro!.docId);
+  if (pro && E.proSettings === null) { E.proSettings = ""; api(`/api/docs/${pro.docId}/content`).then((t) => { if (!proHere()) return; E.proSettings = typeof t === "string" ? t : JSON.stringify(t); if (CollabTools.pcb && CollabTools.pcb.setDesignSettings) { try { CollabTools.pcb.setDesignSettings(E.proSettings); } catch (e) { /* module without rules */ } }
     // the title block's last resolver arrives with this file, so a sheet already on screen needs a repaint; the
     // file's top-level sheets may name another root, so the hierarchy is learned again
     hierarchyLearned = null; void learnHierarchy().then(() => { if (E.kdoc) { applySheetContext(E.kdoc); requestRender(); } });
     publishDocs();
-    if (E.kdoc) { applySheetContext(E.kdoc); requestRender(); } }).catch(() => { E.proSettings = ""; }); }
+    if (E.kdoc) { applySheetContext(E.kdoc); requestRender(); } }).catch(() => { if (proHere()) E.proSettings = ""; }); }
   // the custom rules (.kicad_dru) the PCB tools resolve length / skew constraints from
   const dru = state.project!.docs.find((d) => d.docType === "design_rules");
-  if (dru && E.druText === null) { E.druText = ""; api(`/api/docs/${dru.docId}/content`).then((t) => { E.druText = typeof t === "string" ? t : ""; }).catch(() => { E.druText = ""; }); }
+  const druHere = (): boolean => !!state.project && state.project.docs.some((d) => d.docId === dru!.docId);
+  if (dru && E.druText === null) { E.druText = ""; api(`/api/docs/${dru.docId}/content`).then((t) => { if (druHere()) E.druText = typeof t === "string" ? t : ""; }).catch(() => { if (druHere()) E.druText = ""; }); }
   return topLevelSchematics()[0]?.doc || rootSchematicOf(state.docs!, state.project!.docs);
 }
 

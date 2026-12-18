@@ -11,11 +11,12 @@
 //      way out and takes it off the answer on the way back.  The shell's own requests carry project paths and go
 //      through `rawFetch()`, which is the browser's.
 //
-// ONE PCB PER PAGE.  The editor keeps much about "the project" in module state (the project file's settings,
-// the hierarchy it learned, net names, library caches), keyed by project at most.  Rather than trust every one of
-// those to notice that the PCB under them changed, opening a different PCB of a project this page has already
-// bound loads the page again at that document (`bindPcb` answers "reload").  Moving between the views of one
-// PCB, and between a PCB and a part studio, an assembly or Home, stays in the page.
+// SWITCHING PCBs IN THE PAGE.  The editor keeps some of what it learns about "the project" in module state (the
+// project file's settings, the hierarchy it read, the sheets' nets, the open-time cleanup).  Those caches key on
+// `scopeKey()`, the project AND the bound PCB, so opening another PCB of the project starts them afresh without a
+// page load (`bindPcb` answers "bound" and the caller drops what it holds of the project file and custom rules).
+// Only a PCB that was renamed or moved under the page (`stale`) still loads the page again, since the editor
+// remembers sheets by path.
 import { fullPath, pcbsOf, relativePath, scopedDocs, type Pcb } from "../../../platform/doctabs/pcbs";
 import type { DocEntry } from "../../../shared/store";
 import "../../../platform/documents/rawfetch";   // declares window.__junctionRawFetch
@@ -23,30 +24,42 @@ import "../../../platform/documents/rawfetch";   // declares window.__junctionRa
 export interface BoundPcb { projectId: string; key: string; dir: string; name: string }
 
 let bound: BoundPcb | null = null;
-/** the PCB each project was first bound to on this page */
-const first = new Map<string, string>();
+/** the PCB each project was last bound to on this page */
+const last = new Map<string, string>();
 
 /** projects whose bound PCB was renamed or moved under this page: what the editor remembers by path is out of date */
 const stale = new Set<string>();
 
 export function boundPcb(): BoundPcb | null { return bound; }
 
-/** The PCB of a project this page worked on before (the key of the first one bound), if any. */
-export function pcbBoundBefore(projectId: string): string | undefined { return first.get(projectId); }
+/** Window event when the editor starts on a PCB (the first of the page, or another of the project): a cache that
+ *  holds what one PCB's files say, keyed by name or path rather than by `scopeKey`, empties itself on it. */
+export const PCB_BOUND_EVENT = "kc-pcb-bound";
+
+/**
+ * What a cache of "the project" keys on: the project and the PCB bound in it.  It changes when another PCB of the
+ * same project is opened in the page, so a cache that compares it starts afresh exactly as on a project change.
+ */
+export function scopeKey(projectId: string | null | undefined): string {
+  if (!projectId) return "";
+  return bound && bound.projectId === projectId ? projectId + "#" + bound.key : projectId;
+}
+
+/** The PCB of a project this page worked on before (the key of the last one bound), if any. */
+export function pcbBoundBefore(projectId: string): string | undefined { return last.get(projectId); }
 
 /** A project is being opened: nothing is bound until a PCB of it is. */
 export function unbindPcb(): void { bound = null; }
 
 /**
- * Work on `pcb` from now on.  "reload" when this page has already worked on another PCB of the project: the
- * caller loads the page again at the document it wanted, and nothing here changed.
+ * Work on `pcb` from now on.  "bound" when it is a different PCB (or the first): the caller drops what it holds
+ * of the previous one.  "reload" only when the PCB on screen was renamed or moved under the page: the caller loads
+ * the page again at the document it wanted, and nothing here changed.
  */
 export function bindPcb(projectId: string, pcb: Pcb): "bound" | "same" | "reload" {
   if (stale.has(projectId)) return "reload";
   if (bound && bound.projectId === projectId && bound.key === pcb.key) { bound.dir = pcb.dir; bound.name = pcb.name; return "same"; }
-  const was = first.get(projectId);
-  if (was && was !== pcb.key) return "reload";
-  first.set(projectId, pcb.key);
+  last.set(projectId, pcb.key);
   bound = { projectId, key: pcb.key, dir: pcb.dir, name: pcb.name };
   return "bound";
 }

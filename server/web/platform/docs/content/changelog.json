@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-18",
+    "date": "2026-12-18",
+    "items": [
+      { "title": "Switch between PCBs without a reload", "summary": "In a project with several PCBs, clicking another PCB's tab now swaps the editor over in place, like moving between a PCB's Schematic and Board, instead of loading the whole page again. Each PCB still reads only its own project file, rules, sheets and libraries.", "doc": "getting-started/first-project" }
+    ]
+  },
+  {
     "id": "2026-12-12",
     "date": "2026-12-12",
     "items": [

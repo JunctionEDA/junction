@@ -14,6 +14,7 @@ import type { DiffPairDim, LayerPairPreset, PcbSizes, SizeUnits, ViaDim } from "
 import type { RoutingState } from "../../../shared/store";
 import { setToggles, state, store } from "./appstore";
 import { E } from "./state";
+import { scopeKey } from "./pcbscope";
 import { runModuleAction, toolCtx } from "./tools";
 import { openBoardSetup } from "./pcbdialogs/board-setup";
 import { saveProjectFile as writeProjectFile } from "./projectfile";
@@ -33,7 +34,8 @@ let lastToggles = "";
 
 interface ProjectDoc { docId: string; docType: string; path: string }
 const projectDocs = (): ProjectDoc[] => (state.project && Array.isArray((state.project as { docs?: ProjectDoc[] }).docs) ? (state.project as { docs: ProjectDoc[] }).docs : []);
-const projectId = (): string | null => (state.project ? String((state.project as { projectId: string }).projectId) : null);
+// the project and its bound PCB (pcbscope.ts): opening another PCB of the project reads its project file afresh
+const projectId = (): string | null => (state.project ? scopeKey(String((state.project as { projectId: string }).projectId)) : null);
 const proDoc = (): ProjectDoc | null => projectDocs().find((d) => d.docType === "kicad_pro") || null;
 const isBoard = (): boolean => !!E.kdoc && !isSch() && state.view === "editor";
 const units = (): SizeUnits => (E.units === "in" || E.units === "mil" ? E.units : "mm");

@@ -9,6 +9,7 @@ import { store } from "../appstore";
 import { requestRender } from "../view";
 import { enterSheet, findSheetDoc, readSavedSchematic, openDoc, publishDocs, rootSchematic, topLevelSchematics, topLevelSheetsChanged } from "../doc";
 import { E } from "../state";
+import { scopeKey } from "../pcbscope";
 import { api, toast } from "../util";
 import { selectionIds } from "../gestures";
 import { applyHighlight, currentInstance, preferInstance } from "../schnets";
@@ -41,19 +42,19 @@ export function schDocs(): DocEntryLite[] { return openDocs().filter((d) => d.do
 
 /** Read the sheets that are not open (again after `stale`), then rebuild the tree. */
 export async function loadSheets(stale?: string | null, remote = false): Promise<void> {
-  if (cacheProject !== projectId()) { cache.clear(); pending.clear(); cacheProject = projectId(); }
+  if (cacheProject !== scopeKey(projectId())) { cache.clear(); pending.clear(); cacheProject = scopeKey(projectId()); }
   if (stale) {
     pending.delete(stale);
     if (!remote && live && live.docId === stale && stale !== currentDocId()) cache.set(stale, { doc: live.doc, sheets: sheetsOf(live.doc), page: String((live.doc as unknown as { pageNumber?: string }).pageNumber || "1") });
     else cache.delete(stale);
   }
-  const pid = projectId();
+  const pid = scopeKey(projectId());
   const want = schDocs().filter((d) => d.docId !== currentDocId() && !cache.has(d.docId));
   await Promise.all(want.map(({ docId }) => {
     const inFlight = pending.get(docId);
     if (inFlight) return inFlight;
     const request = readSavedSchematic(docId).then((doc) => {
-      if (doc && pid === projectId() && pending.get(docId) === request) {
+      if (doc && pid === scopeKey(projectId()) && pending.get(docId) === request) {
         cache.set(docId, { doc, sheets: sheetsOf(doc), page: String((doc as KDoc & { pageNumber?: string }).pageNumber || "1") });
       }
     }).catch(() => { /* unreadable sheet: it shows without children */ }).finally(() => {

@@ -17,6 +17,7 @@ import { findSheetDoc, openDoc, readSavedSchematic, rootSchematic, topLevelSchem
 import { NL } from "./pcbdialogs/canvas";
 import { liveDocument, projectDocs, type ProjectDocInfo } from "./projectfile";
 import { E } from "./state";
+import { scopeKey } from "./pcbscope";
 import { toolCtx } from "./tools";
 
 const SN = (): typeof schNets => (KiCadCanvas as unknown as { schNets: typeof schNets }).schNets;
@@ -47,7 +48,7 @@ interface Cached { file: SheetFile; at: number }
 const sheets = new Map<string, Cached>();   // docId -> the sheet as last read (the open one is always taken live)
 let sheetsProject = "", loading: Promise<void> | null = null, loadedVer = 0, lastLive: { docId: string; doc: KDoc } | null = null;
 const STALE_MS = 30000;
-const projectKey = (): string => { const p = state.project as { projectId?: string } | null; return (p && p.projectId) || ""; };
+const projectKey = (): string => { const p = state.project as { projectId?: string } | null; return scopeKey(p && p.projectId); };
 const schDocs = (): ProjectDocInfo[] => projectDocs().filter((d) => d.docType === "kicad_sch");
 const curEntry = (): ProjectDocInfo | null => ((state as { doc?: ProjectDocInfo | null }).doc) || null;
 

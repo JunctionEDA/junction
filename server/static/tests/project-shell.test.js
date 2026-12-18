@@ -141,12 +141,20 @@ test("the editor's two requests that carry a path are put under the PCB's folder
   assert.equal(S.outgoingPath("Motor driver", "../../x"), null);
   assert.equal(S.outgoingPath("", "fp-lib-table"), "fp-lib-table", "a PCB at the root: untouched");
   assert.equal(S.incomingPath("Motor driver", "Motor driver/sub/new.kicad_sch"), "sub/new.kicad_sch");
-  // binding: one PCB per page; another PCB of the same project means the page loads again
+  // binding: another PCB of the same project is bound in the page (no reload), and the caches' key follows it
   const docs = multi(), pcbs = P.pcbsOf(docs, "Rover");
   assert.equal(S.bindPcb("proj", pcbs[0]), "bound");
   assert.equal(S.bindPcb("proj", pcbs[0]), "same");
-  assert.equal(S.bindPcb("proj", pcbs[1]), "reload");
-  assert.equal(S.boundPcb().key, pcbs[0].key, "a refused binding changes nothing");
+  const key0 = S.scopeKey("proj");
+  assert.equal(S.bindPcb("proj", pcbs[1]), "bound");
+  assert.equal(S.boundPcb().key, pcbs[1].key);
+  assert.equal(S.pcbBoundBefore("proj"), pcbs[1].key, "the PCB worked on last");
+  assert.notEqual(S.scopeKey("proj"), key0, "project caches start afresh on another PCB");
+  assert.equal(S.scopeKey("elsewhere"), "elsewhere");
+  const v1 = S.viewOf(docs, "proj", "Rover");
+  assert.equal(v1.pcb.key, pcbs[1].key);
+  assert.ok(v1.docs.every((d) => !pcbs[0].docs.some((o) => o.docId === d.docId)));
+  assert.equal(S.bindPcb("proj", pcbs[0]), "bound", "and back again");
   const v = S.viewOf(docs, "proj", "Rover");
   assert.equal(v.pcb.key, pcbs[0].key);
   assert.ok(v.docs.every((d) => !pcbs[1].docs.some((o) => o.docId === d.docId)));

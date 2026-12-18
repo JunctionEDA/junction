@@ -19,6 +19,7 @@ import { messageText } from "../../../../shared/units";
 import { applyNetlistChains, netlistChainsOf } from "../netchains";
 import { applyDesignBlockLayoutsToGroups } from "./multichannel";
 import { engineNetlistUpdate, engineUsable, schEngineJob, schEngineUsable, type EngineNetlistAnswer } from "../../engine/bridge";
+import { PCB_BOUND_EVENT } from "../pcbscope";
 
 interface SchModuleInternals { _?: { symbolPins(doc: KDoc, item: KItem): { x: number; y: number; number: string; name: string; type: string; hidden: boolean }[]; isPowerSymbol(doc: KDoc, libId: string): boolean } }
 const SCH_IU = 10000;
@@ -76,6 +77,8 @@ export async function projectNetlist(): Promise<{ netlist: Netlist; root: string
 
 // ---------------------------------------------------------------- the footprint library (optional service)
 export const libCache = new Map<string, SNode | "missing" | null>();
+// a PCB's own libraries (its fp-lib-table, its .pretty folders) answer first, so another PCB starts afresh
+if (typeof window !== "undefined") window.addEventListener(PCB_BOUND_EVENT, () => libCache.clear());
 let libAvailable: boolean | null = null;
 /** Fetch the library footprints a plan may need; null entries mean "no library service". */
 export async function fetchFootprints(fpids: string[]): Promise<void> {
