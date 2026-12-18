@@ -50,7 +50,7 @@
     "name": "cad_get_features",
     "title": "Read a part studio",
     "write": false,
-    "description": "The feature tree of a part studio, in build order: each feature's index, id, name, type, parameters, whether it is suppressed, and its state after a rebuild by the modelling kernel (ok, warning, error with the reason and a hint, suppressed or rolled-back). Also where the rollback bar is, the variables with their values, and the bodies the features make with their volume, mass, centre of mass and bounding box (millimetres, grams). feature: one feature in full instead (a sketch with every entity and constraint, how many closed regions it has and whether it is fully defined; what uses the feature). compact: true leaves parameters out (a tree of over 40 features is compact unless you page it with offset and limit). A sketch's geometry is summarised as counts unless entities is true. Call this before changing a part studio and whenever you need to know whether it builds.",
+    "description": "The feature tree of a part studio, in build order: each feature's index, id, name, type, parameters, whether it is suppressed, and its state after a rebuild by the modelling kernel (ok, warning, error with the reason and a hint, suppressed or rolled-back). Also where the rollback bar is, the variables with their values, and the bodies the features make with their volume, mass, centre of mass and bounding box (millimetres, grams; the box is exact, from the solid's surfaces, not its display mesh). feature: one feature in full instead (a sketch with every entity and constraint, how many closed regions it has and whether it is fully defined; what uses the feature). compact: true leaves parameters out (a tree of over 40 features is compact unless you page it with offset and limit). A sketch's geometry is summarised as counts unless entities is true. Call this before changing a part studio and whenever you need to know whether it builds.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -72,7 +72,7 @@
     "name": "cad_get_bodies",
     "title": "Measure the bodies",
     "write": false,
-    "description": "The solid bodies of a part studio as the kernel built them: volume (mm3), surface area (mm2), centre of mass, bounding box, material and mass (grams, when the part has a material), and how many faces and edges each has. With names: true also the stable name of every face and edge, which is what a feature's reference ({ kind, body, name }) and a sketch on a face take; cad_find_geometry is the better way to find one face or edge. Use it to check a dimension, a volume or a mass after an edit.",
+    "description": "The solid bodies of a part studio as the kernel built them: volume (mm3), surface area (mm2), centre of mass, exact bounding box (from the solid's surfaces, not its display mesh), material and mass (grams, when the part has a material), and how many faces and edges each has. With names: true also the stable name of every face and edge, which is what a feature's reference ({ kind, body, name }) and a sketch on a face take; cad_find_geometry is the better way to find one face or edge. Use it to check a dimension, a volume or a mass after an edit.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -161,7 +161,7 @@
     "name": "cad_measure",
     "title": "Measure",
     "write": false,
-    "description": "Measure a part studio or an assembly. With nothing but the document: every body's (or instance's) volume, mass and centre of mass, and the total with its overall bounding box. items: up to 12 faces, edges or vertices, each { kind, body | instance, name } or { kind, body | instance, pick }: what each is (area, length, radius, position), and for exactly two what they say together: the shortest distance and where, centre to centre, the angle between them, the distance between parallel faces or axes. between: [a, b], two bodies or instances by name: the smallest gap between them and where it is (0 when they touch or overlap). Millimetres, degrees, grams; in an assembly positions are in assembly space as placed.",
+    "description": "Measure a part studio or an assembly. With nothing but the document: every body's (or instance's) volume, mass and centre of mass, and the total with its overall bounding box (exact, of each solid where it stands). items: up to 12 faces, edges or vertices, each { kind, body | instance, name } or { kind, body | instance, pick }: what each is (area, length, radius, position), and for exactly two what they say together: the shortest distance and where, centre to centre, the angle between them, the distance between parallel faces or axes. between: [a, b], two bodies or instances by name: the smallest gap between them and where it is (0 when they touch or overlap). Millimetres, degrees, grams; in an assembly positions are in assembly space as placed.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -274,6 +274,100 @@
         "name": { "type": "string", "description": "The part studio's name, for example \"Bracket\". \"Part Studio N\" when omitted." }
       },
       "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "cad_remove_documents",
+    "title": "Remove whole 3D documents",
+    "write": true,
+    "description": "Remove whole documents from a project: part studios (.jpart), assemblies (.jasm) and stored 3D models (.step, .stp), by their exact paths as get_project lists them (letter case included; a near miss is refused with what is there). Not for a feature (cad_edit_features delete) or an assembly instance (cad_edit_assembly delete). Before anything moves, every other part studio, assembly, system and harness of the project is read as it stands, and every board, footprint and schematic as stored, and each one that names a document being removed (an assembly's instance of a part studio, a part studio importing a STEP model, a footprint's 3D model) is listed in dependents; the removal is refused while there are any, unless they are removed in the same call or force is given. dry_run lists the documents and dependents and changes nothing: call it first and show the person. By default the documents go to the project's trash with their history, comments and ids, and cad_trash restore brings the whole batch back; permanent: true with confirm: true (only once the person agreed) deletes for good. A batch of up to 100 paths is one step: all or nothing.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Exact paths of the documents to remove (\"Lid.jpart\", \"Arm/Arm.jasm\", \"models/M3.step\")."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Say what would be removed and what names it; change nothing."
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Remove although other documents name what is removed (they will show it as missing)."
+        },
+        "permanent": {
+          "type": "boolean",
+          "description": "Delete for good instead of the trash (needs confirm)."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "With permanent: true once the person agreed to a deletion that cannot be undone."
+        }
+      },
+      "required": [
+        "project",
+        "paths"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "cad_trash",
+    "title": "The project's trash of removed documents",
+    "write": true,
+    "description": "The documents removed from a project with cad_remove_documents or create_pcb action remove, kept with their history. list (default): each batch with when, by whom and its documents' original paths. restore: a batch (or only some of its paths) back where it was, with its history and id, so assemblies and imports that named it work again; refused when a document now stands at that path. dry_run with restore says what would come back. purge: delete a batch (or all: true) for good; needs confirm: true, only once the person agreed.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "restore",
+            "purge"
+          ],
+          "description": "list (default), restore or purge."
+        },
+        "batch": {
+          "type": "string",
+          "description": "restore, purge: the batch id cad_remove_documents returned or list shows."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "restore: only these original paths of the batch."
+        },
+        "all": {
+          "type": "boolean",
+          "description": "purge: everything in the trash."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "restore: say what would come back; change nothing."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "purge: true once the person agreed."
+        }
+      },
+      "required": [
+        "project"
+      ],
       "additionalProperties": false
     }
   }

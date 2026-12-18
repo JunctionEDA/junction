@@ -197,7 +197,7 @@ pub async fn list_projects_for_user(pool: &PgPool, user_id: i64) -> DbResult<Vec
                 p.public,
                 (p.owner_id = $1 OR perm.role = 'editor' OR tm.role IN ('owner', 'admin')
                  OR (tm.role = 'member' AND t.member_role = 'editor') OR p.viewers_can_copy) AS can_copy,
-                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id) AS doc_count,
+                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id AND d.path NOT LIKE '.trash.collab/%') AS doc_count,
                 (SELECT COUNT(*) FROM permissions m WHERE m.project_id = p.id AND m.user_id IS NOT NULL AND m.user_id <> p.owner_id) AS member_count,
                 EXISTS (SELECT 1 FROM project_stars st
                         WHERE st.project_id = p.id AND st.user_id = $1) AS starred,
@@ -289,7 +289,7 @@ pub struct GalleryEntry {
 pub async fn list_public_projects(pool: &PgPool, limit: i64) -> DbResult<Vec<GalleryEntry>> {
     sqlx::query_as::<_, GalleryEntry>(
         "SELECT p.id, p.name, p.description, u.login AS owner_login, u.avatar_url AS owner_avatar_url,
-                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id) AS doc_count,
+                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id AND d.path NOT LIKE '.trash.collab/%') AS doc_count,
                 GREATEST(
                     p.created_at,
                     COALESCE((SELECT MAX(o.created_at) FROM ops o
@@ -360,7 +360,7 @@ pub struct TrashedProject {
 pub async fn list_trash(pool: &PgPool, owner_id: i64) -> DbResult<Vec<TrashedProject>> {
     sqlx::query_as::<_, TrashedProject>(
         "SELECT p.id, p.name, p.deleted_at,
-                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id) AS doc_count
+                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id AND d.path NOT LIKE '.trash.collab/%') AS doc_count
          FROM projects p
          WHERE p.owner_id = $1 AND p.deleted_at IS NOT NULL AND p.parent_id IS NULL
          ORDER BY p.deleted_at DESC",
@@ -594,7 +594,8 @@ pub async fn get_document(pool: &PgPool, id: Uuid) -> DbResult<Option<Document>>
 
 pub async fn project_documents(pool: &PgPool, project_id: Uuid) -> DbResult<Vec<Document>> {
     sqlx::query_as::<_, Document>(
-        "SELECT id, project_id, path, doc_type FROM documents WHERE project_id = $1 ORDER BY path",
+        // a document in the project's trash (doc_trash.rs) is not part of it until restored
+        "SELECT id, project_id, path, doc_type FROM documents WHERE project_id = $1 AND path NOT LIKE '.trash.collab/%' ORDER BY path",
     )
     .bind(project_id)
     .fetch_all(pool)

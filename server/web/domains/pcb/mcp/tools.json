@@ -42,6 +42,58 @@
     }
   },
   {
+    "name": "create_pcb",
+    "title": "Create a PCB in a project",
+    "write": true,
+    "description": "Add another, independent PCB to a project: a KiCad project in a folder of its own named after the PCB (<name>/<name>.kicad_pro, <name>/<name>.kicad_sch, <name>/<name>.kicad_pcb), blank, as the Home tab's New PCB makes one. Each PCB has its own references, nets, rules and libraries; a project can hold many. Idempotent: the same name again returns the same exact document paths (and makes any of the three that are missing) instead of a second folder; a folder that already holds another KiCad project, or the same name in another letter case, is refused. Returns the exact paths and how to address them in every design tool (document \"<name>/schematic\", \"<name>/board\"). dry_run says what would be made. action list: the project's PCBs with their exact paths. action remove: the PCB's whole folder goes to the project's trash (history kept; cad_trash restore brings it back), refused once anything in it was edited unless force; permanent with confirm deletes for good. Use create_project for a new project, this for more boards in one.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "list",
+            "remove"
+          ],
+          "description": "create (default), list or remove."
+        },
+        "name": {
+          "type": "string",
+          "description": "The PCB's name: its folder and its files' stem (\"Motor driver\")."
+        },
+        "folder": {
+          "type": "string",
+          "description": "A folder to put the PCB's folder in (default the project's root)."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Say what would be made or removed; change nothing."
+        },
+        "force": {
+          "type": "boolean",
+          "description": "remove: although the PCB was edited, or other documents name it."
+        },
+        "permanent": {
+          "type": "boolean",
+          "description": "remove: delete for good instead of the trash (needs confirm)."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "remove with permanent: true once the person agreed."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "get_design_guide",
     "title": "Design guide",
     "write": false,

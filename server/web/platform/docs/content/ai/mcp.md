@@ -35,6 +35,8 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | Tool | Does |
 |---|---|
 | `list_projects`, `get_project`, `create_project` | Find and make projects |
+| `create_pcb` | Another blank PCB in a project, in a folder of its own: the same name again returns the same exact paths; list; remove to the trash |
+| `cad_remove_documents`, `cad_trash` | Remove whole part studios, assemblies and STEP models by exact path, with what still uses them listed first; restore from or purge the project's trash |
 | `get_design_overview`, `get_board_info`, `list_components`, `list_nets`, `get_component`, `get_items`, `get_geometry`, `trace_net` | Read the design |
 | `render_view` | A picture of a sheet or the board, scoped to an area, parts, nets or what a person is looking at |
 | `highlight`, `get_selection` | Point at things on your canvas; read what you selected |

@@ -40,6 +40,17 @@ export function qualityFor(k: Kernel, body: Body): MeshQuality {
   };
 }
 
+/** The tight box of a shape from its exact geometry, [xmin, ymin, zmin, xmax, ymax, zmax]; null when it has none. */
+export function exactBox(k: Kernel, shape: unknown): BodyMesh["bbox"] | null {
+  const oc = k.oc as any; const box = new oc.Bnd_Box();
+  try {
+    oc.BRepBndLib.AddOptimal(shape, box, false, false);
+    if (box.IsVoid()) return null;
+    const b: BodyMesh["bbox"] = [box.GetXMin(), box.GetYMin(), box.GetZMin(), box.GetXMax(), box.GetYMax(), box.GetZMax()];
+    return b.every((v) => Number.isFinite(v)) ? b : null;
+  } catch (e) { return null; } finally { box.delete(); }
+}
+
 export function tessellate(k: Kernel, body: Body, q: MeshQuality = qualityFor(k, body)): BodyMesh {
   const oc = k.oc as any;
   const heap = (): ArrayBuffer => oc.wasmMemory.buffer;
@@ -83,9 +94,12 @@ export function tessellate(k: Kernel, body: Body, q: MeshQuality = qualityFor(k,
   const vpos = new Float32Array(body.topo.vertices.length * 3);
   body.topo.vertices.forEach((v, i) => { const p = k.vertexPoint(v.shape); vpos[i * 3] = p[0]; vpos[i * 3 + 1] = p[1]; vpos[i * 3 + 2] = p[2]; });
 
-  const bbox: BodyMesh["bbox"] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < positions.length; i += 3) for (let a = 0; a < 3; a++) { const v = positions[i + a]; if (v < bbox[a]) bbox[a] = v; if (v > bbox[a + 3]) bbox[a + 3] = v; }
-  if (!positions.length) bbox.fill(0);
+  // The box is the exact geometry's (BRepBndLib::AddOptimal on the surfaces and curves, no triangles, no tolerance):
+  // the mesh's corners sit on chords, so a 16 mm tube meshed with no vertex on an axis reads 15.955 there.  The
+  // mesh's own box is the fallback when the kernel cannot box the shape.
+  const bbox: BodyMesh["bbox"] = exactBox(k, body.shape) || [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  if (!isFinite(bbox[0])) for (let i = 0; i < positions.length; i += 3) for (let a = 0; a < 3; a++) { const v = positions[i + a]; if (v < bbox[a]) bbox[a] = v; if (v > bbox[a + 3]) bbox[a + 3] = v; }
+  if (!isFinite(bbox[0])) bbox.fill(0);
 
   return { positions, normals, indices, faces, edges, vertices: { names: body.topo.vertices.map((v) => v.name), positions: vpos }, bbox };
 }

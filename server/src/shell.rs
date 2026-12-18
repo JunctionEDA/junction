@@ -180,6 +180,37 @@ pub struct NewPcbRequest {
     /// Which of the three files to make ("kicad_pro", "kicad_sch", "kicad_pcb"); absent: all of them.
     #[serde(default)]
     pub only: Option<Vec<String>>,
+    /// The PCB is `<folder>/<name>` exactly, made idempotently (an assistant's `create_pcb`): the files it has
+    /// already are kept and returned, the missing ones made; never a "name 2" folder.  Refused when the folder holds
+    /// other KiCad files, or a path differs from one of the project's only in letter case.
+    #[serde(default)]
+    pub exact: bool,
+    /// With `exact`: say what would be made and change nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// What an exact PCB folder needs: each of its three files, as `(path, existing doc)`.  Err when the folder is
+/// someone else's KiCad project, or a path is taken in another letter case.
+pub(crate) fn plan_exact_pcb<'a>(docs: &'a [Document], dir: &str, stem: &str) -> Result<Vec<(String, Option<&'a Document>)>, String> {
+    let wanted: Vec<String> = ["kicad_pro", "kicad_sch", "kicad_pcb"].iter().map(|e| format!("{dir}/{stem}.{e}")).collect();
+    let low = dir.to_lowercase();
+    // a file (not a folder) of that name
+    if let Some(d) = docs.iter().find(|d| d.path.to_lowercase() == low) {
+        return Err(format!("this project already has a file “{}”", d.path));
+    }
+    for d in docs.iter().filter(|d| in_folder(&d.path.to_lowercase(), &low)) {
+        if !in_folder(&d.path, dir) {
+            let shown = d.path.get(..dir.len()).unwrap_or(&d.path);
+            return Err(format!("this project has that folder as “{shown}”; use that name"));
+        }
+        // a project file or board directly in the folder that is not this PCB's own: the folder is another PCB
+        let direct = !d.path[dir.len() + 1..].contains('/');
+        if direct && matches!(d.doc_type.as_str(), "kicad_pro" | "kicad_pcb") && !wanted.contains(&d.path) {
+            return Err(format!("the folder “{dir}” already holds another KiCad project ({}); choose another name", d.path));
+        }
+    }
+    Ok(wanted.into_iter().map(|w| { let have = docs.iter().find(|d| d.path == w); (w, have) }).collect())
 }
 
 /// POST /api/projects/{id}/pcbs {name}: a new PCB, as a KiCad project in a folder of its own.
@@ -195,6 +226,38 @@ pub async fn create_pcb(
     let docs = persist::project_documents(&state.pool, id).await?;
     if docs.len() + 3 > MAX_FILES {
         return Err(AppError::BadRequest(format!("too many files (max {MAX_FILES})")));
+    }
+    if req.exact {
+        let dir = if parent.is_empty() { name.clone() } else { format!("{parent}/{name}") };
+        let stem = req.stem.as_deref().and_then(folder_name).unwrap_or_else(|| name.clone());
+        let plan = plan_exact_pcb(&docs, &dir, &stem).map_err(AppError::BadRequest)?;
+        let missing = plan.iter().filter(|(_, have)| have.is_none()).count();
+        if docs.len() + missing > MAX_FILES {
+            return Err(AppError::BadRequest(format!("too many files (max {MAX_FILES})")));
+        }
+        let stubs = pcb_stub_files(&stem);
+        let mut out = Vec::new();
+        let mut first = None;
+        for (path, have) in plan {
+            if let Some(d) = have {
+                out.push(json!({ "docId": d.id, "path": d.path, "docType": d.doc_type, "existing": true }));
+                continue;
+            }
+            if req.dry_run {
+                out.push(json!({ "path": path, "docType": doc_type_for(&path), "existing": false }));
+                continue;
+            }
+            let file = path.rsplit('/').next().unwrap_or(&path).to_string();
+            let content = stubs.iter().find(|(f, _)| *f == file).map(|(_, c)| c.clone()).unwrap_or_default();
+            let doc = persist::create_document(&state.pool, id, &path, doc_type_for(&path)).await?;
+            persist::insert_snapshot(&state.pool, doc.id, 0, &content, None, Some(user.id)).await?;
+            first.get_or_insert(doc.id);
+            out.push(json!({ "docId": doc.id, "path": doc.path, "docType": doc.doc_type, "existing": false }));
+        }
+        if let Some(first) = first {
+            notify_docs(&state, id, &user, "added", first, &dir, "folder", None).await;
+        }
+        return Ok(Json(json!({ "dir": dir, "name": stem, "docs": out, "created": missing > 0 && !req.dry_run, "dry_run": req.dry_run })).into_response());
     }
     let dir = free_folder(&docs, &parent, &name);
     // the files are named like the folder, as KiCad names a new project's
@@ -404,7 +467,7 @@ pub async fn files(
            LEFT JOIN users su ON su.id = s.uploader_id
            LEFT JOIN LATERAL (SELECT created_at, author_id FROM ops WHERE doc_id = d.id ORDER BY seq DESC LIMIT 1) o ON true
            LEFT JOIN users ou ON ou.id = o.author_id
-          WHERE d.project_id = $1 ORDER BY d.path",
+          WHERE d.project_id = $1 AND d.path NOT LIKE '.trash.collab/%' ORDER BY d.path",
     )
     .bind(id)
     .fetch_all(&state.pool)
@@ -453,6 +516,23 @@ mod tests {
         assert_eq!(clean_folder("/a/b/").as_deref(), Some("a/b"));
         assert_eq!(clean_folder("").as_deref(), Some(""));
         assert!(clean_folder("a/../b").is_none() && clean_folder("x.collab/y").is_none());
+    }
+
+    #[test]
+    fn an_exact_pcb_is_made_once_and_never_beside_another() {
+        let docs = vec![doc("A/A.kicad_pro"), doc("A/A.kicad_sch"), doc("B/other.kicad_pro"), doc("lid.jpart"), doc("Lid/x.jpart")];
+        // half made: the two it has are kept, the board is missing
+        let plan = plan_exact_pcb(&docs, "A", "A").unwrap();
+        assert_eq!(plan.iter().map(|(p, h)| (p.as_str(), h.is_some())).collect::<Vec<_>>(),
+                   [("A/A.kicad_pro", true), ("A/A.kicad_sch", true), ("A/A.kicad_pcb", false)]);
+        // a new one
+        assert!(plan_exact_pcb(&docs, "C", "C").unwrap().iter().all(|(_, h)| h.is_none()));
+        // another PCB's folder, a file of that name, the same folder in another case
+        assert!(plan_exact_pcb(&docs, "B", "B").is_err());
+        assert!(plan_exact_pcb(&docs, "lid.jpart", "lid.jpart").is_err());
+        assert!(plan_exact_pcb(&docs, "a", "a").is_err());
+        // a folder of CAD files can take a PCB beside them
+        assert!(plan_exact_pcb(&docs, "Lid", "Lid").is_ok());
     }
 
     #[test]

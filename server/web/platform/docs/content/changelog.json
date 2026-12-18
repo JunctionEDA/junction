@@ -3,7 +3,10 @@
     "id": "2026-12-18",
     "date": "2026-12-18",
     "items": [
-      { "title": "Switch between PCBs without a reload", "summary": "In a project with several PCBs, clicking another PCB's tab now swaps the editor over in place, like moving between a PCB's Schematic and Board, instead of loading the whole page again. Each PCB still reads only its own project file, rules, sheets and libraries.", "doc": "getting-started/first-project" }
+      { "title": "Switch between PCBs without a reload", "summary": "In a project with several PCBs, clicking another PCB's tab now swaps the editor over in place, like moving between a PCB's Schematic and Board, instead of loading the whole page again. Each PCB still reads only its own project file, rules, sheets and libraries.", "doc": "getting-started/first-project" },
+      { "title": "Many boards in one project through the MCP", "summary": "An AI connected through the MCP can now add blank PCBs to a project with create_pcb, each in its own folder with its own schematic, board and rules. Asking again with the same name gives back the same files instead of a second copy, and an untouched board can be taken back.", "doc": "ai/mcp" },
+      { "title": "Removing 3D documents safely", "summary": "Part studios, assemblies and STEP models can be removed through the MCP by their exact paths. Anything that still uses them, such as an assembly placing a part or a part importing a model, is listed first. Removed documents go to the project's trash with their history, where they can be restored or deleted for good.", "doc": "ai/mcp" },
+      { "title": "Exact part sizes", "summary": "A part's size is now measured from its exact shape rather than from the mesh drawn on screen, so a 32 mm tube reads 32 mm across in every direction.", "doc": "ai/mcp" }
     ]
   },
   {

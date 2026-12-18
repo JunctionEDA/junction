@@ -3081,6 +3081,41 @@ async function createProject(req: Request): Promise<Reply> {
     note: "An empty project: one schematic sheet and one board. Design it with run_python (sch.build for the schematic, then board.sync, autoplace and route), or edit by edit with apply_changes." } };
 }
 
+/**
+ * create_pcb: another PCB in a project, a KiCad project in a folder of its own (<folder>/<name>/<name>.kicad_pro,
+ * .kicad_sch, .kicad_pcb), as the Home tab's New PCB makes one; idempotent: the same name again returns the same
+ * files (missing ones made), never "name 2".  action remove takes a PCB folder to the project's trash (only while
+ * nothing in it was edited, unless force); list names the project's PCBs with their exact document paths.
+ */
+async function createPcbTool(req: Request): Promise<Reply> {
+  const p = needProject(req); const a = req.args || {};
+  const action = typeof a.action === "string" ? a.action : "create";
+  const all: DocEntry[] = ((await api(`/api/projects/${p.projectId}`)).docs || []) as DocEntry[];
+  const pcbOut = (x: Pcb<DocEntry>) => ({ pcb: x.dir || "(project root)", name: x.name, project_file: x.pro ? x.pro.path : null, schematic: x.schematic ? x.schematic.path : null, board: x.boards[0] ? x.boards[0].path : null,
+    address: x.dir ? { schematic: `${x.dir}/schematic`, board: `${x.dir}/board` } : { schematic: "schematic", board: "board" } });
+  if (action === "list") return { result: { project: p.name, pcbs: pcbsOf(all, p.name).map(pcbOut) } };
+  if (action !== "create" && action !== "remove") throw new ToolError("action is create (default), list or remove.");
+  if (typeof a.name !== "string" || !a.name.trim()) throw new ToolError("name is required: the PCB's name, which is also its folder's.");
+  if (a.dry_run !== true) needWrite(req, p);
+  const parent = typeof a.folder === "string" ? a.folder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") : "";
+  if (action === "remove") {
+    const dir = (parent ? parent + "/" : "") + a.name.trim();
+    const r = await post(`/api/projects/${p.projectId}/docs/remove`, { folder: dir, dry_run: a.dry_run === true, untouched: a.force !== true, force: a.force === true, permanent: a.permanent === true, confirm: a.confirm === true });
+    return { result: Object.assign({ pcb: dir }, r, a.dry_run === true ? { note: "Nothing was removed." } : { note: a.permanent === true ? "Deleted for good." : "Moved to the project's trash with its history: cad_trash restore with this batch brings it back." }) };
+  }
+  const r = await post(`/api/projects/${p.projectId}/pcbs`, { name: a.name, folder: parent, exact: true, dry_run: a.dry_run === true });
+  const docs: any[] = r.docs || [];
+  const of = (t: string) => { const d = docs.find((x) => x.docType === t); return d ? d.path : null; };
+  const made = docs.filter((d) => !d.existing).map((d) => d.path);
+  return { result: {
+    pcb: r.dir, name: r.name, dry_run: a.dry_run === true || undefined,
+    created: a.dry_run === true ? false : made.length > 0, already_existed: made.length === 0 ? true : undefined, would_create: a.dry_run === true ? made : undefined, made: a.dry_run === true ? undefined : made,
+    documents: { project_file: of("kicad_pro"), schematic: of("kicad_sch"), board: of("kicad_pcb") },
+    address: { schematic: `${r.dir}/schematic`, board: `${r.dir}/board` },
+    note: `Pass document as "${r.dir}/schematic" or "${r.dir}/board" (or the exact paths above) to every design tool: each PCB of the project has its own references, nets and rules. Calling again with the same name returns these files. create_pcb action remove takes it back while it is untouched.`,
+  } };
+}
+
 // ---------------------------------------------------------------- constraints: Constraint Manager, clearance matrix, net classes, fab rules
 
 const CM = () => { const c = W.PcbTools && W.PcbTools.constraintManager; if (!c) throw new ToolError("The Constraint Manager is not available."); return c; };
@@ -3455,6 +3490,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   crash_reports: crashReportsTool,
   email_addresses: emailAddressesTool,
   create_project: createProject,
+  create_pcb: createPcbTool,
   // not a person's tool: the server folds a document's journal into a new stored file with it (src/compact.rs)
   fold_ops: async (req) => ({ result: foldOps(K(), String(req.args.docType), String(req.args.file), Array.isArray(req.args.ops) ? req.args.ops : []) }),
   repair_demo_ground: async (req) => ({ result: await repairDemoGround(K(), W.CollabTools.sch._, W.PcbTools, req.args.board, req.args.schematic, req.args.projectFile) }),
@@ -3511,7 +3547,8 @@ async function handle(req: Request): Promise<any> {
   try {
     // the electronics tools see one PCB of the project; the other domains' tools see the whole project
     scope = null;
-    const chosen = TOOLS[req.tool] ? scopeToPcb(req) : null;
+    // create_pcb works on the project's PCBs as a whole
+    const chosen = TOOLS[req.tool] && req.tool !== "create_pcb" ? scopeToPcb(req) : null;
     announce(req);
     let r: Reply;
     try { r = await tool(req); } finally { settleActivity(); }

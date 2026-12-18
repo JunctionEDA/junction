@@ -185,6 +185,22 @@ test("define: true holds the shapes as drawn; the solver finds the sketch fully 
   assert.ok(free.freedoms > 0 && free.fully_defined === false);
 });
 
+test("the bounding box is the exact geometry's, not the mesh's: a 16 mm tube on the right plane reads ±16 on both axes", async () => {
+  // reported from live use: Z read ±15.9553 because no mesh vertex of the circle lay on that axis
+  const doc = emptyDoc();
+  const plan = await staged(doc, [
+    { op: "add", type: "sketch", ref: "s", plane: "right", define: true, shapes: [{ type: "circle", cx: 0, cy: 0, r: 16 }, { type: "circle", cx: 0, cy: 0, r: 14.8 }] },
+    { op: "add", type: "extrude", ref: "b", name: "Tube", params: { profile: "$s", depth: 880 } },
+  ]);
+  apply(doc, plan);
+  const b = await build(doc);
+  assert.deepEqual(b.failed, []);
+  assert.equal(b.bodies.length, 1);
+  const box = Array.from(b.bodies[0].mesh.bbox);
+  const want = [0, -16, -16, 880, 16, 16];
+  box.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-6, `bbox[${i}] ${v}, want ${want[i]} (${box.join(", ")})`));
+});
+
 test("constraints by hand are solved, and a conflict changes nothing and names itself", async () => {
   const solver = await SOLVER.loadSolver();
   const doc = emptyDoc();

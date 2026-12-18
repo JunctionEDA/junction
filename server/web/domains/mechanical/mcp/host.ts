@@ -26,6 +26,7 @@ import { densities, materialOf } from "../document/mass-materials";
 import { partNamesOf } from "../document/part-items";
 import { FEATURES, SERVICES, RegenEngine, resolveRef, type Kernel, type RegenResult } from "../kernel/index";
 import { loadKernel } from "../kernel/load";
+import { exactBox } from "../kernel/tessellate";
 import { faceOutline, sketchDrawing, writeDxf, writeSvg } from "../kernel/ops/exchange-2d";
 import { RESOLUTIONS, meshOf, triangleCount, write3mf, writeGlb, writeObj, writeStlBinary, type MeshPart } from "../kernel/ops/exchange-mesh";
 import { writeBrep, writeStep, type ExportPart } from "../kernel/ops/exchange-step";
@@ -555,7 +556,14 @@ function massOfScene(scene: Scene): { parts: any[]; total: any } {
   if (known && scene.parts.length) total.mass_g = round(mass, 3); else if (scene.parts.length) total.mass_note = `Not every ${scene.partWord} has a material, so there is no total mass. Give each part one in its part studio: cad_edit_features { op: "set_part", body, material }.`;
   if (weight > 0) total.centre_of_mass = c.map((x) => round(x / weight, 3));
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (const p of scene.parts) { const b = placedBox(p.mesh, p.transform); for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], b[i]); hi[i] = Math.max(hi[i], b[i + 3]); } }
+  // exact: the placed shape boxed from its surfaces (a turned instance's mesh box, turned, would be too big)
+  const exactPlaced = (p: ScenePart): number[] | null => {
+    if (!k || !p.shape) return null;
+    if (!p.transform) return exactBox(k, p.shape);
+    let moved: any = null;
+    try { moved = placed(k, p.shape as Shape, p.transform); return exactBox(k, moved); } catch (e) { return null; } finally { try { if (moved) moved.delete(); } catch (e) { /* gone */ } }
+  };
+  for (const p of scene.parts) { const b = exactPlaced(p) || placedBox(p.mesh, p.transform); for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], b[i]); hi[i] = Math.max(hi[i], b[i + 3]); } }
   if (scene.parts.length) total.bbox_mm = { min: lo.map((v) => round(v, 3)), max: hi.map((v) => round(v, 3)), size: [0, 1, 2].map((i) => round(hi[i] - lo[i], 3)) };
   return { parts: out, total };
 }
@@ -703,6 +711,48 @@ async function createStudio(req: McpRequest): Promise<McpReply> {
   const path = freePath(p, req.args.name, ".jpart", "Part Studio");
   await createDocument(req, p, path, newPartStudioText(), DOC_TYPE);
   return { result: { created: path, document: path, note: "An empty part studio. Add a sketch and an extrude with cad_edit_features (cad_reference topic \"guide\" has a part in one call)." } };
+}
+
+// ---------------------------------------------------------------- the tools: removing whole documents
+
+const asList = (v: unknown): string[] => (Array.isArray(v) ? v : typeof v === "string" ? [v] : []).map((x) => String(x));
+
+/** cad_remove_documents: part studios, assemblies and stored 3D models out of the project, to its trash by default (src/doc_trash.rs). */
+async function removeDocuments(req: McpRequest): Promise<McpReply> {
+  const p = needProject(req); const a = req.args || {};
+  const paths = asList(a.paths ?? a.documents);
+  if (!paths.length) throw new McpToolError("paths is required: the exact paths of the part studios (.jpart), assemblies (.jasm) and 3D models (.step, .stp) to remove, as get_project lists them.");
+  if (paths.length > 100) throw new McpToolError("Remove at most 100 documents in one call.");
+  if (a.dry_run !== true) needWrite(req, p);
+  const r = await api(req, `/api/projects/${p.projectId}/docs/remove`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ paths, dry_run: a.dry_run === true, force: a.force === true, permanent: a.permanent === true, confirm: a.confirm === true }) });
+  if (a.dry_run !== true) {
+    for (const d of (r.removed || []) as { docId: string }[]) {
+      const s = open.get(d.docId); if (s) { try { s.close(); } catch (e) { /* gone */ } open.delete(d.docId); }
+      const i = p.docs.findIndex((x) => x.docId === d.docId); if (i >= 0) p.docs.splice(i, 1);
+    }
+  }
+  const note = a.dry_run === true
+    ? ((r.blocked || []).length ? `Nothing was removed. As asked it would be refused: ${(r.blocked as string[]).join("; ")}.` : "Nothing was removed. Call again without dry_run to remove these.")
+    : a.permanent === true ? "Deleted for good." : `In the project's trash with their history; cad_trash { action: "restore", batch: "${r.batch}" } brings them back.`;
+  return { result: Object.assign({}, r, { note }) };
+}
+
+/** cad_trash: what the project's trash holds, restore a batch (or some of it), or purge for good. */
+async function trashTool(req: McpRequest): Promise<McpReply> {
+  const p = needProject(req); const a = req.args || {};
+  const action = typeof a.action === "string" ? a.action : "list";
+  const call = (url: string, body?: unknown) => api(req, url, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (action === "list") return { result: await call(`/api/projects/${p.projectId}/doc-trash`) };
+  if (action !== "restore" && action !== "purge") throw new McpToolError("action is list (default), restore or purge.");
+  if (!(action === "restore" && a.dry_run === true)) needWrite(req, p);
+  if (action === "restore") {
+    if (typeof a.batch !== "string") throw new McpToolError("batch is required: the batch cad_remove_documents returned, or one cad_trash list shows.");
+    const r = await call(`/api/projects/${p.projectId}/doc-trash/restore`, { batch: a.batch, paths: asList(a.paths), dry_run: a.dry_run === true });
+    for (const d of (r.restored || []) as { docId: string; path: string; doc_type: string }[]) if (!p.docs.some((x) => x.docId === d.docId)) p.docs.push({ docId: d.docId, path: d.path, docType: d.doc_type });
+    return { result: r };
+  }
+  return { result: await call(`/api/projects/${p.projectId}/doc-trash/purge`, { batch: typeof a.batch === "string" ? a.batch : undefined, all: a.all === true, confirm: a.confirm === true }) };
 }
 
 // ---------------------------------------------------------------- the tools: measuring and checking
@@ -1072,6 +1122,8 @@ export const MECHANICAL_TOOLS: McpDomainTools = {
     cad_export: exportTool,
     cad_import: importTool,
     cad_create_part_studio: createStudio,
+    cad_remove_documents: removeDocuments,
+    cad_trash: trashTool,
   },
   undo,
   sweep(idleMs: number): void {
