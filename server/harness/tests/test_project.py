@@ -105,7 +105,7 @@ class Blinker(unittest.TestCase):
             parts={"U1": {"lib": reg}, "C1": {"lib": "Device:C", "value": "1uF", "footprint": "Capacitor_SMD:C_0402_1005Metric"},
                    "C2": {"lib": "Device:C", "value": "1uF", "footprint": "Capacitor_SMD:C_0402_1005Metric"}},
             nets={"VBUS": ["U1.VIN", "U1.EN", "C1.1"], "+3V3": ["U1.VOUT", "C2.1"], "GND": ["U1.GND", "C1.2", "C2.2"]},
-            no_connect=["U1.NC"])
+            no_connect=["U1.NC"], power_flags="all")      # VBUS comes from another sheet: flag it on purpose
         self.assertEqual(built["placed"], 3)
         self.assertEqual(built["problems"], [])
         self.assertEqual(sch.unconnected(), [])
@@ -164,7 +164,7 @@ class Blinker(unittest.TestCase):
                  "R1": R("10k"), "R2": R("10k"), "R3": R("1k"), "C1": {"lib": "Device:C", "value": "100n", "footprint": "Capacitor_SMD:C_0402_1005Metric"}}
         nets = {"+5V": ["U1.8", "R1.1", "C1.1"], "GND": ["U1.4", "R2.2", "C1.2", "R3.2"], "MID": ["R1.2", "R2.1", "U1.3", "U1.5"],
                 "OUTA": ["U1.1", "U1.2", "R3.1"], "OUTB": ["U1.7", "U1.6"]}
-        built = sch.build(parts, nets, groups={"Buffer": list(parts)})
+        built = sch.build(parts, nets, groups={"Buffer": list(parts)}, power_flags="all")      # +5V comes from another sheet
         self.assertEqual(built["problems"], [])
         self.assertEqual(built["overlaps"], 0, built.get("overlap_list"))
         self.assertEqual(sum(1 for p in sch.parts() if p["ref"] == "U1"), 3)      # units A, B and the power unit C

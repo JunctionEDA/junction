@@ -241,7 +241,7 @@ class Project:
 
     def refusal(self) -> str:
         """The refusal as one message: what is wrong and that nothing was kept."""
-        return ("The layout was refused and nothing was drawn: a board with these faults is not shown to anyone. Fix what is named (in the placement where it says so) and run again; "
+        return ("The design was refused and nothing was drawn: a board or sheet with these faults is not shown to anyone. Fix what is named (in the placement or netlist where it says so) and run again; "
                 "use dry_run until nothing is refused.\\n" + "\\n".join("- " + r for r in self.refused[:12]) + (f"\\n- and {len(self.refused) - 12} more" if len(self.refused) > 12 else ""))
 
     # ---- documents
@@ -1451,8 +1451,13 @@ class Schematic(_Doc):
         {"overlaps": n, "by_kind": {...}, "first": [...]}.  Fields that are already clear stay where they are, so a sheet drawn
         by build() keeps its look; autoplace_fields() is the call that puts every field back beside its part."""
         self.flush()
+        before = {frozenset(v) for v in self.nets().values()}
         self._edit({"op": "clear_fields", "power": True})      # a supply symbol's name over a wire or another name moves too
         self.flush()
+        after = {frozenset(v) for v in self.nets().values()}
+        if before != after:      # moving text must never change who is joined to whom
+            gone = sorted(", ".join(sorted(g)[:6]) for g in before - after)
+            raise HarnessError("tidy() changed the circuit, so it is refused: nets that were " + "; ".join(f"({g})" for g in gone[:6]) + " are joined differently now.")
         r = self.layout(limit=12)
         return {"overlaps": r.get("count", 0), "by_kind": r.get("by_kind", {}), "first": [f"{o['what']}: {o['a']} / {o['b']} at ({o['x']}, {o['y']})" for o in r.get("overlaps", [])]}
 
@@ -1714,7 +1719,7 @@ class Schematic(_Doc):
     def build(self, parts: dict, nets: dict, groups: dict | None = None, no_connect: list | None = None,
               notes: dict | None = None, frames: bool = True, labels: list | None = None, swap_pins: bool = True,
               supplies: dict | None = None, global_labels: bool = True, review: bool = True,
-              ports: list | None = None, hierarchical: bool = False) -> dict:
+              ports: list | None = None, hierarchical: bool = False, power_flags: str | bool = "entry") -> dict:
         """Draw a schematic from a netlist in one call.
 
         parts: {ref: {"lib": "Device:R", "value": "10k", "footprint": "...", "fields": {...}}} (lib may be a
@@ -1738,6 +1743,11 @@ class Schematic(_Doc):
         (joined to its name on every sheet, nothing more to do), or with hierarchical=True a hierarchical label,
         which parent.sheet_pins(name) then brings out as pins of the sheet symbol.  Supplies cross sheets by their
         power symbols and are not ports.
+
+        power_flags: a supply KiCad's ERC calls undriven gets a PWR_FLAG only when it comes in on a connector, terminal,
+        battery or test point, or is declared in supplies= (ground follows once any supply does).  A supply nothing
+        feeds is not hidden: it stays an ERC error and "problems" names it.  power_flags="all" flags every one (a
+        block whose regulator is on another sheet); False adds none.
         """
         if set(parts) & set(self.refs()):      # these parts are on the sheet already: it is the same design run again, so the
             self.clear()                       # sheet is redrawn, and what comes out identical is left alone when the plan is drawn
@@ -1922,7 +1932,12 @@ class Schematic(_Doc):
         self._remember_names(nets)
         if hasattr(self, "power_flags"):      # a supply fed through a connector gets its PWR_FLAG, so the ERC stays quiet about it
             try:
-                self.power_flags()
+                self.unsourced = []
+                if power_flags:
+                    self.power_flags("all" if power_flags == "all" else "entry", declared=list(supplies or {}))
+                for name in self.unsourced:
+                    problems.append(f"supply {name} has power inputs and nothing that drives it (no regulator output, connector or battery on it): "
+                                    "no PWR_FLAG was added, so the ERC still reports it; add its source, or a connector it comes in on")
             except HarnessError as e:
                 problems.append(str(e))
         # ---- 6. the page fits the drawing: the smallest paper it sits on (a sheet that had something on it was packed
@@ -1935,11 +1950,21 @@ class Schematic(_Doc):
         if self.layout(limit=1).get("count"):
             self._edit({"op": "clear_fields", "power": True})
             self.flush()
-        # ---- 8. what was asked for against what is there
+        # ---- 8. what was asked for against what is there: every requested net must be exactly its pins, joined to each
+        #         other and to nothing else.  A sheet that differs is never kept: in a dry run it is reported as refused
+        #         (with the diff), otherwise build raises and the run's edits are taken back.
         wrong = self._miswired(nets)
+        if wrong:
+            self.project.refused = [r for r in self.project.refused if not r.startswith(f"schematic {self.path}:")] + [f"schematic {self.path}: {w}" for w in wrong]
+            if not self.project.dry_run:
+                raise HarnessError(f"sch.build drew a circuit that differs from the netlist it was given, so it is not kept ({self.path}):\\n"
+                                   + "\\n".join("- " + w for w in wrong[:16]) + (f"\\n- and {len(wrong) - 16} more" if len(wrong) > 16 else "")
+                                   + "\\nNothing was kept from this run. Run it with dry_run to see the sheet, and report the netlist that does this.")
         lay = self.layout(limit=8)
         out = {"placed": len(placed), "nets": len(nets), "sections": len([b for b in blocks if b["framed"]]), "page": paper[0],
                "problems": problems + wrong, "unconnected": self.unconnected()[:40], "overlaps": lay.get("count", 0)}
+        if wrong:
+            out["miswired"] = wrong      # only reached in a dry run: the diff between the netlist and the drawing
         if drawer.swapped:
             out["pins_swapped"] = drawer.swapped      # symbols redrawn with supply straps on top and ground straps at the bottom of their side
         if review:      # the house checklist, so what is missing is known before anyone looks at the sheet
@@ -5165,10 +5190,12 @@ class Blocks:
         return "gnd" if self.ground.search(net) else "sup"
 
     def other(self, ref, net):
-        """(pin on this net, the other pin, the other pin's net) of a two pin part."""
+        """(pin on this net, the other pin, the other pin's net) of a two pin part; a one pin part has no other pin (None, None)."""
         nums = list(self.offs(ref))
         a = next((n for n in nums if self.intent.get((ref, n)) == net), nums[0])
-        b = next(n for n in nums if n != a)
+        b = next((n for n in nums if n != a), None)
+        if b is None:
+            return a, None, None
         return a, b, self.intent.get((ref, b))
 
     def smalls_on(self, net, g, skip=()) -> list:
@@ -5277,6 +5304,17 @@ class Blocks:
         if self.kind(net) == "gnd":
             return _rect(at[0] - w, at[1], at[0] + w, at[1] + 5.4 + STUB)
         return _rect(at[0] - w, at[1] - 6.4 - STUB, at[0] + w, at[1])
+
+    def lying_rotation(self, net, d) -> int:
+        """The rotation that lays a supply or ground symbol on its side, pointing away (d: +1 right, -1 left)."""
+        if self.kind(net) == "gnd":            # drawn pointing down; turned a quarter anticlockwise it points right
+            return 90 if d > 0 else 270
+        return 270 if d > 0 else 90            # a supply points up; a quarter anticlockwise points it left
+
+    def sym_rect_lying(self, net, at, d):
+        w = max(self.width(net), 2.6) / 2 + 0.4
+        reach = (5.4 if self.kind(net) == "gnd" else 6.4) + STUB + max(0.0, self.width(net) - 2.6)
+        return _rect(min(at[0], at[0] + d * reach), at[1] - w, max(at[0], at[0] + d * reach), at[1] + w)
 
     def lab(self, net, at, d, gap=1.27):
         """A net's name at the end of a wire that arrives at \`at\` heading d: the wire runs on under the whole name, which
@@ -5485,6 +5523,8 @@ class Blocks:
                 s._edit({"op": "add_junction", "x": r(op[1][0]), "y": r(op[1][1])})
             elif op[0] == "sym":
                 s._edit(s._power_edit(op[1], r(op[2][0]), r(op[2][1])))
+            elif op[0] == "rsym":
+                s._edit(s._power_edit(op[1], r(op[2][0]), r(op[2][1]), rotation=op[3]))
             elif op[0] == "label":
                 s._edit({"op": "add_label", "kind": "label", "text": op[1], "x": r(op[2][0]), "y": r(op[2][1]), "rotation": op[3]})
             elif op[0] == "part":
@@ -5770,14 +5810,25 @@ class Blocks:
                     self.emit([("wire", [origin, end]), named[1]] + ([("dot", origin)] if barred else []))
                     taken.append(_rect(origin[0], origin[1] - 1.9, rect[2] if d > 0 else rect[0], origin[1] + 0.3))
                     continue
+                # the rows of this side's other pins: their wires are not all drawn yet, but an upright symbol that reaches
+                # across one stands on that wire (the emit's stub included) and joins the two nets
+                rows_other = [q["y"] for q in ps if want(q) and q not in run]
                 for i in range(1, 40):   # a supply or ground symbol, upright, clear of the neighbours' text
                     E = (origin[0] + d * i * G, origin[1])
                     rs = [self.sym_rect(net, E), _rect(origin[0], origin[1] - 0.2, E[0], origin[1] + 0.2)]
+                    if any(rs[0][1] - 0.05 < yy < rs[0][3] + 0.05 for yy in rows_other):
+                        continue
                     if not clash(rs) and not any(_hit(a, b) for a in rs for b, _ in soft):
                         break
                 else:
+                    # no room for an upright symbol: rows of other nets lie over and under this pin (a header's GND beside
+                    # its 3V3).  An upright symbol there would stand on the neighbour's wire and join the two nets, so the
+                    # symbol lies on its side at the end of this pin's own row, pointing away from the part.
                     E = (origin[0] + d * G, origin[1])
-                    rs = [self.sym_rect(net, E)]
+                    rs = [self.sym_rect_lying(net, E, d), _rect(min(origin[0], E[0]), origin[1] - 0.2, max(origin[0], E[0]), origin[1] + 0.2)]
+                    self.emit([("wire", [origin, E]), ("rsym", net, E, self.lying_rotation(net, d))] + ([("dot", origin)] if barred else []))
+                    taken += rs
+                    continue
                 self.emit([("wire", [origin, E]), ("sym", net, E)] + ([("dot", origin)] if barred else []))
                 taken += rs
             self.emit(self.power_ends(sorted(ends, key=lambda e: e[0][1])))
@@ -5928,6 +5979,8 @@ class Blocks:
 
     def chain(self, g, ref) -> list:
         """Small parts that hang on no IC pin, drawn left to right from a label or a rail.  Returns the parts drawn in line."""
+        if len(self.offs(ref)) != 2:      # a one pin part (a terminal, a test point) or a bigger one is no chain link: drawn on its own
+            return self.big(g, ref)
         x, y = SCRATCH
         nets = [self.intent.get((ref, n)) for n in self.offs(ref)]
         start = next((n for n in nets if n and self.kind(n) == "sig" and self.need_label(n, g)), None)
@@ -6266,16 +6319,44 @@ def _supplies(self, table: dict, at=None, title: str = "Power supplies (min, typ
     return [_r(at[0]), _r(at[1])]
 
 
-def _power_flags(self) -> list:
+def _power_flags(self, mode: str = "all", declared=()) -> list:
     """Give every supply that comes in through a connector (no pin on it is a power output, so KiCad's ERC reports
     "power pin not driven") a PWR_FLAG: the supply's symbol and the flag side by side on a short wire, in free space on the
-    sheet.  \`build\` does this by itself.  Returns the names flagged."""
+    sheet.  \`build\` does this by itself.  Returns the names flagged.  A supply with power inputs and no connector,
+    terminal or battery on it gets no flag: its ERC error stays and its name is in \`sch.unsourced\` (build reports it).
+    A supply declared with build(supplies={...}) counts as fed, and so does ground once any supply is.  mode="all"
+    flags every undriven supply and is what a direct call does (you asked for the flags); build uses "entry"."""
     self.flush()
     d = self.check(kind="power_pin_not_driven", limit=40, warnings=True)
     refs = {m for t in d.get("first") or [] for m in re.findall(r"\\[(#PWR\\w+)\\]", t)}
     if not refs:
         return []
     names = sorted({p.get("value") for p in self.geometry()["parts"] if p.get("ref") in refs and p.get("value")})
+    if not names:
+        return []
+    # A flag says "this supply comes from outside the sheet".  Only a supply that really enters here gets one: a net
+    # with a connector, terminal, battery or test point pin on it.  A supply nothing feeds (a regulator left out, a
+    # misspelt net name, an output pin typed power_in) keeps its ERC error and is reported, never hidden by a flag.
+    parts = {p.get("ref"): p for p in self.geometry()["parts"]}
+    def entry(ref: str) -> bool:
+        lib = str((parts.get(ref) or {}).get("lib_id") or "")
+        return bool(re.match(r"^(J|P|CN|X|BT|TP|TB)\\d", ref or "") or re.match(r"^(Connector|Connector_Generic|Battery)\\w*:|:(Battery|TestPoint|Conn_|Screw_Terminal)", lib))
+    try:
+        members = self.nets()
+    except HarnessError:
+        members = {}
+    from .project import _GROUND
+    fed, unfed = [], []
+    declared = {str(d).lstrip("/") for d in declared or ()}
+    for name in names:
+        pins = members.get(name) or members.get("/" + name) or []
+        ok = mode == "all" or name in declared or any(entry(str(q).partition(".")[0]) for q in pins)
+        (fed if ok else unfed).append(name)
+    if fed and not any(_GROUND.match(n) for n in fed):      # a ground is the return of a supply that does come in
+        fed += [n for n in unfed if _GROUND.match(n)]
+        unfed = [n for n in unfed if not _GROUND.match(n)]
+    self.unsourced = unfed
+    names = fed
     if not names:
         return []
     step = 20.32
@@ -14345,9 +14426,11 @@ def library_candidates(fp: fpgen.Footprint, fam: str) -> list:
 class Part:
     """A part with its symbol and footprint, ready to place."""
 
-    def __init__(self, name: str, pins: list, package: str | None = None, reference: str = "U", datasheet: str = "", description: str = "", **fp_args):
+    def __init__(self, name: str, pins: list, package: str | None = None, reference: str = "U", datasheet: str = "", description: str = "",
+                 types: dict | None = None, **fp_args):
         self.name = re.sub(r"[^A-Za-z0-9_.+\\-]", "_", name)
         self.pins = [(str(p[0]), str(p[1]) if len(p) > 1 else "", p[2] if len(p) > 2 else "") for p in pins]
+        self.types = _check_types(types, self.pins)
         self.package, self.reference, self.datasheet, self.description = package, reference, datasheet, description
         self.fp_args = fp_args
         self.footprint_id = ""
@@ -14372,7 +14455,7 @@ class Part:
                 self.report["missing"].append(f"footprint: {e}")
         else:
             self.report["missing"].append("package: not known; give package= (for example QFN-32, SOIC-8, SOT-23-5)")
-        pins = self.pins
+        pins = [(n, nm, self.types.get(n) or t) for n, nm, t in self.pins]      # a type given by name or number wins
         if fp:   # the exposed pad takes the number the footprint gave it
             ep = str(len([p for p in fp.pads if p["number"].isdigit()]))
             pins = [((ep if re.fullmatch(r"EP|EPAD|PAD|TAB", p[0], re.I) else p[0]), p[1] if not re.fullmatch(r"Exposed|Thermal", p[1], re.I) else "EP", p[2]) for p in pins]
@@ -14383,6 +14466,10 @@ class Part:
     def facts(self) -> dict:
         return self._facts
 
+    def pin_types(self) -> dict:
+        """{pin number: (name, electrical type)} as the symbol has them: check these before placing a part made from a pin list."""
+        return {p["number"]: (p["name"], p["type"]) for u in self._facts["units"] for p in u["pins"]}
+
     def fields(self) -> dict:
         f = {}
         if self.footprint_id:
@@ -14391,8 +14478,11 @@ class Part:
             f["Datasheet"] = self.datasheet
         return f
 
-    def fix(self, pins: list | None = None, package: str | None = None, **fp_args) -> "Part":
-        """Fill in what could not be read: the pin list, the package, or package dimensions (pitch=, body=, ep=, dims=)."""
+    def fix(self, pins: list | None = None, package: str | None = None, types: dict | None = None, **fp_args) -> "Part":
+        """Fill in what could not be read: the pin list, the package, package dimensions (pitch=, body=, ep=, dims=), or
+        pin types (types={"COMP": "output", "9": "power_out"}, by name or number; they are added to those given before)."""
+        if types:
+            self.types.update(_check_types(types, self.pins if pins is None else [(str(p[0]), str(p[1]) if len(p) > 1 else "") for p in pins]))
         if pins is not None:
             self.pins = [(str(p[0]), str(p[1]) if len(p) > 1 else "", p[2] if len(p) > 2 else "") for p in pins]
             self.report["missing"] = [m for m in self.report["missing"] if not m.startswith("pins")]
@@ -14448,9 +14538,33 @@ class Part:
         return f"Part({self.name}, {len(self.pins)} pins, {self.package or 'no package'}, missing: {self.report['missing'] or 'nothing'})"
 
 
-def make(name: str, pins: list, package: str | None = None, **kw) -> Part:
-    """A part from a pin list ((number, name[, type]) each) and a package."""
-    return Part(name, pins, package, **kw)
+def _check_types(types: dict | None, pins: list) -> dict:
+    """Pin types given by the caller: each key a pin number or name of this part, each value one of KiCad's types."""
+    out: dict = {}
+    known = {str(p[0]) for p in pins} | {str(p[1]) for p in pins if len(p) > 1}
+    for k, v in (types or {}).items():
+        k, v = str(k), str(v).strip().lower()
+        if v not in symgen.TYPES:
+            raise ValueError(f'pin type "{v}" for {k} is not one of KiCad\\'s: {", ".join(sorted(symgen.TYPES))}')
+        if k not in known:
+            raise ValueError(f'types names pin "{k}", which this part does not have (give a pin number or name from pins)')
+        for p in pins:      # kept by pin number, so a later override of the same pin (by name or number) replaces it
+            if k in (str(p[0]), str(p[1]) if len(p) > 1 else None):
+                out[str(p[0])] = v
+    return out
+
+
+def make(name: str, pins: list, package: str | None = None, types: dict | None = None, **kw) -> Part:
+    """A part from a pin list ((number, name[, type]) each) and a package.
+
+    Pin types are guessed from the names unless given.  Give them where the guess cannot know: a third element in a pin
+    tuple ((4, "COMP", "output")) or types={"COMP": "output", "9": "power_out"} by name or number.  Types are KiCad's:
+    input, output, bidirectional, tri_state, passive, free, unspecified, power_in, power_out, open_collector,
+    open_emitter, no_connect; anything else is refused.  part.pin_types() shows what the symbol got."""
+    for p in pins:
+        if len(p) > 2 and p[2] and str(p[2]).strip().lower() not in symgen.TYPES:
+            raise ValueError(f'pin {p[0]} ({p[1]}): type "{p[2]}" is not one of KiCad\\'s: {", ".join(sorted(symgen.TYPES))}')
+    return Part(name, pins, package, types=types, **kw)
 
 
 def _cache_dir() -> str | None:
@@ -15598,7 +15712,7 @@ def lookup(mpn: str, project=None) -> dict:
         elif not out["datasheet"] and own.get("datasheet_candidates"):
             out["datasheet_candidates"] = own["datasheet_candidates"]
     return out
-`;var j=`"""Schematic symbols drawn from a pin list.
+`;var E=`"""Schematic symbols drawn from a pin list.
 
 A symbol is a rectangle with the pins sorted onto its sides the way KiCad's library convention
 (KLC) asks: supplies on top, grounds at the bottom, inputs on the left, outputs on the right,
@@ -15611,16 +15725,24 @@ import math
 import re
 
 TYPES = {"input", "output", "bidirectional", "tri_state", "passive", "free", "unspecified", "power_in", "power_out", "open_collector", "open_emitter", "no_connect"}
-_GND = re.compile(r"^(A|D|P|E)?(GND|VSS|VEE|COM)\\w*$|^(GND|VSS)|^(EP|EPAD|PAD|THERMAL|TAB)$", re.I)
+# a ground is a whole name: GND, AGND, PGND1, VSS, VEE, COM (never COMP, a regulator's error-amplifier output, or COMMON_MODE)
+_GND = re.compile(r"^(A|D|P|E|S)?(GND|VSS|VEE)\\w*$|^(GND|VSS)|^(A|D|P)?COM\\d*$|^(EP|EPAD|PAD|THERMAL|TAB)$", re.I)
 _SUPPLY = re.compile(r"^(A|D|IO|U)?(VCC|VDD|VIN|VBAT|VBUS|VS|VM|VPP|VREF|AVDD|DVDD|IOVDD|VDDIO|VCCIO|V\\+|VIO|VDDA|VDDD|VCORE|VCAP|VREG)\\w*|^\\+?\\d+V\\d*$|^V(DD|CC)", re.I)
 _NC = re.compile(r"^(N\\.?/?C\\.?|NC\\d*|DNC|NU|RSVD|RESERVED)$", re.I)
-_OUT = re.compile(r"(OUT|TX|TXD|MISO|SDO|DO|Q\\d*|INT|IRQ|ALERT|PG|PGOOD|RDY|DRDY|XOUT|SW|LX|BOOT|VOUT)\\b", re.I)
+_OUT = re.compile(r"(OUT|TX|TXD|MISO|SDO|DO|Q\\d*|INT|IRQ|ALERT|PG|PGOOD|RDY|DRDY|XOUT|VOUT|COMP)\\b", re.I)
+# a switching regulator's switch node and bootstrap pins carry the power stage, not a logic signal: passive, so ERC neither wants
+# a driver on them nor reports two outputs where the controller's SW sense pin meets the FETs and the inductor
+_DRIVE = re.compile(r"^(HO|LO|HG|LG|UG|DH|DL|GH|GL|HDRV|LDRV|DRVH|DRVL|GATE)$", re.I)      # gate drivers: outputs
+_POWER_STAGE = re.compile(r"^(SW|SW\\d+|LX|LX\\d+|PH|BST|BOOT|CB|CBOOT|VBST)$", re.I)
 _IN = re.compile(r"(^IN|IN$|RX|RXD|MOSI|SDI|DI\\b|CLK|SCK|SCLK|CS|NSS|EN|ENABLE|RST|RESET|NRST|RUN|SHDN|ADDR|A\\d$|XIN|WP|HOLD|TEST|MODE|SEL|FB|SENSE|BOOT0)", re.I)
 _BIDI = re.compile(r"(^P[A-K]\\d+|^GPIO|^IO\\d|SDA|^D[+-]$|DP$|DM$|USB|SWDIO|^D\\d+$|DQ|SDIO)", re.I)
 
 
 def guess_type(name: str, said: str = "") -> str:
-    """A pin's electrical type from the datasheet's type column when it has one, else from its name."""
+    """A pin's electrical type from the datasheet's type column when it has one, else from its name.
+
+    Names are matched whole where a substring would mislead: COMP is an output (a regulator's error amplifier), not a
+    ground because it starts with COM; SW/LX/BST are passive.  A type given with the pin always wins (see parts.make)."""
     s = (said or "").strip().lower()
     n = name.strip()
     if _NC.match(n):
@@ -15643,6 +15765,10 @@ def guess_type(name: str, said: str = "") -> str:
         return "passive"
     if _GND.match(n) or _SUPPLY.match(n):
         return "power_in"
+    if _POWER_STAGE.match(n):
+        return "passive"
+    if _DRIVE.match(n):
+        return "output"
     if _BIDI.search(n):
         return "bidirectional"
     if _OUT.search(n) and not _IN.search(n):
@@ -15788,9 +15914,9 @@ def symbol(name: str, pins: list, reference: str = "U", footprint: str = "", dat
 def library(symbols: list) -> str:
     """A .kicad_sym file holding the given symbol texts."""
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
-`;var p=require("node:fs"),X=globalThis,Q=p.constants;process.binding=e=>{if(e==="constants")return{fs:Q};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete X[e]}catch{}var Y=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function E(){let e=Buffer.alloc(65536);for(;;){let n=i.indexOf(`
-`);if(n>=0){let t=i.slice(0,n);return i=i.slice(n+1),t}let s=0;try{s=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")s=0;else throw t}s||process.exit(0),i+=Y.write(e.subarray(0,s))}}function d(e){let n=Buffer.from(JSON.stringify(e)+`
-`,"utf8"),s=0;for(;s<n.length;)try{s+=p.writeSync(1,n,s,n.length-s)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",k],["kicad_harness/twins.py",v],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",j]],Z=`
+`;var p=require("node:fs"),X=globalThis,Y=p.constants;process.binding=e=>{if(e==="constants")return{fs:Y};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete X[e]}catch{}var Q=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function j(){let e=Buffer.alloc(65536);for(;;){let n=i.indexOf(`
+`);if(n>=0){let t=i.slice(0,n);return i=i.slice(n+1),t}let s=0;try{s=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")s=0;else throw t}s||process.exit(0),i+=Q.write(e.subarray(0,s))}}function d(e){let n=Buffer.from(JSON.stringify(e)+`
+`,"utf8"),s=0;for(;s<n.length;)try{s+=p.writeSync(1,n,s,n.length-s)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",k],["kicad_harness/twins.py",v],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",E]],Z=`
 import json, sys, traceback
 sys.path.insert(0, "/kh")
 import kicad_harness as kh
@@ -15826,6 +15952,6 @@ def __kc_run(code, dry=False):
     if project is not None and project.log:
         out["notes"] = project.log[-60:]
     return json.dumps(out)
-`;async function $(){let e=JSON.parse(E()),n=String(process.argv[2]||""),s=[],t=0,f=r=>{t<2e5&&(s.push(r),t+=r.length+1)},{loadPyodide:A}=require(n+"pyodide.js"),a=await A({indexURL:n,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),E())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of J)a.FS.writeFile("/kh/"+r,l);a.runPython(Z);let F=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(F(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
+`;async function $(){let e=JSON.parse(j()),n=String(process.argv[2]||""),s=[],t=0,f=r=>{t<2e5&&(s.push(r),t+=r.length+1)},{loadPyodide:A}=require(n+"pyodide.js"),a=await A({indexURL:n,jsglobals:{},stdout:f,stderr:f});a.registerJsModule("_kc_host",{call:(r,l)=>(d({call:String(r),args:JSON.parse(String(l||"{}"))}),j())}),a.FS.mkdirTree("/kh/kicad_harness/parts");for(let[r,l]of J)a.FS.writeFile("/kh/"+r,l);a.runPython(Z);let C=a.globals.get("__kc_run"),o;try{o=JSON.parse(String(C(String(e.code||""),e.dry===!0)))}catch(r){o={ok:!1,error:String(r&&r.message||r).split(`
 `).filter(Boolean).slice(-1)[0]||"The script failed."}}o.done=!0,o.output=s.join(`
 `),d(o),process.exit(0)}$().catch(e=>{try{d({done:!0,ok:!1,error:"The Python runtime could not be started: "+String(e&&e.message||e),output:""})}finally{process.exit(1)}});

@@ -236,10 +236,12 @@ class Blocks:
         return "gnd" if self.ground.search(net) else "sup"
 
     def other(self, ref, net):
-        """(pin on this net, the other pin, the other pin's net) of a two pin part."""
+        """(pin on this net, the other pin, the other pin's net) of a two pin part; a one pin part has no other pin (None, None)."""
         nums = list(self.offs(ref))
         a = next((n for n in nums if self.intent.get((ref, n)) == net), nums[0])
-        b = next(n for n in nums if n != a)
+        b = next((n for n in nums if n != a), None)
+        if b is None:
+            return a, None, None
         return a, b, self.intent.get((ref, b))
 
     def smalls_on(self, net, g, skip=()) -> list:
@@ -348,6 +350,17 @@ class Blocks:
         if self.kind(net) == "gnd":
             return _rect(at[0] - w, at[1], at[0] + w, at[1] + 5.4 + STUB)
         return _rect(at[0] - w, at[1] - 6.4 - STUB, at[0] + w, at[1])
+
+    def lying_rotation(self, net, d) -> int:
+        """The rotation that lays a supply or ground symbol on its side, pointing away (d: +1 right, -1 left)."""
+        if self.kind(net) == "gnd":            # drawn pointing down; turned a quarter anticlockwise it points right
+            return 90 if d > 0 else 270
+        return 270 if d > 0 else 90            # a supply points up; a quarter anticlockwise points it left
+
+    def sym_rect_lying(self, net, at, d):
+        w = max(self.width(net), 2.6) / 2 + 0.4
+        reach = (5.4 if self.kind(net) == "gnd" else 6.4) + STUB + max(0.0, self.width(net) - 2.6)
+        return _rect(min(at[0], at[0] + d * reach), at[1] - w, max(at[0], at[0] + d * reach), at[1] + w)
 
     def lab(self, net, at, d, gap=1.27):
         """A net's name at the end of a wire that arrives at `at` heading d: the wire runs on under the whole name, which
@@ -556,6 +569,8 @@ class Blocks:
                 s._edit({"op": "add_junction", "x": r(op[1][0]), "y": r(op[1][1])})
             elif op[0] == "sym":
                 s._edit(s._power_edit(op[1], r(op[2][0]), r(op[2][1])))
+            elif op[0] == "rsym":
+                s._edit(s._power_edit(op[1], r(op[2][0]), r(op[2][1]), rotation=op[3]))
             elif op[0] == "label":
                 s._edit({"op": "add_label", "kind": "label", "text": op[1], "x": r(op[2][0]), "y": r(op[2][1]), "rotation": op[3]})
             elif op[0] == "part":
@@ -841,14 +856,25 @@ class Blocks:
                     self.emit([("wire", [origin, end]), named[1]] + ([("dot", origin)] if barred else []))
                     taken.append(_rect(origin[0], origin[1] - 1.9, rect[2] if d > 0 else rect[0], origin[1] + 0.3))
                     continue
+                # the rows of this side's other pins: their wires are not all drawn yet, but an upright symbol that reaches
+                # across one stands on that wire (the emit's stub included) and joins the two nets
+                rows_other = [q["y"] for q in ps if want(q) and q not in run]
                 for i in range(1, 40):   # a supply or ground symbol, upright, clear of the neighbours' text
                     E = (origin[0] + d * i * G, origin[1])
                     rs = [self.sym_rect(net, E), _rect(origin[0], origin[1] - 0.2, E[0], origin[1] + 0.2)]
+                    if any(rs[0][1] - 0.05 < yy < rs[0][3] + 0.05 for yy in rows_other):
+                        continue
                     if not clash(rs) and not any(_hit(a, b) for a in rs for b, _ in soft):
                         break
                 else:
+                    # no room for an upright symbol: rows of other nets lie over and under this pin (a header's GND beside
+                    # its 3V3).  An upright symbol there would stand on the neighbour's wire and join the two nets, so the
+                    # symbol lies on its side at the end of this pin's own row, pointing away from the part.
                     E = (origin[0] + d * G, origin[1])
-                    rs = [self.sym_rect(net, E)]
+                    rs = [self.sym_rect_lying(net, E, d), _rect(min(origin[0], E[0]), origin[1] - 0.2, max(origin[0], E[0]), origin[1] + 0.2)]
+                    self.emit([("wire", [origin, E]), ("rsym", net, E, self.lying_rotation(net, d))] + ([("dot", origin)] if barred else []))
+                    taken += rs
+                    continue
                 self.emit([("wire", [origin, E]), ("sym", net, E)] + ([("dot", origin)] if barred else []))
                 taken += rs
             self.emit(self.power_ends(sorted(ends, key=lambda e: e[0][1])))
@@ -999,6 +1025,8 @@ class Blocks:
 
     def chain(self, g, ref) -> list:
         """Small parts that hang on no IC pin, drawn left to right from a label or a rail.  Returns the parts drawn in line."""
+        if len(self.offs(ref)) != 2:      # a one pin part (a terminal, a test point) or a bigger one is no chain link: drawn on its own
+            return self.big(g, ref)
         x, y = SCRATCH
         nets = [self.intent.get((ref, n)) for n in self.offs(ref)]
         start = next((n for n in nets if n and self.kind(n) == "sig" and self.need_label(n, g)), None)

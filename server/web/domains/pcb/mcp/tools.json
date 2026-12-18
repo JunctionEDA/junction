@@ -2698,7 +2698,8 @@
         "plan": { "type": "boolean", "description": "Work the edits out first and draw each item once, at its final place, when the script ends or calls project.publish() (default true). false sends each batch as it is made." },
         "dry_run": { "type": "boolean", "description": "Run the script without changing anything: nobody sees it and nothing is stored. The answer is what the script printed, what it would change and anything the layout checks refuse. Work with dry_run: true until the output is clean, then run the same stored script once without it." },
         "keep_on_error": { "type": "boolean", "description": "Keep the edits made before a failure instead of taking them back (default false)." },
-        "timeout_s": { "type": "number", "description": "Time limit in seconds (default 180, at most 400)." }
+        "timeout_s": { "type": "number", "description": "Time limit in seconds (default 180, at most 400)." },
+        "pcb": { "type": "string", "description": "Which PCB the script works on, by its name or folder, when the project has several (required then: a script never falls back to the PCB an earlier call used). project.schematic() and project.board() are that PCB's; the answer names it under pcb. Combine with dry_run: true to try the script on that PCB without changing anything." }
       },
       "required": ["project"],
       "additionalProperties": false

@@ -141,16 +141,44 @@ def _supplies(self, table: dict, at=None, title: str = "Power supplies (min, typ
     return [_r(at[0]), _r(at[1])]
 
 
-def _power_flags(self) -> list:
+def _power_flags(self, mode: str = "all", declared=()) -> list:
     """Give every supply that comes in through a connector (no pin on it is a power output, so KiCad's ERC reports
     "power pin not driven") a PWR_FLAG: the supply's symbol and the flag side by side on a short wire, in free space on the
-    sheet.  `build` does this by itself.  Returns the names flagged."""
+    sheet.  `build` does this by itself.  Returns the names flagged.  A supply with power inputs and no connector,
+    terminal or battery on it gets no flag: its ERC error stays and its name is in `sch.unsourced` (build reports it).
+    A supply declared with build(supplies={...}) counts as fed, and so does ground once any supply is.  mode="all"
+    flags every undriven supply and is what a direct call does (you asked for the flags); build uses "entry"."""
     self.flush()
     d = self.check(kind="power_pin_not_driven", limit=40, warnings=True)
     refs = {m for t in d.get("first") or [] for m in re.findall(r"\[(#PWR\w+)\]", t)}
     if not refs:
         return []
     names = sorted({p.get("value") for p in self.geometry()["parts"] if p.get("ref") in refs and p.get("value")})
+    if not names:
+        return []
+    # A flag says "this supply comes from outside the sheet".  Only a supply that really enters here gets one: a net
+    # with a connector, terminal, battery or test point pin on it.  A supply nothing feeds (a regulator left out, a
+    # misspelt net name, an output pin typed power_in) keeps its ERC error and is reported, never hidden by a flag.
+    parts = {p.get("ref"): p for p in self.geometry()["parts"]}
+    def entry(ref: str) -> bool:
+        lib = str((parts.get(ref) or {}).get("lib_id") or "")
+        return bool(re.match(r"^(J|P|CN|X|BT|TP|TB)\d", ref or "") or re.match(r"^(Connector|Connector_Generic|Battery)\w*:|:(Battery|TestPoint|Conn_|Screw_Terminal)", lib))
+    try:
+        members = self.nets()
+    except HarnessError:
+        members = {}
+    from .project import _GROUND
+    fed, unfed = [], []
+    declared = {str(d).lstrip("/") for d in declared or ()}
+    for name in names:
+        pins = members.get(name) or members.get("/" + name) or []
+        ok = mode == "all" or name in declared or any(entry(str(q).partition(".")[0]) for q in pins)
+        (fed if ok else unfed).append(name)
+    if fed and not any(_GROUND.match(n) for n in fed):      # a ground is the return of a supply that does come in
+        fed += [n for n in unfed if _GROUND.match(n)]
+        unfed = [n for n in unfed if not _GROUND.match(n)]
+    self.unsourced = unfed
+    names = fed
     if not names:
         return []
     step = 20.32

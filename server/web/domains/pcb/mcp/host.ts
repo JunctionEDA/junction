@@ -292,9 +292,7 @@ function sheetContext(doc: any, entry: DocEntry, p: Project, pro: string | null)
  * number (the document keeps the table apart from the items).
  */
 function engineBoardText(sess: DocSession, doc: any): string {
-  const k = K(); const base = k.parse(sess.file); const out: any[] = [base[0]];
-  const bs = doc.boardSetup || {};
-  for (const n of base.slice(1)) if (Array.isArray(n) && HEADER.includes(n[0])) out.push((n[0] === "general" || n[0] === "layers" || n[0] === "setup") && bs[n[0]] ? bs[n[0]] : n);
+  const k = K(); const base = k.parse(sess.file); const out: any[] = [base[0], ...liveHeader(k, base, doc)];
   const declared = new Map<number, any>(); for (const n of base.slice(1)) if (Array.isArray(n) && n[0] === "net") declared.set(Number(n[1]), n);
   // the file's own declaration where the name still stands (it keeps its quoting), a new one for a net made since
   if (declared.size && doc.nets) for (const [code, name] of doc.nets as Map<number, string>) { if (code < 0) continue; const was = declared.get(code); out.push(was && String(was[2]) === name ? was : ["net", code, name]); }
@@ -1187,10 +1185,38 @@ async function runPython(req: Request): Promise<Reply> {
 
 const HEADER = ["version", "generator", "generator_version", "general", "paper", "layers", "setup", "uuid", "title_block"];
 /** The document in KiCad's own format, as it stands now: the stored file's header with the live items. */
+/**
+ * The header of the stored file with what has changed since it was stored: the board sections (layer count, stackup,
+ * thickness) and the page (Page Settings: paper and title block, which edits carry as document settings and the
+ * document keeps as doc.paper / doc.titleBlock).  Without this, read_document and the engine read the page the file
+ * had when it was last folded, not the one get_design_overview and render_view show.
+ */
+function liveHeader(k: any, base: any[], doc: any): any[] {
+  const out: any[] = []; const bs = doc.boardSetup || {}; const r4 = (v: number): string => String(Math.round(Number(v) * 1e4) / 1e4);
+  const paperNode = (): any => { const p = String(doc.paper || "A4"); const t = p === "User" && Array.isArray(doc.page) ? `(paper "User" ${r4(doc.page[0])} ${r4(doc.page[1])})` : `(paper "${p}"${doc.portrait ? " portrait" : ""})`; return k.parse(t); };
+  const tb = doc.titleBlock && typeof doc.titleBlock === "object" ? doc.titleBlock : null;
+  const tbNode = (): any => {
+    const parts: string[] = [];
+    for (const key of ["title", "date", "rev", "company"]) if (tb[key]) parts.push(`(${key} ${JSON.stringify(String(tb[key]))})`);
+    for (let n = 1; n <= 9; n++) if (tb["comment" + n]) parts.push(`(comment ${n} ${JSON.stringify(String(tb["comment" + n]))})`);
+    return parts.length ? k.parse(`(title_block ${parts.join(" ")})`) : null;
+  };
+  let paperDone = false, tbDone = false;
+  for (const n of base.slice(1)) {
+    if (!Array.isArray(n) || !HEADER.includes(n[0])) continue;
+    if (n[0] === "paper" && doc.paper) { out.push(paperNode()); paperDone = true; continue; }
+    if (n[0] === "title_block" && tb) { const t = tbNode(); if (t) out.push(t); tbDone = true; continue; }
+    out.push((n[0] === "general" || n[0] === "layers" || n[0] === "setup") && bs[n[0]] ? bs[n[0]] : n);
+  }
+  // a page or title block the stored file did not have yet goes where KiCad writes it: after the uuid (or the generator lines)
+  const at = (): number => { const i = out.findIndex((n) => Array.isArray(n) && (n[0] === "general" || n[0] === "layers" || n[0] === "setup")); return i < 0 ? out.length : i; };
+  if (!paperDone && doc.paper) out.splice(at(), 0, paperNode());
+  if (!tbDone && tb) { const t = tbNode(); if (t) { const pi = out.findIndex((n) => Array.isArray(n) && n[0] === "paper"); out.splice(pi < 0 ? at() : pi + 1, 0, t); } }
+  return out;
+}
+
 function sourceText(sess: DocSession, doc: any): string {
-  const k = K(); const base = k.parse(sess.file); const out: any[] = [base[0]];
-  const bs = doc.boardSetup || {};   // board sections changed since the file was stored (layer count, stackup, thickness)
-  for (const n of base.slice(1)) if (Array.isArray(n) && HEADER.includes(n[0])) out.push((n[0] === "general" || n[0] === "layers" || n[0] === "setup") && bs[n[0]] ? bs[n[0]] : n);
+  const k = K(); const base = k.parse(sess.file); const out: any[] = [base[0], ...liveHeader(k, base, doc)];
   if (doc.type === "sch") out.push(["lib_symbols", ...doc.lib.values()]);
   for (const it of doc.items.values()) out.push(it.node);
   if (doc.type === "sch") { const si = base.find((n: any) => Array.isArray(n) && n[0] === "sheet_instances"); if (si) out.push(si); }
@@ -3513,11 +3539,28 @@ const lastPcb = new Map<string, string>();
 export function scopeToPcb(req: Request): { pcb: string; note: string } | null {
   const p = req.project; if (!p) return null;
   const pcbs = pcbsOf(p.docs, p.name);
-  if (!pcbs.length || (pcbs.length === 1 && !pcbs[0].dir)) return null;
+  if (!pcbs.length || (pcbs.length === 1 && !pcbs[0].dir)) { if (req.args) delete req.args.pcb; return null; }      // one PCB at the root: nothing to choose
   const said = req.args && typeof req.args.document === "string" ? req.args.document.trim().replace(/\\/g, "/") : "";
   const lower = said.toLowerCase();
   let pcb: Pcb<DocEntry> | undefined, within: string | undefined;
-  if (said) {
+  // `pcb` names the PCB outright (its name or folder, any letter case): a script that says which PCB it is for never
+  // lands on another one because of what an earlier call worked on
+  const askedPcb = req.args && typeof req.args.pcb === "string" ? req.args.pcb.trim().replace(/\\/g, "/").replace(/\/+$/, "") : "";
+  if (req.args) delete req.args.pcb;
+  const list = () => pcbs.map((x) => `"${x.name}"`).join(", ");
+  if (askedPcb) {
+    const a = askedPcb.toLowerCase();
+    const hits = pcbs.filter((x) => x.name.toLowerCase() === a || (x.dir || "").toLowerCase() === a);
+    if (hits.length !== 1) throw new ToolError(hits.length ? `pcb "${askedPcb}" names more than one PCB (${hits.map((x) => `"${x.dir}"`).join(", ")}); give its folder.` : `This project has no PCB "${askedPcb}". Its PCBs: ${list()}.`);
+    pcb = hits[0];
+    if (said) {
+      const whole = p.docs.find((d) => d.docId === said || d.path.toLowerCase() === lower);
+      const other = whole ? pcbOfDoc(pcbs, whole.docId) : undefined;
+      if (other && other.key !== pcb.key) throw new ToolError(`document "${said}" is in PCB "${other.name}", not in "${pcb.name}" named by pcb. Name one PCB.`);
+      within = whole && other ? relativePath(pcb.dir, whole.path) : said.replace(new RegExp(`^${(pcb.dir || pcb.name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`, "i"), "");
+    }
+  }
+  if (!pcb && said) {
     const whole = p.docs.find((d) => d.docId === said || d.path.toLowerCase() === lower);
     if (whole) { pcb = pcbOfDoc(pcbs, whole.docId); if (pcb) within = relativePath(pcb.dir, whole.path); }
     if (!pcb) {
@@ -3528,6 +3571,9 @@ export function scopeToPcb(req: Request): { pcb: string; note: string } | null {
     }
   }
   const named = !!pcb;
+  // a script works on whatever PCB it finds: in a project of several it must say which, never inherit the last one used
+  if (!pcb && req.tool === "run_python" && pcbs.length > 1)
+    throw new ToolError(`This project has ${pcbs.length} PCBs: ${list()}. Say which one the script is for with pcb: "<PCB name>" (or a document path inside it); a script never works on the PCB an earlier call used.`);
   if (!pcb) pcb = pcbs.find((x) => x.key === lastPcb.get(p.projectId)) || pcbs[0];
   lastPcb.set(p.projectId, pcb.key);
   if (named) { if (within) req.args.document = within; else delete req.args.document; }

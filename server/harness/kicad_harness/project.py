@@ -127,7 +127,7 @@ class Project:
 
     def refusal(self) -> str:
         """The refusal as one message: what is wrong and that nothing was kept."""
-        return ("The layout was refused and nothing was drawn: a board with these faults is not shown to anyone. Fix what is named (in the placement where it says so) and run again; "
+        return ("The design was refused and nothing was drawn: a board or sheet with these faults is not shown to anyone. Fix what is named (in the placement or netlist where it says so) and run again; "
                 "use dry_run until nothing is refused.\n" + "\n".join("- " + r for r in self.refused[:12]) + (f"\n- and {len(self.refused) - 12} more" if len(self.refused) > 12 else ""))
 
     # ---- documents
@@ -1337,8 +1337,13 @@ class Schematic(_Doc):
         {"overlaps": n, "by_kind": {...}, "first": [...]}.  Fields that are already clear stay where they are, so a sheet drawn
         by build() keeps its look; autoplace_fields() is the call that puts every field back beside its part."""
         self.flush()
+        before = {frozenset(v) for v in self.nets().values()}
         self._edit({"op": "clear_fields", "power": True})      # a supply symbol's name over a wire or another name moves too
         self.flush()
+        after = {frozenset(v) for v in self.nets().values()}
+        if before != after:      # moving text must never change who is joined to whom
+            gone = sorted(", ".join(sorted(g)[:6]) for g in before - after)
+            raise HarnessError("tidy() changed the circuit, so it is refused: nets that were " + "; ".join(f"({g})" for g in gone[:6]) + " are joined differently now.")
         r = self.layout(limit=12)
         return {"overlaps": r.get("count", 0), "by_kind": r.get("by_kind", {}), "first": [f"{o['what']}: {o['a']} / {o['b']} at ({o['x']}, {o['y']})" for o in r.get("overlaps", [])]}
 
@@ -1600,7 +1605,7 @@ class Schematic(_Doc):
     def build(self, parts: dict, nets: dict, groups: dict | None = None, no_connect: list | None = None,
               notes: dict | None = None, frames: bool = True, labels: list | None = None, swap_pins: bool = True,
               supplies: dict | None = None, global_labels: bool = True, review: bool = True,
-              ports: list | None = None, hierarchical: bool = False) -> dict:
+              ports: list | None = None, hierarchical: bool = False, power_flags: str | bool = "entry") -> dict:
         """Draw a schematic from a netlist in one call.
 
         parts: {ref: {"lib": "Device:R", "value": "10k", "footprint": "...", "fields": {...}}} (lib may be a
@@ -1624,6 +1629,11 @@ class Schematic(_Doc):
         (joined to its name on every sheet, nothing more to do), or with hierarchical=True a hierarchical label,
         which parent.sheet_pins(name) then brings out as pins of the sheet symbol.  Supplies cross sheets by their
         power symbols and are not ports.
+
+        power_flags: a supply KiCad's ERC calls undriven gets a PWR_FLAG only when it comes in on a connector, terminal,
+        battery or test point, or is declared in supplies= (ground follows once any supply does).  A supply nothing
+        feeds is not hidden: it stays an ERC error and "problems" names it.  power_flags="all" flags every one (a
+        block whose regulator is on another sheet); False adds none.
         """
         if set(parts) & set(self.refs()):      # these parts are on the sheet already: it is the same design run again, so the
             self.clear()                       # sheet is redrawn, and what comes out identical is left alone when the plan is drawn
@@ -1808,7 +1818,12 @@ class Schematic(_Doc):
         self._remember_names(nets)
         if hasattr(self, "power_flags"):      # a supply fed through a connector gets its PWR_FLAG, so the ERC stays quiet about it
             try:
-                self.power_flags()
+                self.unsourced = []
+                if power_flags:
+                    self.power_flags("all" if power_flags == "all" else "entry", declared=list(supplies or {}))
+                for name in self.unsourced:
+                    problems.append(f"supply {name} has power inputs and nothing that drives it (no regulator output, connector or battery on it): "
+                                    "no PWR_FLAG was added, so the ERC still reports it; add its source, or a connector it comes in on")
             except HarnessError as e:
                 problems.append(str(e))
         # ---- 6. the page fits the drawing: the smallest paper it sits on (a sheet that had something on it was packed
@@ -1821,11 +1836,21 @@ class Schematic(_Doc):
         if self.layout(limit=1).get("count"):
             self._edit({"op": "clear_fields", "power": True})
             self.flush()
-        # ---- 8. what was asked for against what is there
+        # ---- 8. what was asked for against what is there: every requested net must be exactly its pins, joined to each
+        #         other and to nothing else.  A sheet that differs is never kept: in a dry run it is reported as refused
+        #         (with the diff), otherwise build raises and the run's edits are taken back.
         wrong = self._miswired(nets)
+        if wrong:
+            self.project.refused = [r for r in self.project.refused if not r.startswith(f"schematic {self.path}:")] + [f"schematic {self.path}: {w}" for w in wrong]
+            if not self.project.dry_run:
+                raise HarnessError(f"sch.build drew a circuit that differs from the netlist it was given, so it is not kept ({self.path}):\n"
+                                   + "\n".join("- " + w for w in wrong[:16]) + (f"\n- and {len(wrong) - 16} more" if len(wrong) > 16 else "")
+                                   + "\nNothing was kept from this run. Run it with dry_run to see the sheet, and report the netlist that does this.")
         lay = self.layout(limit=8)
         out = {"placed": len(placed), "nets": len(nets), "sections": len([b for b in blocks if b["framed"]]), "page": paper[0],
                "problems": problems + wrong, "unconnected": self.unconnected()[:40], "overlaps": lay.get("count", 0)}
+        if wrong:
+            out["miswired"] = wrong      # only reached in a dry run: the diff between the netlist and the drawing
         if drawer.swapped:
             out["pins_swapped"] = drawer.swapped      # symbols redrawn with supply straps on top and ground straps at the bottom of their side
         if review:      # the house checklist, so what is missing is known before anyone looks at the sheet

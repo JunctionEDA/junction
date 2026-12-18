@@ -186,9 +186,11 @@ def library_candidates(fp: fpgen.Footprint, fam: str) -> list:
 class Part:
     """A part with its symbol and footprint, ready to place."""
 
-    def __init__(self, name: str, pins: list, package: str | None = None, reference: str = "U", datasheet: str = "", description: str = "", **fp_args):
+    def __init__(self, name: str, pins: list, package: str | None = None, reference: str = "U", datasheet: str = "", description: str = "",
+                 types: dict | None = None, **fp_args):
         self.name = re.sub(r"[^A-Za-z0-9_.+\-]", "_", name)
         self.pins = [(str(p[0]), str(p[1]) if len(p) > 1 else "", p[2] if len(p) > 2 else "") for p in pins]
+        self.types = _check_types(types, self.pins)
         self.package, self.reference, self.datasheet, self.description = package, reference, datasheet, description
         self.fp_args = fp_args
         self.footprint_id = ""
@@ -213,7 +215,7 @@ class Part:
                 self.report["missing"].append(f"footprint: {e}")
         else:
             self.report["missing"].append("package: not known; give package= (for example QFN-32, SOIC-8, SOT-23-5)")
-        pins = self.pins
+        pins = [(n, nm, self.types.get(n) or t) for n, nm, t in self.pins]      # a type given by name or number wins
         if fp:   # the exposed pad takes the number the footprint gave it
             ep = str(len([p for p in fp.pads if p["number"].isdigit()]))
             pins = [((ep if re.fullmatch(r"EP|EPAD|PAD|TAB", p[0], re.I) else p[0]), p[1] if not re.fullmatch(r"Exposed|Thermal", p[1], re.I) else "EP", p[2]) for p in pins]
@@ -224,6 +226,10 @@ class Part:
     def facts(self) -> dict:
         return self._facts
 
+    def pin_types(self) -> dict:
+        """{pin number: (name, electrical type)} as the symbol has them: check these before placing a part made from a pin list."""
+        return {p["number"]: (p["name"], p["type"]) for u in self._facts["units"] for p in u["pins"]}
+
     def fields(self) -> dict:
         f = {}
         if self.footprint_id:
@@ -232,8 +238,11 @@ class Part:
             f["Datasheet"] = self.datasheet
         return f
 
-    def fix(self, pins: list | None = None, package: str | None = None, **fp_args) -> "Part":
-        """Fill in what could not be read: the pin list, the package, or package dimensions (pitch=, body=, ep=, dims=)."""
+    def fix(self, pins: list | None = None, package: str | None = None, types: dict | None = None, **fp_args) -> "Part":
+        """Fill in what could not be read: the pin list, the package, package dimensions (pitch=, body=, ep=, dims=), or
+        pin types (types={"COMP": "output", "9": "power_out"}, by name or number; they are added to those given before)."""
+        if types:
+            self.types.update(_check_types(types, self.pins if pins is None else [(str(p[0]), str(p[1]) if len(p) > 1 else "") for p in pins]))
         if pins is not None:
             self.pins = [(str(p[0]), str(p[1]) if len(p) > 1 else "", p[2] if len(p) > 2 else "") for p in pins]
             self.report["missing"] = [m for m in self.report["missing"] if not m.startswith("pins")]
@@ -289,9 +298,33 @@ class Part:
         return f"Part({self.name}, {len(self.pins)} pins, {self.package or 'no package'}, missing: {self.report['missing'] or 'nothing'})"
 
 
-def make(name: str, pins: list, package: str | None = None, **kw) -> Part:
-    """A part from a pin list ((number, name[, type]) each) and a package."""
-    return Part(name, pins, package, **kw)
+def _check_types(types: dict | None, pins: list) -> dict:
+    """Pin types given by the caller: each key a pin number or name of this part, each value one of KiCad's types."""
+    out: dict = {}
+    known = {str(p[0]) for p in pins} | {str(p[1]) for p in pins if len(p) > 1}
+    for k, v in (types or {}).items():
+        k, v = str(k), str(v).strip().lower()
+        if v not in symgen.TYPES:
+            raise ValueError(f'pin type "{v}" for {k} is not one of KiCad\'s: {", ".join(sorted(symgen.TYPES))}')
+        if k not in known:
+            raise ValueError(f'types names pin "{k}", which this part does not have (give a pin number or name from pins)')
+        for p in pins:      # kept by pin number, so a later override of the same pin (by name or number) replaces it
+            if k in (str(p[0]), str(p[1]) if len(p) > 1 else None):
+                out[str(p[0])] = v
+    return out
+
+
+def make(name: str, pins: list, package: str | None = None, types: dict | None = None, **kw) -> Part:
+    """A part from a pin list ((number, name[, type]) each) and a package.
+
+    Pin types are guessed from the names unless given.  Give them where the guess cannot know: a third element in a pin
+    tuple ((4, "COMP", "output")) or types={"COMP": "output", "9": "power_out"} by name or number.  Types are KiCad's:
+    input, output, bidirectional, tri_state, passive, free, unspecified, power_in, power_out, open_collector,
+    open_emitter, no_connect; anything else is refused.  part.pin_types() shows what the symbol got."""
+    for p in pins:
+        if len(p) > 2 and p[2] and str(p[2]).strip().lower() not in symgen.TYPES:
+            raise ValueError(f'pin {p[0]} ({p[1]}): type "{p[2]}" is not one of KiCad\'s: {", ".join(sorted(symgen.TYPES))}')
+    return Part(name, pins, package, types=types, **kw)
 
 
 def _cache_dir() -> str | None:

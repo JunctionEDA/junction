@@ -21,7 +21,7 @@ print(board.check())
 
 ## Where it runs
 
-- **Through MCP:** the `run_python` tool runs a script in a sandbox on Junction's server, with `project`, `kh` and `parts` ready. A script that fails is rolled back, and every script is one undo step per document. Use `dry_run` to try a script first.
+- **Through MCP:** the `run_python` tool runs a script in a sandbox on Junction's server, with `project`, `kh` and `parts` ready. A script that fails is rolled back, and every script is one undo step per document. Use `dry_run` to try a script first. In a project with several PCBs, pass `pcb` with the PCB's name (`pcb: "Motor driver"`, together with `dry_run: true` while trying it): a script that names no PCB there is refused rather than run on whichever PCB was used last.
 - **On your machine:** `kh.connect(url, token, project)` drives an online project over MCP, or point it at KiCad files on disk.
 
 ## What it covers
