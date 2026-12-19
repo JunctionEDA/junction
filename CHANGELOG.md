@@ -4,6 +4,39 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
+## 2.4.3 (2026-12-19)
+
+Crash fixes from the reports 2.4.2 sent in, and price and stock in the part
+choosers.
+
+### Crash fixes
+- Opening the schematic editor no longer crashes when a library table lists
+  another table that leads back to it.
+- A collaborator's edit to a symbol or footprint no longer crashes the app when
+  one of its fields or pads was selected here.
+- Export 3D Model in a jobset no longer reports an error when the output file
+  name is changed.
+- The schematic editor no longer crashes on a mouse event that arrives while
+  its view is closing.
+- Local history no longer runs out of stack on a folder link that loops back
+  on itself.
+
+### Desktop
+- Choose Symbol and Choose Footprint show each vendor part's price and stock.
+
+### Web
+- Switching between the boards of a project no longer reloads the page.
+- MCP: `create_pcb`, a trash for removed 3D documents, exact CAD bounding
+  boxes, and schematic net integrity checks.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.3-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.4.3-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.3-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
 ## 2.4.2 (2026-12-13)
 
 Crash fixes from the reports 2.4.0 and 2.4.1 sent in, the web-only tools moved
