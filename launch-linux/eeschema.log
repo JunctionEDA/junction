@@ -1,0 +1,2 @@
+
+(eeschema:6774): dbind-WARNING **: 11:09:07.020: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
