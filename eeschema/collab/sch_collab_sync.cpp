@@ -60,6 +60,7 @@
 #include <tool/tool_manager.h>
 #include <tools/sch_selection.h>
 #include <tools/sch_selection_tool.h>
+#include <collab/collab_selection.h>
 #include <undo_redo_container.h>
 #include <view/view.h>
 #include <sch_draw_panel.h>
@@ -963,6 +964,11 @@ void SCH_COLLAB::ApplyRemoteOp( SCHEMATIC& aSchematic, SCH_SCREEN* aScreen,
                                 const std::function<void( SCH_ITEM* )>& aBeforeFree,
                                 const wxString& aLocalMessage )
 {
+    // A selected field of a symbol this replaces or removes would be left in the selection,
+    // freed (see COLLAB_SELECTION).
+    COLLAB_SELECTION::DropChildrenOfReplaced<SCH_SELECTION_TOOL>( aToolMgr, aChanges,
+                                                                  aNewerOwnChanges );
+
     SCH_COMMIT commit( aToolMgr );
     bool       sheetArrived = false;
 

@@ -1657,8 +1657,21 @@ bool LOCAL_HISTORY::CommitDuplicateOfLastSave( const wxString& aProjectPath, con
     return true;
 }
 
-static size_t dirSizeRecursive( const wxString& path )
+static size_t dirSizeRecursive( const wxString& path, DIR_LOOP_GUARD* aGuard = nullptr )
 {
+    // A symbolic link back up the tree would otherwise recurse until the stack runs out.
+    std::unique_ptr<DIR_LOOP_GUARD> ownGuard;
+
+    if( !aGuard )
+    {
+        ownGuard = std::make_unique<DIR_LOOP_GUARD>( path );
+
+        if( !ownGuard->IsRooted() )
+            return 0;
+
+        aGuard = ownGuard.get();
+    }
+
     size_t total = 0;
     wxDir dir( path );
     if( !dir.IsOpened() )
@@ -1671,7 +1684,10 @@ static size_t dirSizeRecursive( const wxString& path )
         wxString   fullPath = fn.GetFullPath();
 
         if( wxFileName::DirExists( fullPath ) )
-            total += dirSizeRecursive( fullPath );
+        {
+            if( aGuard->ShouldDescend( fullPath ) )
+                total += dirSizeRecursive( fullPath, aGuard );
+        }
         else if( fn.FileExists() )
             total += (size_t) fn.GetSize().GetValue();
         cont = dir.GetNext( &name );
@@ -2728,8 +2744,21 @@ bool extractCommitToTemp( git_repository* aRepo, git_tree* aTree, const wxString
  * wxFileName::IsDir (purely structural, never true for a real entry, so the previous
  * recursive collector silently skipped every subdirectory).
  */
-void collectRelativeFiles( const wxString& aRoot, const wxString& aDir, std::vector<wxString>& aOut )
+void collectRelativeFiles( const wxString& aRoot, const wxString& aDir, std::vector<wxString>& aOut,
+                           DIR_LOOP_GUARD* aGuard = nullptr )
 {
+    std::unique_ptr<DIR_LOOP_GUARD> ownGuard;
+
+    if( !aGuard )
+    {
+        ownGuard = std::make_unique<DIR_LOOP_GUARD>( aDir );
+
+        if( !ownGuard->IsRooted() )
+            return;
+
+        aGuard = ownGuard.get();
+    }
+
     wxDir dir( aDir );
 
     if( !dir.IsOpened() )
@@ -2743,7 +2772,8 @@ void collectRelativeFiles( const wxString& aRoot, const wxString& aDir, std::vec
 
         if( wxDirExists( full ) )
         {
-            collectRelativeFiles( aRoot, full, aOut );
+            if( aGuard->ShouldDescend( full ) )
+                collectRelativeFiles( aRoot, full, aOut, aGuard );
         }
         else if( wxFileExists( full ) )
         {

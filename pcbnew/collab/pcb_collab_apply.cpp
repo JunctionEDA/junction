@@ -48,6 +48,8 @@
 #include <page_info.h>
 #include <title_block.h>
 #include <tool/tool_manager.h>
+#include <tools/pcb_selection_tool.h>
+#include <collab/collab_selection.h>
 
 #include <wx/log.h>
 #include <wx/utils.h>
@@ -732,6 +734,11 @@ void PCB_COLLAB::ApplyRemoteOp( BOARD* aBoard, const nlohmann::json& aChanges,
                                 const wxString& aLocalMessage, BOARD_COMMIT* aCommit,
                                 int aPushFlags, std::vector<std::string>* aFailedIds )
 {
+    // A selected pad or field of a footprint this replaces or removes would be left in the
+    // selection, freed (see COLLAB_SELECTION).
+    COLLAB_SELECTION::DropChildrenOfReplaced<PCB_SELECTION_TOOL>( aToolMgr, aChanges,
+                                                                  aNewerOwnChanges );
+
     BOARD_COMMIT  ownCommit( aToolMgr );
     BOARD_COMMIT& commit = aCommit ? *aCommit : ownCommit;
 

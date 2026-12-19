@@ -83,12 +83,27 @@ struct DSU
             return x;
         }
 
-        if( it->second == x )
-            return x;
+        // Iterative: a long chain of joins on a big board recursed once per link.
+        int root = x;
 
-        int r = find( it->second );
-        p[x] = r;
-        return r;
+        while( true )
+        {
+            auto rt = p.find( root );
+
+            if( rt == p.end() || rt->second == root )
+                break;
+
+            root = rt->second;
+        }
+
+        while( x != root )
+        {
+            int next = p[x];
+            p[x] = root;
+            x = next;
+        }
+
+        return root;
     }
 
     void join( int a, int b ) { p[find( a )] = find( b ); }

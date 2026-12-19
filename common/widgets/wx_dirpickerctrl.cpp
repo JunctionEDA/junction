@@ -29,6 +29,15 @@
 #include <wx/filepicker.h>
 
 
+// A picker whose dialog never set path handlers (job settings dialogs hide the browse button
+// but still ask for the resolved path) uses the path as typed; calling the empty function
+// threw std::bad_function_call out of the event handler.
+static wxString applyPathFn( const std::function<wxString( const wxString& )>& aFn, const wxString& aPath )
+{
+    return aFn ? aFn( aPath ) : aPath;
+}
+
+
 WX_DIRPICKERCTRL::WX_DIRPICKERCTRL( wxWindow *parent, wxWindowID id, const wxString& path, const wxString& message,
                                     const wxPoint& pos, const wxSize& size, long style ) :
         wxPanel( parent, id, pos, size, style ),
@@ -102,13 +111,13 @@ void WX_DIRPICKERCTRL::SetupPathHandlers( const std::function<wxString( const wx
 
 wxString WX_DIRPICKERCTRL::GetResolvedPath() const
 {
-    return m_resolveFn( GetPath() );
+    return applyPathFn( m_resolveFn, GetPath() );
 }
 
 
 void WX_DIRPICKERCTRL::onBrowseClicked( wxCommandEvent& aEvent )
 {
-    wxString current = m_resolveFn( GetPath() );
+    wxString current = applyPathFn( m_resolveFn, GetPath() );
     int      style = 0;
 
     if( GetWindowStyle() & wxDIRP_DIR_MUST_EXIST )
@@ -124,7 +133,7 @@ void WX_DIRPICKERCTRL::onBrowseClicked( wxCommandEvent& aEvent )
     if( dirDialog.ShowModal() == wxID_CANCEL )
         return;
 
-    m_textCtrl->SetValue( m_normalizeFn( dirDialog.GetPath() ) );
+    m_textCtrl->SetValue( applyPathFn( m_normalizeFn, dirDialog.GetPath() ) );
 }
 
 
