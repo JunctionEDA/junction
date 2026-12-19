@@ -1,10 +1,10 @@
-// Reuse Past Layout and the price chip in a real browser, against a running server and the stand-in vendors
+// Reuse Past Layout in a real browser, against a running server and the stand-in vendors
 // (fake-vendors.mjs).  Alice has two boards with the same 10-pin chip: on "Reuse source" its two capacitors sit
 // beside pins 1 and 6 with their tracks and a via; on "Reuse target" the chip is turned and the capacitors (named
 // the other way round) are parked at the edge.  She selects the chip, opens Tools > Reuse Past Layout..., sees the
 // source board listed with a picture of the plan, and applies it: each capacitor lands beside the pin it is wired to
-// and the tracks and via come along, in one undo step.  Then she selects a capacitor that has an MPN and the price
-// chip asks the distributors and shows its price and stock; View > Show Part Prices turns it off.
+// and the tracks and via come along, in one undo step.  No price chip is drawn on the canvas (prices live in
+// the part chooser).
 //
 //   node server/scripts/fake-vendors.mjs &
 //   (server as in supply-hdi-ui.mjs)
@@ -124,24 +124,9 @@ await page.mouse.move(10, 300); await page.waitForTimeout(300);
 await shot('02-reuse-applied');
 await page.keyboard.press('Control+z'); await page.waitForTimeout(800);
 check('one undo takes it all back', (await fpAt('C9'))[0] === 90 && await count('segment') === 0 && await count('via') === 0, JSON.stringify(await fpAt('C9')));
-await page.keyboard.press('Control+y'); await page.waitForTimeout(800);   // and again, for the chip below
-if (await count('segment') === 0) { await page.keyboard.press('Control+Shift+z'); await page.waitForTimeout(800); }
 
-// ---------------------------------------------------------------- the price chip
-const c9b = await fpAt('C9');
-await zoomTo([c9b[0] - 6, c9b[1] - 5, 12, 10]); await page.waitForTimeout(400);
-await clickMm(c9b[0], c9b[1]); await page.waitForTimeout(200);
-await page.waitForFunction(() => { const c = window.KcPriceChip && window.KcPriceChip.shown(); return c && c.state === 'priced'; }, null, { timeout: 30000 }).catch(() => {});
-const chipNow = await page.evaluate(() => window.KcPriceChip && window.KcPriceChip.shown());
-check('selecting a part with an MPN shows its price and stock', chipNow && chipNow.state === 'priced' && /^\$[0-9.]+ · [0-9,]+ in stock$/.test(chipNow.text), JSON.stringify(chipNow));
-await shot('03-price-chip');
-await zoomTo([c8[0] - 6, c8[1] - 5, 12, 10]); await page.waitForTimeout(400);
-await clickMm(c8[0], c8[1]); await page.waitForTimeout(300);
-const none = await page.evaluate(() => window.KcPriceChip && window.KcPriceChip.shown());
-check('a part with no part number says so', none && none.state === 'none' && none.text === 'No part number', JSON.stringify(none));
-await pick('view', 'Show Part Prices'); await page.waitForTimeout(300);
-check('View > Show Part Prices turns the chip off', await page.evaluate(() => !window.KcPriceChip.shown()));
-await pick('view', 'Show Part Prices');
+// the price and stock line lives in Choose Symbol / Choose Footprint only (library/price-details.ts), never on the canvas
+check('no price chip on the canvas', await page.evaluate(() => window.KcPriceChip === undefined));
 
 check('no errors in the browser', errors.length === 0, errors.slice(0, 3).join(' | '));
 await browser.close(); await db.end();

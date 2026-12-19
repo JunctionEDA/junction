@@ -3776,13 +3776,6 @@ TOOL_ACTION PCB_ACTIONS::collabHistory( TOOL_ACTION_ARGS()
         .FriendlyName( _( "History" ) )
         .Tooltip( _( "Show the shared project's version history panel" ) ) );
 
-TOOL_ACTION PCB_ACTIONS::showPartPrices( TOOL_ACTION_ARGS()
-        .Name( "pcbnew.Collab.showPartPrices" )
-        .Scope( AS_GLOBAL )
-        .ToolbarState( TOOLBAR_STATE::TOGGLE )
-        .FriendlyName( _( "Show Part Prices" ) )
-        .Tooltip( _( "Show the live price and stock of the selected part on the canvas (needs a Junction sign-in)" ) ) );
-
 TOOL_ACTION PCB_ACTIONS::collabCopyLink( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Collab.copyLink" )
         .Scope( AS_GLOBAL )

@@ -783,7 +783,6 @@ public:
     static TOOL_ACTION collabComments;
     static TOOL_ACTION collabProposals;
     static TOOL_ACTION collabHistory;
-    static TOOL_ACTION showPartPrices;
     static TOOL_ACTION collabCopyLink;
     static TOOL_ACTION collabGithub;
     static TOOL_ACTION collabCompare;

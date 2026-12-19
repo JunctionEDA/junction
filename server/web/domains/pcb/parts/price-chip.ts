@@ -1,5 +1,5 @@
-// price-chip.ts — the price and stock chip drawn by the selected part on the canvas (View > Show Part Prices), the
-// twin of VENDOR_BOM::PriceChip in common/collab/vendor_bom.cpp (the desktop's PRICE_CHIP and the engine kind
+// price-chip.ts — a part's price and stock line (shown in Choose Symbol / Choose Footprint, library/price-details.ts),
+// the twin of VENDOR_BOM::PriceChip in common/collab/vendor_bom.cpp (the desktop chooser and the engine kind
 // price_chip answer from that one); tools/wasm-engine/compare/price-chip-test.cjs checks the two agree.
 // Asking a distributor is POST /api/parts/quote with the one item; this file turns its line into the chip.
 import { vendorRef } from "./bom";

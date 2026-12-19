@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-19",
+    "date": "2026-12-19",
+    "items": [
+      { "title": "Prices stay in the part chooser", "summary": "The price and stock chip no longer appears on the canvas beside a selected part, and View > Show Part Prices is gone. Price, price breaks and stock are shown where you pick parts: the vendor rows and details pane of Choose Symbol and Choose Footprint.", "doc": "design/part-prices" }
+    ]
+  },
+  {
     "id": "2026-12-18",
     "date": "2026-12-18",
     "items": [

@@ -302,7 +302,6 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     }
 
     viewMenu->AppendSeparator();
-    viewMenu->Add( PCB_ACTIONS::showPartPrices, ACTION_MENU::CHECK );
     viewMenu->Add( ACTIONS::showFootprintBrowser );
     viewMenu->Add( ACTIONS::show3DViewer );
 

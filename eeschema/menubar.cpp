@@ -263,7 +263,6 @@ void SCH_EDIT_FRAME::doReCreateMenuBar()
     }
 
     viewMenu->AppendSeparator();
-    viewMenu->Add( SCH_ACTIONS::showPartPrices, ACTION_MENU::CHECK );
     viewMenu->Add( ACTIONS::showSymbolBrowser );
 
     viewMenu->AppendSeparator();
