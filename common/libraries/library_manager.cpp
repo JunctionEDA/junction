@@ -1006,11 +1006,22 @@ std::vector<LIBRARY_TABLE_ROW*> LIBRARY_MANAGER::listRows( LIBRARY_TABLE_TYPE aT
         wxFAIL;
     }
 
+    // Nested tables being walked right now. A table that (directly or through others) lists
+    // itself is marked invalid when loaded, but aIncludeInvalid would still follow it, so guard
+    // against the cycle here as well or the walk recurses until the stack overflows.
+    std::unordered_set<const LIBRARY_TABLE*> walking;
+
     std::function<void(const std::unique_ptr<LIBRARY_TABLE>&, bool parentHidden)> processTable =
             [&]( const std::unique_ptr<LIBRARY_TABLE>& aTable, const bool parentHidden )
             {
                 if( aTable->Type() != aType )
                     return;
+
+                if( !walking.insert( aTable.get() ).second )
+                {
+                    wxLogTrace( traceLibraries, "Library table %s lists itself; skipping", aTable->Path() );
+                    return;
+                }
 
                 if( aTable->IsOk() || aIncludeInvalid )
                 {
@@ -1043,6 +1054,8 @@ std::vector<LIBRARY_TABLE_ROW*> LIBRARY_MANAGER::listRows( LIBRARY_TABLE_TYPE aT
                         }
                     }
                 }
+
+                walking.erase( aTable.get() );
             };
 
     for( const std::unique_ptr<LIBRARY_TABLE>& table :
