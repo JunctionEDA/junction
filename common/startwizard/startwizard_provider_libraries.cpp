@@ -335,32 +335,56 @@ bool STARTWIZARD_PROVIDER_LIBRARIES::MigrateBuiltInLibraries( LIBRARY_TABLE& aTa
 }
 
 
+bool STARTWIZARD_PROVIDER_LIBRARIES::MigrateGlobalTables()
+{
+    bool changed = false;
+
+    for( LIBRARY_TABLE_TYPE type : { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } )
+    {
+        wxString tablePath = LIBRARY_MANAGER::DefaultGlobalTablePath( type );
+        wxString stockPath = LIBRARY_MANAGER::StockTablePath( type );
+
+        // Only the user's own table: with none, DefaultGlobalTablePath() names the stock table
+        // itself, which lists the stock libraries and must stay as it is.
+        wxFileName tableFile( tablePath );
+        wxFileName settingsDir = wxFileName::DirName( PATHS::GetUserSettingsPath() );
+
+        if( !wxFileName::DirName( tableFile.GetPath() ).SameAs( settingsDir )
+            || tableFile.SameAs( wxFileName( stockPath ) ) )
+        {
+            continue;
+        }
+
+        if( !LIBRARY_MANAGER::IsTableValid( tablePath ) )
+            continue;
+
+        LIBRARY_TABLE table( tableFile, LIBRARY_TABLE_SCOPE::GLOBAL );
+
+        if( !table.IsOk() )
+            continue;
+
+        if( MigrateBuiltInLibraries( table, type, LIBRARY_MANAGER::StockTableReferenceURI( type ),
+                                     LIBRARY_MANAGER::IsTableValid( stockPath ) ) )
+        {
+            table.Save();
+            changed = true;
+        }
+        else
+        {
+            wxLogTrace( traceLibraries, wxT( "Libraries migration: no actions needed" ) );
+        }
+    }
+
+    return changed;
+}
+
+
 void STARTWIZARD_PROVIDER_LIBRARIES::Finish()
 {
     bool populateTables = m_model->mode == STARTWIZARD_LIBRARIES_MODE::USE_DEFAULTS;
 
     if( m_model->mode == STARTWIZARD_LIBRARIES_MODE::IMPORT && m_model->migrate_built_in_libraries )
-    {
-        for( LIBRARY_TABLE_TYPE type : { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } )
-        {
-            wxString tablePath = LIBRARY_MANAGER::DefaultGlobalTablePath( type );
-            wxString stockPath = LIBRARY_MANAGER::StockTablePath( type );
-
-            if( !LIBRARY_MANAGER::IsTableValid( tablePath ) )
-                continue;
-
-            wxFileName tableFile( tablePath );
-            LIBRARY_TABLE table( tableFile, LIBRARY_TABLE_SCOPE::GLOBAL );
-
-            if( !table.IsOk() )
-                continue;
-
-            if( MigrateBuiltInLibraries( table, type, stockPath, LIBRARY_MANAGER::IsTableValid( stockPath ) ) )
-                table.Save();
-            else
-                wxLogTrace( traceLibraries, wxT( "Libraries migration: no actions needed" ) );
-        }
-    }
+        MigrateGlobalTables();
 
     for( LIBRARY_TABLE_TYPE type : LIBRARY_MANAGER::InvalidGlobalTables() )
     {

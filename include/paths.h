@@ -117,6 +117,20 @@ public:
     static void ForgetStockLibraryProbe();
 
     /**
+     * The KiCad major version of the standard library set GetStockEDALibraryPath() points at
+     * (from the version its library table was written for), or 0 when there is none.  An
+     * installed KiCad older than 10 is only used while nothing newer is on the computer, and
+     * then this says so: its libraries are in an older layout than this program's tables.
+     */
+    static int GetStockLibraryVersion();
+
+    /**
+     * The KiCad major version of the standard library set in @a aDir (a folder holding
+     * symbols, footprints and template), or 0 when it holds none.
+     */
+    static int LibrarySetVersion( const wxString& aDir );
+
+    /**
      * Gets the default path for PCM packages
      */
     static wxString GetDefault3rdPartyPath();

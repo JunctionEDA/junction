@@ -1792,15 +1792,25 @@ void KICAD_MANAGER_FRAME::DownloadStandardLibraries( bool aOffer )
         if( !needed || COLLAB_STDLIBS::Declined() )
             return;
 
+        const int found = PATHS::GetStockLibraryVersion();
+
+        wxString what = found > 0
+                ? wxString::Format( _( "The only symbol and footprint libraries on this computer "
+                                       "are from KiCad %d, in\n%s\n\nJunction uses the KiCad 10 "
+                                       "libraries, which are laid out differently and have newer "
+                                       "parts. Until they are here, the older ones are used." ),
+                                    found, PATHS::GetStockEDALibraryPath() )
+                : _( "No symbol or footprint libraries were found on this computer. Projects open "
+                     "without them, but there is nothing to place from." );
+
         wxRichMessageDialog ask( this,
-                                 _( "No symbol or footprint libraries were found on this computer.\n\n"
-                                    "Junction can download the standard KiCad libraries and "
-                                    "project templates now (about 60 MB to download, 450 MB on "
-                                    "disk). Projects open without them, but there is nothing to "
-                                    "place from.\n\nThe download runs in the background, so you "
-                                    "can keep working; the status bar shows how far it is. If "
-                                    "Junction is closed before the download has finished, it "
-                                    "continues the next time Junction starts." ),
+                                 what + wxS( "\n\n" )
+                                 + _( "Junction can download the standard KiCad libraries and "
+                                      "project templates now (about 60 MB to download, 450 MB on "
+                                      "disk). The download runs in the background, so you can "
+                                      "keep working; the status bar shows how far it is. If "
+                                      "Junction is closed before the download has finished, it "
+                                      "continues the next time Junction starts." ),
                                  _( "Standard Libraries" ), wxYES_NO | wxICON_QUESTION );
 
         ask.SetYesNoLabels( _( "Download" ), _( "Not Now" ) );

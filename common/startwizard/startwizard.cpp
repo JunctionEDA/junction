@@ -294,6 +294,22 @@ void STARTWIZARD::CheckAndRun( wxWindow* aParent )
 
             provider->Finish();
         }
+
+        // Settings imported from another version bring its library tables, written for that
+        // version's standard libraries (KiCad 9 lists "${KICAD9_SYMBOL_DIR}/Device.kicad_sym",
+        // a file per library, where KiCad 10's set has a folder per library) or chained to that
+        // install's own table.  The Libraries page points them at the standard libraries used
+        // here, but it is skipped when the default tables could be set up by themselves: do it
+        // then too.
+        auto settings = dynamic_cast<STARTWIZARD_PROVIDER_SETTINGS*>( GetProvider( "settings" ) );
+        STARTWIZARD_PROVIDER* libraries = GetProvider( "libraries" );
+
+        if( settings && settings->WasShown()
+            && settings->GetModel().mode != STARTWIZARD_SETTINGS_MODE::USE_DEFAULTS
+            && libraries && !libraries->WasShown() )
+        {
+            STARTWIZARD_PROVIDER_LIBRARIES::MigrateGlobalTables();
+        }
     }
 
     m_wizard->Destroy();

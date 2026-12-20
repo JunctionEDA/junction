@@ -44,6 +44,7 @@
 #include <pegtl/contrib/analyze.hpp>
 
 #include <env_vars.h>
+#include <paths.h>
 #include <pgm_base.h>
 #include <settings/common_settings.h>
 #include <libraries/library_manager.h>
@@ -1071,6 +1072,54 @@ BOOST_AUTO_TEST_CASE( MigrateBuiltInLibraries_ChainedRowMigratedInPlace )
     auto migrated = table.Row( wxS( "KiCad" ) );
     BOOST_REQUIRE( migrated.has_value() );
     BOOST_CHECK_EQUAL( ( *migrated )->URI(), stockPath );
+}
+
+
+/**
+ * An installed KiCad's standard libraries are used only when they are KiCad 10's: the version
+ * comes from the paths in its library table, or from the libraries' layout when it has none.
+ */
+BOOST_AUTO_TEST_CASE( LibrarySetVersionFromTableOrLayout )
+{
+    namespace fs = std::filesystem;
+
+    const fs::path root = fs::temp_directory_path() / "junction-library-set-version";
+    fs::remove_all( root );
+
+    auto write = []( const fs::path& aFile, const std::string& aText )
+    {
+        fs::create_directories( aFile.parent_path() );
+        std::ofstream( aFile ) << aText;
+    };
+
+    // Nothing there.
+    BOOST_CHECK_EQUAL( PATHS::LibrarySetVersion( wxString( ( root / "none" ).string() ) ), 0 );
+
+    // KiCad 9: a file per library, table on KICAD9_SYMBOL_DIR.
+    write( root / "v9" / "symbols" / "Device.kicad_sym", "" );
+    write( root / "v9" / "template" / "sym-lib-table",
+           "(sym_lib_table\n  (lib (name \"Device\")(type \"KiCad\")"
+           "(uri \"${KICAD9_SYMBOL_DIR}/Device.kicad_sym\")(options \"\")(descr \"\")))\n" );
+    BOOST_CHECK_EQUAL( PATHS::LibrarySetVersion( wxString( ( root / "v9" ).string() ) ), 9 );
+
+    // KiCad 10: a folder per library, table on KICAD10_SYMBOL_DIR.
+    fs::create_directories( root / "v10" / "symbols" / "Device.kicad_symdir" );
+    write( root / "v10" / "template" / "sym-lib-table",
+           "(sym_lib_table\n\t(version 7)\n\t(lib (name \"Device\") (type \"KiCad\") "
+           "(uri \"${KICAD10_SYMBOL_DIR}/Device.kicad_symdir\") (options \"\") (descr \"\")))\n" );
+    BOOST_CHECK_EQUAL( PATHS::LibrarySetVersion( wxString( ( root / "v10" ).string() ) ), 10 );
+
+    // No table: by layout.
+    fs::create_directories( root / "dirs" / "symbols" / "Device.kicad_symdir" );
+    BOOST_CHECK_EQUAL( PATHS::LibrarySetVersion( wxString( ( root / "dirs" ).string() ) ), 10 );
+
+    write( root / "files" / "symbols" / "Device.kicad_sym", "" );
+    BOOST_CHECK_EQUAL( PATHS::LibrarySetVersion( wxString( ( root / "files" ).string() ) ), 6 );
+
+    write( root / "legacy" / "symbols" / "device.lib", "" );
+    BOOST_CHECK_EQUAL( PATHS::LibrarySetVersion( wxString( ( root / "legacy" ).string() ) ), 5 );
+
+    fs::remove_all( root );
 }
 
 
