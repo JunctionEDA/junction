@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-20",
+    "date": "2026-12-20",
+    "items": [
+      { "title": "Libraries set up right next to KiCad", "summary": "On a computer that already has KiCad, importing its settings on first run no longer leaves the library tables pointing at that version's libraries, which made the standard symbols and footprints fail to load. Imported tables now point at the libraries in use and keep your own. An installed KiCad's libraries are used only when they are KiCad 10 or newer; with only older ones, Junction offers to download the KiCad 10 set. Desktop 2.4.4." }
+    ]
+  },
+  {
     "id": "2026-12-19",
     "date": "2026-12-19",
     "items": [

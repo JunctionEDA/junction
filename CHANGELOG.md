@@ -4,6 +4,32 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
+## 2.4.4 (2026-12-20)
+
+A fix for first-run library setup on computers that already have KiCad.
+
+### Desktop
+- Importing settings from an installed KiCad on first run no longer leaves the
+  symbol and footprint library tables pointing at that version's libraries.
+  A KiCad 9 table (one file per library) used to be looked up in the KiCad 10
+  library folders (one folder per library), so no standard library loaded.
+  Imported tables now point at the standard libraries in use; your own
+  libraries in them are kept.
+- An installed KiCad's libraries are used only when they are KiCad 10 or newer.
+  When only older ones are on the computer they are used meanwhile, and
+  Junction offers to download the KiCad 10 set; the tables follow it once it
+  is in place.
+- The price and stock chip beside a selected part is gone from the editors;
+  price, breaks and stock stay in Choose Symbol and Choose Footprint.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.4-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.4.4-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.4-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
 ## 2.4.3 (2026-12-19)
 
 Crash fixes from the reports 2.4.2 sent in, and price and stock in the part
