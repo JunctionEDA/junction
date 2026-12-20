@@ -1,0 +1,2 @@
+
+(pcbnew:7099): dbind-WARNING **: 10:26:56.447: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
