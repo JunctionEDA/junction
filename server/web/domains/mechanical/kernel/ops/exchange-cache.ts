@@ -8,6 +8,8 @@
 //
 //   key     the file's document id, its size and path, and how the feature splits it.  A file stored with the
 //           project is never rewritten in place (a new upload is a new document), so the id names its content.
+//           The leading number is the reader's version: raise it when a file would now read differently (2: the
+//           bodies of a multi-body part take their solids' names), so that files kept before are read again.
 //   kept    the newest few files (KEEP); a browser that refuses the storage simply reads the file each time.
 //
 // The page and the worker both have IndexedDB; node (the tests, the assistant's host) has none and reads the
@@ -18,7 +20,7 @@ export interface ImportCache { get(key: string): Promise<CachedImport | null>; s
 const DB = "junction-cad-imports", STORE = "shapes", KEEP = 6;
 
 export function importKey(file: { docId: string; path: string; bytes?: number }, split: string): string {
-  return `1|${file.docId}|${file.bytes ?? "?"}|${file.path}|${split}`;
+  return `2|${file.docId}|${file.bytes ?? "?"}|${file.path}|${split}`;
 }
 
 function open(): Promise<IDBDatabase> {

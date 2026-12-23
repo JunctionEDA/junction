@@ -10,7 +10,8 @@
 //   NEXT_ASSEMBLY_USAGE_OCCURRENCE('id','name','desc',#parent definition,#child definition,…)
 //   PRODUCT_DEFINITION_SHAPE('','',#definition)  and  SHAPE_DEFINITION_REPRESENTATION(#pds,#representation)
 //   …SHAPE_REPRESENTATION('',(#items),#context), SHAPE_REPRESENTATION_RELATIONSHIP('','',#a,#b) and the solids
-//   (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP): how many solids each part's own shape has
+//   (MANIFOLD_SOLID_BREP, BREP_WITH_VOIDS, FACETED_BREP): how many solids each part's own shape has, and the
+//   name each solid carries itself (a multi-body part is one product whose bodies are named on the solids)
 //
 // What it cannot do, honestly: it does not know which solid of the geometry belongs to which product; the
 // import matches them by count and order (features/import-file.ts).
@@ -28,6 +29,12 @@ export interface StepStructure {
   roots: number[];
   /** product definition → how many solids its own shape holds (not counting its components') */
   solids: Map<number, number>;
+  /**
+   * product definition → its solids' own names, in the order its representation lists them, which is the order
+   * the kernel reads them in; "" for a solid without a usable name.  Absent when the solids are spread over
+   * several representations, as their order is then not known.
+   */
+  solidNames: Map<number, string[]>;
   /** the file's header FILE_NAME: originating system, when it says */
   system: string;
 }
@@ -62,6 +69,9 @@ export function stepArgs(s: string): string[] {
 const str = (a: string | undefined): string => (a && a.startsWith("'") && a.endsWith("'") ? stepString(a.slice(1, -1)) : "");
 const ref = (a: string | undefined): number => (a && a.startsWith("#") ? parseInt(a.slice(1), 10) : 0);
 
+/** A solid's own name, or "" when it is blank or one of the placeholders CAD tools write for "no name". */
+const solidName = (a: string | undefined): string => { const n = str(a).trim(); return /^(none|solid)$/i.test(n) ? "" : n; };
+
 const WANTED = /#(\d+)\s*=\s*(PRODUCT|PRODUCT_DEFINITION_FORMATION|PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE|PRODUCT_DEFINITION|PRODUCT_DEFINITION_SHAPE|NEXT_ASSEMBLY_USAGE_OCCURRENCE|SHAPE_DEFINITION_REPRESENTATION|SHAPE_REPRESENTATION_RELATIONSHIP|MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS|FACETED_BREP|[A-Z_]*SHAPE_REPRESENTATION)\s*\(/g;
 
 /** The product structure of a STEP file's text (or its bytes). */
@@ -69,7 +79,7 @@ export function stepStructure(input: string | Uint8Array): StepStructure {
   const text = typeof input === "string" ? input : new TextDecoder("latin1").decode(input);
   const product = new Map<number, StepProduct>(), formation = new Map<number, number>(), definition = new Map<number, number>();
   const pds = new Map<number, number>(), sdr: [number, number, number][] = [], nauo: { parent: number; child: number; name: string }[] = [];
-  const reps = new Map<number, number[]>(), links: [number, number][] = [], solidIds = new Set<number>();
+  const reps = new Map<number, number[]>(), links: [number, number][] = [], solidIds = new Map<number, string>();
   WANTED.lastIndex = 0;
   for (let m = WANTED.exec(text); m; m = WANTED.exec(text)) {
     const id = parseInt(m[1], 10), type = m[2];
@@ -90,7 +100,7 @@ export function stepStructure(input: string | Uint8Array): StepStructure {
       case "SHAPE_DEFINITION_REPRESENTATION": sdr.push([id, ref(args[0]), ref(args[1])]); break;
       case "NEXT_ASSEMBLY_USAGE_OCCURRENCE": nauo.push({ parent: ref(args[3]), child: ref(args[4]), name: str(args[1]) || str(args[0]) }); break;
       case "SHAPE_REPRESENTATION_RELATIONSHIP": links.push([ref(args[2]), ref(args[3])]); break;
-      case "MANIFOLD_SOLID_BREP": case "BREP_WITH_VOIDS": case "FACETED_BREP": solidIds.add(id); break;
+      case "MANIFOLD_SOLID_BREP": case "BREP_WITH_VOIDS": case "FACETED_BREP": solidIds.set(id, solidName(args[0])); break;
       default:   // a …SHAPE_REPRESENTATION: its items
         if (type.endsWith("SHAPE_REPRESENTATION")) reps.set(id, (args[1] || "").replace(/[()\s]/g, "").split(",").map(ref).filter((n) => n > 0));
     }
@@ -110,17 +120,18 @@ export function stepStructure(input: string | Uint8Array): StepStructure {
   // components are complex entities, which are not read here)
   const near = new Map<number, number[]>();
   for (const [a, b] of links) { if (!near.has(a)) near.set(a, []); if (!near.has(b)) near.set(b, []); near.get(a)!.push(b); near.get(b)!.push(a); }
-  const solids = new Map<number, number>();
+  const solids = new Map<number, number>(), solidNames = new Map<number, string[]>(), spread = new Set<number>();
   for (const [, s, rep] of sdr) {
     const pd = pds.get(s); if (!pd || !definition.has(pd)) continue;
     const seen = new Set<number>([rep]), todo = [rep];
     let n = 0;
-    while (todo.length) { const r = todo.pop()!; for (const it of reps.get(r) || []) if (solidIds.has(it)) n++; for (const o of near.get(r) || []) if (!seen.has(o) && reps.has(o)) { seen.add(o); todo.push(o); } }
+    while (todo.length) { const r = todo.pop()!; const own = (reps.get(r) || []).filter((it) => solidIds.has(it)); n += own.length; if (own.length) { if (solidNames.has(pd)) spread.add(pd); else solidNames.set(pd, own.map((it) => solidIds.get(it)!)); } for (const o of near.get(r) || []) if (!seen.has(o) && reps.has(o)) { seen.add(o); todo.push(o); } }
     solids.set(pd, (solids.get(pd) || 0) + n);
   }
+  for (const pd of spread) solidNames.delete(pd);
   const header = /FILE_NAME\s*\(([\s\S]*?)\)\s*;/.exec(text.slice(0, 4096));
   const system = header ? str(stepArgs(header[1])[5]) : "";
-  return { products, children, definitionOf, roots, solids, system };
+  return { products, children, definitionOf, roots, solids, solidNames, system };
 }
 
 /**

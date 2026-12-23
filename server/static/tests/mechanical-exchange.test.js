@@ -297,6 +297,53 @@ ENDSEC;END-ISO-10303-21;`;
   assert.deepEqual(K.importNames(bytes, read, [2], "file"), ["Gearbox 1", "Gearbox 2"]);
 });
 
+// A multi-body part, as Onshape and SolidWorks export a part studio: one product, whose solids carry the names.
+// The model is written by the kernel (one part of three solids, unnamed) and the names are put in its text.
+test("one product of several solids: each body takes its own solid's name", async () => {
+  const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES);
+  const doc = [10, 20, 30].flatMap((w, i) => [sketch(`s${i}`, rect(i * 50, 0, i * 50 + w, 10, `q${i}`)), extrude(`e${i}`, `s${i}`)]);
+  await engine.regenerate(doc, doc.length);
+  assert.equal(engine.state.bodies.length, 3);
+  const volumes = engine.state.bodies.map((b) => k.volume(b.shape));
+  const builder = new k.oc.TopoDS_Builder(), all = new k.oc.TopoDS_Compound();
+  builder.MakeCompound(all);
+  for (const b of engine.state.bodies) builder.Add(all, b.shape);
+  // 0: a compound is one product, not an assembly (2, the default, is put back).  Making the first writer
+  // initialises the statics, so there has to have been one.
+  new k.oc.STEPControl_Writer().delete();
+  k.oc.Interface_Static.SetIVal("write.step.assembly", 0);
+  const plain = new TextDecoder().decode(K.Step.writeStep(k, [{ id: "a", name: "6b2c12ec", shape: all }], { names: false }));
+  builder.delete(); all.delete();
+  k.oc.Interface_Static.SetIVal("write.step.assembly", 2);
+  // the solids in the order the representation lists them
+  const items = /SHAPE_REPRESENTATION\('[^']*',\(([^)]*)\)/.exec(plain)[1].match(/#\d+/g);
+  const listed = items.filter((id) => new RegExp(`${id}\\s*=\\s*MANIFOLD_SOLID_BREP`).test(plain));
+  assert.equal(listed.length, 3, "one representation lists the three solids");
+  assert.equal((plain.match(/=\s*PRODUCT\(/g) || []).length, 1);
+  const product = /=\s*PRODUCT\('[^']*','([^']*)'/.exec(plain)[1];
+  const read = async (id, given, from = plain) => {
+    let text = from;
+    listed.forEach((ref, i) => { text = text.replace(new RegExp(`(${ref}\\s*=\\s*MANIFOLD_SOLID_BREP\\(')[^']*'`), (_m, head) => `${head}${given[i]}'`); });
+    files.set(id, new TextEncoder().encode(text));
+    const back = new K.RegenEngine(k, K.FEATURES);
+    const r = await quiet(() => back.regenerate([importOf("imp", id)], 1));
+    assert.deepEqual(r.features.map((f) => f.status), ["ok"], JSON.stringify(r.features));
+    const out = back.state.bodies.map((b) => [b.name, Math.round(k.volume(b.shape))]);
+    back.dispose();
+    return out;
+  };
+  assert.deepEqual(volumes.map(Math.round), [1000, 2000, 3000]);
+  // the name is on the right solid, not only in the list: each has a volume of its own
+  assert.deepEqual(await read("multi.step", ["Front plate", "Standoff (M3)", "It''s a lid"]), [["Front plate", 1000], ["Standoff (M3)", 2000], ["It's a lid", 3000]]);
+  // listed in another order than their lines: names and shapes both follow the list, so each name keeps its solid
+  const turned = plain.replace(items.join(","), [...items.filter((x) => !listed.includes(x)), ...listed.slice().reverse()].join(","));
+  assert.notEqual(turned, plain);
+  assert.deepEqual(await read("turned.step", ["Front plate", "Standoff (M3)", "Lid"], turned), [["Lid", 3000], ["Standoff (M3)", 2000], ["Front plate", 1000]]);
+  // blank and placeholder names fall back to the product's name and the solid's place
+  assert.deepEqual((await read("blank.step", ["", "NONE", "Lid"])).map((x) => x[0]), [`${product} 1`, `${product} 2`, "Lid"]);
+  engine.dispose();
+});
+
 // A real assembly from the demos, and (with EXCHANGE_BIG=1, as it takes half a minute) the largest STEP file in
 // the repository, about 25 MB: how long reading takes, and how much there is.
 const demo = (rel) => { const p = path.join(repo, ...rel.split("/")); return fs.existsSync(p) ? p : null; };

@@ -16,7 +16,8 @@
 // Body names come from the file's products (kernel/ops/exchange-stepinfo.ts).  A file of several top-level
 // products names each body after its product; an assembly names its solids after its leaf parts, in the order
 // the assembly lists them, when the solids add up (one per occurrence, or as many as each part's shape holds),
-// and "<assembly> n" otherwise.  Checked against an XCAF reader on six assemblies from the demos.
+// and "<assembly> n" otherwise.  A single product of several solids (a multi-body part) names each body after
+// its solid, and "<product> n" where the solid has no name of its own.  Checked against an XCAF reader on six assemblies from the demos.
 import { defineFeature } from "../core/feature";
 import { importCache, importKey } from "../kernel/ops/exchange-cache";
 import { projectFileBytes, type ProjectFileRef } from "../kernel/ops/exchange-files";
@@ -49,7 +50,10 @@ export function importNames(bytes: Uint8Array | null, read: ReadResult, perRoot:
       for (const l of leaves) { const c = s.solids.get(l.definition) || 0; for (let j = 0; j < c; j++) names.push(c === 1 ? l.name : `${l.name} ${j + 1}`); }
       return;
     }
-    for (let j = 0; j < n; j++) names.push(n === 1 ? own : `${own} ${j + 1}`);
+    // one product of several solids: each solid's own name, when the file lists as many as were read
+    const solids = s && pd && !leaves ? s.solidNames.get(pd) : undefined;
+    const named = solids && solids.length === n ? solids : null;
+    for (let j = 0; j < n; j++) names.push(n === 1 ? own : (named && named[j]) || `${own} ${j + 1}`);
   });
   return names;
 }
