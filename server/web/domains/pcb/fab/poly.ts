@@ -2,8 +2,8 @@
 // merging a custom pad's primitives into one outline, growing or shrinking a shape by a solder mask or paste
 // margin with round corners, the solder mask minimum-width pass, and SHAPE_POLY_SET::Fracture — a polygon with
 // holes turned into one outline with cut-ins, the only way a Gerber region or an aperture macro can carry a hole.
-import { EndType, FillRule, JoinType, differenceD, inflatePathsD, unionD, type PathD, type PathsD } from "clipper2-ts";
-import { type Prim, type Pt, arcPoints, area, circlePoints, rot } from "./prims";
+import { EndType, FillRule, JoinType, differenceD, inflatePathsD, intersectD, unionD, type PathD, type PathsD } from "clipper2-ts";
+import { type Prim, type Pt, arcPoints, area, circlePoints, circlePointsOutside, rot } from "./prims";
 
 /** Clipper works on integers: six decimals of a millimetre is pcbnew's own nanometre grid. */
 const PRECISION = 6;
@@ -32,6 +32,12 @@ export function inflate(polys: Pt[][], d: number): Pt[][] {
 export function subtract(a: Pt[][], b: Pt[][]): Pt[][] {
   if (!a.length || !b.length) return a;
   return fromPaths(differenceD(toPaths(a), toPaths(b), FillRule.NonZero, PRECISION));
+}
+
+/** a ∩ b. */
+export function intersect(a: Pt[][], b: Pt[][]): Pt[][] {
+  if (!a.length || !b.length) return [];
+  return fromPaths(intersectD(toPaths(a), toPaths(b), FillRule.NonZero, PRECISION));
 }
 
 function pointInPoly(pts: Pt[], x: number, y: number): boolean {
@@ -66,6 +72,89 @@ export function fracture(paths: Pt[][]): Pt[][] {
   }
   const out: Pt[][] = [];
   for (const o of outers) out.push(o.holes.length ? joinHoles(o.pts, o.holes) : o.pts.slice());
+  return out;
+}
+
+/**
+ * SHAPE_POLY_SET::Fracture as KiCad does it (shape_poly_set.cpp fractureSingleCacheFriendly, the default), on board
+ * nanometres: per outline, its holes in order of their lowest X (then lowest Y), each joined by a horizontal bridge
+ * from its leftmost vertex (the first one of that X) to the nearest edge on its left, the lowest-numbered edge on a
+ * tie, an earlier hole's edges and bridges included.  The outline keeps its first vertex.  Outers keep their order.
+ */
+export function fractureKiCad(paths: Pt[][]): Pt[][] {
+  if (paths.length < 2) return paths;
+  const areas = paths.map(area);
+  let pos = 0, neg = 0; for (const a of areas) { if (a > 0) pos += a; else neg -= a; }
+  const outerSign = pos >= neg ? 1 : -1;
+  const outers: { pts: Pt[]; holes: Pt[][]; a: number; box: number[] }[] = [];
+  const holes: Pt[][] = [];
+  paths.forEach((p, i) => { if (Math.sign(areas[i]) === outerSign) outers.push({ pts: p, holes: [], a: Math.abs(areas[i]), box: bbox(p) }); else holes.push(p); });
+  if (!holes.length) return paths;
+  const bySize = outers.slice().sort((a, b) => a.a - b.a);   // the smallest outer that contains a hole owns it
+  const inside = (c: { pts: Pt[]; box: number[] }, x: number, y: number): boolean => x >= c.box[0] && x <= c.box[2] && y >= c.box[1] && y <= c.box[3] && pointInPoly(c.pts, x, y);
+  for (const h of holes) {
+    const o = bySize.find((c) => inside(c, h[0][0], h[0][1]) || inside(c, (h[0][0] + h[1][0]) / 2, (h[0][1] + h[1][1]) / 2));
+    if (o) o.holes.push(h);
+  }
+  const iu = (v: number): number => Math.round(v * 1e6);
+  return outers.map((o) => (o.holes.length ? fractureSingle([o.pts, ...o.holes].map((c) => c.map((q) => [iu(q[0]), iu(q[1])] as Pt))) : o.pts))
+    .map((c, i) => (outers[i].holes.length ? c.map((q) => [q[0] / 1e6, q[1] / 1e6] as Pt) : c));
+}
+
+/** util.cpp rescale( int, int, int ): a * b / c rounded to the nearest, on 64 bits */
+function rescaleInt(a: number, b: number, c: number): number {
+  const n = BigInt(a) * BigInt(b), d = BigInt(c), h = d / 2n;
+  return Number((n < 0n) !== (d < 0n) ? (n - h) / d : (n + h) / d);
+}
+
+/** fractureSingleCacheFriendly over one outline (paths[0]) and its holes, integer coordinates */
+function fractureSingle(paths: Pt[][]): Pt[] {
+  interface FE { p1: Pt; p2: Pt; next: number }
+  const matches = (e: FE, y: number): boolean => (y >= e.p1[1] || y >= e.p2[1]) && (y <= e.p1[1] || y <= e.p2[1]);
+  const intersectX = (e: FE, y: number): number => (e.p1[1] === e.p2[1] ? Math.max(e.p1[0], e.p2[0]) : e.p1[0] + rescaleInt(e.p2[0] - e.p1[0], y - e.p1[1], e.p2[1] - e.p1[1]));
+  const edges: FE[] = [];
+  const sorted = paths.map((path, i) => {
+    let xMin = Infinity, yMin = Infinity, leftmost = -1;
+    path.forEach((q, j) => { if (q[0] < xMin) { xMin = q[0]; leftmost = j; } if (q[1] < yMin) yMin = q[1]; });
+    return { index: i, leftmost, x: xMin, y: yMin, bridge: 0 };
+  });
+  const rest = sorted.slice(1).sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  const order = [sorted[0], ...rest];
+  let edgeIndex = 0;
+  order.forEach((info, k) => {
+    const pts = paths[info.index];
+    const provoking = edgeIndex;
+    for (let i = 0; i < pts.length - 1; i++) { edges.push({ p1: pts[i], p2: pts[i + 1], next: edgeIndex + 1 }); edgeIndex++; }
+    edges.push({ p1: pts[pts.length - 1], p2: pts[0], next: provoking }); edgeIndex++;
+    if (k > 0) {
+      info.index = provoking; info.bridge = edgeIndex;
+      edgeIndex += 3; while (edges.length < edgeIndex) edges.push({ p1: [0, 0], p2: [0, 0], next: 0 });
+    }
+  });
+  for (const info of rest) {
+    // processHole
+    const provokingIndex = info.index, ei = info.index + info.leftmost, bridgeIndex = info.bridge;
+    const edge = edges[ei]; const x = edge.p1[0], y = edge.p1[1];
+    let minDist = Number.MAX_SAFE_INTEGER, xNearest = 0, nearest = -1;
+    for (let i = 0; i < provokingIndex; ++i) {
+      const c = edges[i]; if (!matches(c, y)) continue;
+      const xi = intersectX(c, y), dist = x - xi;
+      if (dist >= 0 && dist < minDist) { minDist = dist; xNearest = xi; nearest = i; }
+    }
+    // If we can't handle the hole, the zone is broken (maybe): KiCad warns and leaves the polygon unfractured
+    if (nearest < 0) return paths[0];
+    const en = edges[nearest];
+    edges[bridgeIndex] = { p1: [xNearest, y], p2: edge.p1, next: ei };
+    edges[bridgeIndex + 1] = { p1: edge.p1, p2: [xNearest, y], next: bridgeIndex + 2 };
+    edges[bridgeIndex + 2] = { p1: [xNearest, y], p2: en.p2, next: en.next };
+    en.p2 = [xNearest, y]; en.next = bridgeIndex;
+    let last = edge; while (last.next !== ei) last = edges[last.next];
+    last.next = bridgeIndex + 1;
+  }
+  const out: Pt[] = [];
+  let e = edges[0];
+  for (; e.next !== 0; e = edges[e.next]) out.push(e.p1);
+  out.push(e.p1);
   return out;
 }
 
@@ -159,6 +248,40 @@ export function stadiumOutside(x1: number, y1: number, x2: number, y2: number, w
   };
   const pts: Pt[] = []; cap(x1, y1, a + Math.PI / 2, pts); cap(x2, y2, a - Math.PI / 2, pts);
   return pts;
+}
+
+/**
+ * TransformArcToPolygon(…, ERROR_OUTSIDE): the band within w/2 of an arc of radius r about (cx, cy) from a0 to a1
+ * (`acw` as CanvasPath.arc; a full turn when a0 and a1 meet), every edge on or outside the true band.  The centre line
+ * is cut into chords no further than maxErr / 4 from the arc, and each chord drawn as an ERROR_OUTSIDE stadium widened
+ * by that distance on both sides, so the arc's own points between the chord ends stay covered.
+ */
+export function arcBandOutside(cx: number, cy: number, r: number, a0: number, a1: number, acw: boolean, w: number, maxErr = MAX_ERROR, full = false): Pt[][] {
+  if (!(w > 0) || !(r > 0)) return [];
+  const TAU = 2 * Math.PI; let sweep = full ? TAU : ((((acw ? a0 - a1 : a1 - a0) % TAU) + TAU) % TAU);
+  if (!full && sweep < 1e-12) sweep = Math.abs(a1 - a0) > 1e-9 ? TAU : 0;
+  const sag = Math.max(1e-6, maxErr / 4); const step = r > sag ? 2 * Math.acos(1 - sag / r) : Math.PI / 2;
+  const n = Math.max(1, Math.ceil(sweep / Math.min(step, Math.PI / 4))); const d = sweep / n, dir = acw ? -1 : 1;
+  const s = r * (1 - Math.cos(d / 2)); const out: Pt[][] = [];
+  let px = cx + r * Math.cos(a0), py = cy + r * Math.sin(a0);
+  for (let i = 1; i <= n; i++) {
+    const a = a0 + dir * d * i; const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+    const q = stadiumOutside(px, py, x, y, w + 2 * s, maxErr); if (q.length) out.push(q); px = x; py = y;
+  }
+  return out;
+}
+
+/**
+ * A primitive grown into copper the ERROR_OUTSIDE way (what the zone filler knocks out): segments, arcs and discs drawn
+ * with their curves outside the true outline; any other primitive as primPolys draws it.
+ */
+export function primPolysOutside(p: Prim, maxErr = MAX_ERROR): Pt[][] {
+  switch (p.k) {
+    case "seg": return p.w > 0 ? [stadiumOutside(p.x1, p.y1, p.x2, p.y2, p.w, maxErr)] : [];
+    case "arc": return arcBandOutside(p.cx, p.cy, p.r, p.a0, p.a1, p.acw, p.w, maxErr);
+    case "circle": return p.d > 0 ? [circlePointsOutside(p.x, p.y, p.d / 2, maxErr)] : [];
+    default: return primPolys(p);
+  }
 }
 
 /** TransformRoundChamferedRectToPolygon(…, ERROR_OUTSIDE): w × h with corners of radius r drawn outside the arcs, about

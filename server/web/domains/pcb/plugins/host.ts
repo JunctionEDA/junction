@@ -7,6 +7,7 @@
 // else as that person's ordinary edits.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { IPC_PLUGIN, ipcContributions, ipcWizardCall } from "./ipc7351";
 import { useSyncExternalStore } from "react";
 import { ApiError, copyBuffer, editorState, projectDocByPath, fab, history, libs, project, reads, selectionSummary, views, writes } from "./api";
 import { pythonRuntime } from "./pyruntime";
@@ -59,6 +60,8 @@ export interface PluginState {
   editor: string | null;
   /** KiCad's repository as last fetched, and why it could not be if it could not. */
   official: OfficialEntry[] | null; officialError: string | null;
+  /** When the server last read KiCad's repository (Unix ms), and why reading it again failed while that older list is shown. */
+  officialUpdated: number | null; officialStale: string | null;
   /** The actions each Python plugin registered when it last ran (a Python plugin names its actions at run time, not in a manifest). */
   pyActions: Record<string, PluginAction[]>;
   window: PluginWindowState | null;
@@ -79,7 +82,7 @@ let S: PluginState = {
   registry: null, registryQuery: "", published: {}, admin: false, moderation: null, project: { id: null, plugins: [], canEdit: false, dismissed: "" },
   manager: { open: false, tab: "catalog", selected: null },
   panel: (() => { try { const j = JSON.parse(ls.get(LS_PANEL) || "{}"); return { open: !!j.open, active: typeof j.active === "string" ? j.active : null, width: Math.min(640, Math.max(240, Number(j.width) || 320)) }; } catch { return { open: false, active: null, width: 320 }; } })(),
-  prompt: null, consent: null, editor: null, official: null, officialError: null, pyActions: {}, window: null, actionOrder: [], actionOrderLegacy: false,
+  prompt: null, consent: null, editor: null, official: null, officialError: null, officialUpdated: null, officialStale: null, pyActions: {}, window: null, actionOrder: [], actionOrderLegacy: false,
 };
 const subs = new Set<() => void>();
 function set(patch: Partial<PluginState>) { S = Object.assign({}, S, patch); for (const fn of Array.from(subs)) fn(); }
@@ -337,7 +340,7 @@ export function loadOfficial(force = false): Promise<void> {
   officialBusy = (async () => {
     const stop = new AbortController(); const timer = setTimeout(() => stop.abort(), 45000);
     try {
-      const j = await api("/api/plugins/pcm", { signal: stop.signal }); set({ official: j.plugins || [], officialError: null });
+      const j = await api("/api/plugins/pcm", { signal: stop.signal }); set({ official: j.plugins || [], officialError: null, officialUpdated: typeof j.updatedAt === "number" ? j.updatedAt : null, officialStale: typeof j.stale === "string" ? j.stale : null });
       if (j.iconsPending && iconRetries < 6) { iconRetries++; setTimeout(() => void loadOfficial(true), 6000 * iconRetries); }
     } catch (e) { set({ official: S.official || [], officialError: stop.signal.aborted ? "it did not answer in time" : msg(e) }); }
     finally { clearTimeout(timer); officialBusy = null; }
@@ -415,12 +418,12 @@ const runs = new Map<string, Run>();
 let frameHost: HTMLElement | null = null;
 const keyOf = (p: InstalledPlugin) => `${p.updatedAt || ""}|${p.granted.join(",")}`;
 
-const THEME_VARS = ["--bench", "--paper", "--panel", "--panel-2", "--line", "--line-2", "--ink", "--ink-2", "--ink-3", "--blue", "--copper", "--copper-2", "--teal", "--wire", "--warn", "--err", "--font", "--mono"];
+const THEME_VARS = ["--bench", "--paper", "--panel", "--panel-2", "--line", "--line-2", "--ink", "--ink-2", "--ink-3", "--blue", "--accent", "--accent-2", "--on-accent", "--copper", "--copper-2", "--teal", "--wire", "--warn", "--err", "--font", "--mono"];
 function themeNow() {
   const cs = getComputedStyle(document.documentElement); const vars: Record<string, string> = {};
   for (const v of THEME_VARS) { const val = cs.getPropertyValue(v).trim(); if (val) vars[v] = val; }
   const dt = document.documentElement.dataset.theme;
-  return { dark: dt === "dark" || (dt !== "light" && matchMedia("(prefers-color-scheme: dark)").matches), vars };
+  return { dark: dt === "dark" || (dt === "system" && matchMedia("(prefers-color-scheme: dark)").matches), vars };
 }
 
 /** The dock gives the host the element the frames live in; they stay mounted there, shown or not. */
@@ -1010,7 +1013,9 @@ let wired = false;
 export function initPlugins(): void {
   if (wired) return; wired = true;
   // the footprint editor's wizard dialog lives in the editor bundle: it reaches this one through the window
-  (window as unknown as { KiCadPluginWizards?: unknown }).KiCadPluginWizards = { list: () => footprintWizards(), call: callWizard };
+  // the built-in IPC-7351B wizards (ipc7351.ts) come first and answer here, without a plugin running
+  (window as unknown as { KiCadPluginWizards?: unknown }).KiCadPluginWizards = { list: () => [...ipcContributions(), ...footprintWizards()],
+    call: (plugin: string, id: string, req: unknown) => (plugin === IPC_PLUGIN ? Promise.resolve().then(() => ipcWizardCall(id, req)) : callWizard(plugin, id, req)) };
   const app = APP(); if (!app) return;
   let last: any = {}; let changeTimer = 0;
   const onState = (st: any) => {

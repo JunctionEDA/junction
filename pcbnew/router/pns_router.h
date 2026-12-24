@@ -25,6 +25,8 @@
 #include <list>
 #include <memory>
 #include <optional>
+#include <set>
+#include <tuple>
 #include <math/box2.h>
 
 #include "pns_routing_settings.h"
@@ -144,7 +146,7 @@ enum DRAG_MODE
      * Remove from @a aItems every item the board already joins to one of @a aJoined through
      * objects the router does not model, such as zones.
      */
-    virtual void RemoveBoardConnected( const std::vector<const ITEM*>& aJoined, std::set<ITEM*>& aItems ) const {}
+    virtual void RemoveBoardConnected( const std::vector<const ITEM*>& aJoined, ITEMS_IN_ORDER& aItems ) const {}
 
     /** Copper zones are absent from NODE joints, so tail pruning must keep items that touch one. */
     virtual bool TouchesCopperZone( const ITEM* aItem ) const { return true; }
@@ -273,6 +275,16 @@ public:
     bool GetNearestRatnestAnchor( VECTOR2I& aOtherEnd, PNS_LAYER_RANGE& aOtherEndLayers,
                                   ITEM*& aOtherEndItem );
 
+    /// Walkaround margin clusters that overflowed, keyed by obstacle, layer, net and margin
+    using CLUSTER_OVERFLOW_SET = std::set<std::tuple<const ITEM*, int, NET_HANDLE, int>>;
+
+    /**
+     * Margin clusters that overflowed on root world items alone, kept for the routing session so
+     * each move does not rebuild the same oversized cluster.  Cleared at session start and
+     * whenever the world changes, since its keys are root item pointers.
+     */
+    CLUSTER_OVERFLOW_SET& ClusterOverflowCache() { return m_clusterOverflowCache; }
+
 
 private:
 
@@ -318,6 +330,8 @@ private:
 
     wxString          m_toolStatusbarName;
     wxString          m_failureReason;
+
+    CLUSTER_OVERFLOW_SET m_clusterOverflowCache;
 };
 
 }

@@ -19,19 +19,18 @@ import { loadFab } from "../editor/fab-outputs";
 import { adoptProjectFile, canWriteProject, loadProjectFile, saveProjectFile } from "../editor/projectfile";
 import { PLOT } from "../editor/pcbdialogs/canvas";
 import { deliver, loadPrefs, savePrefs } from "../editor/pcbdialogs/plot-out";
-import { box, checkField, ensureCss, h, numField, reportPanel, selectField, textField, type ReportLine } from "../editor/pcbdialogs/ui";
+import { box, checkField, ensureCss, h, lenField, numField, reportPanel, selectField, textField, unitLabel, type ReportLine } from "../editor/pcbdialogs/ui";
 import { obj, projectJson } from "./project";
 import { sheetList, withSheetContext, type SheetInstance } from "./sch-hierarchy";
-import { schVariantNames, symbolNodeForVariant } from "./sch-variants";
+import { instancePathOf, schVariantDescription, schVariantNames, symbolNodeForVariant } from "./sch-variants";
 
 export interface SchPlotPrefs { format: number; pageSize: number; frame: boolean; color: boolean; theme: string; background: boolean; minWidth: number; popups: boolean; links: boolean; metadata: boolean; dxfInch: boolean; dpi: number; antialias: boolean; openAfter: boolean }
 const KEY = "kicad.plot.schematic";
-export const SCH_PLOT_DEFAULTS: SchPlotPrefs = { format: 1, pageSize: 0, frame: true, color: true, theme: "default", background: false, minWidth: 0.1524, popups: true, links: true, metadata: true, dxfInch: false, dpi: 300, antialias: true, openAfter: false };
+export const SCH_PLOT_DEFAULTS: SchPlotPrefs = { format: 1, pageSize: 0, frame: true, color: true, theme: "default", background: false, minWidth: 0.1524, popups: true, links: true, metadata: true, dxfInch: true, dpi: 300, antialias: true, openAfter: false };
 /** m_plotFormatOpt: Postscript, PDF, SVG, DXF, PNG */
 const FORMATS = ["Postscript", "PDF", "SVG", "DXF", "PNG"];
 const EXT = ["ps", "pdf", "svg", "dxf", "png"];
 
-let lastReport: ReportLine[] = [];
 
 export async function openPlotSchematic(): Promise<void> {
   const ctx = toolCtx();
@@ -43,25 +42,35 @@ export async function openPlotSchematic(): Promise<void> {
   show(fab, schVariantNames(sheets.length ? sheets.map((s) => s.doc) : [E.kdoc as KDoc], projectJson()));
 }
 
-/** The page's document with the variant applied: symbols rebuilt from their variant nodes, nothing else touched. */
+/**
+ * The page's document as SCH_PLOTTER draws it: the sheet instance's own path (SCH_SHEET_PATH, so each instance of a
+ * reused sheet plots its own references and units) and the dialog's variant (GetEffectiveLibSymbol's alternate symbol,
+ * the field, pin-map and footprint variants, and the drawing sheet's ${VARIANT} / ${VARIANT_DESC}).  The symbols are
+ * rebuilt only when either differs from the document as built.
+ */
 function docForVariant(doc: KDoc, uuidPath: string[], variant: string): KDoc {
-  if (!variant) return doc;
-  let copy: (KDoc & { items: Map<string, KItem> }) | null = null;
-  for (const [k, it] of doc.items) {
-    if (it.kind !== "symbol") continue;
-    const node = symbolNodeForVariant(it.node as unknown as unknown[], uuidPath, variant); if (!node) continue;
-    if (!copy) { copy = Object.create(doc) as KDoc & { items: Map<string, KItem> }; copy.items = new Map(doc.items); }
+  type PlotDoc = KDoc & { items: Map<string, KItem>; variantName?: string; variantDesc?: string; instancePath?: string | null };
+  const base = doc as PlotDoc;
+  const symbols = [...doc.items.values()].filter((it) => it.kind === "symbol");
+  const path = instancePathOf(symbols.map((it) => it.node), uuidPath) || base.instancePath || null;
+  if ((base.variantName || "") === variant && (base.instancePath || null) === path) return doc;
+  const copy = Object.create(doc) as PlotDoc;
+  copy.items = new Map(doc.items);
+  copy.variantName = variant; copy.variantDesc = variant ? schVariantDescription(projectJson(), variant) : "";
+  copy.instancePath = path;
+  for (const it of symbols) {
+    const node = (variant && symbolNodeForVariant(it.node as unknown as unknown[], uuidPath, variant)) || it.node;
     const c = Object.assign({}, it, { node }) as KItem;
-    try { (KiCadCanvas.buildGeom as (d: KDoc, i: KItem) => void)(copy, c); copy.items.set(k, c); } catch (e) { /* keep the default look */ }
+    try { (KiCadCanvas.buildGeom as (d: KDoc, i: KItem) => void)(copy, c); copy.items.set(it.id, c); } catch (e) { /* keep it as built */ }
   }
-  return copy || doc;
+  return copy;
 }
 
 function show(fab: KiCadFabApi, variants: string[]): void {
   const pref = loadPrefs(KEY, SCH_PLOT_DEFAULTS);
   const pro = projectJson();
-  const cur = String((E as { currentVariant?: string }).currentVariant || "");   // the schematic's current variant (the toolbar's)
-  const variantSel = selectField<string>(cur && variants.includes(cur) ? cur : variants[0], variants.map((v) => [v, v] as [string, string]), { key: "variant" });
+  // m_variantChoiceCtrl->Select( 0 ): the dialog opens on the default variant
+  const variantSel = selectField<string>(variants[0], variants.map((v) => [v, v] as [string, string]), { key: "variant" });
   /** getSelectedVariant: empty for the default */
   const selectedVariant = (): string => (variantSel.get() !== variants[0] ? variantSel.get() : "");
   const storedDir = String(obj(pro.schematic).plot_directory || "");
@@ -76,7 +85,7 @@ function show(fab: KiCadFabApi, variants: string[]): void {
   const theme = selectField<string>(pref.theme, themes, { key: "theme" }); theme.input.title = "Select the color theme to use for plotting";
   const themeLabel = h("span", { class: "pd-lbl" }, "Color theme:");
   const background = checkField(pref.background, "Plot background color", { key: "background", tip: "Plot the background color if the output format supports it" });
-  const minWidth = numField(pref.minWidth, { key: "minWidth", digits: 4 }); minWidth.input.title = "Selection of the default pen thickness used to draw items, when their thickness is set to 0.";
+  const minWidth = lenField(pref.minWidth, { key: "minWidth" });   // m_defaultLineWidth: a UNIT_BINDER in the frame's units minWidth.input.title = "Selection of the default pen thickness used to draw items, when their thickness is set to 0.";
   const minLabel = h("span", { class: "pd-lbl" }, "Minimum line width:");
   const popups = checkField(pref.popups, "Generate property popups", { key: "popups" });
   const links = checkField(pref.links, "Generate clickable links for hierarchical elements", { key: "links" });
@@ -86,7 +95,8 @@ function show(fab: KiCadFabApi, variants: string[]): void {
   const dpi = numField(pref.dpi, { key: "dpi", digits: 0 });
   const aa = checkField(pref.antialias, "Anti-alias", { key: "antialias" });
   const openAfter = checkField(pref.openAfter, "Open file after plot", { key: "openAfter", tip: "Open output file with associated application after successful plot" });
-  const report = reportPanel("130px"); report.set(lastReport);
+  // the messages panel only appends: earlier runs stay until the dialog is closed
+  const report = reportPanel("130px"); const lines: ReportLine[] = [];
   const pngBox = box("PNG Options", h("div", { class: "pd-row" }, h("span", { class: "pd-lbl" }, "DPI:"), dpi.el, aa.el));
 
   const en = (f: { input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement; el: HTMLElement }, on: boolean): void => { f.input.disabled = !on; f.el.classList.toggle("disabled", !on); };
@@ -106,8 +116,7 @@ function show(fab: KiCadFabApi, variants: string[]): void {
 
   async function plot(all: boolean): Promise<void> {
     const o = prefsNow(); savePrefs(KEY, o);
-    const lines: ReportLine[] = []; const say = (severity: string, text: string): void => { lines.push({ severity, text }); report.set(lines.slice()); lastReport = lines.slice(); };
-    report.set([]);
+    const say = (severity: string, text: string): void => { lines.push({ severity, text }); report.set(lines.slice()); };
     const dir = outDir.get().replace(/\\/g, "/");
     if (dir !== storedDir) void saveDirectory(dir);
     let sheets: SheetInstance[];
@@ -125,7 +134,9 @@ function show(fab: KiCadFabApi, variants: string[]): void {
     const fileStem = (s: SheetInstance): string => [rootStem, ...s.sheetPath.split("/").filter(Boolean)].join("-").replace(/[/\\]/g, "_");
     const pageIndex = new Map<string, number>(); list.forEach((s, i) => pageIndex.set(s.page, i + 1));
     const variant = selectedVariant();
-    const pages: PlotPage[] = list.map((s) => sheetPage(s, sheets.length || 1, o, pageIndex, variant));
+    // plotOneSheetDXF plots at the sheet's own page size whatever the Page size choice
+    const po: SchPlotPrefs = o.format === 3 ? Object.assign({}, o, { pageSize: 0 }) : o;
+    const pages: PlotPage[] = list.map((s) => sheetPage(s, sheets.length || 1, po, pageIndex, variant));
     const f = o.format;
     const files: { name: string; path: string; data: string | Uint8Array }[] = [];
     const add = (name: string, data: string | Uint8Array): void => { const path = fab.outputPath(dir, projectDir, name); files.push({ name, path, data }); say("action", `Plotted to '${path}'.`); };
@@ -154,7 +165,7 @@ function show(fab: KiCadFabApi, variants: string[]): void {
   }
 
   const lbl = (t: string): HTMLElement => h("span", { class: "pd-lbl" }, t);
-  KDialogs!.open({ title: "Plot Schematic Options", width: 720,
+  KDialogs!.open({ title: "Plot Schematic", width: 720,
     buttons: [
       { label: "Plot All Pages", primary: true, isDefault: true, id: "plotAll", fn: () => { void plot(true); } },
       { label: "Plot Current Page", id: "plotCurrent", fn: () => { void plot(false); } },
@@ -171,7 +182,7 @@ function show(fab: KiCadFabApi, variants: string[]): void {
           h("div", null,
             box("Options", h("div", { style: "display:grid;grid-template-columns:max-content 1fr max-content;gap:6px 8px;align-items:center" },
               lbl("Page size:"), pageSize.el, h("span"), h("div", { style: "grid-column:1/-1" }, frame.el), lbl("Output mode:"), mode.el, h("span"),
-              themeLabel, theme.el, h("span"), h("div", { style: "grid-column:1/-1" }, background.el), minLabel, minWidth.el, h("span", { class: "unit" }, "mm"))),
+              themeLabel, theme.el, h("span"), h("div", { style: "grid-column:1/-1" }, background.el), minLabel, minWidth.el, unitLabel())),
             box("PDF Options", popups.el, links.el, metadata.el),
             box("DXF Options", h("div", { class: "pd-row" }, dxfLabel, dxfUnits.el)),
             pngBox,
@@ -189,7 +200,8 @@ export function sheetPage(s: SheetInstance, count: number, o: SchPlotPrefs, page
   if (o.pageSize === 1) paper = [297, 210]; else if (o.pageSize === 2) paper = [279.4, 215.9];
   if (o.pageSize && H > W) paper = [paper[1], paper[0]];
   const k = Math.min(paper[0] / W, paper[1] / H);
-  const x0 = -(paper[0] / k - W) / 2, y0 = -(paper[1] / k - H) / 2;
+  // SetViewport( VECTOR2I( 0, 0 ), …, scale, false ): the scaled sheet starts at the paper's top left corner
+  const x0 = 0, y0 = 0;
   const items: PlotItem[] = PLOT().plotItems(doc, { frame: o.frame, mono: !o.color, theme: o.color ? o.theme : null, x0, y0, width: paper[0] / k, height: paper[1] / k, scale: k });
   if (o.minWidth > 0) for (const it of items) if ((it.k === "line" || (it.k === "circle" && !it.fill)) && it.w < o.minWidth) it.w = o.minWidth;
   const P = (x: number, y: number): [number, number] => [(x - x0) * k, (y - y0) * k];

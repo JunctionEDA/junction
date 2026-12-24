@@ -745,6 +745,11 @@ void FOOTPRINT_CHOOSER_FRAME::OnOK( wxCommandEvent& aEvent )
     if( IsDismissed() )
         return;
 
+    // A vendor part's footprint is kept in the project first; when it cannot be, the chooser
+    // stays open
+    if( !m_chooserPanel->AcceptVendorPart() )
+        return;
+
     LIB_ID fpID = m_chooserPanel->GetSelectedLibId();
 
     // Tear down the preview canvases before DismissModal() so nothing can paint
@@ -935,7 +940,7 @@ void FOOTPRINT_CHOOSER_FRAME::setupUIConditions()
     ACTION_MANAGER*       mgr = m_toolManager->GetActionManager();
     PCB_EDITOR_CONDITIONS cond( this );
 
-    wxASSERT( mgr );
+    wxCHECK2( mgr, return );
 
     // clang-format off
 #define CHECK( x )  ACTION_CONDITIONS().Check( x )

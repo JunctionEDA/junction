@@ -37,6 +37,7 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-rust
             mingw-w64-ucrt-x86_64-ccache
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-abseil-cpp
@@ -95,6 +96,7 @@ jobs:
           -DKICAD_UPDATE_CHECK=OFF
           -DKICAD_USE_PCH=ON
           -DKICAD_INSTALL_DEMOS=OFF
+          "-DJUNCTION_ENGINE_PUBLIC_KEY=${{ vars.JX_ENGINE_PUBLIC_KEY }}"
 
       - name: Build
         run: cmake --build build

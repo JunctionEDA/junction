@@ -11,7 +11,7 @@ get() { # name url [curl args...]
   local code; code=$(curl -sS -L -m 40 -A "$UA" -o "$out/$name" -w '%{http_code} %{content_type} %{size_download}' "$@" "$url" 2>>"$log.err") || code="ERR $code"
   echo "$name | $code | $url" >> "$log"
 }
-for c in C25804 C14663 C8734 C2040 C6186 C165948 C82899 C7950 C2913202 C5446 C20917 C12084 C16581 C2765186 C393939; do
+for c in C25804 C14663 C8734 C2040 C6186 C165948 C82899 C7950 C2913202 C5446 C20917 C12084 C16581 C2765186 C393939 C34771; do
   get "easyeda_$c.json" "https://easyeda.com/api/products/$c/components?version=6.4.19.5"
 done
 for q in STM32F103C8T6 "10k 0603" AMS1117-3.3 "USB Type-C" ESP32-S3; do

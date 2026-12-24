@@ -134,7 +134,7 @@ static inline bool Collide( const SHAPE_RECT& aA, const SHAPE_CIRCLE& aB, int aC
             *aLocation = nearest;
 
         if( aActual )
-            *aActual = std::max( 0, (int) sqrt( nearest_side_dist_sq ) - r );
+            *aActual = inside ? 0 : std::max( 0, (int) sqrt( nearest_side_dist_sq ) - r );
 
         if( aMTV )
         {
@@ -523,8 +523,8 @@ static inline bool Collide( const SHAPE_LINE_CHAIN_BASE& aA, const SHAPE_LINE_CH
                 return a.A.x < b.A.x || ( a.A.x == b.A.x && a.A.y < b.A.y );
             };
 
-            std::sort( a_segs.begin(), a_segs.end(), seg_sort );
-            std::sort( b_segs.begin(), b_segs.end(), seg_sort );
+            std::stable_sort( a_segs.begin(), a_segs.end(), seg_sort );
+            std::stable_sort( b_segs.begin(), b_segs.end(), seg_sort );
 
             const bool use_index = aClearance >= 0 && a_segs.size() >= 32 && b_segs.size() >= 64
                                    && pair_count >= 4096 && !dense_candidates( a_segs, b_segs );
@@ -575,7 +575,7 @@ static inline bool Collide( const SHAPE_LINE_CHAIN_BASE& aA, const SHAPE_LINE_CH
 
                     // Candidate IDs restore the legacy order that determines tied witness locations
                     if( !scan_direct )
-                        std::sort( candidates.begin(), candidates.end() );
+                        std::stable_sort( candidates.begin(), candidates.end() );
 
                     const size_t candidate_count = scan_direct ? index.size() : candidates.size();
 
@@ -847,10 +847,12 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_LINE_CHAIN& aB, int
     int      closest_dist = std::numeric_limits<int>::max();
     VECTOR2I nearest;
 
-    if( aB.IsClosed() && aB.PointInside( aA.GetP0() ) )
+    // Either end inside the closed outline is a hit, even when the curve never crosses the
+    // outline (KiCad #25395: an arc track ending inside a pad).
+    if( aB.IsClosed() && ( aB.PointInside( aA.GetP0() ) || aB.PointInside( aA.GetP1() ) ) )
     {
         closest_dist = 0;
-        nearest = aA.GetP0();
+        nearest = aB.PointInside( aA.GetP0() ) ? aA.GetP0() : aA.GetP1();
     }
     else
     {
@@ -922,6 +924,21 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_LINE_CHAIN& aB, int
 }
 
 
+static inline VECTOR2I shortestEscape( const BOX2I& aMoving, const BOX2I& aFixed )
+{
+    const VECTOR2I escapes[] = { VECTOR2I( aFixed.GetRight() - aMoving.GetLeft(), 0 ),
+                                 VECTOR2I( aFixed.GetLeft() - aMoving.GetRight(), 0 ),
+                                 VECTOR2I( 0, aFixed.GetBottom() - aMoving.GetTop() ),
+                                 VECTOR2I( 0, aFixed.GetTop() - aMoving.GetBottom() ) };
+
+    return *std::min_element( std::begin( escapes ), std::end( escapes ),
+                              []( const VECTOR2I& aLhs, const VECTOR2I& aRhs )
+                              {
+                                  return aLhs.SquaredEuclideanNorm() < aRhs.SquaredEuclideanNorm();
+                              } );
+}
+
+
 static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_RECT& aB, int aClearance,
                             int* aActual, VECTOR2I* aLocation, VECTOR2I* aMTV )
 {
@@ -937,6 +954,42 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_RECT& aB, int aClea
             *aMTV = - *aMTV;
 
         return retval;
+    }
+
+    // The distance below is measured to the outline, which a contained arc never reaches
+    if( aB.BBox().Contains( aA.GetP0() ) )
+    {
+        if( aActual )
+            *aActual = 0;
+
+        if( aLocation )
+            *aLocation = aA.GetP0();
+
+        if( aMTV )
+            *aMTV = shortestEscape( aB.BBox(), aA.BBox( aClearance + 3 ) );
+
+        return true;
+    }
+
+    // An end inside the rectangle is a hit even when the curve never crosses its edge
+    // (KiCad #25395). NearestPoints() only measures to the edge.
+    if( !aMTV )
+    {
+        const BOX2I box = aB.BBox();
+
+        for( const VECTOR2I& end : { aA.GetP0(), aA.GetP1() } )
+        {
+            if( box.Contains( end ) )
+            {
+                if( aLocation )
+                    *aLocation = end;
+
+                if( aActual )
+                    *aActual = 0;
+
+                return true;
+            }
+        }
     }
 
     VECTOR2I ptA, ptB;
@@ -1004,22 +1057,23 @@ static inline bool Collide( const SHAPE_ARC& aA, const SHAPE_LINE_CHAIN_BASE& aB
     int      closest_dist = std::numeric_limits<int>::max();
     VECTOR2I nearest;
 
-    if( aB.IsClosed() && aB.PointInside( aA.GetP0() ) )
+    // Either end inside the closed outline is a hit, even when the curve never crosses the
+    // outline (KiCad #25395: an arc track ending inside a pad).
+    if( aB.IsClosed() && ( aB.PointInside( aA.GetP0() ) || aB.PointInside( aA.GetP1() ) ) )
     {
         closest_dist = 0;
-        nearest = aA.GetP0();
+        nearest = aB.PointInside( aA.GetP0() ) ? aA.GetP0() : aA.GetP1();
     }
     else
     {
         const BOX2I arc_bbox = aA.BBox( aClearance );
-        const bool near_full_circle = ( aA.GetP0() - aA.GetP1() ).SquaredEuclideanNorm() < SEG::Square( aClearance )
-                                      && aA.GetCentralAngle().AsDegrees() > 180.0;
+        const bool  near_full_circle = aA.CollisionUsesFullCircle( aClearance );
 
         for( size_t i = 0; i < aB.GetSegmentCount(); i++ )
         {
             const SEG segment = aB.GetSegment( i );
 
-            // SHAPE_ARC::Collide( SEG ) uses the full circle for near-full arcs
+            // The full circle reaches past the box, so nothing can be rejected by it
             if( !near_full_circle
                 && ( std::max( segment.A.x, segment.B.x ) < arc_bbox.GetLeft()
                      || std::min( segment.A.x, segment.B.x ) > arc_bbox.GetRight()

@@ -92,7 +92,7 @@ test("every action a menu can show has a label in the generated spec", () => {
   for (const editor of ["sch", "pcb"]) for (const tool of ["select", "wire", "lines", "polygon", "label", "route", "zone", "gline", "garc", "measure"]) for (const kinds of [[], ["symbol"], ["wire"], ["sheet"], ["label"], ["footprint"], ["segment"], ["zone"], ["gr_line", "gr_line"], ["footprint", "footprint", "footprint"]])
     for (const busy of [false, true]) { const c = ctx({ editor, tool, kinds, busy, drawingLine: busy, routing: busy, canClose: busy, canUndoPoint: busy, highlight: true, belowRoot: true, hasLocked: true, hasUnlocked: true }); for (const a of allActs(evaluate(menuFor(c, tool !== "select" && tool !== "measure"), c))) seen.add(a); }
   assert.ok(seen.size > 100, "only " + seen.size);
-  const missing = [...seen].filter((a) => !spec.actions[a] || !spec.actions[a].label);
+  const missing = [...seen].filter((a) => (!spec.actions[a] || !spec.actions[a].label) && !(mod.exports.JUNCTION_ACTIONS[a] && mod.exports.JUNCTION_ACTIONS[a].label));
   assert.deepStrictEqual(missing, []);
   assert.ok(spec.actions["ACTIONS::gridOrigin"], "the Grid sub-menu's first entry");
 });
@@ -110,6 +110,21 @@ test("footprint editor: PAD_TOOL's pad entries; no Paste Special, Get and Move, 
   assert.ok(two.includes("applyPadSettings") && !two.includes("copyPadSettings") && !two.includes("pushPadSettings"));
 });
 
+test("schematic: Symbol Unit / Body Style sub-menus for one multi-unit / multi-body symbol, selected or being placed (SYMBOL_UNIT_MENU, BODY_STYLE_MENU)", () => {
+  const sel = menu({ kinds: ["symbol"], hasUnlocked: true, multiUnitSymbol: true, multiBodyStyleSymbol: true });
+  assert.ok(sel.includes(">Symbol Unit") && sel.includes(">Body Style"), sel.join(" "));
+  assert.ok(sel.indexOf(">Symbol Unit") < sel.indexOf(">Body Style") && sel.indexOf(">Body Style") < sel.indexOf(">Transform Selection"), "order 1, before the order-200 entries");
+  assert.ok(!menu({ kinds: ["symbol"], multiUnitSymbol: false }).includes(">Symbol Unit"), "a single-unit symbol has none");
+  assert.ok(!menu({ kinds: ["symbol", "symbol"], multiUnitSymbol: true, multiBodyStyleSymbol: true }).includes(">Symbol Unit"), "SingleMultiUnitSymbol: one item only");
+  assert.ok(!menu({ kinds: ["symbol"], multiUnitSymbol: true }).includes(">Body Style"));
+  // the Place Symbol tool's own menu (SCH_DRAWING_TOOLS) while the symbol rides the cursor: it is the selection
+  const placing = menu({ tool: "place", kinds: ["symbol"], busy: true, multiUnitSymbol: true, multiBodyStyleSymbol: true }, true);
+  for (const want of ["cancelInteractive", ">Symbol Unit", ">Body Style", ">Transform Selection", ">Attributes", "properties", ">Edit Main Fields", "autoplaceFields"]) assert.ok(placing.includes(want), want + " missing: " + placing.join(" "));
+  assert.ok(!placing.includes("editWithLibEdit"), "Edit with Symbol Editor wants Idle");
+  assert.ok(placing.indexOf(">Symbol Unit") < placing.indexOf(">Transform Selection"));
+  const unit = evaluate(menuFor(ctx({ tool: "place", kinds: ["symbol"], busy: true, multiUnitSymbol: true }), true), ctx({ tool: "place", kinds: ["symbol"], busy: true, multiUnitSymbol: true })).find((e) => e.menu && e.menu.title === "Symbol Unit");
+  assert.deepStrictEqual([unit.menu.icon, unit.menu.dynamic], ["component_select_unit", "symbolunit"]);
+});
 // pcb-tools: cancel() puts a select-tool move back and clears what was in flight
 require(path.join(__dirname, "..", "kicad-canvas.js")); require(path.join(__dirname, "..", "pcb-tools.js"));
 test("pcb-tools cancel(): nothing in flight afterwards", () => {
@@ -118,5 +133,30 @@ test("pcb-tools cancel(): nothing in flight afterwards", () => {
   S.pending = { item: { id: "x" }, mm: [0, 0] }; S.drag = { bySelect: true, off: 0 }; S.draw = { shape: "gline", pts: [] };
   pcb.cancel();
   assert.ok(!S.pending && !S.drag && !S.draw && !S.move && !S.route);
+});
+test("board, via tool: Select Via Size (VIA_SIZE_MENU) sits at order 500, and only for the via tool", () => {
+  const v = menu({ editor: "pcb", tool: "via" }, true);
+  assert.ok(v.includes(">Select Via Size")); assert.ok(v.indexOf(">Select Via Size") < v.indexOf(">Zoom"));
+  assert.ok(!menu({ editor: "pcb", tool: "gline" }, true).includes(">Select Via Size"));
+});
+test("board, pickers: Cancel, the all-layers snap toggle, Zoom and Grid (PCB_PICKER_TOOL::Init)", () => {
+  for (const t of ["pickpoint", "pickitem"]) { const m = menu({ editor: "pcb", tool: t }, true); assert.strictEqual(m[0], "cancelInteractive"); assert.ok(m.includes(">Zoom") && m.includes(">Grid")); }
+});
+test("board: Create Arc from Selection wants exactly one track, track arc or graphic line (canCreateArcs)", () => {
+  const has = (kinds) => allActs(evaluate(menuFor(ctx({ editor: "pcb", kinds }), false), ctx({ editor: "pcb", kinds }))).includes("PCB_ACTIONS::convertToArc");
+  assert.ok(has(["segment"])); assert.ok(has(["arc"])); assert.ok(has(["gr_line"]));
+  assert.ok(!has(["segment", "segment"])); assert.ok(!has(["gr_rect"]));
+});
+test("board: MULTICHANNEL_CONTEXT_MENU and Apply Design Block Layout (multichannel_tool.cpp, pcb_selection_tool.cpp)", () => {
+  const sub = (o) => { const c = ctx(Object.assign({ editor: "pcb", hasUnlocked: true }, o)); const e = evaluate(menuFor(c, false), c).find((x) => x.menu && x.menu.title === "Multi-Channel"); return e ? flat(e.items) : null; };
+  assert.deepStrictEqual(sub({ kinds: ["footprint"], mcOffChannel: true, mcLinked: 0 }), ["expandToMatchingTopology", "expandToLargestTopology", "repeatLayout"]);
+  assert.deepStrictEqual(sub({ kinds: ["zone"], mcOffChannel: true, mcLinked: 1 }), ["repeatLayout", "updateLinkedLayouts", "unlinkLayout"]);
+  // a repeated channel's group is repeated through its Properties; two linked areas cannot be updated at once
+  assert.deepStrictEqual(sub({ kinds: ["group"], mcOffChannel: false, mcLinked: 2 }), ["unlinkLayout"]);
+  assert.strictEqual(sub({ kinds: ["segment"] }), null);
+  assert.strictEqual(sub({ kinds: ["footprint"], fpEditor: true }), null);
+  const m = menu({ editor: "pcb", kinds: ["group"], groupSelected: true, designBlockGroup: true, hasUnlocked: true });
+  assert.ok(m.indexOf("groupEnter") < m.indexOf("applyDesignBlockLayout") && m.indexOf("applyDesignBlockLayout") < m.indexOf("placeLinkedDesignBlock"), m.join(" "));
+  assert.ok(!menu({ editor: "pcb", kinds: ["group"], groupSelected: true, hasUnlocked: true }).includes("applyDesignBlockLayout"));
 });
 console.log(`\n${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0);

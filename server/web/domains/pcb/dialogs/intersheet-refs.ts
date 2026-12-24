@@ -5,7 +5,7 @@
 // the canvas resolves ${INTERSHEET_REFS} from it (canvas/geom-sch.ts intersheetRefsText).
 import { E, appState, requestRender } from "./editor";
 import { obj, projectJson } from "./project";
-import { sheetList } from "./sch-hierarchy";
+import { sheetList, withSheetContext } from "./sch-hierarchy";
 import * as tools from "../editor/tools";
 
 /** SCHEMATIC_SETTINGS' intersheets_ref_* (the defaults: hidden, own page listed, long form, "[" … "]"). */
@@ -27,12 +27,18 @@ export async function refreshIntersheetRefs(): Promise<void> {
   if (my !== seq || E.kdoc !== doc) return;
   const pages: Record<string, number[]> = {}, names: Record<number, string> = {};
   const st = appState as unknown as { docId: string | null };
-  let current = 0;
+  // the current sheet path's virtual page (CurrentSheet().GetVirtualPageNumber()): the instance being viewed, else the
+  // file's first
+  const viewed = String((doc as KDoc & { sheetPath?: string }).sheetPath || "");
+  let current = 0, firstOfFile = 0;
   list.forEach((s, i) => {
     const vpn = i + 1; names[vpn] = s.page;
-    if (!current && s.docId === st.docId) current = vpn;
-    for (const it of s.doc.items.values()) if (it.kind === "global_label") { const t = KiCadCanvas.str(it.node[1] as SNode); (pages[t] = pages[t] || []).push(vpn); }
+    if (s.docId === st.docId) { if (!firstOfFile) firstOfFile = vpn; if (!current && viewed && s.sheetPath === viewed) current = vpn; }
+    // pageRefsMap[ global->GetShownText( &sheet, FOR_GUI ) ]: the text resolved in that sheet instance's context
+    const ctx = withSheetContext(s, list.length);
+    for (const it of s.doc.items.values()) if (it.kind === "global_label") { const t = KiCadCanvas.labelShownText(it, KiCadCanvas.str(it.node[1] as SNode), ctx); (pages[t] = pages[t] || []).push(vpn); }
   });
+  if (!current) current = firstOfFile;
   KiCadCanvas.setIntersheetRefs({ ...set, pages, names, current }, doc); requestRender();
 }
 

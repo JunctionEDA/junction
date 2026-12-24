@@ -286,6 +286,56 @@ NET_SETTINGS::NET_SETTINGS( JSON_SETTINGS* aParent, const std::string& aPath ) :
     // Let the save drop removed chains instead of merging them back in
     m_params.back()->SetClearUnknownKeys();
 
+    m_params.emplace_back( new PARAM_LAMBDA<nlohmann::json>( "diff_pairs",
+            [&]() -> nlohmann::json
+            {
+                nlohmann::json ret = nlohmann::json::array();
+
+                for( const EXPLICIT_DIFF_PAIR& pair : m_explicitDiffPairs )
+                {
+                    ret.push_back( { { "name", std::string( pair.name.ToUTF8() ) },
+                                     { "p", std::string( pair.positive.ToUTF8() ) },
+                                     { "n", std::string( pair.negative.ToUTF8() ) } } );
+                }
+
+                return ret;
+            },
+            [&]( const nlohmann::json& aJson )
+            {
+                m_explicitDiffPairs.clear();
+
+                if( !aJson.is_array() )
+                    return;
+
+                for( const nlohmann::json& entry : aJson )
+                {
+                    if( !entry.is_object() || !entry.contains( "p" ) || !entry.contains( "n" )
+                            || !entry["p"].is_string() || !entry["n"].is_string() )
+                    {
+                        continue;
+                    }
+
+                    EXPLICIT_DIFF_PAIR pair;
+                    pair.positive = wxString::FromUTF8( entry["p"].get<std::string>() );
+                    pair.negative = wxString::FromUTF8( entry["n"].get<std::string>() );
+
+                    if( entry.contains( "name" ) && entry["name"].is_string() )
+                        pair.name = wxString::FromUTF8( entry["name"].get<std::string>() );
+
+                    if( pair.positive.IsEmpty() || pair.negative.IsEmpty() || pair.positive == pair.negative )
+                        continue;
+
+                    if( pair.name.IsEmpty() )
+                        pair.name = pair.positive;
+
+                    m_explicitDiffPairs.push_back( std::move( pair ) );
+                }
+            },
+            {} ) );
+
+    // Let the save drop removed pairs instead of merging them back in
+    m_params.back()->SetClearUnknownKeys();
+
     m_params.emplace_back( new PARAM_LAMBDA<nlohmann::json>( "net_chain_netclasses",
             [&]() -> nlohmann::json
             {
@@ -426,8 +476,87 @@ NET_SETTINGS::~NET_SETTINGS()
 }
 
 
+int NET_SETTINGS::MatchDiffPairSuffix( const wxString& aNetName, wxString& aComplementNet,
+                                       wxString& aBaseDpName )
+{
+    int rv = 0;
+    int count = 0;
+
+    for( auto it = aNetName.rbegin(); it != aNetName.rend() && rv == 0; ++it, ++count )
+    {
+        int ch = *it;
+
+        if( ( ch >= '0' && ch <= '9' ) || ch == '_' )
+        {
+            continue;
+        }
+        else if( ch == '+' )
+        {
+            aComplementNet = wxT( "-" );
+            rv = 1;
+        }
+        else if( ch == '-' )
+        {
+            aComplementNet = wxT( "+" );
+            rv = -1;
+        }
+        else if( ch == 'N' )
+        {
+            aComplementNet = wxT( "P" );
+            rv = -1;
+        }
+        else if( ch == 'P' )
+        {
+            aComplementNet = wxT( "N" );
+            rv = 1;
+        }
+        else
+        {
+            break;
+        }
+    }
+
+    if( rv != 0 && count >= 1 )
+    {
+        aBaseDpName = aNetName.Left( aNetName.Length() - count );
+        aComplementNet = wxString( aBaseDpName ) << aComplementNet << aNetName.Right( count - 1 );
+    }
+
+    return rv;
+}
+
+
+int NET_SETTINGS::MatchDiffPair( const wxString& aNetName, wxString& aComplementNet,
+                                 wxString& aBaseDpName ) const
+{
+    // A pair defined by name wins over the suffix rule: it may pair a net that the rule would
+    // pair with a net of another name.
+    for( const EXPLICIT_DIFF_PAIR& pair : m_explicitDiffPairs )
+    {
+        if( pair.positive == aNetName )
+        {
+            aComplementNet = pair.negative;
+            aBaseDpName = pair.name;
+            return 1;
+        }
+
+        if( pair.negative == aNetName )
+        {
+            aComplementNet = pair.positive;
+            aBaseDpName = pair.name;
+            return -1;
+        }
+    }
+
+    return MatchDiffPairSuffix( aNetName, aComplementNet, aBaseDpName );
+}
+
+
 bool NET_SETTINGS::operator==( const NET_SETTINGS& aOther ) const
 {
+    if( m_explicitDiffPairs != aOther.m_explicitDiffPairs )
+        return false;
+
     // m_netClasses maps name -> shared_ptr<NETCLASS>.  The default pair operator==
     // would compare the shared_ptrs by pointer identity, missing in-place edits
     // to the underlying NETCLASS (the UI's normal edit path mutates through the
@@ -573,6 +702,13 @@ bool NET_SETTINGS::migrateSchema2to3()
     if( m_internals->contains( "classes" ) && m_internals->At( "classes" ).is_array() )
     {
         nlohmann::json patterns = nlohmann::json::array();
+
+        // Junction: a project file written by an older web editor or MCP run carries schema version 0 together
+        // with netclass_patterns already in today's form.  Rebuilding the patterns from the classes' "nets" lists
+        // (which such a file does not have) would drop every assignment, and each net would fall back to the
+        // Default class: keep the patterns the file has and add the migrated ones to them.
+        if( m_internals->contains( "netclass_patterns" ) && m_internals->At( "netclass_patterns" ).is_array() )
+            patterns = m_internals->At( "netclass_patterns" );
 
         for( auto& netClass : m_internals->At( "classes" ).items() )
         {
@@ -759,6 +895,37 @@ void NET_SETTINGS::SetNetclassPatternAssignment( const wxString& pattern, const 
 }
 
 
+/**
+ * Tell a plain pattern from one that has to be matched. These are the characters the netclass
+ * matchers give a meaning to. A pattern with none of them matches itself and nothing else.
+ */
+static bool isLiteralPattern( const wxString& aPattern )
+{
+    static const wxString special = wxT( ".*+?^${}()|[]/\\" );
+
+    return !aPattern.IsEmpty() && aPattern.find_first_of( special ) == wxString::npos;
+}
+
+
+void NET_SETTINGS::buildPatternIndex()
+{
+    m_literalPatternIndex.clear();
+    m_patternsNeedingMatch.clear();
+
+    for( size_t ii = 0; ii < m_netClassPatternAssignments.size(); ++ii )
+    {
+        const auto& [matcher, netclassName] = m_netClassPatternAssignments[ii];
+
+        if( matcher && isLiteralPattern( matcher->GetPattern() ) )
+            m_literalPatternIndex[matcher->GetPattern()].push_back( netclassName );
+        else
+            m_patternsNeedingMatch.push_back( ii );
+    }
+
+    m_patternIndexValid = true;
+}
+
+
 void NET_SETTINGS::addSinglePatternAssignment( const wxString& pattern, const wxString& netclass )
 {
     // Avoid exact duplicates - these shouldn't cause problems, due to later de-duplication
@@ -786,6 +953,9 @@ void NET_SETTINGS::SetNetclassPatternAssignments(
 std::vector<std::pair<std::unique_ptr<EDA_COMBINED_MATCHER>, wxString>>&
 NET_SETTINGS::GetNetclassPatternAssignments()
 {
+    // The caller can rewrite the list through this reference, so the index may no longer fit it.
+    m_patternIndexValid = false;
+
     return m_netClassPatternAssignments;
 }
 
@@ -793,6 +963,7 @@ NET_SETTINGS::GetNetclassPatternAssignments()
 void NET_SETTINGS::ClearNetclassPatternAssignments()
 {
     m_netClassPatternAssignments.clear();
+    m_patternIndexValid = false;
 }
 
 
@@ -866,6 +1037,7 @@ void NET_SETTINGS::ClearCacheForNet( const wxString& netName )
 
 void NET_SETTINGS::ClearAllCaches()
 {
+    m_patternIndexValid = false;
     m_effectiveNetclassCache.clear();
     m_compositeNetClasses.clear();
     m_netclassBusMembers.clear();
@@ -1066,6 +1238,16 @@ std::shared_ptr<NETCLASS> NET_SETTINGS::GetEffectiveNetClass( const wxString& aN
     }
 
     // Now find any pattern-matched netclass assignments (user + chain-derived)
+    auto addNetclassByName = [&]( const wxString& netclassName )
+    {
+        std::shared_ptr<NETCLASS> netclass = getExplicitNetclass( netclassName );
+
+        if( netclass )
+            resolvedNetclasses.insert( std::move( netclass ) );
+        else
+            resolvedNetclasses.insert( getOrAddImplicitNetcless( netclassName ) );
+    };
+
     auto applyPatternList =
             [&]( const std::vector<std::pair<std::unique_ptr<EDA_COMBINED_MATCHER>, wxString>>&
                          patterns )
@@ -1073,18 +1255,26 @@ std::shared_ptr<NETCLASS> NET_SETTINGS::GetEffectiveNetClass( const wxString& aN
                 for( const auto& [matcher, netclassName] : patterns )
                 {
                     if( matcher->StartsWith( aNetName ) )
-                    {
-                        std::shared_ptr<NETCLASS> netclass = getExplicitNetclass( netclassName );
-
-                        if( netclass )
-                            resolvedNetclasses.insert( std::move( netclass ) );
-                        else
-                            resolvedNetclasses.insert( getOrAddImplicitNetcless( netclassName ) );
-                    }
+                        addNetclassByName( netclassName );
                 }
             };
 
-    applyPatternList( m_netClassPatternAssignments );
+    if( !m_patternIndexValid )
+        buildPatternIndex();
+
+    if( auto lit = m_literalPatternIndex.find( aNetName ); lit != m_literalPatternIndex.end() )
+    {
+        for( const wxString& netclassName : lit->second )
+            addNetclassByName( netclassName );
+    }
+
+    for( size_t idx : m_patternsNeedingMatch )
+    {
+        const auto& [matcher, netclassName] = m_netClassPatternAssignments[idx];
+
+        if( matcher->StartsWith( aNetName ) )
+            addNetclassByName( netclassName );
+    }
 
     for( const auto& [source, chainPatterns] : m_netClassChainPatternAssignments )
         applyPatternList( chainPatterns );

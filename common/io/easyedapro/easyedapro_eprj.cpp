@@ -23,6 +23,10 @@
  * have, plus the project index spread over a few tables.  This file rebuilds the .epro view of such a database
  * (project.json plus SHEET/, PCB/, SYMBOL/, FOOTPRINT/, POUR/ and BLOB/ entries) so the .epro importers read it
  * unchanged.
+ *
+ * EasyEDA Pro 3 and later save the same database as .eprj2 (a few tables more: branches, project_structures,
+ * history).  A project opened from an .eprj keeps its documents in these tables; one edited in the V3 client keeps
+ * them only in its encoded version history, which is reported instead of read.
  */
 
 #include "easyedapro_import_utils.h"
@@ -30,6 +34,7 @@
 #include <ki_exception.h>
 #include <json_common.h>
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -44,6 +49,7 @@
 #include <wx/wfstream.h>
 #include <wx/zstream.h>
 #include <wx/intl.h>
+#include <wx/log.h>
 
 
 namespace
@@ -218,6 +224,16 @@ std::shared_ptr<EASYEDAPRO::EPRJ_FILES> readEprj( const wxString& aFileName )
                          aFileName );
     }
 
+    // Parts placed from another project keep that project's uuid in the components and devices tables (EasyEDA
+    // Pro 3's .eprj2 does this), so a database holding a single project takes all of its parts.
+    int projectCount = 0;
+
+    forEachRow( db, "SELECT count(*) FROM projects",
+                [&]( sqlite3_stmt* s ) { projectCount = sqlite3_column_int( s, 0 ); } );
+
+    std::string partsFilter = projectCount <= 1 ? std::string()
+                                                : " WHERE project_uuid = '" + projectUuid + "' OR project_uuid IS NULL";
+
     auto files = std::make_shared<EASYEDAPRO::EPRJ_FILES>();
 
     nlohmann::json project = {
@@ -297,7 +313,7 @@ std::shared_ptr<EASYEDAPRO::EPRJ_FILES> readEprj( const wxString& aFileName )
     bool        hasTags = hasColumn( db, "components", "parent_tag" );
     std::string compSql = "SELECT uuid, display_title, title, description, source, version, docType, dataStr, ";
     compSql += hasTags ? "parent_tag, child_tag, custom_tags" : "'', '', ''";
-    compSql += " FROM components WHERE project_uuid = '" + projectUuid + "' OR project_uuid IS NULL";
+    compSql += " FROM components" + partsFilter;
 
     forEachRow( db, compSql,
                 [&]( sqlite3_stmt* s )
@@ -348,7 +364,7 @@ std::shared_ptr<EASYEDAPRO::EPRJ_FILES> readEprj( const wxString& aFileName )
     bool        devTags = hasColumn( db, "devices", "parent_tag" );
     std::string devSql = "SELECT uuid, display_title, title, description, images, source, version, ";
     devSql += devTags ? "parent_tag, child_tag, custom_tags" : "'', '', ''";
-    devSql += " FROM devices WHERE project_uuid = '" + projectUuid + "' OR project_uuid IS NULL";
+    devSql += " FROM devices" + partsFilter;
 
     forEachRow( db, devSql,
                 [&]( sqlite3_stmt* s )
@@ -453,12 +469,69 @@ std::shared_ptr<EASYEDAPRO::EPRJ_FILES> readEprj( const wxString& aFileName )
         }
     }
 
+    // EasyEDA Pro 3+ (.eprj2) keeps a project's documents in the tables above until it is edited in the
+    // V3 client; from then on the design lives only in the client's version history (history_data), which
+    // it stores encoded.  Such a file has no sheets or boards here.
+    bool hasDesign = std::any_of( files->begin(), files->end(),
+                                  []( const std::pair<wxString, std::string>& aFile )
+                                  {
+                                      return aFile.first.StartsWith( wxS( "SHEET/" ) )
+                                             || aFile.first.StartsWith( wxS( "PCB/" ) );
+                                  } );
+
+    if( !hasDesign )
+    {
+        int history = 0;
+
+        forEachRow( db, "SELECT count(*) FROM history_data",
+                    [&]( sqlite3_stmt* s ) { history = sqlite3_column_int( s, 0 ); } );
+
+        if( history > 0 )
+        {
+            THROW_IO_ERRORF( _( "'%s' keeps its design only in EasyEDA Pro's version history, which EasyEDA "
+                                "stores encoded. Open the project in EasyEDA Pro, export it as an .epro2 file "
+                                "or save it as an .eprj3 folder project, and import that instead." ),
+                             aFileName );
+        }
+    }
+    else
+    {
+        // The documents are what the project was when EasyEDA Pro 3+ first opened it; saves made after that are
+        // only in the encoded history (its first entry is the snapshot taken on opening).
+        std::string lastDocument, lastHistory;
+        int         histories = 0;
+
+        forEachRow( db, "SELECT max(updated_at) FROM documents",
+                    [&]( sqlite3_stmt* s ) { lastDocument = columnText( s, 0 ); } );
+        forEachRow( db, "SELECT count(*), max(created_at) FROM history_data WHERE uuid NOT LIKE '%-%'",
+                    [&]( sqlite3_stmt* s )
+                    {
+                        histories = sqlite3_column_int( s, 0 );
+                        lastHistory = columnText( s, 1 );
+                    } );
+
+        if( histories > 1 && lastHistory > lastDocument )
+        {
+            wxLogWarning( _( "'%s' has changes saved by EasyEDA Pro after %s that it keeps only in its encoded "
+                             "version history; the imported design is the one from %s. For the latest version, "
+                             "export an .epro2 from EasyEDA Pro and import that." ),
+                          aFileName, wxString::FromUTF8( lastDocument ), wxString::FromUTF8( lastDocument ) );
+        }
+    }
+
     files->emplace( files->begin(), wxS( "project.json" ), project.dump() );
 
     return files;
 }
 
 } // namespace
+
+
+bool EASYEDAPRO::IsEprjName( const wxString& aFileName )
+{
+    wxString lower = aFileName.Lower();
+    return lower.EndsWith( wxS( ".eprj" ) ) || lower.EndsWith( wxS( ".eprj2" ) );
+}
 
 
 bool EASYEDAPRO::IsEprjFile( const wxString& aFileName )

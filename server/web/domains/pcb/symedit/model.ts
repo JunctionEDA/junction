@@ -13,14 +13,20 @@
 //   - the Pin Table's CSV export / import columns (DIALOG_LIB_EDIT_PIN_TABLE).
 // Coordinates are the file's: millimetres, library Y up.
 import { cloneNode, isList, kid, kids, num, parse, str } from "../canvas/sexpr";
+import { GENERATOR, GENERATOR_VERSION, SEXPR_SYMBOL_LIB_FILE_VERSION, minimumFileFormatVersion, usesEscapedStackedPinNotation } from "../canvas/format-version";
 import { serialize } from "../canvas/export";
+import { expandStacked } from "../canvas/stacked-pins";
+import { downgradeSchNode, migrateSchNode, upgradeLegacyNode } from "../canvas/legacy";
+import { geomBox } from "../canvas/hit";
+import { incrementString as stringIncrement } from "../canvas/sheet";
+export { expandStacked };
 
 export type Node = SNode;
 
 // ---------------------------------------------------------------- constants
 /** SEXPR_SYMBOL_LIB_FILE_VERSION of this tree (eeschema/sch_file_versions.h): only for a brand-new library. */
 export const SYMBOL_LIB_FILE_VERSION = 20261106;
-export const NEW_LIBRARY_TEXT = '(kicad_symbol_lib\n\t(version 20261106)\n\t(generator "kicad_symbol_editor")\n\t(generator_version "10.0")\n)\n';
+export const NEW_LIBRARY_TEXT = `(kicad_symbol_lib\n\t(version ${SEXPR_SYMBOL_LIB_FILE_VERSION})\n\t(generator "kicad_symbol_editor")\n\t(generator_version "${GENERATOR_VERSION}")\n)\n`;
 export const MIL = 0.0254;
 /** SYMBOL_EDITOR_SETTINGS defaults (symbol_editor_settings.cpp): pin length 100, name / number size 50 mil, repeat step 100 mil, label delta 1. */
 export const DEFAULTS = { pinLength: 100 * MIL, pinNameSize: 50 * MIL, pinNumSize: 50 * MIL, pinStep: 100 * MIL, labelDelta: 1, lineWidth: 0, textSize: 50 * MIL, gridMils: 50 };
@@ -121,23 +127,61 @@ export function parseLibrary(src: string): SymLib {
   const t = parse(src);
   if (!t || t[0] !== "kicad_symbol_lib") throw new Error("not a symbol library");
   const head: Node = [t[0]]; const symbols = new Map<string, Node>();
-  for (let j = 1; j < t.length; j++) { const c = t[j]; if (isList(c) && c[0] === "symbol") symbols.set(str(c[1]), c); else head.push(c); }
   const v = kid(t, "version");
+  // what the library parser changes while reading an older file (canvas/legacy.ts)
+  for (let j = 1; j < t.length; j++) { const c = t[j]; if (isList(c) && c[0] === "symbol") { migrateSchNode(c, v ? num(v[1]) : 0); symbols.set(str(c[1]), c); } else head.push(c); }
   return { head, version: v ? num(v[1]) : 0, symbols };
 }
 export function emptyLibrary(): SymLib { return parseLibrary(NEW_LIBRARY_TEXT); }
-/** The library's symbol names in the order SCH_IO_KICAD_SEXPR_LIB_CACHE::Save writes them. */
-export function saveOrder(lib: SymLib): string[] {
+/** wxString operator< (a std::wstring compare: UTF-32 code points on the desktop's Linux and macOS builds). */
+export function wxStringLess(a: string, b: string): number {
+  const x = Array.from(a), y = Array.from(b);
+  for (let i = 0; i < x.length && i < y.length; i++) { const d = x[i].codePointAt(0)! - y[i].codePointAt(0)!; if (d) return d; }
+  return x.length - y.length;
+}
+/**
+ * The library's symbol names in the order SCH_IO_KICAD_SEXPR_LIB_CACHE::Save writes them: LIB_SYMBOL::GetInheritanceDepth,
+ * then name (wxString operator<).  `parentOf` finds a parent by name across the whole library: a directory library
+ * writes one file at a time, and a symbol whose parent lives in another of its files still counts that parent (its
+ * m_parent is the library's symbol).  The parent chain stops at a missing parent and at a cycle, as GetInheritanceDepth.
+ */
+export function saveOrder(lib: SymLib, parentOf: (name: string) => Node | undefined = (n) => lib.symbols.get(n)): string[] {
   const names = Array.from(lib.symbols.keys());
-  const depth = (name: string): number => { let d = 0, cur = lib.symbols.get(name); const seen = new Set<string>(); while (cur && d < 32) { const e = kid(cur, "extends"); if (!e) break; const p = str(e[1]); if (seen.has(p)) break; seen.add(p); d++; cur = lib.symbols.get(p); } return d; };
+  const depth = (name: string): number => {
+    let d = 0; const self = lib.symbols.get(name); const visited = new Set<Node>(self ? [self] : []);
+    let cur = self;
+    for (;;) {
+      const e = cur ? kid(cur, "extends") : null; if (!e) break;
+      const parent = parentOf(str(e[1])); if (!parent) break;
+      if (visited.has(parent)) break;   // circular inheritance
+      visited.add(parent); d++; cur = parent;
+    }
+    return d;
+  };
   const dep = new Map(names.map((n) => [n, depth(n)]));
-  // wxString::operator< : a code-unit comparison
-  return names.sort((a, b) => (dep.get(a)! - dep.get(b)!) || (a < b ? -1 : a > b ? 1 : 0));
+  return names.sort((a, b) => (dep.get(a)! - dep.get(b)!) || wxStringLess(a, b));
 }
 /** The whole file, as the desktop writes it: header, symbols by inheritance depth then name, prettified. */
-export function serializeLibrary(lib: SymLib): string {
-  let s = "(" + lib.head.slice(1).reduce((acc: string, c) => acc + " " + serialize(c), String(lib.head[0]));
-  for (const name of saveOrder(lib)) s += " " + serialize(lib.symbols.get(name)!);
+export function serializeLibrary(lib: SymLib, parentOf?: (name: string) => Node | undefined): string {
+  // SCH_IO_KICAD_SEXPR_LIB_CACHE::formatLibrary: a library read at an older version is written at that version in its
+  // legacy forms, raised only as far as the body needs (the scan, and escaped stacked pin numbers); a new one current.
+  // The header is written afresh (formatLibraryHeader).
+  const vk = kid(lib.head, "version"), was = vk ? num(vk[1], 0) : 0;
+  const loaded = was < 20130000 || was >= SEXPR_SYMBOL_LIB_FILE_VERSION ? 0 : was;
+  const syms = saveOrder(lib, parentOf).map((name) => lib.symbols.get(name)!);
+  let version = loaded || SEXPR_SYMBOL_LIB_FILE_VERSION;
+  if (loaded) {
+    let need = minimumFileFormatVersion(syms.map((n) => serialize(downgradeSchNode(n, loaded))).join(" "), "symlib").version;
+    const escaped = (n: Node): boolean => isList(n) && ((n[0] === "pin" && (() => { const nn = kid(n, "number"); return !!nn && usesEscapedStackedPinNotation(str(nn[1])); })()) || n.some((c, j) => j > 0 && escaped(c as Node)));
+    if (need < 20260622 && syms.some(escaped)) need = 20260622;
+    if (need > loaded) version = Math.min(need, SEXPR_SYMBOL_LIB_FILE_VERSION);
+  }
+  const STAMP = ["version", "generator", "generator_version"];
+  let s = `(${String(lib.head[0])} (version ${version}) (generator "${GENERATOR.symlib}") (generator_version "${GENERATOR_VERSION}")`;
+  s = lib.head.slice(1).reduce((acc: string, c) => (isList(c) && STAMP.includes(str(c[0])) ? acc : acc + " " + serialize(c)), s);
+  // raised, every symbol is written from what was read (canvas/legacy.ts migrateSchNode did that on load), and the
+  // bold text width the reader takes by the version in its new form (upgradeLegacyNode)
+  for (const n of syms) s += " " + serialize(downgradeSchNode(loaded && version > loaded ? upgradeLegacyNode(n, false, loaded, version) : n, version));
   return prettify(s + ")");
 }
 
@@ -653,10 +697,9 @@ export function checkSymbol(sym: Node, gridMm = 50 * MIL, f: Fmt = defaultFmt): 
 }
 /** SCH_PIN::GetStackedPinNumbers: "[1,2,5-7]" -> its numbers; null when not a valid stacked list. */
 export function stackedNumbers(n: string): string[] | null {
-  const m = /^\[(.*)\]$/.exec(n); if (!m) return null;
-  const out: string[] = [];
-  for (const part of m[1].split(",")) { const t = part.trim(); const r = /^(\d+)-(\d+)$/.exec(t); if (r) { for (let i = +r[1]; i <= +r[2]; i++) out.push(String(i)); } else if (t) out.push(t); else return null; }
-  return out.length ? out : null;
+  if (!n.startsWith("[")) return null;
+  const result = expandStacked(n);
+  return result.valid ? result.pins : null;
 }
 /** StrNumCmp-style pin number order (sort_by_pin_number). */
 export function numCompare(a: string, b: string): number { return a.localeCompare(b, undefined, { numeric: true }); }
@@ -1238,29 +1281,6 @@ export function logicalPinRows(sym: Node): { number: string; name: string; unit:
   }
   return out;
 }
-/** ExpandStackedPinNotation: "[1,3-5,A1-A3]" (\, and \- escaped) → its pads; `valid` false for broken brackets or ranges. */
-export function expandStacked(pad: string): { pins: string[]; valid: boolean } {
-  const open = pad.includes("["), close = pad.includes("]");
-  if ((open || close) && !(pad.startsWith("[") && pad.endsWith("]"))) return { pins: [pad], valid: false };
-  if (!(pad.startsWith("[") && pad.endsWith("]"))) return { pins: [pad], valid: true };
-  const inner = pad.slice(1, -1); const parts: string[] = []; let cur = "";
-  for (let i = 0; i < inner.length; i++) { const c = inner[i]; if (c === "\\" && i + 1 < inner.length) { cur += c + inner[++i]; continue; } if (c === ",") { parts.push(cur); cur = ""; } else cur += c; }
-  parts.push(cur);
-  const unesc = (s: string) => s.replace(/\\(.)/g, "$1");
-  const alnum = (s: string): [string, number] => { const m = /^(.*?)(\d+)$/.exec(s); return m ? [m[1], Number(m[2])] : [s, -1]; };
-  const out: string[] = [];
-  for (const raw of parts) {
-    const part = raw.trim(); if (!part) continue;
-    let dash = -1; for (let i = 0; i < part.length; i++) { if (part[i] === "\\") { i++; continue; } if (part[i] === "-") { dash = i; break; } }
-    if (dash >= 0) {
-      const [sp, sv] = alnum(unesc(part.slice(0, dash)).trim()), [ep, ev] = alnum(unesc(part.slice(dash + 1)).trim());
-      if (sp !== ep || sv === -1 || ev === -1 || sv > ev) return { pins: [pad], valid: false };
-      for (let v = sv; v <= ev; v++) out.push(sp + v);
-    } else out.push(unesc(part));
-  }
-  return out.length ? { pins: out, valid: true } : { pins: [pad], valid: false };
-}
-
 // ---------------------------------------------------------------- sym-lib-table (LIBRARY_TABLE::Format / PANEL_SYM_LIB_TABLE)
 export interface LibTableRow { enabled: boolean; visible: boolean; nickname: string; uri: string; type: string; options: string; descr: string }
 export function parseLibTable(text: string): LibTableRow[] {
@@ -1380,4 +1400,62 @@ export function explodeStackedPin(sym: Node, pin: Node): Node[] | string {
     addDrawItem(sym, r.unit, r.body, np); out.push(np);
   }
   return out;
+}
+
+/** DIALOG_PIN_PROPERTIES::TransferDataFromWindow's "not on a 50 mils grid" test: the UNIT_BINDER value, in internal
+ *  units (100 nm), modulo standard_grid (50). */
+export function pinOffStandardGrid(mm: number): boolean { return Math.round(mm / 0.0001) % 50 !== 0; }
+/** PIN_LAYOUT_CACHE::GetPinNumberBBox from a pin's geometry: the union of its number texts' boxes (null: no number shown). */
+export function pinNumberBox(geom: unknown[]): [number, number, number, number] | null {
+  let b: [number, number, number, number] | null = null;
+  for (const g of geom as { t?: string; layer?: string; alpha?: number }[]) {
+    // the remapped stacked pin's "/original" label (drawn faded after the block) is not part of the number box
+    if (g.t !== "text" || g.layer !== "Pin numbers" || (g.alpha !== undefined && g.alpha < 1)) continue;
+    const q = geomBox(g as never); if (!q) continue;
+    b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : [q[0], q[1], q[2], q[3]];
+  }
+  return b;
+}
+/** PIN_LAYOUT_CACHE::GetPinNameBBox from a pin's geometry: the union of its name texts' boxes (null: no name drawn). */
+export function pinNameBox(geom: unknown[]): [number, number, number, number] | null {
+  let b: [number, number, number, number] | null = null;
+  // the alternate-function icon is drawn on the name layer too, but it has a box of its own (GetAltIconBBox)
+  for (const g of geom as { t?: string; layer?: string }[]) {
+    if (g.t !== "text" || g.layer !== "Pin names") continue;
+    const q = geomBox(g as never); if (!q) continue;
+    b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : [q[0], q[1], q[2], q[3]];
+  }
+  return b;
+}
+/** SCH_TOOL_BASE::Increment's incrementable types as the Symbol Editor holds them: SCH_PIN_T and SCH_TEXT_T (labels never live in a library symbol). */
+export const INCREMENTABLE = new Set(["pin", "text"]);
+/** One item SCH_TOOL_BASE::Increment works on: its node and whether the mouse is in the pin's number / name box. */
+export interface IncrementItem { node: Node; overNumber?: boolean; overName?: boolean }
+/**
+ * SCH_TOOL_BASE::Increment in the Symbol Editor (STRING_INCREMENTER with SetSkipIOSQXZ( m_isSymbolEditor ) and its
+ * default alphabetic bound of 50): nothing unless every item is of one type; a pin steps its number when the mouse is
+ * in the number box, else its name when the mouse is in the name box; a text steps its text.  `index` is the part
+ * counted from the right (0 primary, 1 secondary).  True when anything changed.
+ */
+export function incrementItems(items: IncrementItem[], delta: number, index: number): boolean {
+  if (!items.length) return false;
+  const type = String(items[0].node[0]);
+  if (items.some((it) => String(it.node[0]) !== type)) return false;   // "Incrementing multiple types at once seems confusing"
+  const step = (t: string): string | null => stringIncrement(t, delta, index, true, 50);
+  let changed = false;
+  for (const it of items) {
+    const n = it.node;
+    if (n[0] === "pin") {
+      const key = it.overNumber ? "number" : it.overName ? "name" : null; if (!key) continue;
+      const k = kid(n, key); if (!k) continue;
+      const next = step(str(k[1])); if (next === null) continue;
+      if (next !== str(k[1])) changed = true;
+      k[1] = next;
+    } else if (n[0] === "text") {
+      const next = step(str(n[1])); if (next === null) continue;
+      if (next !== str(n[1])) changed = true;
+      n[1] = next;
+    }
+  }
+  return changed;
 }

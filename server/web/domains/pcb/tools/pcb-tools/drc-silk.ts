@@ -59,7 +59,7 @@ export function primShapes(p: Prim): CopperShape[] {
 export function geomShapes(geoms: KGeom[], layer: string, grow = 0): CopperShape[] {
   const out: Prim[] = [], knock: Prim[] = []; const log = new PlotLog();
   for (const g of geoms) {
-    if (g.hiddenText || g.point || g.zoneOutline || g.zoneHatch || g.pad || g.hole || g.padText) continue;
+    if (g.hiddenText || g.point || g.zoneOutline || g.zoneHatch || g.pad || g.hole || g.padText || g.maskCopy || g.indicator) continue;
     if (g.layer === layer) geomPrims(g, out, knock, log, 0);
     else if (g.maskLayer === layer) geomPrims(g, out, knock, log, grow || (typeof g.maskMargin === "number" ? g.maskMargin as number : 0));
   }
@@ -131,7 +131,7 @@ export function polyIndex(pts: Pt[]) {
 
 // ---------------------------------------------------------------- the board's items as elements
 /** The board's (setup …): the settings' own copy (Board Setup), else the one the editor cached with the board. */
-function setupOf(doc: KDoc, s: DesignSettings): SNode | null {
+export function setupOf(doc: KDoc, s: DesignSettings): SNode | null {
   const own = s.boardSetup as SNode | string | null | undefined;
   if (own && typeof own !== "string") return own;
   if (typeof own === "string") { try { const t = K.parse(own); return (t && (t[0] === "setup" ? t : K.kid(t, "setup"))) || null; } catch (e) { return null; } }

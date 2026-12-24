@@ -1975,7 +1975,9 @@ _CSS = """
 .wx-infobar span{flex:1 1 0}
 .wx-infobar button{border:0;background:none;padding:0 4px}
 .wx-popup{position:fixed;z-index:40;background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:6px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
-button.primary{background:var(--blue);border-color:var(--blue);color:var(--on-accent,#fff)}
+button.primary{background:var(--accent,var(--ink));border-color:var(--accent-2,var(--accent,var(--ink)));color:var(--on-accent,var(--paper))}
+button.primary:hover:not(:disabled){background:var(--accent-2,var(--accent,var(--ink)))}
+button.primary:disabled{background:var(--panel);border-color:var(--line);color:var(--ink)}
 .wx-stub{border:1px dashed var(--line);border-radius:3px;color:var(--ink-3);padding:4px 6px;font-size:11px}
 .wx-html{border:1px solid var(--line);border-radius:3px;width:100%;min-height:140px;flex:1 1 auto;color-scheme:light;background:Canvas}
 .wx-stdbtns{display:flex;justify-content:flex-end;gap:6px;align-self:stretch;padding-top:6px}

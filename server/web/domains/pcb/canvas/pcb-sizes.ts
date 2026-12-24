@@ -96,23 +96,21 @@ export function defaultNetclass(s: BoardSizes): NetClassValues {
 }
 
 const PATTERN_CACHE = new Map<string, RegExp | null>();
-/** EDA_COMBINED_MATCHER( pattern, CTX_NETCLASS ): an explicit regex (/…/ or ^…$) or an anchored, case-insensitive wildcard. */
+/**
+ * EDA_COMBINED_MATCHER( pattern, CTX_NETCLASS ): EDA_PATTERN_MATCH_REGEX_ANCHORED (every pattern is tried as a regex,
+ * with ^ and $ added where missing, so "in\\d+" matches in0..in9; a pattern that does not compile is looked for as
+ * literal text), then an anchored wildcard (both case-sensitive).
+ */
 export function netclassPatternMatches(pattern: string, net: string): boolean {
+  let p = pattern; if (!p.startsWith("^")) p = "^" + p; if (!p.endsWith("$")) p += "$";
   let re = PATTERN_CACHE.get(pattern);
-  if (re === undefined) {
-    re = null;
-    try {
-      if (pattern.startsWith("^") && pattern.endsWith("$") && pattern.length > 1) re = new RegExp(pattern);
-      else if (pattern.startsWith("/") && pattern.length > 1) { let body = pattern.slice(1); if (body.endsWith("/")) body = body.slice(0, -1); re = new RegExp("^(?:" + body + ")$"); }
-    } catch (e) { re = null; }
-    PATTERN_CACHE.set(pattern, re);
-  }
-  if (re && re.test(net)) return true;
-  // EDA_PATTERN_MATCH_WILDCARD_ANCHORED: * and ?, compared in lower case
-  const wild = "^" + pattern.toLowerCase().replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$";
+  if (re === undefined) { try { re = new RegExp(p); } catch (e) { re = null; } PATTERN_CACHE.set(pattern, re); }
+  if (re ? re.test(net) : net.includes(p)) return true;
+  // EDA_PATTERN_MATCH_WILDCARD_ANCHORED: * and ?, case-sensitive like the regex (wxRegEx without wxRE_ICASE)
+  const wild = "^" + pattern.replace(/[.+^${}()|[\]\\/]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$";
   let wre = PATTERN_CACHE.get("w:" + pattern);
   if (wre === undefined) { try { wre = new RegExp(wild); } catch (e) { wre = null; } PATTERN_CACHE.set("w:" + pattern, wre); }
-  return !!wre && wre.test(net.toLowerCase());
+  return !!wre && wre.test(net);
 }
 
 /**
@@ -120,6 +118,16 @@ export function netclassPatternMatches(pattern: string, net: string): boolean {
  * merged from the lowest priority up (a smaller priority number wins), the Default class completing whatever
  * the resolved classes leave unset.  A net with no assignment — and the empty net — is in Default.
  */
+/** The names of the netclasses a net resolves to, the highest priority first (none: the Default class alone applies). */
+export function effectiveNetclassNames(s: BoardSizes, net: string): string[] {
+  if (!net) return [];
+  const names = new Set<string>();
+  for (const n of s.assignments[net] || []) names.add(n);
+  for (const p of s.patterns) if (netclassPatternMatches(p.pattern, net)) names.add(p.netclass);
+  const resolved = Array.from(names, (n) => s.classes.find((c) => c.name === n)).filter((c): c is NetClassDef => !!c);
+  resolved.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return resolved.map((c) => c.name);
+}
 export function effectiveNetclass(s: BoardSizes, net: string): NetClassValues {
   const def = defaultNetclass(s);
   if (!net) return def;
@@ -296,6 +304,8 @@ export class PcbSizes {
   src: unknown = undefined;
   trackIndex = 0;
   viaIndex = 0;
+  /** BOARD_DESIGN_SETTINGS::m_viaStackIndex: the microvia stack preset the stack tools place (not saved) */
+  viaStackIndex = 0;
   /** BOARD_DESIGN_SETTINGS::m_DiffPairIndex (0 = the net class values) */
   diffPairIndex = 0;
   /** m_useCustomDiffPair and m_customDiffPair (Use Custom Values… / Differential Pair Dimensions…) */
@@ -369,7 +379,11 @@ export class PcbSizes {
   /** "Use Starting Track Width" / "Use Net Class Values" of TRACK_WIDTH_MENU */
   setUseConnectedWidth(on: boolean): void { this.useConnectedWidth = !!on; this.emit(); }
   /** PCB_ACTIONS::autoTrackWidth */
-  toggleConnectedWidth(): boolean { this.useConnectedWidth = !this.useConnectedWidth; this.emit(); return this.useConnectedWidth; }
+  toggleConnectedWidth(): boolean {
+    // BOARD_EDITOR_CONTROL::AutoTrackWidth: custom sizes in use are switched off and the connected width turned on
+    if (this.useCustomTrackVia) { this.useCustomTrackVia = false; this.useConnectedWidth = true; } else this.useConnectedWidth = !this.useConnectedWidth;
+    this.emit(); return this.useConnectedWidth;
+  }
   setActiveLayer(layer: string): void { if (layer === this.activeLayer) return; this.activeLayer = layer; this.emit(); }
   setLayerPair(top: string, bottom: string): void { this.layerPair = [top, bottom]; this.emit(); }
   setCurvedRatsnest(on: boolean): void { this.curvedRatsnest = !!on; this.emit(); }
@@ -479,11 +493,10 @@ export class PcbSizes {
   }
   /** PCB_CONTROL::LayerToggle / the router's via: the other layer of the routing pair (anything but the top goes to the top). */
   pairedLayer(layer: string): string { return layer === this.layerPair[0] ? this.layerPair[1] : this.layerPair[0]; }
-  /** Snap a coordinate pair to the grid measured from the grid origin. */
-  snapToGrid(mm: [number, number], pitch: number): [number, number] {
-    if (!(pitch > 0)) return [mm[0], mm[1]];
-    const [ox, oy] = this.gridOrigin; const r = (v: number, o: number) => +(Math.round((v - o) / pitch) * pitch + o).toFixed(6);
-    return [r(mm[0], ox), r(mm[1], oy)];
+  /** Snap a coordinate pair to the grid measured from the grid origin (GAL::GetGridPoint: X and Y each on its own pitch). */
+  snapToGrid(mm: [number, number], pitch: number, pitchY = pitch): [number, number] {
+    const [ox, oy] = this.gridOrigin; const r = (v: number, o: number, p: number) => (p > 0 ? +(Math.round((v - o) / p) * p + o).toFixed(6) : v);
+    return [r(mm[0], ox, pitch), r(mm[1], oy, pitchY)];
   }
 }
 
@@ -499,7 +512,7 @@ export function setupOrigins(setup: unknown): { aux: [number, number]; grid: [nu
 }
 
 export const pcbSizes = {
-  state: new PcbSizes(), PcbSizes, boardSizes, defaultNetclass, effectiveNetclass, netclassPatternMatches, nextPredefinedIndex,
+  state: new PcbSizes(), PcbSizes, boardSizes, defaultNetclass, effectiveNetclass, effectiveNetclassNames, netclassPatternMatches, nextPredefinedIndex,
   comboBoxUnits, unitPair, trackWidthLabels, viaSizeLabels, layerUiRank, enabledLayers, copperStack, stepCopperLayer,
   kicadJson, setProjectValue, sizesToProject, setupOrigins, USE_NETCLASS_TRACK, USE_NETCLASS_VIA, EDIT_SIZES,
 };

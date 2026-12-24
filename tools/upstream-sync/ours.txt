@@ -31,3 +31,5 @@ utils/webview_test
 doxygen/doxygen.Dockerfile
 doxygen/doxygen.Dockerfile.dockerignore
 doxygen/eagle-plugin-notes.txt
+# Linux app-store description and launcher names carry Junction, not KiCad
+resources/linux/metainfo/org.kicad.kicad.metainfo.xml.in

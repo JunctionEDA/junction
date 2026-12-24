@@ -8,13 +8,14 @@
 // well and whether the usual mistakes are in it.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { ED, K, ToolError, fieldsOf, projectErc, resolveDoc, schNets } from "./design";
+import { ED, K, ToolError, boardDrc, fieldsOf, projectErc, resolveDoc, schNets } from "./design";
 import { checkLayout } from "./layout";
 import { PHYSICS_MANUAL, PHYSICS_RULES, PHYSICS_SOURCE, physicsPlan, reviewPhysics } from "./review-physics";
 import { CIRCUIT_MANUAL, CIRCUIT_RULES, reviewCircuit } from "./review-circuit";
 import { CRAFT_MANUAL, CRAFT_RULES, CRAFT_SOURCE, reviewCraft } from "./review-craft";
 
 const W = window as any;
+import { reliability, reliabilityParts, type RelOptions } from "../parts/reliability";
 const SCH = (): any => (W.CollabTools && W.CollabTools.sch) || null;
 const PCB = (): any => W.PcbTools || null;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -318,8 +319,12 @@ export async function reviewSchematic(doc: any, path: string): Promise<any> {
   {
     const none: string[] = [], bulkOnly: string[] = [];
     const capsOn = (net: string) => (netPins.get(net) || []).filter((q) => /^C\d/i.test(q.ref)).map((q) => byRef.get(q.ref)).filter((c: any) => c && c.pins.some((z: SPin) => isGround(pinNet(z))));
+    // a development board soldered or plugged in as one part (Teensy, Arduino, Pico, a devkit) carries its own
+    // regulator and bypass capacitors: its 3V3 is that regulator's output and VBAT a battery input, neither an IC's
+    // bare supply pin
+    const devBoard = (p: any): boolean => /^MCU_Module:/i.test(p.lib) || /teensy|arduino|raspberry_?pi_?pico|\bpico\b|feather|itsybitsy|qt_?py|seeed_?xiao|\bxiao\b|nodemcu|wemos|d1_?mini|devkit|dev_?board|breakout|blue_?pill|black_?pill|nucleo/i.test(`${p.lib} ${p.value} ${(p.fields && (p.fields.Footprint || p.fields.footprint)) || ""}`);
     for (const p of parts) {
-      if (!isIc(p)) continue; let top: number | null = null;
+      if (!isIc(p) || devBoard(p)) continue; let top: number | null = null;
       const sup = Array.from(new Set(p.pins.filter((q: SPin) => q.type === "power_in" && !isGround(pinNet(q)) && !isGround(q.name)).map(pinNet).filter(Boolean))) as string[];
       for (const n of sup) {
         const v = railV(n); if (v !== null && (top === null || v > top)) top = v;
@@ -401,7 +406,15 @@ export async function reviewSchematic(doc: any, path: string): Promise<any> {
 
   // the support circuits (review-circuit.ts): bypass per pin, pull-ups, crystal load, USB-C, regulators, LEDs, net-name slips
   try { reviewCircuit({ parts, nets, byRef, netPins, supplyNets, pinNet, railV, isIc, isGround, add }); } catch (err) { add("erc", "note", `The circuit checks could not run: ${err instanceof Error ? err.message : String(err)}`); }
-  return report("schematic review", path, SCH_RULES.concat(CIRCUIT_RULES), out, SCH_MANUAL.concat(CIRCUIT_MANUAL));
+  const r: any = report("schematic review", path, SCH_RULES.concat(CIRCUIT_RULES), out, SCH_MANUAL.concat(CIRCUIT_MANUAL));
+  // what no rule here can judge and a reader with the datasheet can: one row per IC, with what is on its supply pins
+  r.datasheets = parts.filter((p) => !p.dnp && isIc(p)).sort((a, b) => refSort(a.ref, b.ref)).slice(0, 60).map((p) => {
+    const f = p.fields || {}; const link = field(f, /^datasheet$/i);
+    const supplies = (p.pins as SPin[]).filter((q) => q.type === "power_in" || q.type === "power_out").map((q) => { const n = pinNet(q); const v = n && supplyNets.has(n) ? railV(n) : null; return `${q.number} ${q.name || "?"}: ${n || "not connected"}${v !== null && n && !isGround(n) ? ` (${v} V)` : ""}`; });
+    return { ref: p.ref, value: p.value, mpn: field(f, MPN) || undefined, datasheet: /^https?:/i.test(link) ? link : undefined, supplies: supplies.slice(0, 24) };
+  });
+  r.datasheet_checks = DATASHEET_CHECKS;
+  return r;
 }
 
 // ---------------------------------------------------------------- board
@@ -495,9 +508,29 @@ export async function reviewBoard(doc: any, path: string): Promise<any> {
   // ---- size, assembly space, test points
   {
     if (isFinite(x0) && fps.length) {
-      const board = (x1 - x0) * (y1 - y0); let used = 0; for (const f of fps) if (f.box) used += (f.box[2] - f.box[0]) * (f.box[3] - f.box[1]);
-      const backToo = fps.some((f) => f.side === "back" && f.pads.length >= 2); const share = used / (board * (backToo ? 2 : 1));
-      if (share < 0.2 && board > 400) add("size", "note", `Parts cover ${Math.round(share * 100)} % of the ${r2(x1 - x0)} x ${r2(y1 - y0)} mm board. Unless the size is fixed by a case or a connector pattern, it can be smaller.`);
+      // the owner's boards: courtyards (both sides added) over 37 to 46 % of the board, the outline 0.6 to 2 mm from the
+      // parts except where a connector stands on the edge, no empty hole between the clusters (pack.py measures the same)
+      const wired = fps.filter((f) => f.box && f.pads.some((p: any) => p.net && !/^unconnected-/.test(p.net)));
+      const board = (x1 - x0) * (y1 - y0); const clip = (b: number[]) => Math.max(0, Math.min(b[2], x1) - Math.max(b[0], x0)) * Math.max(0, Math.min(b[3], y1) - Math.max(b[1], y0));
+      const share = wired.reduce((a, f) => a + clip(f.box), 0) / board; const items: string[] = [];
+      if (wired.length >= 3 && share < 0.3) items.push(`courtyards cover ${Math.round(share * 100)} % of the ${r2(x1 - x0)} x ${r2(y1 - y0)} mm board (the owner's boards: 37 to 46 %)`);
+      if (wired.length >= 3) {
+        const pb = [Math.min(...wired.map((f) => f.box[0])), Math.min(...wired.map((f) => f.box[1])), Math.max(...wired.map((f) => f.box[2])), Math.max(...wired.map((f) => f.box[3]))];
+        const held = (i: number) => wired.some((f) => (i === 0 ? f.box[0] <= x0 + 0.5 : i === 1 ? f.box[1] <= y0 + 0.5 : i === 2 ? f.box[2] >= x1 - 0.5 : f.box[3] >= y1 - 0.5));
+        const slack = [pb[0] - x0, pb[1] - y0, x1 - pb[2], y1 - pb[3]]; const names = ["left", "top", "right", "bottom"];
+        const loose = slack.map((v, i) => (v > 2 && !held(i) ? `${names[i]} ${r2(v)} mm` : "")).filter(Boolean);
+        if (loose.length) items.push(`empty board between the parts and the edge: ${loose.join(", ")} (parts sit 0.6 to 2 mm from an edge)`);
+        // the largest empty square on a half-millimetre grid
+        const st = 0.5, nx = Math.floor((x1 - x0) / st), ny = Math.floor((y1 - y0) / st);
+        if (nx > 0 && ny > 0 && nx * ny <= 4e6) {
+          const full = new Uint8Array(nx * ny);
+          for (const f of wired) { const i0 = Math.max(0, Math.floor((f.box[0] - x0) / st)), i1 = Math.min(nx, Math.ceil((f.box[2] - x0) / st)), j0 = Math.max(0, Math.floor((f.box[1] - y0) / st)), j1 = Math.min(ny, Math.ceil((f.box[3] - y0) / st)); for (let j = j0; j < j1; j++) full.fill(1, j * nx + i0, j * nx + i1); }
+          let prev = new Int32Array(nx + 1), best = 0, bi = 0, bj = 0;
+          for (let j = 0; j < ny; j++) { const cur = new Int32Array(nx + 1); for (let i = 0; i < nx; i++) if (!full[j * nx + i]) { cur[i + 1] = 1 + Math.min(prev[i + 1], cur[i], prev[i]); if (cur[i + 1] > best) { best = cur[i + 1]; bi = i; bj = j; } } prev = cur; }
+          const sz = best * st; if (sz > Math.max(8, 0.2 * Math.min(x1 - x0, y1 - y0))) items.push(`an empty ${r2(sz)} x ${r2(sz)} mm area centred at (${r2(x0 + (bi + 1) * st - sz / 2)}, ${r2(y0 + (bj + 1) * st - sz / 2)}) between the clusters`);
+        }
+      }
+      if (items.length) add("size", "warning", "The board is not packed tight. Unless its size is set by a case or a connector pattern, close the gaps between the clusters and pull the outline in round the parts: board.pack() (before routing), or board.shrink() for the outline alone; board.density() gives the numbers.", items);
     }
     const hit = (a: number[], b: number[], g: number) => a[0] < b[2] + g && a[2] > b[0] - g && a[1] < b[3] + g && a[3] > b[1] - g;
     const tight: string[] = [];
@@ -538,7 +571,7 @@ export async function reviewBoard(doc: any, path: string): Promise<any> {
       if (n < 3 && small) add("fiducials", "note", `The ${side} has ${n} fiducial${n === 1 ? "" : "s"}. The board is too narrow to hold three clear of its parts: have it assembled on a panel and put the three fiducials on the panel rails.`);
       else if (n < 3) add("fiducials", "warning", `The ${side} is machine assembled and has ${n} fiducial${n === 1 ? "" : "s"}; pick and place needs three (board.fiducials()).`);
     }
-    try { const marks: any[] = P.drc(doc, settings, {}); const e = marks.filter((m) => m.severity === "error");
+    try { const marks: any[] = boardDrc(doc, settings); const e = marks.filter((m) => m.severity === "error");
       if (e.length) { const kinds = new Map<string, number>(); for (const m of e) kinds.set(m.code, (kinds.get(m.code) || 0) + 1); add("drc", "error", `The DRC reports ${e.length} error${e.length > 1 ? "s" : ""} (board.check() lists them).`, Array.from(kinds.entries()).map(([c, n]) => `${c}: ${n}`)); }
     } catch { /* no DRC here */ }
   }
@@ -549,18 +582,50 @@ export async function reviewBoard(doc: any, path: string): Promise<any> {
   const r = report("layout review", path, PCB_RULES.concat(PHYSICS_RULES, CRAFT_RULES), out, PCB_MANUAL.concat(PHYSICS_MANUAL, CRAFT_MANUAL)); r.source += " " + PHYSICS_SOURCE + " " + CRAFT_SOURCE; return r;
 }
 
+/** What to hold each IC against in its datasheet (read_datasheet / parts.datasheet); a finding from it quotes the page. */
+const DATASHEET_CHECKS = [
+  "Every supply pin's net is inside the recommended operating range, and no pin sees more than its absolute maximum (inputs driven from a higher rail included).",
+  "The pin numbers and names of the symbol match the pinout of the package that is on the board.",
+  "The typical application circuit's required parts are all there with the stated values: bypass and bulk capacitors, regulator input and output capacitors and their ESR range, inductors, feedback and bias resistors.",
+  "Strap, mode, enable, reset and address pins are tied the way the wanted mode needs; none that must not float is left open.",
+  "Each output's load is within what the pin or regulator can supply, and each input's level is within its high and low thresholds.",
+  "Polarity and sense: active-low against active-high, open-drain against push-pull, a diode's or a MOSFET's direction, a TVS's working voltage and whether it is one-way.",
+];
+
+/** Rules about how the design reads or is finished. A finding from one never says the board will not work. */
+const POLISH = /^(power\.(symbols|direction|names|ratings)|nets\.(named|naming)|labels\.|wires\.|buses$|blocks\.|title$|space$|symbols\.logical|values$|test\.|fail\.safe|bom$|silk\.|fiducials$|size$|tracks\.(corners|minimum)|passives\.sizes|bypass\.order|cluster\.inside)/;
+/** How bad a finding is for the board: critical (it will not work, or a part is damaged), warning (it may not, or not for long), note. */
+export function severityOf(rule: string, level: Level): "critical" | "warning" | "note" {
+  if (level === "note") return "note";
+  return level === "error" && !POLISH.test(rule) ? "critical" : "warning";
+}
+
 function report(check: string, path: string, rules: Rule[], findings: Finding[], manual: string[]) {
   const order: Record<Level, number> = { error: 0, warning: 1, note: 2 }; const pos = new Map(rules.map((r, i) => [r.id, i]));
-  findings.sort((a, b) => order[a.level] - order[b.level] || (pos.get(a.rule) || 0) - (pos.get(b.rule) || 0));
+  const sev = { critical: 0, warning: 1, note: 2 };
+  findings.sort((a, b) => order[a.level] - order[b.level] || sev[severityOf(a.rule, a.level)] - sev[severityOf(b.rule, b.level)] || (pos.get(a.rule) || 0) - (pos.get(b.rule) || 0));
   const failed = new Set(findings.filter((f) => f.level !== "note").map((f) => f.rule));
   return { document: path, check, errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warning").length, notes: findings.filter((f) => f.level === "note").length,
-    rules: rules.length, passed: rules.filter((r) => !failed.has(r.id)).map((r) => r.id), findings: findings.map((f) => Object.assign({ what: (rules.find((r) => r.id === f.rule) || { what: "" }).what }, f)),
+    rules: rules.length, passed: rules.filter((r) => !failed.has(r.id)).map((r) => r.id), critical: findings.filter((f) => severityOf(f.rule, f.level) === "critical").length,
+    // every finding carries what it was read from: the parts, pins, nets and places in `items` are its evidence
+    findings: findings.map((f) => Object.assign({ what: (rules.find((r) => r.id === f.rule) || { what: "" }).what }, f, { severity: severityOf(f.rule, f.level), evidence: f.items && f.items.length ? "design" : "count" })),
     manual, source: "Andrew Greenberg, Actually Useful Schematics (KiCon 2025), Checklist for Schematics v2026-02-15 and Checklist for PCB Layout v2025-05-06; Graham Sutherland, Creating high quality electronics schematics (2025)." };
 }
 
 /** Review the open document (or the one named) against the checklists: a sheet against the schematic list, the board against the layout list. */
-export async function reviewDesign(input: { doc?: string; level?: string; rule?: string; plan?: any } = {}): Promise<unknown> {
+export async function reviewDesign(input: { doc?: string; level?: string; rule?: string; plan?: any; reliability?: RelOptions } = {}): Promise<unknown> {
   const { doc, path } = await resolveDoc(input.doc);
+  if ((input.rule && /^reliability/.test(input.rule)) || input.reliability) {
+    // Reliability / MTBF (parts/reliability.ts): a parts-count prediction, its findings as review findings
+    const rel = reliability(reliabilityParts(doc), input.reliability || {});
+    let findings = rel.findings.slice(); if (input.rule && input.rule !== "reliability") findings = findings.filter((f) => f.rule === input.rule);
+    if (input.level === "error") findings = findings.filter((f) => f.level === "error"); else if (input.level === "warning") findings = findings.filter((f) => f.level !== "note");
+    const { findings: _f, rows, ...rest } = rel; void _f;
+    return { document: path, check: "Reliability (parts count)", errors: findings.filter((f) => f.level === "error").length, warnings: findings.filter((f) => f.level === "warning").length,
+      findings: findings.map((f) => Object.assign({}, f, { severity: severityOf(f.rule, f.level) })), reliability: Object.assign(rest, { top: rows.slice(0, 25), skipped: rel.skipped.length ? rel.skipped.slice(0, 40) : undefined }),
+      note: doc.type === "sch" ? "This sheet's parts only; review the board for the whole design." : undefined,
+      source: "Parts-count method (MIL-HDBK-217F, section 5) with typical commercial failure rates after SN 29500 at 40 °C; Arrhenius temperature factor per class; 0.02 FIT per SMD and 0.04 per through-hole joint." };
+  }
   if (input.plan) { const P = PCB(); if (doc.type === "sch" || !P) throw new ToolError("A layout plan needs the board."); return physicsPlan(doc, P, K(), P.designSettings(ED().proSettings || null), input.plan); }
   const r: any = doc.type === "sch" ? await reviewSchematic(doc, path) : await reviewBoard(doc, path);
   if (input.rule) r.findings = r.findings.filter((f: Finding) => f.rule === input.rule || f.rule.startsWith(input.rule + "."));

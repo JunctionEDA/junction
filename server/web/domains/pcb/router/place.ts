@@ -23,7 +23,7 @@ export interface PlaceSpec {
 export interface PlaceOptions { footprints?: PlaceSpec[]; outline?: Box; spacing?: number; grid?: number; fit?: boolean; maxFill?: number }
 export interface Placement { ref: string; id: string; x: number; y: number; rot: number; side: "front" | "back"; group: string }
 export interface PlaceScore { ratsnest: number; overlaps: number; courtyardClashes: number; outside: number; area: number; clashes: [string, string][]; outsideRefs: string[] }
-export interface PlaceResult { motion_sensors?: { ref: string; rot: number | null; axes: string }[]; placements: Placement[]; score: PlaceScore; outline: Box; outlineFromBoard: boolean; groups: { name: string; anchor: string; refs: string[]; box: Box }[]; unknown: string[]; turned?: string[] }
+export interface PlaceResult { fill?: number; motion_sensors?: { ref: string; rot: number | null; axes: string }[]; placements: Placement[]; score: PlaceScore; outline: Box; outlineFromBoard: boolean; groups: { name: string; anchor: string; refs: string[]; box: Box }[]; unknown: string[]; turned?: string[] }
 
 interface Pad { x: number; y: number; net: string; thru: boolean }
 interface Part {
@@ -43,6 +43,41 @@ function crosses(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
   return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
 }
 function segDist(px: number, py: number, a: Pt, b: Pt): number { const vx = b[0] - a[0], vy = b[1] - a[1]; const L = vx * vx + vy * vy; const t = L < 1e-12 ? 0 : Math.max(0, Math.min(1, ((px - a[0]) * vx + (py - a[1]) * vy) / L)); return Math.hypot(px - a[0] - t * vx, py - a[1] - t * vy); }
+/** The nearest of a net's placed pads in L1, as a plain scan finds it: past 64 points through a grid built once per
+ *  set of points (the placer asks for every pad of a block at every grid position, and a supply net can have
+ *  thousands of pads). The same number either way: the same sum for each point, and the smallest of them. */
+interface NearGrid { n: number; x0: number; y0: number; cell: number; nx: number; ny: number; start: Int32Array; order: Int32Array }
+const nearGrids = new WeakMap<Pt[], NearGrid>();
+export function nearestL1(l: Pt[], x: number, y: number, dx: number, dy: number): number {
+  let best = Infinity;
+  if (l.length < 64) { for (const q of l) { const v = Math.abs(q[0] - x - dx) + Math.abs(q[1] - y - dy); if (v < best) best = v; } return best; }
+  let g = nearGrids.get(l);
+  if (!g || g.n !== l.length) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of l) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+    const cell = Math.max(0.5, Math.sqrt(Math.max(1, (x1 - x0) * (y1 - y0)) / l.length) * 2), nx = Math.floor((x1 - x0) / cell) + 1, ny = Math.floor((y1 - y0) / cell) + 1;
+    const start = new Int32Array(nx * ny + 1), cellOf = new Int32Array(l.length);
+    l.forEach((q, k) => { const i = Math.min(nx - 1, Math.floor((q[0] - x0) / cell)), j = Math.min(ny - 1, Math.floor((q[1] - y0) / cell)); cellOf[k] = i * ny + j; start[cellOf[k] + 1]++; });
+    for (let c = 1; c < start.length; c++) start[c] += start[c - 1];
+    const fill = start.slice(0, -1), order = new Int32Array(l.length); for (let k = 0; k < l.length; k++) order[fill[cellOf[k]]++] = k;
+    g = { n: l.length, x0, y0, cell, nx, ny, start, order }; nearGrids.set(l, g);
+  }
+  const px = x + dx, py = y + dy, ci = Math.floor((px - g.x0) / g.cell), cj = Math.floor((py - g.y0) / g.cell);
+  const far = Math.max(Math.abs(ci), Math.abs(ci - g.nx + 1), Math.abs(cj), Math.abs(cj - g.ny + 1));
+  for (let r = 0; r <= far; r++) {
+    if (r >= 1 && best < (r - 1) * g.cell - 1e-7) break;   // a point in ring r is more than r - 1 cells away along one axis
+    for (let i = ci - r; i <= ci + r; i++) {
+      if (i < 0 || i >= g.nx) continue; const edge = i === ci - r || i === ci + r;
+      for (let j = cj - r; j <= cj + r; j += edge ? 1 : 2 * r) {
+        if (j >= 0 && j < g.ny) for (let k = g.start[i * g.ny + j]; k < g.start[i * g.ny + j + 1]; k++) { const q = l[g.order[k]]; const v = Math.abs(q[0] - x - dx) + Math.abs(q[1] - y - dy); if (v < best) best = v; }
+        if (r === 0) break;
+      }
+    }
+  }
+  return best;
+}
+// pad centres on whole nanometres, where the board keeps them (the desktop's autoplace reads them so; ties between
+// equally good turns then go the same way in both)
+const nm = (v: number): number => Math.round(v * 1e6) / 1e6;
 const rotv = (deg: number, x: number, y: number): Pt => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return [x * c + y * s, -x * s + y * c]; };
 const norm = (d: number) => ((Math.round(d) % 360) + 360) % 360;
 const r3 = (v: number) => { const x = +v.toFixed(3); return x === 0 ? 0 : x; };
@@ -74,11 +109,11 @@ function partOf(K: any, P: any, doc: any, it: any, spec: PlaceSpec | null): Part
   const take = (ax: number, ay: number, m: number) => { const [lx, ly] = rotv(-frot, ax - fx, ay - fy); x0 = Math.min(x0, lx - m); y0 = Math.min(y0, ly - m); x1 = Math.max(x1, lx + m); y1 = Math.max(y1, ly + m); return [lx, ly]; };
   for (const p of P.padsOf({ node })) {
     const t = p.type === "thru_hole" || p.type === "np_thru_hole"; if (t) thru = true;
-    const [lx, ly] = rotv(-frot, p.x - fx, p.y - fy); pads.push({ x: lx, y: ly, net: p.net && p.net.name ? p.net.name : "", thru: t }); { const m = Math.max(p.w, p.h) / 2; pb = [Math.min(pb[0], lx - m), Math.min(pb[1], ly - m), Math.max(pb[2], lx + m), Math.max(pb[3], ly + m)]; } if (t) { const m = Math.max(p.w, p.h) / 2; holes.push([lx - m, ly - m, lx + m, ly + m]); }
+    const [lx, ly] = rotv(-frot, nm(p.x) - fx, nm(p.y) - fy); pads.push({ x: lx, y: ly, net: p.net && p.net.name ? p.net.name : "", thru: t }); { const m = Math.max(p.w, p.h) / 2; pb = [Math.min(pb[0], lx - m), Math.min(pb[1], ly - m), Math.max(pb[2], lx + m), Math.max(pb[3], ly + m)]; } if (t) { const m = Math.max(p.w, p.h) / 2; holes.push([lx - m, ly - m, lx + m, ly + m]); }
   }
   let any = false; const cy = P.courtyards({ node });
   for (const k of Object.keys(cy)) for (const loop of cy[k]) for (const q of loop) { take(q[0], q[1], 0); any = true; }
-  if (!any) for (const p of P.padsOf({ node })) take(p.x, p.y, Math.max(p.w, p.h) / 2 + 0.25);
+  if (!any) for (const p of P.padsOf({ node })) take(nm(p.x), nm(p.y), Math.max(p.w, p.h) / 2 + 0.25);
   if (x0 > x1) { x0 = y0 = -0.5; x1 = y1 = 0.5; }
   // Where the edge of the board belongs on a connector that hangs over it.  The footprint says so itself when it draws
   // a "PCB Edge" line on a user layer; a USB, HDMI, card or jack receptacle that draws none hangs over by what its
@@ -170,6 +205,7 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
   const fine = (p: Part) => { let f = fineMemo.get(p); if (f === undefined) { f = false; if (p.pads.length >= 20 && !p.thru) { let m = Infinity; for (let i = 0; i < p.pads.length; i++) for (let j = i + 1; j < p.pads.length; j++) m = Math.min(m, Math.hypot(p.pads[i].x - p.pads[j].x, p.pads[i].y - p.pads[j].y)); f = m <= 0.65 + 1e-6; } fineMemo.set(p, f); } return f; };
   const ESCAPE = 1.5;
   const clash = (a: Geo, b: Geo, g0: number) => {
+    if (!hit(a.b, b.b, g0 > 0 ? g0 + ESCAPE : g0)) return false;   // apart even at the widest gap: no need to ask more
     const g = g0 > 0 && a.p.back === b.p.back && (fine(a.p) || fine(b.p)) ? g0 + ESCAPE : g0;
     if (!hit(a.b, b.b, g)) return false; if (a.p.back === b.p.back) return !(a.poly || b.poly) || !apart(a.poly || corners(a.b), b.poly || corners(b.b), g); if (!a.p.thru && !b.p.thru) return false;
     for (const h of holesAt(a)) if (hit(h, b.b, g)) return true; for (const h of holesAt(b)) if (hit(h, a.b, g)) return true;
@@ -198,11 +234,13 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
       // the part's own body, for "does a line run back over it": the pads' box shrunk to its middle
       const size = Math.max(p.box[2] - p.box[0], p.box[3] - p.box[1]);
       const core = Math.max(0.15, Math.min(p.padBox[2] - p.padBox[0], p.padBox[3] - p.padBox[1]) * 0.35);
+      // each pad's own targets, in order, worked out once for every position tried
+      const padTargets = p.pads.map((a) => a.net ? targets.filter((t) => t.net === a.net) : []);
       const cost = (rot: number, x: number, y: number) => {
         let c = 0; const lines: [Pt, Pt][] = [];
-        for (const a of p.pads) { if (!a.net) continue; let dmin = Infinity, best: Pt | null = null; const [dx, dy] = rotv(rot, a.x, a.y); const at: Pt = [x + dx, y + dy];
-          for (const t of targets) if (t.net === a.net) { const d = Math.hypot(t.at[0] - at[0], t.at[1] - at[1]); if (d < dmin) { dmin = d; best = t.at; } }
-          if (dmin < Infinity) { c += dmin * Math.max(w(a.net), 0.03); if (best && !GROUNDISH.test(a.net) && !isSupply(a.net)) lines.push([at, best]); } }
+        p.pads.forEach((a, k) => { if (!a.net) return; let dmin = Infinity, best: Pt | null = null; const [dx, dy] = rotv(rot, a.x, a.y); const at: Pt = [x + dx, y + dy];
+          for (const t of padTargets[k]) { const d = Math.hypot(t.at[0] - at[0], t.at[1] - at[1]); if (d < dmin) { dmin = d; best = t.at; } }
+          if (dmin < Infinity) { c += dmin * Math.max(w(a.net), 0.03); if (best && !GROUNDISH.test(a.net) && !isSupply(a.net)) lines.push([at, best]); } });
         // signal pins facing their nets (ground and supplies drop to a plane or run wide round the part): each crossing of two of its rat lines is a via or a loop, each line back over the part a detour round it
         let pen = 0; for (let i = 0; i < lines.length; i++) { for (let j = i + 1; j < lines.length; j++) if (crosses(lines[i][0], lines[i][1], lines[j][0], lines[j][1])) pen += 1;
           const [a, b] = lines[i]; if (Math.hypot(b[0] - x, b[1] - y) > Math.hypot(a[0] - x, a[1] - y) && segDist(x, y, a, b) < core) pen += 0.6; }
@@ -278,8 +316,12 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
     for (const [base, m] of at) { const pts = Array.from(m.values()).map((l) => [l.reduce((s, q) => s + q[0], 0) / l.length, l.reduce((s, q) => s + q[1], 0) / l.length] as Pt); if (pts.length < 2) continue;
       const inT = pts.map((_, i) => i === 0); for (let n = 1; n < pts.length; n++) { let bi = -1, bj = -1, bd = Infinity; for (let i = 0; i < pts.length; i++) if (inT[i]) for (let j = 0; j < pts.length; j++) if (!inT[j]) { const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]); if (d < bd) { bd = d; bi = i; bj = j; } } if (bj < 0) break; inT[bj] = true; lanes.push({ base, a: pts[bi], b: pts[bj] }); } }
   };
-  const inLane = (b: Block, q: Box) => { if (!lanes.length) return false; const mine = pairsIn(b);
-    for (const ln of lanes) { if (mine.has(ln.base)) continue; const L = Math.hypot(ln.b[0] - ln.a[0], ln.b[1] - ln.a[1]), n = Math.max(1, Math.ceil(L / 0.25));
+  const pairsMemo = new Map<Block, Set<string>>();   // a block's pairs never change while it is arranged
+  const inLane = (b: Block, q: Box) => { if (!lanes.length) return false; let mine = pairsMemo.get(b); if (!mine) pairsMemo.set(b, mine = pairsIn(b));
+    for (const ln of lanes) { if (mine.has(ln.base)) continue;
+      // the samples lie on the lane: one that misses the box by more than rounding misses every sample
+      if (Math.max(ln.a[0], ln.b[0]) < q[0] - LANE - 1e-6 || Math.min(ln.a[0], ln.b[0]) > q[2] + LANE + 1e-6 || Math.max(ln.a[1], ln.b[1]) < q[1] - LANE - 1e-6 || Math.min(ln.a[1], ln.b[1]) > q[3] + LANE + 1e-6) continue;
+      const L = Math.hypot(ln.b[0] - ln.a[0], ln.b[1] - ln.a[1]), n = Math.max(1, Math.ceil(L / 0.25));
       for (let i = 0; i <= n; i++) { const x = ln.a[0] + (ln.b[0] - ln.a[0]) * i / n, y = ln.a[1] + (ln.b[1] - ln.a[1]) * i / n; if (x > q[0] - LANE && x < q[2] + LANE && y > q[1] - LANE && y < q[3] + LANE) return true; } }
     return false; };
   const free = (b: Block, rot: number, x: number, y: number, bb: Box) => {
@@ -297,7 +339,7 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
   const costAt = (pads: { x: number; y: number; net: string }[], rot: number, x: number, y: number) => {
     let c = 0, tied = 0;
     if (hug) { const bb = shift(turnBox(hug.padBox, rot), x, y); const wide = bb[2] - bb[0] >= bb[3] - bb[1]; c += 2 * (wide ? Math.min(bb[1] - O[1], O[3] - bb[3]) : Math.min(bb[0] - O[0], O[2] - bb[2])); }
-    for (const d of pads) { const l = placedPads.get(d.net); if (!l) continue; const [dx, dy] = rotv(rot, d.x, d.y); let dmin = Infinity; for (const q of l) { const v = Math.abs(q[0] - x - dx) + Math.abs(q[1] - y - dy); if (v < dmin) dmin = v; } c += dmin * w(d.net); tied++; }
+    for (const d of pads) { const l = placedPads.get(d.net); if (!l) continue; const [dx, dy] = rotv(rot, d.x, d.y); c += nearestL1(l, x, y, dx, dy) * w(d.net); tied++; }
     return c + (Math.abs(x - cx) + Math.abs(y - cy)) * (tied ? 0.01 : 0.2);
   };
   const g = coarse * (opts.grid && opts.grid > 0 ? opts.grid : Math.max(0.5, Math.min(1.27, Math.round(Math.max(O[2] - O[0], O[3] - O[1]) / 80 * 4) / 4)));
@@ -403,16 +445,19 @@ export function place(K: any, P: any, doc: any, settings: any, opts: PlaceOption
     const sized = (s: number): Box => { const w = Math.ceil(W0 * s), h = Math.ceil(H0 * s); return [O0[0], O0[1], O0[0] + w, O0[1] + h]; };
     let lo = 0.3, hi = 1; let best = res;
     for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; const r = arrange(sized(mid), 2); if (good(r, true)) { best = r; hi = mid; } else lo = mid; }
-    // then each side on its own, as far as it goes
+    // then each side on its own, as far as it goes: the right and bottom, and with parts pinned anywhere (a floor plan
+    // given as fixed=) the left and top too, so the board is still pulled in round them
+    const pinned = specs.size > 0 && Array.from(specs.values()).some((sp) => typeof sp.fixed === "object" && !!sp.fixed);
     let O2 = best.O.slice() as Box;
     for (const side of [2, 3]) { let a = side === 2 ? O2[0] + 5 : O2[1] + 5, b = O2[side]; while (b - a > 1) { const m = Math.round((a + b) / 2); const t = O2.slice() as Box; t[side] = m; const r = arrange(t, 2); if (good(r, true)) { best = r; b = m; O2 = t; } else a = m; } }
+    if (pinned) for (const side of [0, 1]) { let a = O2[side], b = O2[side + 2] - 5; while (b - a > 1) { const m = Math.round((a + b) / 2); const t = O2.slice() as Box; t[side] = m; const r = arrange(t, 2); if (good(r, true)) { best = r; a = m; O2 = t; } else b = m; } }
     // the size found on a coarse search grid, placed for real; when the fine grid does not make it, a millimetre more each way
     res = arrange(O2); for (let i = 0; i < 6 && !good(res); i++) { O2 = [O2[0], O2[1], O2[2] + 1, O2[3] + 1]; res = arrange(O2); }
     if (!good(res)) res = best;    // the coarse grid's placement is legal too: better a few tenths off the fine grid than the board size thrown away
   }
-  const { placements, score, groups } = res; const O = res.O;
+  const { placements, score, groups } = res; const O = res.O; const fill = r3(res.fill);
   const oriented = motion.length ? motion.map((ref) => { const pl = placements.find((q) => q.ref === ref); return { ref, rot: pl ? pl.rot : null, axes: pl && norm(pl.rot) % 90 === 0 ? ("sensor X points " + ["right", "up", "left", "down"][norm(pl.rot) / 90] + " and Y " + ["up", "left", "down", "right"][norm(pl.rot) / 90] + " on the board seen from the top (pin 1 top left at 0°, as in most datasheets' top view)" + (pl.side === "back" ? "; on the back, so X is mirrored and Z points down" : "")) : "not square to the board" }; }) : undefined;
-  return { placements, score, outline: O.map(r3) as Box, outlineFromBoard: fromBoard, groups, unknown, turned: turnedChips.length ? turnedChips : undefined, motion_sensors: oriented };
+  return { placements, score, fill, outline: O.map(r3) as Box, outlineFromBoard: fromBoard, groups, unknown, turned: turnedChips.length ? turnedChips : undefined, motion_sensors: oriented };
 }
 
 /** The total length of the per-net spanning trees over pad centres: what is left to route, as the crow flies. */
@@ -440,5 +485,29 @@ export function placementChanges(K: any, P: any, doc: any, placements: Placement
       return Math.abs(pl.x - x) > 1e-9 || Math.abs(pl.y - y) > 1e-9 || turn !== 0 || (pl.side === "back") !== back;
     }));
   }
+  return out;
+}
+
+// ---------------------------------------------------------------- ranked placement candidates
+/** One placement run among several: the options it changed, its result and its score (lower is better). */
+export interface PlaceCandidate { rank: number; choice: string; opts: PlaceOptions; result: PlaceResult; cost: number }
+/** How good a placement is, lower better: a clash or a part off the board counts like 50 mm of ratsnest, the board's area a little. */
+export function placementCost(s: PlaceScore): number { return +(s.ratsnest + 50 * (s.overlaps + s.courtyardClashes + s.outside) + 0.02 * s.area).toFixed(2); }
+/** Ranked placement candidates (Cadence's and Altium's ranked placement): the engine run `n` ways (2 to 8) around
+ *  the given options, with the spacing between parts and the share of the board the parts may cover changed; each
+ *  scored by placementCost and the list returned best first.  Nothing is changed on the board. */
+export function placeCandidates(K: any, P: any, doc: any, settings: any, base: PlaceOptions, n: number): PlaceCandidate[] {
+  const sp = base.spacing ?? 0.5, fill = base.maxFill ?? 0.45;
+  const choices: [string, PlaceOptions][] = [["as given", {}], [`spacing ${+(sp * 1.6).toFixed(2)} mm`, { spacing: +(sp * 1.6).toFixed(2) }], [`spacing ${+(sp * 0.6).toFixed(2)} mm`, { spacing: +(sp * 0.6).toFixed(2) }],
+    [`fill ${Math.round(fill * 0.75 * 100)} %`, { maxFill: +(fill * 0.75).toFixed(2) }], [`fill ${Math.round(Math.min(0.6, fill * 1.2) * 100)} %`, { maxFill: +Math.min(0.6, fill * 1.2).toFixed(2) }],
+    [`spacing ${+(sp * 2.4).toFixed(2)} mm`, { spacing: +(sp * 2.4).toFixed(2) }], [`spacing ${+(sp * 1.6).toFixed(2)} mm, fill ${Math.round(fill * 0.75 * 100)} %`, { spacing: +(sp * 1.6).toFixed(2), maxFill: +(fill * 0.75).toFixed(2) }],
+    ["grid 0.5 mm", { grid: 0.5 }]];
+  const out: PlaceCandidate[] = [];
+  for (const [choice, o] of choices.slice(0, Math.max(2, Math.min(8, Math.floor(n))))) {
+    const opts = Object.assign({}, base, o); let result: PlaceResult;
+    try { result = place(K, P, doc, settings, opts); } catch { continue; }
+    out.push({ rank: 0, choice, opts, result, cost: placementCost(result.score) });
+  }
+  out.sort((a, b) => a.cost - b.cost); out.forEach((c, i) => { c.rank = i + 1; });
   return out;
 }

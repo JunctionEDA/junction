@@ -80,6 +80,7 @@ set( KICAD_CLI_SRCS
     cli/command_pcb_export_gencad.cpp
     cli/command_pcb_export_specctra.cpp
     cli/command_pcb_export_hpgl.cpp
+    cli/command_pcb_export_hyperlynx.cpp
     cli/command_pcb_export_ipc2581.cpp
     cli/command_pcb_export_ipcd356.cpp
     cli/command_pcb_export_idf.cpp
@@ -93,6 +94,7 @@ set( KICAD_CLI_SRCS
     cli/command_pcb_export_svg.cpp
     cli/command_pcb_upgrade.cpp
     cli/command_pcb_downgrade.cpp
+    cli/command_pcb_convert_model.cpp
     cli/command_project_downgrade.cpp
     cli/command_pcb_import.cpp
     cli/command_sch_import.cpp
@@ -111,6 +113,7 @@ set( KICAD_CLI_SRCS
     cli/command_sym_downgrade.cpp
     cli/command_gerber_info.cpp
     cli/command_gerber_convert_png.cpp
+    cli/command_gerber_convert_pcb.cpp
     cli/command_gerber_diff.cpp
     cli/command_version.cpp
 

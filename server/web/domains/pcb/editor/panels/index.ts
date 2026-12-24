@@ -6,7 +6,7 @@ import type { PanelAction, PanelsApi } from "../../panels-api";
 import { store } from "../appstore";
 import { filterAllows } from "../selection";
 import { E } from "../state";
-import { toggleAttribute } from "../../dialogs/sync-units";
+import { selectUnit, toggleAttribute } from "../../dialogs/sync-units";
 import { appearanceDispatch, appearanceDocOpened, applyAppearance, itemObjectHidden, publishAppearance } from "./appearance";
 import { panelStore } from "./core";
 import { hierarchyDispatch, loadSheets, publishHierarchy } from "./hierarchy";
@@ -16,6 +16,23 @@ import { search, searchDispatch, searchTabs } from "./search";
 import { colorPicker, type RGBA } from "../pcbdialogs/color-picker";
 import { parseColor, rgba } from "../../canvas/colors";
 import { netInspectorCmd, netInspectorModel, setFilter as netInspectorFilter } from "./netinsp";
+import { constraintsCmd, constraintsModel, watchConstraints } from "./constraints";
+import { setEditingField } from "../presence-activity";
+import { canvasSelection } from "../view";
+import { peerName } from "../peers";
+import type { PeerEntry } from "../types";
+
+/** The item a property row is about: the first selected one (a multi-selection edits them all, and peers see the first). */
+function selectedItemId(): string | null { const sel = canvasSelection(); if (!sel || !sel.size) return null; for (const id of sel) if (!id.includes("#")) return id; return null; }
+function editingProp(id: string | null): void { const item = id ? selectedItemId() : null; setEditingField(id && item ? { id: item, field: id } : null); }
+function peerEditing(id: string): { name: string; color: string } | null {
+  const sel = canvasSelection(); if (!sel || !sel.size) return null;
+  for (const p of Object.values(E.peerState as Record<string, PeerEntry>)) {
+    const ed = p.state && p.state.editing;
+    if (ed && ed.field === id && sel.has(ed.id) && p.state?.away !== true) return { name: peerName(p), color: (p.user && p.user.color) || "#4477ee" };
+  }
+  return null;
+}
 
 function dispatch(a: PanelAction): void {
   try { if (appearanceDispatch(a) || hierarchyDispatch(a) || searchDispatch(a) || netNavDispatch(a)) return; console.warn("unknown panel action", a); }
@@ -34,13 +51,16 @@ export function pickColor(color: string | null, def: string | null, opacity: boo
   }, d);
 }
 
-const api: PanelsApi = { pickColor, getState: panelStore.get, subscribe: panelStore.subscribe, dispatch, propGrid, setProp, renamePropKey, addPropKey, removePropKey, browseProp, editPinMap, searchTabs, search, netInspector: () => netInspectorModel(), netInspectorCmd, netInspectorFilter };
+const api: PanelsApi = { pickColor, getState: panelStore.get, subscribe: panelStore.subscribe, dispatch, propGrid, setProp, renamePropKey, addPropKey, removePropKey, browseProp, editingProp, peerEditing, editPinMap, searchTabs, search, netInspector: () => netInspectorModel(), netInspectorCmd, netInspectorFilter, constraints: constraintsModel, constraintsCmd };
 window.CollabPanels = api;
 
 /** The select tool's gate for the tool modules' own picks (the app's picks go through filterAllows directly). */
 E.pickAllowed = (it: KItem): boolean => !!it && filterAllows(it.kind, it) && !itemObjectHidden(it);
+/** PCB_SELECTION_TOOL::Selectable's object-class visibility alone (no Selection Filter): candidates are collected with it, then filtered. */
+E.objectHidden = (it: KItem): boolean => !!it && itemObjectHidden(it);
 // sch-tools' Attributes toggles (SCH_EDIT_TOOL::SetAttribute) keep the other units of a multi-unit part in step
 E.toggleAttribute = toggleAttribute;
+E.selectUnit = selectUnit;
 
 // ---- follow the app store
 let last = { docId: null as string | null, hasDoc: false, version: -1, hidden: null as unknown, toggles: null as unknown, active: "", pro: null as unknown, markers: null as unknown, docs: null as unknown };
@@ -71,6 +91,7 @@ setInterval(() => {
   const sig = selectionSignature(), nav = netNavSignature();
   if (sig !== selSig) { selSig = sig; panelStore.set({ selVersion: panelStore.get().selVersion + 1 }); if (E.DOC_TYPE === "kicad_sch") publishNetNav(); }
   if (nav !== navSig) { navSig = nav; publishNetNav(); }
+  if (E.DOC_TYPE === "kicad_pcb") watchConstraints();
   // the board's net highlight (PCB_NET_INSPECTOR_PANEL::OnBoardHighlightNetChanged follows it)
   const P = (window as unknown as { PcbTools?: { state: { highlightNet?: string | null } } }).PcbTools;
   const hl = E.highlightIds ? String(P && P.state.highlightNet || "") + ":" + (E.highlightIds as Set<string>).size : "";

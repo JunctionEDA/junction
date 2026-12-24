@@ -30,6 +30,7 @@
 #include <settings/common_settings.h>
 #include <tool/action_manager.h>
 #include <tool/actions.h>
+#include <tool/reopen_panels_tool.h>
 #include <tool/tool_manager.h>
 #include <collab/pcb_collab_tool.h>
 #include <tools/pcb_actions.h>
@@ -195,6 +196,8 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     submenuFabOutputs->Add( PCB_ACTIONS::generateD356File );
     submenuFabOutputs->Add( PCB_ACTIONS::generateBOM );
     submenuFabOutputs->Add( PCB_ACTIONS::generateBOMLegacy );
+    submenuFabOutputs->AppendSeparator();
+    submenuFabOutputs->Add( PCB_ACTIONS::panelize );
     fileMenu->Add( submenuFabOutputs );
 
     fileMenu->AppendSeparator();
@@ -260,6 +263,8 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     editMenu->Add( PCB_ACTIONS::changeFootprints );
     editMenu->Add( PCB_ACTIONS::swapLayers );
     editMenu->Add( ACTIONS::gridOrigin );
+    editMenu->Add( PCB_ACTIONS::alignToGrid );
+    editMenu->Add( PCB_ACTIONS::alignHolesToCentres );
 
     editMenu->AppendSeparator();
     editMenu->Add( PCB_ACTIONS::zoneFillAll );
@@ -288,6 +293,13 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
         showHidePanels->Add( PCB_ACTIONS::showDesignBlockPanel, ACTION_MENU::CHECK, _( "Design Blocks" ) );
 
     viewMenu->Add( showHidePanels );
+
+    // Panels closed with their close button or the entries above, last closed first
+    if( REOPEN_PANELS_TOOL* panels = m_toolManager->GetTool<REOPEN_PANELS_TOOL>() )
+    {
+        viewMenu->Add( REOPEN_PANELS_TOOL::reopenLastPanel );
+        viewMenu->Add( panels->MakeMenu( selTool ) );
+    }
 
     viewMenu->AppendSeparator();
     viewMenu->Add( ACTIONS::showFootprintBrowser );
@@ -339,6 +351,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     viewMenu->Add( contrastModeSubMenu );
 
     viewMenu->Add( PCB_ACTIONS::flipBoard,                  ACTION_MENU::CHECK );
+    viewMenu->Add( PCB_ACTIONS::mainPathView );
 
 #ifdef __APPLE__
     viewMenu->AppendSeparator();
@@ -349,6 +362,7 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     ACTION_MENU* placeMenu = new ACTION_MENU( false, selTool );
 
     placeMenu->Add( PCB_ACTIONS::placeFootprint );
+    placeMenu->Add( PCB_ACTIONS::sketchPlace );
     placeMenu->Add( PCB_ACTIONS::drawVia );
     placeMenu->Add( PCB_ACTIONS::placeViaStack );
     placeMenu->Add( PCB_ACTIONS::makeViaStack );
@@ -440,12 +454,25 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     routeMenu->AppendSeparator();
     routeMenu->Add( PCB_ACTIONS::routeSingleTrack );
     routeMenu->Add( PCB_ACTIONS::routeDiffPair );
+    routeMenu->Add( PCB_ACTIONS::sketchRoute );
+    routeMenu->Add( PCB_ACTIONS::routeBus );
+    routeMenu->Add( PCB_ACTIONS::routePlanner );
+    routeMenu->Add( PCB_ACTIONS::routeMultiple );
+    routeMenu->Add( PCB_ACTIONS::activeRoute );
+    routeMenu->Add( PCB_ACTIONS::activeRouteGuide );
+    routeMenu->Add( PCB_ACTIONS::activeRouteSettings );
     routeMenu->Add( PCB_ACTIONS::routerSpreadTracks );
 
     routeMenu->AppendSeparator();
     routeMenu->Add( PCB_ACTIONS::tuneSingleTrack );
     routeMenu->Add( PCB_ACTIONS::tuneDiffPair );
     routeMenu->Add( PCB_ACTIONS::tuneSkew );
+    routeMenu->Add( PCB_ACTIONS::tuneMatchGroup );
+
+    routeMenu->AppendSeparator();
+    routeMenu->Add( PCB_ACTIONS::retraceSelected );
+    routeMenu->Add( PCB_ACTIONS::fanoutBga );
+    routeMenu->Add( PCB_ACTIONS::assignNetTool );
 
     routeMenu->AppendSeparator();
     routeMenu->Add( PCB_ACTIONS::routerSettingsDialog );
@@ -456,10 +483,17 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     ACTION_MENU* inspectMenu = new ACTION_MENU( false, selTool );
 
     inspectMenu->Add( PCB_ACTIONS::boardStatistics );
+    inspectMenu->Add( PCB_ACTIONS::emSimulation );
+    inspectMenu->Add( PCB_ACTIONS::signalIntegrity );
+    inspectMenu->Add( PCB_ACTIONS::powerIntegrity );
+    inspectMenu->Add( PCB_ACTIONS::thermalMap );
+    inspectMenu->Add( PCB_ACTIONS::thermal3d );
+    inspectMenu->Add( PCB_ACTIONS::arInspect, ACTION_MENU::CHECK );
     inspectMenu->Add( ACTIONS::measureTool );
 
     inspectMenu->AppendSeparator();
     inspectMenu->Add( PCB_ACTIONS::runDRC );
+    inspectMenu->Add( PCB_ACTIONS::toggleLiveDrc, ACTION_MENU::CHECK );
     inspectMenu->Add( ACTIONS::prevMarker );
     inspectMenu->Add( ACTIONS::nextMarker );
     inspectMenu->Add( ACTIONS::excludeMarker );
@@ -469,6 +503,18 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     inspectMenu->Add( PCB_ACTIONS::inspectConstraints );
     inspectMenu->Add( PCB_ACTIONS::showFootprintAssociations );
     inspectMenu->Add( PCB_ACTIONS::diffFootprint );
+    inspectMenu->Add( PCB_ACTIONS::libraryDrift );
+    inspectMenu->Add( PCB_ACTIONS::offGridItems );
+    inspectMenu->Add( PCB_ACTIONS::alignToGrid );
+
+    inspectMenu->AppendSeparator();
+    inspectMenu->Add( PCB_ACTIONS::manufacturingChecks );
+    inspectMenu->Add( PCB_ACTIONS::clearanceMatrix );
+    inspectMenu->Add( PCB_ACTIONS::constraintManager );
+    inspectMenu->Add( PCB_ACTIONS::bodyClearance );
+    inspectMenu->Add( PCB_ACTIONS::designRuleSets );
+    inspectMenu->Add( PCB_ACTIONS::reliabilityAnalysis );
+    inspectMenu->Add( PCB_ACTIONS::requirements );
 
 
     //-- Tools menu ----------------------------------------------------------
@@ -496,6 +542,11 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     //Zones management
     toolsMenu->AppendSeparator();
     toolsMenu->Add( PCB_ACTIONS::zonesManager );
+    toolsMenu->Add( PCB_ACTIONS::printedElectronics );
+    toolsMenu->Add( PCB_ACTIONS::testpointManager );
+    toolsMenu->Add( PCB_ACTIONS::enclosureFromBoard );
+    toolsMenu->Add( PCB_ACTIONS::reuseLayout );
+    toolsMenu->Add( PCB_ACTIONS::layoutCandidates );
 
     if( ADVANCED_CFG::GetCfg().m_EnableGenerators )
     {
@@ -512,10 +563,16 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     toolsMenu->Add( PCB_ACTIONS::repairBoard );
 
     toolsMenu->AppendSeparator();
+    toolsMenu->Add( PCB_ACTIONS::vendorLibraries );
+    toolsMenu->Add( PCB_ACTIONS::vendorBom );
+
+    toolsMenu->AppendSeparator();
     toolsMenu->Add( PCB_ACTIONS::collect3DModels );
+    toolsMenu->Add( PCB_ACTIONS::extract3DModels );
 
     toolsMenu->AppendSeparator();
     toolsMenu->Add( PCB_ACTIONS::boardReannotate );
+    toolsMenu->Add( PCB_ACTIONS::optimizeSwaps );
     toolsMenu->Add( ACTIONS::updateSchematicFromPcb )->Enable( !Kiface().IsSingle() );
 
     ACTION_MENU* multichannelSubmenu = new ACTION_MENU( false, selTool );
@@ -537,6 +594,10 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
     if( Pgm().GetCommonSettings()->m_Api.enable_server && AddApiPluginMenuItems( submenuActionPlugins ) > 0 )
         submenuActionPlugins->AppendSeparator();
 
+    // Junction's own router and placer are external tools, listed like the API plugins' actions above KiCad's two entries
+    submenuActionPlugins->Add( PCB_ACTIONS::autoroute );
+    submenuActionPlugins->Add( PCB_ACTIONS::autoplaceFootprints );
+    submenuActionPlugins->AppendSeparator();
     submenuActionPlugins->Add( ACTIONS::pluginsReload );
     submenuActionPlugins->Add( ACTIONS::pluginsShowFolder );
 

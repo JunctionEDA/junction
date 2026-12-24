@@ -4,6 +4,8 @@
 // Data Matrix follows Zint's default minimal encodation (dm_minimalenc: the cheapest mix of ASCII, C40, Text, X12,
 // EDIFACT and Base 256 with its end-of-data rules), so it picks the same codewords and symbol size.
 
+import { SJIS_MB, SJIS_U } from "../generated/sjis";
+
 /** A module matrix: rows[y][x] true = dark; row 0 is the top. */
 export interface Matrix2D { rows: boolean[][]; error?: undefined }
 export interface Barcode2DError { rows?: undefined; error: string }
@@ -58,28 +60,40 @@ const MQR_FORMAT = [0x4445, 0x4172, 0x4e2b, 0x4b1c, 0x55ae, 0x5099, 0x5fc0, 0x5a
 /** microqr_data[ecc][version] = [data bits, data codewords, ecc codewords] */
 const MQR_DATA = [[[20, 3, 2], [40, 5, 5], [84, 11, 6], [128, 16, 8]], [[0, 0, 0], [32, 4, 6], [68, 9, 8], [112, 14, 10]], [[0, 0, 0], [0, 0, 0], [0, 0, 0], [80, 10, 14]]];
 
-type Mode = "N" | "A" | "B";
-const MODES: Mode[] = ["N", "A", "B"];
-/** Version key: 1..40 QR, -1..-4 Micro QR M1..M4. */
+type Mode = "N" | "A" | "B" | "K";
+const MODES: Mode[] = ["N", "A", "B", "K"];
+/** qr_cci_bits.  Version key: 1..40 QR, -1..-4 Micro QR M1..M4. */
 function cciBits(v: number, m: Mode): number {
-  if (v > 0) { const r = v < 10 ? [10, 9, 8] : v < 27 ? [12, 11, 16] : [14, 13, 16]; return r[MODES.indexOf(m)]; }
-  return [[3, 0, 0], [4, 3, 0], [5, 4, 4], [6, 5, 5]][-v - 1][MODES.indexOf(m)];
+  if (v > 0) { const r = v < 10 ? [10, 9, 8, 8] : v < 27 ? [12, 11, 16, 10] : [14, 13, 16, 12]; return r[MODES.indexOf(m)]; }
+  return [[3, 0, 0, 0], [4, 3, 0, 0], [5, 4, 4, 3], [6, 5, 5, 4]][-v - 1][MODES.indexOf(m)];
 }
 const modeBits = (v: number) => v > 0 ? 4 : -v - 1;
-const modeIndicator = (v: number, m: Mode) => v > 0 ? { N: 1, A: 2, B: 4 }[m] : { N: 0, A: 1, B: 2 }[m];
+/** qr_mode_indicator. */
+const modeIndicator = (v: number, m: Mode) => v > 0 ? { N: 1, A: 2, B: 4, K: 8 }[m] : { N: 0, A: 1, B: 2, K: 3 }[m];
 const MQR_MAX = 774;   // (128 + 1) * QR_MULT: a mode Micro QR versions M1 / M2 do not have
 
 /** qr_define_mode: Nayuki's optimal mode segmentation, in sixths of a bit, as Zint costs it. */
 function defineMode(d: number[], v: number): Mode[] {
   const n = d.length, m1 = v === -1, m2 = v === -2;
+  // qr_head_costs
   const head = v > 0 ? MODES.map((m) => (cciBits(v, m) + 4) * 6)
-    : [[18, MQR_MAX, MQR_MAX], [30, 24, MQR_MAX], [42, 36, 36], [54, 48, 48]][-v - 1];
+    : [[18, MQR_MAX, MQR_MAX, MQR_MAX], [30, 24, MQR_MAX, MQR_MAX], [42, 36, 36, 30], [54, 48, 48, 42]][-v - 1];
   let prev = head.slice();
   const charModes: (Mode | "")[][] = [];
   let nEnd = 0, nCost = 0, aEnd = 0, aCost = 0;
   const isDigit = (c: number) => c >= 48 && c <= 57, isAlpha = (c: number) => c < 128 && QR_ALPHA.indexOf(String.fromCharCode(c)) >= 0;
   for (let i = 0; i < n; i++) {
-    const cur = [0, 0, 0], cm: (Mode | "")[] = ["", "", ""];
+    const cur = [0, 0, 0, 0], cm: (Mode | "")[] = ["", "", "", ""];
+    if (d[i] > 0xff) {
+      // a Shift JIS double byte (Micro QR's Kanji input): byte mode takes 16 bits, Kanji mode 13
+      cur[2] = prev[2] + (m1 || m2 ? MQR_MAX : 96); cm[2] = "B";
+      cur[3] = prev[3] + (m1 || m2 ? MQR_MAX : 78); cm[3] = "K";
+      for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) {
+        if (j !== k && cm[k]) { const nc = cur[k] + head[j]; if (!cm[j] || nc < cur[j]) { cur[j] = nc; cm[j] = MODES[k]; } }
+      }
+      charModes.push(cm); prev = cur;
+      continue;
+    }
     // qr_in_numeric
     let inN = false;
     if (i < nEnd) inN = true;
@@ -92,12 +106,12 @@ function defineMode(d: number[], v: number): Mode[] {
     else aEnd = 0;
     if (inA) { cur[1] = prev[1] + (m1 ? MQR_MAX : aCost); cm[1] = "A"; }
     cur[2] = prev[2] + (m1 || m2 ? MQR_MAX : 48); cm[2] = "B";
-    for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) {
+    for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) {
       if (j !== k && cm[k]) { const nc = cur[k] + head[j]; if (!cm[j] || nc < cur[j]) { cur[j] = nc; cm[j] = MODES[k]; } }
     }
     charModes.push(cm); prev = cur;
   }
-  let best = 0; for (let j = 1; j < 3; j++) if (prev[j] < prev[best]) best = j;
+  let best = 0; for (let j = 1; j < 4; j++) if (prev[j] < prev[best]) best = j;
   const out: Mode[] = new Array(n); let curMode: Mode = MODES[best];
   for (let i = n - 1; i >= 0; i--) { const mm = charModes[i][MODES.indexOf(curMode)] as Mode; out[i] = mm; curMode = mm; }
   return out;
@@ -112,10 +126,14 @@ function qrStream(d: number[], v: number, eci: number): { bits: Bits; modes: Mod
   for (let i = 0; i < d.length;) {
     const m = modes[i]; let j = i; while (j < d.length && modes[j] === m) j++;
     const seg = d.slice(i, j);
-    bits.put(modeIndicator(v, m), modeBits(v)); bits.put(seg.length, cciBits(v, m));
-    if (m === "N") { for (let k = 0; k < seg.length; k += 3) { const g = seg.slice(k, k + 3); bits.put(parseInt(String.fromCharCode(...g), 10), g.length * 3 + 1); } }
+    const doubles = m === "B" ? seg.filter((c) => c > 0xff).length : 0;
+    bits.put(modeIndicator(v, m), modeBits(v)); bits.put(seg.length + doubles, cciBits(v, m));
+    if (m === "K") {
+      // qr_binary 'K': the Shift JIS code less 0x8140 / 0xC140, then (high * 0xC0) + low in 13 bits
+      for (let jis of seg) { if (jis >= 0x8140 && jis <= 0x9ffc) jis -= 0x8140; else if (jis >= 0xe040 && jis <= 0xebbf) jis -= 0xc140; bits.put((jis >> 8) * 0xc0 + (jis & 0xff), 13); }
+    } else if (m === "N") { for (let k = 0; k < seg.length; k += 3) { const g = seg.slice(k, k + 3); bits.put(parseInt(String.fromCharCode(...g), 10), g.length * 3 + 1); } }
     else if (m === "A") { for (let k = 0; k < seg.length; k += 2) { const a = QR_ALPHA.indexOf(String.fromCharCode(seg[k])); if (k + 1 < seg.length) bits.put(a * 45 + QR_ALPHA.indexOf(String.fromCharCode(seg[k + 1])), 11); else bits.put(a, 6); } }
-    else for (const c of seg) bits.put(c, 8);
+    else for (const c of seg) bits.put(c, c > 0xff ? 16 : 8);
     i = j;
   }
   return { bits, modes };
@@ -125,8 +143,25 @@ function qrStream(d: number[], v: number, eci: number): { bits: Bits; modes: Mod
 function qrInput(text: string, allowEci: boolean): { d: number[]; eci: number } | null {
   const cps = [...text].map((c) => c.codePointAt(0)!);
   if (cps.every((c) => c < 128)) return { d: cps, eci: 0 };
-  if (!allowEci) return cps.every((c) => c < 256) ? { d: cps, eci: 0 } : null;
+  if (!allowEci) {
+    // microqr: ISO 8859-1 (sjis_utf8_to_eci( 3 )), else Shift JIS (sjis_utf8: u_sjis_int per character)
+    if (cps.every((c) => c < 256)) return { d: cps, eci: 0 };
+    const d: number[] = [];
+    for (const c of cps) { const v = sjisOf(c); if (v === null) return null; d.push(v); }
+    return { d, eci: 0 };
+  }
   return { d: [...new TextEncoder().encode(text)], eci: 26 };
+}
+
+/** eci.c u_sjis_int: a code point's Shift JIS value (a byte, or the two-byte code), null when Shift JIS has none. */
+let sjisMap: Map<number, number> | null = null;
+function sjisOf(u: number): number | null {
+  if (u < 0x80 && u !== 0x5c && u !== 0x7e) return u;
+  if (!sjisMap) {
+    sjisMap = new Map(); let cp = 0;
+    for (let i = 0; i < SJIS_U.length; i++) { cp += SJIS_U.charCodeAt(i) - 0x20; sjisMap.set(cp, SJIS_MB.charCodeAt(i)); }
+  }
+  const v = sjisMap.get(u); return v === undefined ? null : v;
 }
 
 /** The standard QR grid: flags per module, 0x10 / 0x20 = function (not masked), bit 0 = dark. */
@@ -266,11 +301,13 @@ export function qrCode(text: string, ecc: number): Barcode2DResult {
 /** BARCODE_MICROQR with option_1 = ecc + 1 (0 L, 1 M, 2 Q; H is not available). */
 export function microQrCode(text: string, ecc: number): Barcode2DResult {
   if (!text) return { error: "No input data" };
+  // microqr checks the length of its UTF-8 input first, then the level, then converts the text
+  const srcLen = new TextEncoder().encode(text).length;
+  if (srcLen > 35) return { error: `Input length ${srcLen} too long (maximum 35)` };
   if (ecc >= 3) return { error: "Error correction level H not available" };
   const inp = qrInput(text, false);
   if (!inp) return { error: "This barcode type does not support international characters. Use QR Code or Data Matrix instead." };
   const d = inp.d;
-  if (d.length > 35) return { error: `Input length ${d.length} too long (maximum 35)` };
   let alpha = false, byte = false;
   for (const c of d) { if (c >= 48 && c <= 57) continue; if (c < 128 && QR_ALPHA.includes(String.fromCharCode(c))) alpha = true; else byte = true; }
   const valid = [true, true, true, true];
@@ -644,7 +681,8 @@ export function dataMatrix(text: string): Barcode2DResult {
 /** The symbol of a (barcode (type …)) for the 2D kinds; null for the 1D ones. */
 export function barcode2D(type: string, text: string, ecc: number): Barcode2DResult | null {
   if (type === "qr") return qrCode(text, ecc);
-  if (type === "microqr") return microQrCode(text, Math.min(ecc, 2));
+  // PCB_BARCODE::ComputeBarcode hands Micro QR the item's own level: H is Zint's error 566 (no symbol), not Q
+  if (type === "microqr") return microQrCode(text, ecc);
   if (type === "datamatrix") return dataMatrix(text);
   return null;
 }

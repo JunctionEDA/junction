@@ -126,7 +126,7 @@ export function renderCacheFor(gIn: unknown): { text: string; angle: number; pol
   if (!g.face || !blk) return null;
   const size = N(g.size, 1), sizeX = N(g.sizeX) > 0 ? N(g.sizeX) : size;
   const oc = g.outline as OutlineCache | undefined; if (oc && cachedOutlines(oc, size, sizeX)) return null;
-  const drawn = outlineText({ face: S(g.face), bold: !!g.bold, italic: !!g.italic, text: blk.text, x: blk.x, y: blk.y, rot: N(g.rot), size, sizeX, h: S(g.h) || "center", v: S(g.v) || "middle", mirror: !!g.mirror });
+  const drawn = outlineText({ face: S(g.face), bold: !!g.bold, italic: !!g.italic, text: blk.text, x: blk.x, y: blk.y, rot: N(g.rot), size, sizeX, h: S(g.h) || "center", v: S(g.v) || "middle", mirror: !!g.mirror, lineSpacing: N(g.lineSpacing, 1) });
   if (!drawn || (!drawn.polys.length && !drawn.bars.length)) return null;
   const pen = clampPen(N(g.w) > 0 ? N(g.w) : size / 8, size, sizeX);
   const polys = drawn.polys.concat(drawn.bars.map(([x1, y1, x2, y2]) => stadium(x1, y1, x2, y2, pen)));
@@ -141,6 +141,9 @@ export function knockoutBox(pts: Pt[], x: number, y: number, deg: number, margin
   for (const q of pts) { const [lx, ly] = rot(q[0] - x, q[1] - y, -deg); if (lx < x0) x0 = lx; if (ly < y0) y0 = ly; if (lx > x1) x1 = lx; if (ly > y1) y1 = ly; }
   return ([[x0 - margin, y0 - margin], [x1 + margin, y0 - margin], [x1 + margin, y1 + margin], [x0 - margin, y1 + margin]] as Pt[]).map(([lx, ly]) => { const [rx, ry] = rot(lx, ly, deg); return [x + rx, y + ry] as Pt; });
 }
+
+/** The text record each stroke-font segment was drawn from (for an exporter that redraws the text its own way). */
+export const strokeTextOf = new WeakMap<Prim, Record<string, unknown>>();
 
 /** One text record: the outlines KiCad cached for an outline font, else stroke-font segments (the transform drawStrokeText composes for the screen). */
 function textPrims(g: KGeom, out: Prim[], knock: Prim[], log: PlotLog): void {
@@ -173,7 +176,7 @@ function textPrimsOf(g: KGeom, out: Prim[], knock: Prim[], log: PlotLog): void {
     const blk = g.block as { x: number; y: number; text: string } | undefined;
     if (blk && !g.outlineFirst && outlineFontHeld(S(g.face), !!g.bold, !!g.italic)) return;   // every line goes out with the first
     const drawn = outlineText({ face: S(g.face), bold: !!g.bold, italic: !!g.italic, text: blk ? blk.text : text, x: blk ? blk.x : N(g.x), y: blk ? blk.y : N(g.y),
-      rot: N(g.rot), size, sizeX, h: S(g.h) || "center", v: S(g.v) || "middle", mirror: !!g.mirror });
+      rot: N(g.rot), size, sizeX, h: S(g.h) || "center", v: S(g.v) || "middle", mirror: !!g.mirror, lineSpacing: N(g.lineSpacing, 1) });
     if (drawn) {
       const bars: Prim[] = drawn.bars.map(([x1, y1, x2, y2]) => ({ k: "seg", x1, y1, x2, y2, w: pen, clear }));
       if (g.knockout) {
@@ -201,6 +204,7 @@ function textPrimsOf(g: KGeom, out: Prim[], knock: Prim[], log: PlotLog): void {
       segs.push({ k: "seg", x1: p[0], y1: p[1], x2: q[0], y2: q[1], w: pen, clear });
     }
   }
+  for (const p of segs) strokeTextOf.set(p, g);
   // PCB_TEXT knockout: the box of the drawn glyphs (pen included) grown by the margin, the glyphs cleared out of it
   if (g.knockout && ends.length) knock.push({ k: "region", pts: knockoutBox(ends, x0, y0, N(g.rot), margin + pen / 2) });
   for (const p of segs) dst.push(p);
@@ -258,14 +262,14 @@ export function geomPrims(g: KGeom, out: Prim[], knock: Prim[], log: PlotLog, gr
 
 // ---------------------------------------------------------------- pads
 /** PAD::GetSolderMaskExpansion. */
-function maskMargin(pad: Pad, m: BoardModel, shape: PadShape): number {
+export function padMaskMargin(pad: Pad, m: BoardModel, shape: PadShape): number {
   if (![...pad.layers].some(isCopper)) return 0;   // a pad on technical layers only keeps its own shape
   let v = pad.maskMargin ?? pad.fp.maskMargin ?? m.settings.maskExpansion;
   if (v < 0) v = Math.max(v, -Math.min(shape.w, shape.h) / 2);
   return v;
 }
 /** PAD::GetSolderPasteMargin: an absolute margin plus a ratio of the pad's size, per axis. */
-function pasteMargin(pad: Pad, m: BoardModel, shape: PadShape): Pt {
+export function padPasteMargin(pad: Pad, m: BoardModel, shape: PadShape): Pt {
   if (![...pad.layers].some(isCopper)) return [0, 0];
   const abs = pad.pasteMargin ?? pad.fp.pasteMargin ?? m.settings.pasteClearance;
   const ratio = pad.pasteRatio ?? pad.fp.pasteRatio ?? m.settings.pasteRatio;
@@ -359,8 +363,8 @@ export function padPrims(pad: Pad, layer: string, m: BoardModel, out: Prim[], ad
   const shape = padShapeOn(pad, layer, m.copper);
   const onMask = /\.Mask$/.test(layer), onPaste = /\.Paste$/.test(layer);
   let mx = 0, my = 0;
-  if (onMask) mx = my = maskMargin(pad, m, shape);
-  if (onPaste) [mx, my] = pasteMargin(pad, m, shape);
+  if (onMask) mx = my = padMaskMargin(pad, m, shape);
+  if (onPaste) [mx, my] = padPasteMargin(pad, m, shape);
   const same = Math.abs(mx - my) < 1e-9;
   // padPlotsSize: the size grown by the margins and the width correction
   const w = shape.w + 2 * mx + adj, h = shape.h + 2 * my + adj;
@@ -451,7 +455,7 @@ export function footprintGeoms(fp: Footprint, layer: string, opt: PlotOptions): 
   if (fp.privateLayers.has(layer)) return [];
   const out: KGeom[] = [];
   for (const g of fp.item.geom) {
-    if (g.pad || g.hole || g.padText || g.zoneOutline || g.zoneFill || g.zoneHatch || g.point) continue;
+    if (g.pad || g.hole || g.padText || g.zoneOutline || g.zoneFill || g.zoneHatch || g.point || g.maskCopy) continue;   // a shape's mask copy: plotted from maskLayer
     if (g.layer !== layer && g.maskLayer !== layer) continue;
     if (g.t === "text") {
       if (g.field === "Reference" && !opt.plotReference) continue;
@@ -573,7 +577,7 @@ export function plotLayer(m: BoardModel, layer: string, opt: PlotOptions, log: P
     const at = out.length, k0 = knock.length;
     for (const g of item.geom) {
       if (g.layer !== layer && g.maskLayer !== layer) continue;
-      if (g.hiddenText || g.point) continue;
+      if (g.hiddenText || g.point || g.maskCopy) continue;
       useGeom(g);
     }
     if (out.length > at || knock.length > k0) {
@@ -588,7 +592,8 @@ export function plotLayer(m: BoardModel, layer: string, opt: PlotOptions, log: P
   // GBR_METADATA of footprint items: the component (.C), etched copper on a copper layer, the board profile on Edge.Cuts
   const fpMeta = (fp: Footprint): GbrMeta => ({ info: 4, ref: fp.ref, af: layer === "Edge.Cuts" ? "Profile" : cu ? "EtchedComponent" : undefined });
   fpGeoms.forEach((gs, i) => { const at = out.length, k0 = knock.length; for (const g of gs) if (g.t === "text") useGeom(g); tag(at, k0, { info: 4, ref: m.footprints[i].ref, af: cu ? "NonConductor" : undefined }); });
-  fpGeoms.forEach((gs, i) => { const at = out.length, k0 = knock.length; for (const g of gs) if (g.t !== "text") useGeom(g); tag(at, k0, fpMeta(m.footprints[i])); });
+  // each graphic keeps itself as the source, so the ODB++ writer can find a net tie's copper shape (RecordNetTieFeature)
+  fpGeoms.forEach((gs, i) => { const meta = fpMeta(m.footprints[i]); for (const g of gs) if (g.t !== "text") { const at = out.length, k0 = knock.length; useGeom(g); tag(at, k0, { ...meta, src: g }); } });
 
   // pads
   for (const fp of m.footprints) for (const pad of fp.pads) {

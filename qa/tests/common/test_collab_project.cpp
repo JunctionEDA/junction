@@ -148,6 +148,25 @@ BOOST_AUTO_TEST_CASE( ARenamedProjectFileKeepsItsLink )
 }
 
 
+// A folder linked before the server moved to junctioneda.com names the old host.  It is the
+// same server, so the link reads as the current one and the editors still join on open.
+BOOST_AUTO_TEST_CASE( AnOldServerHostReadsAsTheCurrentOne )
+{
+    SCRATCH_DIR projects( wxS( "oldhost" ) );
+
+    wxString   pro = makeLocalCopy( projects.path, wxS( "Widget" ), wxS( "proj-1" ) );
+    wxFileName dir( pro );
+    wxString   server;
+
+    COLLAB_PROJECT::WriteLocalLink( dir.GetPath(), wxS( "Widget" ),
+                                    wxS( "https://kicad.notaroomba.dev/" ), wxS( "proj-1" ) );
+
+    BOOST_CHECK_EQUAL( COLLAB_PROJECT::ReadLocalLink( dir.GetPath(), wxS( "Widget" ), server ),
+                       wxString( wxS( "proj-1" ) ) );
+    BOOST_CHECK_EQUAL( server, wxString( wxS( "https://junctioneda.com" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( FilesRenamedInTheFolderAreFoundAsRenames )
 {
     SCRATCH_DIR projects( wxS( "renames" ) );

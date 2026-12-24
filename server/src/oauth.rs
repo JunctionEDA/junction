@@ -393,7 +393,7 @@ pub async fn authorize(
     // Not signed in on this host yet: sign in first, then come straight back here.
     let Some(user) = auth::user_from_jar(&state, &jar).await else {
         let back = format!("/oauth/authorize?{}", raw.unwrap_or_default());
-        return Ok(Redirect::to(&format!("/auth/github/login?next={}", auth::urlencode(&back))).into_response());
+        return Ok(Redirect::to(&format!("/signin?next={}", auth::urlencode(&back))).into_response());
     };
 
     let scopes: Vec<&str> = q.scope.as_deref().unwrap_or("").split_whitespace().collect();
@@ -687,6 +687,9 @@ pub async fn caller(state: &AppState, headers: &HeaderMap) -> AppResult<Option<C
         .await?;
         let Some(row) = row else { return Ok(None) };
         let Some(user) = crate::persist::get_user(&state.pool, row.get("user_id")).await? else { return Ok(None) };
+        if crate::ext::is_disabled(&state.pool, user.id).await? {
+            return Ok(None);
+        }
         // "last used" is for the Connected apps page; once a minute is plenty.
         sqlx::query("UPDATE mcp_grants SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')")
             .bind(row.get::<i64, _>("id"))
@@ -695,10 +698,21 @@ pub async fn caller(state: &AppState, headers: &HeaderMap) -> AppResult<Option<C
         let scope: String = row.get("scope");
         return Ok(Some(Caller { user, can_write: scope.split_whitespace().any(|s| s == SCOPE_WRITE), client: row.get("name") }));
     }
+    if token.starts_with(crate::tokens::PREFIX) {
+        // An org API token: its bot, writing unless the token only reads.
+        return match crate::tokens::authenticate(&state.pool, token).await {
+            Ok((user, scope, name)) => Ok(Some(Caller { user, can_write: scope != "read", client: format!("API token {name}") })),
+            Err(AppError::Unauthorized) => Ok(None),
+            Err(e) => Err(e),
+        };
+    }
     let Some(claims) = auth::verify_jwt(state, token) else { return Ok(None) };
-    Ok(crate::persist::get_user(&state.pool, claims.sub)
-        .await?
-        .map(|user| Caller { user, can_write: true, client: String::new() }))
+    let Some(user) = crate::persist::get_user(&state.pool, claims.sub).await? else { return Ok(None) };
+    // An account the company's directory turned off (SCIM) uses no tools either.
+    if crate::ext::is_disabled(&state.pool, user.id).await? {
+        return Ok(None);
+    }
+    Ok(Some(Caller { user, can_write: true, client: String::new() }))
 }
 
 // ------------------------------------------------------------------ Connected apps
@@ -813,7 +827,7 @@ pub async fn connect_page(State(state): State<AppState>, headers: HeaderMap, jar
     let url = format!("{origin}/mcp");
     let user = auth::user_from_jar(&state, &jar).await;
     let apps = match &user {
-        None => r#"<p class="muted"><a href="/auth/github/login?next=/connect">Sign in</a> to see the apps connected to your account.</p>"#.to_string(),
+        None => r#"<p class="muted"><a href="/signin?next=/connect">Sign in</a> to see the apps connected to your account.</p>"#.to_string(),
         Some(u) => {
             let grants = grants_of(&state, u.id).await?;
             if grants.is_empty() {
@@ -852,7 +866,7 @@ pub async fn connect_page(State(state): State<AppState>, headers: HeaderMap, jar
   <p class="muted">Send it with every request as the header <code>Authorization: Bearer &lt;key&gt;</code>.</p>
 </div>"#
     } else {
-        r#"<p class="muted"><a href="/auth/github/login?next=/connect">Sign in</a> to create an access key.</p>"#
+        r#"<p class="muted"><a href="/signin?next=/connect">Sign in</a> to create an access key.</p>"#
     };
     let html = format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><title>Connect an AI assistant — Junction</title>{STYLE}

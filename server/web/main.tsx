@@ -5,6 +5,7 @@
 // markup used to be.
 import { createRoot } from "react-dom/client";
 import { Guide } from "./platform/onboarding/Guide";
+import { WhatsNew } from "./platform/docs/WhatsNew";
 import type { ReactNode } from "react";
 // chrome styling: web/shared/styles/tailwind.css (built by @tailwindcss/cli into static/dist/ui.css)
 import { MenuBar } from "./shared/components/MenuBar";
@@ -20,6 +21,8 @@ import { ContextMenu } from "./shared/components/ContextMenu";
 import { HistoryBar, VersionDialogs } from "./shared/components/VersionHistory";
 import { CompareWindow } from "./platform/review/Compare";
 import { installReview } from "./platform/review/store";
+import { DocTabs } from "./platform/doctabs/DocTabs";
+import { registerProjectHome } from "./platform/projecthome/ProjectHome";
 import { installToolbarTooltips } from "./shared/tooltip";
 import { SPEC } from "./domains/pcb/spec";
 import { loadIconPack, packIcon } from "./domains/pcb/iconpack";
@@ -48,8 +51,10 @@ mount("ui-dockR", <DockRight />);
 mount("ui-dockPlugins", <PluginDock />);
 mount("ui-dockB", <DockBottom />);
 mount("ui-msgpanel", <MsgPanel />);
+mount("ui-doctabs", <DocTabs />);
 mount("ui-statusbar", <StatusBar />);
 mount("ui-home", <><Home /><Toasts /></>);
-mount("ui-overlays", <><Toast /><Popover /><SignInOverlay /><ContextMenu /><PluginDialogs /><HistoryBar /><VersionDialogs /><CompareWindow /><Guide /></>);
+mount("ui-overlays", <><Toast /><Popover /><SignInOverlay /><ContextMenu /><PluginDialogs /><HistoryBar /><VersionDialogs /><CompareWindow /><Guide /><WhatsNew /></>);
+registerProjectHome();   // the Home tab of an open project (the shell opens it like a document)
 installReview();
 installToolbarTooltips();

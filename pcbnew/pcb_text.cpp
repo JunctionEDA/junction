@@ -157,6 +157,11 @@ bool PCB_TEXT::Deserialize( const kiapi::board::types::BoardText& boardText )
 
     EDA_TEXT::Deserialize( boardText.text(), pcbIUScale );
 
+    // EDA_TEXT::Deserialize sets the attributes' angle only, but a board text keeps its angle in the
+    // parent footprint's frame (m_libTextAngle), which is what GetTextAngle() and the file writer read.
+    // Without this an item made through the API saved with angle 0.
+    SetTextAngle( EDA_TEXT::GetTextAngle() );
+
     const types::Text& text = boardText.text();
 
     SetPosition( UnpackVector2( text.position() ) );

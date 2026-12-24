@@ -46,6 +46,21 @@ pub struct OpRow {
     pub changes: Value,
     /// The author's login (empty when the account is gone).
     pub login: String,
+    /// The author's id for the op (an `op_multi`'s starts with [`MULTI_OP_PREFIX`]).
+    pub client_op_id: String,
+}
+
+/// What an `op_multi`'s clientOpId starts with: the document actors ack such an op to its author when they first
+/// read it from the table (doc_actor::catch_up), since it was not written through them.
+pub const MULTI_OP_PREFIX: &str = "multi:";
+
+/// What [`insert_ops_atomic`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MultiCommit {
+    /// Every op went in: the seq each document's op took, in the order given.
+    Done(Vec<(Uuid, i64)>),
+    /// The commit is in the table already (a replay after a reconnect): the seq of the first document's op.
+    Already(i64),
 }
 
 pub async fn get_user(pool: &PgPool, id: i64) -> DbResult<Option<User>> {
@@ -55,6 +70,18 @@ pub async fn get_user(pool: &PgPool, id: i64) -> DbResult<Option<User>> {
     .bind(id)
     .fetch_optional(pool)
     .await
+}
+
+/// Whether a person has turned Mechanical CAD on (migration 0252; off by default).  A setting of the interface and
+/// of the MCP tool list only: no document is refused or hidden because of it.
+pub async fn cad_enabled(pool: &PgPool, user_id: i64) -> DbResult<bool> {
+    let on: Option<bool> = sqlx::query_scalar("SELECT cad_enabled FROM users WHERE id = $1").bind(user_id).fetch_optional(pool).await?;
+    Ok(on.unwrap_or(false))
+}
+
+/// Turn Mechanical CAD on or off for a person; returns the setting as stored.
+pub async fn set_cad_enabled(pool: &PgPool, user_id: i64, on: bool) -> DbResult<bool> {
+    sqlx::query_scalar("UPDATE users SET cad_enabled = $2 WHERE id = $1 RETURNING cad_enabled").bind(user_id).bind(on).fetch_one(pool).await
 }
 
 pub async fn upsert_user(
@@ -151,18 +178,26 @@ pub struct ProjectListing {
     pub starred: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
+    /// The team that owns it (teams.rs), if any.
+    pub team_id: Option<Uuid>,
+    pub team_name: Option<String>,
 }
 
-/// Every project the user owns or has a claimed grant on, most recently
+/// Every project the user owns, has a claimed grant on, or reaches through a team, most recently
 /// edited first. "Edited" is the newest op or snapshot in any of its docs.
 pub async fn list_projects_for_user(pool: &PgPool, user_id: i64) -> DbResult<Vec<ProjectListing>> {
     sqlx::query_as::<_, ProjectListing>(
         "SELECT p.id, p.name, p.owner_id, u.login AS owner_login,
                 u.avatar_url AS owner_avatar_url, p.description,
-                CASE WHEN p.owner_id = $1 THEN 'editor' ELSE perm.role END AS role,
+                CASE WHEN p.owner_id = $1 OR tm.role IN ('owner', 'admin') THEN 'editor'
+                     ELSE (ARRAY['viewer', 'commenter', 'editor'])[GREATEST(
+                         array_position(ARRAY['viewer', 'commenter', 'editor'], perm.role),
+                         CASE WHEN tm.role = 'member' THEN array_position(ARRAY['viewer', 'commenter', 'editor'], t.member_role) END)]
+                END AS role,
                 p.public,
-                (p.owner_id = $1 OR perm.role = 'editor' OR p.viewers_can_copy) AS can_copy,
-                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id) AS doc_count,
+                (p.owner_id = $1 OR perm.role = 'editor' OR tm.role IN ('owner', 'admin')
+                 OR (tm.role = 'member' AND t.member_role = 'editor') OR p.viewers_can_copy) AS can_copy,
+                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id AND d.path NOT LIKE '.trash.collab/%') AS doc_count,
                 (SELECT COUNT(*) FROM permissions m WHERE m.project_id = p.id AND m.user_id IS NOT NULL AND m.user_id <> p.owner_id) AS member_count,
                 EXISTS (SELECT 1 FROM project_stars st
                         WHERE st.project_id = p.id AND st.user_id = $1) AS starred,
@@ -175,12 +210,15 @@ pub async fn list_projects_for_user(pool: &PgPool, user_id: i64) -> DbResult<Vec
                     COALESCE((SELECT MAX(s.created_at) FROM snapshots s
                               JOIN documents d ON d.id = s.doc_id
                               WHERE d.project_id = p.id), p.created_at)
-                ) AS updated_at
+                ) AS updated_at,
+                t.id AS team_id, t.name AS team_name
          FROM projects p
          JOIN users u ON u.id = p.owner_id
          LEFT JOIN permissions perm ON perm.project_id = p.id AND perm.user_id = $1
-         WHERE (p.owner_id = $1 OR perm.user_id IS NOT NULL) AND p.deleted_at IS NULL
-           AND p.parent_id IS NULL
+         LEFT JOIN teams t ON t.id = p.team_id AND t.deleted_at IS NULL
+         LEFT JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = $1
+         WHERE (p.owner_id = $1 OR perm.user_id IS NOT NULL OR tm.role IN ('owner', 'admin', 'member'))
+           AND p.deleted_at IS NULL AND p.parent_id IS NULL
          ORDER BY updated_at DESC",
     )
     .bind(user_id)
@@ -251,7 +289,7 @@ pub struct GalleryEntry {
 pub async fn list_public_projects(pool: &PgPool, limit: i64) -> DbResult<Vec<GalleryEntry>> {
     sqlx::query_as::<_, GalleryEntry>(
         "SELECT p.id, p.name, p.description, u.login AS owner_login, u.avatar_url AS owner_avatar_url,
-                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id) AS doc_count,
+                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id AND d.path NOT LIKE '.trash.collab/%') AS doc_count,
                 GREATEST(
                     p.created_at,
                     COALESCE((SELECT MAX(o.created_at) FROM ops o
@@ -322,7 +360,7 @@ pub struct TrashedProject {
 pub async fn list_trash(pool: &PgPool, owner_id: i64) -> DbResult<Vec<TrashedProject>> {
     sqlx::query_as::<_, TrashedProject>(
         "SELECT p.id, p.name, p.deleted_at,
-                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id) AS doc_count
+                (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id AND d.path NOT LIKE '.trash.collab/%') AS doc_count
          FROM projects p
          WHERE p.owner_id = $1 AND p.deleted_at IS NOT NULL AND p.parent_id IS NULL
          ORDER BY p.deleted_at DESC",
@@ -482,12 +520,20 @@ pub async fn delete_pending_invite(
     Ok(res.rows_affected() > 0)
 }
 
-pub async fn create_project(pool: &PgPool, owner_id: i64, name: &str) -> DbResult<Project> {
+/// Whether a new project is public: it is unless the request says `private: true` (or `public: false`).
+pub fn public_unless_private(private: Option<bool>, public: Option<bool>) -> bool {
+    !(private.unwrap_or(false) || public == Some(false))
+}
+
+/// A new project.  Projects are public (listed in Explore, visitors may only look) unless the creator
+/// ticked "Private"; see `public_unless_private`.
+pub async fn create_project(pool: &PgPool, owner_id: i64, name: &str, public: bool) -> DbResult<Project> {
     sqlx::query_as::<_, Project>(
-        "INSERT INTO projects (owner_id, name) VALUES ($1, $2)\n         RETURNING id, owner_id, name, public, description",
+        "INSERT INTO projects (owner_id, name, public) VALUES ($1, $2, $3)\n         RETURNING id, owner_id, name, public, description",
     )
     .bind(owner_id)
     .bind(name)
+    .bind(public)
     .fetch_one(pool)
     .await
 }
@@ -548,7 +594,8 @@ pub async fn get_document(pool: &PgPool, id: Uuid) -> DbResult<Option<Document>>
 
 pub async fn project_documents(pool: &PgPool, project_id: Uuid) -> DbResult<Vec<Document>> {
     sqlx::query_as::<_, Document>(
-        "SELECT id, project_id, path, doc_type FROM documents WHERE project_id = $1 ORDER BY path",
+        // a document in the project's trash (doc_trash.rs) is not part of it until restored
+        "SELECT id, project_id, path, doc_type FROM documents WHERE project_id = $1 AND path NOT LIKE '.trash.collab/%' ORDER BY path",
     )
     .bind(project_id)
     .fetch_all(pool)
@@ -691,6 +738,11 @@ pub struct Comment {
     /// For a net: the item the thread was started on.
     pub anchor_item: Option<String>,
     pub edited_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// A task (root comments only): who it is assigned to, its state and due date.
+    pub assignee_id: Option<i64>,
+    pub assignee_login: Option<String>,
+    pub task_state: Option<String>,
+    pub due_on: Option<chrono::NaiveDate>,
 }
 
 /// What a new thread is pinned to.
@@ -722,17 +774,26 @@ impl Comment {
                 "label": self.anchor_label,
                 "item": self.anchor_item,
             })),
+            "task": self.task_state.as_ref().map(|state| serde_json::json!({
+                "state": state,
+                "assigneeId": self.assignee_id,
+                "assignee": self.assignee_login,
+                "due": self.due_on.map(|d| d.to_string()),
+            })),
         })
     }
 }
 
 const COMMENT_COLS: &str = "c.id, c.doc_id, c.parent_id, c.author_id, u.login AS author_login,
                             c.x_nm, c.y_nm, c.body, c.resolved, c.created_at,
-                            c.anchor_kind, c.anchor_id, c.anchor_label, c.anchor_item, c.edited_at";
+                            c.anchor_kind, c.anchor_id, c.anchor_label, c.anchor_item, c.edited_at,
+                            c.assignee_id, asg.login AS assignee_login, c.task_state, c.due_on";
+/// The assignee's login, joined beside the author's.
+const ASSIGNEE_JOIN: &str = "LEFT JOIN users asg ON asg.id = c.assignee_id";
 
 pub async fn list_comments(pool: &PgPool, doc_id: Uuid) -> DbResult<Vec<Comment>> {
     sqlx::query_as::<_, Comment>(&format!(
-        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id
+        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}
          WHERE c.doc_id = $1 ORDER BY c.id"
     ))
     .bind(doc_id)
@@ -756,8 +817,7 @@ pub async fn insert_comment(
                                   anchor_kind, anchor_id, anchor_label, anchor_item)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *
          )
-         SELECT {} FROM ins c JOIN users u ON u.id = c.author_id",
-        COMMENT_COLS
+         SELECT {COMMENT_COLS} FROM ins c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}"
     ))
     .bind(doc_id)
     .bind(parent_id)
@@ -776,7 +836,7 @@ pub async fn insert_comment(
 /// Every comment of every document in a project, oldest first.
 pub async fn list_project_comments(pool: &PgPool, project_id: Uuid) -> DbResult<Vec<Comment>> {
     sqlx::query_as::<_, Comment>(&format!(
-        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id
+        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}
          JOIN documents d ON d.id = c.doc_id
          WHERE d.project_id = $1 ORDER BY c.id"
     ))
@@ -822,12 +882,34 @@ pub async fn set_comment_anchor(
 
 pub async fn get_comment(pool: &PgPool, id: i64) -> DbResult<Option<Comment>> {
     sqlx::query_as::<_, Comment>(&format!(
-        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id
+        "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}
          WHERE c.id = $1"
     ))
     .bind(id)
     .fetch_optional(pool)
     .await
+}
+
+/// Make a thread's first comment a task, change it, or (state None) make it a plain comment again.
+pub async fn set_comment_task(
+    pool: &PgPool,
+    id: i64,
+    assignee_id: Option<i64>,
+    state: Option<&str>,
+    due_on: Option<chrono::NaiveDate>,
+) -> DbResult<bool> {
+    let res = sqlx::query(
+        "UPDATE comments SET assignee_id = $2, task_state = $3, due_on = $4,
+                             resolved = CASE WHEN $3 = 'done' THEN TRUE WHEN $3 IS NOT NULL AND task_state = 'done' THEN FALSE ELSE resolved END
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(assignee_id)
+    .bind(state)
+    .bind(due_on)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() > 0)
 }
 
 pub async fn set_comment_resolved(pool: &PgPool, id: i64, resolved: bool) -> DbResult<bool> {
@@ -852,21 +934,47 @@ pub async fn insert_snapshot(
     name: Option<&str>,
     uploader_id: Option<i64>,
 ) -> DbResult<()> {
+    let mut tx = pool.begin().await?;
+    let blob = crate::blobs::put(&mut tx, content, Some(doc_id)).await?;
     sqlx::query(
-        "INSERT INTO snapshots (doc_id, seq, content, name, uploader_id)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO snapshots (doc_id, seq, blob, size, name, uploader_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (doc_id, seq) DO UPDATE
-           SET content = EXCLUDED.content,
+           SET blob = EXCLUDED.blob,
+               size = EXCLUDED.size,
+               content = NULL,
                name = COALESCE(EXCLUDED.name, snapshots.name),
                uploader_id = EXCLUDED.uploader_id",
     )
     .bind(doc_id)
     .bind(seq)
-    .bind(content)
+    .bind(&blob)
+    .bind(content.len() as i64)
     .bind(name)
     .bind(uploader_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A snapshot row written inside a caller's transaction (no name, never replaces a row).
+pub async fn insert_snapshot_in(
+    conn: &mut sqlx::PgConnection,
+    doc_id: Uuid,
+    seq: i64,
+    content: &[u8],
+    uploader_id: Option<i64>,
+) -> DbResult<()> {
+    let blob = crate::blobs::put(&mut *conn, content, Some(doc_id)).await?;
+    sqlx::query("INSERT INTO snapshots (doc_id, seq, blob, size, uploader_id) VALUES ($1, $2, $3, $4, $5)")
+        .bind(doc_id)
+        .bind(seq)
+        .bind(&blob)
+        .bind(content.len() as i64)
+        .bind(uploader_id)
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 
@@ -881,28 +989,59 @@ pub async fn insert_snapshot_new(
     content: &[u8],
     uploader_id: Option<i64>,
 ) -> DbResult<bool> {
+    let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM snapshots WHERE doc_id = $1 AND seq = $2)")
+        .bind(doc_id)
+        .bind(seq)
+        .fetch_one(pool)
+        .await?;
+    if taken {
+        return Ok(false);
+    }
+    let mut tx = pool.begin().await?;
+    let blob = crate::blobs::put(&mut tx, content, Some(doc_id)).await?;
     let res = sqlx::query(
-        "INSERT INTO snapshots (doc_id, seq, content, name, uploader_id)
-         VALUES ($1, $2, $3, NULL, $4)
+        "INSERT INTO snapshots (doc_id, seq, blob, size, name, uploader_id)
+         VALUES ($1, $2, $3, $4, NULL, $5)
          ON CONFLICT (doc_id, seq) DO NOTHING",
     )
     .bind(doc_id)
     .bind(seq)
-    .bind(content)
+    .bind(&blob)
+    .bind(content.len() as i64)
     .bind(uploader_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(res.rows_affected() > 0)
 }
 
+/// A stored file at `seq`, or the document's first (`Oldest`) or newest one, whichever column holds it.
+pub async fn snapshot_bytes<'e, E: sqlx::PgExecutor<'e>>(ex: E, doc_id: Uuid, which: Which) -> DbResult<Option<(i64, Vec<u8>)>> {
+    let pick = match which {
+        Which::At(_) => "AND s.seq = $2",
+        Which::Newest => "AND $2 = $2 ORDER BY s.seq DESC LIMIT 1",
+        Which::Oldest => "AND $2 = $2 ORDER BY s.seq LIMIT 1",
+    };
+    let sql = format!("SELECT s.seq, {} FROM snapshots s {} WHERE s.doc_id = $1 {pick}", crate::blobs::COLS, crate::blobs::JOIN);
+    let row = sqlx::query(&sql)
+        .bind(doc_id)
+        .bind(match which { Which::At(seq) => seq, _ => 0 })
+        .fetch_optional(ex)
+        .await?;
+    match row {
+        Some(r) => Ok(Some((r.get("seq"), crate::blobs::content_of(&r)?))),
+        None => Ok(None),
+    }
+}
+
+pub enum Which {
+    At(i64),
+    Newest,
+    Oldest,
+}
+
 pub async fn latest_snapshot(pool: &PgPool, doc_id: Uuid) -> DbResult<Option<(i64, Vec<u8>)>> {
-    let row = sqlx::query(
-        "SELECT seq, content FROM snapshots WHERE doc_id = $1 ORDER BY seq DESC LIMIT 1",
-    )
-    .bind(doc_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(|r| (r.get("seq"), repair_private_properties(r.get("content")))))
+    Ok(snapshot_bytes(pool, doc_id, Which::Newest).await?.map(|(seq, content)| (seq, repair_private_properties(content))))
 }
 
 /// A library symbol's private field is `(property private "Name" "Value" …)`, the keyword a bare token.
@@ -962,9 +1101,12 @@ pub fn repair_private_properties(content: Vec<u8>) -> Vec<u8> {
 /// quoted keyword is rewritten in place with only those quote marks removed.  Runs once at start-up; a store
 /// with nothing to repair costs one query.  Returns how many snapshots changed.
 pub async fn repair_stored_private_properties(pool: &PgPool) -> DbResult<usize> {
+    // Files already moved to blobs were repaired before they moved, and every read repairs anyway; only
+    // rows that still carry their whole file can be searched in SQL.
     let rows = sqlx::query(
         "SELECT s.doc_id, s.seq FROM snapshots s JOIN documents d ON d.id = s.doc_id
-         WHERE (d.path LIKE '%.kicad_sch' OR d.path LIKE '%.kicad_sym') AND position($1::bytea in s.content) > 0
+         WHERE (d.path LIKE '%.kicad_sch' OR d.path LIKE '%.kicad_sym') AND s.content IS NOT NULL
+           AND position($1::bytea in s.content) > 0
          ORDER BY s.doc_id, s.seq",
     )
     .bind(&b"(property \"private\""[..])
@@ -973,18 +1115,16 @@ pub async fn repair_stored_private_properties(pool: &PgPool) -> DbResult<usize> 
     let mut changed = 0;
     for r in rows {
         let (doc_id, seq): (Uuid, i64) = (r.get("doc_id"), r.get("seq"));
-        let Some(row) = sqlx::query("SELECT content FROM snapshots WHERE doc_id = $1 AND seq = $2")
+        let before: Option<Vec<u8>> = sqlx::query_scalar("SELECT content FROM snapshots WHERE doc_id = $1 AND seq = $2")
             .bind(doc_id)
             .bind(seq)
             .fetch_optional(pool)
             .await?
-        else {
-            continue;
-        };
-        let before: Vec<u8> = row.get("content");
+            .flatten();
+        let Some(before) = before else { continue };
         let after = repair_private_properties(before.clone());
         if after != before {
-            sqlx::query("UPDATE snapshots SET content = $3 WHERE doc_id = $1 AND seq = $2")
+            sqlx::query("UPDATE snapshots SET content = $3 WHERE doc_id = $1 AND seq = $2 AND content IS NOT NULL")
                 .bind(doc_id)
                 .bind(seq)
                 .bind(&after)
@@ -1045,7 +1185,7 @@ pub async fn upsert_preview(
     .bind(doc_id)
     .bind(fit)
     .bind(seq)
-    .bind(svg)
+    .bind(crate::blobs::pack(svg))
     .execute(pool)
     .await?;
     Ok(())
@@ -1057,7 +1197,7 @@ pub async fn get_preview(pool: &PgPool, doc_id: Uuid, fit: bool) -> DbResult<Opt
         .bind(fit)
         .fetch_optional(pool)
         .await?;
-    Ok(row.map(|r| (r.get("seq"), r.get("svg"))))
+    Ok(row.map(|r| (r.get("seq"), crate::blobs::unpack(r.get("svg")))))
 }
 
 pub async fn head_seq(pool: &PgPool, doc_id: Uuid) -> DbResult<i64> {
@@ -1084,7 +1224,7 @@ pub async fn min_op_seq(pool: &PgPool, doc_id: Uuid) -> DbResult<Option<i64>> {
 
 pub async fn ops_since(pool: &PgPool, doc_id: Uuid, since: i64) -> DbResult<Vec<OpRow>> {
     sqlx::query_as::<_, OpRow>(
-        "SELECT o.seq, o.author_id, o.client_id, o.changes, COALESCE(u.login, '') AS login
+        "SELECT o.seq, o.author_id, o.client_id, o.changes, COALESCE(u.login, '') AS login, o.client_op_id
          FROM ops o LEFT JOIN users u ON u.id = o.author_id
          WHERE o.doc_id = $1 AND o.seq > $2 ORDER BY o.seq",
     )
@@ -1184,6 +1324,94 @@ pub async fn insert_op_on(
     match row {
         Some(row) => Ok(Some(row.get("seq"))),
         None => Err(sqlx::Error::RowNotFound),
+    }
+}
+
+/// The order an `op_multi` takes the documents' sequencing locks in: by id, so two commits over the same documents
+/// never wait on each other crosswise.  The first document (the one the author has open) stays where the result
+/// reports it, the order of `docs` is not changed.
+pub fn lock_order(docs: &[Uuid]) -> Vec<Uuid> {
+    let mut v = docs.to_vec();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Journal one op on each of several documents in one transaction (an `op_multi`): each takes its document's
+/// sequencing lock (lock_order) and the seq after the newest op or snapshot, all under the one `client_op_id`.  A seq
+/// another writer took meanwhile (a replica without the lock) rolls everything back and tries again.  Nothing is
+/// written when the first document already has an op of that id from this client: the whole commit is there.
+pub async fn insert_ops_atomic(
+    pool: &PgPool,
+    author_id: i64,
+    client_id: &str,
+    client_op_id: &str,
+    ops: &[(Uuid, Value)],
+) -> DbResult<MultiCommit> {
+    let Some((first, _)) = ops.first() else { return Ok(MultiCommit::Done(Vec::new())) };
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let mut tx = pool.begin().await?;
+        let had: Option<i64> = sqlx::query_scalar(
+            "SELECT seq FROM ops WHERE doc_id = $1 AND client_id = $2 AND client_op_id = $3 AND author_id = $4",
+        )
+        .bind(first)
+        .bind(client_id)
+        .bind(client_op_id)
+        .bind(author_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(seq) = had {
+            return Ok(MultiCommit::Already(seq));
+        }
+        for doc in lock_order(&ops.iter().map(|(d, _)| *d).collect::<Vec<_>>()) {
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+                .bind(doc)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let mut done = Vec::with_capacity(ops.len());
+        let mut failed = None;
+        for (doc, changes) in ops {
+            let head: i64 = sqlx::query_scalar(
+                "SELECT GREATEST(COALESCE((SELECT MAX(seq) FROM ops WHERE doc_id = $1), 0),
+                                 COALESCE((SELECT MAX(seq) FROM snapshots WHERE doc_id = $1), 0))",
+            )
+            .bind(doc)
+            .fetch_one(&mut *tx)
+            .await?;
+            let res = sqlx::query(
+                "INSERT INTO ops (doc_id, seq, author_id, client_id, client_op_id, base_seq, changes)
+                 VALUES ($1, $2, $3, $4, $5, NULL, $6)",
+            )
+            .bind(doc)
+            .bind(head + 1)
+            .bind(author_id)
+            .bind(client_id)
+            .bind(client_op_id)
+            .bind(changes)
+            .execute(&mut *tx)
+            .await;
+            match res {
+                Ok(_) => done.push((*doc, head + 1)),
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        match failed {
+            None => {
+                tx.commit().await?;
+                return Ok(MultiCommit::Done(done));
+            }
+            Some(e) if is_seq_taken(&e) && attempt < 50 => {
+                drop(tx);
+                continue;
+            }
+            Some(e) => return Err(e),
+        }
     }
 }
 
@@ -1288,12 +1516,7 @@ pub async fn list_share_links(pool: &PgPool, project_id: Uuid) -> DbResult<Vec<A
 }
 
 pub async fn snapshot_at(pool: &PgPool, doc_id: Uuid, seq: i64) -> DbResult<Option<Vec<u8>>> {
-    let row = sqlx::query("SELECT content FROM snapshots WHERE doc_id = $1 AND seq = $2")
-        .bind(doc_id)
-        .bind(seq)
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.map(|r| r.get("content")))
+    Ok(snapshot_bytes(pool, doc_id, Which::At(seq)).await?.map(|(_, content)| content))
 }
 
 /// Prune ops and unnamed snapshots that are safely behind snapshot coverage.
@@ -1336,6 +1559,9 @@ pub async fn prune(pool: &PgPool) -> DbResult<()> {
     )
     .execute(pool)
     .await?;
+    // files nothing points at any more
+    crate::blobs::sweep(pool).await?;
+    crate::mcp::trim_undo(pool).await?;
     Ok(())
 }
 
@@ -1349,4 +1575,19 @@ pub async fn docs_with_previews(pool: &PgPool, doc_ids: &[Uuid]) -> DbResult<Vec
     .fetch_all(pool)
     .await?;
     Ok(rows)
+}
+
+#[cfg(test)]
+mod new_project_visibility {
+    use super::public_unless_private;
+
+    #[test]
+    fn public_unless_private_was_ticked() {
+        assert!(public_unless_private(None, None));
+        assert!(public_unless_private(Some(false), None));
+        assert!(public_unless_private(None, Some(true)));
+        assert!(!public_unless_private(Some(true), None));
+        assert!(!public_unless_private(None, Some(false)));
+        assert!(!public_unless_private(Some(true), Some(true)));
+    }
 }

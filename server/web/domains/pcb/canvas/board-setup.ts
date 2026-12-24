@@ -9,8 +9,9 @@
 // "layers" | "setup" | "general", after: { type: "sexpr", v: "(layers …)" } }] } — which every web client
 // applies (applyBoardSetup) and the desktop skips as an unknown item.
 // Pure functions; KiCadCanvas.boardSetup for the node tests.
-import { kid, kids, num, parse, quotedMask, str } from "./sexpr";
+import { kid, kids, num, parse, parseAll, quotedMask, str } from "./sexpr";
 import { type PlotParams, plotParamsText, readPlotParams } from "./plot-params";
+import { stringFromValue } from "../../../shared/units";
 
 const isList = Array.isArray;
 const quote = (s: string): string => '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
@@ -205,6 +206,14 @@ export function maskPaste(setup: SNode | null): MaskPaste {
     pasteRatio: kidNum(setup, "pad_to_paste_clearance_ratio"), allowBridges: yes(setup, "allow_soldermask_bridges_in_footprints", false),
     tentFront: tent ? (legacy ? tent.includes("front") : yes(tent, "front", true)) : true, tentBack: tent ? (legacy ? tent.includes("back") : yes(tent, "back", true)) : true };
 }
+/** BOARD_DESIGN_SETTINGS' via protection defaults (m_FillVias … m_CoverViasBack), read from (tenting) (covering) (plugging) (capping) (filling). */
+export interface ViaProtection { fill: boolean; cap: boolean; plugFront: boolean; plugBack: boolean; tentFront: boolean; tentBack: boolean; coverFront: boolean; coverBack: boolean }
+export function viaProtection(setup: SNode | null): ViaProtection {
+  const m = maskPaste(setup);
+  const side = (key: string): SNode | null => setup ? (kid(setup, key) as SNode | null) : null;
+  return { fill: yes(setup, "filling", false), cap: yes(setup, "capping", false), plugFront: yes(side("plugging"), "front", false), plugBack: yes(side("plugging"), "back", false),
+    tentFront: m.tentFront, tentBack: m.tentBack, coverFront: yes(side("covering"), "front", false), coverBack: yes(side("covering"), "back", false) };
+}
 export interface DashRatios { dash: number; gap: number }
 export function dashRatios(setup: SNode | null): DashRatios {
   const pp = setup ? (kid(setup, "pcbplotparams") as SNode | null) : null;
@@ -214,22 +223,43 @@ export function dashRatios(setup: SNode | null): DashRatios {
 // ---------------------------------------------------------------- the drill chart (PANEL_SETUP_DRILL_CHART, DRILL_SYMBOL_PROFILE)
 export const DRILL_GROUP_KEYS = ["size", "slot", "plating", "span", "operation", "hole_function", "protection", "post_machining"];
 export const DRILL_MARK_POLICIES = ["shapes", "letters", "shapes_then_letters", "size_text"];
-export interface DrillProfile { groupBy: string[]; markPolicy: string; size: number; width: number; freeze: boolean }
+/** DRILL_SYMBOL_ASSIGNMENT: a group's mark (a curated shape index, a letter, or the hole size as text) and its description. */
+export interface DrillAssignment { key: string; mode: "shape" | "letter" | "size_text"; shape: number; letter: string; descr: string }
+/**
+ * DRILL_SYMBOL_PROFILE.  `name` and `assignments` are read from the file; when an edit leaves `assignments` undefined the
+ * profile node's own (name …) and (assignment …) entries are kept as they are.
+ */
+export interface DrillProfile { groupBy: string[]; markPolicy: string; size: number; width: number; freeze: boolean; name?: string; assignments?: DrillAssignment[] }
 export const DRILL_PROFILE_DEFAULT: DrillProfile = { groupBy: ["size", "slot", "plating", "span", "operation", "post_machining"], markPolicy: "shapes_then_letters", size: 1.5, width: 0.15, freeze: true };
 export function drillProfile(setup: SNode | null): DrillProfile {
   const p = setup ? (kid(setup, "drill_symbol_profile") as SNode | null) : null;
   if (!p) return { ...DRILL_PROFILE_DEFAULT, groupBy: DRILL_PROFILE_DEFAULT.groupBy.slice() };
   const g = kid(p, "group_by") as SNode | null;
-  return { groupBy: g ? g.slice(1).map((x) => str(x)) : [], markPolicy: kidStr(p, "default_marks") || "shapes_then_letters", size: kidNum(p, "size", 1.5), width: kidNum(p, "width", 0.15), freeze: yes(p, "freeze_assignments", true) };
+  const assignments: DrillAssignment[] = [];
+  for (const a of kids(p, "assignment") as SNode[]) {
+    const m = kid(a, "mark") as SNode | null, mode = m ? str(m[1]) : "shape";
+    assignments.push({ key: kidStr(a, "key"), mode: mode === "letter" ? "letter" : mode === "size_text" ? "size_text" : "shape",
+      shape: mode === "shape" && m ? num(m[2], 0) : 0, letter: mode === "letter" && m ? str(m[2]) : "", descr: kidStr(a, "descr") });
+  }
+  // DRILL_SYMBOL_PROFILE keeps them in a std::map: sorted by key, one per key
+  const byKey = new Map<string, DrillAssignment>(); for (const a of assignments) byKey.set(a.key, a);
+  return { groupBy: g ? g.slice(1).map((x) => str(x)) : [], markPolicy: kidStr(p, "default_marks") || "shapes_then_letters", size: kidNum(p, "size", 1.5), width: kidNum(p, "width", 0.15), freeze: yes(p, "freeze_assignments", true),
+    name: kidStr(p, "name"), assignments: [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) };
+}
+/** formatDrillSymbolProfile's (assignment (key "k") (mark shape N | letter "A" | size_text)(descr "…")). */
+function drillAssignmentText(a: DrillAssignment): string {
+  const mark = a.mode === "shape" ? `shape ${a.shape | 0}` : a.mode === "letter" ? `letter ${quote(a.letter)}` : "size_text";
+  return `(assignment (key ${quote(a.key)}) (mark ${mark})${a.descr ? `(descr ${quote(a.descr)})` : ""})`;
 }
 /** formatDrillSymbolProfile; null for the default profile (nothing is written).  The old node's name and assignments stay. */
 function drillProfileText(d: DrillProfile, old: SNode | null): string | null {
   const keys = DRILL_GROUP_KEYS.filter((k) => d.groupBy.includes(k));
   const def = DRILL_PROFILE_DEFAULT;
   const rest = old ? old.slice(1).filter((c) => isList(c) && (c[0] === "name" || c[0] === "assignment")) as SNode[] : [];
-  if (!rest.length && keys.join() === def.groupBy.join() && d.markPolicy === def.markPolicy && Math.abs(d.size - def.size) < 1e-9 && Math.abs(d.width - def.width) < 1e-9 && d.freeze === def.freeze) return null;
-  const name = rest.filter((c) => c[0] === "name").map((c) => ser(c)).join("");
-  return `(drill_symbol_profile${name}(group_by${keys.map((k) => " " + k).join("")})(default_marks ${d.markPolicy})(size ${fmt(d.size)})(width ${fmt(d.width)})(freeze_assignments ${d.freeze ? "yes" : "no"})${rest.filter((c) => c[0] === "assignment").map((c) => ser(c)).join("")})`;
+  const name = d.assignments ? (d.name ? `(name ${quote(d.name)})` : "") : rest.filter((c) => c[0] === "name").map((c) => ser(c)).join("");
+  const assigns = d.assignments ? d.assignments.map(drillAssignmentText).join("") : rest.filter((c) => c[0] === "assignment").map((c) => ser(c)).join("");
+  if (!name && !assigns && keys.join() === def.groupBy.join() && d.markPolicy === def.markPolicy && Math.abs(d.size - def.size) < 1e-9 && Math.abs(d.width - def.width) < 1e-9 && d.freeze === def.freeze) return null;
+  return `(drill_symbol_profile${name}(group_by${keys.map((k) => " " + k).join("")})(default_marks ${d.markPolicy})(size ${fmt(d.size)})(width ${fmt(d.width)})(freeze_assignments ${d.freeze ? "yes" : "no"})${assigns})`;
 }
 
 // ---------------------------------------------------------------- writing the (setup …) section
@@ -249,7 +279,7 @@ function replaceOrInsert(setup: SNode, key: string, text: string | null, before:
   setup.splice(at, 0, node);
 }
 const AFTER_MASK = ["solder_mask_min_width", "pad_to_paste_clearance", "pad_to_paste_clearance_ratio", "allow_soldermask_bridges_in_footprints", "tenting", "covering", "plugging", "capping", "filling", "zone_defaults", "aux_axis_origin", "grid_origin", "pcbplotparams"];
-export interface SetupEdit { maskPaste?: MaskPaste; finish?: BoardFinish; dash?: DashRatios; copper?: string[]; boardThickness?: number; drillProfile?: DrillProfile; stackup?: string }
+export interface SetupEdit { maskPaste?: MaskPaste; finish?: BoardFinish; dash?: DashRatios; copper?: string[]; boardThickness?: number; drillProfile?: DrillProfile; stackup?: string; vias?: ViaProtection; /** DoSetDrillOrigin / DoSetGridOrigin: formatSetup writes an origin only when it is not 0, 0 */ origins?: { aux?: [number, number]; grid?: [number, number] }; /** (zone_defaults …), null to drop it */ zoneDefaults?: string | null }
 /**
  * A copy of the (setup …) node with the edits laid in, in formatSetup's order and omission rules (a zero
  * minimum web width, paste clearance or ratio is not written).  `copper` re-syncs the stackup's copper and
@@ -266,6 +296,22 @@ export function editSetup(setup: SNode | null, e: SetupEdit): SNode {
     replaceOrInsert(out, "pad_to_paste_clearance_ratio", m.pasteRatio ? `(pad_to_paste_clearance_ratio ${fmt(m.pasteRatio)})` : null, AFTER_MASK.slice(3));
     replaceOrInsert(out, "allow_soldermask_bridges_in_footprints", `(allow_soldermask_bridges_in_footprints ${m.allowBridges ? "yes" : "no"})`, AFTER_MASK.slice(4));
     replaceOrInsert(out, "tenting", `(tenting (front ${m.tentFront ? "yes" : "no"}) (back ${m.tentBack ? "yes" : "no"}))`, AFTER_MASK.slice(5));
+  }
+  if (e.vias) {
+    // formatSetup: (tenting …) (covering …) (plugging …) (capping …) (filling …)
+    const v = e.vias, yn = (b: boolean): string => (b ? "yes" : "no");
+    replaceOrInsert(out, "tenting", `(tenting (front ${yn(v.tentFront)}) (back ${yn(v.tentBack)}))`, AFTER_MASK.slice(5));
+    replaceOrInsert(out, "covering", `(covering (front ${yn(v.coverFront)}) (back ${yn(v.coverBack)}))`, AFTER_MASK.slice(6));
+    replaceOrInsert(out, "plugging", `(plugging (front ${yn(v.plugFront)}) (back ${yn(v.plugBack)}))`, AFTER_MASK.slice(7));
+    replaceOrInsert(out, "capping", `(capping ${yn(v.cap)})`, AFTER_MASK.slice(8));
+    replaceOrInsert(out, "filling", `(filling ${yn(v.fill)})`, AFTER_MASK.slice(9));
+  }
+  // formatSetup: (zone_defaults (property (layer …) (hatch_position (xy …))) …) after the via protection, before aux_axis_origin
+  if (e.zoneDefaults !== undefined) replaceOrInsert(out, "zone_defaults", e.zoneDefaults, AFTER_MASK.slice(10));
+  if (e.origins) {
+    const o = e.origins, at = (key: string, p: [number, number]): string | null => (p[0] || p[1] ? `(${key} ${fmt(p[0])} ${fmt(p[1])})` : null);
+    if (o.aux) replaceOrInsert(out, "aux_axis_origin", at("aux_axis_origin", o.aux), ["grid_origin", "drill_symbol_profile", "pcbplotparams"]);
+    if (o.grid) replaceOrInsert(out, "grid_origin", at("grid_origin", o.grid), ["drill_symbol_profile", "pcbplotparams"]);
   }
   if (e.drillProfile) {
     // formatDrillSymbolProfile: written after grid_origin, before the plot parameters; a default profile writes nothing
@@ -333,8 +379,115 @@ export function boardSetupChange(sections: { layers?: string; setup?: string; ge
  * so a footprint file replaced in the web goes there as well, or KiCad would load the old one over it.
  */
 export const EMBEDDED_FILE_PROP = "embedded_file";
-export function embeddedFilesChange(files: string[]): KChange {
-  return { id: "board-setup", kind: "MODIFIED", typeName: BOARD_SETUP_TYPE, properties: files.map((v) => ({ name: EMBEDDED_FILE_PROP, after: { type: "sexpr", v } })) };
+/**
+ * Board Setup > Embedded Files (PANEL_EMBEDDED_FILES::TransferDataFromWindow): "embedded_file_remove" names a file the
+ * board no longer keeps (EMBEDDED_FILES::RemoveFile; an (embedded_files …) left empty is not written), and
+ * "embedded_fonts" carries SetAreFontsEmbedded as "yes" / "no" (the (embedded_fonts …) before the files).
+ */
+export const EMBEDDED_FILE_REMOVE_PROP = "embedded_file_remove";
+export const EMBEDDED_FONTS_PROP = "embedded_fonts";
+export function embeddedFilesChange(files: string[], more?: { remove?: string[]; fonts?: boolean }): KChange {
+  const properties: NonNullable<KChange["properties"]> = files.map((v) => ({ name: EMBEDDED_FILE_PROP, after: { type: "sexpr", v } }));
+  for (const name of (more && more.remove) || []) properties.push({ name: EMBEDDED_FILE_REMOVE_PROP, after: { type: "string", v: name } });
+  if (more && more.fonts !== undefined) properties.push({ name: EMBEDDED_FONTS_PROP, after: { type: "string", v: more.fonts ? "yes" : "no" } });
+  return { id: "board-setup", kind: "MODIFIED", typeName: BOARD_SETUP_TYPE, properties };
+}
+/**
+ * The board's (net_chains …) (after the items) is a section as well: a property "net_chains" carries the whole section,
+ * or "" when the board has no chains left (PCB_IO_KICAD_SEXPR writes none then).
+ */
+export const NET_CHAINS_PROP = "net_chains";
+export function netChainsChange(text: string): KChange {
+  return { id: "board-setup", kind: "MODIFIED", typeName: BOARD_SETUP_TYPE, properties: [{ name: NET_CHAINS_PROP, after: { type: "sexpr", v: text } }] };
+}
+/**
+ * The board's design variant registry (BOARD::m_variantNames / m_variantDescriptions, the header's (variants …) that
+ * formatVariants writes after the setup, properties and nets): a property "variants" carries the whole section, or ""
+ * when the board has no variants left.
+ */
+export const VARIANTS_PROP = "variants";
+export function variantsChange(text: string): KChange {
+  return { id: "board-setup", kind: "MODIFIED", typeName: BOARD_SETUP_TYPE, properties: [{ name: VARIANTS_PROP, after: { type: "sexpr", v: text } }] };
+}
+/** formatVariants: (variants (variant (name "A") (description "…")) …), "" with no variant. */
+export function variantsSection(list: { name: string; description: string }[]): string {
+  if (!list.length) return "";
+  const q = (t: string): string => '"' + t.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';
+  return "(variants" + list.map((v) => `(variant (name ${q(v.name)})` + (v.description ? `(description ${q(v.description)})` : "") + ")").join("") + ")";
+}
+/**
+ * The board's text-variable properties (BOARD::m_properties, the (property "k" "v") entries formatProperties writes
+ * after the setup): a property "board_properties" carries all of them as the file writes them, "" when there are none.
+ */
+export const BOARD_PROPERTIES_PROP = "board_properties";
+/** std::map< wxString, wxString >'s order: the keys compared code point by code point. */
+function keyOrder(a: string, b: string): number {
+  const x = Array.from(a), y = Array.from(b);
+  for (let i = 0; i < x.length && i < y.length; i++) { const d = x[i].codePointAt(0)! - y[i].codePointAt(0)!; if (d) return d; }
+  return x.length - y.length;
+}
+/** OUTPUTFORMATTER::Quotes: \n, \r, \\ and \" escaped. */
+const quotes = (s: string): string => '"' + s.replace(/[\n\r\\"]/g, (c) => (c === "\n" ? "\\n" : c === "\r" ? "\\r" : "\\" + c)) + '"';
+/** PCB_IO_KICAD_SEXPR::formatProperties: one (property "k" "v") per entry, in the map's key order. */
+export function boardPropertiesText(props: Record<string, string>): string {
+  return Object.keys(props).sort(keyOrder).map((k) => `(property ${quotes(k)} ${quotes(props[k])})`).join("\n");
+}
+export function boardPropertiesChange(props: Record<string, string>): KChange {
+  return { id: "board-setup", kind: "MODIFIED", typeName: BOARD_SETUP_TYPE, properties: [{ name: BOARD_PROPERTIES_PROP, after: { type: "sexpr", v: boardPropertiesText(props) } }] };
+}
+/** The (property "k" "v") entries at the top level of a board file, as PCB_IO_KICAD_SEXPR_PARSER::parseBOARD_unchecked
+ *  collects them (std::map::insert: the first of a repeated key is kept). */
+export function boardFileProperties(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const n = text.length;
+  let i = text.indexOf("(kicad_pcb"); if (i < 0) return out;
+  i += 10;
+  while (i < n) {
+    const c = text[i];
+    if (c === "(") {
+      let j = i + 1; while (j < n && /[A-Za-z_0-9]/.test(text[j])) j++;
+      const key = text.slice(i + 1, j);
+      let depth = 0, k = i;
+      for (; k < n; k++) {
+        const ch = text[k];
+        if (ch === '"') { k++; while (k < n && text[k] !== '"') { if (text[k] === "\\") k++; k++; } }
+        else if (ch === "(") depth++;
+        else if (ch === ")") { depth--; if (!depth) break; }
+      }
+      if (key === "property") {
+        const node = parse(text.slice(i, k + 1)) as SNode | null;
+        if (node && node.length >= 3) { const name = str(node[1]); if (!Object.prototype.hasOwnProperty.call(out, name)) out[name] = str(node[2]); }
+      }
+      i = k + 1;
+    } else if (c === ")") break;
+    else i++;
+  }
+  return out;
+}
+/**
+ * PCB_CONTROL::AppendBoard's text variables: LoadAndAppendBoard leaves the board with the appended file's properties
+ * (BOARD::SetProperties at the end of the parse), then every property the board had before is laid back over them —
+ * the keys only the appended board has are added, a key both have keeps this board's value.  Null when that adds none.
+ */
+export function appendBoardProperties(ours: Record<string, string> | null | undefined, appended: string): KChange | null {
+  const merged = boardFileProperties(appended), old = ours || {};
+  let added = false;
+  for (const k of Object.keys(merged)) if (!Object.prototype.hasOwnProperty.call(old, k)) added = true;
+  if (!added) return null;
+  for (const k of Object.keys(old)) merged[k] = old[k];
+  return boardPropertiesChange(merged);
+}
+/**
+ * BOARD::SynchronizeProperties: `if( m_project && !m_project->IsNullProject() ) SetProperties( m_project->GetTextVars() )`
+ * — the board's (property …) entries become exactly the project's text variables (.kicad_pro text_variables), the ones
+ * only the board had (from an older file, or merged in by Append Board) dropped.  Null when they already are.
+ */
+export function synchronizeProperties(ours: Record<string, string> | null | undefined, projectVars: Record<string, unknown> | null | undefined): KChange | null {
+  const want: Record<string, string> = {}, old = ours || {};
+  for (const k of Object.keys(projectVars || {})) { const v = (projectVars as Record<string, unknown>)[k]; want[k] = v === null || v === undefined ? "" : String(v); }
+  const ka = Object.keys(old), kb = Object.keys(want);
+  if (ka.length === kb.length && kb.every((k) => Object.prototype.hasOwnProperty.call(old, k) && old[k] === want[k])) return null;
+  return boardPropertiesChange(want);
 }
 /** The (file …) `file` into `files` (an (embedded_files …) node): in place of the one of its name, else last. */
 export function putEmbeddedFile(files: SNode, file: SNode): void {
@@ -351,6 +504,7 @@ export function applyHeaderChange(header: BoardHeader, change: KChange): BoardHe
     const v = p.after && typeof p.after.v === "string" ? (parse(p.after.v) as SNode | null) : null; if (!v) continue;
     if (p.name === "layers") out.layers = v; else if (p.name === "setup") out.setup = v; else if (p.name === "general") out.general = v; else if (p.name === "variants") out.variants = v;
   }
+  for (const p of change.properties || []) if (p.name === VARIANTS_PROP && p.after && p.after.v === "") out.variants = null;
   return out;
 }
 /** Apply a BOARD_SETUP change to an open board document: its layer table and copper stack.  True when it was one. */
@@ -367,17 +521,44 @@ export function applyBoardSetup(doc: KDoc, change: KChange): boolean {
       if (/\.Cu$/.test(name) && type !== "user") doc.copper.push(name);
     }
   }
-  const d = doc as KDoc & { boardSetup?: BoardHeader; setupNode?: SNode | null; generalNode?: SNode | null; stackup?: SNode | null; embeddedFiles?: SNode | null };
+  const d = doc as KDoc & { boardSetup?: BoardHeader; setupNode?: SNode | null; generalNode?: SNode | null; stackup?: SNode | null; embeddedFiles?: SNode | null; embeddedFonts?: boolean };
   for (const p of change.properties || []) {
     if (p.name !== EMBEDDED_FILE_PROP || !p.after || typeof p.after.v !== "string") continue;
     const f = parse(p.after.v) as SNode | null; if (!f || f[0] !== "file") continue;
     if (!d.embeddedFiles) d.embeddedFiles = ["embedded_files"];
     putEmbeddedFile(d.embeddedFiles, f);
   }
+  for (const p of change.properties || []) {
+    if (!p.after || typeof p.after.v !== "string") continue;
+    if (p.name === EMBEDDED_FILE_REMOVE_PROP && d.embeddedFiles) {
+      const files = d.embeddedFiles;
+      for (let j = files.length - 1; j >= 1; j--) { const c = files[j]; if (isList(c) && c[0] === "file" && kidStr(c as SNode, "name") === p.after.v) files.splice(j, 1); }
+      if (files.length <= 1) d.embeddedFiles = null;
+    } else if (p.name === EMBEDDED_FONTS_PROP) d.embeddedFonts = p.after.v === "yes";
+  }
+  for (const p of change.properties || []) {
+    // BOARD::SetProperties: the text variables ${k} falls back to after the project's
+    if (p.name !== BOARD_PROPERTIES_PROP || !p.after || typeof p.after.v !== "string") continue;
+    const props: Record<string, string> = {};
+    for (const n of parseAll(p.after.v) as SNode[]) if (isList(n) && n[0] === "property" && n.length >= 3 && !Object.prototype.hasOwnProperty.call(props, str(n[1]))) props[str(n[1])] = str(n[2]);
+    (doc as KDoc & { boardProperties?: Record<string, string> }).boardProperties = props;
+  }
+  for (const p of change.properties || []) {
+    if (p.name !== NET_CHAINS_PROP || !p.after || typeof p.after.v !== "string") continue;
+    const node = p.after.v.trim() ? parse(p.after.v) as SNode | null : null;
+    doc.netChainsNode = node && node[0] === "net_chains" ? node : null;
+  }
   d.boardSetup = applyHeaderChange(d.boardSetup || { general: null, layers: null, setup: null, version: 0 }, change);
+  // the variant registry the toolbar's variant list reads (editor/variant.ts)
+  if ((change.properties || []).some((p) => p.name === VARIANTS_PROP)) (doc as KDoc & { variantsNode?: SNode | null }).variantsNode = d.boardSetup.variants || null;
   for (const p of change.properties || []) {
     // the physical stackup and the board thickness follow the sections (impedance work and the 3D view read them)
-    if (p.name === "setup" && d.boardSetup.setup) { d.setupNode = d.boardSetup.setup; d.stackup = (kid(d.boardSetup.setup, "stackup") as SNode | null) || null; }
+    if (p.name === "setup" && d.boardSetup.setup) {
+      d.setupNode = d.boardSetup.setup; d.stackup = (kid(d.boardSetup.setup, "stackup") as SNode | null) || null;
+      // BOARD_DESIGN_SETTINGS' aux and grid origins (the drill / place file origin, the grid origin), 0, 0 when absent
+      const o = d as { auxOrigin?: [number, number]; gridOrigin?: [number, number] }, xy = (key: string): [number, number] => { const n = kid(d.setupNode!, key) as SNode | null; return n ? [num(n[1], 0), num(n[2], 0)] : [0, 0]; };
+      o.auxOrigin = xy("aux_axis_origin"); o.gridOrigin = xy("grid_origin");
+    }
     if (p.name === "general" && d.boardSetup.general) { d.generalNode = d.boardSetup.general; const t = kid(d.boardSetup.general, "thickness") as SNode | null; if (t) doc.thickness = num(t[1], 1.6); }
   }
   return true;
@@ -387,12 +568,7 @@ export function applyBoardSetup(doc: KDoc, change: KChange): boolean {
 // ---------------------------------------------------------------- design rule validation (BOARD_DESIGN_SETTINGS)
 export interface RuleIssue { setting: string; message: string }
 /** A millimetre value as StringFromValue( units, aAddUnitsText = true ) writes it in an error message. */
-export function unitText(mm: number, units: "mm" | "in" | "mil"): string {
-  const per = units === "in" ? 25.4 : units === "mil" ? 0.0254 : 1, digits = units === "in" ? 4 : units === "mil" ? 2 : 4;
-  let t = (mm / per).toFixed(digits); if (t.includes(".")) t = t.replace(/0+$/, "").replace(/\.$/, "");
-  if (t === "-0") t = "0";
-  return t + " " + (units === "mil" ? "mils" : units);
-}
+export function unitText(mm: number, units: "mm" | "in" | "mil"): string { return stringFromValue(mm, units, "pcb", true); }
 const RANGES: [string, number, number][] = [
   ["min_clearance", 0, 25], ["min_connection", 0, 100], ["min_track_width", 0, 25], ["min_via_annular_width", 0, 25], ["min_via_diameter", 0, 25],
   ["min_through_hole_diameter", 0, 25], ["min_microvia_diameter", 0, 10], ["min_microvia_drill", 0, 10], ["min_hole_to_hole", 0, 10], ["min_hole_clearance", 0, 100],
@@ -431,8 +607,16 @@ export function validateViaParameters(diameter: number, drill: number): { messag
 
 // ---------------------------------------------------------------- the physical stackup, edited (PANEL_SETUP_BOARD_STACKUP)
 /** One stackup item as PANEL_SETUP_BOARD_STACKUP edits it: a board layer, or a dielectric with its sub-layers. */
-export interface StackupLayer { name: string; type: string; color?: string; thickness?: number; locked?: boolean; material?: string; epsilonR?: number; lossTangent?: number; subs?: StackupSub[] }
-export interface StackupSub { thickness: number; locked?: boolean; material: string; epsilonR: number; lossTangent: number; color?: string }
+export interface StackupLayer { name: string; type: string; color?: string; thickness?: number; locked?: boolean; material?: string; epsilonR?: number; lossTangent?: number; subs?: StackupSub[];
+  /** a dielectric's (spec_frequency …) in Hz and (dielectric_model …): DIELECTRIC_PRMS::m_SpecFreq / m_DielectricModel */
+  specFreq?: number; dielectricModel?: DielectricModel }
+export interface StackupSub { thickness: number; locked?: boolean; material: string; epsilonR: number; lossTangent: number; color?: string; specFreq?: number; dielectricModel?: DielectricModel }
+/** DIELECTRIC_MODEL: CONSTANT, DJORDJEVIC_SARKAR (the file's constant / djordjevic_sarkar) */
+export type DielectricModel = "constant" | "djordjevic_sarkar";
+/** The first file version that can say (spec_frequency …) and (dielectric_model …). */
+export const SPEC_FREQ_VERSION = 20260511;
+const dielModel = (g: SNode): DielectricModel => (kidStr(g, "dielectric_model") === "djordjevic_sarkar" ? "djordjevic_sarkar" : "constant");
+const specFreqOf = (g: SNode): number => (kid(g, "spec_frequency") ? kidNum(g, "spec_frequency", 1e9) : 1e9);   // DIELECTRIC_PRMS: 1e9 for FR4 when the file does not say
 /** The (stackup …) node's layers as editable items. */
 export function stackupLayers(setup: SNode | null): StackupLayer[] {
   const st = setup ? (kid(setup, "stackup") as SNode | null) : null; if (!st) return [];
@@ -444,15 +628,26 @@ export function stackupLayers(setup: SNode | null): StackupLayer[] {
     const g0 = groups[0], th = kid(g0, "thickness") as SNode | null;
     const item: StackupLayer = { name, type: kidStr(g0, "type"), color: kidStr(g0, "color") || undefined, thickness: th ? num(th[1], 0) : undefined, locked: !!th && th.includes("locked"),
       material: kidStr(g0, "material") || undefined, epsilonR: kid(g0, "epsilon_r") ? kidNum(g0, "epsilon_r") : undefined, lossTangent: kid(g0, "loss_tangent") ? kidNum(g0, "loss_tangent") : undefined };
-    if (/^dielectric \d+$/.test(name)) item.subs = groups.slice(1).map((g) => { const t = kid(g, "thickness") as SNode | null; return { thickness: t ? num(t[1], 0) : 0, locked: !!t && t.includes("locked"), material: kidStr(g, "material"), epsilonR: kidNum(g, "epsilon_r", 1), lossTangent: kidNum(g, "loss_tangent", 0), color: kidStr(g, "color") || undefined }; });
+    if (/^dielectric \d+$/.test(name)) {
+      item.specFreq = specFreqOf(g0); item.dielectricModel = dielModel(g0);
+      item.subs = groups.slice(1).map((g) => { const t = kid(g, "thickness") as SNode | null; return { thickness: t ? num(t[1], 0) : 0, locked: !!t && t.includes("locked"), material: kidStr(g, "material"), epsilonR: kidNum(g, "epsilon_r", 1), lossTangent: kidNum(g, "loss_tangent", 0), color: kidStr(g, "color") || undefined, specFreq: specFreqOf(g), dielectricModel: dielModel(g) }; });
+    }
     out.push(item);
   }
   return out;
 }
 /** BOARD_STACKUP::FormatBoardStackup: the (stackup …) text for edited layers, with the finish and impedance flags. */
-export function stackupText(layers: StackupLayer[], finish: BoardFinish, impedanceControlled: boolean, castellated = false): string {
+export function stackupText(layers: StackupLayer[], finish: BoardFinish, impedanceControlled: boolean, castellated = false, fileVersion = 0): string {
   const parts: string[] = ["(stackup"];
   const f = (v: number): string => fmt(v);
+  // a dielectric's frequency and model; before 20260511 a file cannot say them, so a constant model at the FR4
+  // frequency (what an older file means anyway) is left out there
+  const freq = (o: { specFreq?: number; dielectricModel?: DielectricModel; material?: string }): string => {
+    if (o.specFreq === undefined || !o.material) return "";
+    const model = o.dielectricModel || "constant";
+    const implied = fileVersion > 0 && fileVersion < SPEC_FREQ_VERSION && model === "constant" && (o.specFreq === 1e9 || o.specFreq === 0);
+    return implied ? "" : ` (spec_frequency ${f(o.specFreq)}) (dielectric_model ${model})`;
+  };
   for (const l of layers) {
     let t = `(layer ${quote(l.name)} (type ${quote(l.type)})`;
     if (l.color) t += ` (color ${quote(l.color)})`;
@@ -460,7 +655,8 @@ export function stackupText(layers: StackupLayer[], finish: BoardFinish, impedan
     if (l.material) t += ` (material ${quote(l.material)})`;
     if (l.epsilonR !== undefined) t += ` (epsilon_r ${f(l.epsilonR)})`;
     if (l.lossTangent !== undefined) t += ` (loss_tangent ${f(l.lossTangent)})`;
-    for (const s of l.subs || []) t += ` addsublayer${s.color ? ` (color ${quote(s.color)})` : ""} (thickness ${f(s.thickness)}${s.locked ? " locked" : ""}) (material ${quote(s.material)}) (epsilon_r ${f(s.epsilonR)}) (loss_tangent ${f(s.lossTangent)})`;
+    t += freq(l);
+    for (const s of l.subs || []) t += ` addsublayer${s.color ? ` (color ${quote(s.color)})` : ""} (thickness ${f(s.thickness)}${s.locked ? " locked" : ""}) (material ${quote(s.material)}) (epsilon_r ${f(s.epsilonR)}) (loss_tangent ${f(s.lossTangent)})${freq(s)}`;
     parts.push(t + ")");
   }
   if (finish.copperFinish && finish.copperFinish !== "None") parts.push(`(copper_finish ${quote(finish.copperFinish)})`);
@@ -509,5 +705,33 @@ export function adjustDielectrics(layers: StackupLayer[], target: number): strin
   return null;
 }
 
-export const boardSetup = { boardHeader, layerRows, layersText, setCopperCount, copperNames, layerNameError, defaultLayerName, modernLayerIds, stackupRows, stackupThickness, boardFinish, maskPaste, dashRatios,
-  editSetup, sectionText, setupWithPlotParams, validateDesignRules, designRuleWarnings, validateViaParameters, unitText, stackupLayers, stackupText, setupWithStackup, stackupLayersThickness, stackupFixedThickness, adjustDielectrics, drillProfile, DRILL_GROUP_KEYS, DRILL_MARK_POLICIES, DRILL_PROFILE_DEFAULT, readPlotParams, plotParamsText, boardSetupChange, embeddedFilesChange, putEmbeddedFile, EMBEDDED_FILE_PROP, applyHeaderChange, applyBoardSetup, COPPER_FINISHES, COPPER_TYPES, USER_TYPES, BOARD_SETUP_TYPE };
+/**
+ * PCB_CONTROL::AppendBoard's layer synchronisation, as one BOARD_SETUP change (null when nothing changes): the copper
+ * layer count grows to the appended board's when that has more (SetCopperLayerCount, the stackup re-synced by
+ * BOARD_STACKUP::SynchronizeWithBoard), and every layer the appended board enables is enabled here too (a user layer it
+ * defines is added with its type and name).  `from` / `to` are the copper counts for the info-bar message.
+ */
+export function appendBoardLayers(ours: { layers: SNode | null; setup: SNode | null }, appended: string): { change: KChange; from: number; to: number } | null {
+  const theirs = boardHeader(appended); if (!theirs.layers) return null;
+  let rows = layerRows(ours.layers);
+  const from = rows.filter((r) => r.copper).length, other = layerRows(theirs.layers), to0 = other.filter((r) => r.copper).length;
+  const to = Math.max(from, to0);
+  let changed = false;
+  if (to > from) { rows = setCopperCount(rows, to); changed = true; }
+  for (const r of other) {
+    if (r.copper || !r.enabled) continue;
+    const mine = rows.find((x) => x.name === r.name);
+    if (!mine) { rows.push({ ...r }); changed = true; }
+    else if (!mine.enabled) { mine.enabled = true; changed = true; }
+  }
+  if (!changed) return null;
+  // the user layers stay in their number order (formatBoardLayers)
+  const user = rows.filter((r) => r.userDefined).sort((a, b) => a.id - b.id);
+  rows = [...rows.filter((r) => !r.userDefined), ...user];
+  const sections: { layers: string; setup?: string } = { layers: layersText(rows) };
+  if (to > from) sections.setup = sectionText(editSetup(ours.setup, { copper: rows.filter((r) => r.copper).map((r) => r.name) }));
+  return { change: boardSetupChange(sections), from, to };
+}
+
+export const boardSetup = { appendBoardLayers, appendBoardProperties, synchronizeProperties, boardFileProperties, boardPropertiesText, boardPropertiesChange, BOARD_PROPERTIES_PROP, boardHeader, layerRows, layersText, setCopperCount, copperNames, layerNameError, defaultLayerName, modernLayerIds, stackupRows, stackupThickness, boardFinish, maskPaste, viaProtection, dashRatios,
+  editSetup, sectionText, setupWithPlotParams, validateDesignRules, designRuleWarnings, validateViaParameters, unitText, stackupLayers, stackupText, setupWithStackup, stackupLayersThickness, stackupFixedThickness, adjustDielectrics, drillProfile, DRILL_GROUP_KEYS, DRILL_MARK_POLICIES, DRILL_PROFILE_DEFAULT, readPlotParams, plotParamsText, boardSetupChange, embeddedFilesChange, putEmbeddedFile, EMBEDDED_FILE_PROP, EMBEDDED_FILE_REMOVE_PROP, EMBEDDED_FONTS_PROP, netChainsChange, NET_CHAINS_PROP, variantsChange, variantsSection, VARIANTS_PROP, applyHeaderChange, applyBoardSetup, COPPER_FINISHES, COPPER_TYPES, USER_TYPES, BOARD_SETUP_TYPE };

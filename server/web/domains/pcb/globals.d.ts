@@ -39,6 +39,12 @@ interface KDoc {
   fpEditor?: boolean;
   /** the file's (version …) */
   version?: number;
+  /** a board's (net_chains …): each net's chain and terminal pads (canvas/net-chains.ts parseBoardChains) */
+  netChainsNode?: SNode | null;
+  /** the displayed sheet instance's path ("/<root uuid>/<sheet uuid>…"), set by the editor (KiCadCanvas.setInstancePath) */
+  instancePath?: string | null;
+  /** a schematic sheet's own (bus_alias "NAME" (members …)) entries: name -> member texts */
+  busAliases?: Record<string, string[]>;
   /** board-level items read after another one with the same uuid (canvas/doc.ts parseDoc), in file order */
   dupItems?: { id: string; node: SNode }[];
   /** a root schematic older than 20221002: its (symbol_instances …), each symbol's reference, unit and value by its
@@ -68,6 +74,18 @@ interface KiCadCanvasApi {
   presenceSelection(doc: KDoc | null, selection: Iterable<string> | null, IU: number, moving: boolean, max?: number): { selection: string[]; boxes?: [number, number, number, number][] } | null;
   /** DS_PROXY_VIEW_ITEM::HitTestDrawingSheetItems (canvas/sheet.ts) */
   hitTestDrawingSheet(doc: KDoc, x: number, y: number, tol: number): boolean;
+  /** PCB_TEXT / PCB_FIELD::GetShownText: the text's layer, its footprint's variables, then the board's (canvas/pcb-textvars.ts) */
+  pcbTextShown(doc: KDoc | null | undefined, text: string, layer: string, fp?: SNode | null, field?: string | null, opts?: { erc?: boolean; finalize?: boolean }): string;
+  /** the host's net class of a net, for ${NET_CLASS(pad)} (canvas/pcb-textvars.ts) */
+  pcbVars: { netClass: ((net: string) => string | null) | null };
+  /** SCH_LABEL_BASE::GetShownText of a label's text or field (canvas/geom-sch.ts) */
+  labelShownText(item: KItem, text: string, doc?: KDoc | null): string;
+  /** ${VAR} in free text through the sheet's and the project's variables (canvas/geom-sch.ts) */
+  expandDocVars(doc: KDoc | null | undefined, text: string): string;
+  /** SCH_CONNECTIVITY::ExtractTextChecks for one sheet instance (canvas/geom-sch.ts) */
+  textChecks(doc: KDoc, path?: string | null): { assertionItem: string | null; item: string; assertionPos: [number, number]; pos: [number, number]; assertions: { warning: boolean; message: string }[]; shown: string }[];
+  /** SCH_CONNECTIVITY::ExtractDrawingSheetTextChecks (canvas/sheet.ts) */
+  drawingSheetTextChecks(doc: KDoc, kind?: "ERC" | "DRC"): { pos: [number, number]; assertions: { warning: boolean; message: string }[]; shown: string }[];
   /** a (kicad_wks …) file, parsed (canvas/sheet.ts parseDrawingSheet) */
   parseDrawingSheet(text: string): unknown;
   parse(text: string): SNode | null;
@@ -79,13 +97,23 @@ interface KiCadCanvasApi {
   addItem(doc: KDoc, node: SNode): KItem | null;
   createItem(doc: KDoc, node: SNode): KItem | null;
   applyChange(doc: KDoc, change: KChange, IU: number): boolean;
+  /** canvas/ops.ts: the change that makes a schematic's (lib_symbols …) exactly `lib` (SCH_SCREEN's rebuilt library) */
+  libSymbolsChange(lib: Map<string, SNode>, serialize: (n: SNode) => string): KChange;
+  LIB_SYMBOLS_TYPE: string;
   moveItem(doc: KDoc, item: KItem, x: number, y: number, IU: number): void;
   replaceChange(doc: KDoc, item: KItem): KChange;
   addChange(doc: KDoc, item: KItem): KChange;
+  /** a board change with its net names, pad nets and group members (canvas/edit.ts) */
+  boardChangeExtras(doc: KDoc | null | undefined, item: Pick<KItem, "kind" | "node">, change: KChange): KChange;
   removeChange(item: KItem): KChange;
   typeNameOf(item: Pick<KItem, "kind"> & Partial<Pick<KItem, "docType">>): string;
   render(doc: KDoc, ctx: CanvasRenderingContext2D, view: KView, opts?: KRenderOpts): void;
-  setViewTransform(ctx: CanvasRenderingContext2D, view: KView): number;
+  setViewTransform(ctx: CanvasRenderingContext2D, view: KView, flipDoc?: unknown, turn?: { viewRot?: number; viewRotAt?: number[] | null; doc?: unknown } | null): number;
+  viewMatrix(doc: unknown, o: { flip?: boolean; viewRot?: number; viewRotAt?: number[] | null } | null | undefined): number[];
+  viewRotDeg(o: { viewRot?: number } | null | undefined): number;
+  matMul(m: readonly number[], n: readonly number[]): number[];
+  matInv(m: readonly number[]): number[];
+  matApply(m: readonly number[], x: number, y: number): [number, number];
   drawSelectionHalo(ctx: CanvasRenderingContext2D, doc: KDoc, ids: Set<string>, s: number, dpr: number, hidden?: Set<string>): void;
   movableItems(doc: KDoc): { id: string; kind: string; x: number; y: number; rot: number; ref: string; value: string; lib: string; layer: string; bbox: KItem["bbox"]; name?: string; file?: string; page?: string; w?: number; h?: number }[];
   hitTest(doc: KDoc, x: number, y: number, slopMm?: number): string | null;
@@ -101,6 +129,8 @@ interface KiCadCanvasApi {
   renderPng(doc: KDoc, opts?: Record<string, unknown> | null): Promise<Blob>;
   applyDocProps(doc: KDoc | null | undefined, props: { paper?: unknown; titleBlock?: unknown } | null | undefined): boolean;
   cloneNode(node: SNode): SNode;
+  /** the reused-sheet Reference Suffix model (web/domains/pcb/canvas/ref-suffix.ts) */
+  refSuffix: typeof import("./canvas/ref-suffix");
   fieldAt(doc: KDoc, x: number, y: number, hidden?: Set<string> | null): { item: KItem; name: string } | null;
   /** the pad under (x, y) mm (web/domains/pcb/canvas/hit.ts) */
   padAt?(doc: KDoc, x: number, y: number): { item: KItem; index: number } | null;
@@ -120,8 +150,28 @@ interface KiCadCanvasApi {
   str(v: unknown): string;
   uuidOf(node: SNode): string;
   resolveLib(doc: KDoc, name: string, depth?: number): SNode | null;
+  /** a glyph's advance in units of the glyph width ('?' for missing glyphs; web/domains/pcb/canvas/stroke-font.ts) */
+  strokeAdvance(ch: string): number;
+  parseMarkup(s: string): { text: string; bars: [number, number][] | null };
   PCB_HIDDEN_DEFAULT: Set<string>;
+  /** the live board theme's board-layer colours (web/domains/pcb/canvas/colors.ts PCB_LIVE) */
   PCB_COLORS: Record<string, string>;
+  /** LAYER_PCB_BACKGROUND of the live board theme */
+  PCB_BG: string;
+  /** a board layer's colour under the live theme; defaultPcbColor: KiCad Default's (what geometry is built in) */
+  pcbColor(layer: string): string;
+  defaultPcbColor(layer: string): string;
+  /** the board colour themes (colors.ts): the live GAL colours, KiCad Default's, the theme layers, a built-in theme's board namespace */
+  BOARD: Record<string, string>;
+  BOARD_GAL_DEFAULT: Readonly<Record<string, string>>;
+  BOARD_THEME_LAYERS: readonly string[];
+  boardColor(key: string): string;
+  boardDefaultColor(key: string): string;
+  boardThemeColors(id: string): Record<string, string>;
+  boardThemeStamp(): number;
+  liveBoardColors(): Record<string, string>;
+  setBoardColors(colors: Record<string, string> | null): boolean;
+  withBoardColors<T>(colors: Record<string, string> | null, fn: () => T): T;
   SCH: Record<string, string>;
   /** schematic colour themes (web/domains/pcb/canvas/colors.ts) */
   SCH_DEFAULT: Readonly<Record<string, string>>;
@@ -129,9 +179,26 @@ interface KiCadCanvasApi {
   schTheme(): string;
   schThemeColors(id: string): Record<string, string>;
   setSchTheme(id: string): boolean;
-  setSchDisplay(o: { pinAltIcons?: boolean }, doc?: KDoc | null): void;
+  setSchDisplay(o: { pinAltIcons?: boolean; remappedPinNumbers?: boolean }, doc?: KDoc | null): void;
   setIntersheetRefs(refs: { show: boolean; ownPage: boolean; short: boolean; prefix: string; suffix: string; pages: Record<string, number[]>; names: Record<number, string>; current: number } | null, doc?: KDoc | null): void;
-  setSchFormatting(o: { textOffsetRatio?: number; labelSizeRatio?: number; pinSymbolSize?: number; showDnpMarkers?: boolean; lineWidth?: number; overbarHeight?: number; hopOverChoice?: number }, doc?: KDoc | null): boolean;
+  schPen?(): number;
+  setSchFormatting(o: { textOffsetRatio?: number; labelSizeRatio?: number; pinSymbolSize?: number; showDnpMarkers?: boolean; lineWidth?: number; overrideItemColors?: boolean; overbarHeight?: number; hopOverChoice?: number; subpartIdSeparator?: number; subpartFirstId?: number }, doc?: KDoc | null): boolean;
+  /** SCH_SYMBOL::SubReference: the unit suffix of a reference (the library's unit name, else the project's notation) */
+  subReference(lib: SNode | null | undefined, unit: number, addSeparator?: boolean): string;
+  /** the symbol's (instances …) entry of a sheet path: its reference and unit, null without one */
+  symbolInstance(node: SNode, path: string | null | undefined): { ref: string; unit: number | null } | null;
+  /** the displayed sheet instance; the symbols are rebuilt with its references and units (true when it changed) */
+  setInstancePath(doc: KDoc | null | undefined, path: string | null): boolean;
+  /** pixel size, MIME type and PPI of a PNG / JPEG / BMP / GIF header (BITMAP_BASE::updatePPI) */
+  imageInfo(bytes: ArrayLike<number>): { mime: string; w: number; h: number; ppi: number; legacyPpi: number };
+  legacyImageScaleFactor(sch: boolean, version: number, e: { ppi?: number; legacyPpi?: number } | null | undefined): number;
+  /** canvas/legacy.ts: what the KiCad parsers change while reading an older file, applied in place. */
+  migrateSchNode(node: SNode, version: number): void;
+  downgradeSchNode(node: SNode, version: number): SNode;
+  migrateBoardNode(node: SNode, version: number): void;
+  migrateLegacyTree(tree: SNode, pcb: boolean, version: number): void;
+  /** canvas/legacy.ts upgradeLegacyNode: a stored item read at `from` in the form a file of version `to` stores it */
+  upgradeLegacyNode(node: SNode, pcb: boolean, from: number, to: number): SNode;
   schFormat: { textOffsetRatio: number; labelSizeRatio: number; pinSymbolSize: number; showDnpMarkers: boolean; overbarHeight: number; hopOverChoice: number };
   withSchTheme<T>(id: string, fn: () => T): T;
   ORIENT: unknown;
@@ -159,12 +226,15 @@ interface KiCadCanvasApi {
   footprintDoc: typeof import("./canvas/footprint-doc").footprintDocApi;
   /** a table's structure edits and Normalize (web/domains/pcb/canvas/table-model.ts) */
   tableModel: typeof import("./canvas/table-model").tableModel;
+  /** the drill model, drill maps and generated tables (canvas/drill-model.ts) */
+  drillModel: typeof import("./canvas/drill-model");
   /** a table cell's shown text: ${ROW} ${COL} ${ADDR} ${LAYER} ${CELL(…)} and the document's variables (web/domains/pcb/canvas/tables-images.ts) */
   tableCellShownText: typeof import("./canvas/tables-images").tableCellShownText;
   shiftTable: typeof import("./canvas/tables-images").shiftTable;
   cellAddr: typeof import("./canvas/tables-images").cellAddr;
   /** WX_VIEW_CONTROLS auto-panning (web/domains/pcb/canvas/autopan.ts) */
   autoPanStep: typeof import("./canvas/autopan").autoPanStep;
+  autoPanDirection: typeof import("./canvas/autopan").autoPanDirection;
   AUTOPAN_TICK_MS: number;
   /** the board's own settings sections (web/domains/pcb/canvas/board-setup.ts) */
   boardSetup?: { applyBoardSetup(doc: KDoc, change: KChange): boolean };
@@ -173,7 +243,7 @@ interface KiCadCanvasApi {
 
 /** The context app.js hands every tool hook (its toolCtx() seam). */
 interface ToolCtx {
-  K: KiCadCanvasApi; doc: KDoc | null; IU: number; isSch: boolean; zoom: number; pxPerMm: number; gridPitch: number; snapOn: boolean;
+  K: KiCadCanvasApi; doc: KDoc | null; IU: number; isSch: boolean; zoom: number; pxPerMm: number; gridPitch: number; /** GRID::y of the current grid (gridPitch is its X) */ gridPitchY?: number; snapOn: boolean;
   snap(mm: [number, number]): [number, number];
   tool: string; selFilter: Record<string, boolean>; activeLayer: string;
   selected: { id: string; x: number; y: number; rot?: number } | null; items: unknown[]; sheets: unknown[]; viewOnly: boolean; live: boolean;
@@ -181,10 +251,15 @@ interface ToolCtx {
   docs: unknown[]; project: unknown; api(path: string, opts?: RequestInit): Promise<unknown>; docId: string | null;
   setHighlight(ids: Set<string> | null, nets?: Iterable<string>): void;
   setSelected(fp: { id: string } | null): void;
-  commit(changes: KChange[], label?: string, opts?: { amend?: boolean }): void;
+  /** opts.others: the same commit's changes to other documents of the project (each with its inverse), journalled with it in one transaction */
+  commit(changes: KChange[], label?: string, opts?: { amend?: boolean; newSheet?: boolean; cut?: boolean; /** applied and sent with no undo step */ noUndo?: boolean; others?: { docId: string; changes: KChange[]; inverse: KChange[]; path?: string }[] }): void;
   undo?(): void;
   applyLocal(changes: KChange[]): void;
   requestRender(): void; toast(msg: string, ms?: number): void; enterSheet(file: string): void; setTool(t: string): void; setStatus(text: string): void;
+  /** GetAssociatedDocument for a symbol's (shown) Datasheet text: project text variables, web links, kicad-embed:// files of the item's embedded-files stack */
+  openDatasheet?(value: string, item?: KItem): void;
+  /** Stores the schematic's arc editing mode in the preferences (SCH_POINT_EDITOR::changeArcEditMode) */
+  setArcEditMode?(mode: "center" | "endpoints" | "radius"): void;
 }
 
 interface ToolModuleTool { id: string; label: string; key?: string; icon?: string; cursor?: string }
@@ -215,12 +290,18 @@ interface ToolModule {
   enteredGroupIds?(doc: KDoc): Set<string> | null;
   withinEnteredGroup?(doc: KDoc, ids: string[]): string[];
   selectedTopGroup?(ctx: ToolCtx): string | null;
+  /** EDIT_TOOL::Properties on a group: Group Properties (false when the selection is not one group) */
+  groupProperties?(ctx: ToolCtx): boolean;
+  /** what the board's context menus ask of the selection: GROUP_CONTEXT_MENU::update's counts and ZONE_PRIORITY_CONTEXT_MENU::update's canRaise / canLower */
+  menuState?(ctx: ToolCtx): { grouping: { count: number; hasGroup: boolean; onlyOneGroup: boolean; hasNonGroup: boolean; hasMember: boolean }; zoneCanRaise: boolean; zoneCanLower: boolean; constrained?: boolean; constraintsAlways?: boolean };
   enterGroupAt?(ctx: ToolCtx, id: string): boolean;
   leaveGroupOutside?(mm: [number, number], ctx: ToolCtx): boolean;
   exitGroup?(ctx?: ToolCtx): boolean;
   padProperties?(ctx: ToolCtx, item: KItem, index: number): boolean;
   /** Board: with a length tuner active, PCB_ACTIONS::properties opens Tuning Pattern Properties (false otherwise). */
   tunerProperties?(ctx: ToolCtx): boolean;
+  /** PCB_ACTIONS::properties on the item a drawing tool is drawing (DRAWING_TOOL) */
+  draftProperties?(ctx: ToolCtx): boolean;
   /** `ev` is the key event, or a stand-in for a key the chrome synthesises (a menu's Delete) */
   onKey?(key: string, ev: KeyboardEvent | Pick<KeyboardEvent, "shiftKey" | "preventDefault"> | Record<string, never>, ctx: ToolCtx): boolean;
   drawOverlay?(ctx2d: CanvasRenderingContext2D, view: KView, ctx: ToolCtx): void;
@@ -244,12 +325,25 @@ interface SchToolModule extends ToolModule {
   moveDrag(ctx: ToolCtx, mm: [number, number]): void;
   endDrag(ctx: ToolCtx, apply: boolean): void;
   cancelDrag?(ctx: ToolCtx): void;
-  setDragMode(ctx: ToolCtx, mode: string): void;
+  setDragMode(ctx: ToolCtx, mode: string, once?: boolean): void;
+  /** the mouse-drag preference (drag or move); G / M set their own drag only */
+  setMouseDragMode?(ctx: ToolCtx, mode: string): void;
   setLineMode(ctx: ToolCtx, mode: string): void;
   cycleLineMode(ctx: ToolCtx): void;
   modeText(): string;
   /** the ids of the items on the net of `item` (near: the pin or end it was picked at) */
   netItems(doc: KDoc, item: KItem, near?: unknown): Set<string>;
+  /** SCH_ACTIONS::properties while a symbol, label or text rides the cursor: its dialog edits the carried copy (true when taken) */
+  carriedProperties?(ctx: ToolCtx): boolean;
+  /** SYMBOL_UNIT_MENU / BODY_STYLE_MENU for the carried or the one selected symbol: their rows, conditions and choices */
+  symbolMenus?: {
+    conditions(ctx: ToolCtx): { multiUnit: boolean; multiBodyStyle: boolean };
+    units(ctx: ToolCtx): { sep?: boolean; label?: string; checked?: boolean; unit?: number; place?: number }[];
+    bodyStyles(ctx: ToolCtx): { label?: string; checked?: boolean; bodyStyle?: number }[];
+    selectUnit(ctx: ToolCtx, unit: number): boolean;
+    placeUnit(ctx: ToolCtx, unit: number): boolean;
+    selectBodyStyle(ctx: ToolCtx, style: number): boolean;
+  };
   _: Record<string, unknown>;
 }
 
@@ -260,6 +354,8 @@ interface PcbToolModule extends ToolModule {
   /** RequestSelection for an app-side action: the picked ids and items, or null (nothing picked, or all locked) */
   requestSelection(ctx: ToolCtx, opts?: { filter?(it: KItem): boolean; locks?: boolean; quiet?: boolean; rerun?(ctx: ToolCtx): unknown }): { ids: string[]; items: KItem[]; hover?: unknown } | null;
   beginMove(ctx: ToolCtx, at: [number, number], sticky: boolean): boolean;
+  /** smart guides for the editor's own footprint drags: where the dragged reference goes (tools/pcb-tools/smart-move.ts) */
+  smartDragFrame?(ctx: ToolCtx, ids: string[], start: number[], offset: number[], raw: number[], snapped: number[], mods: { shiftKey?: boolean } | null, alive: () => boolean): number[];
   setDesignSettings(src: string | null): void;
   /** the pad under (x, y) mm (pcb-tools convert.ts); `layer` undefined takes any side */
   padAt?(doc: KDoc, x: number, y: number, layer?: string | null): { item: KItem; index: number; pad: unknown } | null;

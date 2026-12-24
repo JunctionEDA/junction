@@ -10,12 +10,21 @@ import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { BACKGROUND_BOTTOM, BACKGROUND_TOP, RGBA, css } from "./colors";
 import { BoardScene, BoardStats, DEFAULT_VISIBILITY, Visibility } from "./scene";
+import { DEFAULT_RENDER_OPTIONS, type RenderOptions3D } from "./layers3d";
 import { GRID_ALPHA, gridLines, type Grid3D } from "./grid";
 
 export type ViewName = "top" | "bottom" | "front" | "back" | "left" | "right";
 export type Axis = "x" | "y" | "z";
 export type RGB = [number, number, number];
 export interface RenderLights { top?: RGB; bottom?: RGB; side?: RGB; camera?: RGB; sideElevation?: number }
+/**
+ * A solid drawn with the board that is not part of it: the enclosure of a linked part studio, a marker over a
+ * component (web/domains/pcb/mech/enclosure.ts).  Coordinates are the board's own right-handed space in
+ * millimetres: X as in the board file, Y UP (the file's Y negated), Z the height above the board's front face.
+ */
+export interface ExtraMesh { positions: Float32Array; normals: Float32Array; indices: Uint32Array; color: RGB; opacity: number; /** cut by the section plane, when there is one */ section?: boolean }
+/** Points with normal · p + constant < 0 are cut away (same space as ExtraMesh). */
+export interface SectionPlane { normal: RGB; constant: number }
 
 const FOV = 45;                          // CAMERA: m_frustum.angle
 const ZOOM_STEP = 1.26;                  // EDA_3D_CANVAS::SetView3D: three steps per doubling
@@ -57,9 +66,14 @@ export class Viewer {
   private persp = new THREE.PerspectiveCamera(FOV, 1, 0.1, 5000);
   private orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 5000);
   private board: BoardScene | null = null;
+  private doc: KDoc | null = null;
+  private render: RenderOptions3D = { ...DEFAULT_RENDER_OPTIONS };
   /** View > 3D Grid (render.grid_type, NONE by default) and its line mesh */
   grid: Grid3D = 0;
   private gridMesh: THREE.LineSegments | null = null;
+  private extras = new THREE.Group();
+  private extraSection: THREE.Plane | null = null;
+  private extraClip = new THREE.Plane();
   private lights: THREE.Object3D[] = [];
   /** the camera's position; it always looks down −Z */
   private cam = new THREE.Vector3(0, 0, 300);
@@ -106,22 +120,119 @@ export class Viewer {
 
   // ---------------------------------------------------------------- board
 
-  /** Build (or rebuild) the board from a document; the camera is kept unless `fit`. */
-  setDoc(doc: KDoc, fit: boolean): BoardStats {
-    const gl = this.renderer.getContext();
-    const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
-    const next = new BoardScene(doc, maxTex, this.software ? 1 : this.renderer.capabilities.getMaxAnisotropy(), this.visibility, this.board, this.models);
+  /**
+   * Build (or rebuild) the board from a document; the camera is kept unless `fit`.
+   * `steps`: the body and the parts are here when this returns, the layers follow one a task, drawn as they come, so
+   * the page answers while a large board loads (EDA_3D_CANVAS shows its window and reports the load in the status
+   * bar); built() tells when they are in.  A board already on show stays until its replacement is whole.
+   */
+  setDoc(doc: KDoc, fit: boolean, opts: { steps?: boolean } = {}): BoardStats {
+    this.doc = doc;
+    const next = new BoardScene(doc, this.visibility, this.board, this.models, this.render, opts.steps ? "steps" : "shown");
+    this.stepStart = performance.now();
+    if (this.staged) { this.staged.next.dispose(); this.staged = null; }
+    if (this.models) this.models.want(next.modelRefs());
+    if (this.board && next.pendingSteps) { this.staged = { next, fit }; this.scheduleStep(); return next.stats; }
+    this.show(next, fit);
+    if (next.pendingSteps) this.scheduleStep(); else this.stepsDone();
+    return next.stats;
+  }
+
+  /** Put a built scene in place of the one on show. */
+  private show(next: BoardScene, fit: boolean): void {
     if (this.board) { this.pivot.remove(this.board.group); this.board.dispose(); }
     this.board = next;
     // turn about the middle of the laminate, not its front face
     next.group.position.set(0, 0, next.size.t / 2);
     this.pivot.add(next.group);
+    this.placeExtras();
     if (fit || this.fitted) { this.cam.set(0, 0, this.fitDistance()); this.fitted = true; }
     this.buildGrid();
     this.requestRender();
-    // the parts' real models: those already here were drawn just now, the rest are fetched and drawn as they arrive
-    if (this.models) this.models.want(next.modelRefs());
-    return next.stats;
+  }
+
+  /** a board being built in steps while the one before it is still on show */
+  private staged: { next: BoardScene; fit: boolean } | null = null;
+  private stepTimer = 0;
+  private stepStart = 0;
+  private stepWaiters: (() => void)[] = [];
+  /** called when a board set with `steps` has all its layers (ms since setDoc) */
+  onBuilt: ((ms: number, st: BoardStats) => void) | null = null;
+
+  // one layer a task, each after the frame that shows the one before
+  private scheduleStep(): void {
+    if (this.stepTimer || this.disposed) return;
+    this.stepTimer = window.setTimeout(() => {
+      this.stepTimer = 0; const st = this.staged, b = st ? st.next : this.board; if (!b || this.disposed) return;
+      let more = false;
+      try { more = b.buildNext(); } catch (e) { console.warn("3D viewer: a layer could not be built", e); more = b.pendingSteps > 0; }
+      if (st && !more) {
+        // models that landed and rows that changed while it was built
+        this.staged = null; b.applyVisibility(this.visibility); if (this.models) b.refreshBodies();
+        this.show(b, st.fit);
+      }
+      this.requestRender();
+      if (more) requestAnimationFrame(() => this.scheduleStep()); else this.stepsDone();
+    }, 0);
+  }
+  private stepsDone(): void {
+    const w = this.stepWaiters; this.stepWaiters = [];
+    for (const fn of w) fn();
+    if (this.board && this.onBuilt) this.onBuilt(performance.now() - this.stepStart, this.board.stats);
+  }
+  /** Resolves when the board has every layer it shows (at once unless a `steps` build is under way). */
+  built(): Promise<void> {
+    if (this.disposed || !(this.staged || (this.board && this.board.pendingSteps))) return Promise.resolve();
+    return new Promise((ok) => this.stepWaiters.push(ok));
+  }
+
+  /** The EDA_3D_VIEWER_SETTINGS render options the board is built with (layers3d.ts); a change rebuilds the board. */
+  get renderOptions(): RenderOptions3D { return { ...this.render }; }
+  setRenderOptions(o: Partial<RenderOptions3D>): void {
+    const next = { ...this.render, ...o };
+    if (JSON.stringify(next) === JSON.stringify(this.render)) return;
+    this.render = next;
+    if (this.doc) this.setDoc(this.doc, false);
+  }
+
+  /** Where a point of the board's front face (board mm, Y down) is on the canvas, in canvas pixels; null without a board. */
+  project(x: number, y: number): [number, number] | null {
+    if (!this.board) return null;
+    const m = this.board.modelPoint([x, y]); const v = new THREE.Vector3(m[0], m[1], 0);
+    this.board.group.updateWorldMatrix(true, false); this.board.group.localToWorld(v);
+    const cam = this.camera(); cam.updateMatrixWorld(); v.project(cam);
+    return [(v.x + 1) / 2 * this.canvas.width, (1 - v.y) / 2 * this.canvas.height];
+  }
+
+  /** Draw these solids with the board (replacing the ones drawn before); `section` cuts those that ask for it. */
+  setExtras(meshes: readonly ExtraMesh[], section: SectionPlane | null = null): void {
+    this.clearExtras();
+    this.extraSection = section ? new THREE.Plane(new THREE.Vector3(...section.normal).normalize(), section.constant) : null;
+    this.renderer.localClippingEnabled = !!section;
+    for (const m of meshes) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(m.positions, 3));
+      g.setAttribute("normal", new THREE.BufferAttribute(m.normals, 3));
+      g.setIndex(new THREE.BufferAttribute(m.indices, 1));
+      const see = m.opacity < 1;
+      const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(m.color[0], m.color[1], m.color[2], THREE.SRGBColorSpace), roughness: 0.75, metalness: 0.05, transparent: see, opacity: m.opacity, depthWrite: !see, side: THREE.DoubleSide });
+      if (section && m.section) mat.clippingPlanes = [this.extraClip];
+      const mesh = new THREE.Mesh(g, mat); mesh.name = "extra"; mesh.renderOrder = see ? 2 : 0;
+      this.extras.add(mesh);
+    }
+    if (!this.extras.parent) this.pivot.add(this.extras);
+    this.placeExtras();
+    this.requestRender();
+  }
+  get extraCount(): number { return this.extras.children.length; }
+  private clearExtras(): void {
+    for (const c of this.extras.children.slice()) { const m = c as THREE.Mesh; this.extras.remove(m); m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+  }
+  /** The extras are given in board coordinates: put that frame where this board's scene has it. */
+  private placeExtras(): void {
+    if (!this.board) return;
+    const o = this.board.origin();
+    this.extras.position.set(o[0], o[1], this.board.size.t / 2);
   }
 
   /** Real 3D models (models.ts) replace the stand-in solids as they load; `false` keeps the stand-ins (tests, a page with no server). */
@@ -136,6 +247,7 @@ export class Viewer {
 
   /** Resolves when every model the board asks for has loaded or failed, and the parts are drawn with them. */
   async modelsSettled(): Promise<void> {
+    await this.built();
     if (!this.models) return;
     await this.models.settled();
     if (this.modelTimer) { clearTimeout(this.modelTimer); this.modelTimer = 0; }
@@ -436,7 +548,10 @@ export class Viewer {
 
   renderNow(): void {
     if (this.disposed) return;
-    this.renderer.render(this.scene, this.camera());
+    if (this.extraSection) { this.extras.updateWorldMatrix(true, false); this.extraClip.copy(this.extraSection).applyMatrix4(this.extras.matrixWorld); }
+    const cam = this.camera();
+    if (this.board) { this.board.group.updateWorldMatrix(true, false); this.board.orderForCamera(this.board.group.worldToLocal(cam.position.clone()).z); }
+    this.renderer.render(this.scene, cam);
     this.frames++;
     if (this.onFrame) this.onFrame();
   }
@@ -488,10 +603,14 @@ export class Viewer {
   dispose(): void {
     if (this.stopModels) { this.stopModels(); this.stopModels = null; }
     if (this.modelTimer) { clearTimeout(this.modelTimer); this.modelTimer = 0; }
+    if (this.stepTimer) { clearTimeout(this.stepTimer); this.stepTimer = 0; }
     this.disposed = true;
+    for (const fn of this.stepWaiters.splice(0)) fn();
+    if (this.staged) { this.staged.next.dispose(); this.staged = null; }
     if (this.raf) cancelAnimationFrame(this.raf);
     if (this.anim.raf) cancelAnimationFrame(this.anim.raf);
     if (this.resizeObs) this.resizeObs.disconnect();
+    this.clearExtras();
     if (this.board) { this.pivot.remove(this.board.group); this.board.dispose(); this.board = null; }
     this.renderer.dispose();
     this.renderer.forceContextLoss();

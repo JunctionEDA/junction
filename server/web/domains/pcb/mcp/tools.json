@@ -34,9 +34,62 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "name": { "type": "string", "description": "The project's name, for example \"usb-c-breakout\"." }
+        "name": { "type": "string", "description": "The project's name, for example \"usb-c-breakout\"." },
+        "private": { "type": "boolean", "description": "Keep the project private. New projects are public (listed in Explore; anyone can view, only collaborators edit) unless the person asks for a private one." }
       },
       "required": ["name"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_pcb",
+    "title": "Create a PCB in a project",
+    "write": true,
+    "description": "Add another, independent PCB to a project: a KiCad project in a folder of its own named after the PCB (<name>/<name>.kicad_pro, <name>/<name>.kicad_sch, <name>/<name>.kicad_pcb), blank, as the Home tab's New PCB makes one. Each PCB has its own references, nets, rules and libraries; a project can hold many. Idempotent: the same name again returns the same exact document paths (and makes any of the three that are missing) instead of a second folder; a folder that already holds another KiCad project, or the same name in another letter case, is refused. Returns the exact paths and how to address them in every design tool (document \"<name>/schematic\", \"<name>/board\"). dry_run says what would be made. action list: the project's PCBs with their exact paths. action remove: the PCB's whole folder goes to the project's trash (history kept; cad_trash restore brings it back), refused once anything in it was edited unless force; permanent with confirm deletes for good. Use create_project for a new project, this for more boards in one.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "list",
+            "remove"
+          ],
+          "description": "create (default), list or remove."
+        },
+        "name": {
+          "type": "string",
+          "description": "The PCB's name: its folder and its files' stem (\"Motor driver\")."
+        },
+        "folder": {
+          "type": "string",
+          "description": "A folder to put the PCB's folder in (default the project's root)."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Say what would be made or removed; change nothing."
+        },
+        "force": {
+          "type": "boolean",
+          "description": "remove: although the PCB was edited, or other documents name it."
+        },
+        "permanent": {
+          "type": "boolean",
+          "description": "remove: delete for good instead of the trash (needs confirm)."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "remove with permanent: true once the person agreed."
+        }
+      },
+      "required": [
+        "project"
+      ],
       "additionalProperties": false
     }
   },
@@ -48,7 +101,7 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "topic": { "type": "string", "enum": ["all", "quick", "python", "schematic", "board", "routing", "layout", "review"], "description": "Which part to read; all when omitted. quick is the short way to lay out and route a whole board with one harness call (board.design): read it first and the long board, routing and layout topics only when a finding sends you there." }
+        "topic": { "type": "string", "enum": ["all", "quick", "python", "schematic", "board", "routing", "layout", "review", "shortcuts"], "description": "Which part to read; all when omitted. shortcuts lists the keymaps (KiCad's hotkeys, the Altium preset's chained hotkeys such as P then T) for telling a person which keys to press. quick is the short way to lay out and route a whole board with one harness call (board.design): read it first and the long board, routing and layout topics only when a finding sends you there." }
       },
       "additionalProperties": false
     }
@@ -71,7 +124,11 @@
         "view_of": { "type": "string", "description": "The name or login of a person who has the document open (get_selection lists them), or \"anyone\": shows what they are looking at right now, their selection outlined in their colour and their cursor with their name." },
         "violations": { "type": "boolean", "description": "Run the rules check (ERC on a sheet, DRC on the board) and mark each finding in view with its number; the answer lists them." },
         "layers": { "type": "array", "items": { "type": "string" }, "description": "Board only: draw just these layers, for example [\"F.Cu\", \"Edge.Cuts\"]. Default: every layer the editor shows by default." },
-        "width_px": { "type": "integer", "minimum": 400, "maximum": 2000, "description": "Longest side of the image in pixels (default 1500). 800 is enough for a close-up and costs about a quarter as much to look at." }
+        "view": { "type": "string", "enum": ["flat", "folded"], "description": "Board only: folded draws the rigid-flex board folded at its bend areas in 3D (the largest rigid piece stays flat), parts that collide in red, and lists the collisions." },
+        "yaw": { "type": "number", "description": "With view folded: turn about the vertical, degrees (default -35)." },
+        "pitch": { "type": "number", "description": "With view folded: tilt, degrees (default 35)." },
+        "width_px": { "type": "integer", "minimum": 400, "maximum": 2000, "description": "Longest side of the image in pixels (default 1500). 800 is enough for a close-up and costs about a quarter as much to look at." },
+        "rotate": { "type": "number", "description": "Board only: draw the picture turned this many degrees counter-clockwise about its centre, as the editor's View > Rotate View shows it (90 turns the board a quarter turn left). The design is not changed." }
       },
       "required": ["project", "document"],
       "additionalProperties": false
@@ -104,7 +161,7 @@
     "name": "get_selection",
     "title": "See who is here",
     "write": false,
-    "description": "The people who have the project open right now: for each, whether they are in the browser or the desktop editor, what they have selected (references, or item kinds with ids and nets), where their cursor is and the area they are looking at. Call it when the person says \"this\", \"here\" or \"what I selected\", then read those items with the other tools or look with render_view view_of. Without a document it covers every sheet and the board.",
+    "description": "The people who have the project open right now: for each, whether they are in the browser, the desktop editor or stock KiCad (through the Junction plugin), what they have selected (references, or item kinds with ids and nets), where their cursor is and the area they are looking at, what they are doing (doing: \"Routing\"), whether their tab is in the background (away; a person with several tabs is listed once, by the tab they are using, with also_open_in_background counting the rest, and tabs long in the background are left out) and the property they are typing in (typing_in; leave that property alone until they are done), and the rulers they pinned with the Measure tool (pinned_rulers: from, to, length in mm; a question about \"this distance\" usually means one of them). Call it when the person says \"this\", \"here\" or \"what I selected\", then read those items with the other tools or look with render_view view_of. Without a document it covers every sheet and the board.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -159,17 +216,46 @@
     "name": "get_bom",
     "title": "Bill of materials",
     "write": false,
-    "description": "The bill of materials with cost and stock: one line per distinct part (references as runs like C3-C10, quantity, value, footprint, the vendor part or manufacturer part number its fields name), each priced at the vendor's break for the quantity needed and checked against the vendor's stock, with the total for the number of boards, the lines that are short of stock and the lines that have no part chosen yet. Covers every sheet of the schematic, or the board when document is the board. Parts marked do-not-populate or excluded from the BOM are left out.",
+    "description": "The bill of materials with cost and stock: one line per distinct part (references as runs like C3-C10, quantity, value, footprint, the vendor part or manufacturer part number its fields name), each priced at the vendor's break for the quantity needed and checked against the vendor's stock, with the total for the number of boards, the lines that are short of stock and the lines that have no part chosen yet. Covers every sheet of the schematic, or the board when document is the board. Parts marked do-not-populate or excluded from the BOM are left out. Also runs the BOM checks a buyer runs before ordering (Altium's ActiveBOM): no part chosen, obsolete or not recommended, out of or low on stock, a vendor package that does not match the footprint, one part number on lines with different values, and one value bought as several parts; each flagged line names the first approved alternate from its \"Part Choices\" field. alternates: true also searches the vendors for parts in the same package to use instead, cheapest in stock first. quote: true asks every distributor the person has keys for (LCSC, Mouser, DigiKey, Farnell) about every line by its manufacturer part number: each line gets its best offer (cheapest with stock for all of it) and a supply-risk score 0-100 with the reasons (stock depth, lead time, single source, lifecycle); the result's supply part totals the best mix and each distributor alone. offers: true lists every distributor's offer per line.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
         "document": { "type": "string", "description": "\"board\" to take the BOM from the board's footprints; the schematic (all sheets) when omitted." },
+        "harness": { "type": "string", "description": "A cable harness of the project (its path or name): its BOM instead (connectors, terminals, splices, cable and wire by length, parts)." },
         "boards": { "type": "integer", "minimum": 1, "description": "How many boards are being built (default 1): sets the price break and the stock needed." },
         "prices": { "type": "boolean", "description": "false lists the parts without asking the vendors, which is faster." },
-        "vendor": { "type": "string", "enum": ["lcsc", "mouser", "digikey"], "description": "Look manufacturer part numbers up at this vendor only." }
+        "vendor": { "type": "string", "enum": ["lcsc", "mouser", "digikey", "farnell"], "description": "Look manufacturer part numbers up at this vendor only." },
+        "checks": { "type": "boolean", "description": "false leaves out the BOM checks." },
+        "alternates": { "type": "boolean", "description": "true searches for alternates for every line a check flags (obsolete, short of stock, no part chosen): up to three candidates each." },
+        "variant": { "type": "string", "description": "A design variant's BOM (Tools > Variants): each part as that variant has it, with its own DNP, Exclude from BOM and field overrides. The result lists the project's variants." },
+        "compare_with": { "type": "string", "description": "Compare Variants: instead of the BOM, list the parts that this design variant (\"< Default >\" for the default) builds differently from variant (or from the default): per part (reference and value) each attribute that differs (Do not populate, Exclude from BOM / board / simulation / position files), each overridden field (Value, MPN, ...) and an alternate symbol, with both variants' values." },
+        "quote": { "type": "boolean", "description": "true: live pricing and availability at every distributor, best offer and supply-risk score per line." },
+        "offers": { "type": "boolean", "description": "With quote: list every distributor's offer on each line (stock, lead time, lifecycle, unit price)." },
+        "refresh": { "type": "boolean", "description": "With quote: ask the distributors again instead of using answers from the last half hour." }
       },
       "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "kicad_export",
+    "title": "Export with KiCad's own exporters",
+    "write": false,
+    "description": "One export of the design as it is now, written by KiCad's own C++ exporters (the code behind kicad-cli, compiled to WebAssembly and run in this server), so the file is byte for byte what Junction desktop writes. Board formats: gerbers, drill, position, svg, pdf, dxf, ps, ipc2581, ipc_d356, odb, gencad, specctra_dsn, idf, stats, stackup. Schematic formats (the whole hierarchy from the root sheet): netlist (settings.format kicad, xml, orcadpcb2, cadstar, pads, allegro, spice, spicemodel), bom, sch_pdf, sch_svg, sch_dxf, sch_ps. One file comes back as a download link (and as text when it is small, such as a netlist); several come back as one zip. Use export_fab for a fabricator's order package (it names and bundles the files for JLCPCB or PCBWay); use this for a single output, for another tool's format, or when the file must match the desktop exactly. The answer names the engine build that wrote it (engine_build), the same engine Junction desktop fetches.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "format": { "type": "string", "enum": ["gerbers", "drill", "position", "svg", "pdf", "dxf", "ps", "ipc2581", "ipc_d356", "odb", "gencad", "specctra_dsn", "idf", "stats", "stackup", "netlist", "bom", "sch_pdf", "sch_svg", "sch_dxf", "sch_ps"], "description": "What to write." },
+        "document": { "type": "string", "description": "The board, for a project with more than one (default \"board\"). Schematic formats always start at the root sheet." },
+        "layers": { "type": "string", "description": "For gerbers, svg, pdf, dxf and ps: the layers to plot, comma separated, as kicad-cli --layers takes them (\"F.Cu,B.Cu,Edge.Cuts\", \"*.Cu\"). Default: for gerbers the layers the board's plot settings name, otherwise every layer." },
+        "variant": { "type": "string", "description": "The design variant to export." },
+        "settings": { "type": "object", "description": "KiCad's own settings for the job, by the names a jobset file stores them under, laid over the defaults. Examples: drill {\"format\": \"gerber\", \"units\": \"in\", \"generate_map\": true}; position {\"format\": \"ascii\", \"side\": \"front\", \"smd_only\": true}; gerbers {\"use_protel_file_extension\": true, \"subtract_solder_mask_from_silk\": true}; ipc2581 {\"version\": \"B\", \"compress\": true}; odb {\"compression\": \"tgz\"}; netlist {\"format\": \"spice\"}; pdf {\"black_and_white\": true, \"plot_drawing_sheet\": true}." },
+        "vars": { "type": "object", "description": "Text variables to override for this export: {\"REV\": \"B\"}." },
+        "inline": { "type": "boolean", "description": "false leaves the text of a small file out of the answer." }
+      },
+      "required": ["project", "format"],
       "additionalProperties": false
     }
   },
@@ -177,16 +263,658 @@
     "name": "export_fab",
     "title": "Make fabrication files",
     "write": false,
-    "description": "The board's fabrication package as one zip the person downloads: Gerbers for every layer the fabricator needs, drill files, the BOM and the placement file, named and formatted for the chosen fabricator (the same writers as the editor's Fabrication Outputs). The answer gives the download link, what the package contains, the board's size, layers and hole count, and whether the board is ready to order: the design rule check is run first, and open connections or errors are reported with the files. Use it when the person asks for Gerbers, manufacturing files or to order the board.",
+    "description": "The board's fabrication package as one zip the person downloads: Gerbers for every layer the fabricator needs, drill files, the BOM and the placement file, named and formatted for the chosen fabricator (the same writers as the editor's Fabrication Outputs). The answer gives the download link, what the package contains, the board's size, layers and hole count, and whether the board is ready to order: the design rule check is run first, and open connections or errors are reported with the files. Use it when the person asks for Gerbers, manufacturing files or to order the board; outputs adds assembly drawings, the board's fabrication/assembly drawings (drawings), ODB++, IPC-2581, IPC-D-356, STEP and the other exchange formats; panel makes the files of a panel (nx by ny copies with rails, tabs, mouse bites or V-scores, fiducials and tooling holes) and adds the panel board. The check uses the board's rules: apply the fab's capabilities first with set_constraints fab_process.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "share": { "type": ["boolean", "object"], "description": "Share with Manufacturer: also make a link the fab opens without an account (the board's summary and the package download). true, or {days (default 30, at most 180), note} with a note for the manufacturer." },
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "preset": {
+          "type": "string",
+          "enum": [
+            "jlcpcb",
+            "pcbway",
+            "kicad"
+          ],
+          "description": "Whose order page the files are for (default jlcpcb); kicad is KiCad's own defaults, for any other fabricator."
+        },
+        "bom": {
+          "type": "boolean",
+          "description": "false leaves the BOM out."
+        },
+        "placement": {
+          "type": "boolean",
+          "description": "false leaves the placement (pick and place) file out."
+        },
+        "quote": {
+          "type": "boolean",
+          "description": "With preset pcbway: also send the Gerbers to PCBWay (the editor's Order button) and answer with PCBWay's quote and order link for this board's size and layers."
+        },
+        "panel": { "type": "object", "description": "Make the package of a panel of the board (Panelize, an embedded board array) instead of one board, and add the panel's .kicad_pcb to the zip.", "properties": {
+          "nx": { "type": "integer", "minimum": 1, "description": "Columns (default 2)." },
+          "ny": { "type": "integer", "minimum": 1, "description": "Rows (default 2)." },
+          "separation": { "type": "string", "enum": ["tabs", "mousebites", "vscore"], "description": "Milled channels bridged by tabs (default), the same tabs perforated by mouse bites, or V-score lines with the copies butted together." },
+          "spacing": { "type": "number", "description": "Channel width between copies and to the rails, mm (default 2; none for vscore)." },
+          "rails": { "type": "string", "enum": ["tb", "lr", "all", "none"], "description": "Sides with a rail (default tb, top and bottom)." },
+          "rail_width": { "type": "number", "description": "mm (default 5)." },
+          "tab_width": { "type": "number", "description": "mm (default 3, 5 for mouse bites)." },
+          "tabs_per_edge": { "type": "integer", "description": "Default one per 35 mm of edge, 1 to 4." },
+          "mousebite_drill": { "type": "number" }, "mousebite_pitch": { "type": "number" },
+          "fiducials": { "type": "string", "enum": ["top", "both", "none"], "description": "Three fiducials on the rails (default top; both when parts sit on the bottom)." },
+          "tooling_holes": { "type": "boolean", "description": "Four non-plated tooling holes on the rails (default true)." },
+          "tooling_drill": { "type": "number", "description": "mm (default 2)." },
+          "yinyang": { "type": "boolean", "description": "Turn every other copy of this board by 180 degrees (yin-yang), so parts along one edge pack both ways." },
+          "boards": { "type": "array", "description": "Other boards of the project on the same panel (board combining): each a block of nx by ny copies beside this board's block.", "items": { "type": "object", "properties": {
+            "document": { "type": "string", "description": "The board's path, as get_project lists it." },
+            "nx": { "type": "integer", "minimum": 1 }, "ny": { "type": "integer", "minimum": 1 }, "yinyang": { "type": "boolean" } }, "required": ["document"], "additionalProperties": false } },
+          "arrange": { "type": "string", "enum": ["row", "column"], "description": "Several boards: blocks side by side (row, default) or one under the other." },
+          "dimensions": { "type": "boolean", "description": "Dimensions of the panel and the first copy on User.Drawings (default true)." },
+          "name": { "type": "string", "description": "Text on the rail (default the board's name; empty leaves it out)." },
+          "checks": { "type": "object", "description": "Limits of the panel checks, whose findings come back as warnings.", "properties": {
+            "mill_diameter": { "type": "number", "description": "Router bit, mm (default 2): a narrower channel is an error." },
+            "vscore_clearance": { "type": "number", "description": "Copper to a V-score line, mm (default 0.4)." },
+            "cut_clearance": { "type": "number", "description": "Copper to a row of mouse bites, mm (default 0.3)." },
+            "min_width": { "type": "number" }, "min_height": { "type": "number" }, "max_width": { "type": "number", "description": "mm (default 480)." }, "max_height": { "type": "number" } }, "additionalProperties": false } }, "additionalProperties": false },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "assembly_pdf",
+              "drawings",
+              "odb",
+              "ipc2581",
+              "ipc_d356",
+              "step",
+              "glb",
+              "gencad",
+              "idf",
+              "specctra",
+              "hyperlynx"
+            ]
+          },
+          "description": "More files in the same zip: assembly_pdf (assembly drawing, one page per side), drawings (each of the board's fabrication and assembly drawings as a PDF; the fabrication + assembly template when it has none), odb (ODB++ job folder), ipc2581 (IPC-2581C), ipc_d356 (IPC-D-356A netlist for electrical test), step / glb (the board with its parts' 3D models), gencad, idf (IDFv3 for MCAD), specctra (DSN for an outside router), hyperlynx (.hyp for SI tools)."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "drawings",
+    "title": "Fabrication and assembly drawings",
+    "write": true,
+    "description": "The board's drawings: multi-sheet fabrication and assembly drawing documents (.jdrw, beside the board) with board views (top or bottom, at a scale, showing assembly, fabrication, drill map, silkscreen, copper, outline or chosen layers), detail views, section views (the stack cut through, with its holes and vias), the drill table, the layer stack legend, a bill of materials table, numbered notes (${BOARD_THICKNESS}, ${FINISH} and more filled in from the board), text and dimensions tied to the board (corners, edges, parts, pads). The pages are drawn from the board as it is now, so they follow every change, and the people who have the drawing open in the Drawing Editor (File > Fabrication Outputs > Fabrication Drawings) see edits live. list: the drawings, templates and object types with their defaults; create: a new drawing from a template laid out for this board; get: its sheets and objects, where each sits and what it shows; render: a sheet as a picture; export: the PDF as a download link; add / update / remove: objects; add_sheet. Use it when the person asks for a fab drawing, an assembly drawing, a drill drawing or drawings to send with an order; export_fab outputs [\"drawings\"] puts their PDFs in the package.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "create",
+            "get",
+            "render",
+            "export",
+            "add",
+            "update",
+            "remove",
+            "add_sheet"
+          ],
+          "description": "What to do (default list)."
+        },
+        "drawing": {
+          "type": "string",
+          "description": "Which drawing: its path or name (needed when the board has several)."
+        },
+        "template": {
+          "type": "string",
+          "enum": [
+            "fabrication",
+            "assembly",
+            "fabrication_assembly",
+            "blank"
+          ],
+          "description": "create: the sheets to start from (default fabrication_assembly: a fabrication sheet with drill map, dimensions, drill table, layer stack, section and notes, then an assembly sheet per populated side with its BOM)."
+        },
+        "name": {
+          "type": "string",
+          "description": "create: the drawing's name (drawings/<name>.jdrw); add_sheet: the sheet's name."
+        },
+        "title": {
+          "type": "string",
+          "description": "create: the title block's title (default the board's)."
+        },
+        "paper": {
+          "type": "string",
+          "description": "create / add_sheet: A4, A3 (default), A2, A1, A0, A5, A, B, C, D, E, Letter, Legal, Tabloid."
+        },
+        "portrait": {
+          "type": "boolean",
+          "description": "add_sheet: portrait paper."
+        },
+        "sheet": {
+          "type": [
+            "string",
+            "number"
+          ],
+          "description": "render: one sheet (its name, id or number); all sheets (up to 6) when left out."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "board_view",
+            "detail_view",
+            "section_view",
+            "drill_table",
+            "layer_stack",
+            "cavity_table",
+            "bom_table",
+            "notes",
+            "text",
+            "dimension"
+          ],
+          "description": "add: the object's type (or give objects)."
+        },
+        "props": {
+          "type": "object",
+          "description": "add / update: the object's properties. All: name, sheet, x, y (page mm), w. board_view: side, preset (assembly, fabrication, drill_map, silkscreen, copper, outline, custom), layers, scale, rotation, label, show_scale, values, mono. detail_view: of (a board view), area [x0, y0, x1, y1] in board mm, scale, side, preset. section_view: of, axis x|y, at (board mm), scale, exaggerate. drill_table: title, units, symbols. layer_stack: title, columns, graphic. cavity_table: title, columns (cavity, layers, opens, depth, room, dielectric, area, parts). bom_table: title, side all|top|bottom, columns, start_row and max_rows (a long list split over several tables). notes: title, lines [..], numbered, size. text: text, size, bold. dimension: view, a, b (anchors: {corner}, {edge}, {ref, pad?}, {at: [x, y]} or text like \"top_left\", \"left edge\", \"J1.3\"), direction horizontal|vertical|aligned, offset, precision, units, prefix, suffix. null clears a property."
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "add: several [{type, props}]; update: several [{id, props}]."
+        },
+        "id": {
+          "type": "string",
+          "description": "update / remove: the object's id or name (from get); update \"title_block\" for the title block (title, revision, company, drawn_by, checked_by, date)."
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "remove: several. Removing a view removes its dimensions, details and sections; removing a sheet removes what is on it."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "add / update / remove / add_sheet: say what the drawing would be, without changing it."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "systems",
+    "title": "Multi-board systems",
+    "write": true,
+    "description": "Multi-board systems (Altium's multi-board project, Cadence system connectivity): a system document (.jsys) places several boards of the project in space and connects them, straight through mating connectors (a link: mezzanine, stacking header, backplane, card edge, with a pin mapping) or through cable harnesses (see harnesses). The connectivity across the boards is worked out from the boards as they are now. list: the systems, harnesses and the project's boards with their connectors; create: a new system (boards: the boards to put in it); get: its boards (place, size, connectors and where they are), links and harnesses (pins: true adds each connector's nets and every link's pin table); check: the system checks (net names that differ across a link, a net meeting an unconnected pin, ground joined to a supply or two supply voltages joined, pin counts, connectors used twice, harness pins and signals, links whose connectors do not meet where the boards are placed, and parts or boards in each other in 3D: Check Collisions), each with a key to waive it; nets: the system nets (one conductor across boards, with every board net in it and the harness wires it goes through; net filters by name); render: the layout from above or the boards in 3D (view top, 3d or both; azimuth, elevation) as a picture; export: output netlist (CSV download) or assembly (a .jasm with every board placed, for the Mechanical CAD 3D model and interference check); edit: edits applied in order as one change (everyone with the system open sees it). Edits: {op: add_board, board, name?, x?, y?, z?, rot?, flip?}; {op: place, board, x?, y?, z?, rot?, flip?, by?: [dx, dy, dz], turn?, hidden?}; {op: remove_board, board}; {op: connect, a: \"Main.J1\" | {board, ref}, b, mapping?: straight | reverse | swap_rows | custom, pins?: [[pinA, pinB], ...], gap?: mm between the boards' facing surfaces, name?, mate?: true moves b so its connector meets a's (turned over when needed, turned to fit the pins, gap above)}; {op: set_link, link, mapping?, pins?, gap?, name?}; {op: mate, link, gap?}; {op: disconnect, link}; {op: add_harness, harness}; {op: remove_harness, harness}; {op: waive, key, note?}; {op: unwaive, key}; {op: settings, name}. System space is mm, x right, y down as the board editor shows a board, z up; a board is placed by the middle of its outline. run_checks scope: \"system\" runs check.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
-        "preset": { "type": "string", "enum": ["jlcpcb", "pcbway", "kicad"], "description": "Whose order page the files are for (default jlcpcb); kicad is KiCad's own defaults, for any other fabricator." },
-        "bom": { "type": "boolean", "description": "false leaves the BOM out." },
-        "placement": { "type": "boolean", "description": "false leaves the placement (pick and place) file out." }
+        "action": { "type": "string", "enum": ["list", "create", "get", "check", "nets", "render", "export", "edit"], "description": "What to do (default list)." },
+        "system": { "type": "string", "description": "Which system: its path or name (may be left out when the project has one)." },
+        "name": { "type": "string", "description": "create: the new system's name." },
+        "boards": { "type": "array", "items": { "type": "string" }, "description": "create: boards to put in it, by path or folder name (\"main\", \"sensor/sensor.kicad_pcb\")." },
+        "edits": { "type": "array", "items": { "type": "object" }, "description": "edit: the edits, applied in order (see the description)." },
+        "dry_run": { "type": "boolean", "description": "edit: say what the system would be, without changing it." },
+        "pins": { "type": "boolean", "description": "get: each connector's pins and nets, and every link's pin table." },
+        "severity": { "type": "string", "enum": ["error", "warning", "info"], "description": "check: only these messages." },
+        "waived": { "type": "boolean", "description": "check: list waived messages too." },
+        "net": { "type": "string", "description": "nets: only system nets with this in a name." },
+        "all": { "type": "boolean", "description": "nets: every net, not only those that cross boards." },
+        "view": { "type": "string", "enum": ["top", "3d", "both"], "description": "render: the layout from above (default), the boards in 3D, or both." },
+        "azimuth": { "type": "number", "description": "render 3d: the turn about the vertical, degrees (default -35)." },
+        "elevation": { "type": "number", "description": "render 3d: the angle above the horizon, degrees (default 32)." },
+        "highlight": { "type": "array", "items": { "type": "string" }, "description": "render: board ids, link ids or \"<board id>:<ref>\" to draw in the selection colour." },
+        "output": { "type": "string", "enum": ["netlist", "assembly"], "description": "export: the system netlist as CSV (default), or an assembly document with every board placed." }
       },
       "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "harnesses",
+    "title": "Cable harnesses",
+    "write": true,
+    "description": "Cable harnesses (Altium's Harness Design): a harness document (.jhar) of connectors (housings with part number and terminal, splices, flying leads; each may plug into a board connector, mates: {board, ref}, which gives it the board connector's pin count and nets as pin names), the wires between their pins (signal, colour code such as RD or BK/WH, gauge in AWG, length in mm, part number, cable), cables that bundle wires (cores, shield, part number, length) and other parts (heat shrink, labels, ties). The Harness Editor shows the wiring diagram live as it is edited. list; create (title, edits to start with); get: everything in it and the bundle's branches with their lengths; check: the harness checks (wire ends on missing pins, two wires in one terminal, wires without gauge, colour or length, more wires than cable cores, wires shorter than their cable, connectors without part numbers, pin counts against the board connectors they plug into); bom: the harness bill of materials (connectors, terminals counted by the pins used, splices, cable and wire by length with the strip allowance, parts); wires: the cut list (both ends, signal, colour, gauge, cross-section, current rating, length, cut length, cable, terminals); render: a sheet of the drawing as a picture (sheet diagram, layout, bom); export: output pdf (wiring diagram, layout and cut list, BOM on KiCad's drawing sheet), bom_csv or wires_csv as a download link; edit: edits in order as one change. Edits: {op: add_connector, name?, pins?, pin_names?, mpn?, manufacturer?, description?, terminal?: {mpn, manufacturer?}, gender?, mates?: {board, ref}, x?, y?}; {op: add_splice, name?}; {op: add_flying, pins, name?}; {op: add_wire, from: \"X1.3\", to: \"X2.3\", signal?, color?, gauge?, length?, mpn?, cable?, name?}; {op: wire_all, from: \"X1\", to: \"X2\", mapping?: straight | reverse, gauge?, color?, length?, cable?, skip_unnamed?} (a wire per pin, named after the pin names); {op: add_cable, cores, shield?, mpn?, length?, wires?: [names], name?}; {op: add_part, description, mpn?, qty?, unit?: pcs | mm}; {op: update, item, set: {...}}; {op: remove, item} (a connector takes its wires); {op: settings, title?, revision?, company?, drawnBy?, date?, allowance?}. get_bom harness gives the BOM too; systems edit add_harness puts a harness in a system, whose checks then follow the wires across the boards.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "create", "get", "check", "bom", "wires", "render", "export", "edit"], "description": "What to do (default get)." },
+        "harness": { "type": "string", "description": "Which harness: its path or name (may be left out when the project has one)." },
+        "name": { "type": "string", "description": "create: the new harness's file name." },
+        "title": { "type": "string", "description": "create: the title in the drawing's title block." },
+        "edits": { "type": "array", "items": { "type": "object" }, "description": "edit (and create): the edits, applied in order (see the description)." },
+        "dry_run": { "type": "boolean", "description": "edit: say what the harness would be, without changing it." },
+        "sheet": { "type": "string", "description": "render: diagram (default), layout or bom, or a sheet number." },
+        "output": { "type": "string", "enum": ["pdf", "bom_csv", "wires_csv"], "description": "export: what to write (default pdf)." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_constraints",
+    "title": "Read the board's constraints",
+    "write": false,
+    "description": "timing is Timing Vision: each net with a length or delay rule, its value, window, margin and state (ok, near, short, long). Everything the board's rules hold beyond the basic minimums, with the board's actual figures: the net classes and which nets belong to them (patterns), the Constraint Manager (per net class, net, differential pair and net chain: width, clearance, via size, pair gap, uncoupled length, length or delay window, via count, stub, phase tolerance, current and temperature rise; each with the routed length, delay, vias and whether it is in its window), the match groups (members, tolerance, target, each member's delta and whether it passes), the differential pairs and net chains the board has, the clearance matrix between net classes, and the fab process whose capabilities the rules apply (with the board's minimums beside the fab's). Lengths mm, delays ps. Read it before set_constraints, and to answer what a net or bus must meet. fab_stackups: every manufacturer stackup Board Setup offers (JLCPCB, PCBWay, OSH Park, Aisler, Eurocircuits, Seeed Fusion, NextPCB, ALLPCB; rigid, flex and rigid-flex) with its source page and the day it was read; without a filter a summary per fab (counts per board type, colours, stiffeners, what the fab offers beyond its published stackups), with one the matching stackups (layers, copper, coverlay, flex part, derived note, order options); with just {vendor, type} also order_options: every value of the Board Setup dropdowns (layers, thickness, outer/inner copper, residual copper, material). Apply one with apply_changes set_stackup fab_stackup or fab_options. stackup_source: whether the board's stackup is a manufacturer's ({source: manufacturer, vendor, type, stackup}) or custom, as Board Setup's Manufacturer / Custom choice keeps it; set_stackup with a fab stackup sets it to that stackup, a layer-by-layer one to custom.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board (default)."
+        },
+        "fab_stackups": {
+          "type": "object",
+          "description": "List manufacturer stackups: filter by vendor, type (rigid, flex, rigid-flex, hdi, metal, rf), layers (copper layers sold) and search (words in the stackup's name). With only {vendor, type} the result also has order_options: the values of each Board Setup dropdown (layers, thickness, outer/inner copper, residual copper, material).",
+          "properties": {
+            "vendor": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "rigid",
+                "flex",
+                "rigid-flex",
+                "hdi",
+                "metal",
+                "rf"
+              ]
+            },
+            "layers": {
+              "type": "integer"
+            },
+            "search": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_constraints",
+    "title": "Set the board's constraints",
+    "write": true,
+    "description": "Change the board's constraints where the editor's Constraint Manager, Clearance Matrix and Fab Capabilities keep them (marked blocks of the project's .kicad_dru, and the .kicad_pro net classes): every person's DRC, the router and the length tuner use them at once. objects sets Constraint Manager rows (merged into what is there; a null field clears it); groups sets match groups (a memory bus, a parallel interface) whose members' lengths or delays must agree within a tolerance; tune_groups then runs Tune Match Group, adding meanders so each member reaches the target; net_classes adds or changes net classes, assign puts nets in them by name or wildcard pattern; clearance_matrix sets the clearance between two net classes; rule_sets groups the custom rules into Design Rule Sets (create, move rules in, rename, switch off, remove); fab_process applies a fab's capabilities (its minimums and the rules they cannot say: pad annular ring, NPTH drill, silk to pad, mask web, optional part spacing). Everything given is written as one change that undo_changes takes back. dry_run reports the rules check before and after without writing.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board (default)."
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "class",
+                  "net",
+                  "pair",
+                  "chain"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "description": "The net class, net or net chain name; for a pair its base name (USB_D for USB_D+ / USB_D-) or either net."
+              },
+              "width": {
+                "type": [
+                  "object",
+                  "number",
+                  "null"
+                ],
+                "description": "A {min, opt, max} window in mm (a number is the max); null clears it."
+              },
+              "gap": {
+                "type": [
+                  "object",
+                  "number",
+                  "null"
+                ],
+                "description": "A pair's (or a class's pairs') gap window in mm; null clears it."
+              },
+              "length": {
+                "type": [
+                  "object",
+                  "number",
+                  "null"
+                ],
+                "description": "The length window (mm, or ps with length_unit ps); a chain's is the whole chain through its series parts. null clears it."
+              },
+              "length_unit": {
+                "type": "string",
+                "enum": [
+                  "mm",
+                  "ps"
+                ]
+              },
+              "clearance": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "via_diameter": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "via_drill": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "uncoupled": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "A pair's longest uncoupled stretch, mm."
+              },
+              "via_count": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Most vias allowed."
+              },
+              "stub": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "A chain's longest stub off its trunk, mm."
+              },
+              "current": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "The current in A every track and via of this net class, net, pair or chain must carry: run_checks flags a track narrower than IPC-2221 needs at the stackup's copper thickness (track_width) and a via too small (generic_warning). The most specific object wins (net, pair, chain, then class)."
+              },
+              "temp_rise": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "The temperature rise in K the current may cause, 10 when unset."
+              },
+              "phase": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "A pair's P to N tolerance (mm, or ps with phase_unit ps)."
+              },
+              "phase_unit": {
+                "type": "string",
+                "enum": [
+                  "mm",
+                  "ps"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ]
+          },
+          "description": "Constraint Manager rows to set."
+        },
+        "remove_objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "class",
+                  "net",
+                  "pair",
+                  "chain"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ]
+          }
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "object"
+                  ]
+                },
+                "description": "Net names, or {kind: net | pair | chain, name}."
+              },
+              "tolerance": {
+                "type": "number",
+                "description": "How far a member may be from the target (default 0.1)."
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "mm",
+                  "ps"
+                ]
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "number",
+                  "object",
+                  "null"
+                ],
+                "description": "What the members match: \"longest\" (default), a member's name, or a fixed value."
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "remove_groups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rule_sets": { "type": "array", "items": { "type": "object", "properties": { "set": { "type": "string", "description": "The set's name (\"Custom rules\" is the rules outside every set)." }, "create": { "type": "boolean" }, "rules": { "type": "array", "items": { "type": "string" }, "description": "Rule names to move into the set from wherever they are." }, "rename": { "type": "string" }, "enabled": { "type": "boolean", "description": "false comments the set's rules out, so no DRC (desktop KiCad's too) uses them." }, "remove": { "type": "boolean", "description": "Delete the set; its rules go back to Custom rules unless drop_rules." }, "drop_rules": { "type": "boolean" } }, "required": ["set"] }, "description": "Design Rule Sets (Altium's rule sets): group the custom rules per interface or manufacturer as marked blocks of the .kicad_dru. run_checks rule_set checks one set alone." },
+        "tune_groups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Match groups to tune after writing: Tune Match Group adds meanders (pairs as pairs) so every member reaches the target."
+        },
+        "net_classes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "clearance": {
+                "type": "number"
+              },
+              "track_width": {
+                "type": "number"
+              },
+              "via_diameter": {
+                "type": "number"
+              },
+              "via_drill": {
+                "type": "number"
+              },
+              "diff_pair_width": {
+                "type": "number"
+              },
+              "diff_pair_gap": {
+                "type": "number"
+              },
+              "microvia_diameter": {
+                "type": "number"
+              },
+              "microvia_drill": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "description": "Net classes to add or change (mm)."
+        },
+        "remove_net_classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "assign": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "description": "A net name or wildcard (DDR_DQ*, /USB_D?)."
+              },
+              "net_class": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern",
+              "net_class"
+            ]
+          },
+          "description": "Put nets in net classes (the project's netclass patterns)."
+        },
+        "unassign": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Patterns to take out."
+        },
+        "clearance_matrix": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "a": {
+                "type": "string"
+              },
+              "b": {
+                "type": "string"
+              },
+              "mm": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "0 or null takes the cell out."
+              }
+            },
+            "required": [
+              "a",
+              "b"
+            ]
+          },
+          "description": "Clearances between two net classes (a may equal b), merged into the matrix."
+        },
+        "clearance_matrix_replace": {
+          "type": "boolean",
+          "description": "true replaces the whole matrix with clearance_matrix."
+        },
+        "fab_process": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "jlcpcb-2",
+            "jlcpcb-4",
+            "pcbway",
+            "oshpark-2",
+            "oshpark-4",
+            "none",
+            null
+          ],
+          "description": "Apply a fab's capabilities; none takes the fab rules out."
+        },
+        "part_spacing": {
+          "type": "number",
+          "description": "With fab_process: the assembler's part to part spacing, mm (a courtyard clearance rule)."
+        },
+        "title": {
+          "type": "string",
+          "description": "What the change is called in list_changes."
+        },
+        "dry_run": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project"
+      ],
       "additionalProperties": false
     }
   },
@@ -194,7 +922,7 @@
     "name": "simulate",
     "title": "Simulate the circuit",
     "write": false,
-    "description": "Runs the schematic through ngspice (KiCad's own SPICE netlist of the whole hierarchy, with each symbol's Sim model fields and the project's model files) and answers with a few numbers per signal and one plot: for a transient the minimum, maximum, mean, final value, frequency of an oscillation or settling time; for an AC sweep gain and phase at the ends, the peak and the -3 dB points; for .op every node voltage and source current. command is the analysis (.op, .tran, .ac or .dc line); without it the schematic's own simulation command is used. probes names what to report and plot, e.g. V(OUT), I(R1); other_signals lists the rest. To try an idea without touching the design, pass netlist: any complete SPICE netlist is simulated instead of the schematic. Parts need SPICE models: resistors, capacitors, inductors and sources work as drawn, other parts by their Sim.Device / Sim.Library fields.",
+    "description": "Runs the schematic through ngspice (KiCad's own SPICE netlist of the whole hierarchy, with each symbol's Sim model fields and the project's model files) and answers with a few numbers per signal and one plot: for a transient the minimum, maximum, mean, final value, frequency of an oscillation or settling time; for an AC sweep gain and phase at the ends, the peak and the -3 dB points; for .op every node voltage and source current. command is the analysis (.op, .tran, .ac or .dc line); without it the schematic's own simulation command is used. probes names what to report and plot, e.g. V(OUT), I(R1); other_signals lists the rest. To try an idea without touching the design, pass netlist: any complete SPICE netlist is simulated instead of the schematic. Parts need SPICE models: resistors, capacitors, inductors and sources work as drawn, other parts by their Sim.Device / Sim.Library fields. .meas lines in the netlist or schematic come back as measurements (name: value, with at/targ/trig); fft gives a transient signal's spectrum (fundamental, THD, harmonics in dBc, the largest peaks); .step param lines (or step) run the circuit once per value, at most 20 runs, with each run's numbers and one overlaid plot of the first probe. monte_carlo runs the analysis many times with every resistor, capacitor and inductor drawn from its tolerance (its Tolerance field, else 1 % for R, 10 % for C, 20 % for L, or what tolerances says) and returns, per .meas result and per probe (final, min and max; AC peak and -3 dB point), the nominal, min, max, mean, sigma and the yield within limits (PSpice Advanced Analysis). smoke checks every part against its ratings across the run (Voltage, Power or Current fields, a capacitor voltage in its value like \"10u 16V\", a resistor's package power) derated to 80 % and lists the overstressed ones. optimize moves part or .param values within bounds until .meas or probe goals are met (a target, or as small or large as possible) and tries the nearest E-series values.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -204,9 +932,336 @@
         "probes": { "type": "array", "items": { "type": "string" }, "description": "Up to 8 signals to report and plot: V(net), I(part) or a vector name. Default: the named nets' voltages." },
         "netlist": { "type": "string", "description": "A complete SPICE netlist to simulate instead of the schematic." },
         "netlist_only": { "type": "boolean", "description": "Return the netlist that would be run, without running it." },
+        "export": { "type": "string", "enum": ["simulink"], "description": "simulink: co-simulation with MATLAB Simulink. Returns, instead of running, a MATLAB script (.m) that builds the circuit as a Simscape subsystem: R, C, L and independent sources from Simscape's foundation library, the probes' nets as outports, the sources named in inputs as controlled sources driven by inports. Parts Simscape needs a block chosen for are listed in skipped." },
+        "model": { "type": "string", "description": "export simulink: the Simulink model's name (the project's by default)." },
+        "inputs": { "type": "array", "items": { "type": "string" }, "description": "export simulink: sources (V1, I2) driven from Simulink inports." },
         "plot": { "type": "boolean", "description": "false leaves the picture out." },
+        "step": { "type": "string", "description": "A parameter sweep, run once per value: \"R 1k 10k 1k\", \"R dec 1k 1meg 5\" or \"R list 1k 2k 5k\" (a .step param line works too). Parts use it as {R}. Replaces any .step line in the netlist." },
+        "fft": { "type": ["boolean", "object"], "properties": { "signal": { "type": "string", "description": "The signal to transform (default the first probe)." }, "fundamental": { "type": "number", "description": "The fundamental in Hz (default the largest peak)." }, "points": { "type": "integer", "description": "Points to resample to, rounded up to a power of two (default the run's)." } }, "description": "true or {signal, fundamental, points}: the spectrum of a transient signal (Hann window)." },
         "timeout_s": { "type": "number", "description": "Seconds the run may take (default 40, 120 at most)." },
+        "monte_carlo": { "type": "object", "description": "Monte Carlo over the component tolerances.", "properties": {
+          "runs": { "type": "integer", "minimum": 2, "maximum": 200, "description": "Runs including the nominal one (default 25)." },
+          "tolerances": { "type": "object", "additionalProperties": { "type": ["number", "string"] }, "description": "Per kind (R, C, L) or per reference: a fraction (0.01) or a percentage (\"1%\")." },
+          "distribution": { "type": "string", "enum": ["uniform", "gaussian"], "description": "uniform (PSpice's default) or gaussian with the tolerance at 3 sigma." },
+          "limits": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": ["number", "null"] } }, "description": "Per measure name: [min, max] (null for no bound); the yield counts the runs inside." },
+          "seed": { "type": "integer", "description": "Seed for the draws, so a study can be repeated (default 1)." },
+          "plot": { "type": "string", "description": "The measure whose distribution is drawn (default the first)." },
+          "time_s": { "type": "number", "description": "Seconds for all the runs (default 120, 300 at most)." } } },
+        "smoke": { "type": ["boolean", "object"], "description": "true, or {derate: 0.8}: check every part against its ratings across the run.", "properties": { "derate": { "type": "number" } } },
+        "optimize": { "type": "object", "description": "Optimizer (PSpice Advanced Analysis): move part values or .param values inside their bounds until the goals are met, then try the nearest standard values. Nothing in the design changes; the answer has the start, the best values and their measurements.", "properties": {
+          "params": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string", "description": "A part reference (R2, C5) or a .param name the circuit uses as {name}." }, "min": { "type": ["number", "string"] }, "max": { "type": ["number", "string"] }, "series": { "type": "string", "enum": ["E6", "E12", "E24", "E48", "E96", "E192"], "description": "Snap the result to this standard series." } }, "required": ["name", "min", "max"] }, "description": "Up to 8 values to move, with SPICE numbers (\"1k\", 4.7e-6)." },
+          "goals": { "type": "array", "items": { "type": "object", "properties": { "measure": { "type": "string", "description": "A .meas name, or a probe figure: V(out).end, V(out).max, V(out).peak_db, V(out).f_minus_3db." }, "target": { "type": ["number", "string"] }, "minimize": { "type": "boolean" }, "maximize": { "type": "boolean" }, "weight": { "type": "number" } }, "required": ["measure"] }, "description": "What to aim for; several goals are weighed together." },
+          "max_runs": { "type": "integer", "description": "Simulations at most (default 60, 400 at most)." },
+          "time_s": { "type": "number", "description": "Seconds for all the runs (default 120, 300 at most)." } }, "required": ["params", "goals"] },
         "width_px": { "type": "integer", "description": "Width of the plot in pixels (default 1500)." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "simulate_em",
+    "title": "Simulate the board's RF (openEMS)",
+    "write": false,
+    "description": "Runs the finished board's antenna or RF feed through openEMS, a full-wave 3D electromagnetic (FDTD) solver, on the server: the copper of every layer, the vias and the stackup's dielectrics inside the region, a 50 ohm port at the chip pin that drives the antenna, and the matching parts on the way as lumped R, L and C. Answers whether it is matched over its band (S11 at or below -10 dB), where it resonates and which way to trim it, the -10 dB bandwidth, the input impedance, an L network that would match it, and for a printed antenna the radiation efficiency and peak gain; with a plot of S11. With no antenna (or a ceramic chip antenna, whose radiator is not in the board), or with load, it checks the feed between two ports instead (S11 and S21 of the controlled-impedance line), solved at once as transmission lines from a 2D field solve of each track's cross-section (engine \"openems\" solves the feed in 3D too, in minutes). Everything is found from the board: the antenna (AE1, ANT1, or 'antenna' in the footprint), the nets that lead to it through two-pin parts, the chip pin, the band (2.4 GHz unless a LoRa, GNSS, 433 MHz or 5 GHz part says otherwise). Run it when the board is laid out, routed and poured. A 3D run takes a few minutes: when it is not done within wait_s the answer is its job, and calling again with job gives the progress or the result. model_only shows what would be simulated without running it.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "document": { "type": "string", "description": "The board (default: the project's board)." },
+        "antenna": { "type": "string", "description": "The antenna footprint, e.g. AE1 (default: found on the board)." },
+        "net": { "type": "string", "description": "A net of the RF chain, for a feed check without an antenna or to choose among several." },
+        "source": { "type": "string", "description": "The pad that drives it, REF.PAD (default: the chip pin on the chain)." },
+        "load": { "type": "string", "description": "A second port at this pad (REF.PAD): a two-port feed check with S21." },
+        "mode": { "type": "string", "enum": ["auto", "antenna", "line"], "description": "antenna: S11 and the far field; line: the feed between two ports; auto (default) picks antenna for a printed antenna." },
+        "band_ghz": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "The band it must work in, GHz, e.g. [2.4, 2.4835]." },
+        "fmin_ghz": { "type": "number", "description": "Start of the sweep (default 0.6 x the band's start)." },
+        "fmax_ghz": { "type": "number", "description": "End of the sweep (default 1.4 x the band's end)." },
+        "quality": { "type": "string", "enum": ["draft", "normal", "fine"], "description": "Mesh and settling: draft (about a minute), normal (default), fine (slow, for final numbers)." },
+        "margin_mm": { "type": "number", "description": "Board kept round the antenna and the feed, mm. Default: the whole board when it is under about 12 cm across." },
+        "whole_board": { "type": "boolean", "description": "Simulate the whole board, however large." },
+        "farfield": { "type": "boolean", "description": "false leaves out the efficiency and gain (a little faster)." },
+        "wait_s": { "type": "number", "description": "Seconds to wait for the answer before returning the job (default 120, 0 starts it and returns)." },
+        "job": { "type": "string", "description": "A run started earlier: its progress, or its answer when done." },
+        "stop": { "type": "boolean", "description": "With job: stop that run." },
+        "model_only": { "type": "boolean", "description": "Only say what would be simulated (ports, parts, region, stackup); nothing is run." },
+        "engine": { "type": "string", "enum": ["auto", "line", "openems"], "description": "auto (default): a feed as transmission lines at once, an antenna in 3D; openems: the feed in 3D too." },
+        "output": { "type": "string", "enum": ["summary", "touchstone"], "description": "touchstone: also write the S-parameters as a Touchstone file (.s1p; .s2p for a feed between two ports, openEMS then drives the second port too) and answer its download link; check_signal_integrity mode channel takes it as touchstone." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "check_signal_integrity",
+    "title": "Check and simulate signal integrity (return path, stubs, waveforms, eye, DDR)",
+    "write": false,
+    "description": "Checks the board's fast nets (RF feeds, differential pairs, clocks, controlled impedance nets and the lines of a known fast interface: USB, HDMI, PCIe, DDR, Ethernet, MIPI, SD, QSPI ...) against the physical stackup: every track is walked in 0.1 mm steps and the copper of each layer is looked up above and below it, so it reports where a track runs over a gap or slot in its reference plane, near the plane's edge (the return current needs about three dielectric heights either side), with no plane on the next layer (the reference is a layer further away), or across a split from one plane net to another (with or without a stitching capacitor between the two within 5 mm). An antenna's own copper and the keep-outs that clear pours round it are part of the antenna and not checked (antenna_mm); where the layers between a track and a deeper plane are voided on purpose by a keep-out (a 50 ohm feed over a cut-away inner plane), the deeper plane is its reference, and ground beside it on its own layer counts as solid (grounded coplanar). An RF feed is also checked for a ground via fence on both sides (rf.fence). Where a fast net changes layer it looks for the return via (a ground via, or a capacitor when the reference net changes too). For every via of those nets it measures the stub (the barrel past the last layer it is joined on), its quarter-wave resonance and the limit for the net's line rate (300 mil per Gb/s), and plans a backdrill for each stub that is too long: the side, the last layer to cut, the layer it must not cut, the drill size and depth and the stub left, ready as set_backdrill edits for apply_changes. Reads the zone fills, so fill the zones first. The board must have its stackup (set_stackup) for inner layers. Three more modes simulate the routed board. mode waveform: one net (and the nets past its series parts) as transmission lines on the stackup, via barrels and their stubs, terminations and pin packages, driven from its IBIS model (models, or a footprint's Sim.Library .ibs field; else the interface's usual CMOS pin) and solved in time (method of characteristics): each receiver's flight time, overshoot, undershoot, ringback margin against VIH/VIL, settling and monotonicity, the stubs and impedance steps, and crosstalk from every track running beside it (each aggressor simulated, coupled by Kb/Kf from a 2D field solve of the cross-section, near- and far-end noise at the receiver), with waveform plots. Waveform and channel also list the net's sections in the order the signal meets them (sections: track runs, vias, series parts, then side branches and stubs; each with layer, length, width, impedance, its step from the one before in %, delay and from/to in mm), so an impedance step can be found on the board. mode channel: the eye at the receiver's latch for a serial link or a fast bus (a pair is found by name and solved odd-mode): the lossy channel (skin effect and loss tangent) or a Touchstone file, its pulse response, a PRBS eye after Tx FFE, Rx CTLE and DFE (set directly, \"auto\", or from .ami files: IBIS-AMI's statistical flow with the executable's declared parameters), eye height and width at the target BER with jitter and noise, against the interface's mask, with an eye plot. mode ddr: the memory bus found by net names, every net simulated from the controller into each memory, DQ-DQS skew per byte lane, address/command to CK, pair skew, and setup/hold margins against JEDEC tDS/tDH/tIS/tIH (DDR4: the DQ receiver mask) or the values given. Model files (.ibs, .ami, .sNp) are read from the project by name. For mode ddr the family, data rate (the lower of the memory's speed grade and the controller's data sheet limit), controller and memories are worked out from the part numbers when left out (auto_filled says so).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "auto": { "type": "boolean", "description": "true (default): what the call leaves out is worked out from the design and the parts' datasheets (the parts' power and Tj max, each rail's voltage, source, loads and current, the DDR family, rate, controller and memories) and listed in auto_filled. false: only what is given and the parts' fields." },
+        "summary": { "type": "boolean", "description": "A short answer (a few hundred words): the verdict, the worst figures and the first findings, with counts of what was left out; no per-track, per-via or solver detail and no map unless plot is true." },
+        "limit": { "type": "integer", "description": "Cap every list in the answer (loads, findings, nets, parts …) at this many rows; more_<list> says how many were left out." },
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "document": { "type": "string", "description": "The board (default: the project's board)." },
+        "mode": { "type": "string", "enum": ["check", "waveform", "channel", "ddr"], "description": "check (default): return path and via stubs. waveform: reflections and crosstalk on net. channel: the eye. ddr: memory timing." },
+        "net": { "type": "string", "description": "waveform / channel: the net (a pair's positive net)." },
+        "driver": { "type": "string", "description": "waveform / channel: the driving pin, U1.12 (default: an output pin of a chip on the net)." },
+        "receivers": { "type": "array", "items": { "type": "string" }, "description": "waveform: the receiving pins (default: every other pin); channel: the first is the receiver." },
+        "models": { "type": "object", "additionalProperties": { "type": "object" }, "description": "Pin models by pin (U1.12), part (U1) or \"*\": {ibis: \"part.ibs\", component, model, pin, corner} and/or {vdd, ron, rise_ns, c_pf, vih, vil, odt, odt_to}." },
+        "corner": { "type": "string", "enum": ["typ", "min", "max"], "description": "IBIS corner (default typ)." },
+        "freq_mhz": { "type": "number", "description": "waveform: drive a clock at this frequency (default: one pulse)." },
+        "crosstalk": { "type": "boolean", "description": "waveform: include crosstalk (default true)." },
+        "aggressors": { "type": "array", "items": { "type": "string" }, "description": "waveform: only these aggressor nets." },
+        "max_aggressors": { "type": "integer", "description": "waveform: aggressor nets simulated (default 6)." },
+        "ffe": { "description": "channel: Tx FFE taps, precursors first ([-0.1, 0.8, -0.1]), or \"auto\".", "anyOf": [{ "type": "array", "items": { "type": "number" } }, { "type": "string", "enum": ["auto"] }] },
+        "ctle_db": { "description": "channel: Rx CTLE peaking at Nyquist, dB, or \"auto\" (0 to 18 dB).", "anyOf": [{ "type": "number" }, { "type": "string", "enum": ["auto"] }] },
+        "dfe_taps": { "type": "integer", "description": "channel: Rx DFE taps (default 0, or the .ami file's)." },
+        "dfe_limit": { "type": "number", "description": "channel: largest DFE tap as a share of the main cursor (0.5)." },
+        "tx_ami": { "type": "string", "description": "channel: the transmitter's .ami file in the project." },
+        "rx_ami": { "type": "string", "description": "channel: the receiver's .ami file in the project." },
+        "touchstone": { "type": "string", "description": "channel: a Touchstone .s2p / .s4p file in the project as the channel instead of the routing (simulate_em output touchstone writes one)." },
+        "ports": { "type": "array", "items": { "type": "integer" }, "description": "channel: a 4-port file's in+, out+, in-, out- ports (default 1, 2, 3, 4)." },
+        "prbs": { "type": "integer", "description": "channel: PRBS order (7, 9, 11, 15)." },
+        "bits": { "type": "integer", "description": "channel: bits simulated (default 4000)." },
+        "rj_ps": { "type": "number", "description": "channel: random jitter, ps rms." },
+        "dj_ui": { "type": "number", "description": "channel: deterministic jitter, UI peak to peak (0.05)." },
+        "noise_mv": { "type": "number", "description": "channel: receiver noise, mV rms (2)." },
+        "ber": { "type": "number", "description": "channel: target bit error ratio (1e-12)." },
+        "mask": { "description": "channel: the eye mask: an interface (usb2, usb3, pcie, hdmi, sata, ddr3, ddr4, lpddr4, ethernet, mipi, lvds) or {height_mv, width_ui, source}.", "anyOf": [{ "type": "string" }, { "type": "object" }] },
+        "diff": { "type": "boolean", "description": "channel: solve the net with its pair partner (default: when it has one)." },
+        "family": { "type": "string", "enum": ["ddr2", "ddr3", "ddr4", "lpddr4"], "description": "ddr: the memory family (default: from the net names, else DDR3)." },
+        "rate_mts": { "type": "number", "description": "ddr: data rate, MT/s (default the family's usual top rate)." },
+        "controller": { "type": "string", "description": "ddr: the controller part (default: the chip on the bus that is not a memory)." },
+        "memories": { "type": "array", "items": { "type": "string" }, "description": "ddr: the memory parts (default: found by part number)." },
+        "dq_dqs_ps": { "type": "number", "description": "ddr: DQ-DQS skew budget, ps." },
+        "addr_ck_ps": { "type": "number", "description": "ddr: address/command to CK skew budget, ps." },
+        "pair_ps": { "type": "number", "description": "ddr: skew allowed inside DQS and CK pairs, ps." },
+        "t_ds_ps": { "type": "number", "description": "ddr: the memory's tDS, ps." }, "t_dh_ps": { "type": "number", "description": "ddr: tDH, ps." }, "t_is_ps": { "type": "number", "description": "ddr: tIS, ps." }, "t_ih_ps": { "type": "number", "description": "ddr: tIH, ps." },
+        "controller_skew_ps": { "type": "number", "description": "ddr: the controller's own output skew, taken off every margin." },
+        "simulate": { "type": "boolean", "description": "ddr: simulate each net (default) or use the routed electrical length." },
+        "plot": { "type": "boolean", "description": "waveform / channel: draw the plots (default true)." },
+        "width_px": { "type": "integer", "description": "Plot width in pixels." },
+        "nets": { "type": "array", "items": { "type": "string" }, "description": "Only these nets (default: the board's fast nets)." },
+        "scope": { "type": "string", "enum": ["fast", "all"], "description": "all: every signal net with tracks." },
+        "rate_gbps": { "type": "number", "description": "Line rate for every checked net, Gb/s (default: by interface, e.g. USB 2 0.48, USB 3 10, PCIe 16)." },
+        "rates": { "type": "object", "additionalProperties": { "type": "number" }, "description": "Line rate per net, Gb/s." },
+        "max_stub_mm": { "type": "number", "description": "The longest via stub allowed whatever the rate, mm." },
+        "margin": { "type": "number", "description": "Band either side of a track that must lie over the plane, in dielectric heights (default 3)." },
+        "return_via_mm": { "type": "number", "description": "A return via or stitching capacitor must be this close, mm (default 5.08)." },
+        "backdrill_oversize": { "type": "number", "description": "Backdrill diameter over the finished hole, mm (default 0.2)." },
+        "backdrill_residual_mm": { "type": "number", "description": "Stub a backdrill leaves, the fab's depth tolerance, mm (default 0.2)." },
+        "max_findings": { "type": "integer", "description": "Findings to list (default 60, errors first)." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "plan_routes",
+    "title": "Plan the routing (order, corridors, blockers, congestion)",
+    "write": false,
+    "description": "Route > Route Planner on the board engine: look before you route by hand. Nothing is laid. The router's own picture of the board (rule classes, clearances, keep-outs, pads and the copper already there) plans every open connection on a coarse grid of tiles (negotiated congestion) and tries each one alone on the board as it stands. Returns order: the connections in the order to route them (differential pairs, then critical nets such as USB, RF and clocks, then the fewest ways through: contested corridors, long detours, a narrow way out of a pad), each with its pads and their points, length, width and clearance, alone (routes, with the length and vias the router found; pair; not tried) and a difficulty 0-100 with why, and its corridor: the points [x, y, layer] where the coarse plan turns or changes layer, a good path to give route, sketch_route or route_bus; blocked: connections that cannot be made even alone (or whose pad is closed in), with what stands on the straight line between the pads (pad, track, via or pour of which net, keep-out, edge, the gap there and the gap needed) so you know what to move first; hot: tile borders the plan could not fit (where, layer, mm of track over capacity, the nets that want through): put some of those nets on another layer or widen the channel. probes: lines you want checked, [{from: [x, y], to: [x, y], layer?, net?}]: what a track of the net's class would come too close to along each line, per layer, the layers it is clear on, and where a via fits just before the first obstacle. Scope with ref (connections of one footprint), box [x0, y0, x1, y1] or nets. Route in the order given with apply_changes edits, then call again: routed connections drop out and the rest are planned round them.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board document (default the project's board)."
+        },
+        "nets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these nets' open connections."
+        },
+        "ref": {
+          "type": "string",
+          "description": "Only the open connections with an end on this footprint."
+        },
+        "box": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Only the open connections with an end in [x0, y0, x1, y1] (mm)."
+        },
+        "probes": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "[x, y] in mm."
+              },
+              "to": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "[x, y] in mm."
+              },
+              "layer": {
+                "type": "string",
+                "description": "Copper layer (F.Cu, In1.Cu, ...); default every routable layer."
+              },
+              "net": {
+                "type": "string",
+                "description": "The net the line would carry: its class sets the width and clearance, and its own copper does not block."
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Lines to check: what blocks each one, and where a via fits."
+        },
+        "time_s": {
+          "type": "number",
+          "description": "Seconds for trying connections alone (default 6, at most 120); the rest are marked not tried."
+        },
+        "max_rows": {
+          "type": "integer",
+          "description": "At most this many connections in order (default 60)."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "main_paths",
+    "title": "Main path view (device-to-device connections, power rails)",
+    "write": false,
+    "description": "View > Main Path View on the board engine: the board's connections as a person plans placement. Small two-pad parts (resistors, capacitors, inductors, ferrites, diodes) fold away, so a connection through a series resistor counts from device to device; a main device is a footprint with min_pads (default 3) connected pads or more. mode main (default): links, one per pair of devices, with how many connections join them, the nets, their centres and how far apart they stand (far: true past max_mm), busiest first; and lines, each pin-to-pin connection with the small parts it passes through. mode power: the supply rails (ground left out) with the devices each one feeds, and the links along each rail. Use it to decide which devices to place side by side and which way each faces before placing or moving parts, and to check after a move that the busiest pairs stand close.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board document (default the project's board)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "main",
+            "power"
+          ],
+          "description": "main (signals between devices, default) or power (the supply rails)."
+        },
+        "min_pads": {
+          "type": "integer",
+          "description": "A footprint with this many connected pads or more is a main device (default 3)."
+        },
+        "max_mm": {
+          "type": "number",
+          "description": "Flag device pairs further apart than this (mm)."
+        },
+        "nets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these nets."
+        },
+        "max_lines": {
+          "type": "integer",
+          "description": "At most this many pin-to-pin lines (default 200)."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "simulate_power",
+    "title": "Simulate power integrity and the board's temperature (DC drop, AC impedance, thermal map, 3D thermal)",
+    "write": false,
+    "description": "Solves the DC resistance network of a supply net's copper (pours, tracks, pads and via barrels on every layer, from the stackup's copper thickness) for the voltage drop from its source to every load and the current density in the copper, and answers the voltage at each load pin, the worst drop against the allowed percentage, the densest current (A/mm2 and A per mm of width), each narrow track's and via's current against IPC-2221 for the allowed temperature rise, copper islands of the net with nothing feeding them, the power lost, and a heat map of the drop (or the density) on one layer. The source is the regulator's output pin (else the connector the supply comes in on) and the current is shared by the load pins unless loads says what each part or pin draws. With no net, every supply net is solved with the defaults and the one with the largest drop is drawn. Reads the zone fills, so fill the zones first. With mode ac it answers the AC impedance of the net's power delivery network instead, against a target, with decoupling capacitor suggestions and an impedance plot. With mode thermal it answers the board's steady temperature instead: a thermal map of every copper layer through the stackup (every net's copper spreading the heat, the laminate and via barrels joining the layers, convection and radiation to the air from both faces), heated by the parts' power (powers, else a part's Power field, else a linear regulator's (Vin - Vout) I) and the Joule heat of the rails' copper (rails: the DC drop solve, I squared R cell by cell), coupled both ways with the drop (copper's resistance follows its temperature, so each rail's drop is given cold and hot). It answers each part's temperature against its limit (limits, else its Max Temp field, else 85 C for a chip and 125 C for a passive; with theta_jb the junction's), the hotspots and what is near them, the heat balance and a heat map. With mode thermal3d it solves the board and its parts in 3D instead (the shared C++ engine the desktop and web dialogs run): every copper layer as a slab of its own thickness, the laminate and via barrels, and each part as a body (Height field, 3D model or class) with its package inside (die, paddle or lead frame or substrate, mould, leads, solder joints, the air under it); heat into the dies; convection (natural, or airflow_ms along airflow_dir, board flat or standing) and radiation from every free face, or heatsinks, a cold plate, clamps and insulated faces. It answers each part's junction, case and board temperature, its theta_ja, theta_jc and theta_jb and how much of its heat goes into the board, the coupling between parts in K/W (T = offset_c + k_per_w x W, for what-if powers), the board's hottest copper, the heat balance, and with sweep, section or profile those too. Inputs left out are worked out from the design (auto, default on): each part's power from its Power field, else its datasheet's supply current (the datasheet is fetched and read) at the rail it sits on, else a typical figure for what it is; regulators' loss from input, output (feedback divider) and efficiency; LED, termination and fuse losses; and each rail's source, loads and current walked up through the regulators. The answer's auto_filled says what was filled and which datasheets were read; mode inputs shows them without solving.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "auto": { "type": "boolean", "description": "true (default): what the call leaves out is worked out from the design and the parts' datasheets (the parts' power and Tj max, each rail's voltage, source, loads and current, the DDR family, rate, controller and memories) and listed in auto_filled. false: only what is given and the parts' fields." },
+        "summary": { "type": "boolean", "description": "A short answer (a few hundred words): the verdict, the worst figures and the first findings, with counts of what was left out; no per-track, per-via or solver detail and no map unless plot is true." },
+        "limit": { "type": "integer", "description": "Cap every list in the answer (loads, findings, nets, parts …) at this many rows; more_<list> says how many were left out." },
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "document": { "type": "string", "description": "The board (default: the project's board)." },
+        "net": { "type": "string", "description": "The supply net, e.g. 3V3 (default: every supply net)." },
+        "source": { "description": "The pads that hold the voltage: a pad U2.5 or a part U2, or a list (default: the regulator's output).", "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] },
+        "volts": { "type": "number", "description": "The net's voltage (default: from its name)." },
+        "loads": { "type": "object", "additionalProperties": { "type": "number" }, "description": "What each part (U1) or pin (U1.12) draws, A." },
+        "current": { "type": "number", "description": "Total current when loads is not given, A, shared by the load pins (default 1)." },
+        "max_drop_pct": { "type": "number", "description": "Drop allowed, % of the voltage (default 3)." },
+        "rise_c": { "type": "number", "description": "Temperature rise allowed in a track or via, K (IPC-2221; default 10)." },
+        "temp_c": { "type": "number", "description": "Copper temperature, C (default 25)." },
+        "plating": { "type": "number", "description": "Via plating thickness, mm (default 0.025)." },
+        "cell": { "type": "number", "description": "Solver cell size, mm (default: chosen for the board)." },
+        "map": { "type": "string", "enum": ["drop", "density"], "description": "What the picture shows (default drop)." },
+        "layer": { "type": "string", "description": "The layer the picture shows (default: where the current is densest; mode thermal: the hottest layer)." },
+        "plot": { "type": "boolean", "description": "false leaves the picture out." },
+        "mode": { "type": "string", "enum": ["dc", "ac", "thermal", "thermal3d", "inputs"], "description": "dc (default): the voltage drop. thermal: the board's temperature map from the parts' power and the rails' copper heat, coupled with the DC drop (powers, rails, ambient_c, airflow_ms, limits, theta_jb, board_max_c, couple). ac: the impedance of the net's power delivery network at its load from 10 kHz to 1 GHz (regulator, every decoupling capacitor with its ESR, ESL, mounting and plane spreading inductance, and the plane pair's capacitance) against the target, the anti-resonances, and the standard capacitors that would bring it under the target (suggestions). thermal3d: the board and its parts solved in 3D (junction, case and board temperature per part, thermal resistances, coupling). inputs: no solve, only the numbers the other modes would be given: each part's power and where it came from (datasheet page, Power field, regulator loss, LED or termination current, estimate), each rail's voltage, source, loads and current, and the datasheets read." },
+        "target_ohm": { "type": "number", "description": "mode ac: the impedance allowed, ohm (default volts x ripple_pct / transient_a)." },
+        "ripple_pct": { "type": "number", "description": "mode ac: ripple allowed, % of the voltage (default 5)." },
+        "transient_a": { "type": "number", "description": "mode ac: the load's current step, A (default 1)." },
+        "load": { "type": "string", "description": "mode ac: the part the impedance is seen from, e.g. U1 (default: the chips on the net)." },
+        "f_max": { "type": "number", "description": "mode ac: the highest frequency the target holds to, Hz (default 100 MHz)." },
+        "vrm_r": { "type": "number", "description": "mode ac: the regulator's output resistance, ohm (default 0.005)." },
+        "vrm_l_nh": { "type": "number", "description": "mode ac: the regulator's output inductance, nH (default 30)." },
+        "suggest": { "type": "boolean", "description": "mode ac: false leaves out the capacitor suggestions." },
+        "add": { "type": "array", "items": { "type": "object", "properties": { "value": { "type": ["string", "number"] }, "package": { "type": "string" }, "count": { "type": "integer" } }, "required": ["value"] }, "description": "mode ac: capacitors to try as if placed beside the load, e.g. [{value: \"100n\", package: \"0402\", count: 4}]." },
+        "powers": { "type": "object", "additionalProperties": { "type": "number" }, "description": "mode thermal: each part's power, W, e.g. {\"U1\": 0.8} (default: the part's Power or Pd field; a linear regulator's (Vin - Vout) I from its rail)." },
+        "rails": { "type": "object", "additionalProperties": { "anyOf": [{ "type": "number" }, { "type": "object", "properties": { "current": { "type": "number" }, "loads": { "type": "object", "additionalProperties": { "type": "number" } }, "source": { "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }]}, "volts": { "type": "number" } }}]}, "description": "mode thermal: the supply nets whose copper heats, with what they carry: {\"3V3\": 0.5} (A) or {\"3V3\": {\"loads\": {\"U1\": 0.3}, \"source\": \"U2\" } }. A net with current or loads given on their own counts as one rail." },
+        "ambient_c": { "type": "number", "description": "mode thermal: the air round the board, C (default 25)." },
+        "airflow_ms": { "type": "number", "description": "mode thermal: air blown over the board, m/s (default 0, still air)." },
+        "h_top": { "type": "number", "description": "mode thermal: a fixed heat transfer coefficient from the top face, W/m2 K (default: convection and radiation from the solution)." },
+        "h_bottom": { "type": "number", "description": "mode thermal: the same for the bottom face." },
+        "limits": { "type": "object", "additionalProperties": { "type": "number" }, "description": "mode thermal: each part's temperature limit, C (default its Max Temp field, else 85 for a chip and 125 for a passive)." },
+        "theta_jb": { "type": "object", "additionalProperties": { "type": "number" }, "description": "mode thermal: junction-to-board thermal resistance by part, K/W: the part's temperature is then its junction's (default its Theta JB field)." },
+        "board_max_c": { "type": "number", "description": "mode thermal: the copper temperature the laminate should stay under, C (default 105; over 130, FR-4's glass transition, is an error)." },
+        "couple": { "type": "boolean", "description": "mode thermal: false solves the rails' copper once at the ambient temperature." },
+        "heights": {"type": "object", "additionalProperties": {"type": "number"}, "description": "thermal3d: part reference to body height in mm (else its Height field, 3D model or class)."},
+        "packages": {"type": "object", "additionalProperties": {"type": "string", "enum": ["chip", "leaded", "exposed_pad", "bga", "bare_die", "tht", "module", "body"]}, "description": "thermal3d: part reference to the package model (else from its footprint)."},
+        "die_fraction": {"type": "object", "additionalProperties": {"type": "number"}, "description": "thermal3d: part reference to the die's share of the body's area (0..1, default 0.5)."},
+        "orientation": {"type": "string", "enum": ["flat", "vertical"], "description": "thermal3d: the board lies flat (default) or stands on its bottom edge."},
+        "airflow_dir": {"type": "string", "enum": ["x", "y"], "description": "thermal3d: the airflow runs along x (default) or y."},
+        "resolution": {"type": "string", "enum": ["coarse", "normal", "fine", "extra_fine"], "description": "thermal3d: the grid (normal by default; finer is slower)."},
+        "bodies": {"type": "string", "enum": ["all", "powered"], "description": "thermal3d: model every part's body (default) or only the parts that make heat."},
+        "heatsinks": {"type": "array", "items": {"type": "object", "properties": {"ref": {"type": "string"}, "r_sa": {"type": "number", "description": "K/W from the sink to the air"}, "r_tim": {"type": "number", "description": "K/W of the interface, default 0.5"}}, "required": ["ref", "r_sa"]}, "description": "thermal3d: a heatsink on a part's top."},
+        "cold_plate": {"type": "object", "properties": {"side": {"type": "string", "enum": ["bottom", "top"]}, "temp_c": {"type": "number"}, "h_contact": {"type": "number", "description": "W/m2K, default 2000"}, "x0": {"type": "number"}, "y0": {"type": "number"}, "x1": {"type": "number"}, "y1": {"type": "number"}}, "description": "thermal3d: a plate at a fixed temperature against a face of the board (optionally only a box of it)."},
+        "clamps": {"type": "array", "items": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "r": {"type": "number"}, "temp_c": {"type": "number"}, "side": {"type": "string", "enum": ["bottom", "top"]}, "h_contact": {"type": "number"}}, "required": ["x", "y"]}, "description": "thermal3d: a round contact at a fixed temperature (a standoff to a chassis), mm."},
+        "insulate": {"type": "array", "items": {"type": "string", "enum": ["top", "bottom"]}, "description": "thermal3d: faces of the board that lose no heat."},
+        "sources": {"type": "array", "items": {"type": "object", "properties": {"layer": {"type": "string"}, "x0": {"type": "number"}, "y0": {"type": "number"}, "x1": {"type": "number"}, "y1": {"type": "number"}, "watts": {"type": "number"}}, "required": ["layer", "x0", "y0", "x1", "y1", "watts"]}, "description": "thermal3d: heat put into a box of a copper layer."},
+        "coupling": {"type": "boolean", "description": "thermal3d: answer the coupling matrix and each part's thermal resistances (default true)."},
+        "section": {"type": "object", "properties": {"axis": {"type": "string", "enum": ["x", "y"]}, "at": {"type": "number"}}, "required": ["at"], "description": "thermal3d: the temperatures of a plane through the board and parts."},
+        "profile": {"type": "object", "properties": {"layer": {"type": "string"}, "x0": {"type": "number"}, "y0": {"type": "number"}, "x1": {"type": "number"}, "y1": {"type": "number"}}, "required": ["x0", "y0", "x1", "y1"], "description": "thermal3d: temperatures along a line on a copper layer."},
+        "sweep": {"type": "object", "properties": {"param": {"type": "string", "enum": ["ambient_c", "airflow_ms", "power_scale"]}, "values": {"type": "array", "items": {"type": "number"}}}, "required": ["param", "values"], "description": "thermal3d: solve again for each value (1 to 16) and answer each part's junction and the board's maximum."}
       },
       "required": ["project"],
       "additionalProperties": false
@@ -313,13 +1368,15 @@
     "name": "list_comments",
     "title": "List comments",
     "write": false,
-    "description": "The review comments people have pinned on a schematic sheet or the board: each thread with what it is pinned to (on: a component or item, net: a net), its position in millimetres, author, text, replies and whether it is resolved. Resolved threads are left out unless include_resolved is true.",
+    "description": "The review comments people have pinned on a schematic sheet or the board: each thread with what it is pinned to (on: a component or item, net: a net), its position in millimetres, author, text, replies, whether it is resolved, and its task (assignee, state, due) when it is one; tasks: true lists the open tasks. Resolved threads are left out unless include_resolved is true.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
         "document": { "type": "string", "description": "Document path as listed by get_project, or \"board\"." },
-        "include_resolved": { "type": "boolean" }
+        "include_resolved": { "type": "boolean" },
+        "tasks": { "type": "boolean", "description": "Only threads that are tasks (not done unless include_resolved)." },
+        "assignee": { "type": "string", "description": "Only tasks assigned to this login." }
       },
       "required": ["project", "document"],
       "additionalProperties": false
@@ -340,7 +1397,8 @@
         "net": { "type": "string", "description": "Pin it on this net, by the name list_nets gives." },
         "x": { "type": "number" },
         "y": { "type": "number" },
-        "reply_to": { "type": "integer", "description": "The id of the thread to reply to, from list_comments." }
+        "reply_to": { "type": "integer", "description": "The id of the thread to reply to, from list_comments." },
+        "task": { "type": "object", "properties": { "assignee": { "type": "string", "description": "A login with access to the project; \"\" unassigns." }, "state": { "type": "string", "enum": ["todo", "in_progress", "done"] }, "due": { "type": "string", "description": "YYYY-MM-DD, \"\" for none." } }, "description": "Make the thread a task (Altium's Tasks): assignee, state (done resolves the thread) and due date." }
       },
       "required": ["project", "document", "text"],
       "additionalProperties": false
@@ -350,13 +1408,15 @@
     "name": "resolve_comment",
     "title": "Resolve comment",
     "write": true,
-    "description": "Mark a comment thread resolved once what it asked for is done, or reopen it with resolved false.",
+    "description": "Mark a comment thread resolved once what it asked for is done, or reopen it with resolved false. With task, assign the thread or move its task along (todo, in_progress, done); clear_task makes it a plain comment.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
         "comment_id": { "type": "integer", "description": "The thread's id, from list_comments." },
-        "resolved": { "type": "boolean", "description": "Default true." }
+        "resolved": { "type": "boolean", "description": "Default true." },
+        "task": { "type": "object", "properties": { "assignee": { "type": "string", "description": "A login with access to the project; \"\" unassigns." }, "state": { "type": "string", "enum": ["todo", "in_progress", "done"] }, "due": { "type": "string", "description": "YYYY-MM-DD, \"\" for none." } }, "description": "Make the thread a task or change it (Altium's Tasks): assignee, state (done resolves the thread) and due date." },
+        "clear_task": { "type": "boolean", "description": "Make a task a plain comment again." }
       },
       "required": ["project", "comment_id"],
       "additionalProperties": false
@@ -371,6 +1431,1234 @@
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "hdi",
+    "title": "HDI construction",
+    "write": true,
+    "description": "The board's HDI construction: how it is pressed (build-up layers laminated onto each side of a core, i+N+i, or any-layer), what that allows and what the vias need. report (default): the structure and IPC-2226 type, the presses of the sequential lamination with what is drilled after each, the mechanical drill spans and laser (microvia) layer pairs, the vias by span and whether each can be built, vias in pads and stacked microvia columns. check: the HDI problems alone (a blind or buried via no press can drill, a microvia between core layers, a microvia drill outside the laser range or too deep for its drill, stacked microvias where staggered are asked for, vias in pads not filled and capped, more presses than the fabricator offers); run_checks reports them too. set: change the settings (build_up, any_layer, stacked allowed|staggered|limited, max_stacked, microvia_drill_min/max mm, microvia_aspect_max, laser_depth_max mm, via_in_pad filled_capped|filled|allowed|forbidden, microvias_copper_filled, max_cycles), kept in the project file. fix_via_in_pad: fill (and cap) every via in a pad.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["report", "check", "set", "fix_via_in_pad"], "description": "report (default), check, set or fix_via_in_pad." },
+        "settings": { "type": "object", "description": "set: the settings to change, e.g. {\"build_up\": 2, \"stacked\": \"staggered\", \"via_in_pad\": \"filled_capped\", \"max_cycles\": 3}." },
+        "dry_run": { "type": "boolean", "description": "fix_via_in_pad: count the vias without changing them." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bom_export",
+    "title": "BOM to ERP or PLM",
+    "write": true,
+    "description": "The bill of materials for an ERP or a PLM. templates (default): the CSV templates, built-in (generic ERP item list, SAP CS01 BOM upload, NetSuite assembly BOM, Arena and Duro BOM import, one row per reference) and the project's own. export: a template's file of the schematic's BOM (or the board's), stored with the project, as a download link. save_template / delete_template: the project's templates (columns of header and value, the value text with {tokens} such as {ipn}, {mpn}, {refs}, {qty}, {field:NAME}). push: send the BOM to Arena or Duro with the project's secrets (Arena: ARENA_EMAIL, ARENA_PASSWORD, ARENA_WORKSPACE_ID, ARENA_CATEGORY_GUID; Duro: DURO_API_TOKEN), finding each part by its internal part number (the Part Number, IPN or CPN field), creating the missing ones and writing the assembly's BOM lines with quantity and reference designators. push is a dry run unless dry_run is false: show the person the plan first.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["templates", "export", "save_template", "delete_template", "push"], "description": "templates (default), export, save_template, delete_template or push." },
+        "document": { "type": "string", "description": "\"board\" for the board's BOM; the schematic (every sheet) when omitted." },
+        "template": { "description": "export: the template id (default erp-generic). save_template: the template, {name, id?, system?, delimiter (\",\", \";\" or \"tab\"), per_ref?, columns: [{header, value}]}." },
+        "template_id": { "type": "string", "description": "delete_template: the project template's id." },
+        "boards": { "type": "integer", "minimum": 1, "description": "export: boards being built, for {qty_total}." },
+        "system": { "type": "string", "enum": ["arena", "duro"], "description": "push: the PLM." },
+        "assembly_number": { "type": "string", "description": "push: the assembly's (PCBA's) item number in the PLM." },
+        "assembly_name": { "type": "string", "description": "push: its name (default the project's)." },
+        "dry_run": { "type": "boolean", "description": "push: false writes; anything else only looks up and reports the plan." },
+        "create_missing": { "type": "boolean", "description": "push: create parts the PLM does not have (default true)." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "mcad_exchange",
+    "title": "MCAD exchange (IDX)",
+    "write": true,
+    "description": "Exchange the board with a mechanical CAD tool (SolidWorks, Creo, NX, Fusion, Inventor) in ProStep IDX, as File > Export > MCAD Exchange and File > Import > IDX from MCAD do: status says what the exchange holds and what changed mechanically since the baseline; send_baseline sends the whole board once (outline and thickness, cutouts, holes, parts with place, side, outline and height, keep-outs); send_changes sends only what changed as a proposal; import reads a file from the MCAD side, either the answer to our proposal or its own proposal, whose changes are listed and then taken or rejected with decide. Files to send come back as download links.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["status", "get_baseline", "send_baseline", "send_changes", "import"], "description": "status (default), get_baseline, send_baseline, send_changes or import." },
+        "idx": { "type": "string", "description": "import: the text of the IDX file from the MCAD side. Left out, import reviews the proposal an MCAD add-in sent (status: inbox)." },
+        "hold": { "type": "boolean", "description": "import: keep the MCAD proposal in the project for someone to review instead of listing it now (what the Fusion 360 and FreeCAD add-ins do)." },
+        "file": { "type": "string", "description": "import with hold: the name the proposal is shown under." },
+        "inline": { "type": "boolean", "description": "get_baseline, send_baseline, send_changes and import with decide: return the IDX file's text as idx instead of a download link." },
+        "decide": { "type": "object", "description": "import of an MCAD proposal: {proposal id: \"accept\" | \"reject\" | \"reject: why\"}; a proposal not named is rejected. Without it, import only lists the proposals." },
+        "confirm": { "type": "boolean", "description": "send_baseline when a baseline exists: true once the person agreed to replace it." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "branches",
+    "title": "Branches",
+    "write": true,
+    "description": "The project's branches, as the editor's Branches panel has them: list them (with how far each is ahead of and behind the main line), create one from the project as it is now or from a checkpoint, rename or describe one, delete one, or merge one with the main line in either direction. A branch is a project of its own: pass its project_id as project to any tool to work on it. Merge with dry_run: true first: it reports each document's incoming changes and the conflicts (items both sides changed), each with an id that choices can settle as incoming or current. Changing branches needs write access.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name (the main project or any of its branches)." },
+        "action": { "type": "string", "enum": ["list", "create", "rename", "describe", "delete", "merge"], "description": "list (default), create, rename, describe, delete or merge." },
+        "branch": { "type": "string", "description": "The branch to rename, describe, delete or merge: its name or project_id (the project itself when it is a branch)." },
+        "name": { "type": "string", "description": "create: the new branch's name; rename: its new name." },
+        "description": { "type": "string", "description": "What the branch is for." },
+        "from_checkpoint": { "type": "string", "description": "create: start the branch from this checkpoint (name or id from list_checkpoints) instead of the project as it is now." },
+        "direction": { "type": "string", "enum": ["into_main", "from_main"], "description": "merge: into_main (default) brings the branch's work to the main line; from_main brings the main line's newer work into the branch." },
+        "mode": { "type": "string", "enum": ["merge", "replace"], "description": "merge (default) replays the changes; replace makes the receiving side read exactly as the other one." },
+        "prefer": { "type": "string", "enum": ["incoming", "current"], "description": "merge: which side wins on items both changed (default incoming)." },
+        "choices": { "type": "object", "description": "merge: {conflict id: \"incoming\" | \"current\"} for the conflicts a dry run reported." },
+        "dry_run": { "type": "boolean", "description": "merge: report what would merge and the conflicts, change nothing." },
+        "confirm": { "type": "boolean", "description": "delete: true once the person has agreed." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "design_blocks",
+    "title": "Design blocks",
+    "write": true,
+    "description": "The project's design block libraries, as the editor's Design Blocks pane has them: list the libraries and their blocks (description, keywords, fields, and whether each has a schematic and a board), save a sheet or the board as a block (or only some of it: refs or ids), or delete a block. Every save records the block as its next revision on the server: revisions lists them, release marks the block as it is now released (or obsolete), restore puts an earlier revision back. A block is a reusable circuit: place it on a sheet or the board with apply_changes {op: \"place_design_block\", block: \"library:name\", x, y}, which pastes it in a group linked to the block. The Library (the person's account-wide blocks, their team's, and the Community's, with a starter set by Junction): library searches it (scope mine or community), add_from_library copies one (library_id) into a project library (a \"Blocks\" library is made when the project has none), share puts one of the project's blocks into the person's Library (visibility private, team or public; public needs confirm), set_visibility changes who can see one of theirs, unshare takes one down. public and add_public are the older names for the public part of it. A block keeps its board layout: save from a sheet takes the matching footprints and the tracks, vias and zones only they touch from the board along (with_layout false leaves it out); after placing a block on a sheet and update_from_schematic, apply_changes {op: \"apply_block_layout\", group} on the board gives its parts the block's routed layout.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "save", "delete", "revisions", "release", "restore", "library", "add_from_library", "share", "set_visibility", "unshare", "public", "add_public"], "description": "list (default), save, delete, revisions, release, restore, library, add_from_library, share, set_visibility, unshare, public or add_public." },
+        "scope": { "type": "string", "enum": ["community", "mine"], "description": "library: community (everyone's shared blocks and Junction's starter set, default) or mine (the person's own and their team's)." },
+        "library_id": { "type": "string", "description": "add_from_library, set_visibility, unshare: the Library block's id (from library)." },
+        "visibility": { "type": "string", "enum": ["private", "team", "public"], "description": "share, set_visibility: who can see it in the Library (share defaults to public)." },
+        "team_id": { "type": "string", "description": "share, set_visibility with visibility team: the team (teams lists them)." },
+        "with_layout": { "type": "boolean", "description": "save from a sheet: take the parts' board layout along (default when the project has a board)." },
+        "limit": { "type": "integer", "description": "library: how many to return (default 40)." },
+        "query": { "type": "string", "description": "list, library, public: only blocks whose name, description or keywords contain this text." },
+        "library": { "type": "string", "description": "save, add_from_library: the project library's nickname." },
+        "create_library": { "type": "boolean", "description": "save: make the library (<nickname>.kicad_blocks in the project, added to the design block library table) when it does not exist." },
+        "library_description": { "type": "string", "description": "save with create_library: the new library's description." },
+        "name": { "type": "string", "description": "save: the block's name." },
+        "document": { "type": "string", "description": "save: the sheet or \"board\" to save from." },
+        "refs": { "type": "array", "items": { "type": "string" }, "description": "save: only these parts (Save Selection as Design Block); default the whole document." },
+        "ids": { "type": "array", "items": { "type": "string" }, "description": "save: only these items, by id." },
+        "description": { "type": "string", "description": "save: what the block is." },
+        "keywords": { "type": "string", "description": "save: search keywords." },
+        "fields": { "type": "object", "description": "save: {field name: value} the block carries." },
+        "overwrite": { "type": "boolean", "description": "save: replace a block of that name (Update Design Block)." },
+        "block": { "type": "string", "description": "delete, revisions, release, restore: \"library:name\" (revisions without it lists every block's)." },
+        "revision": { "type": "integer", "description": "restore: the revision number to put back." },
+        "state": { "type": "string", "enum": ["released", "obsolete", "draft"], "description": "release: the state to give the block's latest revision (default released)." },
+        "note": { "type": "string", "description": "save, release: a note kept with the revision." },
+        "confirm": { "type": "boolean", "description": "delete, share and set_visibility to public: true once the person has agreed." },
+        "public_id": { "type": "string", "description": "add_public, unshare: the public block's id (from public)." },
+        "license": { "type": "string", "enum": ["CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "MIT", "CERN-OHL-P-2.0", "CERN-OHL-W-2.0", "CERN-OHL-S-2.0"], "description": "share: the license (default CC-BY-4.0)." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "releases",
+    "title": "Project releases",
+    "write": true,
+    "description": "The project's releases (Project Releaser): list them, or release the project as it is now under a revision name (A, 1.0). A release keeps the files for good as the named version \"Release <revision>\" (compare_versions and branches can open it), runs ERC and DRC first and stores what they found, and can carry the fabrication share link of the package that went out (export_fab share: true gives the token). obsolete marks an old release as no longer to be built. A revision name is used once. Webhooks post release events to a PLM (Arena, Windchill, Teamcenter): webhooks lists them; add_webhook takes url, name, events (release, release_state) and secret (a project secret that signs the body as x-junction-signature: sha256=HMAC); update_webhook, test_webhook and remove_webhook take webhook_id.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "create", "obsolete", "webhooks", "add_webhook", "update_webhook", "test_webhook", "remove_webhook"], "description": "list (default), create, obsolete, or a webhook action." },
+        "revision": { "type": "string", "description": "create: the revision name; obsolete: the release to mark." },
+        "notes": { "type": "string", "description": "create: release notes (what changed, the build quantity)." },
+        "fab_token": { "type": "string", "description": "create: the token of a fabrication share link of this project (the last part of its URL)." },
+        "skip_checks": { "type": "boolean", "description": "create: do not run ERC and DRC first (they are stored as not run)." },
+        "allow_errors": { "type": "boolean", "description": "create: release even when ERC or DRC finds errors (they are stored with the release)." },
+        "url": { "type": "string", "description": "add_webhook/update_webhook: the https endpoint." },
+        "name": { "type": "string", "description": "add_webhook/update_webhook: a label." },
+        "events": { "type": "array", "items": { "type": "string", "enum": ["release", "release_state"] }, "description": "Webhook events (default release)." },
+        "secret": { "type": "string", "description": "Webhook signing secret: the name of a project secret (database_libraries set_secret); \"\" clears it." },
+        "webhook_id": { "type": "integer", "description": "update_webhook/test_webhook/remove_webhook: the webhook's id." },
+        "enabled": { "type": "boolean", "description": "update_webhook: turn it on or off." }
+      },
+      "required": ["project"]
+    }
+  },
+  {
+    "name": "jira",
+    "title": "Jira issues",
+    "write": true,
+    "description": "The project's Jira link: list shows the Jira issues linked to the project (key, summary, status, and the comment thread an issue was made from); create makes an issue in Jira (summary, description, project_key or the JIRA_PROJECT secret, issue_type default Task; comment_id links it to a comment thread) and links it; link links an issue that exists (key ABC-123); unlink removes the link (the issue stays in Jira). The connection is the project secrets JIRA_URL, JIRA_EMAIL and JIRA_API_TOKEN (database_libraries set_secret). Making an issue writes to the person's Jira: do it when they asked. On junctioneda.com it comes with the Team plan.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "create", "link", "unlink"], "description": "list (default), create, link or unlink." },
+        "key": { "type": "string", "description": "link/unlink: the issue key, ABC-123." },
+        "summary": { "type": "string", "description": "create: the issue's summary (one line)." },
+        "description": { "type": "string", "description": "create: the issue's description; a link back to the project is added." },
+        "project_key": { "type": "string", "description": "create: the Jira project key (default the JIRA_PROJECT secret)." },
+        "issue_type": { "type": "string", "description": "create: Task (default), Bug, Story..." },
+        "comment_id": { "type": "integer", "description": "create/link: the comment thread (list_comments id) the issue belongs to." }
+      },
+      "required": ["project"]
+    }
+  },
+  {
+    "name": "part_libraries",
+    "title": "Part libraries",
+    "write": true,
+    "description": "The saved vendor part libraries (lists of LCSC, Mouser, DigiKey and Farnell parts kept by reference; the symbol, footprint and prices are fetched when a part is used) of the person and of the project: the browser's Part Libraries tab and the desktop's Tools > Part Libraries.... list shows them; show gives one library's parts (vendor, id, MPN, stock, note), which add_symbol takes as a vendor part; export gives the URL of its KiCad zip. create, rename, share (with the project), add (a part as find_parts gives it: vendor and id), note, remove, refresh (fetch every part again) and delete (confirm: true) change them. The Library: set_visibility shows one of the person's libraries to their team or to everyone (Community; public needs confirm: true), community searches the libraries others made public, copy adds one to the person's own libraries.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name: its shared libraries are listed too, and share shares with it."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "show",
+            "export",
+            "create",
+            "rename",
+            "share",
+            "add",
+            "note",
+            "remove",
+            "refresh",
+            "delete",
+            "set_visibility",
+            "community",
+            "copy"
+          ],
+          "description": "list (default), show, export, create, rename, share, add, note, remove, refresh, delete, set_visibility, community or copy."
+        },
+        "visibility": { "type": "string", "enum": ["private", "team", "public"], "description": "set_visibility: who can see the library in the Library." },
+        "team_id": { "type": "string", "description": "set_visibility with visibility team: the team." },
+        "library_id": { "type": "string", "description": "copy: a Community library's id (from community)." },
+        "query": { "type": "string", "description": "community: search words." },
+        "library": {
+          "type": "string",
+          "description": "The library's name or id (every action but list and create)."
+        },
+        "name": {
+          "type": "string",
+          "description": "create/rename: the library's name."
+        },
+        "share": {
+          "type": "boolean",
+          "description": "create: share the new library with the project at once."
+        },
+        "vendor": {
+          "type": "string",
+          "description": "add: lcsc, mouser, digikey or farnell."
+        },
+        "id": {
+          "type": "string",
+          "description": "add: the vendor's part number (C8734). note/remove: the part (its vendor part number, MPN or item id)."
+        },
+        "item": {
+          "type": "string",
+          "description": "note/remove: the part (its item id, vendor part number or MPN)."
+        },
+        "note": {
+          "type": "string",
+          "description": "note: the note to keep with the part."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "delete: true to delete the library."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "database_libraries",
+    "title": "Database libraries",
+    "write": true,
+    "description": "The project's database libraries: .kicad_dbl files (KiCad's format) that the Junction server connects to a company parts database (PostgreSQL, MySQL or MariaDB, SQL Server, a SQLite file in the project, ODBC where the server has it). list shows them; search finds parts (every word must match a shown column); part gives one part (library:key) with its symbol lib id, footprints and fields, to place with apply_changes; test connects and reads a few rows. Passwords live in project secrets, named in the connection string as ${secret:NAME}: list_secrets, set_secret (editors; values are write-only) and delete_secret.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "search", "part", "test", "list_secrets", "set_secret", "delete_secret"], "description": "list (default), search, part, test, list_secrets, set_secret or delete_secret." },
+        "query": { "type": "string", "description": "search: words that must all match (10k 0603)." },
+        "dblib": { "type": "string", "description": "search/part/test: only this database library (its name or .kicad_dbl path)." },
+        "library": { "type": "string", "description": "search: only this library (table) of it." },
+        "limit": { "type": "integer", "description": "search: at most this many parts (default 25, at most 200)." },
+        "id": { "type": "string", "description": "part: library:key (Resistors:R-0001)." },
+        "name": { "type": "string", "description": "set_secret/delete_secret: the secret's name (PARTS_DB_PASSWORD)." },
+        "value": { "type": "string", "description": "set_secret: the value. It is encrypted and never read back." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "requirements",
+    "title": "Requirements",
+    "write": true,
+    "description": "Requirements linked to the design (Altium Requirements Portal, Cadence Allegro's requirement links): list them with their status and links, add one (REQ-n unless a key is given), update its text or status (open, met, failed, waived), link it to a part (ref), net, rule, document or measurement, unlink, delete, import a CSV (key,title,text,status), or coverage: which requirements have no links, which link to parts or nets the design no longer has, and which are not yet met.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "add", "update", "link", "unlink", "delete", "import", "coverage"], "description": "list (default), add, update, link, unlink, delete, import or coverage." },
+        "key": { "type": "string", "description": "The requirement (REQ-3); add: the key to give it (default the next REQ-n)." },
+        "title": { "type": "string", "description": "add, update: one line." },
+        "text": { "type": "string", "description": "add, update: the full requirement." },
+        "status": { "type": "string", "enum": ["open", "met", "failed", "waived"], "description": "add, update: the status." },
+        "verification": { "type": "string", "description": "add, update: how it is verified (test, analysis, inspection) and the result." },
+        "links": { "type": "array", "items": { "type": "object", "properties": { "kind": { "type": "string", "enum": ["ref", "net", "rule", "document", "measure"] }, "target": { "type": "string" }, "note": { "type": "string" } }, "required": ["kind", "target"] }, "description": "add, link, unlink: what meets the requirement: {kind: ref, target: \"U1\"}, {kind: net, target: \"VBUS\"}, {kind: rule, target: a rule name}, {kind: document, target: a path}, {kind: measure, target: \"board width\", note: \"48 mm\"}." },
+        "csv": { "type": "string", "description": "import: CSV text with a header row key,title,text,status (key may be empty); existing keys are updated." },
+        "confirm": { "type": "boolean", "description": "delete: true once the person has agreed." }
+      },
+      "required": ["project"]
+    }
+  },
+  {
+    "name": "part_revisions",
+    "title": "Part revisions and where used",
+    "write": true,
+    "description": "Revisions of the project's own library parts (symbols and footprints in its project libraries), kept on the server like Altium's managed components: revisions lists them, release records the part as the library has it now as the next revision (released, draft or obsolete), restore gives an earlier revision's text back (put it in the library with the symbol or footprint editor, or apply_changes), and where_used lists the projects you can open whose schematics or boards place a part (any library), with the references.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["revisions", "release", "restore", "where_used"], "description": "revisions (default), release, restore or where_used." },
+        "kind": { "type": "string", "enum": ["symbol", "footprint"], "description": "The kind of part (default symbol)." },
+        "id": { "type": "string", "description": "Library:Name (revisions without it lists every part's)." },
+        "revision": { "type": "integer", "description": "restore: the revision number." },
+        "state": { "type": "string", "enum": ["released", "draft", "obsolete"], "description": "release: the state (default released)." },
+        "note": { "type": "string", "description": "release: a note kept with the revision (what changed)." }
+      },
+      "required": ["project"]
+    }
+  },
+  {
+    "name": "import_gerbers",
+    "title": "Import Gerber files as a board",
+    "write": true,
+    "description": "Turn a set of Gerber and Excellon drill files into an editable board of the project, as File > Import > Gerber Files does: each file's layer is found from its X2 attributes, KiCad's or Protel's file name (-F_Cu.gbr, .GTL, .GBL, .G2, .GKO, .DRL ...) or given in layers; tracks, arcs, vias and copper shapes come in editable, flashed pads as copper shapes (Gerbers carry no footprints). With an IPC-D-356 netlist the copper gets its nets (each copper island joined through the holes takes the net of the test points on it). The board is a new document of the project; dry_run reports the layers and nets without making it. Needs a server whose KiCad engine has the Gerber importer.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "files": {
+          "type": "array",
+          "description": "The Gerber and drill files: {name, content} with the file's text, or {name, data} base64.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "content": { "type": "string" },
+              "data": { "type": "string" }
+            },
+            "required": ["name"]
+          }
+        },
+        "netlist": {
+          "type": "string",
+          "description": "The IPC-D-356 netlist's text (optional)."
+        },
+        "layers": {
+          "type": "object",
+          "description": "File name to layer for files whose layer should not be guessed: a KiCad layer (F.Cu, In1.Cu, B.SilkS, Edge.Cuts ...), drill or skip.",
+          "additionalProperties": { "type": "string" }
+        },
+        "name": {
+          "type": "string",
+          "description": "The board's name (default gerber-import)."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Only report the layers and nets."
+        }
+      },
+      "required": [
+        "project",
+        "files"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git_sync",
+    "title": "Sync with a git repository on any host",
+    "write": true,
+    "description": "Sync the project with a repository on any git host (GitLab, Gitea, Forgejo, Bitbucket, a self-hosted server) over SSH or HTTPS, as File > Git Sync (SSH / Any Host) does; GitHub repositories also have their own GitHub sync. info shows the link; link sets the clone URL (git@host:path, ssh://... or https://...), branch, folder and sign-in: ssh makes a deploy key for the project whose public_key the person adds to the repository (write access to push), https takes a user name and access token, none is a public repository (pull only). status fetches and lists each file to push, to pull, or changed on both sides; pull brings the host's changes in (files changed on both sides are merged item by item, or resolve picks online, remote or merge per path; replaced files are kept as versions); push commits what changed online onto the branch, never forced (a branch that moved has to be pulled first); unlink stops syncing. Pushing and linking change things outside Junction: do them when the person asked.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "info",
+            "link",
+            "status",
+            "pull",
+            "push",
+            "unlink"
+          ],
+          "description": "info (default), link, status, pull, push or unlink."
+        },
+        "url": {
+          "type": "string",
+          "description": "link: the clone URL."
+        },
+        "branch": {
+          "type": "string",
+          "description": "link: the branch (default main)."
+        },
+        "folder": {
+          "type": "string",
+          "description": "link: the folder inside the repository that holds the project ('' = the root)."
+        },
+        "auth": {
+          "type": "string",
+          "enum": [
+            "ssh",
+            "https",
+            "none"
+          ],
+          "description": "link: ssh (a deploy key, the default for SSH URLs), https (username + token) or none."
+        },
+        "username": {
+          "type": "string",
+          "description": "link with https: the user name (default oauth2)."
+        },
+        "token": {
+          "type": "string",
+          "description": "link with https: an access token that can read and, to push, write the repository."
+        },
+        "new_key": {
+          "type": "boolean",
+          "description": "link with ssh: make a new deploy key instead of keeping the project's."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "pull, push: only these files."
+        },
+        "resolve": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "online",
+              "remote",
+              "merge"
+            ]
+          },
+          "description": "pull: for a file changed on both sides, which version to keep."
+        },
+        "message": {
+          "type": "string",
+          "description": "push: the commit message."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "teams",
+    "title": "Teams and the Team plan",
+    "write": true,
+    "description": "The person's teams: a team owns projects, and its members reach every team project (owners and admins edit and manage, members get the team's member role, guests only what each project gives them). list shows the person's teams; get shows one with its members, open invites, projects, plan, editor seats and compute credits; create makes a team (name) with the person as owner; invite makes an invite link (invitee: a GitHub login or e-mail, or none for a link anyone may use; role admin, member or guest); set_role changes a member's role (user: login or id; role owner, admin, member or guest); remove_member takes someone out (or the person leaves, user = their own login); move_project moves a project into the team (team) or out of it (team: \"none\"); settings changes name, member_role (viewer, commenter, editor) or join_domain; audit lists what happened in the team (admins, Team plan); billing gives the plan, seats, credits and, for admins, a link to subscribe (interval month or year) or to manage the subscription. Invites, role changes and moves change who can see the person's designs: do them when the person asked. Viewers and commenters never take a paid seat.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "create",
+            "invite",
+            "set_role",
+            "remove_member",
+            "move_project",
+            "settings",
+            "audit",
+            "billing"
+          ],
+          "description": "list (default), get, create, invite, set_role, remove_member, move_project, settings, audit or billing."
+        },
+        "team": {
+          "type": "string",
+          "description": "The team's id or exact name (all but list and create); move_project: \"none\" takes the project out of its team."
+        },
+        "name": {
+          "type": "string",
+          "description": "create, settings: the team's name."
+        },
+        "invitee": {
+          "type": "string",
+          "description": "invite: a GitHub login or e-mail the invite is for; leave out for a link anyone with it may use."
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "owner",
+            "admin",
+            "member",
+            "guest"
+          ],
+          "description": "invite (admin, member or guest; default member), set_role: the role."
+        },
+        "user": {
+          "type": "string",
+          "description": "set_role, remove_member: the member's GitHub login or user id."
+        },
+        "which_project": {
+          "type": "string",
+          "description": "move_project: the project's id or exact name (from list_projects)."
+        },
+        "member_role": {
+          "type": "string",
+          "enum": [
+            "viewer",
+            "commenter",
+            "editor"
+          ],
+          "description": "settings: what members get on team projects."
+        },
+        "join_domain": {
+          "type": "string",
+          "description": "settings: an e-mail domain whose people may join without an invite (\"\" turns it off)."
+        },
+        "days": {
+          "type": "integer",
+          "description": "audit: how many days back, up to 30."
+        },
+        "interval": {
+          "type": "string",
+          "enum": [
+            "month",
+            "year"
+          ],
+          "description": "billing: subscribe monthly or yearly (default year); gives a checkout link for the person to open."
+        },
+        "manage": {
+          "type": "boolean",
+          "description": "billing: true gives a link to manage the existing subscription."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "team_integrations",
+    "title": "Team webhooks and API tokens",
+    "write": true,
+    "description": "A team's webhooks and org API tokens (Enterprise plan; owners and admins). Webhooks POST the team's events (project.created, project.moved, project.deleted, release.created, release.state, comment.created, member.*, invite.*, token.*, webhook.*, team.*, or * for all) to an HTTPS endpoint, signed with HMAC-SHA256 (X-Junction-Signature: sha256=<hex of \"<X-Junction-Timestamp>.<body>\">), retried with backoff and turned off after repeated failures. API tokens (jt_...) let scripts and CI act as a bot of the team that reaches only the team's projects: scope read (view), write (edit and make projects in the team) or admin (manage like a team admin; owners only). list shows both; create_webhook (url, events, name) answers with the signing secret, shown once; test_webhook sends a ping now; deliveries shows a webhook's recent deliveries; update_webhook (enabled, events, url, name, rotate_secret); delete_webhook; create_token (name, scope, expires_in_days) answers with the token, shown once: give it to the person and tell them it will not be shown again; revoke_token. Tokens and webhooks send the team's data elsewhere: make them only when the person asked.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["list", "create_webhook", "update_webhook", "delete_webhook", "test_webhook", "deliveries", "create_token", "revoke_token"],
+          "description": "list (default), create_webhook, update_webhook, delete_webhook, test_webhook, deliveries, create_token or revoke_token."
+        },
+        "team": {
+          "type": "string",
+          "description": "The team's id or exact name (the teams tool lists them)."
+        },
+        "id": {
+          "type": "integer",
+          "description": "update_webhook, delete_webhook, test_webhook, deliveries: the webhook's id; revoke_token: the token's id (from list)."
+        },
+        "url": {
+          "type": "string",
+          "description": "create_webhook, update_webhook: the https endpoint."
+        },
+        "name": {
+          "type": "string",
+          "description": "create_webhook, update_webhook, create_token: a name saying what it is for."
+        },
+        "events": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "create_webhook, update_webhook: event filters (exact names, prefix.* or *; default *)."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "update_webhook: false turns it off, true back on (resets its failure count)."
+        },
+        "rotate_secret": {
+          "type": "boolean",
+          "description": "update_webhook: true makes a new signing secret (shown once)."
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["read", "write", "admin"],
+          "description": "create_token: read (default), write or admin."
+        },
+        "expires_in_days": {
+          "type": "integer",
+          "description": "create_token: days until it stops working (leave out: no expiry)."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "enterprise",
+    "title": "Enterprise approvals, change orders, parts and vendors",
+    "write": true,
+    "description": "The team's enterprise service, when this server has one (status says): release approvals, change orders (ECOs), the shared part library with lifecycle, and the approved vendor list (AVL). status: whether it is installed, the licence and the admin page. approvals lists requests (releases, ECOs, part state changes), marking those waiting for the person; decide approves or rejects one (id, decision approve|reject, comment): do it only when the person says so. ecos lists a team's change orders; create_eco (title, reason, parts, items [{project, from, to}], submit) makes one and can send it for review; eco_action (number, action add_item with item, or submit). bom_diff (which_project, from, to; to empty = the files now) compares the BOM of two revisions. parts searches the library (query, state, ipn, mpn); part reads one with where it is used; create_part (ipn, mpn, manufacturer, description, symbol, footprint, datasheet, attributes) adds a draft; part_state (id, state draft|active|nrnd|obsolete, reason) moves it, through approval when the team's rules ask. avl_check (which_project) lists BOM lines whose part is not on the approved vendor list, obsolete or missing. A release the team's rules hold answers with an approval link from the releases tool.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["status", "approvals", "decide", "ecos", "create_eco", "eco_action", "bom_diff", "parts", "part", "create_part", "part_state", "avl_check"],
+          "description": "status (default), approvals, decide, ecos, create_eco, eco_action, bom_diff, parts, part, create_part, part_state or avl_check."
+        },
+        "team": { "type": "string", "description": "The team's id or exact name (the teams tool lists them); needed by ecos, create_eco, eco_action, parts, create_part." },
+        "which_project": { "type": "string", "description": "bom_diff, avl_check: the team project's id or exact name." },
+        "id": { "type": "string", "description": "decide: the approval request's id; part, part_state: the part's id." },
+        "decision": { "type": "string", "enum": ["approve", "reject"], "description": "decide: approve or reject." },
+        "comment": { "type": "string", "description": "decide: a comment kept with the decision." },
+        "title": { "type": "string", "description": "create_eco: the change order's title." },
+        "reason": { "type": "string", "description": "create_eco: why the change is made; part_state: why the part changes state." },
+        "parts": { "type": "array", "items": { "type": "string" }, "description": "create_eco: the part numbers it affects." },
+        "items": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "project": { "type": "string" }, "from": { "type": "string" }, "to": { "type": "string" } }, "required": ["project", "to"] },
+          "description": "create_eco: projects it changes: project id or name, from (the released revision it replaces; empty for a first release), to (the new revision)."
+        },
+        "item": { "type": "object", "properties": { "project": { "type": "string" }, "from": { "type": "string" }, "to": { "type": "string" } }, "description": "eco_action add_item: one project as in items." },
+        "submit": { "type": "boolean", "description": "create_eco: true sends it for review at once." },
+        "number": { "type": "string", "description": "eco_action: the change order, e.g. ECO-0003." },
+        "eco_action": { "type": "string", "enum": ["add_item", "submit"], "description": "eco_action: add_item or submit." },
+        "from": { "type": "string", "description": "bom_diff: the older revision (empty: nothing)." },
+        "to": { "type": "string", "description": "bom_diff: the newer revision (empty: the files now)." },
+        "query": { "type": "string", "description": "parts: words to find in part numbers and descriptions." },
+        "state": { "type": "string", "description": "parts: only parts in this state; part_state: draft, active, nrnd or obsolete." },
+        "ipn": { "type": "string", "description": "parts: an internal part number; create_part: the new part's internal part number." },
+        "mpn": { "type": "string", "description": "parts, create_part: a manufacturer part number." },
+        "manufacturer": { "type": "string", "description": "create_part." },
+        "description": { "type": "string", "description": "create_part." },
+        "symbol": { "type": "string", "description": "create_part: symbol lib id, e.g. Device:R." },
+        "footprint": { "type": "string", "description": "create_part: footprint lib id." },
+        "datasheet": { "type": "string", "description": "create_part: datasheet URL." },
+        "attributes": { "type": "object", "additionalProperties": { "type": "string" }, "description": "create_part: other fields, name to value." }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "ideas",
+    "title": "The Junction ideas board",
+    "write": true,
+    "description": "The public ideas board at /ideas, where people ask for Junction features and vote for them. list searches it (query, status, area, sort top|new|updated) with each idea's votes and where it stands (open, planned, started = in progress, done, declined, duplicate); get reads one with its comments; submit posts a new idea (title, description, area) as the person, vote votes for one (vote: false takes the vote back), comment adds a comment. Before submitting, list with a query: voting for an existing idea counts for more than a copy. Posting, voting and commenting are public and in the person's name: do them when the person asked. Maintainers also set_status (status, note, duplicate_of).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "submit",
+            "vote",
+            "comment",
+            "set_status"
+          ],
+          "description": "list (default), get, submit, vote, comment or set_status."
+        },
+        "id": {
+          "type": "string",
+          "description": "get, vote, comment, set_status: the idea's id."
+        },
+        "query": {
+          "type": "string",
+          "description": "list: words to search titles and descriptions for."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "all",
+            "open",
+            "planned",
+            "started",
+            "done",
+            "declined",
+            "duplicate"
+          ],
+          "description": "list: only ideas that stand there (default all); set_status: where it stands now."
+        },
+        "area": {
+          "type": "string",
+          "enum": [
+            "schematic",
+            "pcb",
+            "libraries",
+            "simulation",
+            "manufacturing",
+            "collaboration",
+            "web",
+            "desktop",
+            "ai",
+            "other"
+          ],
+          "description": "list: only this area; submit: the idea's area (default other)."
+        },
+        "sort": {
+          "type": "string",
+          "enum": [
+            "top",
+            "new",
+            "updated"
+          ],
+          "description": "list: most votes (default), newest or recently active."
+        },
+        "title": {
+          "type": "string",
+          "description": "submit: what the idea is, 8 to 140 characters."
+        },
+        "description": {
+          "type": "string",
+          "description": "submit: what the person would do with it and how they work around it today."
+        },
+        "vote": {
+          "type": "boolean",
+          "description": "vote: true votes (default), false takes the vote back."
+        },
+        "text": {
+          "type": "string",
+          "description": "comment: the comment."
+        },
+        "note": {
+          "type": "string",
+          "description": "set_status: a note shown on the idea."
+        },
+        "duplicate_of": {
+          "type": "string",
+          "description": "set_status duplicate: the id of the idea it duplicates."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "list: how many (default 30)."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "crash_reports",
+    "title": "Desktop crash reports",
+    "write": true,
+    "description": "Crash reports from the Junction desktop app, for this server's administrators (KC_ADMINS; others are refused). The app writes one when it crashes or an error escapes an event handler (it then keeps running) and sends it on its next start: the error (exception type and text, or the signal), the stack for a crash, the last actions run (tools, dialogs opened), the version, build and OS; never design content. Reports of one bug share a fingerprint. list gives the bugs, most recently reported first, with how often, which versions and systems, and where each stands (status open, fixed, ignored; filter with status, version, query); get reads one bug in full: its newest report's text and its other reports (bug), or one report (id); set_status marks a bug fixed (with fixed_in, the version the fix ships in: a report from that version or later opens it again), ignored or open again, with a note.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "set_status"
+          ],
+          "description": "list (default), get or set_status."
+        },
+        "bug": {
+          "type": "string",
+          "description": "get, set_status: the bug's fingerprint (list gives them)."
+        },
+        "id": {
+          "type": "integer",
+          "description": "get: one report by its id."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "all",
+            "open",
+            "fixed",
+            "ignored"
+          ],
+          "description": "list: only bugs that stand there (default all); set_status: where it stands now."
+        },
+        "version": {
+          "type": "string",
+          "description": "list: only reports from this desktop version (for example 2.4.0)."
+        },
+        "query": {
+          "type": "string",
+          "description": "list: words to look for in the messages and reports."
+        },
+        "fixed_in": {
+          "type": "string",
+          "description": "set_status fixed: the version the fix ships in."
+        },
+        "note": {
+          "type": "string",
+          "description": "set_status: a note on the bug (what fixed it, the commit)."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "list: how many bugs (default 30)."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "email_addresses",
+    "title": "Site email addresses",
+    "write": true,
+    "description": "The site's email addresses (hello@, support@, ... at the server's domain), for this server's administrators (KC_ADMINS; others are refused). Cloudflare Email Routing receives the mail and forwards each address to a real inbox; nothing is stored or sent by Junction. Needs KC_CLOUDFLARE_API_TOKEN on the server. list gives whether routing is on, the addresses and where each forwards, the catch-all and the forwarding inboxes (an inbox must be verified once through the link Cloudflare mails it); enable turns Email Routing on (Cloudflare adds its MX and SPF records); create adds an address (address: the part before the @, forward_to: the inbox); update changes where one forwards or pauses it (id, forward_to, enabled); delete removes one (id); catch_all forwards every other address to forward_to (enabled true) or drops it (enabled false); add_inbox adds a forwarding inbox (forward_to) and remove_inbox removes one (id).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "enable",
+            "create",
+            "update",
+            "delete",
+            "catch_all",
+            "add_inbox",
+            "remove_inbox"
+          ],
+          "description": "list (default), enable, create, update, delete, catch_all, add_inbox or remove_inbox."
+        },
+        "address": {
+          "type": "string",
+          "description": "create: the new address, such as hello (the domain is added) or hello@<domain>."
+        },
+        "forward_to": {
+          "type": "string",
+          "description": "create, update, catch_all, add_inbox: the inbox mail is forwarded to."
+        },
+        "id": {
+          "type": "string",
+          "description": "update, delete: the address's id; remove_inbox: the inbox's id (list gives them)."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "update: false pauses the address; catch_all: true forwards every other address, false drops it."
+        },
+        "name": {
+          "type": "string",
+          "description": "create: a label for the rule in Cloudflare."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pin_planning",
+    "title": "Pin planning (pinout tables)",
+    "write": true,
+    "description": "A device's pinout table: an FPGA vendor's package file, an STM32CubeMX pinout export or any CSV/TSV with a pin or ball column (and optionally name, type, bank, signal, delay and length columns). read lists what the table holds: pins, banks, signals and pad-to-die delays. symbol builds a KiCad symbol from it (one unit, or one unit per I/O bank plus a power unit with split_by_bank; power pins on top, ground below, inputs left, outputs right, pins of one power net stacked), as the Symbol Editor's File > Import > Symbol from Pinout CSV does; with library it is written into that project symbol library (made, with its sym-lib-table row, when missing; a symbol of the same name is replaced), else its text is returned. To put the table's pad-to-die delays and lengths on a footprint's pads, use apply_changes op pad_delays.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "symbol"
+          ],
+          "description": "read (default) or symbol."
+        },
+        "csv": {
+          "type": "string",
+          "description": "The table's text, header row first."
+        },
+        "name": {
+          "type": "string",
+          "description": "symbol: the symbol's name (default Device)."
+        },
+        "library": {
+          "type": "string",
+          "description": "symbol: the project symbol library nickname to write it into."
+        },
+        "split_by_bank": {
+          "type": "boolean",
+          "description": "symbol: a unit per I/O bank, power in its own unit."
+        },
+        "only_used": {
+          "type": "boolean",
+          "description": "symbol: leave off I/O pins with no signal."
+        },
+        "signal_names": {
+          "type": "boolean",
+          "description": "symbol: name pins by their signal."
+        },
+        "reference": {
+          "type": "string",
+          "description": "symbol: the reference prefix (default U)."
+        },
+        "footprint": {
+          "type": "string",
+          "description": "symbol: the Footprint field, Library:Name."
+        },
+        "datasheet": {
+          "type": "string",
+          "description": "symbol: the Datasheet field."
+        }
+      },
+      "required": [
+        "project",
+        "csv"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "layout_reuse",
+    "title": "Reuse a past layout",
+    "write": true,
+    "description": "Place a chip's small parts the way they were placed round the same chip on another board (Tools > Reuse Past Layout in both apps). mode find (default, changes nothing): looks in the person's other projects, and at the other instances of the chip on this board, for boards holding the chip (same footprint, or the same value with as many pads) and answers each candidate: the board, its chip, how many of its cluster parts (decoupling capacitors, crystal and load capacitors, pull-ups, series resistors: every part of up to eight pads within radius of the chip that shares a net with it other than ground) match a part here wired to the same pins, which parts here would move where, the tracks and vias that would come along, the parts they would land on (overlaps), copper too close to other nets (conflicts) and what found no match. mode apply: applies candidate (the index from find, or {source, ref}; default the best) as apply_changes op reuse_layout, so it is one undoable change and can be proposed (propose: true) or dry run. The matching and the placement are the shared C++ core's; nothing is guessed.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "document": { "type": "string", "description": "The board: \"board\" or its path (default the board)." },
+        "ref": { "type": "string", "description": "The chip on this board whose layout to reuse (U3)." },
+        "mode": { "type": "string", "enum": ["find", "apply"], "description": "find (default) lists the candidates; apply applies one." },
+        "candidate": { "type": ["integer", "object"], "description": "apply: the index of a candidate from find, or {source: the board's name or document id, ref: the chip there}." },
+        "radius": { "type": "number", "description": "mm round the chip a part may sit on the other board and still belong to its cluster (6)." },
+        "routing": { "type": "boolean", "description": "false moves the parts only; by default the cluster's tracks and vias come along." },
+        "online": { "type": "boolean", "description": "false looks only at this board." },
+        "self": { "type": "boolean", "description": "false leaves out the other instances of the chip on this board." },
+        "projects": { "type": "array", "items": { "type": "string" }, "description": "Look only in these projects (ids)." },
+        "with_template": { "type": "boolean", "description": "find: include each candidate's template (pass it as apply_changes reuse_layout template to apply it later without searching)." },
+        "anyway": { "type": "boolean", "description": "apply: apply although parts would land on others." },
+        "propose": { "type": "boolean", "description": "apply: put it on a card the people accept or reject instead of applying it." },
+        "dry_run": { "type": "boolean", "description": "apply: say what would change and change nothing." }
+      },
+      "required": ["project", "ref"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "layout_candidates",
+    "title": "Layout candidates",
+    "write": true,
+    "description": "Auto Place run several ways and compared (Tools > Layout Candidates in both apps; Quilter-style candidates). mode find (default, changes nothing): places the board count ways (a seed changes the order the blocks go down in, and the spacing varies), scores each (ratsnest = mm left to route, crossings, routing congestion peak and overflow, clashes, parts off the board, area) and answers them best first with the board as it stands for comparison. mode apply places one candidate on the board (undoable; propose: true puts it on a card). mode branches saves the named candidates as branches of the project, each starting with that placement, so they can be routed side by side, compared with compare_versions and the chosen one merged. Call apply or branches with the same count, seed, spacing and parts as the find: the candidates are then the same.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board: \"board\" or its path (default the board)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "find",
+            "apply",
+            "branches"
+          ],
+          "description": "find (default) lists and scores; apply places one; branches saves some as branches."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 12,
+          "description": "How many candidates (4)."
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The first seed (1). Another seed gives other candidates."
+        },
+        "spacing": {
+          "type": "number",
+          "description": "Spacing between parts, mm (0.5); candidates vary it."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "object"
+            ]
+          },
+          "description": "Only these parts (references, or Auto Place's {ref, fixed, edge, side, near, group} objects). Default: every unlocked footprint."
+        },
+        "outline": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "[x0, y0, x1, y1] to place in when the board has no outline."
+        },
+        "fit": {
+          "type": "boolean",
+          "description": "Shrink the area to fit the parts (boards without an outline)."
+        },
+        "max_fill": {
+          "type": "number",
+          "description": "With fit: the share of the area the parts may cover (0.45)."
+        },
+        "weights": {
+          "type": "object",
+          "properties": {
+            "ratsnest": {
+              "type": "number"
+            },
+            "crossings": {
+              "type": "number"
+            },
+            "congestion": {
+              "type": "number"
+            },
+            "area": {
+              "type": "number"
+            }
+          },
+          "description": "How much each figure counts in the cost (each 1 by default, 0 to 10)."
+        },
+        "candidate": {
+          "type": "string",
+          "description": "apply: the candidate's name from find (A, B, ...)."
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "branches: the names to save ([\"A\", \"C\"])."
+        },
+        "with_placements": {
+          "type": "boolean",
+          "description": "find: include where each part goes in every candidate."
+        },
+        "propose": {
+          "type": "boolean",
+          "description": "apply: put it on a card the people accept or reject instead of applying it."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "apply: say what would change and change nothing."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "design_assertions",
+    "title": "Design assertions",
+    "write": true,
+    "description": "Unit tests for a board: checks that requirements carry, measured on the board by the engine and answered pass or fail with the number measured (Inspect > Requirements in both apps runs the same). One check per line: length NETS <= 50 mm; match NETS within 0.5 mm (longest minus shortest); impedance NETS 50 ohm +-10% (add diff for a pair); decap PARTS within 2 mm (every supply pin has a capacitor to ground that close); ir_drop NET <= 3 % at 1.5 A from U4 (or <= 50 mV); vias NETS <= 2; width NETS >= 0.5 mm; routed NETS (nothing left open, routed * for the whole board); distance Y1 U1 <= 5 mm. Nets are names, globs (DDR_DQ*) or class:Name. list: the requirements with an assertion and their last result. run: measure them all now (or one key) and keep the outcome with each requirement (status met or failed); strict: true answers an error when one fails, for a CI step. try: measure a text without keeping anything. parse: what the engine reads in a text. add: a new requirement with an assertion. set: give or change the assertion of a requirement. remove: take it off.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name."
+        },
+        "document": {
+          "type": "string",
+          "description": "The board to measure: \"board\" or its path (default the board)."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "run",
+            "try",
+            "parse",
+            "add",
+            "set",
+            "remove"
+          ],
+          "description": "list (default), run, try, parse, add, set or remove."
+        },
+        "key": {
+          "type": "string",
+          "description": "The requirement (REQ-3): run only it; set, remove; add: the key to give it."
+        },
+        "title": {
+          "type": "string",
+          "description": "add: one line saying what must hold."
+        },
+        "text": {
+          "type": "string",
+          "description": "add: the full requirement."
+        },
+        "assertion": {
+          "type": "string",
+          "description": "add, set, try, parse: the checks, one per line."
+        },
+        "strict": {
+          "type": "boolean",
+          "description": "run: fail the call when an assertion fails."
+        },
+        "keep": {
+          "type": "boolean",
+          "description": "run: false measures without keeping the outcome."
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "run: include the figure of every net or pin of each check."
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "hand_route",
+    "title": "Hand routing by the numbers",
+    "write": false,
+    "description": "Route a bus the way a layout engineer does, deciding it yourself: these read the board and answer exactly; none of them searches for a route or guesses. streets: the channels across a grid array (BGA) between its via rows, per layer: how many tracks fit, which nets use them, and which a supply ball's pour needs kept free (ref). planar_order: a bus between two parts (a, b) put in order before anything is drawn: where each net leaves each part, how many cross, the pin swaps inside the groups you allow (swap) that line both ends up, and a layer for each net so that none on a layer cross (layers, together, fixed). lanes: an ordered bundle of parallel tracks on one layer along a centre line (nets in lane order, layer, through, pitch or offsets); every clash with copper, holes, edges and the other lanes comes back in one answer, and when it fits the answer carries edits, the add_track edits to pass to apply_changes as they are. islands: after fill_zones, the pads and vias a pour no longer reaches, each with the shortest links that keep every clearance. tune: a preview of a tune_flight edit (a group of nets brought to one flight time, a byte to its strobe: nets, match or target_ps, area or stretches). Nothing is changed by this tool. Read get_design_guide topic routing first: it gives the order to use them in.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["streets", "planar_order", "lanes", "islands", "tune"], "description": "What to ask." },
+        "ref": { "type": "string", "description": "streets: the grid array, e.g. \"U2\"." },
+        "a": { "type": "string", "description": "planar_order: the part the bus starts at." },
+        "b": { "type": "string", "description": "planar_order: the part it ends at." },
+        "nets": { "type": "array", "items": {"type": "string"}, "description": "lanes: the nets in lane order (the first is the leftmost lane walking along through). planar_order: the bus (default: every signal net the two parts share). islands: only these nets. tune: the nets to match." },
+        "layer": { "type": "string", "description": "lanes: the copper layer the bundle runs on." },
+        "layers": { "type": "array", "items": {"type": "string"}, "description": "planar_order: the signal layers to hand out. streets: only these layers." },
+        "through": { "type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "lanes: the bundle's centre line, [[x, y], ...] in mm, from the end the nets start at to the end they finish at." },
+        "pitch": { "type": "number", "description": "lanes: mm between lane centres (default: the tightest the rules allow)." },
+        "offsets": { "type": "array", "items": {"type": "number"}, "description": "lanes: instead of pitch, each net's distance across the centre line in mm (negative to the left), to sit lanes on a part's streets." },
+        "width": { "type": "number", "description": "lanes, streets, planar_order, islands: track width in mm (default: the net class's)." },
+        "clearance": { "type": "number", "description": "streets, planar_order: the clearance to count tracks with (default: the net class's)." },
+        "ends": { "type": "object", "description": "lanes: {net: {from: [x, y], to: [x, y]}} to name a net's two ends instead of the nearest via or pad on the layer." },
+        "waypoints": { "type": "object", "description": "lanes: {net: {start: [[x, y], ...], end: [[x, y], ...]}}: points between a pad and its lane, walking from the pad (start) and from the lane (end)." },
+        "join": { "type": "string", "enum": ["auto", "early", "late"], "description": "lanes: where the 45 degree jog onto the lane goes: early (jog first, then straight: the way out of a via field), late (straight, then jog), auto (early inside a grid array)." },
+        "force": { "type": "boolean", "description": "lanes: offer the edits although there are clashes." },
+        "escape": { "type": "string", "enum": ["auto", "none"], "description": "lanes: auto (default) takes an end inside a grid array out by a street, in lane order, and fans it onto its lane; none leaves the way to you (waypoints)." },
+        "reach": { "type": "number", "description": "lanes: how far across from its via a net may take a street, in mm (default one ball pitch)." },
+        "couple_pairs": { "type": "boolean", "description": "lanes: run the two halves of a differential pair in neighbouring lanes at the pair's gap (default true)." },
+        "pair_tolerance_ps": { "type": "number", "description": "tune: how level the two halves of a pair must end (default 1)." },
+        "swap": { "description": "planar_order: {part: [[net, ...], ...]}, each list a group of nets whose pins on that part may trade places (a byte's data bits on an FPGA); or \"field\" for the parts' Swap Groups fields." },
+        "together": { "type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "planar_order: groups of nets that must share a layer (a byte with its strobes)." },
+        "fixed": { "type": "object", "description": "planar_order: {net: layer} for nets whose layer is already decided." },
+        "max_per_layer": { "type": "integer", "description": "planar_order: at most this many nets on one layer." },
+        "match": { "description": "tune: the net, or the pair [p, n], whose delay the others are tuned to." },
+        "target_ps": { "type": "number", "description": "tune: the delay to reach, instead of match." },
+        "tolerance_ps": { "type": "number", "description": "tune: how near is near enough (default 2)." },
+        "area": { "type": "array", "items": {"type": "number"}, "description": "tune: [x0, y0, x1, y1]; each net is tuned on its longest straight run inside it." },
+        "stretches": { "type": "object", "description": "tune: {net: {at: [x, y], to: [x, y], layer?}}, the stretch of each net to put its pattern on." },
+        "from": { "type": "string", "description": "tune: the driving part (default: found from the pins)." },
+        "to": { "type": "string", "description": "tune: the receiving part." }
+      },
+      "required": ["project", "action"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "footprint_libraries",
+    "title": "Footprint libraries (packed)",
+    "write": true,
+    "description": "The project's own footprint libraries (its .pretty folders and fp-lib-table rows): list them with their footprints, pack one as a single file, or unpack one into the project. A packed library is <Library>.pretty.zip, a ZIP of the library's .pretty folder with every footprint as KiCad writes it: one file to send, attach or keep, which the KiCad desktop app reads once unzipped. pack stores it with the project's exports and returns its download link (include_data: true also returns it as base64); unpack takes a packed file as base64, adds each footprint as a document of the project under <Library>.pretty/ and adds new libraries to fp-lib-table. Footprints that already exist are left alone and listed.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "action": { "type": "string", "enum": ["list", "pack", "unpack"], "description": "list (default), pack or unpack." },
+        "library": { "type": "string", "description": "pack: the library nickname. unpack: a new nickname for the library when the file holds one (default the .pretty folder's name in the file, else the file name)." },
+        "include_data": { "type": "boolean", "description": "pack: also return the packed file as base64." },
+        "data": { "type": "string", "description": "unpack: the packed file (.pretty.zip, or any ZIP of .pretty folders or .kicad_mod files) as base64." },
+        "file_name": { "type": "string", "description": "unpack: the packed file's name; its library name is used for .kicad_mod files outside a .pretty folder." }
+      },
+      "required": ["project"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "footprint_wizard",
+    "title": "Footprint wizard (IPC-7351B)",
+    "write": false,
+    "description": "The Footprint Wizard's IPC-7351B land pattern calculators: chip (R, C, L), gull wing (SOIC, SOP, TSSOP, SSOP, QFP), flat no-lead (QFN, DFN, SON, with an exposed pad) and BGA. Without wizard it lists each wizard with its parameters and defaults; with wizard and values (the package's min / max dimensions from the datasheet drawing, the density level M, N or L) it builds the footprint: pads from the IPC-7351B equations, Fab outline, silkscreen, courtyard, named the IPC way (e.g. SOIC127P600X175-8N). The footprint text goes on the board through apply_changes update_from_schematic's footprints, or the harness's parts.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "wizard": { "type": "string", "description": "The wizard's id from the list (ipc_chip, ipc_gullwing, ipc_nolead, ipc_bga) or its name." },
+        "values": { "type": "object", "description": "{parameter name: value} (or \"Page/Name\" when two pages share a name); lengths in mm. Parameters left out keep their defaults." },
+        "library": { "type": "string", "description": "The library nickname for the fpid the result names (default Wizard)." }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "part_from_datasheet",
+    "title": "Part from datasheet",
+    "write": false,
+    "description": "New Symbol / Footprint from Datasheet: reads a datasheet PDF (by its https address) and makes the part's KiCad symbol and footprint. It finds the packages the datasheet describes with their dimension tables (SOIC, SOP, QFP, QFN, DFN, LGA, SOT, BGA, DIP) and its pin tables (number, name, type), proposes the IPC-7351B footprint wizard and its values from the dimensions, and builds the symbol (pins grouped the KiCad way: supplies on top, ground at the bottom, ports and buses together) and the footprint. Values the datasheet does not give are estimated from JEDEC typicals and listed under estimated: check them with read_datasheet or view_datasheet and pass the real ones in values. Without package the best documented package is used; the result lists every package and pin list found, so call again with another. The symbol and footprint go into a design through apply_changes (update_from_schematic's footprints).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "description": "The https address of the datasheet PDF (find_datasheets lists a design's links)." },
+        "package": { "type": "string", "description": "The package to build, as the datasheet names it (e.g. LQFP48, VQFN-56, SOT-23-6)." },
+        "pin_list": { "type": ["integer", "string"], "description": "Which pin table to use (its index or label) when the datasheet has one per package." },
+        "pins": { "type": "array", "items": { "type": "object" }, "description": "Pins to use instead of the datasheet's: [{number, name, type}] with KiCad types (input, output, bidirectional, power_in, power_out, passive, open_collector, no_connect ...)." },
+        "wizard": { "type": "string", "description": "Footprint wizard to use instead of the proposed one: ipc_chip, ipc_gullwing, ipc_nolead, ipc_bga, ipc_sot or ipc_dip." },
+        "values": { "type": "object", "description": "{parameter name: value} overriding the wizard values read from the datasheet; lengths in mm." },
+        "name": { "type": "string", "description": "Symbol name (default the datasheet's part number)." },
+        "reference": { "type": "string", "description": "Reference designator prefix (default U)." },
+        "description": { "type": "string", "description": "The symbol's description." },
+        "footprint_name": { "type": "string", "description": "Footprint name (default KiCad library style, e.g. QFN-28-1EP_4x4mm_P0.4mm_EP2.6x2.6mm)." },
+        "library": { "type": "string", "description": "Footprint library nickname for the symbol's Footprint field (default Datasheet)." }
+      },
+      "required": ["url"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "enclosure_from_board",
+    "title": "Enclosure from board",
+    "write": false,
+    "description": "Tools > Enclosure from Board: a two-part case (base and lid) fitted to a board in one step. The walls follow the board outline at a gap; every mounting hole (MountingHole footprints, round holes on Edge.Cuts) gets a standoff in the base and a post in the lid, so one screw through the lid and the board into the standoff holds all three (screw size from the hole, length from the heights); the halves locate on a lip; the wall is opened in front of every connector or switch at the board edge and every part over it; heights come from the parts' 3D bodies (the tallest part on each side). Answers the plan: outside size, heights, holes with their screws, openings by reference and side, warnings. format step or stl also builds the case and returns a download (STEP: Base and Lid in the frame of the board's own STEP export; STL: laid out to print). part_studio: true adds it to the project as a part studio in Enclosure/ (needs edit rights).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
+        "document": { "type": "string", "description": "The board (its path from get_project); the project's board when omitted." },
+        "format": { "type": "string", "enum": ["plan", "step", "stl"], "description": "plan (default) answers the plan only; step or stl also writes the case as a file." },
+        "options": { "type": "object", "description": "Any of, in mm: wall (2), floor (2, also the lid's top), gap (0.5, board edge to wall), top_clearance (2, above the tallest part), bottom_clearance (1), min_standoff (3), lip (true), lip_height (2), lip_clearance (0.2), screw (\"auto\" from the hole, or M2, M2.5, M3, M4), lid_screws (true: lid posts with through holes), openings (true), opening_clearance (0.5), edge_reach (1: how close to the edge a part must be for an opening), vents (false: slots in the lid), vent_width (2), vent_pitch (4), skip (references whose opening is left out)." },
+        "recipe": { "type": "boolean", "description": "Also return the solids as the recipe both apps build: bodies, each a list of prisms and cylinders added or cut in order." },
+        "part_studio": { "type": "boolean", "description": "Add the case to the project as a part studio (Enclosure/<board>-enclosure.jpart) for Mechanical CAD and the cad_ tools." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -410,7 +2698,8 @@
         "plan": { "type": "boolean", "description": "Work the edits out first and draw each item once, at its final place, when the script ends or calls project.publish() (default true). false sends each batch as it is made." },
         "dry_run": { "type": "boolean", "description": "Run the script without changing anything: nobody sees it and nothing is stored. The answer is what the script printed, what it would change and anything the layout checks refuse. Work with dry_run: true until the output is clean, then run the same stored script once without it." },
         "keep_on_error": { "type": "boolean", "description": "Keep the edits made before a failure instead of taking them back (default false)." },
-        "timeout_s": { "type": "number", "description": "Time limit in seconds (default 180, at most 400)." }
+        "timeout_s": { "type": "number", "description": "Time limit in seconds (default 180, at most 400)." },
+        "pcb": { "type": "string", "description": "Which PCB the script works on, by its name or folder, when the project has several (required then: a script never falls back to the PCB an earlier call used). project.schematic() and project.board() are that PCB's; the answer names it under pcb. Combine with dry_run: true to try the script on that PCB without changing anything." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -420,14 +2709,20 @@
     "name": "review_design",
     "title": "Review against the checklists",
     "write": false,
-    "description": "Check a schematic sheet or the board against the house checklists (Andrew Greenberg's Actually Useful Schematics talk with his schematic and PCB layout checklists, and Graham Sutherland's schematic guidelines). On a sheet: supplies drawn as symbols that point the right way, useful supply names with their voltage range and current written down, named nets, global labels with a direction shape on stubs, wires before labels, wire crossings, labelled and described blocks, notes on connectors, switches and LEDs, the title block, symbols drawn by function not by package, values, capacitor voltage ratings (twice the rail), resistor dissipation, MOSFET body diodes, a bypass capacitor on every IC supply, signals that cross supply voltages, UART TX/RX, I2C and open-drain pull-ups, reset and enable default states, test points, programming access, input protection, the ERC, and MFR/MPN fields. On the board: bypass capacitors at their pins, power track widths and vias, ground planes on both sides with stitching, zone clearance, courtyards, test point access, reference designators on pads, the board's name, version and date on the silkscreen, three fiducials, and the DRC. Each finding names the rule, the parts and nets, and the call that fixes it; errors first. `passed` lists the rules with nothing against them and `manual` the checklist items only a person can judge. Run it after drawing a sheet or laying out a board and before reporting that a design is finished; a design is not finished while it has errors.",
+    "description": "Check a schematic sheet or the board against the house checklists (Andrew Greenberg's Actually Useful Schematics talk with his schematic and PCB layout checklists, and Graham Sutherland's schematic guidelines). On a sheet: supplies drawn as symbols that point the right way, useful supply names with their voltage range and current written down, named nets, global labels with a direction shape on stubs, wires before labels, wire crossings, labelled and described blocks, notes on connectors, switches and LEDs, the title block, symbols drawn by function not by package, values, capacitor voltage ratings (twice the rail), resistor dissipation, MOSFET body diodes, a bypass capacitor on every IC supply, signals that cross supply voltages, UART TX/RX, I2C and open-drain pull-ups, reset and enable default states, test points, programming access, input protection, the ERC, and MFR/MPN fields. On the board: bypass capacitors at their pins, power track widths and vias, ground planes on both sides with stitching, zone clearance, courtyards, test point access, reference designators on pads, the board's name, version and date on the silkscreen, three fiducials, and the DRC. Each finding names the rule, the parts and nets (its `items`, which are its evidence), the call that fixes it and its `severity`: critical (the board will not work or a part is damaged), warning (it may not work reliably) or note; style is never critical, and `critical` counts the ones that are. Errors first. On a sheet, `datasheets` lists every IC with its datasheet link and the net and voltage on each supply pin, and `datasheet_checks` what to hold each against with read_datasheet. `passed` lists the rules with nothing against them and `manual` the checklist items only a person can judge. Run it after drawing a sheet or laying out a board and before reporting that a design is finished; a design is not finished while it has errors.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name." },
         "document": { "type": "string", "description": "Which sheet (its path or file name), or \"board\"." },
         "level": { "type": "string", "enum": ["error", "warning", "note"], "description": "List only findings at least this serious (note, the default, lists all)." },
-        "rule": { "type": "string", "description": "List only one rule or family of rules, for example \"power\" or \"caps.voltage\"." }
+        "rule": { "type": "string", "description": "List only one rule or family of rules, for example \"power\" or \"caps.voltage\". \"reliability\" runs the reliability prediction instead of the checklists." },
+        "reliability": { "type": "object", "description": "Reliability / MTBF (rule \"reliability\"): a parts-count prediction (MIL-HDBK-217F method, SN 29500-style rates): FIT and MTBF of the board or sheet, the parts that limit it, findings for a missed target, hot spots and electrolytic wear-out.", "properties": {
+          "ambient_c": { "type": "number", "description": "Operating temperature in °C (default 40); a part's Temperature field overrides it." },
+          "environment": { "type": "string", "enum": ["ground_benign", "ground_fixed", "ground_mobile", "naval", "airborne", "automotive", "space"], "description": "Use environment (default ground_benign)." },
+          "mission_h": { "type": "number", "description": "Mission time in hours for the survival figure (default 5 years)." },
+          "target_mtbf_h": { "type": "number", "description": "Required MTBF in hours: an error when the prediction falls short." },
+          "overrides": { "type": "object", "additionalProperties": { "type": "number" }, "description": "Base failure rate in FIT per reference, from a datasheet or a vendor's reliability report." } } }
       },
       "required": ["project", "document"],
       "additionalProperties": false
@@ -457,12 +2752,28 @@
     "name": "get_run",
     "title": "Get run result",
     "write": false,
-    "description": "Wait for a run_python or apply_changes call that was still working when it answered (its answer had running: true and a run_id). Returns that call's result when it is finished, or running: true again with the time so far; then call get_run again. The work goes on by itself in the meantime and the people in the document see the edits arrive.",
+    "description": "Wait for a run_python or apply_changes call that was still working when it answered (its answer had running: true and a run_id). Returns that call's result when it is finished, or running: true again with the time so far, where the run is (progress: the router's pass, connections done and routed) and the last lines of its log; then call get_run again. cancel_run stops it. The work goes on by itself in the meantime and the people in the document see the edits arrive.",
     "input_schema": {
       "type": "object",
       "properties": {
         "run_id": { "type": "string", "description": "The run_id from the answer that said running: true." },
-        "wait_s": { "type": "integer", "description": "How long to wait for it this time, in seconds (default 45, at most 50)." }
+        "wait_s": { "type": "integer", "description": "How long to wait for it this time, in seconds (default 45, at most 50). 0 only looks: the answer comes at once with where the run is." },
+        "log_lines": { "type": "integer", "description": "How many of the last lines of the run's log to return while it is still working (default 12, at most 200)." }
+      },
+      "required": ["run_id"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "cancel_run",
+    "title": "Stop or cancel a run",
+    "write": false,
+    "description": "Stop a run_python or apply_changes call that is still working (its answer had running: true and a run_id). By default it is cancelled: an autoroute or a placement that is still computing lays nothing down, and a script's further edits are refused (edits it already made stay; undo_changes takes them back). With keep: true an autoroute stops and lays down the best state it has so far, checked against the rules like a full run. The run ends within about a second of its next step; call get_run for how it ended.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "run_id": { "type": "string", "description": "The run_id from the answer that said running: true." },
+        "keep": { "type": "boolean", "description": "true: stop and keep what is routed so far. Default false: cancel and change nothing more." }
       },
       "required": ["run_id"],
       "additionalProperties": false

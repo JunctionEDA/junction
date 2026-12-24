@@ -106,8 +106,11 @@ void SYMBOL_TREE_MODEL_ADAPTER::AddLibraries( SCH_BASE_FRAME* aFrame )
                         lib_node.AddItem( item );
                 }
 
+                RefreshLifecycle( lib_node );
                 lib_node.AssignIntrinsicRanks( m_shownColumns, false );
             };
+
+    FollowLifecycle();
 
     LIBRARY_MANAGER& manager = Pgm().GetLibraryManager();
 
@@ -151,6 +154,14 @@ void SYMBOL_TREE_MODEL_ADAPTER::AddLibraries( SCH_BASE_FRAME* aFrame )
         wxCHECK2( rowResult, continue );
 
         wxString libDescription = ( *rowResult )->Description();
+
+        // The tag each row of the chooser shows in front of its name (the web chooser's badge)
+        if( ( *rowResult )->Type() == wxS( "Database" ) )
+            SetLibraryOrigin( lib, wxS( "dblib" ) );
+        else if( ( *rowResult )->Scope() == LIBRARY_TABLE_SCOPE::PROJECT )
+            SetLibraryOrigin( lib, wxS( "project" ) );
+        else
+            SetLibraryOrigin( lib, wxS( "official" ) );
 
         std::vector<LIB_SYMBOL*> libSymbols = m_adapter->GetSymbols( lib );
 
@@ -252,7 +263,8 @@ bool SYMBOL_TREE_MODEL_ADAPTER::GetAttr( const wxDataViewItem& aItem, unsigned i
     {
         LIB_TREE_NODE* node = ToNode( aItem );
 
-        if( node && node->m_Type == LIB_TREE_NODE::TYPE::ITEM )
+        // Source group items (vendor parts) are not in any library to check
+        if( node && node->m_Type == LIB_TREE_NODE::TYPE::ITEM && !IsSourceLibId( node->m_LibId ) )
         {
             auto it = m_compatCache.find( node->m_LibId );
 
@@ -276,5 +288,9 @@ bool SYMBOL_TREE_MODEL_ADAPTER::GetAttr( const wxDataViewItem& aItem, unsigned i
 
 wxString SYMBOL_TREE_MODEL_ADAPTER::GenerateInfo( LIB_ID const& aLibId, int aUnit )
 {
-    return GenerateAliasInfo( m_adapter, aLibId, aUnit );
+    // A vendor part's details come from the chooser once its listing is known
+    if( IsSourceLibId( aLibId ) )
+        return wxEmptyString;
+
+    return GenerateAliasInfo( m_adapter, aLibId, aUnit ) + lifecycleInfo( aLibId );
 }

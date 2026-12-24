@@ -19,6 +19,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { netKind, pairName } from "../router/route";
+import { INTERFACES, pairInterface } from "./interfaces";
+export { INTERFACES, pairInterface };
 import { stackupOf, traceOn, widthFor, z0 } from "../router/impedance";
 import { feedDesign } from "../router/fieldsolve";
 import { boardSquareCorners } from "../router/corners";
@@ -137,33 +139,6 @@ export function ipcSpacing(volts: number, column: "B1" | "B2" | "B4" | "A6" | "A
 /** Routing rules of the common interfaces: z single-ended and zd differential impedance in ohm, skew within a pair,
  *  bus = match to the clock or strobe, max = longest run, all in mm; vias per track.  kicad_harness/physics.py has
  *  the same table with the notes (kh.calc.interface). */
-export const INTERFACES: Record<string, { z: number | null; zd: number | null; skew: number | null; bus: number | null; max: number | null; vias: number | null }> = {
-  usb2: { z: 45, zd: 90, skew: 1.27, bus: null, max: 300, vias: 4 }, usb3: { z: 45, zd: 90, skew: 0.13, bus: null, max: 140, vias: 2 },
-  hdmi: { z: 50, zd: 100, skew: 0.13, bus: 2.5, max: 100, vias: 2 }, displayport: { z: 50, zd: 100, skew: 0.13, bus: 2.5, max: 150, vias: 2 },
-  ethernet: { z: 50, zd: 100, skew: 1.27, bus: 2.5, max: 100, vias: 2 }, pcie: { z: 42.5, zd: 85, skew: 0.13, bus: null, max: 250, vias: 2 },
-  sata: { z: 50, zd: 100, skew: 0.13, bus: null, max: 140, vias: 2 }, mipi: { z: 50, zd: 100, skew: 0.13, bus: 1.0, max: 250, vias: 2 },
-  lvds: { z: 50, zd: 100, skew: 0.25, bus: 2.5, max: 300, vias: 2 }, can: { z: null, zd: 120, skew: null, bus: null, max: null, vias: null }, rs485: { z: null, zd: 120, skew: null, bus: null, max: null, vias: null },
-  sdram: { z: 50, zd: null, skew: null, bus: 10, max: 150, vias: 2 }, ddr1: { z: 50, zd: 100, skew: 0.65, bus: 1.27, max: 150, vias: 2 }, ddr2: { z: 50, zd: 100, skew: 0.25, bus: 0.65, max: 125, vias: 2 },
-  ddr3: { z: 40, zd: 80, skew: 0.13, bus: 0.5, max: 100, vias: 2 }, ddr4: { z: 40, zd: 80, skew: 0.13, bus: 0.25, max: 100, vias: 2 }, ddr5: { z: 40, zd: 75, skew: 0.13, bus: 0.13, max: 75, vias: 2 },
-  lpddr4: { z: 40, zd: 80, skew: 0.13, bus: 0.25, max: 50, vias: 2 }, emmc: { z: 50, zd: null, skew: null, bus: 2.5, max: 100, vias: 2 }, sd: { z: 50, zd: null, skew: null, bus: 2.5, max: 100, vias: 2 },
-  qspi: { z: 50, zd: null, skew: null, bus: 2.5, max: 50, vias: 2 }, spi: { z: null, zd: null, skew: null, bus: null, max: 150, vias: null }, i2c: { z: null, zd: null, skew: null, bus: null, max: null, vias: null },
-  i2s: { z: null, zd: null, skew: null, bus: 5, max: 150, vias: null }, jtag: { z: null, zd: null, skew: null, bus: null, max: 150, vias: null }, rf: { z: 50, zd: null, skew: null, bus: null, max: null, vias: 0 },
-};
-/** The interface a differential pair belongs to, from its name; "" when the name does not say. */
-export function pairInterface(name: string): string {
-  const n = name.toUpperCase();
-  if (/SS[TR]X|USB3|USB_?SS/.test(n)) return "usb3";
-  if (/HDMI|TMDS/.test(n)) return "hdmi";
-  if (/(^|_)E?DP\d?_?(ML|LANE|AUX|TX)|DISPLAYPORT/.test(n)) return "displayport";
-  if (/PCIE|PEX|(^|_)PE[TR]|SGMII/.test(n)) return "pcie";
-  if (/SATA/.test(n)) return "sata";
-  if (/CSI|DSI|MIPI/.test(n)) return "mipi";
-  if (/LVDS/.test(n)) return "lvds";
-  if (/MDI|ETH|ENET|(^|_)T[RD]D?\d?_?$|(^|_)RD\d?_?$|PHY_?[TR]X/.test(n)) return "ethernet";
-  if (/DQS|(^|_)CK\d?_?$|DDR|MEM_?CLK/.test(n)) return "ddr3";
-  if (/USB|(^|_)U?D_?$|(^|_)D[PM]?_?$/.test(n)) return "usb2";
-  return "";
-}
 /** The memory and card buses whose lines are matched to a clock or strobe: how to tell the bus, its clock and its data. */
 const BUSES: { name: string; iface: string; bus: RegExp; clk: RegExp; data: RegExp }[] = [
   { name: "eMMC", iface: "emmc", bus: /^(E?MMC\d*)[_.]/i, clk: /^(CLK|CK|SCK)$/i, data: /^(D|DAT|DATA)\d$|^CMD$|^DS$/i },
@@ -250,9 +225,18 @@ function survey(doc: any, P: any, k: any) {
   const refLayers = (layer: string) => { const i = copper.indexOf(layer); return i < 0 ? [] : [copper[i - 1], copper[i + 1]].filter(Boolean) as string[]; };
   const nearestStitch = (x: number, y: number, skip?: Stitch) => { let d = Infinity; for (const s of stitches) { if (skip && Math.abs(s.x - skip.x) < 1e-6 && Math.abs(s.y - skip.y) < 1e-6) continue; d = Math.min(d, Math.hypot(s.x - x, s.y - y)); } return d; };
   /** Walk a track in steps: fn(x, y) at each. */
-  const walk = (c: any, step: number, fn: (x: number, y: number) => void) => {
+  const walk = (c: any, step: number, fn: (x: number, y: number, len: number) => void) => {
+    // samples every `step` along the whole path (an arc is many short chords: one sample per chord would count each
+    // of them as a full step, and the walked length would come out several times the track's)
     const pts: Pt[] = c.shape.t === "seg" ? [c.shape.a, c.shape.b] : c.shape.pts;
-    for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]); const n = Math.max(1, Math.round(L / step)); for (let j = 0; j < n; j++) { const t = (j + 0.5) / n; fn(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t); } }
+    let total = 0; for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (!(total > 0)) { if (pts.length) fn(pts[0][0], pts[0][1], 0); return; }
+    const n = Math.max(1, Math.round(total / step)); const d = total / n; let next = d / 2, at = 0;
+    for (let i = 1; i < pts.length && next <= total; i++) {
+      const a = pts[i - 1], b = pts[i]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      while (next <= at + L + 1e-12 && next <= total) { const t = L > 0 ? (next - at) / L : 0; fn(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, d); next += d; }
+      at += L;
+    }
   };
   const tracksOf = new Map<string, any[]>(); for (const t of tracks) { if (!t.net) continue; const e = tracksOf.get(t.net) || []; tracksOf.set(t.net, e); e.push(t); }
   const viasOf = new Map<string, any[]>(); for (const v of vias) { if (!v.net) continue; const e = viasOf.get(v.net) || []; viasOf.set(v.net, e); e.push(v); }
@@ -398,10 +382,10 @@ export function reviewPhysics(doc: any, P: any, k: any, settings: any, add: Add)
       for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) { if (Math.hypot(ends[i].p[0] - ends[j].p[0], ends[i].p[1] - ends[j].p[1]) > 1e-3) continue; const dot = ends[i].d[0] * ends[j].d[0] + ends[i].d[1] * ends[j].d[1]; if (dot > -0.7 && dot < 0.999) sharp++; }   // the two legs make less than 135 degrees
       if (sharp) items.push(`${sharp} sharp corner${sharp > 1 ? "s" : ""}: bend an RF track at 135 degrees or in an arc`);
       // ground under it and a fence beside it
-      let n = 0, noRef = 0, noFence = 0; let first: Pt | null = null;
-      for (const t of segs) { const refs = S.refLayers(Array.from(t.layers as Set<string>)[0]); S.walk(t, 0.5, (x, y) => { n++; if (antRegions.some((b) => inBox(b, x, y))) return;      // the last of the feed, inside the antenna's clear area, is part of the antenna
-          if (refs.length && !refs.some((l) => S.pourAt(x, y, l) === "gnd")) { noRef++; if (!first) first = [x, y]; } if (S.nearestStitch(x, y) > Math.max(pitch, 2.5)) noFence++; }); }
-      if (gz && noRef * 0.5 > 0.5 && first) { items.push(`${r2(noRef * 0.5)} mm of its ${r2(L)} mm has no ground under it on the next layer, first near ${at(first[0], first[1])}`); level = "error"; }
+      let n = 0, noRefLen = 0, noFence = 0; let first: Pt | null = null;
+      for (const t of segs) { const refs = S.refLayers(Array.from(t.layers as Set<string>)[0]); S.walk(t, 0.5, (x, y, len) => { n++; if (antRegions.some((b) => inBox(b, x, y))) return;      // the last of the feed, inside the antenna's clear area, is part of the antenna
+          if (refs.length && !refs.some((l) => S.pourAt(x, y, l) === "gnd")) { noRefLen += len; if (!first) first = [x, y]; } if (S.nearestStitch(x, y) > Math.max(pitch, 2.5)) noFence++; }); }
+      if (gz && noRefLen > 0.5 && first) { items.push(`${r2(noRefLen)} mm of its ${r2(L)} mm has no ground under it on the next layer, first near ${at(first[0], first[1])}`); level = "error"; }
       if (twoGround && L > 3 && noFence > n * 0.3) items.push(`no ground via within ${Math.max(pitch, 2.5)} mm along ${Math.round(100 * noFence / n)} % of it: fence it (board.fence_net("${name}"))`);
       if (items.length) add("rf.feed", level, `RF net ${name} (${r2(L)} mm).`, items);
       const pads = padsOf.get(net) || [];

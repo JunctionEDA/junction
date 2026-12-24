@@ -682,26 +682,33 @@ SEG::ecoord SEG::SquaredDistance( const VECTOR2I& aP ) const
     VECTOR2<ecoord> ab( ecoord( B.x ) - A.x, ecoord( B.y ) - A.y );
     VECTOR2<ecoord> ap( ecoord( aP.x ) - A.x, ecoord( aP.y ) - A.y );
 
-    ecoord e = ap.Dot( ab );
+    auto squaredNorm = []( const VECTOR2L& aVector ) -> ecoord
+    {
+        KI_INT128 value = DotWide( aVector, aVector );
+        return value > std::numeric_limits<ecoord>::max()
+                ? std::numeric_limits<ecoord>::max() : static_cast<ecoord>( value );
+    };
+
+    KI_INT128 e = DotWide( ap, ab );
 
     if( e <= 0 )
-        return ap.SquaredEuclideanNorm();
+        return squaredNorm( ap );
 
-    ecoord f = ab.SquaredEuclideanNorm();
+    KI_INT128 f = DotWide( ab, ab );
 
     if( e >= f )
     {
         VECTOR2<ecoord> bp( ecoord( aP.x ) - B.x, ecoord( aP.y ) - B.y );
 
-        return bp.Dot( bp );
+        return squaredNorm( bp );
     }
 
     // Lagrange identity keeps the small result free of cancellation
     const double cross = ToDouble( CrossWide( ab, ap ) );
-    const double g = cross * cross / double( f );
+    const double g = cross * cross / ToDouble( f );
 
-    if( !( g >= 0 ) || g > static_cast<double>( std::numeric_limits<ecoord>::max() ) )
-        return 0;
+    if( !( g >= 0 ) || g >= static_cast<double>( std::numeric_limits<ecoord>::max() ) )
+        return std::numeric_limits<ecoord>::max();
 
     return KiROUND<double, ecoord>( g );
 }

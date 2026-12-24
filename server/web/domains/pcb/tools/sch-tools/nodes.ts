@@ -1,7 +1,7 @@
 import type { Box, Pt } from "./types";
 import { tFrom } from "./orient";
-import { K, atOf, kid, kids, str } from "./state";
-import { deep, r4 } from "./util";
+import { K, S, atOf, kid, kids, str, num } from "./state";
+import { deep, r4, replaceKid } from "./util";
 
 // ---------------------------------------------------------------- node builders (KiCad 9 file shapes)
 export const fontNode = (size: number): SNode => ["font", ["size", size, size]];
@@ -13,6 +13,16 @@ export function labelJustify(kind: string, rot: number): SNode {
   const right = rot === 180 || rot === 270;
   return kind === "label" || kind === "text" ? ["justify", right ? "right" : "left", "bottom"] : ["justify", right ? "right" : "left"];
 }
+/**
+ * SCH_IO_KICAD_SEXPR::saveField: (property "Name" "Value" (at x y a)), (hide yes) when hidden, then always
+ * (show_name yes|no) and (do_not_autoplace yes|no), then the effects.
+ */
+export function fieldNode(name: string, value: string, at: SNode, o: { hidden?: boolean; showName?: boolean; noAutoplace?: boolean; effects: SNode }): SNode {
+  const n: SNode = ["property", name, value, at];
+  if (o.hidden) n.push(["hide", "yes"]);
+  n.push(["show_name", o.showName ? "yes" : "no"], ["do_not_autoplace", o.noAutoplace ? "yes" : "no"], o.effects);
+  return n;
+}
 export function labelNode(kind: string, text: string, p: Pt, rot: number): SNode {
   rot = ((Math.round(rot || 0) % 360) + 360) % 360;
   const at: SNode = ["at", r4(p[0]), r4(p[1]), rot];
@@ -22,7 +32,7 @@ export function labelNode(kind: string, text: string, p: Pt, rot: number): SNode
   if (kind === "global_label") n.push(["fields_autoplaced", "yes"]);
   n.push(["effects", fontNode(1.27), labelJustify(kind, rot)], ["uuid", K.newUuid()]);
   // KiCad always stores the intersheet-refs field on global labels
-  if (kind === "global_label") n.push(["property", "Intersheetrefs", "${INTERSHEET_REFS}", ["at", r4(p[0]), r4(p[1]), 0], ["hide", "yes"], ["effects", fontNode(1.27), ["justify", "left"]]]);
+  if (kind === "global_label") n.push(fieldNode("Intersheetrefs", "${INTERSHEET_REFS}", ["at", r4(p[0]), r4(p[1]), 0], { hidden: true, effects: ["effects", fontNode(1.27), ["justify", "left"]] }));
   return n;
 }
 // Sheet-level graphic shapes (sch_io_kicad_sexpr_common.cpp formatRect/Circle/Arc/Poly): stroke, fill, then the uuid.
@@ -73,26 +83,63 @@ export function textBoxNode(text: string, a: Pt, b: Pt): SNode {
 // Hierarchical sheet (sch_io_kicad_sexpr.cpp saveSheet): flags, 6 mil solid border, transparent fill, uuid,
 // then the Sheetname / Sheetfile fields where SCH_SHEET::AutoplaceFields puts them for a horizontal sheet:
 // margin = round(border/2) + 4 IU + text size × 0.5 (name, above) or × 0.4 (file, below).
-export const SHEET_BORDER = 0.1524, SHEET_NAME_OFF = r4(SHEET_BORDER / 2 + 0.000004 + 1.27 * 0.5), SHEET_FILE_OFF = r4(SHEET_BORDER / 2 + 0.000004 + 1.27 * 0.4);
+export const SHEET_BORDER = 0.1524, SHEET_NAME_OFF = r4(SHEET_BORDER / 2 + 0.0004 + 1.27 * 0.5), SHEET_FILE_OFF = r4(SHEET_BORDER / 2 + 0.0004 + 1.27 * 0.4);
+/**
+ * SCH_SHEET::AutoplaceFields on a sheet node: border margin = KiROUND(pen / 2) + 4 IU, then the larger text
+ * dimension x 0.5 (name) or x 0.4 (file). A sheet whose pins are all on the top / bottom edges
+ * (IsVerticalOrientation) reads upwards: the name left of the left edge, the file right of the right edge, both
+ * from the bottom corner; otherwise the name sits above the top-left corner and the file below the bottom-left.
+ */
+export function autoplaceSheetFields(node: SNode, defaultLineWidth = SHEET_BORDER) {
+  const at = kid(node, "at"), sz = kid(node, "size"); if (!at || !sz) return;
+  const x = num(at[1]), y = num(at[2]), w = num(sz[1]), h = num(sz[2]);
+  let leftRight = 0, topBottom = 0;
+  for (const pin of kids(node, "pin")) { const a = ((num((kid(pin, "at") || [])[3]) % 360) + 360) % 360; if (a === 90 || a === 270) topBottom++; else leftRight++; }
+  const vertical = topBottom > 0 && leftRight === 0;
+  const st = kid(node, "stroke"), sw = st ? num((kid(st, "width") || [])[1]) : 0, pen = sw > 0 ? sw : defaultLineWidth;
+  const border = Math.round(pen / 2 * 1e4) / 1e4 + 0.0004;
+  for (const pr of kids(node, "property")) {
+    const name = str(pr[1]); if (name !== "Sheetname" && name !== "Sheetfile") continue;
+    let ef = kid(pr, "effects"); if (!ef) { ef = ["effects", fontNode(1.27)]; pr.push(ef); }
+    const fs = kid(kid(ef, "font") || [], "size"), ts = fs ? Math.max(num(fs[1]), num(fs[2])) : 1.27;
+    const margin = border + Math.round(ts * (name === "Sheetname" ? 0.5 : 0.4) * 1e4) / 1e4;
+    const pos = name === "Sheetname" ? (vertical ? [x - margin, y + h] : [x, y - margin]) : (vertical ? [x + w + margin, y + h] : [x, y + h + margin]);
+    replaceKid(pr, ["at", r4(pos[0]), r4(pos[1]), vertical ? 90 : 0]);
+    replaceKid(ef, ["justify", "left", name === "Sheetname" ? "bottom" : "top"]);
+  }
+}
 /**
  * SCH_DRAWING_TOOLS::sizeSheet: the sheet keeps its first corner and grows toward the cursor only, at least
  * MIN_SHEET_WIDTH x MIN_SHEET_HEIGHT (500 x 150 mil), its far corner on the nearest grid point but never rounded
  * inside the minimum.
  */
-export function sheetCorner(p0: Pt, cur: Pt, grid: number): Pt {
-  const g = grid > 0 ? grid : 1.27, minW = 12.7, minH = 3.81;
+export function sheetCorner(p0: Pt, cur: Pt, grid: number, gridY?: number): Pt {
+  const g = grid > 0 ? grid : 1.27, gY = gridY && gridY > 0 ? gridY : g, minW = 12.7, minH = 3.81;   // GAL::GetGridSize: X and Y
   const w = Math.max(cur[0] - p0[0], minW), h = Math.max(cur[1] - p0[1], minH);
-  let gx = Math.round((p0[0] + w) / g) * g, gy = Math.round((p0[1] + h) / g) * g;
+  let gx = Math.round((p0[0] + w) / g) * g, gy = Math.round((p0[1] + h) / gY) * gY;
   if (gx - p0[0] < minW - 1e-9) gx += g;
-  if (gy - p0[1] < minH - 1e-9) gy += g;
+  if (gy - p0[1] < minH - 1e-9) gy += gY;
   return [r4(gx), r4(gy)];
+}
+/** A "#RRGGBB" / "#RRGGBBAA" preference colour as the file's (color r g b a); null when unset (COLOR4D::UNSPECIFIED). */
+export function hexColorNode(hex: string | null | undefined): SNode | null {
+  const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(String(hex || "").trim()); if (!m) return null;
+  const v = parseInt(m[1], 16), a = m[2] ? parseInt(m[2], 16) / 255 : 1;
+  return ["color", (v >> 16) & 255, (v >> 8) & 255, v & 255, +a.toFixed(4)];
 }
 export function sheetNode(a: Pt, b: Pt, name: string, file: string): SNode {
   const [x0, y0, x1, y1] = corners(a, b);
+  // DrawSheet: SetBorderColor( default_sheet_border_color ), SetBackgroundColor( default_sheet_background_color ):
+  // Preferences > Schematic Editor > Editing Options > Defaults for New Objects (unset: the theme's)
+  const border = hexColorNode(S.sheetBorder), back = hexColorNode(S.sheetBackground);
+  // SetBorderWidth( MilsToIU( default_line_thickness ) ) (Preferences > Schematic Editor > Editing Options), and the
+  // fields AutoplaceFields puts KiROUND( GetPenWidth() / 2 ) + 4 IU off the border
+  const mils = Number(S.defaultLineThickness), bw = Number.isFinite(mils) && mils > 0 ? r4(mils * 0.0254) : SHEET_BORDER;
+  const margin = Math.round(bw / 2 * 1e4) / 1e4 + 0.0004, nameOff = bw === SHEET_BORDER ? SHEET_NAME_OFF : r4(margin + 1.27 * 0.5), fileOff = bw === SHEET_BORDER ? SHEET_FILE_OFF : r4(margin + 1.27 * 0.4);
   return ["sheet", ["at", x0, y0], ["size", r4(x1 - x0), r4(y1 - y0)], ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"], ["dnp", "no"], ["fields_autoplaced", "yes"],
-    ["stroke", ["width", SHEET_BORDER], ["type", "solid"]], ["fill", ["color", 0, 0, 0, 0]], ["uuid", K.newUuid()],
-    ["property", "Sheetname", name, ["at", x0, r4(y0 - SHEET_NAME_OFF), 0], ["effects", fontNode(1.27), ["justify", "left", "bottom"]]],
-    ["property", "Sheetfile", file, ["at", x0, r4(y1 + SHEET_FILE_OFF), 0], ["effects", fontNode(1.27), ["justify", "left", "top"]]]];
+    ["stroke", ["width", bw], ["type", "solid"], ...(border ? [border] : [])], ["fill", back || ["color", 0, 0, 0, 0]], ["uuid", K.newUuid()],
+    fieldNode("Sheetname", name, ["at", x0, r4(y0 - nameOff), 0], { effects: ["effects", fontNode(1.27), ["justify", "left", "bottom"]] }),
+    fieldNode("Sheetfile", file, ["at", x0, r4(y1 + fileOff), 0], { effects: ["effects", fontNode(1.27), ["justify", "left", "top"]] })];
 }
 // Sheet pin on one side of the sheet: SCH_SHEET_PIN::SetSide picks the spin style (left edge reads
 // rightwards = justify left, right edge leftwards = justify right, top like right, bottom like left)
@@ -115,22 +162,22 @@ export function tableNode(a: Pt, b: Pt, rows: number, cols: number, grid: number
  *  5 x 2 grid steps and rounded to the grid.  Integer schematic IU (100 nm) like KiCad, so the cuts land alike.
  *  `textSize` is the schematic's m_DefaultTextSize (Schematic Setup > Formatting), 1.27 mm when not given. */
 export const DEFAULT_TEXT_SIZE = 1.27;
-export function drawTableSize(origin: Pt, cur: Pt, grid: number, textSize = DEFAULT_TEXT_SIZE): { rows: number; cols: number; cw: number; ch: number } {
-  const IU = 10000, iu = (v: number) => Math.round(v * IU), g = iu(grid > 0 ? grid : 1.27), fs = Math.max(1, iu(textSize > 0 ? textSize : DEFAULT_TEXT_SIZE));
+export function drawTableSize(origin: Pt, cur: Pt, grid: number, textSize = DEFAULT_TEXT_SIZE, gridY?: number): { rows: number; cols: number; cw: number; ch: number } {
+  const IU = 10000, iu = (v: number) => Math.round(v * IU), g = iu(grid > 0 ? grid : 1.27), gY = gridY && gridY > 0 ? iu(gridY) : g, fs = Math.max(1, iu(textSize > 0 ? textSize : DEFAULT_TEXT_SIZE));
   const dx = iu(cur[0]) - iu(origin[0]), dy = iu(cur[1]) - iu(origin[1]);
   const cols = Math.max(1, Math.trunc(dx / (fs * 15))), rows = Math.max(1, Math.trunc(dy / (fs * 2)));
-  let cw = Math.max(g * 5, Math.trunc(dx / cols)), ch = Math.max(g * 2, Math.trunc(dy / rows));
-  cw = Math.round(cw / g) * g; ch = Math.round(ch / g) * g;
+  let cw = Math.max(g * 5, Math.trunc(dx / cols)), ch = Math.max(gY * 2, Math.trunc(dy / rows));   // gridSize.x / gridSize.y
+  cw = Math.round(cw / g) * g; ch = Math.round(ch / gY) * gY;
   return { rows, cols, cw: r4(cw / IU), ch: r4(ch / IU) };
 }
 /** The new table; each cell's text size is the default text size (cell->SetTextSize( m_DefaultTextSize )). */
-export function drawTableNode(origin: Pt, cur: Pt, grid: number, textSize = DEFAULT_TEXT_SIZE): SNode {
-  const z = drawTableSize(origin, cur, grid, textSize);
+export function drawTableNode(origin: Pt, cur: Pt, grid: number, textSize = DEFAULT_TEXT_SIZE, gridY?: number): SNode {
+  const z = drawTableSize(origin, cur, grid, textSize, gridY);
   return tableGridNode(origin, z.rows, z.cols, z.cw, z.ch, textSize > 0 ? textSize : DEFAULT_TEXT_SIZE);
 }
 /** The preview of the table being drawn: its outline and the row / column lines, as segments. */
-export function drawTableLines(origin: Pt, cur: Pt, grid: number, textSize = DEFAULT_TEXT_SIZE): number[][] {
-  const z = drawTableSize(origin, cur, grid, textSize), [x0, y0] = origin, x1 = x0 + z.cols * z.cw, y1 = y0 + z.rows * z.ch, out: number[][] = [];
+export function drawTableLines(origin: Pt, cur: Pt, grid: number, textSize = DEFAULT_TEXT_SIZE, gridY?: number): number[][] {
+  const z = drawTableSize(origin, cur, grid, textSize, gridY), [x0, y0] = origin, x1 = x0 + z.cols * z.cw, y1 = y0 + z.rows * z.ch, out: number[][] = [];
   for (let r = 0; r <= z.rows; r++) out.push([x0, y0 + r * z.ch, x1, y0 + r * z.ch]);
   for (let c = 0; c <= z.cols; c++) out.push([x0 + c * z.cw, y0, x0 + c * z.cw, y1]);
   return out;
@@ -197,11 +244,34 @@ export function flagFieldAt(p: Pt, rot: number): SNode {
     : rot === 270 ? [FLAG_LENGTH, -(FLAG_SYMBOL + FLAG_MARGIN)] : [FLAG_SYMBOL + FLAG_MARGIN, -FLAG_LENGTH];
   return ["at", r4(p[0] + off[0]), r4(p[1] + off[1]), rot === 90 || rot === 270 ? 90 : 0];
 }
+/**
+ * SCH_DIRECTIVE_LABEL::AutoplaceFields: margin = the text offset (× 1.5 for an italic label), symbol width = the 20 mil
+ * symbol (doubled for a diamond or a rectangle), origin = the pin length.  Each field with text goes beside the flag
+ * for the label's spin, left-justified, and the next one a text height + margin nearer the connection point.
+ */
+export function placeFlagFields(node: SNode) {
+  const at = kid(node, "at"); if (!at) return;
+  const x = num(at[1]), y = num(at[2]), rot = ((Math.round(num(at[3]) || 0) % 360) + 360) % 360, ef = K.effectsOf(node);
+  const lenN = kid(node, "length"), shapeN = kid(node, "shape"), shape = shapeN ? str(shapeN[1]) : "round";
+  let margin = K.schFormat.textOffsetRatio * ef.size; if (ef.italic) margin *= 1.5;
+  const symbolWidth = shape === "diamond" || shape === "rectangle" ? 2 * FLAG_SYMBOL : FLAG_SYMBOL;
+  let origin = lenN ? num(lenN[1]) : FLAG_LENGTH;
+  for (const pr of kids(node, "property")) {
+    if (str(pr[2]) === "") continue;
+    const off = rot === 180 ? [symbolWidth + margin, origin] : rot === 90 ? [-origin, -(symbolWidth + margin)] : rot === 270 ? [origin, -(symbolWidth + margin)] : [symbolWidth + margin, -origin];
+    const a: SNode = ["at", r4(x + off[0]), r4(y + off[1]), rot === 90 || rot === 270 ? 90 : 0];
+    const i = pr.findIndex((c) => Array.isArray(c) && c[0] === "at"); if (i >= 0) pr[i] = a; else pr.splice(3, 0, a);
+    let fe = kid(pr, "effects"); if (!fe) { fe = ["effects", fontNode(1.27)]; pr.push(fe); }
+    const j = kid(fe, "justify"), rest = j ? j.slice(1).filter((v) => v !== "left" && v !== "right") : [];
+    const ji = fe.findIndex((c) => Array.isArray(c) && c[0] === "justify"); if (ji >= 0) fe[ji] = ["justify", "left", ...rest]; else fe.push(["justify", "left", ...rest]);
+    origin -= K.effectsOf(pr).size + margin;
+  }
+}
 export function classLabelNode(name: string, p: Pt, rot: number): SNode {
   rot = ((Math.round(rot || 0) % 360) + 360) % 360;
   return ["netclass_flag", "", ["length", FLAG_LENGTH], ["shape", "round"], ["at", r4(p[0]), r4(p[1]), rot], ["fields_autoplaced", "yes"],
     ["effects", fontNode(1.27), ["justify", "left", "bottom"]], ["uuid", K.newUuid()],
-    ["property", "Netclass", name, flagFieldAt(p, rot), ["effects", fontNode(1.27), ["justify", "left", "bottom"]]]];
+    fieldNode("Netclass", name, flagFieldAt(p, rot), { effects: ["effects", fontNode(1.27), ["justify", "left", "bottom"]] })];
 }
 export const MANDATORY = ["Reference", "Value", "Footprint", "Datasheet", "Description"];
 export function symbolNode(doc: KDoc, libId: string, p: Pt, rot: number, mirror?: string): SNode {
@@ -221,15 +291,81 @@ export function symbolNode(doc: KDoc, libId: string, p: Pt, rot: number, mirror?
     if (name === "Reference") val = (val || "U") + "?";                       // the desktop annotates
     else if (name === "Value" && !val) val = libId.split(":").pop() as string;
     const [lx, ly, lr] = lp ? atOf(lp) : [0, 0, 0]; const [px, py] = tf(lx, ly);
-    const out: SNode = ["property", name, val, ["at", px, py, lr || 0]];
     const h = lp && kid(lp, "hide");
     const hidden = lp ? (h ? str(h[1]) !== "no" : lp.includes("hide")) : name !== "Reference" && name !== "Value";
-    if (hidden) out.push(["hide", "yes"]);
-    const ef = lp && kid(lp, "effects"); out.push(ef ? deep(ef) : ["effects", fontNode(1.27)]);
-    return out;
+    const flag = (key: string): boolean => { const f = lp && kid(lp, key); return !!f && (f.length < 2 || str(f[1]) !== "no"); };
+    const ef = lp && kid(lp, "effects");
+    return fieldNode(name, val, ["at", px, py, lr || 0], { hidden, showName: flag("show_name"), noAutoplace: flag("do_not_autoplace"), effects: ef ? deep(ef) : ["effects", fontNode(1.27)] });
   };
   for (const name of MANDATORY) n.push(prop(name, fromLib(name)));
   for (const lp of libProps) if (!MANDATORY.includes(str(lp[1]))) n.push(prop(str(lp[1]), lp));
   if (lib) for (const sub of kids(lib, "symbol")) for (const pin of kids(sub, "pin")) { const nn = kid(pin, "number"); n.push(["pin", str(nn ? nn[1] : ""), ["uuid", K.newUuid()]]); }
   return n;
+}
+
+// ---------------------------------------------------------------- SCH_LABEL_BASE::SetLabelShape
+const shapeOfLabel = (n: SNode): string => str((kid(n, "shape") || [])[1]);
+const modified = (doc: KDoc, it: KItem, node: SNode): KChange => ({ id: it.id, kind: "MODIFIED", typeName: K.typeNameOf(it), sexpr: K.serializeItem(doc, { kind: it.kind, node }) });
+const sheetFileOf = (n: SNode): string => str((kids(n, "property").find((p) => str(p[1]) === "Sheetfile" || str(p[1]) === "Sheet file") || [])[2]);
+/** The hierarchical labels of `text` in the document given `shape` (not the ones in `skip`). */
+export function hierLabelShapeChanges(doc: KDoc, text: string, shape: string, skip?: Set<string>): KChange[] {
+  const out: KChange[] = [];
+  for (const it of doc.items.values()) {
+    if (it.kind !== "hierarchical_label" || (skip && skip.has(it.id)) || str(it.node[1]) !== text || shapeOfLabel(it.node) === shape) continue;
+    const n = deep(it.node) as SNode, s = kid(n, "shape"); if (s) s[1] = shape; else n.splice(2, 0, ["shape", shape]);
+    out.push(modified(doc, it, n));
+  }
+  return out;
+}
+/** The sheet pins of `text` given `shape` on the sheet symbols `use` accepts (by their Sheetfile). */
+export function sheetPinShapeChanges(doc: KDoc, use: (sheetFile: string, item: KItem) => boolean, text: string, shape: string): KChange[] {
+  const out: KChange[] = [];
+  for (const it of doc.items.values()) {
+    if (it.kind !== "sheet" || !use(sheetFileOf(it.node), it)) continue;
+    if (!kids(it.node, "pin").some((p) => str(p[1]) === text && str(p[2]) !== shape)) continue;
+    const n = deep(it.node) as SNode; for (const p of kids(n, "pin")) if (str(p[1]) === text) p[2] = shape;
+    out.push(modified(doc, it, n));
+  }
+  return out;
+}
+export interface ShapeFollowers {
+  /** the changes with the twins of this document added (and the other pins of a changed sheet set in its own change) */
+  changes: KChange[];
+  /** hierarchical labels whose shape changed: the sheet pins of that text on every sheet symbol using this file follow */
+  pins: { text: string; shape: string }[];
+  /** sheet pins whose shape changed: the hierarchical labels of that text in the sheet's file follow */
+  labels: { file: string; text: string; shape: string }[];
+}
+/**
+ * SCH_LABEL_BASE::SetLabelShape for an edit about to be committed: a hierarchical label whose shape changes takes the
+ * other hierarchical labels of its text on the sheet with it (and the sheet pins of that text on the sheet symbols
+ * using this sheet: `pins`); a sheet pin whose shape changes takes the other pins of its text on that sheet symbol
+ * (and the hierarchical labels of that text in the sheet's file: `labels`).
+ */
+export function labelShapeFollowers(doc: KDoc, changes: KChange[]): ShapeFollowers {
+  const out: ShapeFollowers = { changes, pins: [], labels: [] };
+  const touched = new Set(changes.map((c) => c.id)), extra: KChange[] = [];
+  const next = changes.map((c) => {
+    const it = c.kind === "MODIFIED" && c.sexpr ? doc.items.get(c.id) : null;
+    if (!it || (it.kind !== "hierarchical_label" && it.kind !== "sheet")) return c;
+    let n: SNode; try { n = K.parse(c.sexpr as string) as SNode; } catch (e) { return c; }
+    if (it.kind === "hierarchical_label") {
+      const shape = shapeOfLabel(n), text = str(n[1]);
+      if (shape === shapeOfLabel(it.node)) return c;
+      for (const x of hierLabelShapeChanges(doc, text, shape, touched)) { extra.push(x); touched.add(x.id); }
+      out.pins.push({ text, shape });
+      return c;
+    }
+    const before = new Map(kids(it.node, "pin").map((p) => [str((kid(p, "uuid") || [])[1]), str(p[2])]));
+    let rewrote = false; const followed = new Set<SNode>();
+    for (const p of kids(n, "pin")) {
+      const id = str((kid(p, "uuid") || [])[1]), text = str(p[1]), shape = str(p[2]);
+      if (followed.has(p) || !before.has(id) || before.get(id) === shape) continue;
+      for (const o of kids(n, "pin")) if (o !== p && str(o[1]) === text && str(o[2]) !== shape) { o[2] = shape; followed.add(o); rewrote = true; }
+      out.labels.push({ file: sheetFileOf(n), text, shape });
+    }
+    return rewrote ? Object.assign({}, c, { sexpr: K.serializeItem(doc, { kind: it.kind, node: n }) }) : c;
+  });
+  if (extra.length || next.some((c, i) => c !== changes[i])) out.changes = next.concat(extra);
+  return out;
 }

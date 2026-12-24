@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::persist::{self, Document};
 use crate::presence_lane::PresenceLane;
-use crate::relay::Relay;
+use crate::AppState;
 
 /// The actor's tick: held fast-lane updates go out on it (presence_lane.rs), and so do
 /// leaves and the batch for other replicas.
@@ -56,6 +56,10 @@ pub struct PeerInfo {
     /// editor).  Desktop clients use it to decide who refills zones after a browser edit.
     #[serde(rename = "client", default)]
     pub kind: String,
+    /// A helper connection (hello `quiet`): in the document for its ops, never announced as
+    /// a collaborator — not in peer_joined/peer_left, doc_info, rosters or the relay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 #[derive(Debug)]
@@ -116,6 +120,11 @@ pub enum DocMsg {
     },
     /// Something another replica published about this document (relay.rs).
     Relay(Value),
+    /// Who has the document open (this replica's clients and the ones other replicas told us of): the project-wide
+    /// Collaborators list (GET /api/projects/{id}/peers).
+    Roster {
+        reply: tokio::sync::oneshot::Sender<Vec<PeerInfo>>,
+    },
     /// A replica stopped answering: its clients are no longer in the document.
     ReplicaGone {
         replica: String,
@@ -156,13 +165,15 @@ struct ClientState {
     can_snapshot: bool,
 }
 
-pub fn spawn(pool: PgPool, doc: Document, relay: Arc<Relay>, lane: Arc<PresenceLane>) -> mpsc::Sender<DocMsg> {
+pub fn spawn(state: AppState, doc: Document, lane: Arc<PresenceLane>) -> mpsc::Sender<DocMsg> {
     let (tx, rx) = mpsc::channel(1024);
-    tokio::spawn(run(pool, doc, relay, lane, rx));
+    tokio::spawn(run(state, doc, lane, rx));
     tx
 }
 
-async fn run(pool: PgPool, doc: Document, relay: Arc<Relay>, lane: Arc<PresenceLane>, mut rx: mpsc::Receiver<DocMsg>) {
+async fn run(state: AppState, doc: Document, lane: Arc<PresenceLane>, mut rx: mpsc::Receiver<DocMsg>) {
+    let pool = state.pool.clone();
+    let relay = state.relay.clone();
     let doc_id = doc.id;
     let mut head_seq = match persist::head_seq(&pool, doc_id).await {
         Ok(s) => s,
@@ -209,14 +220,17 @@ async fn run(pool: PgPool, doc: Document, relay: Arc<Relay>, lane: Arc<PresenceL
                         {
                             lane.join(&peer.client_id, tx, json!(peer).to_string());
                             // Announce to everyone else and share existing presence with the joiner.
-                            let joined = json!({ "type": "peer_joined", "docId": doc_id, "peer": peer }).to_string();
-                            broadcast_except(&mut clients, &mut presence_dirty, doc_id, &peer.client_id, &joined);
+                            if !peer.quiet {
+                                let joined = json!({ "type": "peer_joined", "docId": doc_id, "peer": peer }).to_string();
+                                broadcast_except(&mut clients, &mut presence_dirty, doc_id, &peer.client_id, &joined);
+                            }
+                            // Everyone in the document, also somebody who has not moved yet (an empty state: no
+                            // cursor to draw, but they are in the Collaborators list from the start).
                             let existing: serde_json::Map<String, Value> = clients.iter()
-                                .filter(|( id, c )| **id != peer.client_id && c.presence.is_some())
-                                .map(|( id, c )| (id.clone(), json!({ "user": c.peer, "state": c.presence })))
+                                .filter(|( id, c )| **id != peer.client_id && !c.peer.quiet)
+                                .map(|( id, c )| (id.clone(), json!({ "user": c.peer, "state": c.presence.clone().unwrap_or_else(|| json!({})) })))
                                 .chain(remote.iter()
-                                    .filter(|( _, r )| r.presence.is_some())
-                                    .map(|( id, r )| (id.clone(), json!({ "user": r.peer, "state": r.presence }))))
+                                    .map(|( id, r )| (id.clone(), json!({ "user": r.peer, "state": r.presence.clone().unwrap_or_else(|| json!({})) }))))
                                 .collect();
                             if !existing.is_empty() {
                                 if let Some(c) = clients.get(&peer.client_id) {
@@ -228,16 +242,23 @@ async fn run(pool: PgPool, doc: Document, relay: Arc<Relay>, lane: Arc<PresenceL
                             empty_since = None;
                         }
                     }
+                    DocMsg::Roster { reply } => {
+                        let mut out: Vec<PeerInfo> = clients.values().filter(|c| !c.peer.quiet).map(|c| c.peer.clone()).collect();
+                        out.extend(remote.values().map(|r| r.peer.clone()));
+                        let _ = reply.send(out);
+                    }
                     DocMsg::Leave { client_id, tx } => {
                         let owns = clients.get(&client_id)
                                           .is_some_and(|c| c.tx.same_channel(&tx));
 
                         lane.leave(&client_id, &tx);
                         if owns {
-                            clients.remove(&client_id);
-                            presence_dirty.insert(client_id.clone(), None);
-                            let msg = json!({ "type": "peer_left", "docId": doc_id, "clientId": client_id }).to_string();
-                            broadcast_all(&mut clients, &mut presence_dirty, doc_id, &msg);
+                            let quiet = clients.remove(&client_id).is_some_and(|c| c.peer.quiet);
+                            if !quiet {
+                                presence_dirty.insert(client_id.clone(), None);
+                                let msg = json!({ "type": "peer_left", "docId": doc_id, "clientId": client_id }).to_string();
+                                broadcast_all(&mut clients, &mut presence_dirty, doc_id, &msg);
+                            }
                         }
                         if clients.is_empty() && empty_since.is_none() {
                             empty_since = Some(Instant::now());
@@ -300,6 +321,13 @@ async fn run(pool: PgPool, doc: Document, relay: Arc<Relay>, lane: Arc<PresenceL
                                 }).to_string();
                                 broadcast_except(&mut clients, &mut presence_dirty, doc_id, &client_id, &msg);
                                 relay.publish(json!({ "t": "op", "d": doc_id, "seq": next }));
+                                if doc.doc_type == "kicad_sch" && changes.as_array().is_some_and(|cs| cs.iter().any(|c| c["typeName"] == "SCH_SHEET")) {
+                                    let state = state.clone();
+                                    let project_id = doc.project_id;
+                                    tokio::spawn(async move {
+                                        crate::http::notify_sheet_changed(&state, project_id, doc_id).await;
+                                    });
+                                }
                                 maybe_request_snapshot(&pool, &doc, head_seq, &clients, &folding,
                                                        &mut last_snapshot_request).await;
                             }
@@ -380,6 +408,13 @@ async fn run(pool: PgPool, doc: Document, relay: Arc<Relay>, lane: Arc<PresenceL
                             let _ = c.tx.try_send(out);
                         } else if let Some(id) = remote.iter().filter(|(_, r)| r.capable).map(|(id, _)| id).min() {
                             relay.publish(json!({ "t": "request", "d": doc_id, "to": id, "action": action, "from": from }));
+                        } else if let Some(c) = clients.iter()
+                            // stock KiCad through the Junction plugin can refill zones too (it cannot
+                            // write the file back, so it is never asked for a snapshot)
+                            .filter(|(id, c)| **id != client_id && c.role == "editor" && c.peer.kind == "kicad"
+                                && action == "fill_zones")
+                            .min_by(|a, b| a.0.cmp(b.0)).map(|(_, c)| c) {
+                            let _ = c.tx.try_send(out);
                         } else if let Some(c) = clients.get(&client_id) {
                             let _ = c.tx.try_send(json!({
                                 "type": "error", "code": "no_desktop", "docId": doc_id, "action": action,
@@ -459,6 +494,7 @@ async fn run(pool: PgPool, doc: Document, relay: Arc<Relay>, lane: Arc<PresenceL
                             "who" => {
                                 if !clients.is_empty() {
                                     let roster: Vec<Value> = clients.values()
+                                        .filter(|c| !c.peer.quiet)
                                         .map(|c| json!({ "peer": c.peer, "presence": c.presence,
                                                          "capable": c.role == "editor" && c.can_snapshot }))
                                         .collect();
@@ -622,13 +658,13 @@ async fn run(pool: PgPool, doc: Document, relay: Arc<Relay>, lane: Arc<PresenceL
 
         // Keep the other replicas' picture of who is here in step with ours, however a
         // client came or went (a join, a leave, a closed socket found while broadcasting).
-        for (id, c) in clients.iter() {
+        for (id, c) in clients.iter().filter(|(_, c)| !c.peer.quiet) {
             if announced.insert(id.clone()) {
                 relay.publish(json!({ "t": "joined", "d": doc_id, "peer": c.peer,
                                       "capable": c.role == "editor" && c.can_snapshot }));
             }
         }
-        if announced.len() != clients.len() {
+        if announced.len() != clients.values().filter(|c| !c.peer.quiet).count() {
             announced.retain(|id| {
                 let here = clients.contains_key(id);
                 if !here {
@@ -711,7 +747,7 @@ async fn handle_join(
         .values()
         .map(|c| &c.peer)
         .chain(remote.values().map(|r| &r.peer))
-        .filter(|p| p.client_id != peer.client_id)
+        .filter(|p| p.client_id != peer.client_id && !p.quiet)
         .collect();
     let info = json!({
         "type": "doc_info", "docId": doc_id, "path": doc.path, "docType": doc.doc_type,
@@ -779,6 +815,11 @@ async fn catch_up(
         .to_string();
         let author = r.client_id.clone();
         broadcast_except(clients, presence_dirty, doc_id, &author, &msg);
+        // An op_multi was written to the table, not through this actor: its author here hears of it as the ack,
+        // in its place in the stream, so their count of the document's ops stays whole.
+        if r.client_op_id.starts_with(persist::MULTI_OP_PREFIX) {
+            ack(clients, &author, doc_id, &r.client_op_id, r.seq);
+        }
     }
 }
 

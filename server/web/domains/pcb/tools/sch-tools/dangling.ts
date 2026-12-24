@@ -1,16 +1,22 @@
+import { drawSmartGuides } from "../smart-guides";
+import { smartPointGuides, smartTextGuides } from "./smart-drag";
+import { root } from "../root";
 import type { SchCtx, Pt } from "./types";
 import { type SymPin, globalPowerPin, symbolPins } from "./autoplace";
+import { drawMemberPrompt } from "./pick-member";
 import { curTool, installDom, labelDefaults } from "./dom";
 import { connPoints } from "./drag";
 import { BUS_TEXT, previewJunctions } from "./junction";
 import { anchorOf } from "./orient";
 import { outline, paint } from "./overlay";
 import { drawEditPoints } from "./point-edit";
+import { ruleAreaLeader } from "./shapes";
 import { collisionCursor, collisionMarkers, drawCollision } from "./collision";
-import { snapAnchor, snapConn } from "./snap";
+import { lastSnapAnchor, snapAnchor, snapConn } from "./snap";
+import { clearConstruction, constructionBatches, hasActiveConstruction } from "../pcb-tools/construction";
 import { drawSchArcPreview } from "./arcs";
 import { drawTableLines, ellipseArcAngles, ellipseFromBox, sheetCorner, sheetNode } from "./nodes";
-import { CLR, K, S, atOf, kids, ptsOf, str, toolOf } from "./state";
+import { CLR, K, S, atOf, kid, kids, ptsOf, str, toolOf } from "./state";
 import { ghost, r4, same, segDist, segs } from "./util";
 import { segNull } from "./wire";
 
@@ -33,7 +39,7 @@ export function danglingEnds(doc: KDoc): Dangling[] {
     else if (k === "junction") add(atOf(n), "JUNCTION_END", it);
     else if (k === "no_connect") add(atOf(n), "NO_CONNECT_END", it);
     else if (DANGLE_LABEL_COLOR[k]) { add(atOf(n), "LABEL_END", it); labels.push({ p: atOf(n).slice(0, 2), item: it, color: DANGLE_LABEL_COLOR[k] }); }
-    else if (k === "sheet") for (const pin of kids(n, "pin")) { add(atOf(pin), "SHEET_LABEL_END", it); labels.push({ p: atOf(pin).slice(0, 2), item: it, color: "sheetLabel" }); }
+    else if (k === "sheet") for (const pin of kids(n, "pin")) { add(atOf(pin), "SHEET_LABEL_END", it); labels.push({ p: atOf(pin).slice(0, 2), item: it, color: "hlabel" }); }   // a sheet pin's box is drawn through draw( SCH_HIERLABEL ): LAYER_HIERLABEL
     else if (k === "bus_entry") { const c = connPoints(doc, it); add(c[0], "BUS_ENTRY_END", it); add(c[1], "WIRE_ENTRY_END", it); }
   }
   const out: Dangling[] = [];
@@ -69,10 +75,21 @@ export function danglingEnds(doc: KDoc): Dangling[] {
     if (!l.some((x) => x.item !== item && PIN_OK.has(x.type))) out.push({ p: [q.x, q.y], what: "pin", item, color: "pin" });
   }
   const LABEL_OK = new Set(["PIN_END", "NO_CONNECT_END", "LABEL_END", "SHEET_LABEL_END"]);
+  // SCH_DIRECTIVE_LABEL::IsDangling: m_isDangling && m_connected_rule_areas.empty() — a directive label whose
+  // connection point lies on the border of a rule area is attached to it (SCH_RULE_AREA::addDirective)
+  const ruleBorders: Pt[][] = [];
+  for (const it of doc.items.values()) if (it.kind === "rule_area") { const pl = kid(it.node, "polyline"); const poly = pl ? ptsOf(pl) : []; if (poly.length > 1) ruleBorders.push(poly); }
+  // the wire and bus segments by 5 mm cell, so each label looks only at the lines near it
+  const segCells = new Map<string, Pt[][]>();
+  if (labels.length) for (const ln of lines) for (const [a, b] of segs(ln)) {
+    const x0 = Math.floor((Math.min(a[0], b[0]) - 0.01) / 5), x1 = Math.floor((Math.max(a[0], b[0]) + 0.01) / 5), y0 = Math.floor((Math.min(a[1], b[1]) - 0.01) / 5), y1 = Math.floor((Math.max(a[1], b[1]) + 0.01) / 5);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + "," + y, l = segCells.get(k); if (l) l.push([a, b]); else segCells.set(k, [[a, b]]); }
+  }
   for (const lb of labels) {
     const l = at.get(key(lb.p)) || [];
     if (l.some((x) => x.item !== lb.item && LABEL_OK.has(x.type))) continue;
-    if (lines.some((ln) => segs(ln).some(([a, b]) => segDist(lb.p, a, b) <= 1e-3))) continue;
+    if ((segCells.get(Math.floor(lb.p[0] / 5) + "," + Math.floor(lb.p[1] / 5)) || []).some(([a, b]) => segDist(lb.p, a, b) <= 1e-3)) continue;
+    if ((lb.item.kind === "netclass_flag" || lb.item.kind === "directive_label") && ruleBorders.some((poly) => poly.some((v, i) => segDist(lb.p, v, poly[(i + 1) % poly.length]) <= 1e-4))) continue;
     out.push({ p: lb.p, what: "label", item: lb.item, color: lb.color });
   }
   return out;
@@ -127,14 +144,19 @@ export function danglingLabelIds(doc: KDoc): Set<string> {
 }
 export function drawDangling(c: CanvasRenderingContext2D, doc: KDoc, px: number) {
   danglingList(doc);
-  const thick = Math.max(DEFAULT_PEN / 3, px);
+  // GetDanglingIndicatorThickness(): the schematic's default line width / 3
+  const schPen = typeof K.schPen === "function" ? K.schPen() : DEFAULT_PEN;
+  const thick = Math.max(schPen / 3, px);
   c.save(); c.lineWidth = thick;
   for (const d of danglingCache.list) {
     const col = brighten(K.SCH[d.color] || K.SCH.wire, 0.3); c.strokeStyle = col;
     if (d.what === "pin") { c.beginPath(); c.arc(d.p[0], d.p[1], TARGET_PIN_RADIUS, 0, Math.PI * 2); c.stroke(); continue; }
     // SCH_PAINTER::draw( SCH_BUS_ENTRY_BASE ): a circle of the pen width plus TARGET_BUSENTRY_RADIUS / 2 (6 mils)
     if (d.what === "busEntry") { const n = d.item.node, st = n.find((x) => Array.isArray(x) && x[0] === "stroke") as SNode | undefined, wd = st ? (st.find((x) => Array.isArray(x) && x[0] === "width") as SNode | undefined) : undefined; const pen = wd && +wd[1] > 0 ? +wd[1] : DEFAULT_PEN; c.beginPath(); c.arc(d.p[0], d.p[1], pen + TARGET_BUSENTRY_RADIUS / 2, 0, Math.PI * 2); c.stroke(); continue; }
-    const w = d.what === "wire" ? DEFAULT_PEN : DANGLING_SYMBOL_SIZE / 2, r = w + DANGLING_SYMBOL_SIZE / 2;
+    // a wire end: half-size KiROUND( width ) + DANGLING_SYMBOL_SIZE / 2 with the wire's own pen width
+    let wireW = DEFAULT_PEN;
+    if (d.what === "wire") { const st = d.item.node.find((x) => Array.isArray(x) && x[0] === "stroke") as SNode | undefined, wd = st ? (st.find((x) => Array.isArray(x) && x[0] === "width") as SNode | undefined) : undefined; if (wd && +wd[1] > 0) wireW = +wd[1]; }
+    const w = d.what === "wire" ? wireW : DANGLING_SYMBOL_SIZE / 2, r = w + DANGLING_SYMBOL_SIZE / 2;
     c.strokeRect(d.p[0] - r, d.p[1] - r, 2 * r, 2 * r);
   }
   c.restore();
@@ -151,8 +173,11 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: SchCt
   S.ctx = ctx; installDom(ctx);
   const px = 1 / (view.ppm * view.zoom * (view.dpr || 1)), doc = ctx.doc;
   if (S.showDangling !== false) drawDangling(c, doc, px);
+  drawMemberPrompt(c, px);   // SCH_GROUP_TOOL::PickNewMember's "Click on new member..."
   // no rollover in any tool but the delete tool (SCH_TOOL_BASE::InteractiveDelete), which brightens the item a click
   // would remove: LAYER_BRIGHTENED with its 0.15-alpha shadow (BrightenItem), the rest of the sheet as it is
+  // the sheet a move would drop the selection into is BRIGHTENED (SCH_MOVE_TOOL's hoverSheet)
+  if (S.drag && S.drag.hoverSheet) { const it = doc.items.get(S.drag.hoverSheet.id); if (it) paintItems(c, view, doc, [it], { highlight: new Set([it.id]) }); }
   if (S.hover && !S.drag && curTool() === "delete") { const it = doc.items.get(S.hover); if (it) paintItems(c, view, doc, [it], { highlight: new Set([it.id]) }); }
   // the selected item gets KiCad's selection shadow from the canvas pass (the host adds S.sel to the selection)
   if (curTool() === "select" && !S.drag) drawEditPoints(c, ctx, px);
@@ -182,7 +207,7 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: SchCt
   const w = S.wire;
   if (w) {
     // the segments in KiCad's preview colours (wire / bus / notes), then the junction dots the drop would add
-    c.save(); c.strokeStyle = w.kind === "bus" ? CLR.bus : w.kind === "polyline" ? K.SCH.notes : CLR.wire; c.lineWidth = Math.max(w.kind === "bus" ? 0.3048 : 0.1524, 2 * px); c.lineCap = "round"; c.lineJoin = "round";
+    c.save(); c.strokeStyle = w.kind === "bus" ? CLR.bus : w.kind === "polyline" ? K.SCH.notes : CLR.wire; c.lineWidth = Math.max(w.kind === "bus" ? 0.3048 : w.kind === "polyline" && typeof K.schPen === "function" ? K.schPen() : 0.1524, 2 * px); c.lineCap = "round"; c.lineJoin = "round";
     if (w.kind === "polyline") c.setLineDash([1.27 * 0.5, 1.27 * 0.5]);
     c.beginPath(); for (const sg of w.segs) if (!segNull(sg)) { c.moveTo(sg[0][0], sg[0][1]); c.lineTo(sg[1][0], sg[1][1]); } c.stroke();
     c.restore();
@@ -192,11 +217,11 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: SchCt
   if (d) {
     c.save(); c.strokeStyle = K.SCH.notes; c.lineWidth = Math.max(0.1524, 2 * px); c.lineCap = "round"; c.lineJoin = "round"; c.globalAlpha = 0.85;
     const cur = d.await ? d.pts[1] : d.cur, p0 = d.pts[0];
-    if (d.shape === "sheet") c.strokeStyle = K.SCH.sheet; else if (d.shape === "rulearea") { c.strokeStyle = K.SCH.ruleArea; c.setLineDash([4 * px, 3 * px]); }
-    if (d.shape === "table") { c.beginPath(); for (const l of drawTableLines(p0, cur, S.ctx ? S.ctx.gridPitch : 1.27, labelDefaults().textSize)) { c.moveTo(l[0], l[1]); c.lineTo(l[2], l[3]); } c.stroke(); }
+    if (d.shape === "sheet") c.strokeStyle = K.SCH.sheet; else if (d.shape === "rulearea") c.strokeStyle = K.SCH.ruleArea;
+    if (d.shape === "table") { c.beginPath(); for (const l of drawTableLines(p0, cur, S.ctx ? S.ctx.gridPitch : 1.27, labelDefaults().textSize, S.ctx ? S.ctx.gridPitchY : undefined)) { c.moveTo(l[0], l[1]); c.lineTo(l[2], l[3]); } c.stroke(); }
     else if (d.shape === "sheet") {
       // the preview is the sheet itself (a Clone with "Untitled Sheet" / "untitled.kicad_sch"), sized by sizeSheet
-      const b = d.await ? cur : sheetCorner(p0, cur, S.ctx ? S.ctx.gridPitch : 1.27), it = ghost(doc, sheetNode(p0, b, S.sheetPreset ? S.sheetPreset.name : "Untitled Sheet", S.sheetPreset ? S.sheetPreset.file : "untitled.kicad_sch"));
+      const b = d.await ? cur : sheetCorner(p0, cur, S.ctx ? S.ctx.gridPitch : 1.27, S.ctx ? S.ctx.gridPitchY : undefined), it = ghost(doc, sheetNode(p0, b, S.sheetPreset ? S.sheetPreset.name : "Untitled Sheet", S.sheetPreset ? S.sheetPreset.file : "untitled.kicad_sch"));
       if (it) { c.restore(); paintItems(c, view, doc, [it], {}); c.save(); }
     }
     else if (d.shape === "rect" || d.shape === "textbox") c.strokeRect(Math.min(p0[0], cur[0]), Math.min(p0[1], cur[1]), Math.abs(cur[0] - p0[0]), Math.abs(cur[1] - p0[1]));
@@ -216,6 +241,17 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: SchCt
       const ctrl = n === 1 ? [p0, cur, cur, cur] : n === 2 ? [p0, d.pts[1], cur, cur] : [p0, d.pts[1], [2 * e[0] - cur[0], 2 * e[1] - cur[1]], e];
       const bp = K.bezierPts(ctrl, 24); c.beginPath(); c.moveTo(bp[0][0], bp[0][1]); for (let i = 1; i < bp.length; i++) c.lineTo(bp[i][0], bp[i][1]); c.stroke();
       c.save(); c.setLineDash([2 * px, 2 * px]); c.globalAlpha = 0.5; c.beginPath(); c.moveTo(ctrl[0][0], ctrl[0][1]); c.lineTo(ctrl[1][0], ctrl[1][1]); c.moveTo(ctrl[3][0], ctrl[3][1]); c.lineTo(ctrl[2][0], ctrl[2][1]); c.stroke(); c.restore();
+    } else if (d.shape === "rulearea") {
+      // KIGFX::PREVIEW::POLYGON_ITEM: the locked corners and the leader stroked one pixel wide in the rule-area colour,
+      // the outline they make with the loop line filled at alpha 0.2 (RULE_AREA_CREATE_HELPER::OnFirstPoint)
+      const { leader, loop } = ruleAreaLeader(d.pts, cur), ring = d.pts.concat(leader, loop);
+      c.lineWidth = px; c.globalAlpha = 1;
+      c.beginPath(); c.moveTo(p0[0], p0[1]); for (let i = 1; i < d.pts.length; i++) c.lineTo(d.pts[i][0], d.pts[i][1]);
+      if (leader.length >= 2) { c.moveTo(leader[0][0], leader[0][1]); for (let i = 1; i < leader.length; i++) c.lineTo(leader[i][0], leader[i][1]); }
+      c.stroke();
+      c.fillStyle = K.SCH.ruleArea; c.globalAlpha = 0.2;
+      c.beginPath(); c.moveTo(ring[0][0], ring[0][1]); for (let i = 1; i < ring.length; i++) c.lineTo(ring[i][0], ring[i][1]); c.closePath(); c.fill();
+      c.globalAlpha = 0.85;
     } else {
       c.beginPath(); c.moveTo(p0[0], p0[1]); for (let i = 1; i < d.pts.length; i++) c.lineTo(d.pts[i][0], d.pts[i][1]); c.lineTo(cur[0], cur[1]);
       if (d.shape !== "lines" && d.pts.length >= 2) c.closePath();   // polygons and rule areas close back to the first point
@@ -231,10 +267,36 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: SchCt
     const it = S.carry.item;
     paintItems(c, view, doc, [it], { selected: new Set([it.id]), moving: new Set([it.id]) });
   }
+  drawSchConstruction(c, px);
+  const spg = smartPointGuides() || smartTextGuides(); if (spg) drawSmartGuides(c, spg, px * (view.dpr || 1), String(root.CollabEditor?.units || "mm"));
+  if (S.drag && S.drag.moved && S.drag.smart) drawSmartGuides(c, S.drag.smart, px * (view.dpr || 1), String((root.CollabEditor as { units?: string } | undefined)?.units || "mm"));   // tools/smart-guides.ts
   // EE_GRID_HELPER: a cursor snapped to an object's anchor (a pin, a wire end, a label …) shows the SNAP_INDICATOR,
   // a plain grid snap nothing
   const sp = snapIndicatorAt(ctx);
   if (sp) drawSnapIndicator(c, sp, px);
+}
+/**
+ * EE_GRID_HELPER's construction geometry (CONSTRUCTION_GEOM::ViewDraw in LAYER_SCHEMATIC_ANCHOR): the accepted
+ * construction items one pixel wide, lines and rays out past the edge of the view, points as a 16 px cross.  Nothing
+ * is kept once no tool is snapping.
+ */
+export function drawSchConstruction(c: CanvasRenderingContext2D, px: number) {
+  const t = toolOf(S.tool), snapping = !!(S.wire || S.draw || S.carry || (S.drag && S.drag.moved) || (t && (t.kind === "wire" || t.kind === "bus" || t.kind === "polyline")));
+  if (!snapping) { if (hasActiveConstruction()) clearConstruction(); return; }
+  const far = 1e6 * px;
+  c.save(); c.globalAlpha = 1; c.setLineDash([]); c.strokeStyle = (K.SCH as { anchor?: string }).anchor || "#0000FF"; c.lineCap = "butt";
+  for (const bt of constructionBatches()) for (const ci of bt) for (const e of ci.drawables) {
+    const d = e.d; c.lineWidth = e.w * px; c.beginPath();
+    if (d.t === "line" || d.t === "half" || d.t === "seg") {
+      const v = [d.b[0] - d.a[0], d.b[1] - d.a[1]], L = Math.hypot(v[0], v[1]); if (!L) continue;
+      const u = [v[0] / L * far, v[1] / L * far], s0 = d.t === "line" ? [d.a[0] - u[0], d.a[1] - u[1]] : d.a, s1 = d.t === "seg" ? d.b : [d.a[0] + u[0], d.a[1] + u[1]];
+      c.moveTo(s0[0], s0[1]); c.lineTo(s1[0], s1[1]);
+    } else if (d.t === "circle") c.arc(d.c[0], d.c[1], d.r, 0, Math.PI * 2);
+    else if (d.t === "arc") c.arc(d.c[0], d.c[1], d.r, d.a0, d.a1, d.anticlockwise);
+    else { const h = 8 * px; c.moveTo(d.p[0] - h, d.p[1]); c.lineTo(d.p[0] + h, d.p[1]); c.moveTo(d.p[0], d.p[1] - h); c.lineTo(d.p[0], d.p[1] + h); }
+    c.stroke();
+  }
+  c.restore();
 }
 /**
  * Items drawn by the canvas painter over the overlay: a carried item, the delete tool's brightened candidate.  They
@@ -246,13 +308,14 @@ export function paintItems(c: CanvasRenderingContext2D, view: KView, doc: KDoc, 
   try { K.render(one, c, view, Object.assign({ background: false, overlay: true, grid: 0, frame: false, hidden: S.ctx && (S.ctx as { hiddenLayers?: Set<string> }).hiddenLayers || undefined }, opts) as KRenderOpts); }
   finally { c.restore(); }
 }
-/** Where the tool's cursor snapped to an object anchor (the wire / bus tools, a carried label), or null. */
+/** Where the tool's cursor snapped to an object anchor (the wire / bus / line tools, a graphic being drawn, a carried label), or null. */
 export function snapIndicatorAt(ctx: SchCtx): Pt | null {
   const t = toolOf(S.tool); if (!S.cursor || (t && t.id === "delete")) return null;
   if (S.mods && S.mods.shiftKey) return null;   // Shift: no magnetic snap
+  if (S.drag && S.drag.moved) return lastSnapAnchor();   // a move: the anchor its grab point snapped to
   const c = S.carry;
-  const kind = S.wire ? S.wire.kind : c ? (TEXT_KINDS_SNAP.has(c.kind) ? (c.kind === "bus" ? "bus" : "wire") : null) : t && (t.kind === "wire" || t.kind === "bus") ? t.kind : null;
-  if (!kind || kind === "polyline") return null;
+  const kind = S.wire ? S.wire.kind : c ? (TEXT_KINDS_SNAP.has(c.kind) ? (c.kind === "bus" ? "bus" : "wire") : null) : S.draw ? "polyline" : t && (t.kind === "wire" || t.kind === "bus" || t.kind === "polyline") ? t.kind : null;
+  if (!kind) return null;
   return snapAnchor(ctx, S.cursor, kind);
 }
 // what placeCarry snaps to connections rather than the grid alone
@@ -276,7 +339,12 @@ export function dragJunctions(doc: KDoc, d: NonNullable<typeof S.drag>): Pt[] {
   const line = (it: KItem) => { if ((it.kind === "wire" || it.kind === "bus") && !skip.has(it.id) && doc.items.get(it.id)) { skip.add(it.id); add(it.kind, ptsOf(doc.items.get(it.id)!.node)); } };
   for (const e of d.items || []) if (e.item) line(e.item);
   for (const a of d.anchors || []) for (const e of a.ends || []) line(e.item);
+  if (d.sim) for (const l of d.sim.lines) if (l.item) line(l.item);
   for (const s of d.preview || []) add(s.kind, s.pts);
-  if (!lines.length) return [];
-  try { return previewJunctions(doc, lines, skip); } catch (e) { return []; }
+  // every moved item counts (a symbol, label or sheet in flight): a pin hovering over the middle of a wire shows its dot
+  const pins: Pt[] = [];
+  for (const e of d.items || []) if (e.item && e.kind !== "wire" && e.kind !== "bus") pins.push(...connPoints(doc, e.item));
+  for (const r of d.riders || []) if (r.item.kind !== "junction") pins.push(...connPoints(doc, r.item));
+  if (!lines.length && !pins.length) return [];
+  try { return previewJunctions(doc, lines, skip, pins); } catch (e) { return []; }
 }

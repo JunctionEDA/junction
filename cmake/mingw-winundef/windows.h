@@ -42,4 +42,7 @@
 #undef SetEnvironmentVariable
 #undef GetCurrentTime
 #undef PlaySound
+/* Empty 16-bit pointer qualifiers that turn ordinary locals named near or far into syntax errors */
+#undef near
+#undef far
 #endif

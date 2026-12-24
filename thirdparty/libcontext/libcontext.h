@@ -85,6 +85,9 @@
         #define LIBCONTEXT_PLATFORM_apple_arm64
         #define LIBCONTEXT_CALL_CONVENTION
     #endif
+    #elif defined(__EMSCRIPTEN__)
+        // Junction wasm engine: no context switching; the headless engine never runs a tool coroutine.
+        #define LIBCONTEXT_CALL_CONVENTION
     #endif
 #elif defined (_MSC_VER )
 

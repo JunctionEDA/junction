@@ -47,6 +47,8 @@ export const TOOLS = [
   { id: "rulearea", label: "Rule area", key: "", cursor: "PENCIL", icon: '<path d="M4 5h16v14H4z" stroke-dasharray="2 2"/><path d="M8 9l8 6M16 9l-8 6"/>' },
   { id: "image", label: "Image", key: "", cursor: "PENCIL", icon: '<rect x="3" y="5" width="18" height="14"/><path d="M3 16l5-5 4 4 3-3 6 5"/><circle cx="16" cy="9" r="1.5"/>' },
   // ` is KiCad's net-highlight hotkey (highlightNetTool itself has no default)
+  // SCH_GROUP_TOOL::PickNewMember's PICKER_TOOL (Group Properties' "+"): no toolbar button
+  { id: "pickmember", label: "Select Item", key: "", cursor: "BULLSEYE", icon: '<path d="M5 3l14 9-6 1.5L10 20z"/>' },
   { id: "highlight", label: "Highlight net", key: "", cursor: "BULLSEYE", icon: '<path d="M3 12h6l3-6 3 12 3-6h3"/><circle cx="12" cy="12" r="9" stroke-dasharray="2 2"/>' },
 ];
 export const toolOf = (id: string) => TOOLS.find((t) => t.id === id) || null;

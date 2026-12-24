@@ -4,10 +4,10 @@
 // scrolling column.  The right bar also carries the collab tools app.js keeps in its File menu on
 // the desktop, and a hidden `#ltools` marker that tells sch-tools which tool is active.
 import { usePluginBarEntries } from "../../domains/pcb/plugins/PluginUi";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { actionMeta, isControl, isGroup, isSep, SPEC, type ActionItem, type ControlItem, type GroupItem, type ToolbarItem, type ToolbarLoc } from "../../domains/pcb/spec";
-import { EXTRA_TOOLS, READ_ONLY_OK, ZOOM_LIST, toolFor } from "../../domains/pcb/tables";
+import { EXTRA_TOOLS, READ_ONLY_OK, ZOOM_LIST, conditionWhy, toolFor, type ActionState } from "../../domains/pcb/tables";
 import { gridChoiceText } from "../units";
 import { Select, type SelectOption } from "./Select";
 import { appState, dispatch, useApp, type Editor } from "../store";
@@ -29,7 +29,9 @@ function useEditor(): Editor | null { return useApp((s) => s.document.editor); }
 const KB = "kb relative w-7.5 h-7.5 p-0.5 border border-transparent rounded-none bg-transparent text-ink inline-flex items-center justify-center flex-none"
   + " hover:bg-tb-hover hover:border-accent on:bg-tb-hover on:border-accent on:hover:bg-tb-on-hover active:bg-tb-press active:border-accent"
   + " desk:hover:bg-transparent desk:hover:border-transparent desk:active:bg-transparent desk:active:border-transparent desk:[&>*]:grayscale desk:[&>*]:opacity-45"
-  + " desk:on:bg-transparent desk:on:border-transparent";
+  + " desk:on:bg-transparent desk:on:border-transparent"
+  // Preferences > Common > Toolbar icon size: Small (16 px icons) and Large (32 px) around Normal's 24
+  + " [.k-tb-16_&]:w-5.5 [.k-tb-16_&]:h-5.5 [.k-tb-16_&_.kicon]:w-4 [.k-tb-16_&_.kicon]:h-4 [.k-tb-32_&]:w-9.5 [.k-tb-32_&]:h-9.5 [.k-tb-32_&_.kicon]:w-8 [.k-tb-32_&_.kicon]:h-8";
 /* No KiCad toolbar ever wraps: wxAuiToolBar keeps its one row (or column) and hides the tools that do
    not fit behind an overflow chevron that pops them up as a menu — ACTION_TOOLBAR's
    `SetOverflowVisible( !GetToolBarFits() )` (common/tool/action_toolbar.cpp:259-266).  OverflowBar
@@ -61,6 +63,39 @@ function viewOnlyWhy(viewOnly: boolean, id: string): string | null {
   return appState().canComment ? "Comment-only access" : "View-only access";
 }
 
+// ---------------------------------------------------------------- enable conditions
+/* ACTION_TOOLBAR buttons follow their action's enable condition (ACTION_MANAGER::SetConditions, evaluated on every UI
+   update): Undo is grey with an empty undo list, Rotate / Mirror with nothing selected, Group below two items, Ungroup
+   without a group.  The state is read from the editor (window.CollabApp.actionState) whenever the selection, the undo
+   list, the document or the tool changes, and after each click or key (a tool starting or ending an operation). */
+let actSnap: ActionState | null = null, actSig = "", actWired = false;
+const actSubs = new Set<() => void>();
+function refreshAct(): void {
+  const app = window.CollabApp; let st: ActionState | null = null;
+  try { st = app && app.actionState ? app.actionState() : null; } catch (e) { st = null; }
+  const sig = st ? JSON.stringify(st) : "";
+  if (sig === actSig) return;
+  actSig = sig; actSnap = st; for (const fn of Array.from(actSubs)) fn();
+}
+function subscribeAct(fn: () => void): () => void {
+  actSubs.add(fn);
+  if (!actWired && typeof window !== "undefined" && window.CollabApp) {
+    actWired = true;
+    let last = window.CollabApp.getState(), queued = false;
+    const later = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; refreshAct(); }, 0); };
+    window.CollabApp.subscribe((s) => { const p = last; last = s; if (s.selection !== p.selection || s.undo !== p.undo || s.document !== p.document || s.tool !== p.tool || (s.viewport as { renderOpts?: unknown }).renderOpts !== (p.viewport as { renderOpts?: unknown }).renderOpts) later(); });
+    window.addEventListener("pointerup", later, true); window.addEventListener("keyup", later, true);
+    later();
+  }
+  return () => { actSubs.delete(fn); };
+}
+/** Why the action's enable condition greys a schematic or board toolbar button (SCH_EDIT_FRAME / PCB_EDIT_FRAME::
+ *  setupUIConditions); null when it may run. */
+function useConditionWhy(a: Avail, id: string): string | null {
+  const st = useSyncExternalStore(subscribeAct, () => actSnap);
+  return st && (a.editor === "sch" || (a.editor === "pcb" && st.pcb)) ? conditionWhy(a.editor, id, st) : null;
+}
+
 // ---------------------------------------------------------------- buttons
 function ActionButton({ item, a, main }: { item: ActionItem; a: Avail; main?: boolean }) {
   const tool = useApp((s) => s.tool.current);
@@ -71,13 +106,22 @@ function ActionButton({ item, a, main }: { item: ActionItem; a: Avail; main?: bo
   const tid = toolFor(a.editor, id);
   const ro = viewOnlyWhy(useApp((s) => s.viewOnly), id);
   const why = unavailable(a, id) || ro;
+  const off = useConditionWhy(a, id), dead = !!ro || (!why && !!off);
   const on = tid ? tool === tid : isOn(id, toggles, panes);
   const menuHandled = a.handled.has(id + ":menu") && !ro;
+  const attn = useApp((s) => (s.attention ? s.attention[id] : undefined));   // editor/attention.ts: something waits on this action
   return (
-    <button type="button" className={cx(KB, main && "kmain", why && "desk", on && "on")} data-uiact={id} data-ktool={tid || undefined} aria-disabled={ro ? true : undefined}
-      title={titleFor(a, id) + (ro ? "\n— " + ro : "")} onClick={(ev) => { if (!ro) runUiAction(a, id, ev.currentTarget); }}
+    <button type="button" className={cx(KB, main && "kmain", (why || dead) && "desk", on && "on")} data-uiact={id} data-ktool={tid || undefined} aria-disabled={dead ? true : undefined}
+      title={titleFor(a, id) + (ro ? "\n— " + ro : "") + (attn ? "\n— " + attn : "")} onClick={(ev) => { if (!dead) runUiAction(a, id, ev.currentTarget); }}
       onContextMenu={menuHandled ? (ev) => { ev.preventDefault(); dispatch({ type: "action", id: id + ":menu", anchor: rectOf(ev.currentTarget) }); } : undefined}>
       <KIcon name={meta.icon || "options_generic"} />
+      {attn ? (
+        // a notification badge over the icon's corner: a solid red dot with a ring pinging out of it
+        <span className="kattn absolute -top-0.5 -right-0.5 w-2.5 h-2.5 pointer-events-none" data-attn={id}>
+          <span className="absolute inset-0 rounded-full bg-err opacity-75 animate-ping" />
+          <span className="absolute inset-0 rounded-full bg-err ring-1 ring-bench animate-pulse" />
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -121,7 +165,7 @@ function Palette({ group, wrap, a, onClose, armed }: { group: GroupItem; wrap: H
     <div className={cx("kpalette fixed z-70 bg-bench border border-line shadow-panel flex gap-0", dock === "top" ? "flex-col" : "flex-row")}
       style={{ ...style, padding: PALETTE_BORDER - 1 + "px" }} ref={ref} data-group={group.group}>
       {group.items.map((it) => {
-        const ro = viewOnlyWhy(viewOnly, it.id); const why = unavailable(a, it.id) || ro;
+        const ro = viewOnlyWhy(viewOnly, it.id); const why = unavailable(a, it.id) || ro || (a.editor === "sch" && actSnap ? conditionWhy(a.editor, it.id, actSnap) : null);
         return (
           <button type="button" key={it.id} title={titleFor(a, it.id)} data-uiact={it.id} aria-disabled={why ? true : undefined}
             className={cx(KB, dock === "top" ? "my-px" : "mx-px", why && "desk")}
@@ -179,16 +223,18 @@ function GroupButton({ group, a }: { group: GroupItem; a: Avail }) {
 /** EDA_DRAW_FRAME::UpdateGridSelectBox: GRID_MENU::BuildChoiceList in the user units, "---", "Edit Grids...". */
 function GridSelect() {
   const gridPitch = useApp((s) => s.viewport.gridPitch);
+  const gridIdx = useApp((s) => s.viewport.gridIdx);
   const grids = useApp((s) => s.viewport.gridChoices);
   const units = useApp((s) => s.viewport.units);
   const lastImperial = useApp((s) => s.viewport.lastImperial);
   const sch = useApp((s) => s.document.editor === "sch");
-  const at = grids.findIndex((g) => Math.abs(g.mm - gridPitch) < 1e-9);
+  // grid.last_size_idx: the entry picked (two entries may have one size), else the first of the current size
+  const at = typeof gridIdx === "number" && grids[gridIdx] && Math.abs(grids[gridIdx].mm - gridPitch) < 1e-9 ? gridIdx : grids.findIndex((g) => Math.abs(g.mm - gridPitch) < 1e-9);
   const options: SelectOption[] = grids.map((g, i) => ({ value: String(i), label: gridChoiceText(g, units, lastImperial, sch ? "sch" : "pcb") }));
   options.push({ value: "sep", label: "---", sep: true }, { value: "edit", label: "Edit Grids..." });
   // EDA_DRAW_FRAME::OnSelectGrid: the last entry runs ACTIONS::gridProperties, the others ACTIONS::gridPreset
   return <Select id="gridSel" className={KSEL} title="Grid" options={options} value={at < 0 ? "" : String(at)} blurOnPick
-    onChange={(v) => { if (v === "edit") dispatch({ type: "action", id: "gridProperties" }); else if (v !== "sep" && grids[Number(v)]) dispatch({ type: "setGrid", pitch: grids[Number(v)].mm }); }} />;
+    onChange={(v) => { if (v === "edit") dispatch({ type: "action", id: "gridProperties" }); else if (v !== "sep" && grids[Number(v)]) dispatch({ type: "setGrid", pitch: grids[Number(v)].mm, index: Number(v) }); }} />;
 }
 /** EDA_DRAW_FRAME::UpdateZoomSelectBox / SyncZoomSelectBox: "Zoom Auto", then "Zoom %.2f" for each of the window's zoom
  *  factors; an off-preset zoom shows as its own entry just below Zoom Auto. */
@@ -220,7 +266,7 @@ function Control({ item }: { item: ControlItem }) {
   if (c === "ipcScripting") return null;
   let inner: ReactElement | null = null;
   if (c === "currentVariant") inner = <VariantSelect />;
-  else if (c === "overrideLocks") inner = <label className="kcheck inline-flex items-center gap-1 text-sm whitespace-nowrap" title="Allow editing locked items"><input type="checkbox" onChange={(ev) => { const ed = (window as unknown as { CollabEditor?: { overrideLocks?: boolean } }).CollabEditor; if (ed) ed.overrideLocks = ev.currentTarget.checked; }} /> Override locks</label>;
+  else if (c === "overrideLocks") inner = <label className="kcheck inline-flex items-center gap-1 text-sm whitespace-nowrap" title="Allow moving of locked items with the mouse"><input type="checkbox" onChange={(ev) => { const ed = (window as unknown as { CollabEditor?: { overrideLocks?: boolean } }).CollabEditor; if (ed) ed.overrideLocks = ev.currentTarget.checked; }} /> Override locks</label>;
   else if (c === "trackWidth") inner = <TrackWidthSelect />;
   else if (c === "viaDiameter") inner = <ViaSizeSelect />;
   else if (c === "viaStack") inner = <ViaStackSelect />;

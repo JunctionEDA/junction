@@ -26,6 +26,9 @@ export interface Part extends PartInfo {
   photo?: string | null;
 }
 
+/** What POST /api/parts/status says about a part: enough for the lifecycle and stock marks, no drawings. */
+export interface PartStatus { vendor: string; id: string; vendor_name?: string; mpn?: string; manufacturer?: string; lifecycle?: string; lifecycle_from?: string; stock?: number | null; stale?: boolean; error?: string }
+
 export interface Vendor {
   id: string; name: string; note: string; signup: string; configured: boolean; key_source: string | null; drawings: boolean;
   fields: { id: string; label: string }[];
@@ -71,8 +74,16 @@ const qs = (o: Record<string, string | undefined>) => Object.entries(o).filter((
 
 export const api = {
   vendors: () => call<{ vendors: Vendor[] }>("GET", "/api/parts/vendors").then((r) => r.vendors),
-  search: (q: string, vendor: string) => call<{ results: PartInfo[]; errors: { vendor: string; code: string; message: string }[] }>("GET", `/api/parts/search?${qs({ q, vendor })}`),
+  /** `drawn`: only parts that come with a symbol and a footprint (what the part choosers list). */
+  search: (q: string, vendor: string, opts: { drawn?: boolean } = {}) => call<{ results: PartInfo[]; errors: { vendor: string; code: string; message: string }[]; hidden?: number }>("GET", `/api/parts/search?${qs({ q, vendor, drawn: opts.drawn ? "1" : undefined })}`),
+  /** The vendor parts this person placed lately, newest first (web and desktop share the list). */
+  recent: (limit = 20) => call<{ results: (PartInfo & { used_at?: string })[] }>("GET", `/api/parts/recent?limit=${limit}`).then((r) => r.results),
+  /** A part was placed: first in the recent list. */
+  remember: (vendor: string, id: string) => call<{ ok: boolean }>("POST", "/api/parts/recent", { vendor, id }),
+  forgetRecent: (vendor?: string, id?: string) => call<{ ok: boolean }>("DELETE", `/api/parts/recent${vendor ? `?${qs({ vendor, id })}` : ""}`),
   part: (vendor: string, id: string, opts: { lib?: string; refresh?: boolean } = {}) => call<Part>("GET", `/api/parts/part?${qs({ vendor, id, lib: opts.lib, refresh: opts.refresh ? "1" : undefined })}`),
+  status: (items: { vendor: string; id: string }[]) => call<{ parts: PartStatus[] }>("POST", "/api/parts/status", { items }).then((r) => r.parts),
+  quote: (items: import("./supply").QuoteItem[], opts: { vendors?: string[]; refresh?: boolean } = {}) => call<import("./supply").QuoteReply>("POST", "/api/parts/quote", { items, vendors: opts.vendors, refresh: opts.refresh || undefined }),
   linkCad: (vendor: string, id: string, lcsc: string | null, lib?: string) => call<Part>("PUT", `/api/parts/cad?${qs({ vendor, id, lib })}`, { lcsc }),
   libraries: (project?: string | null) => call<{ libraries: LibrarySummary[] }>("GET", `/api/libraries${project ? `?project=${project}` : ""}`).then((r) => r.libraries),
   library: (id: string) => call<Library>("GET", `/api/libraries/${id}`),

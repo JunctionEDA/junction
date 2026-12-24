@@ -81,8 +81,11 @@ export function migrateSimModel(input: MigrateField[], ctx: MigrateContext): Mig
     const prim = get(LEGACY.PRIMITIVE); if (prim) { device = prim.value; remove(prim); }
     const seq = get(LEGACY.PINS);
     if (seq) {
-      // "{:,; }"-separated symbol pin numbers, in model pin order
-      const toks = seq.value.split(/[{:,; }]+/).filter(Boolean);
+      // "{:,; }"-separated symbol pin numbers, in model pin order.  wxStringTokenizer's default mode with delimiters that
+      // are not all whitespace is wxTOKEN_RET_EMPTY: an empty token between two delimiters (or before a leading one) is
+      // returned, a trailing one is not; wxString::ToLong stores strtol's answer, 0 for an empty or non-numeric token.
+      const toks = seq.value === "" ? [] : seq.value.split(/[{:,; }]/);
+      if (toks.length && toks[toks.length - 1] === "") toks.pop();
       pinMap = toks.map((t, i) => `${parseInt(t, 10) || 0}=${i + 1}`).join(" ");
       remove(seq);
     }

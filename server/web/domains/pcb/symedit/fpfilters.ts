@@ -5,6 +5,8 @@
 // footprint name, with "lib:" in front when the pattern holds a ':', at most 500 per pattern ("(n+)" when cut), the
 // union sorted (StrNumCmp, ignoring case) without duplicates.  The pure part is DOM-free for the node tests.
 
+import { strNumCmpNoCase } from "../library/core";
+
 /** SanitizeFpFilter: filters are saved space-separated, so a space inside one becomes '_'. */
 export function sanitizeFpFilter(f: string): string { return f.replace(/ /g, "_"); }
 
@@ -31,11 +33,25 @@ export function matchPattern(pattern: string, libs: FpIndexLib[], max = MAX_MATC
   return { names, limited };
 }
 
+/**
+ * The libraries pcbnew's FOOTPRINT_LIBRARY_ADAPTER answers from: the project's own (*.pretty folders of its documents,
+ * the project table) and then the global ones, a global library a project one shadows left out.
+ */
+export function withProjectLibraries(docs: { path: string; docType?: string }[], global: FpIndexLib[]): FpIndexLib[] {
+  const own = new Map<string, string[]>();
+  for (const d of docs || []) {
+    const parts = String(d.path || "").split("/"), file = parts[parts.length - 1] || "", dir = parts[parts.length - 2] || "";
+    if (!/\.kicad_mod$/i.test(file) || !/\.pretty$/i.test(dir)) continue;
+    const lib = dir.replace(/\.pretty$/i, ""); const l = own.get(lib) || []; l.push(file.replace(/\.kicad_mod$/i, "")); own.set(lib, l);
+  }
+  return [...[...own].map(([name, footprints]) => ({ name, footprints })), ...global.filter((l) => !own.has(l.name))];
+}
+
 /** FP_FILTER_MATCHER::GetMatches: the union of every pattern's matches. */
 export function matchFootprints(patterns: string[], libs: FpIndexLib[]): MatchResult {
   const all: string[] = []; let limited = false;
   for (const p of patterns) { const r = matchPattern(p, libs); all.push(...r.names); limited = limited || r.limited; }
-  all.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  all.sort((a, b) => strNumCmpNoCase(a, b));   // StrNumCmp( aLeft, aRight, CMP_T::IGNORE_CASE ) < 0
   const out: string[] = [];
   for (const n of all) if (!out.length || out[out.length - 1].toLowerCase() !== n.toLowerCase()) out.push(n);
   return { names: out, limited };

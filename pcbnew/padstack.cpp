@@ -180,6 +180,22 @@ bool PADSTACK::operator==( const PADSTACK& aOther ) const
     if( m_backPostMachining != aOther.m_backPostMachining )
         return false;
 
+    // A custom padstack stores some layers and reads the rest through, so compare what every copper
+    // layer resolves to; walking only one side's stored layers makes equality one-sided
+    if( m_mode == MODE::CUSTOM )
+    {
+        if( m_copperProps.empty() || aOther.m_copperProps.empty() )
+            return m_copperProps.empty() == aOther.m_copperProps.empty();
+
+        for( PCB_LAYER_ID layer : LSET::AllCuMask().Seq() )
+        {
+            if( CopperLayer( layer ) != aOther.CopperLayer( layer ) )
+                return false;
+        }
+
+        return true;
+    }
+
     bool copperMatches = true;
 
     ForEachUniqueLayer(
@@ -1535,8 +1551,10 @@ int PADSTACK::Compare( const PADSTACK* aLeft, const PADSTACK* aRight )
 
     TEST( (int) aLeft->m_mode, (int) aRight->m_mode );
 
+    // -1 or 1: this returned 1 for "less" and 0 for "greater", which is no ordering at all, and a sort by it
+    // came out differently from one C++ library to the next
     if( aLeft->m_layerSet != aRight->m_layerSet )
-        return aLeft->m_layerSet.Seq() < aRight->m_layerSet.Seq();
+        return aLeft->m_layerSet.Seq() < aRight->m_layerSet.Seq() ? -1 : 1;
 
     if( ( diff = wxString( aLeft->CustomName() ).Cmp( aRight->CustomName() ) ) != 0 )
         return diff;
@@ -1704,7 +1722,7 @@ wxString PADSTACK::Name() const
 const wxChar* PADSTACK::CustomName() const
 {
     if( m_customName )
-        return m_customName->wx_str();
+        return m_customName->c_str();
 
     return wxEmptyString;
 }

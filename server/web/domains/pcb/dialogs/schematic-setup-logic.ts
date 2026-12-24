@@ -37,7 +37,9 @@ export function parityOf(sch: JsonObj): Record<string, boolean> {
   return out;
 }
 
-export interface ChainRow { name: string; nets: string[]; chainClass: string; netClass: string; color: string; from: string; to: string }
+export interface ChainRow { name: string; nets: string[]; chainClass: string; netClass: string; color: string; from: string; to: string;
+  /** CHAIN_ROW::origName (the committed chain's name when the dialog opened) and deletePending */
+  origName?: string; deleted?: boolean }
 type SNode = (string | number | SNode)[];
 const sv = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
 /** The root sheet's committed (net_chain "name" (from ref pin) (to ref pin) (net_class …) (color r g b a) (nets …)). */
@@ -48,14 +50,16 @@ export function chainsOf(nodes: SNode[], classes: JsonObj): ChainRow[] {
     const kid = (k: string): SNode | null => (n.find((c) => Array.isArray(c) && c[0] === k) as SNode) || null;
     const nc = kid("net_class"), col = kid("color"), nets = kid("nets"), f = kid("from"), t = kid("to");
     const name = sv(n[1]);
-    out.push({ name, nets: nets ? nets.slice(1).map(sv) : [], chainClass: sv(classes[name] || ""), netClass: nc ? sv(nc[1]) : "",
+    out.push({ name, origName: name, nets: nets ? nets.slice(1).map(sv) : [], chainClass: sv(classes[name] || ""), netClass: nc ? sv(nc[1]) : "",
       color: col ? `rgba(${+col[1]}, ${+col[2]}, ${+col[3]}, ${+(+col[4]).toFixed(3)})` : "", from: f ? `${sv(f[1])}-${sv(f[2])}` : "", to: t ? `${sv(t[1])}-${sv(t[2])}` : "" });
   }
   return out;
 }
 export const validChainName = (s: string): boolean => !!s && !/["'() ]/.test(s);
 
-export interface ChainState { chains: ChainRow[]; classes: string[] }
+export interface ChainState { chains: ChainRow[]; classes: string[];
+  /** CLASS_ROW::origName of each entry of `classes` ("" for a class added here), and the classes deleted here (by their original name) */
+  classOrig?: string[]; deletedClasses?: string[] }
 
 /** Validate: the class names must be set and distinct (the chain names come from the schematic). */
 export function chainClassError(classes: string[]): string | null {
@@ -142,4 +146,105 @@ export function importSections(to: JsonObj, from: JsonObj, sel: string[]): void 
   if (has("netClasses")) { const tn = ensure(to, "net_settings"), fn = obj(from.net_settings); tn.classes = clone(fn.classes || []); tn.netclass_patterns = clone(fn.netclass_patterns || []); }
   if (has("busAliases")) tSch.bus_aliases = clone(fSch.bus_aliases || {});
   if (has("textVars")) to.text_variables = clone(from.text_variables || {});
+}
+
+// ---------------------------------------------------------------- Formatting / Field Name Templates / Buses / Reset
+/** schematic_settings.h MIN_CONNECTION_GRID_MILS and PANEL_SETUP_FORMATTING's upper bound. */
+export const MIN_CONNECTION_GRID_MILS = 25, MAX_CONNECTION_GRID_MILS = 10000;
+/** m_connectionGridSize.Validate( MIN_CONNECTION_GRID_MILS, 10000, EDA_UNITS::MILS ): UNIT_BINDER's message, or null. */
+export function connectionGridError(mils: number): string | null {
+  if (!(mils >= MIN_CONNECTION_GRID_MILS)) return `Connection grid must be at least ${MIN_CONNECTION_GRID_MILS} mils.`;
+  if (mils > MAX_CONNECTION_GRID_MILS) return `Connection grid must be less than ${MAX_CONNECTION_GRID_MILS} mils.`;
+  return null;
+}
+/** The operating-point precision spin controls: wxSpinCtrl( 1 .. 10 ). */
+export function clampPrecision(v: number): number { const n = Math.round(v); return isFinite(n) ? Math.max(1, Math.min(10, n)) : 3; }
+/** PANEL_TEMPLATE_FIELDNAMES::OnAddButtonClick: "Untitled Field", then "Untitled Field 2", "Untitled Field 3" … */
+export function untitledFieldName(existing: string[]): string {
+  const base = "Untitled Field"; let name = base, suffix = 2;
+  while (existing.includes(name)) name = `${base} ${suffix++}`;
+  return name;
+}
+/** The names with leading or trailing white space (each is asked about: Remove White Space / Keep White Space). */
+export function templateNamesWithWhitespace(names: string[]): number[] { const out: number[] = []; names.forEach((n, i) => { if (n && n !== n.trim()) out.push(i); }); return out; }
+/**
+ * PANEL_TEMPLATE_FIELDNAMES::TransferDataFromWindow's refusals, in row order: a name that is a mandatory field's
+ * (without case), then a name already used by an earlier row.  Empty names are skipped.
+ */
+export function templateFieldNameError(names: string[]): { row: number; message: string } | null {
+  const seen = new Set<string>(), mandatory = ["reference", "value", "footprint", "datasheet", "description"];
+  for (let row = 0; row < names.length; row++) {
+    const n = names[row]; if (!n) continue;
+    if (mandatory.includes(n.toLowerCase())) return { row, message: `Field name template '${n}' already exists as a mandatory field.` };
+    if (seen.has(n)) return { row, message: `Field name template '${n}' already exists.` };
+    seen.add(n);
+  }
+  return null;
+}
+/** PANEL_SETUP_BUSES::loadAliases: the aliases by name without case (wxString::CmpNoCase). */
+export function sortAliases<T extends { name: string }>(list: T[]): T[] {
+  return list.map((a, i) => ({ a, i })).sort((x, y) => { const p = x.a.name.toLowerCase(), q = y.a.name.toLowerCase(); return p < q ? -1 : p > q ? 1 : x.i - y.i; }).map((e) => e.a);
+}
+/** OnAliasesGridCellChanging: another row already has the name. */
+export function aliasNameError(names: string[], row: number, name: string): string | null {
+  return names.some((n, i) => i !== row && n === name) ? `Alias name '${name}' already in use.` : null;
+}
+/** OnMemberGridCellChanging. */
+export function memberNameError(name: string): string | null { return name === "" ? "Member net/alias name cannot be empty." : null; }
+/** PAGED_DIALOG::UpdateResetButton: "Reset <page> to Defaults" and enabled on a resettable page, else "Reset to Defaults" disabled. */
+export const RESETTABLE_SCH_SETUP_PAGES = ["Annotation", "Pin Conflicts Map"];
+export function resetButtonState(page: string | null): { label: string; enabled: boolean } {
+  return page && RESETTABLE_SCH_SETUP_PAGES.includes(page) ? { label: `Reset ${page} to Defaults`, enabled: true } : { label: "Reset to Defaults", enabled: false };
+}
+
+/** PANEL_SETUP_NET_CHAINS::Validate on the chains: a name on every row, valid characters, no duplicates. */
+export function chainRowsError(rows: ChainRow[]): string | null {
+  const live = rows.map((r, i) => ({ r, i })).filter((x) => !x.r.deleted);
+  for (const { r, i } of live) {
+    if (!r.name) return `Net chain on row ${i + 1} cannot have an empty name.`;
+    if (!validChainName(r.name)) return `Net chain name '${r.name}' contains invalid characters.`;
+    if (live.some((o) => o.i !== i && o.r.name === r.name)) return `Duplicate net chain name '${r.name}' on row ${i + 1}.`;
+  }
+  return null;
+}
+/** COLOR4D( "rgba(r, g, b, a)" ) as the (color r g b a) of a (net_chain …); null for an empty cell (UNSPECIFIED). */
+export function chainColorOf(css: string): [number, number, number, number] | null {
+  const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+))?\s*\)/.exec(css || "");
+  return m ? [Math.round(+m[1]), Math.round(+m[2]), Math.round(+m[3]), m[4] === undefined ? 1 : +m[4]] : null;
+}
+/** What ApplyEdits does to one committed chain: its final name (null: deleted), net class and colour. */
+export interface ChainEdit { orig: string; name: string | null; netClass: string; color: [number, number, number, number] | null }
+/**
+ * PANEL_SETUP_NET_CHAINS::ApplyEdits over the committed chains `committed` (their names) and the project's
+ * net_chain_classes `prev`: the renames in row order (RenameCommittedNetChain refuses a name another chain holds at
+ * that moment, and moves the old name's chain class), the colour / net class edits, every row's chain class, the
+ * deletions last (their class entry goes too), then the class list's deletions and renames.
+ */
+export function applyChainEdits(st: ChainState, committed: string[], prev: JsonObj): { edits: ChainEdit[]; classes: JsonObj } {
+  const names = new Set(committed), cls: JsonObj = { ...prev };
+  const setClass = (chain: string, c: string): void => { if (c) cls[chain] = c; else delete cls[chain]; };
+  const cur = st.chains.map((r) => r.origName ?? r.name);
+  st.chains.forEach((r, i) => {
+    if (r.deleted) return;
+    const o = cur[i];
+    if (!o || o === r.name || !names.has(o) || !validChainName(r.name) || names.has(r.name)) return;
+    names.delete(o); names.add(r.name);
+    const c = typeof cls[o] === "string" ? String(cls[o]) : "";
+    if (c) { setClass(o, ""); setClass(r.name, c); }
+    cur[i] = r.name;
+  });
+  for (const r of st.chains) if (!r.deleted) setClass(r.name, r.chainClass);
+  const edits: ChainEdit[] = [];
+  st.chains.forEach((r, i) => {
+    const orig = r.origName ?? r.name;
+    if (r.deleted) { if (orig && names.has(orig)) { names.delete(orig); setClass(orig, ""); edits.push({ orig, name: null, netClass: r.netClass, color: chainColorOf(r.color) }); } return; }
+    if (names.has(cur[i])) edits.push({ orig, name: cur[i], netClass: r.netClass, color: chainColorOf(r.color) });
+  });
+  const orig = st.classOrig || st.classes.map((c) => c);
+  for (const d of st.deletedClasses || []) for (const [k, v] of Object.entries({ ...cls })) if (v === d) setClass(k, "");
+  st.classes.forEach((n, i) => {
+    const o = orig[i];
+    if (o && o !== n) for (const [k, v] of Object.entries({ ...cls })) if (v === o) setClass(k, n);
+  });
+  return { edits, classes: cls };
 }

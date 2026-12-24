@@ -84,6 +84,14 @@ export interface Ipc2581Options {
   /** BOM field columns ("" = omit / generate unique) and the distributor's name */
   internalId: string; mpn: string; mfg: string; distPn: string; dist: string; bomRev: string;
   layers: string[]; nameOf: (layer: string) => string; boardName: string; version: string; date: Date;
+  /** a rigid-flex board's regions, bends and stiffeners (pcb-tools/rigid-flex.ts rigidFlexModel); written in revision C */
+  rigidFlex?: RigidFlexOut | null;
+}
+/** What the IPC-2581 writer needs of a rigid-flex board (the shape of pcb-tools' RigidFlexModel). */
+export interface RigidFlexOut {
+  zones: { id: string; name: string; poly: Pt[]; thickness: number; stackup: { name: string; layers: string[]; copper: number; core: number; coreMaterial: string; epsilonR: number; coverlayTop: number; coverlayBottom: number; coverlayMaterial: string; dynamic: boolean } }[];
+  bends: { id: string; name: string; poly: Pt[]; spec: { radius: number; angle: number; inner: "top" | "bottom" }; line: { a: Pt; b: Pt } | null; zone: string | null }[];
+  stiffeners: { id: string; name: string; poly: Pt[]; spec: { material: string; thickness: number; side: "top" | "bottom" } }[];
 }
 export interface Ipc2581Result { xml: string; warnings: string[]; errors: string[] }
 
@@ -206,8 +214,53 @@ export function writeIpc2581(m: BoardModel, setup: Node | null, o: Ipc2581Option
     specs.forEach((s, i) => { const sl = g.add("StackupLayer").a("layerOrGroupRef", s.name).a("thickness", fv(s.row.thickness || 0)).a("tolPlus", "0.0").a("tolMinus", "0.0").a("sequence", i); sl.add("SpecRef").a("id", gen(s.name, "SPEC_LAYER")); });
   }
 
+  // ---- rigid-flex (revision C): a Stackup per flex stackup (and per stiffened flex), with the flex cores, coverlays
+  // and stiffeners as layers of their own; the Step's StackupZones and BendAreas come after its layer features
+  const rf = o.rigidFlex && (o.rigidFlex.zones.length || o.rigidFlex.bends.length) ? o.rigidFlex : null;
+  const rfZones: { name: string; stackup: string; poly: Pt[]; layers: string[] }[] = [];
+  if (rf && o.rev !== "C") warnings.push("Rigid-flex regions and bends are written in IPC-2581 revision C only; this revision B file has the rigid stackup alone.");
+  if (rf && o.rev === "C" && inc("S")) {
+    const before = (k: X): boolean => k.name === "Stackup" || k.name === "Step";
+    const extraLayer = (name: string, fn: string, side: string): string => { const n = gen(name, "LAYER"); const x = new X("Layer").a("name", n).a("layerFunction", fn).a("polarity", "POSITIVE").a("side", side); cad.insert(x, before); return n; };
+    const spec = (name: string, material: string, eps?: number): string => {
+      const id = gen(name, "SPEC_LAYER"); if (cadHeader.kids.some((k) => k.attrs[0] && k.attrs[0][1] === id)) return id;
+      const sp = cadHeader.add("Spec").a("name", id); sp.add("General").a("type", "MATERIAL").add("Property").a("text", material);
+      if (eps) sp.add("Dielectric").a("type", "DIELECTRIC_CONSTANT").add("Property").a("value", fv(eps / scale));
+      return id;
+    };
+    const madeStackups = new Map<string, string>();
+    const stackupFor = (st: RigidFlexOut["zones"][number]["stackup"], stiff: RigidFlexOut["stiffeners"][number] | null): string => {
+      const key = st.name + (stiff ? `\u0001${stiff.spec.material}|${stiff.spec.thickness}|${stiff.spec.side}` : "");
+      const hit = madeStackups.get(key); if (hit) return hit;
+      const base = `FLEX_${st.name}${stiff ? `_STIFFENER_${stiff.spec.side}` : ""}`;
+      const rows: { ref: string; t: number; spec: string }[] = [];
+      const cover = (side: "TOP" | "BOTTOM", t: number): void => { if (t > 0) rows.push({ ref: extraLayer(`${base}_COVERLAY_${side}`, "DIELCOVERLAY", side), t, spec: spec(`COVERLAY_${st.coverlayMaterial}`, st.coverlayMaterial) }); };
+      const stiffener = (side: "top" | "bottom"): void => { if (stiff && stiff.spec.side === side) rows.push({ ref: extraLayer(`${base}_STIFFENER`, "STIFFENER", side === "top" ? "TOP" : "BOTTOM"), t: stiff.spec.thickness, spec: spec(`STIFFENER_${stiff.spec.material}`, stiff.spec.material) }); };
+      stiffener("top"); cover("TOP", st.coverlayTop);
+      const cu = m.copper.filter((l) => st.layers.includes(l));
+      cu.forEach((l, i) => {
+        if (layerIncluded(l)) rows.push({ ref: layerName(l), t: st.copper, spec: spec(`FLEX_COPPER`, "Rolled annealed copper") });
+        if (i < cu.length - 1 || cu.length === 1) rows.push({ ref: extraLayer(`${base}_CORE_${i + 1}`, "DIELCORE", "INTERNAL"), t: st.core, spec: spec(`CORE_${st.coreMaterial}`, st.coreMaterial, st.epsilonR) });
+      });
+      cover("BOTTOM", st.coverlayBottom); stiffener("bottom");
+      const total = rows.reduce((a, r) => a + r.t, 0), name = gen(base, "STACKUP");
+      const x = new X("Stackup").a("name", name).a("overallThickness", fv(total)).a("tolPlus", "0.0").a("tolMinus", "0.0").a("whereMeasured", "LAMINATE").a("stackupStatus", "PROPOSED")
+        .a("comment", stiff ? `${st.name} with a ${stiff.spec.material} stiffener` : `${st.name}${st.dynamic ? " (dynamic flex)" : ""}`);
+      const g = x.add("StackupGroup").a("name", gen(base + "_GROUP", "STACKUP")).a("thickness", fv(total)).a("tolPlus", "0.0").a("tolMinus", "0.0");
+      rows.forEach((r, i) => { g.add("StackupLayer").a("layerOrGroupRef", r.ref).a("thickness", fv(r.t)).a("tolPlus", "0.0").a("tolMinus", "0.0").a("sequence", i).add("SpecRef").a("id", r.spec); });
+      cad.insert(x, (k) => k.name === "Step"); madeStackups.set(key, name); return name;
+    };
+    for (const z of rf.zones) rfZones.push({ name: gen(`ZONE_${z.name}`, "ZONE"), stackup: stackupFor(z.stackup, null), poly: z.poly, layers: m.copper.filter((l) => z.stackup.layers.includes(l) && layerIncluded(l)).map(layerName) });
+    for (const t of rf.stiffeners) {
+      const host = rf.zones.find((z) => t.poly.every((p) => inPoly(p, z.poly)));
+      if (!host) { warnings.push(`${t.name} is not inside a flex region: it is left out of the stackup zones.`); continue; }
+      rfZones.push({ name: gen(`ZONE_${t.name}`, "ZONE"), stackup: stackupFor(host.stackup, t), poly: t.poly, layers: m.copper.filter((l) => host.stackup.layers.includes(l) && layerIncluded(l)).map(layerName) });
+    }
+  }
+
   // ---- Step
   const step = cad.add("Step").a("name", stepName); if (o.rev === "C") step.a("type", "BOARD");
+  if (rf && o.rev === "C" && inc("S")) step.a("stackupRef", "Primary_Stackup");
   step.add("Datum").a("x", "0.0").a("y", "0.0");
   const fill = (n: X, hollow: boolean): void => { if (hollow) n.add("FillDesc").a("fillProperty", "HOLLOW"); };
   const polygon = (parent: X, pts: Pt[], hollowWidth = 0): boolean => {
@@ -453,6 +506,22 @@ export function writeIpc2581(m: BoardModel, setup: Node | null, o: Ipc2581Option
       }
     }
   }
+  // rigid-flex: the bend areas, then the stackup zones (StepType's order: LayerFeature, BendArea, StackupZone)
+  if (rf && o.rev === "C" && inc("S")) {
+    rf.bends.forEach((b, i) => {
+      if (!b.line || b.poly.length < 3) return;
+      const ba = step.add("BendArea").a("name", gen(`BEND_${i + 1}`, "BEND")).a("sequenceNumber", i + 1).a("comment", b.name);
+      const cb = ba.add("CircularBend").a("innerSide", b.spec.inner === "bottom" ? "BOTTOM" : "TOP").a("innerRadius", fv(b.spec.radius)).a("innerAngle", String(Math.round(b.spec.angle * 1e4) / 1e4));
+      xy(xy(cb.add("BendLine"), b.line.a[0], b.line.a[1], "startX", "startY"), b.line.b[0], b.line.b[1], "endX", "endY").add("LineDesc").a("lineWidth", fv(0)).a("lineEnd", "NONE");
+      const ol = ba.add("Outline"); polygon(ol, b.poly); ol.add("LineDesc").a("lineWidth", fv(0)).a("lineEnd", "NONE");
+    });
+    for (const z of rfZones) {
+      if (z.poly.length < 3) continue;
+      const sz = step.add("StackupZone").a("name", z.name).a("stackupRef", z.stackup);
+      polygon(sz.add("Profile"), z.poly);
+      for (const l of z.layers) sz.add("ZoneLayer").a("layerOrGroupRef", l);
+    }
+  }
   // the Step starts with FOOTPRINT_COUNT and the padstacks met after it, then those of the packages (insertNode /
   // insertNodeAfter( m_last_padstack ))
   step.kids.unshift(...(countAttr ? [countAttr] : []), ...(inc("K") ? featStacks : []), ...(inc("K") ? pkgStacks : []));
@@ -497,4 +566,12 @@ export function writeIpc2581(m: BoardModel, setup: Node | null, o: Ipc2581Option
   fm.a("sectionKey", sectionKeyString(emitted));
   const out: string[] = ['<?xml version="1.0" encoding="UTF-8"?>']; root.write(0, out);
   return { xml: out.join("\n") + "\n", warnings, errors };
+}
+
+function inPoly(p: Pt, poly: Pt[]): boolean {
+  const eps = 1e-3;
+  for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0; if (Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy) <= eps) return true; }
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside; }
+  return inside;
 }

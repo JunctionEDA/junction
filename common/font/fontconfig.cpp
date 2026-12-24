@@ -35,6 +35,12 @@
 #include <wx/app.h>
 #include <wx/filename.h>
 #include <wx/thread.h>
+#ifdef __EMSCRIPTEN__
+#include <map>
+#include <wx/dir.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#endif
 
 #ifdef __WIN32__
 #include <windows.h>
@@ -54,6 +60,11 @@ static std::mutex                               g_hooksMutex;
 static std::function<void( const wxString& )>   g_missingFontHandler;
 static std::map<int, std::function<void()>>     g_changeListeners;
 static int                                      g_nextListener = 1;
+
+#ifdef __EMSCRIPTEN__
+// The font folder has to be read (again) before the next lookup
+static std::atomic<bool>                        g_wasmFontsStale{ true };
+#endif
 
 /**
  * A simple wrapper to avoid exporting fontconfig in the header
@@ -125,8 +136,15 @@ FONTCONFIG* Fontconfig()
 {
     if( !g_config )
     {
+#ifndef __EMSCRIPTEN__
         bootstrapFc();
+#endif
         g_config = new FONTCONFIG();
+
+#ifdef __EMSCRIPTEN__
+        // No fontconfig in the browser: lookups fail and text falls back to the stroke font.
+        return g_config;
+#endif
 
         // Fonts fetched on an earlier run (Google Fonts, the fonts of online projects).
         if( g_fcInitSuccess )
@@ -237,6 +255,96 @@ FONTCONFIG::FF_RESULT FONTCONFIG::FindFont( const wxString& aFontName, wxString&
                                             const std::vector<wxString>* aEmbeddedFiles )
 {
     FF_RESULT retval = FF_RESULT::FF_ERROR;
+
+#ifdef __EMSCRIPTEN__
+    // No fontconfig in the browser: the page puts the project's font files in a folder
+    // (JX_FONTS, default /fonts) and a font is found there by its family name and style.
+    // The folder is read again after AddFontFiles() (g_wasmFontsStale).
+    {
+        // family (lower case) -> style bits (1 bold, 2 italic) -> file
+        static std::mutex                                 s_mutex;
+        static std::map<wxString, std::map<int, wxString>> s_faces;
+        std::lock_guard<std::mutex>                       lock( s_mutex );
+
+        if( g_wasmFontsStale.exchange( false ) )
+        {
+            s_faces.clear();
+
+            const char* env = std::getenv( "JX_FONTS" );
+            wxArrayString files;
+            wxString      dir = wxString::FromUTF8( env ? env : "/fonts" );
+            FT_Library    lib = nullptr;
+
+            if( wxDir::Exists( dir ) && FT_Init_FreeType( &lib ) == 0 )
+            {
+                wxDir::GetAllFiles( dir, &files );
+                files.Sort();
+
+                for( const wxString& file : files )
+                {
+                    FT_Face face = nullptr;
+
+                    if( FT_New_Face( lib, file.utf8_str().data(), 0, &face ) != 0 )
+                        continue;
+
+                    wxString family = wxString::FromUTF8( face->family_name ? face->family_name : "" ).Lower();
+                    int      style = ( ( face->style_flags & FT_STYLE_FLAG_BOLD ) ? 1 : 0 )
+                                     | ( ( face->style_flags & FT_STYLE_FLAG_ITALIC ) ? 2 : 0 );
+
+                    s_faces[family].emplace( style, file );
+
+                    // A text may also name the face in full ("Inter Display ExtraBold")
+                    wxString styleName = wxString::FromUTF8( face->style_name ? face->style_name : "" ).Lower();
+
+                    if( !styleName.IsEmpty() )
+                        s_faces[family + wxS( " " ) + styleName].emplace( style, file );
+
+                    // The page names a file "<family>__<b><i>.<ext>" after the face it was asked
+                    // for, which is how a text names it even when the file's own family differs.
+                    wxString asked = wxFileName( file ).GetName().BeforeLast( '_' ).BeforeLast( '_' ).Lower();
+
+                    if( !asked.IsEmpty() && asked != family )
+                        s_faces[asked].emplace( style, file );
+
+                    FT_Done_Face( face );
+                }
+
+                FT_Done_FreeType( lib );
+            }
+        }
+
+        auto it = s_faces.find( aFontName.Lower() );
+
+        if( it == s_faces.end() || it->second.empty() )
+            return retval;
+
+        const std::map<int, wxString>& styles = it->second;
+        int                            want = ( aBold ? 1 : 0 ) | ( aItalic ? 2 : 0 );
+        int                            got = want;
+
+        // The nearest style the family has; what is missing is faked by the caller, as on the desktop
+        if( !styles.count( got ) )
+            got = styles.count( want & 2 ) ? ( want & 2 ) : styles.count( want & 1 ) ? ( want & 1 )
+                  : styles.count( 0 ) ? 0 : styles.begin()->first;
+
+        aFontFile = styles.at( got );
+        aFaceIndex = 0;
+
+        bool missingBold = aBold && !( got & 1 );
+        bool missingItal = aItalic && !( got & 2 );
+
+        if( missingBold && missingItal )
+            return FF_RESULT::FF_MISSING_BOLD_ITAL;
+
+        if( missingBold )
+            return FF_RESULT::FF_MISSING_BOLD;
+
+        if( missingItal )
+            return FF_RESULT::FF_MISSING_ITAL;
+
+        return FF_RESULT::FF_OK;
+    }
+#endif
 
     if( !g_fcInitSuccess )
         return retval;
@@ -593,6 +701,13 @@ void FONTCONFIG::AddFontFiles( const std::vector<wxString>& aFiles )
     auto apply =
             [this, aFiles]()
             {
+#ifdef __EMSCRIPTEN__
+                // The files are already in the font folder: have the next lookup read it again
+                g_wasmFontsStale = true;
+                g_generation++;
+                return;
+#endif
+
                 if( !g_fcInitSuccess )
                     return;
 

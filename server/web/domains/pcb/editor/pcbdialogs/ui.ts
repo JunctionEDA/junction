@@ -7,6 +7,7 @@ import { E } from "../state";
 import "../../../../shared/components/kselect";   // <k-select>, the themed drop-down these use in place of <select>
 import { fromDisplayAbsAxis, toDisplayAbsAxis } from "../userorigin";
 import { evalExpr } from "../../tools/props/numeric";
+import { stringFromValue } from "../../../../shared/units";
 import { popupMenu } from "../../dialogs/dom";
 import { bitmapButton, kicadIcon, sortArrow, closeMark } from "../../../../shared/components/kicon-dom";
 
@@ -35,8 +36,22 @@ const CSS = `
 .pd-tab.on { background: var(--bench); border-color: var(--line); color: var(--ink); font-weight: 600; }
 .pd-book { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 0 14px; height: 100%; min-height: 0; }
 .pd-tree { border: 1px solid var(--line); border-radius: var(--r-2); background: var(--panel); overflow: auto; padding: 4px 0; user-select: none; }
-.pd-tree .grp { padding: 4px 8px; font-weight: 600; cursor: default; }
+.pd-tree .grp { padding: 4px 8px 4px 4px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 2px; white-space: nowrap; }
 .pd-tree .leaf { padding: 3px 8px 3px 24px; cursor: pointer; white-space: nowrap; }
+.pd-tree .leaf.fam { padding-left: 8px; display: flex; align-items: center; gap: 2px; }
+.pd-tree .leaf.sub { padding-left: 40px; }
+.pd-tree .tw { display: inline-flex; width: 14px; height: 14px; flex: none; align-items: center; justify-content: center; color: var(--ink-2); border-radius: var(--r-1, 2px); }
+.pd-tree .tw svg { width: 8px; height: 8px; transition: transform .12s; }
+.pd-tree .open > .tw svg { transform: rotate(90deg); }
+.pd-tree .tw:hover { background: var(--sel-soft); color: var(--ink); }
+.pd-tree .kids[hidden], .pd-tree [hidden] { display: none; }
+.pd-tree .find { display: block; margin: 0 6px 4px; width: calc(100% - 12px); box-sizing: border-box; }
+.pd-tree .nomatch { padding: 4px 10px; color: var(--ink-2); font-style: italic; }
+.pd-tree mark { background: var(--sel-soft); color: inherit; border-radius: 2px; }
+.pd-stackup td.stk-icon { width: 24px; padding: 0 4px 0 6px; }
+.pd-stackup td.stk-icon i { display: block; width: 24px; height: 7px; }
+.pd-stackup tr.stk-copper:not(.sel) > td { background: color-mix(in srgb, rgb(220,180,30) 13%, transparent); }
+.pd-stackup tr.stk-paste:not(.sel) > td, .pd-stackup tr.stk-silk:not(.sel) > td { color: var(--ink-2); }
 .pd-tree .leaf:hover { background: var(--sel-soft); }
 .pd-tree .leaf.on, .pd-tree .leaf.on:hover { background: var(--sel); color: var(--ink); }
 .pd-page { overflow: auto; min-height: 0; padding-right: 4px; }
@@ -58,8 +73,10 @@ const CSS = `
 .pd-grid td { padding: 0; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); height: 24px; }
 .pd-grid td.ro, .pd-grid td.txt { padding: 3px 6px; white-space: nowrap; }
 .pd-grid td.ro { color: var(--ink-2); }
+.k-grid-striping .pd-grid tbody tr:nth-child(even):not(.sel) td { background: var(--panel-2); }
 .pd-grid tr.sel td { background: var(--sel); }
 .pd-grid tr.hd td { background: var(--panel-2); font-weight: 600; padding: 3px 6px; }
+.pd-grid tr.bold td { font-weight: 700; }
 .pd-grid td input[type=text], .pd-grid td k-select { border: none !important; border-radius: 0 !important; background: transparent !important; width: 100%; height: 23px; padding: 2px 6px !important; font-family: inherit !important; }
 .pd-grid td input[type=text]:focus, .pd-grid td k-select:focus-within { outline: 2px solid var(--blue); outline-offset: -2px; }
 .pd-grid td input[type=text] { min-width: 84px; }
@@ -92,6 +109,9 @@ const CSS = `
 .pd-report .ln.warning { color: var(--warn); }
 .pd-report .ln.action { color: var(--ink); }
 .pd-report .ln.info { color: var(--ink-2); }
+.pd-report .ln.busy { display: flex; align-items: center; }
+.pd-busy { flex: none; display: inline-block; width: 10px; height: 10px; margin: 0 7px 0 1px; border: 2px solid color-mix(in srgb, var(--ink) 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: pd-busy .7s linear infinite; }
+@keyframes pd-busy { to { transform: rotate(360deg); } }
 .pd-sev { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
 .pd-sev.error { background: var(--err); border-radius: 50%; }
 .pd-sev.warning { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid var(--warn); }
@@ -218,7 +238,7 @@ export function openDialog(spec: DialogSpec): DialogApi | null {
   if (typeof KDialogs === "undefined" || !KDialogs) return null;
   ensureCss();
   let out: DialogApi | null = null;
-  KDialogs.open({ title: spec.title, width: spec.width, okLabel: spec.okLabel, readOnly: spec.readOnly, extra: spec.extra, ok: spec.ok, cancel: spec.cancel, modeless: spec.modeless, child: spec.child, persist: spec.persist, restored: spec.restored,
+  KDialogs.open({ title: spec.title, width: spec.width, okLabel: spec.okLabel, cancelLabel: spec.cancelLabel, readOnly: spec.readOnly, extra: spec.extra, ok: spec.ok, cancel: spec.cancel, modeless: spec.modeless, child: spec.child, persist: spec.persist, restored: spec.restored,
     build(body: HTMLElement, a: KDialogOpenApi) {
       const dlg = body.parentElement as HTMLElement;
       if (spec.width) dlg.style.maxWidth = "96vw";
@@ -321,21 +341,21 @@ const UNIT: Record<Units, { name: string; per: number; digits: number }> = { mm:
 export const currentUnits = (): Units => (E.units === "in" || E.units === "mil" ? E.units : "mm") as Units;
 export const unitName = (): string => UNIT[currentUnits()].name;
 const trim = (s: string): string => (s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s);
-/** A millimetre length in the editor's units, without the unit name ("0.2", "7.87"). */
-export function fmtLen(mm: number, units: Units = currentUnits()): string { const u = UNIT[units] || UNIT.mm; return trim((mm / u.per).toFixed(u.digits)) || "0"; }
+/** A millimetre length in the editor's units, without the unit name ("0.2", "0.00787402"): StringFromValue in the editor's IU scale. */
+export function fmtLen(mm: number, units: Units = currentUnits()): string { return stringFromValue(mm, UNIT[units] ? units : "mm", E.DOC_TYPE === "kicad_sch" || E.DOC_TYPE === "kicad_sym" ? "sch" : "pcb", false); }
 /** …with the unit name, as KiCad's grids and reports show it ("0.2 mm"). */
 export function fmtLenU(mm: number): string { return fmtLen(mm) + " " + unitName(); }
 /**
  * A typed length in millimetres; NaN when it is no number.  UNIT_BINDER runs NUMERIC_EVALUATOR over the text, so
  * "0.2", "0.2mm", "8 mils", "0.01in", "0.2+0.3" and "1/4" are all lengths; a bare number is in the editor's units.
  */
-export function parseLen(text: string, units: Units = currentUnits()): number {
-  const v = evalExpr(text.replace(/\b(mils?|thou)\b/gi, "mil").replace(/\binch\b/gi, "in"), units);
+export function parseLen(text: string, units: Units = currentUnits(), vars?: Map<string, number>): number {
+  const v = evalExpr(text.replace(/\b(mils?|thou)\b/gi, "mil").replace(/\binch\b/gi, "in"), units, vars);
   return isNaN(v) ? NaN : +v.toFixed(6);
 }
 /** A plain number typed into a UNIT_BINDER without units (an expression is evaluated too). */
 export function parseNum(text: string): number { const v = evalExpr(text, ""); return isNaN(v) ? NaN : v; }
-const isExpr = (text: string): boolean => /[-+*/()]/.test(text.trim().replace(/^[-+]/, "").replace(/e[-+]\d/i, ""));
+const isExpr = (text: string): boolean => /[-+*/()=;]/.test(text.trim().replace(/^[-+]/, "").replace(/e[-+]\d/i, ""));
 /**
  * UNIT_BINDER::onSetFocus / onKillFocus: the formula typed last comes back when the field takes the focus again,
  * and is evaluated when it loses it.
@@ -351,7 +371,7 @@ export interface Field<T> { el: HTMLElement; get(): T; set(v: T): void; input: H
 export function lenField(mm: number, opts?: { ro?: boolean; key?: string; min?: number; allowEmpty?: boolean; units?: Units; onChange?(v: number): void }): Field<number> & { warn: Warning } {
   let cur = mm;
   // `units`: another frame's units than the open editor's (a Preferences page of the schematic editor)
-  const u = (opts && opts.units) || currentUnits(), fmt = (v: number): string => fmtLen(v, u), parse = (t: string): number => parseLen(t, u);
+  const u = (opts && opts.units) || currentUnits(), fmt = (v: number): string => fmtLen(v, u), vars = new Map<string, number>(), parse = (t: string): number => parseLen(t, u, vars);
   const input = h("input", { type: "text", value: opts && opts.allowEmpty && !isFinite(mm) ? "" : fmt(mm), disabled: !!(opts && opts.ro), "data-k": opts && opts.key, "data-units": u });
   // the value is evaluated when the field loses the focus (an expression shows its result); a typed value that is no
   // number puts the last good one back
@@ -417,9 +437,11 @@ export function textField(v: string, opts?: { ro?: boolean; key?: string; placeh
   const input = h("input", { type: "text", value: v, disabled: !!(opts && opts.ro), "data-k": opts && opts.key, placeholder: opts && opts.placeholder });
   return { el: input, input, get: () => input.value, set(x) { input.value = x; } };
 }
-export function selectField<T extends string | number>(v: T, options: [T, string][], opts?: { ro?: boolean; key?: string; onChange?(v: T): void; icons?: Record<string, string> }): Field<T> {
+/** `swatches`: a colour (CSS) per value, drawn before the option's text the way wxBitmapComboBox shows
+ *  LAYER_PRESENTATION::DrawColorSwatch in KiCad's stackup colour choices. */
+export function selectField<T extends string | number>(v: T, options: [T, string][], opts?: { ro?: boolean; key?: string; onChange?(v: T): void; icons?: Record<string, string>; swatches?: Record<string, string> }): Field<T> {
   const input = h("k-select", { disabled: !!(opts && opts.ro), "data-k": opts && opts.key });
-  options.forEach(([val, label]) => { const o = h("option", { value: String(val), "data-icon": opts && opts.icons ? opts.icons[String(val)] : undefined }, label); if (String(val) === String(v)) o.selected = true; input.append(o); });
+  options.forEach(([val, label]) => { const o = h("option", { value: String(val), "data-icon": opts && opts.icons ? opts.icons[String(val)] : undefined, "data-swatch": opts && opts.swatches ? opts.swatches[String(val)] : undefined }, label); if (String(val) === String(v)) o.selected = true; input.append(o); });
   if (!options.some(([val]) => String(val) === String(v)) && options.length) input.selectedIndex = 0;
   const get = (): T => (options[input.selectedIndex] || options[0])[0];
   if (opts && opts.onChange) { const cb = opts.onChange; input.addEventListener("change", () => cb(get())); }
@@ -481,29 +503,104 @@ export function notebook(pages: Page[], opts?: { start?: number; onShow?(i: numb
   return { el, show, setLabel(i, label) { if (tabs[i]) tabs[i].textContent = label; }, current: () => cur };
 }
 
-export interface TreeGroup { label: string; pages: Page[] }
+/** A tree page; one with `sub` is a family node (a third level), which shows its first child when it is chosen */
+export interface TreePage extends Page { sub?: Page[] }
+export interface TreeGroup { label: string; pages: TreePage[] }
 /**
  * PAGED_DIALOG: groups with sub-pages down the left, the chosen page on the right.  `canLeave` is
  * onPageChanging's Validate + TransferDataFromWindow of the page being left: false keeps it shown.
  */
-export function treeBook(groups: TreeGroup[], start?: string, opts?: { canLeave?(label: string): boolean; onShow?(label: string, from: string): void }): { el: HTMLElement; show(label: string, force?: boolean): void; current(): string; built(label: string): boolean; rebuild(label: string): void } {
+export function treeBook(groups: TreeGroup[], start?: string, opts?: { canLeave?(label: string, to: string): boolean; onShow?(label: string, from: string): void }): { el: HTMLElement; show(label: string, force?: boolean): void; current(): string; built(label: string): boolean; rebuild(label: string): void } {
+  // wxTreebook: a group and a family with pages under it fold open and shut with the arrow (or a click on the name,
+  // which for a family also shows its first page); what is open is remembered.  The search box above the tree keeps
+  // the pages whose name matches, opening what holds them.
   const tree = h("div", { class: "pd-tree" }), page = h("div", { class: "pd-page" }), el = h("div", { class: "pd-book" }, tree, page);
   const built = new Map<string, HTMLElement>(), leaves = new Map<string, HTMLElement>(), specs = new Map<string, Page>();
-  let cur = "";
+  const parents = new Map<string, string[]>(), folders = new Map<string, { row: HTMLElement; kids: HTMLElement }>();
+  const store = "kc.treebook." + groups.map((g) => g.label).join("|");
+  const saved = ((): Record<string, boolean> => { try { return JSON.parse(localStorage.getItem(store) || "{}") || {}; } catch { return {}; } })();
+  const save = (): void => { try { localStorage.setItem(store, JSON.stringify(saved)); } catch { /* private window */ } };
+  let cur = "", filtering = false;
+  const ARROW = '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M2.5 1l4 3-4 3z" fill="currentColor"/></svg>';
+  const setOpen = (key: string, open: boolean, remember = true): void => {
+    const f = folders.get(key); if (!f) return;
+    f.row.classList.toggle("open", open); f.row.setAttribute("aria-expanded", String(open)); f.kids.hidden = !open;
+    if (remember) { saved[key] = open; save(); }
+  };
+  const folder = (key: string, row: HTMLElement, kids: HTMLElement, openByDefault: boolean, onName?: () => void): void => {
+    const tw = h("span", { class: "tw", title: "Expand or collapse" }); tw.innerHTML = ARROW;
+    row.prepend(tw); folders.set(key, { row, kids });
+    tw.addEventListener("click", (ev) => { ev.stopPropagation(); setOpen(key, kids.hidden); });
+    row.addEventListener("click", () => { if (onName) { setOpen(key, true); onName(); } else setOpen(key, kids.hidden); });
+    row.addEventListener("dblclick", (ev) => { if (onName) { ev.preventDefault(); setOpen(key, kids.hidden); } });
+    setOpen(key, key in saved ? !!saved[key] : openByDefault, false);
+  };
   const show = (label: string, force?: boolean): void => {
     const pg = specs.get(label); if (!pg || label === cur) return;
-    if (cur && !force && opts && opts.canLeave && !opts.canLeave(cur)) return;
+    if (cur && !force && opts && opts.canLeave && !opts.canLeave(cur, label)) return;
     const from = cur; cur = label;
     for (const [l, leaf] of leaves) leaf.classList.toggle("on", l === label);
+    // the page's group and family open to show it (wxTreebook::SetSelection expands the parents)
+    if (!filtering) for (const k of parents.get(label) || []) { const f = folders.get(k); if (f && f.kids.hidden) setOpen(k, true); }
     let p = built.get(label);
     if (!p) { p = h("div", { "data-page": label }); built.set(label, p); pg.build(p); }
     page.replaceChildren(p); page.scrollTop = 0;
     if (opts && opts.onShow) opts.onShow(label, from);
   };
+  const find = h("input", { type: "search", class: "find", placeholder: "Search", "data-k": "treebook-find", "aria-label": "Search the pages" }) as HTMLInputElement;
+  const none = h("div", { class: "nomatch", hidden: true }, "No page matches");
+  tree.append(find);
+  const label = (el: HTMLElement, text: string): void => { el.append(h("span", { class: "nm" }, text)); };
   for (const g of groups) {
-    tree.append(h("div", { class: "grp" }, g.label));
-    for (const pg of g.pages) { const leaf = h("div", { class: "leaf" }, pg.label); leaf.addEventListener("click", () => show(pg.label)); leaves.set(pg.label, leaf); specs.set(pg.label, pg); tree.append(leaf); }
+    const gKey = "g:" + g.label, row = h("div", { class: "grp", role: "treeitem", "data-group": g.label }), kids = h("div", { class: "kids", role: "group" });
+    label(row, g.label); tree.append(row, kids);
+    for (const pg of g.pages) {
+      if (pg.sub && pg.sub.length) {
+        const first = pg.sub[0].label, fKey = "f:" + pg.label;
+        const fam = h("div", { class: "leaf fam", "data-family": pg.label, role: "treeitem" }), sub = h("div", { class: "kids", role: "group" });
+        label(fam, pg.label); kids.append(fam, sub);
+        for (const sp of pg.sub) { const leaf = h("div", { class: "leaf sub", "data-page-label": sp.label }); label(leaf, sp.label); leaf.addEventListener("click", () => show(sp.label)); leaves.set(sp.label, leaf); specs.set(sp.label, sp); parents.set(sp.label, [gKey, fKey]); sub.append(leaf); }
+        folder(fKey, fam, sub, false, () => show(first));
+        continue;
+      }
+      const leaf = h("div", { class: "leaf", "data-page-label": pg.label }); label(leaf, pg.label); leaf.addEventListener("click", () => show(pg.label)); leaves.set(pg.label, leaf); specs.set(pg.label, pg); parents.set(pg.label, [gKey]); kids.append(leaf);
+    }
+    folder(gKey, row, kids, true);
   }
+  tree.append(none);
+  // search: only the matching pages (and a family or group whose own name matches, with all it holds), their parents opened
+  const mark = (el: HTMLElement, q: string): void => {
+    const nm = el.querySelector(":scope > .nm") as HTMLElement | null; if (!nm) return;
+    const t = nm.textContent || "", i = q ? t.toLowerCase().indexOf(q) : -1;
+    if (i < 0) { nm.textContent = t; return; }
+    nm.replaceChildren(t.slice(0, i), h("mark", null, t.slice(i, i + q.length)), t.slice(i + q.length));
+  };
+  const runFind = (): void => {
+    const q = find.value.trim().toLowerCase(); filtering = !!q;
+    let any = false;
+    for (const [key, f] of folders) {
+      const name = (f.row.querySelector(":scope > .nm")?.textContent || "").toLowerCase(), whole = !!q && name.includes(q);
+      f.row.dataset.whole = whole ? "1" : "";
+      mark(f.row, q);
+    }
+    for (const [l, leaf] of leaves) {
+      const ps = parents.get(l) || [];
+      const hit = !q || l.toLowerCase().includes(q) || ps.some((k) => folders.get(k)?.row.dataset.whole === "1");
+      leaf.hidden = !hit; mark(leaf, q); if (hit && q) any = true;
+    }
+    for (const [key, f] of folders) {
+      if (!q) { f.row.hidden = false; setOpen(key, key in saved ? !!saved[key] : key.startsWith("g:"), false); continue; }
+      const shown = Array.from(f.kids.querySelectorAll<HTMLElement>(".leaf:not(.fam)")).some((x) => !x.hidden) || f.row.dataset.whole === "1";
+      f.row.hidden = !shown; setOpen(key, shown, false);
+    }
+    if (!q) for (const k of parents.get(cur) || []) setOpen(k, true, false);
+    none.hidden = !q || any;
+  };
+  find.addEventListener("input", runFind);
+  find.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && find.value) { ev.stopPropagation(); find.value = ""; runFind(); }
+    if (ev.key === "Enter") { const hit = Array.from(leaves.entries()).find(([, x]) => !x.hidden); if (hit && find.value) show(hit[0]); }
+  });
   show(start && specs.has(start) ? start : groups[0].pages[0].label);
   // a built page is dropped and, when it is the one showing, built again from its sources
   const rebuild = (label: string): void => {
@@ -514,16 +611,25 @@ export function treeBook(groups: TreeGroup[], start?: string, opts?: { canLeave?
   return { el, show, current: () => cur, built: (l) => built.has(l), rebuild };
 }
 
-/** WX_INFOBAR at the top of a dialog: ShowMessage (stays) and ShowMessageFor (goes after `ms`). */
-export function infoBar(): { el: HTMLElement; show(message: string, ms?: number): void; hide(): void } {
+/** The infobar icons by flag: wxICON_INFORMATION, wxICON_WARNING, wxICON_ERROR. */
+const INFOBAR_ICONS: Record<"info" | "warning" | "error", string> = {
+  info: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.5" style="fill:var(--blue)"/><path d="M8 7v4.5M8 4.6v.4" style="stroke:var(--paper)" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  warning: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5L15 14H1z" style="fill:var(--warn)"/><path d="M8 6v4M8 11.6v.4" style="stroke:var(--paper)" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  error: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.5" style="fill:var(--err)"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" style="stroke:var(--paper)" stroke-width="1.6" stroke-linecap="round"/></svg>',
+};
+/**
+ * WX_INFOBAR at the top of a dialog: ShowMessage (stays) and ShowMessageFor (goes after `ms`); the icon follows the
+ * flag, wxICON_INFORMATION when none is given (wxInfoBarGeneric::ShowMessage's default).
+ */
+export function infoBar(): { el: HTMLElement; show(message: string, ms?: number, severity?: "info" | "warning" | "error"): void; hide(): void } {
   const msg = h("span", { class: "msg", "data-k": "infobar-msg" });
   const x = h("button", { class: "x", type: "button", title: "Hide this message." }, closeMark());
-  const el = h("div", { class: "pd-infobar", hidden: true, "data-k": "infobar" }, h("span", { class: "pd-warnicon" }), msg, x);
-  (el.firstChild as HTMLElement).innerHTML = warningIcon().el.innerHTML;
+  const icon = h("span", { class: "pd-warnicon", "data-k": "infobar-icon" });
+  const el = h("div", { class: "pd-infobar", hidden: true, "data-k": "infobar" }, icon, msg, x);
   let timer = 0;
   const hide = (): void => { el.hidden = true; if (timer) clearTimeout(timer); timer = 0; };
   x.addEventListener("click", hide);
-  return { el, hide, show(m, ms) { msg.textContent = m; el.hidden = false; if (timer) clearTimeout(timer); timer = ms ? window.setTimeout(hide, ms) : 0; } };
+  return { el, hide, show(m, ms, severity = "info") { icon.innerHTML = INFOBAR_ICONS[severity]; icon.dataset.severity = severity; msg.textContent = m; el.hidden = false; if (timer) clearTimeout(timer); timer = ms ? window.setTimeout(hide, ms) : 0; } };
 }
 /** PAGED_DIALOG::SetError's focus part: a text control is selected and focused; a grid cell gets the cursor. */
 export function focusError(ctrl: HTMLElement | null | undefined, row?: number, col?: number): void {
@@ -599,6 +705,8 @@ export interface GridColumn {
   hidden?: boolean;
   /** a "color" cell: the swatch opens this picker (GRID_CELL_COLOR_SELECTOR) */
   pick?(current: string, done: (css: string) => void): void;
+  /** a "select" column whose choices depend on the row (a wxGridCellChoiceEditor set per cell) */
+  rowOptions?(row: Record<string, CellValue>, index: number): [string | number, string][];
   /** a per-row override: read-only cells (the Default netclass's name) */
   readOnly?(row: Record<string, CellValue>, index: number): boolean;
   /** shown for an unset length (NaN) */
@@ -637,7 +745,7 @@ export function grid(columns: GridColumn[], rows: Record<string, CellValue>[], o
     if (c.type === "len") { const x = parseLen(text); row[c.key] = !text.trim() ? NaN : isNaN(x) ? row[c.key] : x; }
     else if (c.type === "num") { const x = parseNum(text); row[c.key] = !text.trim() ? NaN : isNaN(x) ? row[c.key] : x; }
     else if (c.type === "check") row[c.key] = /^(1|true|yes)$/i.test(text.trim());
-    else if (c.type === "select") { const o = (c.options || []).find((x) => x[1] === text || String(x[0]) === text); if (o) row[c.key] = o[0]; }
+    else if (c.type === "select") { const o = (c.options || []).find((x) => x[1] === text || String(x[0]) === text); if (o) row[c.key] = o[0]; else if (c.rowOptions) row[c.key] = text; }   // per-row choices: pasted text as is (the dialog checks it)
     else row[c.key] = text;
   };
   const refresh = (): void => {
@@ -667,8 +775,9 @@ export function grid(columns: GridColumn[], rows: Record<string, CellValue>[], o
           b.addEventListener("click", () => { if (c.pick) c.pick(String(row[c.key] || ""), (css) => { row[c.key] = css; b.replaceChildren(swatch(css)); b.title = css; changed(); }); });
           tr.append(h("td", null, b));
         } else if (c.type === "select" && !ro) {
-          const s = h("k-select"); for (const [val, label] of c.options || []) { const o = h("option", { value: String(val), "data-icon": c.icons ? c.icons[String(val)] : undefined }, label); if (String(val) === String(v)) o.selected = true; s.append(o); }
-          s.addEventListener("change", () => { const o = (c.options || [])[s.selectedIndex]; if (o) { row[c.key] = o[0]; changed(); } });
+          const choices = c.rowOptions ? c.rowOptions(row, i) : c.options || [];
+          const s = h("k-select"); for (const [val, label] of choices) { const o = h("option", { value: String(val), "data-icon": c.icons ? c.icons[String(val)] : undefined }, label); if (String(val) === String(v)) o.selected = true; s.append(o); }
+          s.addEventListener("change", () => { const o = choices[s.selectedIndex]; if (o) { row[c.key] = o[0]; changed(); } });
           tr.append(h("td", null, s));
         } else if (ro) {
           const text = c.type === "len" ? (typeof v === "number" && isFinite(v) ? fmtLenU(v) : c.blank || "") : cellText(c, v);
@@ -735,6 +844,10 @@ export interface ListDialogOpts {
   onOk?(row: string[] | null, name: string): void;
   /** opened from a dialog: over it, which stays open (DlgSpec.child) */
   child?: boolean;
+  /** EDA_LIST_DIALOG::AddExtraCheckbox: checkboxes under the list; OK writes each one's state back (GetExtraCheckboxValues) */
+  checks?: { label: string; value: boolean }[];
+  /** Cancel, Esc or the close box (wxID_CANCEL) */
+  onCancel?(): void;
 }
 export function listDialog(title: string, headers: string[], items: string[][], onPick: (row: string[]) => void, opts?: ListDialogOpts): DialogApi | null {
   const cols: GridColumn[] = headers.map((label, i) => ({ key: "c" + i, label, type: "ro" as const }));
@@ -748,7 +861,9 @@ export function listDialog(title: string, headers: string[], items: string[][], 
   if (nameIn && opts!.name!.invalidChars) { const bad = opts!.name!.invalidChars; nameIn.addEventListener("input", () => { const v = nameIn.value.split("").filter((c) => !bad.includes(c)).join(""); if (v !== nameIn.value) nameIn.value = v; }); }
   let api: DialogApi | null = null; let busy = false;
   const row = (): string[] | null => { const i = g.selected(); return i >= 0 ? shown[i] || null : null; };
+  const checks = (opts && opts.checks || []).map((c) => ({ c, f: checkField(c.value, c.label) }));
   const pick = (): boolean => {
+    for (const { c, f } of checks) c.value = f.get();
     const r = row(); const name = nameIn ? nameIn.value.trim() : "";
     if (!opts || (!opts.validate && !opts.onOk)) { if (!r) return false; onPick(r); return true; }
     if (busy) return false;
@@ -760,9 +875,11 @@ export function listDialog(title: string, headers: string[], items: string[][], 
     return true;
   };
   api = openDialog({ title, width: opts && opts.width || 400, okLabel: opts && opts.okLabel, extra: opts && opts.extra, child: !!(opts && opts.child),
+    cancel: opts && opts.onCancel ? () => { opts.onCancel!(); } : undefined,
     build(body) {
       if (nameIn) body.append(h("div", { style: "display:flex;align-items:center;gap:6px;margin-bottom:8px" }, h("span", { class: "pd-lbl" }, opts!.name!.label), nameIn));
       body.append(filter, h("div", { class: "pd-lbl", style: "margin-bottom:4px" }, (opts && opts.listLabel) || "Items:"), g.el);
+      for (const { f } of checks) body.append(h("div", { style: "margin-top:5px" }, f.el));
       g.el.addEventListener("dblclick", () => { if (pick() && api) api.close(); });
       const at = opts && opts.select ? shown.findIndex((r) => r[0] === opts.select) : 0; if (shown.length) g.select(Math.max(0, at));
       setTimeout(() => { if (nameIn) { nameIn.focus(); nameIn.select(); } else filter.focus(); }, 0);
@@ -771,20 +888,47 @@ export function listDialog(title: string, headers: string[], items: string[][], 
   return api;
 }
 /** The add / delete buttons KiCad puts under a grid. */
+/** WX_GRID::CommitPendingChanges: an open cell editor writes its text to the row (a text cell commits on "change"). */
+export function commitPendingEdit(g: GridApi): void {
+  const a = typeof document !== "undefined" ? document.activeElement : null;
+  if (a instanceof HTMLElement && g.el.contains(a) && a instanceof HTMLInputElement && a.type === "text") a.blur();
+}
+/**
+ * WX_GRID::OnDeleteRows' selection: the rows to delete (every selected row, else the cursor row) and the row the
+ * cursor goes to, the one above the first deleted row (the first row when that is row 0, none when the grid empties).
+ */
+export function deleteRowsPlan(selected: number[], cursor: number, count: number): { rows: number[]; next: number } {
+  const rows = (selected.length ? selected : cursor >= 0 ? [cursor] : []).filter((i) => i >= 0 && i < count).sort((x, y) => x - y);
+  if (!rows.length) return { rows, next: -1 };
+  const left = count - rows.length;
+  return { rows, next: left <= 0 ? -1 : Math.min(left - 1, Math.max(0, rows[0] - 1)) };
+}
 export function gridButtons(g: GridApi, make: () => Record<string, CellValue>, opts?: { ro?: boolean; canDelete?(row: Record<string, CellValue>, i: number): boolean; onChange?(): void; move?: boolean; addTip?: string; delTip?: string }): HTMLElement {
   const ro = !!(opts && opts.ro);
   const bar = h("div", { class: "pd-gridbar" });
-  bar.append(iconButton("plus", (opts && opts.addTip) || "Add row", () => { const rows = g.rows(); rows.push(make()); g.refresh(); g.select(rows.length - 1); const last = g.el.querySelector("tbody tr:last-child input[type=text]") as HTMLInputElement | null; if (last) { last.focus(); last.select(); } if (opts && opts.onChange) opts.onChange(); }, ro));
+  // OnAddRow: the pending edit is committed first
+  bar.append(iconButton("plus", (opts && opts.addTip) || "Add row", () => { commitPendingEdit(g); const rows = g.rows(); rows.push(make()); g.refresh(); g.select(rows.length - 1); const last = g.el.querySelector("tbody tr:last-child input[type=text]") as HTMLInputElement | null; if (last) { last.focus(); last.select(); } if (opts && opts.onChange) opts.onChange(); }, ro));
   if (opts && opts.move) {
-    const swap = (d: number): void => { const rows = g.rows(), i = g.selected(), j = i + d; if (i < 0 || j < 0 || j >= rows.length) return; [rows[i], rows[j]] = [rows[j], rows[i]]; g.refresh(); g.select(j); if (opts.onChange) opts.onChange(); };
+    // OnMoveRowUp / OnMoveRowDown: commit, then move the cursor row (nothing at either end, where KiCad rings wxBell)
+    const swap = (d: number): void => { commitPendingEdit(g); const rows = g.rows(), i = g.selected(), j = i + d; if (i < 0 || j < 0 || j >= rows.length) return; [rows[i], rows[j]] = [rows[j], rows[i]]; g.refresh(); g.select(j); if (opts.onChange) opts.onChange(); };
     bar.append(iconButton("up", "Move up", () => swap(-1), ro), iconButton("down", "Move down", () => swap(1), ro));
   }
-  bar.append(iconButton("trash", (opts && opts.delTip) || "Delete row", () => { const rows = g.rows(), i = g.selected(); if (i < 0 || i >= rows.length) return; if (opts && opts.canDelete && !opts.canDelete(rows[i], i)) return; rows.splice(i, 1); g.refresh(); g.select(Math.min(i, rows.length - 1)); if (opts && opts.onChange) opts.onChange(); }, ro));
+  // OnDeleteRows: every selected row goes (none when the filter refuses one of them), after the pending edit is committed
+  bar.append(iconButton("trash", (opts && opts.delTip) || "Delete row", () => {
+    const rows = g.rows();
+    const plan = deleteRowsPlan(g.selectedRows(), g.selected(), rows.length);
+    if (!plan.rows.length) return;
+    if (opts && opts.canDelete && plan.rows.some((i) => !opts.canDelete!(rows[i], i))) return;
+    commitPendingEdit(g);
+    for (let k = plan.rows.length - 1; k >= 0; k--) rows.splice(plan.rows[k], 1);
+    g.refresh(); g.select(plan.next); if (opts && opts.onChange) opts.onChange();
+  }, ro));
   return bar;
 }
 
 // ---------------------------------------------------------------- report panel
-export interface ReportLine { severity: string; text: string }
+/** `busy`: work still running; the line shows a spinner (like the vendor search in Choose Symbol). */
+export interface ReportLine { severity: string; text: string; busy?: boolean }
 /** WX_HTML_REPORT_PANEL: the message list with its "Show:" filter row. */
 export function reportPanel(height?: string, opts?: { fileName?: string; empty?: string }): { el: HTMLElement; set(lines: ReportLine[]): void } {
   ensureCss();
@@ -793,7 +937,7 @@ export function reportPanel(height?: string, opts?: { fileName?: string; empty?:
   const filters: Record<string, Field<boolean>> = {};
   const draw = (): void => {
     list.replaceChildren();
-    for (const l of lines) { const key = l.severity === "error" ? "Errors" : l.severity === "warning" ? "Warnings" : l.severity === "action" ? "Actions" : "Infos"; if (!filters.All.get() && !filters[key].get()) continue; list.append(h("div", { class: "ln " + l.severity }, l.text)); }
+    for (const l of lines) { const key = l.severity === "error" ? "Errors" : l.severity === "warning" ? "Warnings" : l.severity === "action" ? "Actions" : "Infos"; if (!filters.All.get() && !filters[key].get()) continue; list.append(l.busy ? h("div", { class: "ln busy " + l.severity }, h("span", { class: "pd-busy" }), l.text) : h("div", { class: "ln " + l.severity }, l.text)); }
     if (!list.childElementCount) list.append(h("div", { class: "ln info" }, lines.length ? "" : opts && opts.empty !== undefined ? opts.empty : "No changes to be made."));
     const count = (s: string): number => lines.filter((l) => l.severity === s).length;
     (filters.Errors.el.lastChild as Text).textContent = `Errors (${count("error")})`; (filters.Warnings.el.lastChild as Text).textContent = `Warnings (${count("warning")})`;

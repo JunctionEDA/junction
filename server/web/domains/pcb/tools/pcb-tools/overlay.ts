@@ -1,32 +1,54 @@
 // pcb-tools/overlay.ts — the overlay: what the tools draw over the board.
-import type { BoardDoc, CopperShape, DesignSettings, DrawState, GeomPrim, PcbCtx, Pt, RatsnestLine, SnapType } from "./types";
+import { engineDragRatsnest, engineDragRatsnestEnd } from "./engine-ratsnest";
+import { drawEngineRoute, engineRouteGuard } from "./engine-route";
+import { drawSmartGuides, type SmartGuideResult } from "../smart-guides";
+import { sizeUnits } from "./edit-commands";
+import { smartDragGuides } from "./smart-move";
+import { netTimings, paintTiming, timingSettings } from "./timing-vision";
+import { bendLine, flexAreas, zoneName } from "./rigid-flex";
+import { cavityAreas } from "../../fab/cavities";
+import type { BoardDoc, CopperShape, DesignSettings, DrawState, GeomPrim, PcbCtx, Pt, RatsnestLine, SnapAnchor, SnapType } from "./types";
 import { appGlobal, editorState, netlistCached, netNameOf, sizesOf } from "./app-state";
 import { drawArcPreview } from "./arcs";
-import { drawStatusPopup, drawTwoPointAssistant } from "./assistants";
+import { gePreviewShapes } from "./graphic-edit";
+import { drawSketch } from "./sketch-tool";
+import { drawActive } from "./active-tool";
+import { dimensionLabel, drawStatusPopup, drawTwoPointAssistant, textNextToCursor, auxItemsColor, drawPickerPrompt } from "./assistants";
 import { DIM_TYPE, dimensionNode, snap45 } from "./dimensions";
 import type { DimSpec } from "./dimensions";
 import { padShape, polysOverlap, rectCore, shapeOffset } from "./distances";
 import { courtyards, netClearance } from "./drc";
 import { settingsOf } from "./dialogs";
-import { POLY_TOOLS, RULE_AREA_LAYERS, drawWidth } from "./draw-modes";
+import { POLY_TOOLS, RULE_AREA_LAYERS, curveGeom, drawWidth } from "./draw-modes";
 import { selectionIds } from "./groups";
 import { drawGroupFrames, enteredGroupIds } from "./group-edit";
-import { netTable, ratsnest } from "./netlist";
+import { netTable, ratsnest, ratsnestLineVisible } from "./netlist";
 import { netOf } from "./nets";
 import { tableGrid } from "./nodes";
+import { anyRatsnestShown, ratsnestEdgeShown } from "./local-ratsnest";
 import { drawEditPoints } from "./point-editor";
+import { drawBlock } from "./block-drag";
+import { ellipseArcGeom } from "./draw-tools";
+import { drawConstraintOverlay } from "./constraint-tool";
+import { ellipseFromBox, ellipseOutline, ellipsePointAt } from "./ellipse";
+import { subGridOutline } from "./board-items";
+import { clearConstruction, constructionBatches, dimensionBracketSegments, dimensionBrackets, hasActiveConstruction, snapLineState, type CDrawable } from "./construction";
 import { padOnLayer, padsOf } from "./route-geom";
 import { padOutline as drcPadOutline } from "./drc-zones";
 import { PAD_TOOLS, masterPad } from "./pad-tool";
-import { drawDragPreview, drawRoute } from "./route-preview";
-import { ANCHOR, CLEARANCE_MODE, HALO_COLOR, HL, K, RATSNEST, S, VIA, bind } from "./state";
+import { drawDragPreview, drawRoute, previewColor } from "./route-preview";
+import { drawSpreadPreview } from "./spread";
+import { drawViaStackPreview } from "./via-stack";
+import { CLEARANCE_MODE, HALO_COLOR, HL, K, S, VIA, anchorColor, bind, ratsnestColor, themeColor } from "./state";
+import { drawMicrowavePreview } from "./microwave";
 import { drawTune } from "./tuning-patterns";
 import { drawGenEditPreview, drawTuningSelection } from "./tuning-edit";
 import { isTuneTool } from "./tuning-tool";
 import { color, pt, samePt, vadd, vsub } from "./util";
 
 // ---------------------------------------------------------------- overlay
-export const CONFLICTS_SHADOW = "rgba(255, 0, 5, 0.5)";   // LAYER_CONFLICTS_SHADOW (builtin_color_themes.h)
+/** LAYER_CONFLICTS_SHADOW of the live board theme (KiCad Default rgba(255, 0, 5, 0.5)). */
+export function conflictsShadowColor(): string { return themeColor("conflicts_shadow", "rgba(255, 0, 5, 0.5)"); }
 /**
  * DRC_INTERACTIVE_COURTYARD_CLEARANCE while footprints move (EDIT_TOOL::doMoveSelection, m_ShowCourtyardCollisions):
  * the moving footprints' courtyards against every other footprint's, front against front and back against back.
@@ -52,7 +74,8 @@ export function courtyardConflicts(doc: BoardDoc, moving: Set<string>): Map<stri
 /** ADVANCED_CFG m_HoleWallThickness (BOARD_DESIGN_SETTINGS::GetHolePlatingThickness), mm. */
 export const HOLE_PLATING_THICKNESS = 0.02;
 /** LAYER_NON_PLATEDHOLES (builtin_color_themes.h). */
-const NPTH_COLOR = "#1AC4D2";
+/** LAYER_NON_PLATEDHOLES of the live board theme (KiCad Default #1AC4D2). */
+const npthColor = (): string => themeColor("plated_hole", "#1AC4D2");
 /** One clearance outline: a track's capsule or arc band, a via's or round pad's circle, a pad's grown outline. */
 export type ClearanceShape =
   { t: "capsule"; a: Pt; b: Pt; r: number } | { t: "arcband"; x: number; y: number; r: number; a0: number; a1: number; anticlockwise: boolean; w: number }
@@ -83,13 +106,17 @@ export function clearanceOutlines(doc: BoardDoc, s: DesignSettings, layer: strin
       if (oh && oh.has("vias")) continue;
       if (!viaOnLayer(n, layer, doc)) continue;
       const clr = clrOf(netOf(n)); if (clr <= 0) continue;
-      const at = K.atOf(n), sz = K.kid(n, "size"), r = (sz ? K.num(sz[1]) : 0.8) / 2;   // flashed on every layer it spans
+      // PCB_PAINTER::draw( PCB_VIA ) clearance: the via's size where it flashes, its drill plus the plating where it does not
+      const at = K.atOf(n), sz = K.kid(n, "size"), dr = K.kid(n, "drill");
+      const r = K.viaFlashesOn(doc as unknown as Parameters<typeof K.viaFlashesOn>[0], it as unknown as Parameters<typeof K.viaFlashesOn>[1], layer) ? (sz ? K.num(sz[1]) : 0.8) / 2 : (dr ? K.num(dr[1]) : 0.4) / 2 + HOLE_PLATING_THICKNESS;
       out.push({ id: it.id, shape: { t: "circle", x: at[0], y: at[1], r: r + clr } });
     } else if (opt.pads && it.kind === "footprint") {
-      if (oh && (oh.has("pads") || oh.has(/^B\./.test(K.str((K.kid(n, "layer") || [])[1])) ? "fpBack" : "fpFront"))) continue;
+      if (oh && oh.has("pads")) continue;
       const fpClr = K.kid(n, "clearance");
       for (const p of padsOf(it)) {
         if (!padOnLayer(p, layer)) continue;
+        // PAD::ViewGetLOD: a pad on one side hides with that side's footprints, one on both only with both hidden
+        if (oh) { const f = p.layers.some((l) => /^F\./.test(l) || l === "*.Cu" || l === "F&B.Cu" || l === "*.Mask"), b = p.layers.some((l) => /^B\./.test(l) || l === "*.Cu" || l === "F&B.Cu" || l === "*.Mask"); if ((f && !b && oh.has("fpFront")) || (b && !f && oh.has("fpBack")) || (f && b && oh.has("fpFront") && oh.has("fpBack"))) continue; }
         const own = K.kid(p.node, "clearance"), clr = own ? K.num(own[1]) : fpClr ? K.num(fpClr[1]) : clrOf(p.net as { code: number; name: string });
         if (!(clr > 0)) continue;
         const npth = p.type === "np_thru_hole";
@@ -125,13 +152,19 @@ function viaOnLayer(n: SNode, layer: string, doc: BoardDoc): boolean {
  * the layer colour (an NPTH pad's in LAYER_NON_PLATEDHOLES), darkened with a net highlight unless the item is lit,
  * brightened when lit, and in the selected colour when selected (PCB_RENDER_SETTINGS::GetColor).
  */
+let clrCache: { doc: BoardDoc; s: DesignSettings; dru: unknown; key: string; list: ClearanceOutline[] } | null = null;
 export function drawClearanceOutlines(c: CanvasRenderingContext2D, ctx: PcbCtx, cpx: number) {
   const doc = ctx.doc, s = settingsOf(ctx), layer = S.layer;
   const hidden = appGlobal(() => editorState()!.hiddenLayers as Set<string> | null, null);
   const hl = appGlobal(() => (editorState() as unknown as { highlightIds?: Set<string> | null }).highlightIds || null, null);
   const sel = new Set<string>(selectionIds(ctx));
   const objHide = appGlobal(() => ((editorState() as unknown as { renderOpts?: { objects?: { hide?: Set<string> } } }).renderOpts?.objects?.hide) || null, null);
-  const list = clearanceOutlines(doc, s, layer, { tracks: S.trackClearance === CLEARANCE_MODE.ALWAYS, pads: S.padClearance !== false, netName: (net) => netNameOf(ctx, net as never), hidden, objHide });
+  const tracks = S.trackClearance === CLEARANCE_MODE.ALWAYS, pads = S.padClearance !== false;
+  // the outlines change only with the board, the rules, the layer and what is shown: not from frame to frame
+  const key = [(doc as unknown as { version?: number }).version, S.docVer, layer, tracks, pads, hidden ? [...hidden].join() : "", objHide ? [...objHide].join() : ""].join("|");
+  const cc = clrCache;
+  const list = cc && cc.doc === doc && cc.s === s && cc.dru === S.druSrc && cc.key === key ? cc.list
+    : (clrCache = { doc, s, dru: S.druSrc, key, list: clearanceOutlines(doc, s, layer, { tracks, pads, netName: (net) => netNameOf(ctx, net as never), hidden, objHide }) }).list;
   if (!list.length) return;
   const KC = K as unknown as { selectedColor(c: string): string; highlightColor(c: string, pcb: boolean): string; darkened(c: string, f: number): string; HL_FACTOR: number };
   c.save(); c.globalAlpha = 1; c.setLineDash([]); c.lineWidth = cpx; c.lineCap = "round"; c.lineJoin = "round";
@@ -139,13 +172,14 @@ export function drawClearanceOutlines(c: CanvasRenderingContext2D, ctx: PcbCtx, 
   // group edit mode: what is outside the entered group fades to the Outside Group opacity, unless selected
   const entered = enteredGroupIds(doc);
   const ro = entered ? appGlobal(() => (editorState() as unknown as { renderOpts?: { outsideGroupOpacity?: number; objects?: { opacity?: Record<string, number> } } }).renderOpts || null, null) : null;
-  const outsideOp = !entered ? 1 : ro && typeof ro.outsideGroupOpacity === "number" ? ro.outsideGroupOpacity : ro && ro.objects && ro.objects.opacity && typeof ro.objects.opacity.outsideGroup === "number" ? ro.objects.opacity.outsideGroup : 0.2;
+  const outsideOp = !entered ? 1 : ro && typeof ro.outsideGroupOpacity === "number" ? ro.outsideGroupOpacity : ro && ro.objects && ro.objects.opacity && typeof ro.objects.opacity.outsideGroup === "number" ? ro.objects.opacity.outsideGroup : 1;
   for (const o of list) {
     c.globalAlpha = entered && !entered.has(o.id) && !sel.has(o.id) ? outsideOp : 1;
-    let col = o.npth ? NPTH_COLOR : base;
+    let col = o.npth ? npthColor() : base;
     const lit = !!hl && (hl.has(o.id) || (o.padIndex !== undefined && hl.has(o.id + "#" + o.padIndex)));
+    // a selected item is never highlight-brightened or darkened (PCB_RENDER_SETTINGS::GetColor)
     if (sel.has(o.id)) col = KC.selectedColor(col);
-    if (hl) col = lit ? KC.highlightColor(col, true) : KC.darkened(col, 1 - KC.HL_FACTOR);
+    else if (hl) col = lit ? KC.highlightColor(col, true) : KC.darkened(col, 1 - KC.HL_FACTOR);
     c.strokeStyle = col; c.beginPath(); traceClearance(c, o.shape); c.stroke();
   }
   c.restore();
@@ -165,7 +199,7 @@ export function traceClearance(c: { moveTo(x: number, y: number): void; lineTo(x
 export const ROUTER_TOOLS = new Set(["route", "routediff", "tunesingle", "tunediff", "tuneskew", "drag"]);
 /** PCB_CONTROL's grid origin marker colour: the grid colour Brightened( 0.25 ), Darkened on a light background. */
 export function gridOriginColor() {
-  const gc = appGlobal(() => { const ro = (editorState() as unknown as { renderOpts: { gridColor?: string; objectColors?: Record<string, string> | null } }).renderOpts; return ro.gridColor || (ro.objectColors && ro.objectColors.grid); }, null) || "#848484";   // LAYER_GRID
+  const gc = appGlobal(() => { const ro = (editorState() as unknown as { renderOpts: { gridColor?: string; objectColors?: Record<string, string> | null } }).renderOpts; return ro.gridColor || (ro.objectColors && ro.objectColors.grid); }, null) || themeColor("grid", "#848484");   // LAYER_GRID of the live theme
   return adjustColor(gc, 0.25, alphaOf(gc), brightness(K.PCB_BG) >= 0.5);
 }
 /** A css colour's channels 0..255 and alpha 0..1. */
@@ -211,6 +245,19 @@ export function dynamicRatsnest(doc: BoardDoc, moving: Set<string>) {
     if (best && bd > 1e-12) out.push(best);
   }
   return out;
+}
+/**
+ * The dynamic lines while items move: the engine's (CONNECTIVITY_DATA::ComputeLocalRatsnest on its board, which
+ * keeps the items where they were until the move is committed, moved by the offset) for a plain select-tool move;
+ * the TypeScript port above for a turn or flip in the move, the app's own footprint drag, or before the engine answers.
+ */
+function movingRatsnest(doc: BoardDoc, moving: Set<string>) {
+  const E = editorState(), mv = S.move;
+  if (mv && mv.moved && !mv.xformed && !(mv.conns && mv.conns.length) && !(E && E.drag && E.drag.moved)) {
+    const l = engineDragRatsnest(doc, [...moving], [mv.last[0] - mv.start[0], mv.last[1] - mv.start[1]]);
+    if (l) return l;
+  }
+  return dynamicRatsnest(doc, moving);
 }
 /** Ids moving right now: the app's footprint drag / Move (M) and the module's own select-tool move. */
 export function movingIds() {
@@ -288,8 +335,78 @@ export function drawDimPreview(c: CanvasRenderingContext2D, d: DrawState, px: nu
     if (g.t === "line") { c.lineWidth = Math.max(g.w || 0, px); line(c, [g.x1, g.y1], [g.x2, g.y2]); }
     else if (g.t === "circle") { c.lineWidth = Math.max(g.w || 0, px); ring(c, [g.x, g.y], g.r); }
     else if (g.t === "poly" && g.pts) { c.lineWidth = Math.max(g.w || 0, px); polyline(c, g.pts, !!g.close); }
-    else if (g.t === "text" && base && K.drawTextStroke) { c.save(); K.drawTextStroke(c, g, px, c.strokeStyle, base, false); c.restore(); }
+    else if (g.t === "text" && base && K.drawTextStroke) { c.save(); K.drawTextStroke(c, g, px, c.strokeStyle, base, base[0] < 0 /* the flipped board view */); c.restore(); }
   }
+}
+/** One colour's ratsnest lines, as the document pass strokes them (RenderOpts.liveRatsnest). */
+export interface RatsnestBatch { color: string; lines: { a: Pt; b: Pt }[] }
+export interface RatsnestPaint { batches: RatsnestBatch[]; curved: boolean; thickness: number; /** ratsnestPaint(ctx, true): the batches before this index are the static lines */ staticCount?: number }
+let lastPaint: RatsnestPaint | null = null;
+const samePaint = (a: RatsnestPaint, b: RatsnestPaint): boolean => a.curved === b.curved && a.thickness === b.thickness && a.batches.length === b.batches.length
+  && a.batches.every((x, i) => { const y = b.batches[i]; return x.color === y.color && x.lines.length === y.lines.length && x.lines.every((l, j) => l === y.lines[j]); });
+/**
+ * RATSNEST_VIEW_ITEM::ViewDraw for the board: the lines it would stroke, by colour, for the document pass to draw in
+ * the LAYER_RATSNEST slot (null when no edge shows).  The same object comes back while nothing changed, so the
+ * painter's cached frame stays valid.
+ */
+let lastStatic: RatsnestPaint | null = null;
+/**
+ * ratsnestPaint split for a move drawn over the cached document pass: `static` the lines that stay put (the same object
+ * while they do), `dynamic` the lines of what is moving (new every frame), drawn with the moving items.
+ */
+export function ratsnestPaintSplit(ctx: PcbCtx): { static: RatsnestPaint | null; dynamic: RatsnestPaint | null } {
+  const all = ratsnestPaint(ctx, true);
+  if (!all) { lastStatic = null; return { static: null, dynamic: null }; }
+  const k = all.staticCount === undefined ? all.batches.length : all.staticCount;
+  const st: RatsnestPaint | null = k ? { batches: all.batches.slice(0, k), curved: all.curved, thickness: all.thickness } : null;
+  const dyn: RatsnestPaint | null = k < all.batches.length ? { batches: all.batches.slice(k), curved: all.curved, thickness: all.thickness } : null;
+  if (!st) lastStatic = null; else if (!lastStatic || !samePaint(lastStatic, st)) lastStatic = st;
+  return { static: st ? lastStatic : null, dynamic: dyn };
+}
+export function ratsnestPaint(ctx: PcbCtx, split = false): RatsnestPaint | null {
+  bind(ctx); const doc = ctx.doc; if (!doc || !anyRatsnestShown()) { lastPaint = null; return null; }
+  const lines = ratsnestLines(doc);
+  // RATSNEST_VIEW_ITEM::ViewDraw: the line m_RatsnestThickness pixels wide (0.5 by default)
+  const ro = appGlobal(() => (editorState() as unknown as { renderOpts?: { ratsnestThickness?: number; highContrast?: boolean; inactiveHide?: boolean } }).renderOpts || null, null);
+  const thickness = ro && ro.ratsnestThickness! > 0 ? ro.ratsnestThickness! : 0.5;
+  // RATSNEST_MODE::VISIBLE: only the lines whose two ends are on a visible copper layer (in high contrast with the
+  // inactive layers hidden, the active one alone)
+  let visCu: ((l: RatsnestLine) => boolean) | null = null;
+  if (S.ratsnestMode === "visible") {
+    const hiddenL = appGlobal(() => editorState()!.hiddenLayers as Set<string> | null, null);
+    const only = ro && ro.highContrast && ro.inactiveHide ? S.layer || "" : null;
+    visCu = (l) => ratsnestLineVisible(l, hiddenL, only);
+  }
+  const curved = !!K.pcbSizes.state.curvedRatsnest;   // RATSNEST_VIEW_ITEM: a Bezier whose two control points sit 10% off the midpoint
+  // RATSNEST_VIEW_ITEM::ViewDraw: while anything moves or a net is highlighted every static line is drawn at half its
+  // alpha; the lines of highlighted nets (a ` highlight, the routed net) are adjustColor( c, 0.8, a + 0.4 ), and the
+  // dynamic lines of what is moving adjustColor( c, 0.5, a + 0.3 )
+  const moving = movingIds();   // the static lines of moving items give way to the dynamic ones
+  const hlNets = new Set<string>(); if (S.route && S.route.netKey) hlNets.add(S.route.netKey); if (S.route && S.route.netKeyN) hlNets.add(S.route.netKeyN); if (S.highlightNet) hlNets.add(S.highlightNet);
+  if (S.drag) for (const d of S.drag.subs) if (d.netKey) hlNets.add(d.netKey);
+  const dimStatic = moving.size > 0 || hlNets.size > 0;
+  const lightBg = brightness(K.PCB_BG) >= 0.5;
+  const baseOf = (net: string) => (S.ratsnestColors && S.ratsnestColors.get(net)) || S.ratsnestBase || ratsnestColor();
+  const byColor = new Map<string, { a: Pt; b: Pt }[]>();
+  for (const l of lines) {
+    if (S.hiddenNets.has(l.net)) continue; if (visCu && !visCu(l)) continue; if (!ratsnestEdgeShown(l.keys)) continue; if (moving.size && l.ids.some((id: string) => moving.has(id))) continue;
+    let col = baseOf(l.net), a = alphaOf(col);
+    if (dimStatic) { a = a / 2; col = adjustColor(col, 0, a, lightBg); }
+    if (hlNets.has(l.net)) col = adjustColor(col, 0.8, a + 0.4, lightBg);
+    let arr = byColor.get(col); if (!arr) byColor.set(col, arr = []); arr.push(l);
+  }
+  const batches: RatsnestBatch[] = [...byColor].map(([color, ls]) => ({ color, lines: ls })); const staticCount = batches.length;
+  if (!moving.size) engineDragRatsnestEnd();
+  if (moving.size) {
+    const dyn = new Map<string, { a: Pt; b: Pt }[]>();
+    for (const l of movingRatsnest(doc, moving)) { if (S.hiddenNets.has(l.net)) continue; const b = baseOf(l.net); const col = adjustColor(b, 0.5, alphaOf(b) + 0.3, lightBg); let arr = dyn.get(col); if (!arr) dyn.set(col, arr = []); arr.push(l); }
+    for (const [color, ls] of dyn) batches.push({ color, lines: ls });
+  }
+  if (split) return batches.length ? { batches, curved, thickness, staticCount } : null;
+  if (!batches.length) { lastPaint = null; return null; }
+  const out: RatsnestPaint = { batches, curved, thickness };
+  if (lastPaint && samePaint(lastPaint, out)) return lastPaint;
+  return (lastPaint = out);
 }
 export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCtx) {
   bind(ctx); const doc = ctx.doc; if (!doc) return;
@@ -297,40 +414,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
   c.lineCap = "round"; c.lineJoin = "round";
   // the selection is not drawn here: the document pass repaints selected items in their layer's selected colour
   // (PCB_PAINTER::getColor, m_layerColorsSel), with no outline
-  // ratsnest (KiCad's default colour), the whole board or only the lines reaching the selected footprints
-  if (S.showRatsnest) {
-    const lines = ratsnestLines(doc); const sel = S.localRatsnest ? selectionIds(ctx) : null;
-    c.globalAlpha = 1; c.lineWidth = 1 * px;
-    const curved = K.pcbSizes.state.curvedRatsnest;   // RATSNEST_VIEW_ITEM: a Bezier whose two control points sit 10% off the midpoint
-    const trace = (l: { a: Pt; b: Pt }) => {
-      c.moveTo(l.a[0], l.a[1]);
-      if (curved) { const dx = l.b[0] - l.a[0], dy = l.b[1] - l.a[1], mx = l.a[0] + 0.5 * dx - 0.1 * dy, my = l.a[1] + 0.5 * dy + 0.1 * dx; c.bezierCurveTo(mx, my, mx, my, l.b[0], l.b[1]); }
-      else c.lineTo(l.b[0], l.b[1]);
-    };
-    // RATSNEST_VIEW_ITEM::ViewDraw: while anything moves or a net is highlighted every static line is drawn at half its
-    // alpha; the lines of highlighted nets (a ` highlight, the routed net) are adjustColor( c, 0.8, a + 0.4 ), and the
-    // dynamic lines of what is moving adjustColor( c, 0.5, a + 0.3 )
-    const moving = movingIds();   // the static lines of moving items give way to the dynamic ones
-    const hlNets = new Set<string>(); if (S.route && S.route.netKey) hlNets.add(S.route.netKey); if (S.route && S.route.netKeyN) hlNets.add(S.route.netKeyN); if (S.highlightNet) hlNets.add(S.highlightNet);
-    if (S.drag) for (const d of S.drag.subs) if (d.netKey) hlNets.add(d.netKey);
-    const dimStatic = moving.size > 0 || hlNets.size > 0;
-    const lightBg = brightness(K.PCB_BG) >= 0.5;
-    const baseOf = (net: string) => (S.ratsnestColors && S.ratsnestColors.get(net)) || S.ratsnestBase || RATSNEST;
-    const byColor = new Map<string, RatsnestLine[]>();
-    for (const l of lines) {
-      if (S.hiddenNets.has(l.net)) continue; if (sel && !l.ids.some((id: string) => sel.has(id))) continue; if (moving.size && l.ids.some((id: string) => moving.has(id))) continue;
-      let col = baseOf(l.net), a = alphaOf(col);
-      if (dimStatic) { a = a / 2; col = adjustColor(col, 0, a, lightBg); }
-      if (hlNets.has(l.net)) col = adjustColor(col, 0.8, a + 0.4, lightBg);
-      let arr = byColor.get(col); if (!arr) byColor.set(col, arr = []); arr.push(l);
-    }
-    for (const [col, arr] of byColor) { c.strokeStyle = col; c.beginPath(); for (const l of arr) trace(l); c.stroke(); }
-    if (moving.size) {
-      const dyn = new Map<string, { a: Pt; b: Pt }[]>();
-      for (const l of dynamicRatsnest(doc, moving)) { if (S.hiddenNets.has(l.net)) continue; const b = baseOf(l.net); const col = adjustColor(b, 0.5, alphaOf(b) + 0.3, lightBg); let arr = dyn.get(col); if (!arr) dyn.set(col, arr = []); arr.push(l); }
-      for (const [col, arr] of dyn) { c.strokeStyle = col; c.beginPath(); for (const l of arr) trace(l); c.stroke(); }
-    }
-  }
+  // the live ratsnest is not drawn here: the document pass draws it in LAYER_RATSNEST's slot of GAL_LAYER_ORDER (under
+  // the drawing, user and Edge.Cuts layers, over the copper and the holes) from ratsnestPaint()
   // the grid origin (circle + X) and the drill / place file origin (circle + cross, red): ORIGIN_VIEWITEM, 16 px, hidden at 0,0
   { const R = K.pcbSizes.state; const r = 16 * px; c.globalAlpha = 1; c.lineWidth = 1 * px;
     const g = S.modTool === "gridorigin" && S.hover ? [S.hover.x, S.hover.y] : R.gridOrigin, d = S.modTool === "drillorigin" && S.hover ? [S.hover.x, S.hover.y] : R.auxOrigin;
@@ -342,19 +427,39 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
     const shown = S.hiddenSeverities && S.hiddenSeverities.size ? S.markers.filter((m) => !S.hiddenSeverities!.has(m.severity)) : S.markers;
     if (shown.length) K.drawMarkers(c, shown, "pcb", K.markerScale("pcb", view), K.PCB_BG);
   }
+  // rigid-flex areas (rigid-flex.ts): the flex tinted, stiffeners shaded, and each bend's fold line dashed across it
+  drawRigidFlex(c, doc, px);
+  // cavities (embedded.ts): tinted, open ones stronger, with their wall outlined
+  drawCavities(c, doc, px);
+  // View > Timing Vision (timing-vision.ts): constrained nets in the colour of their length / delay margin
+  if (S.timingVision) { try { paintTiming(c, doc, netTimings(doc, timingSettings(ctx.designSettings || null), ctx.customRules), px); } catch { /* a rules file that will not compile: nothing to colour */ } }
   // PCB_PAINTER::draw(FOOTPRINT) on LAYER_CONFLICTS_SHADOW: the courtyards of footprints flagged COURTYARD_CONFLICT.  The
   // flags come from DRC_INTERACTIVE_COURTYARD_CLEARANCE, which the move runs only with m_ShowCourtyardCollisions; the
   // shadow layer has its own eye in the Appearance panel
   if (S.move && S.move.moved && S.showCourtyardCollisions !== false && S.showCourtyardConflicts !== false) {
     const m = S.move, key = m.last[0] + "," + m.last[1] + (m.xformed ? "x" : "");
     if (!m.conflicts || m.conflicts.key !== key) m.conflicts = { key, fps: courtyardConflicts(doc, new Set(m.ids)) };
-    if (m.conflicts.fps.size) { c.globalAlpha = 1; c.fillStyle = CONFLICTS_SHADOW; c.beginPath(); for (const polys of m.conflicts.fps.values()) for (const P of polys) { c.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) c.lineTo(P[i][0], P[i][1]); c.closePath(); } c.fill("nonzero"); }
+    if (m.conflicts.fps.size) { c.globalAlpha = 1; c.fillStyle = conflictsShadowColor(); c.beginPath(); for (const polys of m.conflicts.fps.values()) for (const P of polys) { c.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) c.lineTo(P[i][0], P[i][1]); c.closePath(); } c.fill("nonzero"); }
   }
   // drag in progress (ROUTER::moveDragging): the rebuilt lines over the hidden originals
   drawDragPreview(c, ctx, view, px);
+  // GRAPHIC_EDIT_TOOL's CONSTRUCTION_GEOM preview: the extended shape, or the span a trim removes, 4 px wide
+  { const gp = gePreviewShapes();
+    if (gp) {
+      const w = 4 * px * (view.dpr || 1); c.save(); c.globalAlpha = 1; c.strokeStyle = gp.color; c.lineWidth = w; c.setLineDash([]);
+      for (const g of gp.shapes) {
+        c.beginPath();
+        if (g.shape === "line") { c.moveTo(g.start[0], g.start[1]); c.lineTo(g.end[0], g.end[1]); }
+        else if (g.shape === "circle") c.arc(g.start[0], g.start[1], Math.hypot(g.end[0] - g.start[0], g.end[1] - g.start[1]), 0, Math.PI * 2);
+        else { const a = K.arcFrom3(g.start, g.mid!, g.end) as { x: number; y: number; r: number; a0: number; a1: number; anticlockwise: boolean } | null; if (a) c.arc(a.x, a.y, a.r, a.a0, a.a1, a.anticlockwise); }
+        c.stroke();
+      }
+      c.restore();
+    } }
   drawGenEditPreview(c, ctx);   // a tuning pattern being edited: its re-tuned line over the hidden originals
   if (!S.route && !S.draw && !S.drag && !S.modTool) drawTuningSelection(c, ctx, px);   // PCB_TUNING_PATTERN::ViewDraw while selected
   drawEditPoints(c, ctx, px);   // PCB_POINT_EDITOR's EDIT_POINTS over the selected item
+  drawBlock(c, ctx, px);   // block anchor editing: the multi-selection's handles, the picks, the pick band and the block drag
   // PAD_PLACER: the pad that a click would put down follows the cursor (F.Cu, or the layer it lives on)
   if (S.modTool && PAD_TOOLS[S.modTool] && S.hover) drawPadPreview(c, doc, PAD_TOOLS[S.modTool], [S.hover.x, S.hover.y], S.padPlace ? S.padPlace.angle : 0, px);
   // route in progress: fixed legs are already in the document, the current one lives here
@@ -363,22 +468,35 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
   // route in progress (ROUTER::movePlacing): what is fixed on the route's branch, what the shove pushed, the head since
   // the last click (and the via it carries) over its clearance halo, the collisions it marks, then the leading ratsnest line
   if (S.route) drawRoute(c, ctx, px);
+  engineRouteGuard(ctx); drawEngineRoute(c, ctx, px);   // KiCad's router on the wasm engine: its own preview
   if (isTuneTool(S.modTool)) drawTune(c, ctx, px);
   // drawing preview
   if (S.draw) {
-    const d = S.draw; const layer = d.layer || (d.shape === "zone" || d.shape === "thievingzone" ? S.layer : d.shape === "rulearea" ? RULE_AREA_LAYERS[0] : S.gfxLayer);
+    const d = S.draw; const layer = d.layer || (d.shape === "zone" || d.shape === "thievingzone" || d.shape === "viastitch" ? S.layer : d.shape === "rulearea" ? RULE_AREA_LAYERS[0] : S.gfxLayer);
     c.globalAlpha = 0.85; c.strokeStyle = color(layer); c.lineWidth = Math.max(drawWidth(layer), 1.5 * px);
     const box = (): [number, number, number, number] => [Math.min(d.start[0], d.cur[0]), Math.min(d.start[1], d.cur[1]), Math.abs(d.cur[0] - d.start[0]), Math.abs(d.cur[1] - d.start[1])];
     if (d.shape === "gline") line(c, d.start, d.cur);
     else if (d.shape === "grect" || d.shape === "gtextbox") c.strokeRect(...box());
     else if (d.shape === "table") {   // the table KiCad would make of the drag: it hangs from the first click
-      const L = tableGrid(d.start, d.cur, layer, ctx.gridPitch || 0), w = L.cols * L.cw, h = L.rows * L.ch;
+      const L = tableGrid(d.start, d.cur, layer, ctx.gridPitch || 0, ctx.gridPitchY), w = L.cols * L.cw, h = L.rows * L.ch;
       c.strokeRect(L.x, L.y, w, h);
       for (let i = 1; i < L.cols; i++) line(c, [L.x + L.cw * i, L.y], [L.x + L.cw * i, L.y + h]);
       for (let i = 1; i < L.rows; i++) line(c, [L.x, L.y + L.ch * i], [L.x + w, L.y + L.ch * i]);
+    } else if (d.shape === "gellipse") polyline(c, ellipseOutline(ellipseFromBox(d.start, d.cur), false, 128), true);
+    else if (d.shape === "gellipsearc") {
+      // ELLIPSE_ARC_DRAW_BEHAVIOR's preview: the ellipse of the box while it is sized, then the arc from the start
+      // angle to the cursor, with ELLIPSE_ASSISTANT's guide lines from the centre to the arc's ends
+      const e = ellipseArcGeom(d), arc = d.pts.length >= 2;
+      polyline(c, ellipseOutline(e, arc, 128), !arc);
+      if (arc) { c.save(); c.globalAlpha = 1; c.lineWidth = px; c.strokeStyle = auxItemsColor(); c.setLineDash([12 * px, 6 * px]); line(c, [e.cx, e.cy], ellipsePointAt(e, e.start)); if (d.pts.length >= 3) line(c, [e.cx, e.cy], ellipsePointAt(e, e.end)); c.restore(); }
     } else if (d.shape === "garc") drawArcPreview(c, d, px, color(layer)); else if (d.shape === "gcurve") {
-      const pts = d.pts.concat([d.cur]); polyline(c, K.bezierPts(pts), false);
-      c.setLineDash([2 * px, 2 * px]); polyline(c, pts, false); c.setLineDash([]);   // the control polygon
+      // BEZIER_GEOM_MANAGER's four points for the clicks so far, and BEZIER_ASSISTANT's guides: a dashed line from the
+      // start to control 1 and, once the end is set, one of double length through the end (control 2 and its mirror)
+      const g = curveGeom(d.pts, d.cur); polyline(c, K.bezierPts([g[0], g[1], g[3], g[2]]), false);
+      c.save(); c.globalAlpha = 1; c.lineWidth = px; c.strokeStyle = auxItemsColor(); c.setLineDash([12 * px, 6 * px]);
+      line(c, g[0], g[1]);
+      if (d.pts.length >= 3) line(c, g[3], [2 * g[2][0] - g[3][0], 2 * g[2][1] - g[3][1]]);
+      c.restore();
     } else if (POLY_TOOLS.has(d.shape)) {
       if (d.pending) { /* the properties dialog is open: nothing drawn yet */ }
       else {
@@ -398,6 +516,8 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
     if (d.pts && !POLY_TOOLS.has(d.shape)) { c.fillStyle = HL; const h = 3 * px; for (const p of d.pts) c.fillRect(p[0] - h, p[1] - h, 2 * h, 2 * h); }
     drawTwoPointAssistant(c, d, px, color(layer));
   }
+  // PlaceSubGrid's grid item between its clicks (drawn selected): the square it covers and its centre
+  if (S.subGrid && S.subGrid.len > 0) { c.save(); c.globalAlpha = 1; c.strokeStyle = HL; c.lineWidth = 1.5 * px; polyline(c, subGridOutline(S.subGrid), true); line(c, S.subGrid.center, subGridOutline(S.subGrid)[1]); c.restore(); }
   // the picked reference image, centred on the cursor
   if (S.image && S.hover && S.modTool === "image") {
     const img = S.image;
@@ -410,24 +530,50 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
     line(c, [S.hover.x + img.w / 2, S.hover.y - img.h / 2], [S.hover.x - img.w / 2, S.hover.y + img.h / 2]);
     }
   }
+  // a two-point pick's preview in LAYER_ANCHOR: MIRROR_AXIS_ITEM is one line a pixel wide between the points; the
+  // interactive offset's RULER_ITEM (no ticks, an arrow head on its end) runs from the cursor to the first point, with
+  // its x / y / r / theta strings beside the cursor.  The arrow stays while Offset Item is open (S.pickKeep).
+  const tp = S.pick && S.pick.two && S.pick.from && S.pick.cur ? S.pick : null;
+  const seg: [Pt, Pt] | null = tp ? (tp.two!.preview === "ruler" ? [tp.cur!, tp.from!] : [tp.from!, tp.cur!]) : S.pickKeep || null;
+  if (seg && !samePt(seg[0], seg[1])) {
+    const [a, b] = seg, w = px * (view.dpr || 1); c.save(); c.globalAlpha = 1; c.strokeStyle = anchorColor(); c.lineWidth = w; c.setLineDash([]); line(c, a, b);
+    if (!tp || tp.two!.preview === "ruler") {
+      const v = vsub(b, a), L = Math.hypot(v[0], v[1]), head = 17.5 * w, R = (deg: number): Pt => { const t = deg * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t); return [(v[0] * cs - v[1] * sn) / L * head, (v[0] * sn + v[1] * cs) / L * head]; };
+      for (const d of [30, -30]) { const h = R(d); line(c, b, [b[0] - h[0], b[1] - h[1]]); }   // RULER_ITEM: m_showEndArrowHead, 30 degrees a side
+      if (tp) textNextToCursor(c, a, vsub(b, a), [dimensionLabel("x", v[0]), dimensionLabel("y", v[1]), dimensionLabel("r", L), dimensionLabel("θ", Math.atan2(-v[1], v[0]) * 180 / Math.PI, true)], w, anchorColor());
+    }
+    c.restore();
+  }
   drawClearanceOutlines(c, ctx, px * (view.dpr || 1));   // the active copper layer's clearance lines (always-show tracks / vias, pads)
   drawGroupFrames(c, ctx, px * (view.dpr || 1));   // PCB_PAINTER::draw( PCB_GROUP ): a selected or entered group's box
   drawStatusPopup(c, px * (view.dpr || 1));
+  drawPickerPrompt(c, px * (view.dpr || 1));
+  drawSketch(c, px * (view.dpr || 1));
+  drawActive(c, px * (view.dpr || 1));
   // delete tool: what the click would remove is brightened by the document pass (brightenedIds), as KiCad does
   // a move's magnetic snap (the anchor the cursor was pulled onto): GRID_HELPER's SNAP_INDICATOR
   const cpx = px * (view.dpr || 1);
   if (S.move && S.move.snapAt) drawSnapIndicator(c, S.move.snapAt, S.move.snapAt.t, cpx);
+  const pa = S.pedit && (S.pedit.snapAt as SnapAnchor | null | undefined);   // the point editor's grid helper shows it too
+  if (pa) drawSnapIndicator(c, pa, pa.t, cpx);
+  drawConstructionGeom(c, cpx);
+  const smart = (S.move && S.move.smart as SmartGuideResult | null) || (S.pedit && S.smartPoint as SmartGuideResult | null) || smartDragGuides();
+  if (smart) drawSmartGuides(c, smart, cpx, sizeUnits());   // tools/smart-guides.ts
   // a move held on an angle snap line: CONSTRUCTION_GEOM's snap line, dashed (12 px on, 6 off) in LAYER_ANCHOR, with
   // a 16 px cross and circle on its origin once it is longer than 8 px; nothing under 10 nm
-  const gl = S.move && S.move.guide;
-  if (gl && Math.hypot(gl[1][0] - gl[0][0], gl[1][1] - gl[0][1]) >= 1e-5) {
-    const [a, b] = gl; c.globalAlpha = 1; c.strokeStyle = ANCHOR; c.lineWidth = px;
+  const gl = (S.move || S.modTool || S.pedit) ? snapLineSegment() : null;
+  if (gl) {
+    const [a, b] = gl; c.globalAlpha = 1; c.strokeStyle = anchorColor(); c.lineWidth = px;
     c.setLineDash([12 * px, 6 * px]); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke(); c.setLineDash([]);
     if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 8 * px) {
       c.beginPath(); c.moveTo(a[0] - 8 * px, a[1]); c.lineTo(a[0] + 8 * px, a[1]); c.moveTo(a[0], a[1] - 8 * px); c.lineTo(a[0], a[1] + 8 * px); c.stroke();
       c.beginPath(); c.arc(a[0], a[1], 8 * px, 0, Math.PI * 2); c.stroke();
     }
   }
+  drawViaStackPreview(c, cpx);   // the microvia stack being placed (DRAWING_TOOL::PlaceMicroviaStack's preview)
+  drawMicrowavePreview(c, view, ctx, px);   // MICROWAVE_TOOL: the inductor's rectangle, the footprint being placed
+  drawSpreadPreview(c, previewColor);   // the tracks being spread, where they would go
+  drawConstraintOverlay(c, ctx, px, S.hover ? [S.hover.x, S.hover.y] : null);   // CONSTRAINT_OVERLAY's badges (always, or the hovered shape's)
   // cursor: the via about to be placed, and the magnetic snap marker
   const hv = S.hover;
   if (hv && S.modTool) {
@@ -436,6 +582,78 @@ export function drawOverlay(c: CanvasRenderingContext2D, view: KView, ctx: PcbCt
     if (hv.snap && !ROUTER_TOOLS.has(S.modTool) && !S.route) drawSnapIndicator(c, [hv.x, hv.y], snapTypeOf(hv.snap as { kind: string; type?: SnapType }), cpx);
   }
   c.globalAlpha = 1;
+}
+
+/** CONSTRUCTION_GEOM's snap line (SNAP_LINE_MANAGER's origin to end, or a move's guide), when at least 10 nm long. */
+function snapLineSegment(): [Pt, Pt] | null {
+  const st = snapLineState(), seg = st.origin && st.end ? [st.origin, st.end] as [Pt, Pt] : (S.move && S.move.guide) || null;
+  return seg && Math.hypot(seg[1][0] - seg[0][0], seg[1][1] - seg[0][1]) >= 1e-5 ? seg : null;
+}
+/** The visible area in board mm (the canvas through the inverse of its transform). */
+function viewportMm(c: CanvasRenderingContext2D): [number, number, number, number] | null {
+  if (!c.canvas || typeof c.getTransform !== "function") return null;
+  const m = c.getTransform().inverse(), W = c.canvas.width, H = c.canvas.height;
+  const P = [[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
+  return [Math.min(...P.map((p) => p[0])), Math.min(...P.map((p) => p[1])), Math.max(...P.map((p) => p[0])), Math.max(...P.map((p) => p[1]))];
+}
+/** KIGEOM::ClipLineToBox / ClipHalfLineToBox: the part of the line through a and b (from a on, for a ray) inside the box. */
+export function clipLineToBox(a: Pt, b: Pt, box: [number, number, number, number], half = false): [Pt, Pt] | null {
+  const d = [b[0] - a[0], b[1] - a[1]]; let t0 = half ? 0 : -Infinity, t1 = Infinity;
+  for (const [p, q] of [[-d[0], a[0] - box[0]], [d[0], box[2] - a[0]], [-d[1], a[1] - box[1]], [d[1], box[3] - a[1]]]) {
+    if (Math.abs(p) < 1e-15) { if (q < 0) return null; continue; }
+    const r = q / p; if (p < 0) t0 = Math.max(t0, r); else t1 = Math.min(t1, r);
+  }
+  if (!(t0 <= t1) || !isFinite(t0) || !isFinite(t1)) return null;
+  return [[a[0] + t0 * d[0], a[1] + t0 * d[1]], [a[0] + t1 * d[0], a[1] + t1 * d[1]]];
+}
+const dashed = (c: CanvasRenderingContext2D, a: Pt, b: Pt, dash: number) => { c.setLineDash([dash, dash / 2]); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke(); c.setLineDash([]); };
+/**
+ * GRID_HELPER's construction geometry while a tool snaps (CONSTRUCTION_GEOM::ViewDraw, in LAYER_ANCHOR): the accepted
+ * construction items one pixel wide (lines and rays out to the edge of the view, points as a 16 px cross), leaving out
+ * a line that lies along the snap line; then SNAP_MANAGER::UpdateSnapGuides' guides, one per snap direction through
+ * the snap line origin, dashed (8 px), the active one in the highlight colour (anchor colour Brightened( 0.2 );
+ * its LineWidth 5 and the others' 1 are in world units, drawn by the GAL at its one-pixel minimum); and the move's
+ * auxiliary axes (GRID_HELPER m_viewAxis: an ORIGIN_VIEWITEM cross through the drag origin across the whole view,
+ * LAYER_AUX_ITEMS at 40 % alpha).
+ */
+function drawConstructionGeom(c: CanvasRenderingContext2D, cpx: number) {
+  if (!S.move && !S.modTool && !S.pedit) { if (hasActiveConstruction()) clearConstruction(); return; }
+  const box = viewportMm(c); if (!box) return;
+  const sl = snapLineState(), snapSeg = snapLineSegment();
+  const collinear = (a: Pt, b: Pt) => {
+    if (!snapSeg) return false; const [p, q] = snapSeg, L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    const off = (r: Pt) => Math.abs((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) / L;
+    return off(a) <= 1e-6 && off(b) <= 1e-6;
+  };
+  c.save(); c.globalAlpha = 1; c.setLineDash([]); c.strokeStyle = anchorColor(); c.lineCap = "butt";
+  for (const bt of constructionBatches()) for (const ci of bt) for (const e of ci.drawables) {
+    const d: CDrawable = e.d; c.lineWidth = e.w * cpx;
+    if (d.t === "line" || d.t === "half" || d.t === "seg") {
+      const seg = d.t === "seg" ? [d.a, d.b] as [Pt, Pt] : clipLineToBox(d.a, d.b, box, d.t === "half");
+      if (seg && !collinear(seg[0], seg[1])) { c.beginPath(); c.moveTo(seg[0][0], seg[0][1]); c.lineTo(seg[1][0], seg[1][1]); c.stroke(); }
+    } else if (d.t === "circle") { c.beginPath(); c.arc(d.c[0], d.c[1], d.r, 0, Math.PI * 2); c.stroke(); }
+    else if (d.t === "arc") { c.beginPath(); c.arc(d.c[0], d.c[1], d.r, d.a0, d.a1, d.anticlockwise); c.stroke(); }
+    else if (d.t === "pt") { const h = 8 * cpx, p = d.p; c.beginPath(); c.moveTo(p[0] - h, p[1]); c.lineTo(p[0] + h, p[1]); c.moveTo(p[0], p[1] - h); c.lineTo(p[0], p[1] + h); c.stroke(); }
+  }
+  if (S.move && sl.origin && sl.dirs.length) {
+    const o = sl.origin, hi = adjustColor(anchorColor(), 0.2, 1);
+    sl.dirs.forEach((dir, i) => {
+      const seg = clipLineToBox(o, [o[0] + dir[0], o[1] + dir[1]], box); if (!seg) return;
+      c.strokeStyle = sl.active === i ? hi : anchorColor(); c.lineWidth = cpx; dashed(c, seg[0], seg[1], 8 * cpx);
+    });
+  }
+  // the dimension brackets of an equal-gap snap: 2 px, 10 px ticks, 8 px off the edge
+  c.strokeStyle = anchorColor(); c.lineWidth = 2 * cpx;
+  for (const br of dimensionBrackets()) {
+    if (br[0][0] === br[1][0] && br[0][1] === br[1][1]) continue;
+    c.beginPath(); for (const [a, b] of dimensionBracketSegments(br, 10 * cpx, 8 * cpx)) { c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); } c.stroke();
+  }
+  const aux = S.move && S.move.aux;
+  if (aux) {
+    c.strokeStyle = adjustColor(auxItemsColor(), 0, 0.4); c.lineWidth = cpx; c.beginPath();
+    c.moveTo(box[0], aux[1]); c.lineTo(box[2], aux[1]); c.moveTo(aux[0], box[1]); c.lineTo(aux[0], box[3]); c.stroke();
+  }
+  c.restore();
 }
 
 /** The outline of the master pad at `at`, rotated `angle` degrees: rect / roundrect / trapezoid as a rectangle, the rest as an oval. */
@@ -452,5 +670,38 @@ function drawPadPreview(c: CanvasRenderingContext2D, doc: BoardDoc, type: (typeo
   else c.rect(-w / 2, -h / 2, w, h);
   c.stroke();
   const drill = K.kid(pad, "drill"); if (drill) { const d = K.num(drill.find((x: unknown) => typeof x === "number" || /^[\d.]+$/.test(String(x)))); if (d > 0) { c.beginPath(); c.arc(0, 0, d / 2, 0, Math.PI * 2); c.stroke(); } }
+  c.restore();
+}
+
+/** The cavities over the board: a tint (stronger when open to the surface) and the routed wall, dashed. */
+function drawCavities(c: CanvasRenderingContext2D, doc: BoardDoc, px: number): void {
+  let any = false; for (const it of doc.items.values()) if (it.kind === "zone" && /^cavity\s*:/i.test(zoneName(it.node))) { any = true; break; }
+  if (!any) return;
+  c.save();
+  for (const a of cavityAreas(doc)) {
+    const P = a.poly; if (P.length < 3) continue;
+    c.beginPath(); c.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) c.lineTo(P[i][0], P[i][1]); c.closePath();
+    c.globalAlpha = a.spec.open ? 0.22 : 0.12; c.fillStyle = "#3AA6B9"; c.fill();
+    c.globalAlpha = 0.9; c.strokeStyle = "#3AA6B9"; c.lineWidth = 1.2 * px; c.setLineDash(a.spec.open ? [] : [6 * px, 4 * px]); c.stroke(); c.setLineDash([]);
+  }
+  c.restore();
+}
+
+/** The rigid-flex areas over the board: a faint tint on flex and stiffeners, the fold line of each bend, dashed. */
+function drawRigidFlex(c: CanvasRenderingContext2D, doc: BoardDoc, px: number): void {
+  let any = false; for (const it of doc.items.values()) if (it.kind === "zone" && /^(flex|bend|stiffener)\b/i.test(zoneName(it.node))) { any = true; break; }
+  if (!any) return;
+  const areas = flexAreas(doc); c.save();
+  const path = (P: Pt[]): void => { c.beginPath(); c.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) c.lineTo(P[i][0], P[i][1]); c.closePath(); };
+  for (const a of areas) {
+    if (a.poly.length < 3) continue;
+    if (a.kind === "flex") { c.globalAlpha = 0.10; c.fillStyle = "#E8A23A"; path(a.poly); c.fill(); }
+    else if (a.kind === "stiffener") { c.globalAlpha = 0.14; c.fillStyle = "#9AA4B2"; path(a.poly); c.fill(); }
+    else {
+      const l = bendLine(a.poly); if (!l) continue;
+      c.globalAlpha = 0.9; c.strokeStyle = "#E8A23A"; c.lineWidth = 1.5 * px; c.setLineDash([8 * px, 5 * px]);
+      c.beginPath(); c.moveTo(l.a[0], l.a[1]); c.lineTo(l.b[0], l.b[1]); c.stroke(); c.setLineDash([]);
+    }
+  }
   c.restore();
 }

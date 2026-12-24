@@ -1020,7 +1020,7 @@ wxString SCH_SHEET::GetFieldText( const wxString& aFieldName, const SCH_SHEET_PA
 
 void SCH_SHEET::AddPin( SCH_SHEET_PIN* aSheetPin )
 {
-    wxASSERT( aSheetPin != nullptr );
+    wxCHECK2( aSheetPin != nullptr, return );
     wxASSERT( aSheetPin->Type() == SCH_SHEET_PIN_T );
 
     if( SCH_SCREEN* screen = GetParentScreen() )
@@ -1034,7 +1034,7 @@ void SCH_SHEET::AddPin( SCH_SHEET_PIN* aSheetPin )
 
 void SCH_SHEET::RemovePin( const SCH_SHEET_PIN* aSheetPin )
 {
-    wxASSERT( aSheetPin != nullptr );
+    wxCHECK2( aSheetPin != nullptr, return );
     wxASSERT( aSheetPin->Type() == SCH_SHEET_PIN_T );
 
     for( auto i = m_pins.begin(); i < m_pins.end(); ++i )
@@ -2324,27 +2324,29 @@ int SCH_SHEET::ComparePageNum( const wxString& aPageNumberA, const wxString& aPa
 
     if( isIntegerPageA && isIntegerPageB )
     {
-        if( pageA < pageB )
-            return -1; //A < B
-        else
-            return 1; // A > B
+        if( pageA != pageB )
+            return pageA < pageB ? -1 : 1;
+    }
+    else if( isIntegerPageA )
+    {
+        // Numerical page numbers always before strings
+        return -1; //A < B
+    }
+    else if( isIntegerPageB )
+    {
+        return 1; // A > B
+    }
+    else
+    {
+        // If not numeric, then sort as strings using natural sort
+        int result = StrNumCmp( aPageNumberA, aPageNumberB );
+
+        if( result != 0 )
+            return result / std::abs( result );
     }
 
-    // Numerical page numbers always before strings
-    if( isIntegerPageA )
-        return -1; //A < B
-    else if( isIntegerPageB )
-        return 1; // A > B
-
-    // If not numeric, then sort as strings using natural sort
-    int result = StrNumCmp( aPageNumberA, aPageNumberB );
-
-    // Divide by zero bad.
-    wxCHECK( result != 0, 0 );
-
-    result = result / std::abs( result );
-
-    return result;
+    // Spellings of one number such as "1" and "01" still need an antisymmetric order
+    return aPageNumberA.Cmp( aPageNumberB ) < 0 ? -1 : 1;
 }
 
 

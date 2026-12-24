@@ -512,8 +512,27 @@ void PCB_IO_IPC2581::addXY( wxXmlNode* aNode, const VECTOR2I& aVec, const char* 
 
 void PCB_IO_IPC2581::addAttribute( wxXmlNode* aNode, const wxString& aName, const wxString& aValue )
 {
-    m_total_bytes += aName.size() + aValue.size() + 4;
-    aNode->AddAttribute( aName, aValue );
+    // XML 1.0 cannot hold most control characters, not even as character references (KiCad
+    // #26218: text pasted from PDF datasheets carries them). Drop them so the file stays
+    // well-formed.
+    wxString value;
+    value.reserve( aValue.size() );
+
+    for( wxUniChar c : aValue )
+    {
+        wxUint32 cp = c.GetValue();
+
+        if( ( cp < 0x20 && cp != 0x09 && cp != 0x0A && cp != 0x0D )
+                || cp == 0xFFFE || cp == 0xFFFF || ( cp >= 0xD800 && cp <= 0xDFFF ) )
+        {
+            continue;
+        }
+
+        value += c;
+    }
+
+    m_total_bytes += aName.size() + value.size() + 4;
+    aNode->AddAttribute( aName, value );
 }
 
 
@@ -2694,7 +2713,7 @@ void PCB_IO_IPC2581::addPadStack( wxXmlNode* aPadNode, const PAD* aPad )
 
     // Only handle round holes here because IPC2581 does not support non-round holes
     // These will be handled in a slot layer
-    if( aPad->HasHole() && !IsDrillSlot( *aPad ) )
+    if( aPad->HasHole() && aPad->IsRoundDrill() )
     {
         wxXmlNode* padStackHoleNode = appendNode( padStackDefNode, "PadstackHoleDef" );
         padStackHoleNode->AddAttribute( "name", wxString::Format( "%s%d_%d",

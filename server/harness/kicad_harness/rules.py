@@ -12,6 +12,7 @@ The methods are attached to Schematic, Board and Project when the package is imp
 from __future__ import annotations
 
 import datetime as _dt
+import time as _time
 import math
 import re
 import uuid as _uuid
@@ -41,6 +42,11 @@ def _review(self, level: str | None = None, rule: str | None = None, limit: int 
         rows.append(f"{f['level']} {f['rule']}: {f['message']}" + (f" [{'; '.join(f['items'])}]" if f.get("items") else ""))
     out = {"check": r.get("check"), "errors": r.get("errors", 0), "warnings": r.get("warnings", 0), "notes": r.get("notes", 0),
            "passed": r.get("passed", []), "findings": rows, "manual": r.get("manual", [])}
+    # the findings that say the board will not work, apart from the ones about how it reads
+    out["critical"] = [f["rule"] for f in r.get("findings", []) if f.get("severity") == "critical"]
+    if r.get("datasheets"):
+        out["datasheets"] = r["datasheets"]
+        out["datasheet_checks"] = r.get("datasheet_checks", [])
     self.project.note(f"{getattr(self, 'path', 'document')}: review {out['errors']} errors, {out['warnings']} warnings, {len(out['passed'])} of {r.get('rules', 0)} rules clean")
     return out
 
@@ -61,22 +67,26 @@ def _project_review(self, level: str | None = "warning") -> dict:
 
 # ---------------------------------------------------------------- schematic
 
-def _globalize(self, *names: str, all: bool = False) -> int:   # noqa: A002
+def _globalize(self, *names: str, all: bool = False, kind: str | None = None) -> int:   # noqa: A002
     """Turn the plain labels that sit on a wire end or straight on a pin into global labels with a direction shape
     (input, output, bidirectional, passive, from the pins on the wire).  A net that continues somewhere else by name must
     say so; a plain label reads as the name of a wire.  Names in the middle of a wire stay as they are.  Without names
-    every label whose name is used more than once is converted; `all=True` converts single ones too.  Returns the count."""
+    every label whose name is used more than once is converted; `all=True` converts single ones too.  On a sub-sheet
+    kind="hierarchical_label" with names makes those nets' labels (plain or global) hierarchical: the sheet's ports,
+    which the parent's sheet_pins() brings out.  Returns the count."""
     self.flush()
     e: dict = {"op": "globalize_labels"}
     if names:
         e["names"] = list(names)
     if all:
         e["all"] = True
+    if kind:
+        e["kind"] = kind
     self._edit(e)
     try:
         res = self.flush() or {}
     except HarnessError as err:
-        if "no plain label" in str(err):
+        if "no plain label" in str(err) or "no label of those names" in str(err):
             return 0
         raise
     d = next((x["globalize_labels"] for x in res.get("details") or [] if "globalize_labels" in x), {})
@@ -131,16 +141,44 @@ def _supplies(self, table: dict, at=None, title: str = "Power supplies (min, typ
     return [_r(at[0]), _r(at[1])]
 
 
-def _power_flags(self) -> list:
+def _power_flags(self, mode: str = "all", declared=()) -> list:
     """Give every supply that comes in through a connector (no pin on it is a power output, so KiCad's ERC reports
     "power pin not driven") a PWR_FLAG: the supply's symbol and the flag side by side on a short wire, in free space on the
-    sheet.  `build` does this by itself.  Returns the names flagged."""
+    sheet.  `build` does this by itself.  Returns the names flagged.  A supply with power inputs and no connector,
+    terminal or battery on it gets no flag: its ERC error stays and its name is in `sch.unsourced` (build reports it).
+    A supply declared with build(supplies={...}) counts as fed, and so does ground once any supply is.  mode="all"
+    flags every undriven supply and is what a direct call does (you asked for the flags); build uses "entry"."""
     self.flush()
     d = self.check(kind="power_pin_not_driven", limit=40, warnings=True)
     refs = {m for t in d.get("first") or [] for m in re.findall(r"\[(#PWR\w+)\]", t)}
     if not refs:
         return []
     names = sorted({p.get("value") for p in self.geometry()["parts"] if p.get("ref") in refs and p.get("value")})
+    if not names:
+        return []
+    # A flag says "this supply comes from outside the sheet".  Only a supply that really enters here gets one: a net
+    # with a connector, terminal, battery or test point pin on it.  A supply nothing feeds (a regulator left out, a
+    # misspelt net name, an output pin typed power_in) keeps its ERC error and is reported, never hidden by a flag.
+    parts = {p.get("ref"): p for p in self.geometry()["parts"]}
+    def entry(ref: str) -> bool:
+        lib = str((parts.get(ref) or {}).get("lib_id") or "")
+        return bool(re.match(r"^(J|P|CN|X|BT|TP|TB)\d", ref or "") or re.match(r"^(Connector|Connector_Generic|Battery)\w*:|:(Battery|TestPoint|Conn_|Screw_Terminal)", lib))
+    try:
+        members = self.nets()
+    except HarnessError:
+        members = {}
+    from .project import _GROUND
+    fed, unfed = [], []
+    declared = {str(d).lstrip("/") for d in declared or ()}
+    for name in names:
+        pins = members.get(name) or members.get("/" + name) or []
+        ok = mode == "all" or name in declared or any(entry(str(q).partition(".")[0]) for q in pins)
+        (fed if ok else unfed).append(name)
+    if fed and not any(_GROUND.match(n) for n in fed):      # a ground is the return of a supply that does come in
+        fed += [n for n in unfed if _GROUND.match(n)]
+        unfed = [n for n in unfed if not _GROUND.match(n)]
+    self.unsourced = unfed
+    names = fed
     if not names:
         return []
     step = 20.32
@@ -251,6 +289,71 @@ def _fiducials(self, count: int = 3, footprint: str = "Fiducial:Fiducial_1mm_Mas
         out.append(self.place("Mechanical:Fiducial", at=at, ref=f"FID{i + 1}", footprint=footprint))
     self.flush()
     return out
+
+
+_HOLES = {"M2": ("MountingHole:MountingHole_2.2mm_M2", 2.2, 4.4), "M2.5": ("MountingHole:MountingHole_2.7mm_M2.5", 2.7, 5.4),
+          "M3": ("MountingHole:MountingHole_3.2mm_M3", 3.2, 6.4), "M4": ("MountingHole:MountingHole_4.3mm_M4", 4.3, 8.6)}
+
+
+def _mounting_holes(self, count: int = 4, size: str = "M3") -> list:
+    """Screw holes for mounting the board (H1..): size "M2", "M2.5", "M3" or "M4".  Places the symbols; board.sync()
+    brings them across and board.mounting_holes() puts them in the corners.  Whether a board wants them is a design
+    decision: a board that is screwed into a case or onto standoffs does, a small module that is soldered or plugged
+    into something does not (so they are never added unasked on a board that has no room to give)."""
+    if size not in _HOLES:
+        raise HarnessError("mounting_holes: size is M2, M2.5, M3 or M4.")
+    have = [r for r in self.refs() if re.match(r"H\d+$", r)]
+    out = list(have)
+    need = count - len(have)
+    if need <= 0:
+        return out
+    self.flush()
+    spot = None
+    try:
+        spot = self._call("check_layout", limit=1, free={"w": 15.24 * need + 5.08, "h": 15.24}).get("free")
+    except HarnessError:
+        pass
+    for k, i in enumerate(range(len(have), count)):
+        at = (round((spot["x"] + 7.62 + k * 15.24) / 1.27) * 1.27, round((spot["y"] + 8.89) / 1.27) * 1.27) if spot else None
+        out.append(self.place("Mechanical:MountingHole", at=at, ref=f"H{i + 1}", footprint=_HOLES[size][0]))
+    self.flush()
+    return out
+
+
+def _board_mounting_holes(self, inset: float | None = None) -> dict:
+    """Put the board's mounting holes (H1..) in its corners, `inset` mm in from both edges (default: the screw head's
+    radius plus 0.5 mm, so the head stays on the board), each on the free spot nearest its corner, and keep copper out
+    from under the screw heads.  The schematic must have them first (sch.mounting_holes(), then board.sync()).  Call
+    it before packing and routing: board.pack() and design() then keep each hole in its corner as the outline comes in."""
+    self.flush()
+    g0 = self.geometry()
+    holes = sorted((p["ref"] for p in g0["parts"] if re.match(r"H\d+$", p["ref"])), key=lambda r: int(r[1:]))
+    if not holes:
+        raise HarnessError("The board has no mounting holes. Add them in the schematic with sch.mounting_holes(), then board.sync().")
+    head = 3.2
+    for p in g0["parts"]:
+        if p["ref"] in holes:
+            b = p.get("courtyard") or p.get("box")
+            if b:
+                head = max(head, min(b[2] - b[0], b[3] - b[1]) / 2)
+    inset = float(inset) if inset is not None else head + 0.5
+    g, corners = _corner_spots(self, inset)
+    o = g["outline"]
+    placed = {}
+    free, step = [], 0.5
+    nx, ny = int((o[2] - o[0] - 2 * inset) / step), int((o[3] - o[1] - 2 * inset) / step)
+    for i in range(max(nx, 0) + 1):
+        for j in range(max(ny, 0) + 1):
+            q = (o[0] + inset + i * step, o[1] + inset + j * step)
+            if _free_at(g, q, head + 0.3, skip=holes):
+                free.append(q)
+    for ref, c in zip(holes, corners):
+        cand = [q for q in free if all(math.hypot(q[0] - a[0], q[1] - a[1]) >= 2 * head + 1.0 for a in placed.values())]
+        at = min(cand, key=lambda q: math.hypot(q[0] - c[0], q[1] - c[1])) if cand else c
+        self.place(ref, (_r(at[0]), _r(at[1])))
+        placed[ref] = [_r(at[0]), _r(at[1])]
+    self.flush()
+    return placed
 
 
 # ---------------------------------------------------------------- board
@@ -918,7 +1021,8 @@ def _fence(self, path, spacing: float = 1.0, net: str = "GND", offset: float = 0
     return out
 
 
-def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float | None = None, width: float = 0.25, rounds: int = 12, max_pads: int | None = None) -> dict:
+def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float | None = None, width: float = 0.25, rounds: int = 12, max_pads: int | None = None,
+                 time_s: float | None = 240) -> dict:
     """Give the ground pads that reach the plane only through the pour on their own layer (review rule
     ground.pour_only) a via beside them, joined by one short straight track; pads that share an unbroken piece of
     pour share the via (one within 4 mm in the same piece is enough), so the board gets the vias it needs, not one a pad.  A pad on a pour hangs on that piece
@@ -927,6 +1031,9 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
     do not run), at 0.8 to 2.1 mm; any the rules check finds at fault is taken out again and the next spot tried.
     route() calls it before laying signal tracks for the pads of small parts (max_pads=4), so the signals route round
     those vias instead of filling the room; finish() calls it again after routing for every pad.
+    Each spot is checked with board.fits() (via and track) before it is laid, so a round's rules check rarely takes one
+    out again.  time_s bounds the whole call (default 240 s, None for no limit): no new round starts after it, and the
+    pads not reached are under "left" with "timed_out": True.
     Returns {"vias": n, "pads": [...], "left": [...]}."""
     name = self._net(net)
     done: list = []
@@ -935,7 +1042,22 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
     steps0 = [(dx, dy) for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))]
     dists = (0.8, 1.05, 1.35, 1.7, 2.1)
     order: dict = {}         # pad -> its directions, outward first
+    t0 = _time.monotonic()
+    timed_out = False
+
+    def fits_here(at, pad, layer) -> bool:
+        # the via and its track against the copper already there; a host without the check falls back to the round's DRC
+        try:
+            if not self.fits(name, via=at, size=size, drill=drill).get("fits"):
+                return False
+            return bool(self.fits(name, track=[(pad["x"], pad["y"]), at], layer=layer, width=width).get("fits"))
+        except HarnessError:
+            return True
+
     for _ in range(rounds):
+        if time_s is not None and _time.monotonic() - t0 > time_s:
+            timed_out = True
+            break
         try:
             self.fill()
         except HarnessError:
@@ -961,21 +1083,22 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
                 order[spec] = sorted(steps0, key=lambda d: -((d[0] * ox + d[1] * oy) / math.hypot(*d)))
             steps = order[spec]
             k = state.get(spec, 0)
+            side = next((p.get("side") for p in g["parts"] if p["ref"] == spec.split(".")[0]), "front")
+            lay = "B.Cu" if side == "back" else "F.Cu"
             while k < len(steps) * len(dists):
                 dx, dy = steps[k % len(steps)]
                 dist = dists[k // len(steps)]
                 n = math.hypot(dx, dy)
                 at = (_r(q["x"] + dx / n * dist), _r(q["y"] + dy / n * dist))
                 k += 1
-                if _clear_of_pads(g, at, name, 0.6) and _clear_of_copper(self, at, name, 0.25 + 0.2):
+                if _clear_of_pads(g, at, name, 0.6) and _clear_of_copper(self, at, name, 0.25 + 0.2) and fits_here(at, q, lay):
                     break
             else:
                 state[spec] = k
                 continue
             state[spec] = k
-            side = next((p.get("side") for p in g["parts"] if p["ref"] == spec.split(".")[0]), "front")
             self.via(name, at, size=size, drill=drill)
-            self.track(name, [(q["x"], q["y"]), at], layer="B.Cu" if side == "back" else "F.Cu", width=width)
+            self.track(name, [(q["x"], q["y"]), at], layer=lay, width=width)
             res = self.flush() or {}
             tried[spec] = (at, (q["x"], q["y"]), list(res.get("added") or []))
         if not tried:
@@ -993,7 +1116,10 @@ def _ground_pads(self, net: str = "GND", size: float | None = None, drill: float
         self.flush()
         done += [s for s in tried if s not in bad]
     out = {"vias": len(done), "pads": done, "left": [p for p in left if p not in done]}
-    self.project.note(f"board: {out['vias']} ground pads given their own via" + (f", {len(out['left'])} without room" if out["left"] else ""))
+    if timed_out:
+        out["timed_out"] = True
+    self.project.note(f"board: {out['vias']} ground pads given their own via" + (f", {len(out['left'])} without room" if out["left"] else "")
+                      + (f" (stopped after {time_s:g} s)" if timed_out else ""))
     return out
 
 
@@ -1159,6 +1285,8 @@ def install(Project, Schematic, Board) -> None:
     Schematic.bom = _bom
     Schematic.fiducials = _fiducials
     Board.fiducials = _board_fiducials
+    Schematic.mounting_holes = _mounting_holes
+    Board.mounting_holes = _board_mounting_holes
     Board.mark = _mark
     Board.stitch = _stitch
     Board.power_pours = _power_pours

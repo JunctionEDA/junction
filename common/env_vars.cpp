@@ -42,6 +42,7 @@ static const std::vector<wxString> predefinedEnvVars = {
     ENV_VAR::GetVersionedEnvVarName( wxS( "FOOTPRINT_DIR" ) ),
     ENV_VAR::GetVersionedEnvVarName( wxS( "TEMPLATE_DIR" ) ),
     wxS( "KICAD_USER_TEMPLATE_DIR" ),
+    wxS( "KICAD_TEAM_LIBRARIES" ),
     wxS( "KICAD_PTEMPLATES" ),
     wxS( "KICAD_LTSPICE_LIB" ),
     ENV_VAR::GetVersionedEnvVarName( wxS( "3RD_PARTY" ) ),
@@ -133,7 +134,7 @@ static void initialiseEnvVarHelp( std::map<wxString, wxString>& aMap )
         _( "The base path of the locally installed symbol libraries." );
 
     aMap[ENV_VAR::GetVersionedEnvVarName( wxS( "TEMPLATE_DIR" ) )] =
-        _( "A directory containing project templates installed with KiCad." );
+        _( "A directory containing project templates installed with Junction." );
 
     aMap[wxS( "KICAD_USER_TEMPLATE_DIR" )] =
         _( "Optional. Can be defined if you want to create your own project templates folder." );
@@ -142,20 +143,24 @@ static void initialiseEnvVarHelp( std::map<wxString, wxString>& aMap )
         _( "Optional. The LTspice library folder, which holds the sub and sym folders, used when importing "
            "LTspice schematics." );
 
+    aMap[wxS( "KICAD_TEAM_LIBRARIES" )] =
+            _( "The folder holding the local copies of team libraries, so a project's library tables can name "
+               "them the same way on every computer." );
+
     aMap[ENV_VAR::GetVersionedEnvVarName( wxS( "3RD_PARTY" ) )] =
         _( "A directory containing 3rd party plugins, libraries and other downloadable content." );
 
     aMap[wxS( "KIPRJMOD" )] =
-        _( "Internally defined by KiCad (cannot be edited) and is set to the absolute path of the currently "
+        _( "Internally defined by Junction (cannot be edited) and is set to the absolute path of the currently "
            "loaded project file.  This environment variable can be used to define files and paths relative "
            "to the currently loaded project.  For instance, ${KIPRJMOD}/libs/footprints.pretty can be "
            "defined as a folder containing a project specific footprint library named footprints.pretty." );
 
     aMap[ENV_VAR::GetVersionedEnvVarName( wxS( "SCRIPTING_DIR" ) )] =
-        _( "A directory containing system-wide scripts installed with KiCad." );
+        _( "A directory containing system-wide scripts installed with Junction." );
 
     aMap[ENV_VAR::GetVersionedEnvVarName( wxS( "USER_SCRIPTING_DIR" ) )] =
-        _( "A directory containing user-specific scripts installed with KiCad." );
+        _( "A directory containing user-specific scripts installed with Junction." );
 
     // Deprecated vars
 #define DEP( var ) wxString::Format( _( "Deprecated version of %s." ), var )

@@ -13,7 +13,7 @@ import { applyChanges } from "./doc";
 import { sendOp } from "./net";
 import { toast } from "./util";
 import { listPick, textEntry } from "./panels/core";
-import { h, openDialog } from "./pcbdialogs/ui";
+import { checkField, download, h, openDialog, selectField, textField } from "./pcbdialogs/ui";
 import { loadProject, onProjectChanged, readDoc, saveProject, submitDocOp, type JsonObj } from "../dialogs/project";
 import { sheetList } from "../dialogs/sch-hierarchy";
 import { ADD_VARIANT_ENTRY, VARIANT_SEPARATOR, currentVariant, refreshVariantNames, setCurrentVariant, variantDescription, variantNamesForUI } from "./variant";
@@ -171,7 +171,7 @@ export async function editVariantDescriptionFor(name: string, prompts: VariantPr
 /** Tools > Variants > Edit Variant Description... */
 export async function editVariantDescription(): Promise<void> {
   const choices = variantNamesForUI().slice(1);
-  if (!choices.length) { toast("No design variants to edit.", 10000); return; }
+  if (!choices.length) { toast("No design variants to edit.", 10000, undefined, "error"); return; }
   const name = await listPick("Edit Variant Description", "Select variant to edit description:", "", choices); if (!name) return;
   await editVariantDescriptionFor(name);
 }
@@ -221,7 +221,7 @@ export async function copyVariant(): Promise<void> {
 
 /** onDeleteVariant: the entry above the deleted one is selected (and made current). */
 export async function fieldsTableDeleteVariant(names: string[], index: number, _prompts?: VariantPrompts): Promise<string | null> {
-  if (index <= 0 || index >= names.length) { toast("Cannot delete the default variant.", 10000); return null; }
+  if (index <= 0 || index >= names.length) { toast("Cannot delete the default variant.", 10000, undefined, "error"); return null; }
   const name = names[index];
   await variantCommand("Delete Variant", (n) => VM.renameSymbolVariants(n, name, null), (reg) => { reg.delete(name); }, [name]);
   const sel = index - 1 > 0 ? names[index - 1] : "";
@@ -231,7 +231,7 @@ export async function fieldsTableDeleteVariant(names: string[], index: number, _
 }
 /** onRenameVariant. */
 export async function fieldsTableRenameVariant(names: string[], index: number, prompts: VariantPrompts = editorPrompts): Promise<string | null> {
-  if (index <= 0 || index >= names.length) { toast("Cannot rename the default variant.", 10000); return null; }
+  if (index <= 0 || index >= names.length) { toast("Cannot rename the default variant.", 10000, undefined, "error"); return null; }
   const oldName = names[index];
   await renameVariantNamed(oldName, prompts);
   // the list selects the new name (SetStringSelection), or keeps the old one when nothing happened
@@ -239,19 +239,19 @@ export async function fieldsTableRenameVariant(names: string[], index: number, p
 }
 /** onCopyVariant (no undo step, as in KiCad). */
 export async function fieldsTableCopyVariant(names: string[], index: number, prompts: VariantPrompts = editorPrompts): Promise<string | null> {
-  if (index <= 0 || index >= names.length) { toast("Cannot copy the default variant.", 10000); return null; }
+  if (index <= 0 || index >= names.length) { toast("Cannot copy the default variant.", 10000, undefined, "error"); return null; }
   const src = names[index];
   const typed = await prompts.text("Copy Design Variant", "Enter name for the copied variant:", src + "_copy"); if (typed === null) return null;
   const newName = trimWx(typed);
-  if (!newName) { toast("Variant name cannot be empty.", 10000); return null; }
-  if (names.some((n) => n.toLowerCase() === newName.toLowerCase())) { toast(`Variant '${newName}' already exists.`, 10000); return null; }
+  if (!newName) { toast("Variant name cannot be empty.", 10000, undefined, "error"); return null; }
+  if (names.some((n) => n.toLowerCase() === newName.toLowerCase())) { toast(`Variant '${newName}' already exists.`, 10000, undefined, "error"); return null; }
   if (E.viewOnly) { toast("View-only access"); return null; }
   await copyVariantTo(src, newName, false);
   return newName;
 }
 /** onEditVariantDescription. */
 export async function fieldsTableEditVariantDescription(names: string[], index: number, prompts: VariantPrompts = editorPrompts): Promise<string | null> {
-  if (index <= 0 || index >= names.length) { toast("Cannot edit the default variant description.", 10000); return null; }
+  if (index <= 0 || index >= names.length) { toast("Cannot edit the default variant description.", 10000, undefined, "error"); return null; }
   await editVariantDescriptionFor(names[index], prompts);
   return names[index];
 }
@@ -262,3 +262,123 @@ export function onVariantSelected(name: string): void {
   if (name === ADD_VARIANT_ENTRY) { addVariant(); return; }
   setCurrentVariant(name);
 }
+
+// ---------------------------------------------------------------- Tools > Variants > Compare Variants... (Junction)
+/** Every symbol of the schematic (each sheet file once; the open sheet as it stands) and the file version. */
+async function allSymbols(): Promise<{ symbols: SNode[]; ver: number | null }> {
+  const symbols: SNode[] = []; let ver: number | null = null;
+  const take = (d: KDoc): void => { if (ver === null && typeof (d as { version?: number }).version === "number") ver = (d as { version?: number }).version as number; for (const it of d.items.values()) if (it.kind === "symbol") symbols.push(it.node); };
+  const hereId = String(state.docId || ""); take(E.kdoc as KDoc);
+  let sheets: Awaited<ReturnType<typeof sheetList>> = [];
+  try { sheets = await sheetList(); } catch (e) { sheets = []; }
+  const seen = new Set<string>([hereId]);
+  for (const s of sheets) { if (seen.has(s.docId)) continue; seen.add(s.docId); try { take(await readDoc(s.docId, "kicad_sch")); } catch (e) { toast(`Could not read '${s.path}'.`); } }
+  return { symbols, ver };
+}
+
+/** Compare Variants: the parts two design variants build differently, side by side, with a CSV export. */
+export async function compareVariants(): Promise<void> {
+  const names = variantNamesForUI();
+  if (names.length < 2) { toast("Add a design variant first (Tools > Variants > Add Design Variant...).", 10000); return; }
+  const { symbols, ver } = await allSymbols();
+  const cur = currentVariant(); let a = names[0], b = cur && names.includes(cur) && cur !== names[0] ? cur : names[1];
+  let rows: VM.VariantDiffRow[] = [];
+  openDialog({ title: "Compare Design Variants", width: 640, noOk: true,
+    extra: [{ label: "Export CSV...", fn: () => download(`variants-${a}-vs-${b}.csv`.replace(/[<>\s]+/g, "_"), VM.variantDiffCsv(rows, a, b), "text/csv;charset=utf-8") }],
+    build(body) {
+      const opts = names.map((n) => [n, n] as [string, string]);
+      const list = h("div", { class: "pd-report", "data-k": "variantDiff", style: "height:320px;min-height:0;margin-top:8px" });
+      const summary = h("div", { "data-k": "variantDiffSummary", style: "margin-top:6px;color:var(--ink-2)" });
+      const draw = (): void => {
+        rows = VM.variantDiff(symbols, [], a, b, ver);
+        const table = h("table", { class: "pd-layertable", style: "width:100%" },
+          h("tr", null, h("th", { style: "text-align:left" }, "Reference"), h("th", { style: "text-align:left" }, "Value"), h("th", { style: "text-align:left" }, "Attribute"), h("th", { style: "text-align:left" }, a), h("th", { style: "text-align:left" }, b)));
+        for (const r of rows) r.changes.forEach((c, i) => table.append(h("tr", null, h("td", null, i ? "" : r.ref), h("td", null, i ? "" : r.value), h("td", null, c.what), h("td", null, c.a), h("td", null, c.b))));
+        list.replaceChildren(rows.length ? table : h("div", { style: "padding:8px" }, a === b ? "Pick two different variants." : "The two variants build the same parts."));
+        const n = rows.reduce((t, r) => t + r.changes.length, 0);
+        summary.textContent = rows.length ? `${rows.length} part${rows.length === 1 ? "" : "s"} differ (${n} difference${n === 1 ? "" : "s"}).` : "";
+      };
+      const fa = selectField(a, opts, { key: "variantA", onChange: (v) => { a = v; draw(); } });
+      const fb = selectField(b, opts, { key: "variantB", onChange: (v) => { b = v; draw(); } });
+      body.append(h("div", { style: "display:flex;gap:8px;align-items:center" }, h("span", null, "Compare"), fa.el, h("span", null, "with"), fb.el), list, summary);
+      draw();
+    } });
+}
+
+// ---------------------------------------------------------------- Tools > Variants > Per-Channel Population... (Junction)
+/** Instance path → the sheet path people read ("/CH2/"), from the hierarchy. */
+async function channelNames(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  let sheets: Awaited<ReturnType<typeof sheetList>> = [];
+  try { sheets = await sheetList(); } catch (e) { return out; }
+  const root = sheets.length ? String((sheets[0].doc as KDoc & { uuid?: string }).uuid || "") : "";
+  for (const s of sheets) out.set("/" + [root].concat(s.uuidPath || []).filter(Boolean).join("/"), s.sheetPath || s.name || "/");
+  return out;
+}
+
+/**
+ * Per-Channel Population: every part of a sheet used more than once (the channels of a multi-channel design), one row
+ * per channel, with Do Not Populate and Exclude from BOM for one design variant.  KiCad keeps a variant's flags per
+ * sheet instance, so a variant can fit a part in channel 1 and leave it out of channel 2; the default variant's
+ * flags are the symbol's own and cover every channel, so a named variant is needed.
+ */
+export async function channelPopulation(): Promise<void> {
+  const named = variantNamesForUI().slice(1);
+  if (!named.length) { toast("Per-channel population lives in a design variant: add one first (Tools > Variants > Add Design Variant...).", 10000); addVariant(); return; }
+  const { symbols, ver } = await allSymbols(); const where = await channelNames();
+  const cur = currentVariant(); let variant = cur && named.includes(cur) ? cur : named[0];
+  // pending edits: symbol uuid → instance path → flags
+  const pending = new Map<string, Map<string, Partial<VM.SymFlags>>>();
+  let filter = "";
+  openDialog({ title: "Per-Channel Population", width: 680, okLabel: "Apply",
+    build(body) {
+      const list = h("div", { class: "pd-report", "data-k": "channelRows", style: "height:340px;min-height:0;margin-top:8px" });
+      const summary = h("div", { "data-k": "channelSummary", style: "margin-top:6px;color:var(--ink-2)" });
+      const draw = (): void => {
+        const rows = VM.channelRows(symbols, variant, ver);
+        const q = filter.trim().toLowerCase();
+        const shown = q ? rows.filter((r) => r.value.toLowerCase().includes(q) || r.libId.toLowerCase().includes(q) || r.channels.some((c) => c.ref.toLowerCase().includes(q))) : rows;
+        const table = h("table", { class: "pd-layertable", style: "width:100%" },
+          h("tr", null, h("th", { style: "text-align:left" }, "Part"), h("th", { style: "text-align:left" }, "Channel"), h("th", { style: "text-align:left" }, "Reference"), h("th", null, "Do not populate"), h("th", null, "Exclude from BOM")));
+        for (const r of shown) r.channels.forEach((c, i) => {
+          const edits = pending.get(r.uuid)?.get(c.path) || {};
+          const flag = (k: keyof VM.SymFlags): boolean => (edits[k] !== undefined ? !!edits[k] : c.flags[k]);
+          const set = (k: keyof VM.SymFlags) => (v: boolean): void => {
+            let m = pending.get(r.uuid); if (!m) pending.set(r.uuid, m = new Map());
+            const e = Object.assign({}, m.get(c.path) || {}); if (v === c.flags[k]) delete e[k]; else e[k] = v;
+            if (Object.keys(e).length) m.set(c.path, e); else m.delete(c.path);
+            count();
+          };
+          table.append(h("tr", null, h("td", null, i ? "" : `${r.value} (${r.libId})`), h("td", null, where.get(c.path) || c.path), h("td", null, c.ref),
+            h("td", { style: "text-align:center" }, checkField(flag("dnp"), "", { key: `dnp:${c.ref}`, onChange: set("dnp") }).el),
+            h("td", { style: "text-align:center" }, checkField(flag("excludedFromBOM"), "", { key: `bom:${c.ref}`, onChange: set("excludedFromBOM") }).el)));
+        });
+        list.replaceChildren(shown.length ? table : h("div", { style: "padding:8px" }, rows.length ? "No part matches the filter." : "No sheet of this design is used more than once, so there are no channels."));
+        count(rows.length);
+      };
+      let parts = 0;
+      const count = (n?: number): void => {
+        if (n !== undefined) parts = n;
+        let k = 0; for (const m of pending.values()) k += m.size;
+        summary.textContent = `${parts} part${parts === 1 ? "" : "s"} in more than one channel.` + (k ? ` ${k} channel${k === 1 ? "" : "s"} changed, not applied yet.` : "");
+      };
+      const fv = selectField(variant, named.map((n) => [n, n] as [string, string]), { key: "channelVariant", onChange: (v) => { variant = v; pending.clear(); draw(); } });   // a different variant: what was ticked for the last one is dropped
+      const ff = textField("", { key: "channelFilter", placeholder: "Filter by reference or value" });
+      ff.input.addEventListener("input", () => { filter = ff.get(); draw(); });
+      body.append(h("div", { style: "display:flex;gap:8px;align-items:center" }, h("span", null, "Variant"), fv.el, h("span", { style: "flex:1" }), ff.el), list, summary,
+        h("div", { style: "margin-top:4px;color:var(--ink-3);font-size:12px" }, "The default variant's flags cover every channel; a design variant can fit or leave out a part in each channel."));
+      draw();
+    },
+    ok() {
+      if (!pending.size) return;
+      if (E.viewOnly) { toast("View-only access"); return; }
+      const edits = new Map(pending), v = variant;
+      void variantCommand("Per-Channel Population", (n) => {
+        const id = str(kidOf(n, "uuid")); const m = edits.get(id); if (!m) return n;
+        let out = n; for (const [path, flags] of m) { const r = VM.setChannelFlags(out, v, path, flags, ver); if (r.node) out = r.node; }
+        return out;
+      }, () => {}, [v]).then(() => toast(`Per-channel population of ${v} updated.`));
+    } });
+}
+const kidOf = (n: SNode, k: string): SNode | null => (n.find((c) => Array.isArray(c) && c[0] === k) as SNode | undefined) || null;
+const str = (n: SNode | null): string => (n && n.length > 1 ? String(n[1]) : "");

@@ -69,6 +69,7 @@ class wxEvent;
 class wxFileName;
 class EDA_ITEM;
 class EDA_DRAW_PANEL_GAL;
+class LIB_ID;
 class EDA_MSG_PANEL;
 class BASE_SCREEN;
 class PAGE_INFO;
@@ -102,6 +103,32 @@ using ACTION_TOOLBAR_CONTROL_FACTORY = std::function<void( ACTION_TOOLBAR* )>;
 
 /// This is the handler functor for the update UI events
 typedef std::function< void( wxUpdateUIEvent& ) > UIUpdateHandler;
+
+
+/// What refuses a frame's close, and so which window the refusal raises
+enum class FRAME_CLOSE_BLOCK
+{
+    NONE,
+    QUASI_MODAL,    ///< A quasi-modal dialog under the frame
+    MODAL_DIALOG,   ///< A modal dialog from the registry in PGM_BASE
+    NESTED_LOOP     ///< A nested event loop, owned by a shown modal window when there is one
+};
+
+
+/**
+ * Decide whether a frame may close.  Destroying a frame while a modal loop runs frees the tool coroutine stack
+ * the loop may be running on.
+ *
+ * @param aFrameIsModal is true when the frame itself is shown modally.
+ * @param aCanVeto is true when the close can be vetoed.
+ * @param aNestedLoop is true when the active event loop is not the main loop.
+ * @param aUnderLoopOwner is true when the frame is inside the window tree of the shown modal window that owns
+ *                        that loop.
+ * @param aModalDialog is true when the modal registry holds a dialog that blocks this frame.
+ * @param aQuasiModal is true when a quasi-modal dialog is open under the frame.
+ */
+FRAME_CLOSE_BLOCK GetFrameCloseBlock( bool aFrameIsModal, bool aCanVeto, bool aNestedLoop, bool aUnderLoopOwner,
+                                      bool aModalDialog, bool aQuasiModal );
 
 
 /**
@@ -216,6 +243,12 @@ public:
     void SelectToolbarAction( const TOOL_ACTION& aAction ) override;
 
     void OnMaximize( wxMaximizeEvent& aEvent );
+
+    /**
+     * Raise the frame, without presenting an already shown frame where presenting can unmap it
+     * (see KIPLATFORM::UI::ActivateWithoutPresenting()).
+     */
+    void Raise() override;
 
     int GetAutoSaveInterval() const;
 
@@ -454,6 +487,21 @@ public:
      * @return the filename and full path to the open file
      */
     virtual wxString GetCurrentFileName() const { return wxEmptyString; }
+
+    /**
+     * Open the file aPath as the project manager's file tree opens it on a double click.
+     *
+     * @return false when this frame has no such tree or the tree does not list files of that type.
+     */
+    virtual bool OpenProjectTreeFile( const wxString& aPath ) { return false; }
+
+    /**
+     * Open aId in the library editor aEditor, FRAME_SCH_SYMBOL_EDITOR or FRAME_FOOTPRINT_EDITOR, as the project
+     * manager opens that editor.
+     *
+     * @return false when this frame does not open library editors.
+     */
+    virtual bool OpenLibraryPart( FRAME_T aEditor, const LIB_ID& aId ) { return false; }
 
     virtual void RecreateToolbars();
 
@@ -720,7 +768,7 @@ protected:
      *                     extensions are considered. PCB editor passes kicad_pcb,
      *                     schematic editor passes kicad_sch.
      */
-    void CheckForAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions );
+    void CheckForAutosaveFiles( const wxString& aProjectPath, const std::vector<wxString>& aExtensions, int aCtl );
 
     virtual bool canCloseWindow( wxCloseEvent& aCloseEvent ) { return true; }
     virtual void doCloseWindow() { }

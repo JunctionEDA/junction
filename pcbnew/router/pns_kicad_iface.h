@@ -35,6 +35,7 @@ class ROUTER_PREVIEW_ITEM;
 
 class BOARD;
 class BOARD_COMMIT;
+class BOARD_CONNECTED_ITEM;
 class PCB_TEXT;
 class PCB_DISPLAY_OPTIONS;
 class PCB_TOOL_BASE;
@@ -108,7 +109,7 @@ public:
                              long long& aExtraLength, long long& aExtraDelay ) const override;
     long long GetNetBoardLength( PNS::NET_HANDLE aNet ) const override;
     void RemoveBoardConnected( const std::vector<const PNS::ITEM*>& aJoined,
-                               std::set<PNS::ITEM*>& aItems ) const override;
+                               PNS::ITEMS_IN_ORDER& aItems ) const override;
     bool TouchesCopperZone( const PNS::ITEM* aItem ) const override;
 
     void SetStartLayerFromPCBNew( PCB_LAYER_ID aLayer );
@@ -117,6 +118,12 @@ public:
     PNS_LAYER_RANGE SetLayersFromPCBNew( PCB_LAYER_ID aStartLayer, PCB_LAYER_ID aEndLayer );
 
     virtual PNS::NODE* GetWorld() const override { return m_world; };
+
+    /**
+     * @return true if the board has not changed since the world was synced from it, apart from
+     *         router commits the world already holds.
+     */
+    bool IsWorldInSync() const;
 
     BOARD* GetBoard() const { return m_board; }
 
@@ -149,6 +156,14 @@ protected:
     PNS::NODE* m_world;
     BOARD*     m_board;
     int        m_startLayer; // The starting layer, in PNS layer coordinates
+    int        m_syncedTimeStamp = -1;
+
+private:
+    const std::vector<BOARD_CONNECTED_ITEM*>& boardConnectedItems( BOARD_CONNECTED_ITEM* aItem ) const;
+
+    // The leading ratline asks on every mouse move while the board itself does not change
+    mutable std::unordered_map<const BOARD_ITEM*, std::vector<BOARD_CONNECTED_ITEM*>> m_boardConnectedCache;
+    mutable int                                                                     m_boardConnectedStamp = 0;
 };
 
 class PNS_KICAD_IFACE : public PNS_KICAD_IFACE_BASE
@@ -189,6 +204,16 @@ public:
 protected:
     BOARD_CONNECTED_ITEM* createBoardItem( PNS::ITEM* aItem );
     void                  modifyBoardItem( PNS::ITEM* aItem, BOARD_COMMIT& aCommit );
+
+    /// The group new items join (the one entered in the selection tool); none without a tool.
+    virtual EDA_GROUP* enteredGroup() const;
+
+    /// Push the staged routing commit to the board and open the next one.  A host without a
+    /// frame (the headless engine) overrides this to push through its own commit.
+    virtual void pushCommit();
+
+    /// Whether the last pushCommit() staged more than the router asked for (true when unknown)
+    bool m_pushHadSideEffects = true;
 
     void clearPreviewItems();
 

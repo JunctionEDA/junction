@@ -168,8 +168,9 @@ export function isolatedCopperMarkers(doc: KDoc, conds?: Conductor[]): DrcMarker
     if (c.kind !== "zone" || zoneFillMode(c.item.node) === "thieving" || isTeardrop(c.item.node)) return;
     if (padded.has(roots[i] + "\u0000" + (c.net || ""))) return;
     const layer = [...c.layers][0]; const poly = c.shape as { t: "poly"; pts: Pt[] };
-    // one report per zone and layer (the first isolated outline)
-    const key = c.id + "|" + (K.uuidOf(c.item.node) || "") + "|" + layer; if (done.has(key)) return; done.add(key);
+    // every orphaned outline of a zone with a net (m_IsolatedOutlines); a netless zone never takes part in the
+    // connectivity check (SearchClusters skips net 0), so only its outline 0 per layer is reported ("notInConnectivity")
+    const key = c.id + "|" + (K.uuidOf(c.item.node) || "") + "|" + layer; if (!c.net) { if (done.has(key)) return; done.add(key); }
     const m = marker("isolated_copper", sev, poly.pts[0][0], poly.pts[0][1], "Isolated copper fill", [c.id]) as DrcMarker & { layer?: string };
     m.layer = layer; out.push(m);
   });

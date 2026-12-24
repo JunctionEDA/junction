@@ -144,7 +144,7 @@ inline wxString GetWelcomeHtml( bool aDarkMode )
         "<head>"
         "<meta charset=\"UTF-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"
-        "<title>KiCad Project Template Selector</title>"
+        "<title>Junction Project Template Selector</title>"
         "<style>" )
         + GetCommonStyles() +
         wxString(
@@ -451,7 +451,7 @@ inline wxString GetNoTemplatesHtml( bool aDarkMode )
         "<head>"
         "<meta charset=\"UTF-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"
-        "<title>No Templates - KiCad</title>"
+        "<title>No Templates - Junction</title>"
         "<style>" )
         + GetCommonStyles() +
         wxString(

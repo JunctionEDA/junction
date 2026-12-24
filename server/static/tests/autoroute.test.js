@@ -13,6 +13,8 @@ require(path.join(__dirname, "..", "kicad-canvas.js"));
 require(path.join(__dirname, "..", "pcb-tools.js"));
 require(path.join(__dirname, "..", "dist", "autoroute.js"));
 const K = globalThis.KiCadCanvas, P = globalThis.PcbTools, R = globalThis.PcbAutoRouter;
+// One run per call in these cases (each states what a single run does); the second tries have a case of their own.
+const routeAgain = R.route; R.route = (k, p, doc, settings, opts) => routeAgain(k, p, doc, settings, Object.assign({ retryOpen: false }, opts));
 
 const HEAD = `(kicad_pcb (version 20260728) (generator "pcbnew")
   (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (44 "Edge.Cuts" user))
@@ -26,6 +28,22 @@ const board = (...items) => K.parseDoc(HEAD + "\n" + items.join("\n") + "\n)", "
 const apply = (doc, res) => { for (const it of res.items) K.createItem(doc, it.node); };
 const errors = (doc, settings) => P.drc(doc, settings).filter((m) => m.severity === "error");
 const octilinear = (node) => { const a = K.kid(node, "start"), b = K.kid(node, "end"); const dx = Math.abs(b[1] - a[1]), dy = Math.abs(b[2] - a[2]); return dx < 1e-6 || dy < 1e-6 || Math.abs(dx - dy) < 1e-6; };
+
+test("connections left open are tried again with the plane layers open to tracks, and the run is kept when fewer stay open", () => {
+  // F.Cu is typed "power": left to the planes.  On B.Cu a track of W runs across the whole board between A's two pads
+  const head = HEAD.replace('(0 "F.Cu" signal)', '(0 "F.Cu" power)');
+  const tht = (x, y, net) => `(footprint "t:p" (layer "F.Cu") (uuid "tf${++n}") (at ${x} ${y}) (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu") (net "${net}") (uuid "tp${n}")))`;
+  const wall = `(segment (start 90.5 55) (end 129.5 55) (width 0.3) (layer "B.Cu") (net "W") (uuid "tw1"))`;
+  const make = () => K.parseDoc(head + "\n" + [tht(100, 45, "A"), tht(100, 65, "A"), tht(91, 55, "W"), tht(129, 55, "W"), wall].join("\n") + "\n)", "kicad_pcb");
+  const one = R.route(K, P, make(), null, { retryOpen: false });
+  assert.equal(one.routed, 0); assert.deepEqual(one.grid.layers, ["B.Cu"]); assert.equal(one.layersOpened, undefined);
+  const doc = make(); const two = R.route(K, P, doc, null, { retryOpen: true });
+  assert.equal(two.routed, 1); assert.deepEqual(two.layersOpened, { layers: ["F.Cu"], kept: true, open: [1, 0] });
+  assert.ok(two.items.every((i) => i.kind !== "segment" || K.str(K.kid(i.node, "layer")[1]) === "F.Cu"));
+  apply(doc, two); assert.equal(P.ratsnest(doc).filter((r) => r.netName === "A" || r.net === "A").length, 0);
+  // layers named by the caller are kept as named
+  const named = R.route(K, P, make(), null, { retryOpen: true, layers: ["B.Cu"] }); assert.equal(named.routed, 0); assert.equal(named.layersOpened, undefined);
+});
 
 test("two pads of a net get a track at the netclass width, and the board passes DRC", () => {
   const doc = board(smd(100, 50, "A"), smd(115, 58, "A")); const before = doc.items.size;
@@ -106,7 +124,10 @@ test("a real board, stripped of its tracks, is routed again without a single rul
   const file = path.join(__dirname, "..", "..", "..", "demos", "ecc83", "ecc83-pp_v2.kicad_pcb"); if (!fs.existsSync(file)) return;
   const doc = K.parseDoc(fs.readFileSync(file, "utf8"), "kicad_pcb"); const settings = P.designSettings(JSON.parse(fs.readFileSync(file.replace(/\.kicad_pcb$/, ".kicad_pro"), "utf8")));
   for (const [id, it] of Array.from(doc.items)) if (it.kind === "segment" || it.kind === "arc" || it.kind === "via") doc.items.delete(id);
-  const bad = (d) => P.drc(d, settings, { unconnected: false }).filter((m) => m.code === "clearance" || m.code === "copper_edge_clearance" || m.code === "shorting_items").length;
+  // Pours are refilled after routing (KiCad's fill then DRC is clean, checked with kicad-cli), so a new track against a
+  // pour's old fill is not a violation: markers that name a zone are left out.
+  const zones = new Set(Array.from(doc.items.values()).filter((it) => it.kind === "zone").map((it) => (K.kid(it.node, "uuid") || [])[1]));
+  const bad = (d) => P.drc(d, settings, { unconnected: false }).filter((m) => (m.code === "clearance" || m.code === "copper_edge_clearance" || m.code === "shorting_items") && !(m.ids || []).some((id) => zones.has(id))).length;
   const before = bad(doc); const res = R.route(K, P, doc, settings);
   assert.equal(res.routed, res.total); assert.ok(res.total >= 10);
   apply(doc, res); assert.equal(bad(doc), before); assert.equal(P.ratsnest(doc).length, 0);
@@ -319,6 +340,47 @@ test("nets that are to match are brought to one length with serpentines, within 
   const r2 = R.route(K, P, tight, null, { match: [{ nets: ["A0", "A2"] }] }); const m2 = r2.matched[0].members.find((m) => m.nets[0] === "A2");
   apply(tight, r2); assert.deepEqual(errors(tight, null), [], "whatever was added keeps the rules"); assert.equal(typeof m2.matched, "boolean");
 });
+
+// every pair of a net's new tracks that cross away from their ends (a track running over itself), and every pair that
+// is not joined end to end yet comes closer than the clearance (a serpentine shorted by its neighbour)
+const selfTangles = (res, net, clr = 0.2) => {
+  const L = res.items.filter((i) => i.kind === "segment" && i.netName === net).map((i) => { const s = K.kid(i.node, "start"), e = K.kid(i.node, "end"); return { a: [K.num(s[1]), K.num(s[2])], b: [K.num(e[1]), K.num(e[2])], r: K.num(K.kid(i.node, "width")[1]) / 2, t: "seg" }; });
+  const same = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6; let crossings = 0, shorts = 0;
+  const o = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+    const x = L[i], y = L[j]; const touch = (u, v) => same(u.a, v.a) || same(u.a, v.b) || same(u.b, v.a) || same(u.b, v.b);
+    const joined = touch(x, y) || L.some((z) => z !== x && z !== y && touch(z, x) && touch(z, y));   // end to end, or either side of one corner piece
+    if (o(x.a, x.b, y.a) * o(x.a, x.b, y.b) < -1e-9 && o(y.a, y.b, x.a) * o(y.a, y.b, x.b) < -1e-9) crossings++;
+    else if (!joined && P.shapeGap(x, y) < clr - 1e-4) shorts++;
+  }
+  return { crossings, shorts, segments: L.length };
+};
+test("a serpentine never runs over its own net: one pattern per stretch, clear of the track it lengthens, of the net's other copper and of an older serpentine", () => {
+  // a short net that must gain four times its length in little room: the tuner used to put serpentines on the legs of
+  // the serpentine it had just laid, each across the last (same net, so no clearance rule stopped it)
+  const make = (...more) => board(smd(92, 42, "A0"), smd(128, 68, "A0"), smd(100, 55, "A1"), smd(108, 59, "A1"), ...more);
+  const doc = make(); const res = R.route(K, P, doc, null, { match: [{ nets: ["A0", "A1"], tolerance: 0.2 }] });
+  const t = selfTangles(res, "A1"); assert.ok(t.segments > 10, "the short net did get a serpentine"); assert.deepEqual([t.crossings, t.shorts], [0, 0], JSON.stringify(t));
+  const m = res.matched[0].members.find((x) => x.nets[0] === "A1"); assert.ok(m.length > m.before + 20, "it is lengthened as far as the room allows");
+  if (!m.matched) assert.match(m.note, /no room for/, "and what could not be fitted is said, not forced in");
+  assert.ok(Math.abs(netLen(res, "A1") - m.length) < 0.01, "the length reported is the length laid");
+  apply(doc, res); assert.deepEqual(errors(doc, null), []); assert.equal(P.ratsnest(doc).length, 0);
+  // the same on a memory bus with no match group given: the address lines are matched to the clock by name alone
+  const ddr = board(smd(92, 44, "DDR_CK_P"), smd(128, 44, "DDR_CK_P"), smd(92, 45.5, "DDR_CK_N"), smd(128, 45.5, "DDR_CK_N"), smd(92, 52, "DDR_DQS0_P"), smd(96, 52, "DDR_DQS0_P"), smd(92, 53.5, "DDR_DQS0_N"), smd(96, 53.5, "DDR_DQS0_N"),
+    smd(100, 58, "DDR_A4"), smd(106, 62, "DDR_A4"), smd(112, 58, "DDR_BA1"), smd(117, 61, "DDR_BA1"));
+  const r2 = R.route(K, P, ddr, null); assert.ok(r2.matched.some((g) => /address and command/.test(g.group)), JSON.stringify(r2.matched.map((g) => g.group)));
+  for (const net of ["DDR_A4", "DDR_BA1", "DDR_CK_P", "DDR_CK_N"]) { const tt = selfTangles(r2, net); assert.deepEqual([tt.crossings, tt.shorts], [0, 0], net + " " + JSON.stringify(tt)); }
+  apply(ddr, r2); assert.deepEqual(errors(ddr, null), []);
+  // copper of the same net that is already on the board (an older serpentine, a stub): the new humps keep clear of it too
+  const stub = [[100, 55, 100, 53.6], [100, 53.6, 110, 53.6]].map(([x1, y1, x2, y2], i) => `(segment (start ${x1} ${y1}) (end ${x2} ${y2}) (width 0.2) (layer "F.Cu") (net "A1") (uuid "stub${i}"))`);
+  const r3 = R.route(K, P, make(...stub), null, { match: [{ nets: ["A0", "A1"], tolerance: 0.2 }] }); const t3 = selfTangles(r3, "A1"); assert.deepEqual([t3.crossings, t3.shorts], [0, 0], JSON.stringify(t3));
+  const old = [{ t: "seg", a: [100, 55], b: [100, 53.6], r: 0.1 }, { t: "seg", a: [100, 53.6], b: [110, 53.6], r: 0.1 }]; let near = 0;
+  for (const i of r3.items.filter((x) => x.kind === "segment" && x.netName === "A1")) { const st = K.kid(i.node, "start"), e = K.kid(i.node, "end"); const sg = { t: "seg", a: [K.num(st[1]), K.num(st[2])], b: [K.num(e[1]), K.num(e[2])], r: 0.1 };
+    if ([[100, 55], [110, 53.6]].some((q) => Math.min(Math.hypot(sg.a[0] - q[0], sg.a[1] - q[1]), Math.hypot(sg.b[0] - q[0], sg.b[1] - q[1])) < 0.8)) continue;   // where the new track joins the old one
+    if (old.some((o) => P.shapeGap(o, sg) < 0.2 - 1e-4)) near++; }
+  assert.equal(near, 0, "no hump over the net's older track");
+});
+
 
 test("DDR: a byte lane's data lines are matched to its strobe pair, and the address lines to the clock", () => {
   const rot = (s) => s.replace(/\(size 0.3 0.8\)/g, "(size 0.8 0.3)");
@@ -561,4 +623,151 @@ test("ripup ladder: the rescue rung lays a connection with one via over the limi
   const doc2 = make2(); const lad2 = R.route(K, P, doc2, null, { order: ["X"], keepouts: w2, netOpts: { X: { allowVias: false }, C: { allowVias: false } }, ripup: "ladder" });
   assert.equal(lad2.routed, 3, JSON.stringify(lad2.connections.map((c) => [c.net, c.routed, c.length, c.vias])));
   apply(doc2, lad2); assert.deepEqual(errors(doc2, null), []); assert.equal(P.ratsnest(doc2).length, 0);
+});
+
+test("plan paths: a path the routing AI wrote holds its tiles, is laid inside its corridor, and the rest is planned round it", () => {
+  // the wall of the plan test above, with its one-track gap at x = 118.  Shortest first A takes the gap; the AI writes
+  // B's path through the gap (and nothing for A): B is laid there, and A goes round the far end of the wall.
+  const make = () => board(smd(115, 48, "A"), smd(121, 62, "A"), smd(105, 44, "B"), smd(105, 66, "B"), smd(95, 63, "C"), smd(100, 63, "C"));
+  const keepouts = [{ box: [89, 52, 117.8, 58] }, { box: [118.2, 52, 124, 58] }];
+  const len = (res, net) => res.connections.filter((c) => c.net === net).reduce((s, c) => s + c.length, 0);
+  const doc = make();
+  const paths = { B: [[[110, 46, "F.Cu"], [118, 50, "F.Cu"], [118, 60, "F.Cu"], [110, 64, "F.Cu"]]] };
+  const res = R.route(K, P, doc, null, { layers: ["F.Cu"], keepouts, plan: { paths } });
+  assert.equal(res.routed, 3, JSON.stringify(res.connections.map((c) => [c.net, c.routed, c.length])));
+  assert.ok(len(res, "B") < 45 && len(res, "A") > 20, "B takes the gap it was given: " + JSON.stringify(res.connections.map((c) => [c.net, c.length])));
+  assert.equal(res.plan.given, 1); assert.equal(res.plan.givenInside, 1, JSON.stringify(res.plan)); assert.equal(res.plan.givenMissed, undefined);
+  apply(doc, res); assert.deepEqual(errors(doc, null), []); assert.equal(P.ratsnest(doc).length, 0);
+  // a path for a net with no open connection, or on no routing layer, is named and not used
+  const bad = R.route(K, P, make(), null, { layers: ["F.Cu"], keepouts, plan: { paths: { Z: [[[100, 50, "F.Cu"]]], C: [[[96, 63, "B.Cu"]]] } } });
+  assert.equal(bad.plan.given, 0); assert.equal(bad.plan.givenMissed.length, 2, JSON.stringify(bad.plan));
+});
+
+test("plan paths: a written path through a via is laid with it, on the layers it names", () => {
+  // two nets cross: H runs left to right, V top to bottom.  The AI sends V under H on B.Cu; H stays on F.Cu
+  const doc = board(smd(100, 55, "H"), smd(120, 55, "H"), smd(110, 45, "V"), smd(110, 65, "V"));
+  const res = R.route(K, P, doc, null, { order: ["H"], plan: { paths: { V: [[[110, 48, "B.Cu"], [110, 62, "F.Cu"]]] } } });
+  assert.equal(res.routed, 2);
+  const v = res.connections.find((c) => c.net === "V"), h = res.connections.find((c) => c.net === "H");
+  assert.equal(h.vias, 0); assert.deepEqual(h.layers, ["F.Cu"]); assert.equal(v.vias, 2); assert.ok(v.layers.includes("B.Cu"));
+  assert.equal(res.plan.given, 1);
+  apply(doc, res); assert.deepEqual(errors(doc, null), []); assert.equal(P.ratsnest(doc).length, 0);
+});
+
+test("plan paths: a strict written path is laid on its layers or not at all, also by the ladder", () => {
+  // a wall on F.Cu (existing copper, never moved) lies across A's way.  A's path names F.Cu only: strict leaves A open,
+  // even with the ladder's extra-via rung; not strict, A hops under the wall on B.Cu
+  const make = () => board(smd(100, 50, "A"), smd(120, 60, "A"), WALL);
+  const paths = { A: [[[102, 52, "F.Cu"], [118, 58, "F.Cu"]]] };
+  const strict = R.route(K, P, make(), null, { ripup: "ladder", plan: { paths, strict: true } });
+  assert.equal(strict.routed, 0, JSON.stringify(strict.connections.map((c) => [c.net, c.routed, c.layers])));
+  const loose = R.route(K, P, make(), null, { plan: { paths } });
+  assert.equal(loose.routed, 1); assert.equal(loose.vias, 2);
+});
+
+test("view: the router looks at a chip's rows instead of routing: pins, free tracks per layer and depth, open connections with their plan", () => {
+  // a row of eight 0.25 x 1 mm pads at 0.5 mm pitch (a fine-pitch row, pads pointing south), each net going to a pad below
+  // (and a second row of eight without nets 3 mm north, the other side of the chip)
+  const pads = []; for (let i = 0; i < 8; i++) pads.push(`(pad "${i + 1}" smd rect (at ${i * 0.5 - 1.75} 0) (size 0.25 1) (layers "F.Cu" "F.Mask") (net "N${i}") (uuid "u${i}"))`, `(pad "${i + 9}" smd rect (at ${i * 0.5 - 1.75} -3) (size 0.25 1) (layers "F.Cu" "F.Mask") (uuid "v${i}"))`);
+  const chip = `(footprint "T:Q" (layer "F.Cu") (uuid "chip") (at 110 50) (property "Reference" "U1" (at 0 0) (layer "F.SilkS") (uuid "r1"))\n    ${pads.join("\n    ")})`;
+  const far = []; for (let i = 0; i < 8; i++) far.push(smd(100 + i * 3, 64, `N${i}`));
+  const doc = board(chip, ...far); const before = doc.items.size;
+  const res = R.route(K, P, doc, null, { plan: true, view: { ref: "U1", depths: [0.5, 2] } });
+  assert.equal(res.items.length, 0, "nothing is laid"); assert.equal(doc.items.size, before);
+  const v = res.view; assert.ok(v, "a view comes back"); assert.deepEqual(v.sides.map((q) => q.side).sort(), ["N", "S"], JSON.stringify(v.sides));
+  const s = v.sides.find((q) => q.side === "S"); assert.equal(s.pins.length, 8); assert.deepEqual(s.pins.find((q) => q[0] === "1"), ["1", "N0", "open"]);
+  assert.ok(v.sides.find((q) => q.side === "N").pins.every((q) => q[1] === "" && q[2] === ""), "the other row has no nets");
+  assert.ok(Math.abs(s.pitch - 0.5) < 1e-6);
+  const f = s.channels["F.Cu"]; assert.equal(f.length, 2); assert.ok(f[1][1] >= 8, "an empty board has room for every pin at 2 mm: " + JSON.stringify(f));
+  assert.equal(v.open.length, 8); assert.ok(v.open.every((o) => (o.from.startsWith("U1.") || o.to.startsWith("U1.")) && o.plan.length >= 2), JSON.stringify(v.open[0]));
+});
+
+test("fan-out: a pin whose net must change layer, where the class's via fits nowhere, takes the smallest via the rules allow", () => {
+  // a 0.4 mm row of five pads; the middle three must change layer.  The check says no to any via larger than 0.45 mm
+  // (as a crowded 0.4 mm QFN does to a 0.6 mm one): those pins get the small via, at its own hole
+  const pads = [0, 1, 2, 3, 4].map((i) => ({ name: "U1." + (i + 1), p: [100 + i * 0.4, 50], len: 0.8, across: 0.2, layer: 0 }));
+  const rows = [{ n: [0, -1], t: [1, 0], pads }];
+  const job = (q, viaD, viaDrill) => ({ pad: q, net: "S" + q.name, w: 0.2, clr: 0.15, viaD, viaDrill, partner: [q.p[0], 40], near: 10, offLayer: true, small: { viaD: 0.4, viaDrill: 0.2 } });
+  const jobs = new Map(pads.slice(1, 4).map((q) => [q.name, job(q, 0.6, 0.3)]));
+  const ctx = { hit: () => null, viaHit: (p, j) => (j.viaD > 0.45 ? "+3.3V" : null), place: () => {}, unplace: () => {} };
+  const { escapes, boxed } = R.fanout(rows, jobs, ctx, 0, 0);
+  assert.deepEqual(boxed, []); assert.equal(escapes.filter((e) => e.via).length, 3, JSON.stringify(escapes.map((e) => [e.pad.name, e.kind])));
+  for (const j of jobs.values()) { assert.equal(j.viaD, 0.4); assert.equal(j.viaDrill, 0.2); }
+  // where the class's via fits, it stays
+  const jobs2 = new Map(pads.slice(1, 4).map((q) => [q.name, job(q, 0.45, 0.2)]));
+  const got = R.fanout(rows, jobs2, ctx, 0, 0);
+  assert.equal(got.escapes.filter((e) => e.via).length, 3); for (const j of jobs2.values()) assert.equal(j.viaD, 0.45);
+});
+
+// A pair between inner balls of two ball grids: the room between two balls takes one track, not two side by side, so
+// the coupled run cannot start at the pads.  Each line leaves its ball alone, the two meet in the open and run
+// coupled from there (as KiCad's pair router and a person do it); the report says how long the single part is.
+test("a differential pair leaves a ball grid as two single tracks and runs coupled from where there is room", () => {
+  const head = `(kicad_pcb (version 20260728) (generator "pcbnew") (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (gr_rect (start 80 30) (end 150 80) (stroke (width 0.05) (type default)) (fill no) (layer "Edge.Cuts") (uuid "edge"))`;
+  const set = P.designSettings({ board: { design_settings: { rules: { min_clearance: 0.1, min_track_width: 0.1, min_via_diameter: 0.4, min_through_hole_diameter: 0.2, min_copper_edge_clearance: 0.3 } } },
+    net_settings: { classes: [{ name: "Default", clearance: 0.1, track_width: 0.15, via_diameter: 0.5, via_drill: 0.2, diff_pair_gap: 0.25, diff_pair_width: 0.15 }, { name: "DDR3", clearance: 0.1, track_width: 0.15, via_diameter: 0.4, via_drill: 0.2, diff_pair_gap: 0.15, diff_pair_width: 0.15 }], netclass_patterns: [{ netclass: "DDR3", pattern: "DDR_*" }] } });
+  const rows = "ABCDEFGHJKLMNPRT";
+  // a grid of balls; skip(c) leaves columns out, netOf names a ball's net
+  const grid = (ref, cx, cy, cols, pitch, netOf, skip = () => false) => { const pads = [];
+    for (let r = 0; r < 16; r++) for (let c = 0; c < cols; c++) { if (skip(c)) continue; const name = rows[r] + (c + 1), net = netOf(name, r, c);
+      pads.push(`(pad "${name}" smd circle (at ${(c - (cols - 1) / 2) * pitch} ${(r - 7.5) * pitch}) (size 0.4 0.4) (layers "F.Cu" "F.Mask")${net ? ` (net "${net}")` : ""} (uuid "${ref}-${name}"))`); }
+    return `(footprint "T:${ref}" (layer "F.Cu") (uuid "fp-${ref}") (at ${cx} ${cy}) (property "Reference" "${ref}" (at 0 -10) (layer "F.SilkS") (uuid "r-${ref}"))\n${pads.join("\n")})`; };
+  const fpga = { C3: "DDR_DQS0_P", C4: "DDR_DQS0_N", H3: "DDR_CK_P", H4: "DDR_CK_N" }, mem = { F3: "DDR_DQS0_P", G3: "DDR_DQS0_N", J7: "DDR_CK_P", K7: "DDR_CK_N" };
+  const make = () => { const doc = K.parseDoc(head + "\n" + grid("U1", 125, 55, 16, 1.0, (name, r, c) => fpga[name] || ((r + c) % 5 === 0 ? "GND" : "")) + "\n"
+      + grid("U2", 100, 55, 9, 0.8, (name, r, c) => mem[name] || ((r + c) % 4 === 0 ? "GND" : ""), (c) => c >= 3 && c <= 5) + "\n)", "kicad_pcb");
+    for (const ref of ["U1", "U2"]) { const f = [...doc.items.values()].find((i) => i.kind === "footprint" && i.ref === ref); for (const c of P.bgaFanout.bgaFanout(doc, f, set, { skipRings: 1 }).changes) K.applyChange(doc, c, 1e6); }
+    return doc; };
+  const doc = make(); const res = R.route(K, P, doc, set, { timeMs: 60000 }); assert.equal(res.routed, res.total, JSON.stringify((res.connections || []).filter((c) => !c.routed)));
+  for (const p of res.pairs) assert.ok(p.coupled, p.p + ": " + p.reason);
+  const ck = res.pairs.find((p) => p.p === "DDR_CK_P"); assert.ok(ck.uncoupled > 0 && ck.uncoupled <= 10, "the single part is short and reported: " + ck.uncoupled);
+  assert.ok(Math.abs(ck.skew) < 0.05, "the two lines stay the same length: " + ck.skew);
+  for (const net of ["DDR_CK_P", "DDR_CK_N"]) { const t = selfTangles(res, net, 0.1); assert.equal(t.crossings, 0, net + " " + JSON.stringify(t)); }
+  apply(doc, res); assert.deepEqual(errors(doc, set).filter((m) => m.code !== "unconnected_items").map((m) => m.code + " " + m.text), []);
+  // the single part has a limit, and can be turned off: the pair is then reported as before, never laid loose
+  const off = R.route(K, P, make(), set, { timeMs: 60000, pairEscape: false }); const ck0 = off.pairs.find((p) => p.p === "DDR_CK_P"); assert.equal(ck0.coupled, false);
+  const short = R.route(K, P, make(), set, { timeMs: 60000, maxUncoupled: 1 }); assert.equal(short.pairs.find((p) => p.p === "DDR_CK_P").coupled, false);
+});
+
+// On a full grid every ball has a dog-bone, so the top layer between the balls is taken: a pair whose balls sit deep
+// inside (the Artix-7 board's strobe pair, P and N diagonal neighbours) leaves from its own fan-out vias on an inner
+// layer.  Each end takes its pad when the pad is on the layer, else the nearest via of its own island.
+test("a differential pair deep in a fully fanned-out BGA leaves from its fan-out vias on an inner layer", () => {
+  const head = `(kicad_pcb (version 20260728) (generator "pcbnew") (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (gr_rect (start 80 30) (end 150 80) (stroke (width 0.05) (type default)) (fill no) (layer "Edge.Cuts") (uuid "edge"))`;
+  const set = P.designSettings({ board: { design_settings: { rules: { min_clearance: 0.1, min_track_width: 0.1, min_via_diameter: 0.4, min_through_hole_diameter: 0.2, min_copper_edge_clearance: 0.3 } } },
+    net_settings: { classes: [{ name: "Default", clearance: 0.1, track_width: 0.15, via_diameter: 0.5, via_drill: 0.2, diff_pair_gap: 0.25, diff_pair_width: 0.15 }, { name: "DDR3", clearance: 0.1, track_width: 0.15, via_diameter: 0.4, via_drill: 0.2, diff_pair_gap: 0.15, diff_pair_width: 0.15 }], netclass_patterns: [{ netclass: "DDR3", pattern: "DDR_*" }] } });
+  const rows = "ABCDEFGHJKLMNPRT";
+  const grid = (ref, cx, cy, cols, pitch, netOf, skip = () => false) => { const pads = [];
+    for (let r = 0; r < 16; r++) for (let c = 0; c < cols; c++) { if (skip(c)) continue; const name = rows[r] + (c + 1), net = netOf(name, r, c);
+      pads.push(`(pad "${name}" smd circle (at ${(c - (cols - 1) / 2) * pitch} ${(r - 7.5) * pitch}) (size 0.4 0.4) (layers "F.Cu" "F.Mask")${net ? ` (net "${net}")` : ""} (uuid "${ref}-${name}"))`); }
+    return `(footprint "T:${ref}" (layer "F.Cu") (uuid "fp-${ref}") (at ${cx} ${cy}) (property "Reference" "${ref}" (at 0 -10) (layer "F.SilkS") (uuid "r-${ref}"))\n${pads.join("\n")})`; };
+  const fpga = { E5: "DDR_DQS0_P", F4: "DDR_DQS0_N" }, mem = { F3: "DDR_DQS0_P", G3: "DDR_DQS0_N" };
+  const doc = K.parseDoc(head + "\n" + grid("U1", 125, 55, 16, 1.0, (name, r, c) => fpga[name] || ((r + c) % 5 === 0 ? "GND" : `S${name}`)) + "\n"
+    + grid("U2", 100, 55, 9, 0.8, (name, r, c) => mem[name] || ((r + c) % 4 === 0 ? "GND" : `M${name}`), (c) => c >= 3 && c <= 5) + "\n)", "kicad_pcb");
+  for (const ref of ["U1", "U2"]) { const f = [...doc.items.values()].find((i) => i.kind === "footprint" && i.ref === ref); for (const c of P.bgaFanout.bgaFanout(doc, f, set, { skipRings: 0 }).changes) K.applyChange(doc, c, 1e6); }
+  const res = R.route(K, P, doc, set, { timeMs: 60000, nets: ["DDR_DQS0_P", "DDR_DQS0_N"] });
+  assert.equal(res.routed, res.total);
+  const pr = res.pairs.find((p) => p.p === "DDR_DQS0_P"); assert.ok(pr.coupled, pr.reason); assert.notEqual(pr.layer, "F.Cu", "the top layer between the balls is full");
+  assert.ok(Math.abs(pr.skew) < 0.05);
+  apply(doc, res); assert.deepEqual(errors(doc, set).filter((m) => m.code !== "unconnected_items").map((m) => m.code + " " + m.text), []);
+});
+
+// The search runs from one pad to the other and takes the way with the fewest corners, so it could reach its pad by
+// running along a track the pad already has (copper laid twice) or back across it (a track crossing its own net,
+// Ledify /CHIP_EN at U1).  A route ends where it first meets the tree of the pad it goes to, and starts where it
+// last leaves the tree of the pad it comes from.
+test("a route joins its net's own track where it first meets it, instead of running on over it to the pad", () => {
+  const wallSeg = (x0, y0, x1, y1, id) => `(segment (start ${x0} ${y0}) (end ${x1} ${y1}) (width 0.2) (layer "F.Cu") (net "W") (uuid "tw${id}"))`;
+  // P1 sits at the closed end of a corridor with P2 three mm along it; the third pad's way in is past P2
+  const doc = board(smd(100, 50, "N"), smd(103, 50, "N"), smd(100, 56, "N"), smd(100, 64, "N"), wallSeg(98.8, 49, 105, 49, 1), wallSeg(98.8, 51, 105, 51, 2), wallSeg(98.8, 49, 98.8, 51, 3));
+  const res = R.route(K, P, doc, null, { allowVias: false }); assert.equal(res.routed, res.total);
+  // in the corridor between the two pads there is one track, not two
+  const inside = segs(res, "N").filter((i) => { const a = K.kid(i.node, "start"), b = K.kid(i.node, "end"); return Math.min(a[1], b[1]) < 102.5 && Math.max(a[1], b[1]) > 100.5 && Math.max(a[2], b[2]) < 51; });
+  assert.equal(inside.length, 1, "one track between P1 and P2: " + inside.map((i) => JSON.stringify([K.kid(i.node, "start").slice(1), K.kid(i.node, "end").slice(1)])).join(" "));
+  const t = selfTangles(res, "N", 0.05); assert.equal(t.crossings, 0);
+  apply(doc, res); assert.deepEqual(errors(doc).map((m) => m.code), []);
+  assert.deepEqual(P.drc(doc, null).filter((m) => m.code === "track_self_crossing" || m.code === "unconnected_items").map((m) => m.code), []);
 });

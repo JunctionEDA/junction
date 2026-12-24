@@ -111,6 +111,34 @@ KICOMMON_API std::optional<std::string> DownloadPartModel( const wxString& aServ
                                                            const wxString& aForm,
                                                            bool* aNoAnswer = nullptr );
 
+/// GET /api/parts/search?q=&vendor=all&limit= -> { query, results: [ { vendor, vendor_id, vendor_name, mpn,
+/// manufacturer, description, package, stock, ... } ], errors: [ { vendor, code, message } ] }: vendor parts
+/// (LCSC, Mouser, DigiKey) matching the words or part number.  Short timeout: someone is typing.
+KICOMMON_API std::optional<nlohmann::json> SearchParts( const wxString& aServerUrl, const wxString& aToken,
+                                                        const wxString& aQuery, int aLimit = 25,
+                                                        ERROR_INFO* aError = nullptr,
+                                                        const wxString& aVendor = wxS( "all" ) );
+
+/// GET /api/parts/part?vendor=&id=&lib= -> one vendor part with its KiCad drawings: { ..., value, fields,
+/// cad: { lib, reference, symbol: { name, lib_id, sexpr }, footprint: { name, fpid, sexpr } } }, the symbol
+/// and footprint named in library aLibrary (the server's "LCSC" when empty).
+KICOMMON_API std::optional<nlohmann::json> GetPart( const wxString& aServerUrl, const wxString& aToken,
+                                                    const wxString& aVendor, const wxString& aId,
+                                                    const wxString& aLibrary, ERROR_INFO* aError = nullptr );
+
+/// GET /api/library?scope=mine|community&kind=blocks&q=&limit= -> { items: [ { id, name, description, owner, official,
+/// mine, visibility, parts, has_sch, has_pcb, ... } ] }: the Library's design blocks (the person's own and their
+/// team's, or everyone's shared ones with Junction's starter set).
+KICOMMON_API std::optional<nlohmann::json> SearchLibrary( const wxString& aServerUrl, const wxString& aToken,
+                                                          const wxString& aScope, const wxString& aQuery,
+                                                          int aLimit = 100, ERROR_INFO* aError = nullptr );
+
+/// GET /api/public/design-blocks/{id} -> one Library block with its files: { id, name, description, keywords,
+/// license, owner, official, sch, pcb, meta }.  POST .../{id}/use counts a use (UseLibraryBlock).
+KICOMMON_API std::optional<nlohmann::json> GetLibraryBlock( const wxString& aServerUrl, const wxString& aToken,
+                                                            const wxString& aId, ERROR_INFO* aError = nullptr );
+KICOMMON_API void UseLibraryBlock( const wxString& aServerUrl, const wxString& aToken, const wxString& aId );
+
 /// PUT /api/projects/{id}/fonts/file?family=&bold=&italic=&index=&name= with the font file:
 /// keep a font of this computer with the project.  Refused (403, with the reason) when the
 /// font's embedding permission forbids it.
@@ -374,5 +402,16 @@ KICOMMON_API std::optional<nlohmann::json> DecideProposal( const wxString& aServ
 KICOMMON_API std::optional<nlohmann::json> Me( const wxString& aServerUrl,
                                               const wxString& aToken,
                                                ERROR_INFO* aError = nullptr );
+
+/// A JSON call to any server route (aMethod GET, POST, PATCH, PUT or DELETE, aPath "/api/em"): the board analyses that run on
+/// the server (EM Simulation's openEMS queue) go through this.  aBody is sent as JSON with a POST.
+KICOMMON_API std::optional<nlohmann::json> CallJson( const wxString& aServerUrl, const wxString& aToken,
+                                                     const wxString& aMethod, const wxString& aPath,
+                                                     const nlohmann::json* aBody = nullptr,
+                                                     ERROR_INFO* aError = nullptr );
+
+/// GET any server route that answers a file (a saved library's export.zip): its bytes, or nullopt.
+KICOMMON_API std::optional<std::string> DownloadBytes( const wxString& aServerUrl, const wxString& aToken,
+                                                       const wxString& aPath, ERROR_INFO* aError = nullptr );
 
 } // namespace COLLAB_REST

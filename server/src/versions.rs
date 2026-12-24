@@ -30,8 +30,10 @@ use uuid::Uuid;
 
 use crate::auth::{AuthUser, MaybeAuthUser};
 use crate::doc_actor::DocMsg;
+use crate::dockind::{self, BranchMerge};
 use crate::error::{AppError, AppResult};
 use crate::lenient_json::LenientJson;
+use crate::itemmerge;
 use crate::persist::{self, Document, User};
 use crate::AppState;
 
@@ -67,7 +69,7 @@ fn bad(msg: impl Into<String>) -> AppError {
 /// Documents that are edited item by item through ops.  Everything else (the project
 /// file, library tables, rules) is stored whole: each edit is a new snapshot.
 fn is_item_doc(doc_type: &str) -> bool {
-    matches!(doc_type, "kicad_sch" | "kicad_pcb")
+    dockind::of(doc_type).journalled()
 }
 
 #[derive(Debug, Clone)]
@@ -295,14 +297,19 @@ pub async fn keep_doc(pool: &PgPool, project_id: Uuid, user_id: i64, label: &str
     Ok(())
 }
 
+/// The kept versions a project shows.  On the hosted Free plan only those of the last
+/// `history_days` (src/billing.rs); older ones stay stored and come back with the Team plan.
 async fn versions_json(pool: &PgPool, project_id: Uuid) -> AppResult<Vec<Value>> {
+    let days = crate::billing::history_days(pool, project_id).await?;
     let rows = sqlx::query(
         "SELECT v.id, v.name, v.description, v.kind, v.created_at, v.author_id,
                 u.login, u.name AS author_name, u.avatar_url
          FROM versions v LEFT JOIN users u ON u.id = v.author_id
-         WHERE v.project_id = $1 ORDER BY v.created_at DESC, v.id",
+         WHERE v.project_id = $1 AND ($2::int IS NULL OR v.created_at > now() - make_interval(days => $2::int))
+         ORDER BY v.created_at DESC, v.id",
     )
     .bind(project_id)
+    .bind(days.map(|d| d as i32))
     .fetch_all(pool)
     .await?;
     let docs = sqlx::query(
@@ -385,6 +392,12 @@ async fn create_named(state: &AppState, user: &User, id: Uuid, req: &CreateVersi
     let vid = insert_version(&state.pool, id, Some(name), req.description.trim(), "named", user.id, &points).await?;
     notify(state, id, "version").await;
     Ok((vid, points))
+}
+
+/// Keep the project as it is now as a named version (a release does this): its id.
+pub(crate) async fn keep_named(state: &AppState, user: &User, id: Uuid, name: &str, description: &str) -> AppResult<Uuid> {
+    let req = CreateVersion { name: name.to_string(), description: description.to_string(), at: None };
+    Ok(create_named(state, user, id, &req).await?.0)
 }
 
 pub async fn create(
@@ -530,13 +543,7 @@ async fn reset_doc(
         }
         let at = head + 1;
         let written: Result<i64, sqlx::Error> = async {
-            sqlx::query("INSERT INTO snapshots (doc_id, seq, content, uploader_id) VALUES ($1, $2, $3, $4)")
-                .bind(dst)
-                .bind(at)
-                .bind(content)
-                .bind(user_id)
-                .execute(&mut *tx)
-                .await?;
+            persist::insert_snapshot_in(&mut tx, dst, at, content, Some(user_id)).await?;
             sqlx::query(
                 "INSERT INTO ops (doc_id, seq, author_id, client_id, client_op_id, changes)
                  VALUES ($1, $2, $3, $4, $5, '[]'::jsonb)",
@@ -674,6 +681,7 @@ pub async fn restore_version(
 ) -> AppResult<Response> {
     editor(&state, &user, id).await?;
     version_project(&state.pool, id, vid).await?;
+    within_history(&state.pool, id, vid).await?;
     let label = version_label(&state.pool, vid).await?;
     let points = version_points(&state.pool, vid).await?;
     let docs = restore_points(&state, &user, id, &points, &label).await?;
@@ -721,6 +729,7 @@ pub async fn restore(
         };
         let vid = vid.ok_or(AppError::NotFound)?;
         version_project(&state.pool, id, vid).await?;
+        within_history(&state.pool, id, vid).await?;
         (version_points(&state.pool, vid).await?, version_label(&state.pool, vid).await?)
     };
     let docs = restore_points(&state, &user, id, &points, &label).await?;
@@ -949,6 +958,22 @@ pub async fn doc_history(
 
 /// The project's history for the timeline: its kept versions and the runs of edits
 /// in between (one person working on one file without a long pause).
+/// A version older than the plan's history (hosted Free: 90 days) is hidden, and restoring it asks for the Team plan.
+async fn within_history(pool: &PgPool, project_id: Uuid, vid: Uuid) -> AppResult<()> {
+    let Some(days) = crate::billing::history_days(pool, project_id).await? else { return Ok(()) };
+    let old: bool = sqlx::query_scalar("SELECT created_at <= now() - make_interval(days => $2::int) FROM versions WHERE id = $1")
+        .bind(vid)
+        .bind(days as i32)
+        .fetch_optional(pool)
+        .await?
+        .unwrap_or(false);
+    if old {
+        return Err(AppError::Api(axum::http::StatusCode::PAYMENT_REQUIRED, "plan_required",
+            format!("The Free plan shows {days} days of history. Move the project into a team on the Team plan to restore older versions")));
+    }
+    Ok(())
+}
+
 pub async fn timeline(
     State(state): State<AppState>,
     MaybeAuthUser(viewer): MaybeAuthUser,
@@ -1020,7 +1045,7 @@ pub async fn timeline(
     Ok(Json(json!({
         "projectId": id, "parentId": family.parent, "branchName": family.branch_name,
         "docs": docs_json, "versions": versions_json(&state.pool, id).await?, "runs": runs,
-        "keptDays": 30, "signedIn": signed_in,
+        "keptDays": 30, "historyDays": crate::billing::history_days(&state.pool, id).await?, "signedIn": signed_in,
     }))
     .into_response())
 }
@@ -1113,13 +1138,14 @@ pub async fn list_branches(
 async fn copy_doc(pool: &PgPool, src: &Document, p: &Point, into: Uuid) -> AppResult<Document> {
     let content = persist::snapshot_at(pool, src.id, p.snap_seq).await?.ok_or(AppError::NotFound)?;
     let new = persist::create_document(pool, into, &src.path, &src.doc_type).await?;
-    sqlx::query("INSERT INTO snapshots (doc_id, seq, content, uploader_id) SELECT $1, $2, $3, uploader_id FROM snapshots WHERE doc_id = $4 AND seq = $2")
-        .bind(new.id)
-        .bind(p.snap_seq)
-        .bind(&content)
+    let uploader: Option<i64> = sqlx::query_scalar("SELECT uploader_id FROM snapshots WHERE doc_id = $1 AND seq = $2")
         .bind(src.id)
-        .execute(pool)
-        .await?;
+        .bind(p.snap_seq)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    // the same file as the source's: stored once, both rows point at it
+    persist::insert_snapshot(pool, new.id, p.snap_seq, &content, None, uploader).await?;
     sqlx::query(
         "INSERT INTO ops (doc_id, seq, author_id, client_id, client_op_id, base_seq, changes, created_at)
          SELECT $1, seq, author_id, client_id, client_op_id, base_seq, changes, created_at
@@ -1144,6 +1170,17 @@ pub struct CreateBranch {
     version_id: Option<Uuid>,
     /// …or from any point of the timeline; otherwise from the project as it is now.
     at: Option<At>,
+    /// Edits the branch starts with (Layout Candidates saves each placement as a branch): for a document of the
+    /// main line, wire changes that become the first op of its copy in the branch.
+    #[serde(default)]
+    edits: Vec<BranchEdit>,
+}
+
+#[derive(Deserialize)]
+pub struct BranchEdit {
+    #[serde(rename = "docId")]
+    doc_id: Uuid,
+    changes: Value,
 }
 
 fn branch_name(name: &str) -> AppResult<String> {
@@ -1172,6 +1209,15 @@ pub async fn create_branch(
         return Err(bad("Branches start from the main line. Switch to main to start another one."));
     }
     let name = branch_name(&req.name)?;
+    if req.edits.len() > 16 {
+        return Err(bad("A branch starts with edits to 16 documents at most."));
+    }
+    for e in &req.edits {
+        crate::ws::validate_changes(&e.changes).map_err(bad)?;
+        if e.changes.to_string().len() > 24 * 1024 * 1024 {
+            return Err(bad("Those edits are too large to start a branch with."));
+        }
+    }
     let root = persist::get_project(&state.pool, id).await?.ok_or(AppError::NotFound)?;
     let points = match (req.version_id, req.at) {
         (Some(vid), _) => {
@@ -1212,6 +1258,7 @@ pub async fn create_branch(
     .fetch_one(&state.pool)
     .await?;
     let docs = persist::project_documents(&state.pool, id).await?;
+    let mut copied: Vec<(Uuid, Uuid)> = Vec::new();
     for p in &points {
         let Some(src) = docs.iter().find(|d| d.id == p.doc_id) else { continue };
         let new = copy_doc(&state.pool, src, p, bid).await?;
@@ -1221,9 +1268,32 @@ pub async fn create_branch(
             .bind(p.seq)
             .execute(&state.pool)
             .await?;
+        copied.push((src.id, new.id));
+    }
+    // The edits the branch starts with: one op on the copy, from the person, after the point it forked at.
+    // Nobody has the new document open yet, so the sequencing lock alone orders it.
+    let mut edited = Vec::new();
+    for e in &req.edits {
+        let Some((_, new_id)) = copied.iter().find(|(src, _)| *src == e.doc_id) else {
+            return Err(bad("edits name a document the branch did not copy."));
+        };
+        // the copy of a folded document is a snapshot with no ops after it, so its head is the snapshot's
+        let (mut tx, _) = persist::lock_sequence(&state.pool, *new_id).await?;
+        let head: i64 = sqlx::query_scalar(
+            "SELECT GREATEST(COALESCE((SELECT MAX(seq) FROM ops WHERE doc_id = $1), 0),
+                             COALESCE((SELECT MAX(seq) FROM snapshots WHERE doc_id = $1), 0))",
+        )
+        .bind(*new_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let op_id = format!("branch-start:{}", Uuid::new_v4());
+        persist::insert_op_on(&mut tx, *new_id, head + 1, user.id, "branch-start", &op_id, Some(head), &e.changes).await?;
+        tx.commit().await?;
+        edited.push(json!({ "docId": new_id, "from": e.doc_id, "seq": head + 1 }));
     }
     notify(&state, id, "branch").await;
-    Ok(Json(json!({ "projectId": bid, "name": name })).into_response())
+    let docs_out: Vec<Value> = copied.iter().map(|(src, new)| json!({ "docId": new, "from": src })).collect();
+    Ok(Json(json!({ "projectId": bid, "name": name, "docs": docs_out, "edited": edited })).into_response())
 }
 
 async fn branch_of(pool: &PgPool, id: Uuid, bid: Uuid) -> AppResult<Uuid> {
@@ -1432,6 +1502,10 @@ pub struct MergeRequest {
     /// Who has the last word on items both sides changed: `incoming` (default) or `current`.
     #[serde(default)]
     prefer: Option<String>,
+    /// The same, conflict by conflict: the `id` of a reported conflict to `incoming` or
+    /// `current`.  A conflict not named here goes by `prefer`.
+    #[serde(default)]
+    choices: HashMap<String, String>,
     #[serde(rename = "dryRun", default)]
     dry_run: bool,
 }
@@ -1441,6 +1515,14 @@ struct Pair {
     dst: Option<Document>,
     /// (src's ops after this are new to dst, dst's ops after this are new to src)
     since: Option<(i64, i64)>,
+}
+
+/// The items of a JSON item document as it is now (its snapshot with the ops since laid over it).
+async fn head_items(pool: &PgPool, doc: Uuid) -> AppResult<BTreeMap<String, Value>> {
+    let Some((seq, content)) = persist::latest_snapshot(pool, doc).await? else { return Ok(BTreeMap::new()) };
+    let ops = persist::ops_since(pool, doc, seq).await?;
+    let text = crate::itemdoc::fold_text(&String::from_utf8_lossy(&content), &ops.iter().map(|o| &o.changes).collect::<Vec<_>>()).unwrap_or_default();
+    Ok(itemmerge::items_of(&text).unwrap_or_default())
 }
 
 async fn latest_bytes(pool: &PgPool, doc: Uuid) -> AppResult<Option<Vec<u8>>> {
@@ -1506,13 +1588,18 @@ pub async fn merge(
         action: &'static str,
         incoming: Vec<Incoming>,
         conflicts: Vec<(String, String)>,
+        /// for a document merged path by path: the incoming side's net effect and the
+        /// conflicts found in it
+        paths: Option<(itemmerge::Net, Vec<itemmerge::Conflict>)>,
+        /// each conflict as the report shows it
+        detail: Vec<Value>,
         linear: bool,
         dst_changed: bool,
     }
     let mut steps = Vec::new();
     let mut all_linear = true;
     for pair in pairs {
-        let mut step = Step { action: "none", incoming: Vec::new(), conflicts: Vec::new(), linear: true, dst_changed: false, pair };
+        let mut step = Step { action: "none", incoming: Vec::new(), conflicts: Vec::new(), paths: None, detail: Vec::new(), linear: true, dst_changed: false, pair };
         let Some(dst) = step.pair.dst.clone() else {
             step.action = "add";
             steps.push(step);
@@ -1525,16 +1612,34 @@ pub async fn merge(
                 let theirs = own_ops(pool, dst.id, dst_after, src.id).await?;
                 step.dst_changed = !theirs.is_empty();
                 step.linear = linear(pool, src.id, src_after).await? && linear(pool, dst.id, dst_after).await?;
-                let mut dst_keys: HashSet<String> = HashSet::new();
-                for op in &theirs {
-                    dst_keys.extend(op.changes.iter().filter_map(change_key));
-                }
-                let mut seen = HashSet::new();
-                for op in &step.incoming {
-                    for c in &op.changes {
-                        if let Some(k) = change_key(c) {
-                            if dst_keys.contains(&k) && seen.insert(k.clone()) {
-                                step.conflicts.push((k, change_label(c)));
+                if dockind::of(&src.doc_type).branch_merge == BranchMerge::Paths {
+                    // item by item and path by path (itemmerge.rs)
+                    let incoming = itemmerge::net_of_ops(step.incoming.iter().flat_map(|op| op.changes.iter()));
+                    let current = itemmerge::net_of_ops(theirs.iter().flat_map(|op| op.changes.iter()));
+                    let found = itemmerge::conflicts(&incoming, &current);
+                    if !found.is_empty() {
+                        let (here, there) = (head_items(pool, dst.id).await?, head_items(pool, src.id).await?);
+                        for c in &found {
+                            let label = itemmerge::conflict_label(c, here.get(&c.id).or_else(|| there.get(&c.id)));
+                            step.detail.push(json!({ "id": c.key(), "label": label, "item": c.id, "path": c.path,
+                                                     "incoming": c.incoming.to_json(), "current": c.current.to_json() }));
+                            step.conflicts.push((c.key(), label));
+                        }
+                    }
+                    step.paths = Some((incoming, found));
+                } else {
+                    let mut dst_keys: HashSet<String> = HashSet::new();
+                    for op in &theirs {
+                        dst_keys.extend(op.changes.iter().filter_map(change_key));
+                    }
+                    let mut seen = HashSet::new();
+                    for op in &step.incoming {
+                        for c in &op.changes {
+                            if let Some(k) = change_key(c) {
+                                if dst_keys.contains(&k) && seen.insert(k.clone()) {
+                                    step.detail.push(json!({ "id": k, "label": change_label(c) }));
+                                    step.conflicts.push((k, change_label(c)));
+                                }
                             }
                         }
                     }
@@ -1553,10 +1658,7 @@ pub async fn merge(
                 if a != b {
                     let branch_doc = if into_main { src.id } else { dst.id };
                     let base: Option<Vec<u8>> = match step.pair.since {
-                        Some(_) => sqlx::query_scalar("SELECT content FROM snapshots WHERE doc_id = $1 ORDER BY seq LIMIT 1")
-                            .bind(branch_doc)
-                            .fetch_optional(pool)
-                            .await?,
+                        Some(_) => persist::snapshot_bytes(pool, branch_doc, persist::Which::Oldest).await?.map(|(_, c)| c),
                         None => None,
                     };
                     if base.is_some() && a == base {
@@ -1567,6 +1669,7 @@ pub async fn merge(
                     } else {
                         step.action = "take";
                         step.dst_changed = true;
+                        step.detail.push(json!({ "id": src.path, "label": format!("the file {}", src.path) }));
                         step.conflicts.push((src.path.clone(), format!("the file {}", src.path)));
                     }
                 }
@@ -1580,9 +1683,9 @@ pub async fn merge(
         .iter()
         .map(|s| {
             json!({
-                "path": s.pair.src.path, "action": s.action, "ops": s.incoming.len(),
+                "path": s.pair.src.path, "docType": s.pair.src.doc_type, "action": s.action, "ops": s.incoming.len(),
                 "changes": s.incoming.iter().map(|o| o.changes.len()).sum::<usize>(),
-                "conflicts": s.conflicts.iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
+                "conflicts": s.detail,
                 "changedHere": s.dst_changed,
             })
         })
@@ -1610,6 +1713,12 @@ pub async fn merge(
     let before = if into_main { format!("Before merging \"{branch_label}\"") } else { "Before updating from main".to_string() };
     keep_before(&state, &user, dst_project, &before).await?;
 
+    // who has the last word on one conflict: the person's choice for it, else `prefer`
+    let keeps_current = |key: &str| match req.choices.get(key).map(String::as_str) {
+        Some("current") => true,
+        Some("incoming") => false,
+        _ => keep_current,
+    };
     for step in steps {
         let src = step.pair.src;
         match (step.pair.dst, step.action) {
@@ -1637,8 +1746,14 @@ pub async fn merge(
                         let Some(p) = head_point(pool, &src).await? else { continue };
                         restore_point(&state, user.id, dst.id, &p).await?;
                     }
+                } else if let (true, Some((net, found))) = (item, &step.paths) {
+                    // one op: the incoming side's net effect, less what the person kept
+                    let changes = itemmerge::resolve(net, found, |c| keeps_current(&c.key()));
+                    if let (Some(last), false) = (step.incoming.last(), changes.is_empty()) {
+                        replay(&state, user.id, src.id, dst.id, &[Incoming { seq: last.seq, changes }]).await?;
+                    }
                 } else if item {
-                    let skip: HashSet<&str> = if keep_current { step.conflicts.iter().map(|(k, _)| k.as_str()).collect() } else { HashSet::new() };
+                    let skip: HashSet<&str> = step.conflicts.iter().map(|(k, _)| k.as_str()).filter(|k| keeps_current(k)).collect();
                     let ops: Vec<Incoming> = step
                         .incoming
                         .into_iter()
@@ -1649,7 +1764,7 @@ pub async fn merge(
                         .filter(|op| !op.changes.is_empty())
                         .collect();
                     replay(&state, user.id, src.id, dst.id, &ops).await?;
-                } else if action == "take" && !(keep_current && !step.conflicts.is_empty()) {
+                } else if action == "take" && !step.conflicts.iter().any(|(k, _)| keeps_current(k)) {
                     let Some(p) = head_point(pool, &src).await? else { continue };
                     restore_point(&state, user.id, dst.id, &p).await?;
                 }

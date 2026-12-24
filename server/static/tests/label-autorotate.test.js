@@ -77,6 +77,21 @@ test("placement with Auto: the label faces away from the wire start, with the ma
   assert.ok(!ctx.log[ctx.log.length - 1].changes[0].sexpr.includes("auto_rotate"), "nothing new in the file");
   sch.state.lastAutoRotate = false;
 });
+test("AutoRotateItem: a changed spin re-autoplaces the fields of the other global labels of that text", () => {
+  const doc = K.parseDoc(SHEET), ctx = makeCtx(doc);
+  sch.state.lastAutoRotate = true;
+  _.startCarry(ctx, "global_label", _.labelNode("global_label", "G1", [0, 0], 0), [50.8, 50.8]); _.placeCarry(ctx, [50.8, 50.8]);
+  const it = _.dropCarry(ctx); assert.ok(it);
+  const ch = ctx.log[ctx.log.length - 1].changes;
+  assert.ok(ch.some((c) => c.id === "g1" && c.kind === "MODIFIED"), "the other G1 is autoplaced in the same commit");
+  const isr = K.kids(doc.items.get("g1").node, "property")[0];
+  assert.notDeepStrictEqual(atOf(isr).slice(0, 2), [0, 0], "its Intersheetrefs field placed beside the body");
+  sch.state.lastAutoRotate = false;
+});
+test("a 45 degree line counts as horizontal (EDA_ANGLE exact diagonals, -45 < a <= 45)", () => {
+  const doc = K.parseDoc(SHEET.replace('(uuid "wh"))', '(uuid "wh"))\n  (wire (pts (xy 200 200) (xy 202.54 202.54)) (stroke (width 0) (type default)) (uuid "wd"))'));
+  assert.strictEqual(_.labelOrientationForPoint(doc, [202.54, 202.54], 1), 0, "its end faces RIGHT");
+});
 test("placement without Auto keeps the spin", () => {
   const doc = K.parseDoc(SHEET), ctx = makeCtx(doc);
   sch.state.lastAutoRotate = false;
@@ -86,6 +101,9 @@ test("placement without Auto keeps the spin", () => {
 test("a move ends with the flagged label re-spun for where it lands; an unflagged one keeps its spin", () => {
   const doc = K.parseDoc(SHEET), ctx = makeCtx(doc);
   sch.onActivate("select", ctx);
+  // MOVE: the label goes alone.  (A DRAG takes the wire it sat on along, orthoLineDrag leaves that wire's last grid at
+  // the label and GetLabelOrientationForPoint then sees two lines there.)
+  sch.setMouseDragMode(ctx, "move");
   _.setAutoRotate("g1", true);
   const g = doc.items.get("g1");
   assert.ok(_.beginDrag(ctx, g, [76.2, 50.8], true)); _.moveDrag(ctx, [101.6, 76.2]); _.endDrag(ctx, true);
@@ -93,6 +111,7 @@ test("a move ends with the flagged label re-spun for where it lands; an unflagge
   _.setAutoRotate("g1", false);
   assert.ok(_.beginDrag(ctx, after, [101.6, 76.2], true)); _.moveDrag(ctx, [50.8, 50.8]); _.endDrag(ctx, true);
   assert.strictEqual(atOf(doc.items.get("g1").node)[2], 270);
+  sch.setMouseDragMode(ctx, "drag");
 });
 
 test("Repeat Item (Insert) copies the Auto flag to the repeated label (SCH_ITEM::Duplicate copies m_autoRotateOnPlacement)", () => {

@@ -2,6 +2,7 @@
 // the other item dialogs: the passthrough mode, local power (LIB_SYMBOL::SetLocalPowerProp), body style names,
 // the composed reference suffix, SCH_SYMBOL::SyncOtherUnits / CollectOtherUnits and the pin-to-pad maps
 // (PANEL_SYMBOL_PIN_MAP, file version 20260629).
+import * as VM from "../canvas/variant-model";
 import { clone, drop, fieldName, fieldValue, instanceEntry, kid, kids, num, put, qnode, str } from "./sch-items-logic";
 
 const isList = Array.isArray;
@@ -83,7 +84,8 @@ const r4 = (v: number): number => Math.round(v * 1e4) / 1e4;
  * other non-reference fields (added at the same offset from the symbol, extra non-mandatory ones removed), the
  * exclude / DNP flags, the pin map override and the alternate pin assignments.
  */
-export function syncUnit(src: SNode, dst: SNode, what: SyncWhat = SYNC_ALL): SNode | null {
+export function syncUnit(src: SNode, dst: SNode, what: SyncWhat = SYNC_ALL, inst?: SyncInstance | null): SNode | null {
+  if (inst && !VM.isDefaultVariant(inst.variant)) return syncUnitVariant(src, dst, what, inst);
   const out = clone(dst);
   const props = (n: SNode) => kids(n, "property");
   const find = (n: SNode, name: string) => props(n).find((p) => fieldName(p) === name) || null;
@@ -107,10 +109,59 @@ export function syncUnit(src: SNode, dst: SNode, what: SyncWhat = SYNC_ALL): SNo
   if (what.exclBoard) setFlagTo(out, "on_board", flagOf(src, "on_board", true));
   if (what.exclPos && (kid(src, "in_pos_files") || kid(out, "in_pos_files"))) setFlagTo(out, "in_pos_files", flagOf(src, "in_pos_files", true));
   if (what.dnp) setFlagTo(out, "dnp", flagOf(src, "dnp", false));
+  // SetPinMapOverride( GetPinMapOverride( &aSourceSheet ), &sheet ): the source's override with its delegation resolved
+  if (what.pinMap) VM.writeSymbolPinMapOverride(out, inst && inst.srcPinMap ? inst.srcPinMap : VM.symbolPinMapOverride(src));
+  if (what.pins) {
+    const altOf = new Map<string, string>(); for (const p of kids(src, "pin")) { const a = kid(p, "alternate"); altOf.set(str(p[1]), a ? str(a[1]) : ""); }
+    for (const p of kids(out, "pin")) {
+      if (!altOf.has(str(p[1]))) continue;
+      const want = altOf.get(str(p[1])) || ""; drop(p, "alternate");
+      if (want) { const u = p.findIndex((c, j) => j > 0 && isList(c) && c[0] === "uuid"); p.splice(u > 0 ? u + 1 : p.length, 0, qnode("alternate", want)); }
+    }
+  }
+  return JSON.stringify(out) === JSON.stringify(dst) ? null : out;
+}
+/** The sheet paths a variant-aware sync reads from (`srcPath`) and writes to (`dstPaths`), and the variant. */
+export interface SyncInstance { variant: string; srcPath: string | null; dstPaths: (string | null)[]; ver?: number | null;
+  /** the source's GetPinMapOverride( &aSourceSheet, aVariantName ), a delegation to unit 1 already resolved */
+  srcPinMap?: VM.PinMapOverrideState }
+/**
+ * SyncOtherUnits with a variant name: every copy goes through the variant setters for the other unit's sheet path
+ * (SetFieldText / SetText / SetExcludedFromBOM / SetExcludedFromBoard / SetExcludedFromPosFiles / SetDNP with
+ * &sheet, aVariantName), reading the source through the variant on its own path; the base fields and flags of the
+ * other unit stay as they are.  A field the other unit lacks is added as a copy of the source's (base text) first.
+ */
+function syncUnitVariant(src: SNode, dst: SNode, what: SyncWhat, inst: SyncInstance): SNode | null {
+  let out = clone(dst);
+  const props = (n: SNode) => kids(n, "property");
+  const find = (n: SNode, name: string) => props(n).find((p) => fieldName(p) === name) || null;
+  const view = VM.symbolViewForVariant(src, inst.variant, inst.srcPath, inst.ver), flags = VM.symbolFlagsForVariant(src, inst.variant, inst.srcPath, inst.ver);
+  const fields: Record<string, string> = {};
+  const take = (name: string) => { const s = find(view, name); if (s && find(out, name)) fields[name] = fieldValue(s); };
+  if (what.value) take("Value");
+  if (what.field) take(what.field);
+  if (what.otherFields) {
+    const [sx, sy] = atXY(src), [dx, dy] = atXY(out);
+    for (const f of props(src)) {
+      const name = fieldName(f); if (name === "Reference" || name === "Value") continue;
+      if (!find(out, name)) {
+        const nf = clone(f); const a = kid(nf, "at"); if (a) { a[1] = r4(num(a[1]) - sx + dx) as unknown as SNode; a[2] = r4(num(a[2]) - sy + dy) as unknown as SNode; }
+        const last = out.reduce((acc: number, c, j) => (j > 0 && isList(c) && c[0] === "property" ? j : acc), -1);
+        out.splice(last > 0 ? last + 1 : out.length, 0, nf);
+      }
+      take(name);
+    }
+    for (let j = out.length - 1; j > 0; j--) { const c = out[j]; if (isList(c) && c[0] === "property") { const name = fieldName(c as SNode); if (!MANDATORY.includes(name) && !find(src, name)) out.splice(j, 1); } }
+  }
+  const fl: Partial<VM.SymFlags> = {};
+  if (what.exclBOM) fl.excludedFromBOM = flags.excludedFromBOM;
+  if (what.exclBoard) fl.excludedFromBoard = flags.excludedFromBoard;
+  if (what.exclPos) fl.excludedFromPosFiles = flags.excludedFromPosFiles;
+  if (what.dnp) fl.dnp = flags.dnp;
+  for (const p of inst.dstPaths) out = VM.setSymbolVariant(out, inst.variant, { flags: fl, fields }, p, inst.ver);
   if (what.pinMap) {
-    const s = kid(src, "pin_map_override");
-    drop(out, "pin_map_override");
-    if (s) { const at = out.findIndex((c, j) => j > 0 && isList(c) && c[0] === "dnp"); if (at > 0) out.splice(at + 1, 0, clone(s)); else put(out, "pin_map_override", s.slice(1), ["passthrough", "locked", "fields_autoplaced", "uuid", "property"]); }
+    const o = inst.srcPinMap || VM.symbolPinMapOverride(src, inst.variant, inst.srcPath);
+    for (const p of inst.dstPaths) out = VM.setSymbolPinMapOverride(out, o, inst.variant, p, inst.ver);
   }
   if (what.pins) {
     const altOf = new Map<string, string>(); for (const p of kids(src, "pin")) { const a = kid(p, "alternate"); altOf.set(str(p[1]), a ? str(a[1]) : ""); }
@@ -219,4 +270,78 @@ export function effectivePadNumber(lib: SNode | null, o: PinMapOverride, footpri
   if (!map && o.mode !== "identity") { const a = associatedFootprints(lib).find((x) => x.footprint === footprintField); if (a) map = st.maps.find((m) => m.name === a.map); }
   if (o.mode !== "identity" && o.edits.has(pinNumber)) return o.edits.get(pinNumber) as string;
   return map && map.entries.has(pinNumber) ? map.entries.get(pinNumber) as string : pinNumber;
+}
+
+// ---------------------------------------------------------------- PANEL_EMBEDDED_FILES on a symbol's library copy
+/** The names of the library symbol's (embedded_files (file (name …) …)). */
+export function embeddedFileNames(lib: SNode | null): string[] {
+  const ef = lib && kid(lib, "embedded_files"); return ef ? kids(ef, "file").map((f) => str((kid(f, "name") || [])[1])) : [];
+}
+/**
+ * PANEL_EMBEDDED_FILES::TransferDataFromWindow on the library copy: the files not in `keep` go, each added (file …)
+ * form replaces the file of its name or joins the list, and (embedded_fonts yes|no) follows the box ((embedded_fonts)
+ * comes before (embedded_files), both after the units).  True when the node changed.
+ */
+export function applyEmbeddedFiles(lib: SNode, keep: string[], added: string[], embedFonts: boolean): boolean {
+  const before = JSON.stringify(lib);
+  let ef = kid(lib, "embedded_files");
+  if (ef) { const names = new Set(keep); for (let j = ef.length - 1; j >= 1; j--) { const c = ef[j]; if (isList(c) && c[0] === "file" && !names.has(str((kid(c as SNode, "name") || [])[1]))) ef.splice(j, 1); } }
+  for (const text of added) {
+    const node = parse(text), name = str((kid(node, "name") || [])[1]);
+    if (!ef) { ef = ["embedded_files"] as unknown as SNode; lib.push(ef); }
+    const i = ef.findIndex((c, j) => j > 0 && isList(c) && c[0] === "file" && str((kid(c as SNode, "name") || [])[1]) === name);
+    if (i > 0) ef[i] = node; else ef.push(node);
+  }
+  if (ef && !kids(ef, "file").length) lib.splice(lib.indexOf(ef), 1);
+  const fonts = kid(lib, "embedded_fonts");
+  if (fonts) { if (yesOf(fonts) !== embedFonts) fonts[1] = (embedFonts ? "yes" : "no") as unknown as SNode; }
+  else if (embedFonts) { const at = lib.findIndex((c, j) => j > 1 && isList(c) && c[0] === "embedded_files"); lib.splice(at > 0 ? at : lib.length, 0, parse("(embedded_fonts yes)")); }
+  return JSON.stringify(lib) !== before;
+}
+const yesOf = (n: SNode): boolean => str(n[1]) !== "no";
+
+// ---------------------------------------------------------------- the Pin Functions table's order
+/**
+ * PIN_NUMBERS::Compare (common/pin_numbers.cpp): the strings split into numbers (digits with an optional sign and
+ * '.', 'v' or 'V' as the decimal point) and the text between them; numbers compare by value, a number sorts before
+ * text, text compares as text.  Negative, zero or positive.
+ */
+export function pinNumbersCompare(lhs: string, rhs: string): number {
+  const digit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
+  const next = (s: string, at: { i: number }): string => {
+    if (at.i >= s.length) return "";
+    const begin = at.i; let c = s[at.i];
+    if (digit(c) || ((c === "+" || c === "-") && at.i < s.length - 1 && digit(s[at.i + 1]))) {
+      while (++at.i < s.length) { c = s[at.i]; if (digit(c) || c === "v" || c === "V" || c === ".") continue; break; }
+    } else {
+      while (++at.i < s.length) { if (digit(s[at.i])) break; }
+    }
+    return s.slice(begin, at.i);
+  };
+  const a = { i: 0 }, b = { i: 0 };
+  for (;;) {
+    const x = next(lhs, a), y = next(rhs, b);
+    if (!x && !y) return 0;
+    if (!x) return -2;
+    if (!y) return 2;
+    const nx = /[0-9]/.test(x), ny = /[0-9]/.test(y);
+    if (nx) {
+      if (!ny) return -2;
+      const v1 = parseFloat(x.replace(/[vV]/, ".")) || 0, v2 = parseFloat(y.replace(/[vV]/, ".")) || 0;
+      if (v1 < v2) return v1 === v2 - 1 ? -1 : -2;
+      if (v1 > v2) return v1 === v2 + 1 ? 1 : 2;
+    } else {
+      if (ny) return 2;
+      if (x !== y) return x < y ? -1 : 1;
+    }
+  }
+}
+/** SCH_PIN_TABLE_DATA_MODEL::compare: Number / Base Name / Alternate with PIN_NUMBERS::Compare, type and style without
+ *  case; rows that tie fall back to the pin number. */
+export function pinRowCompare(a: { number: string; name: string; alt: string; type: string; style: string }, b: { number: string; name: string; alt: string; type: string; style: string }, key: string, asc: boolean): number {
+  const val = (r: typeof a, k: string): string => (k === "alt" ? r.alt || r.name : k === "name" ? r.name : k === "type" ? r.type : k === "style" ? r.style : r.number);
+  let k = key, x = val(a, k), y = val(b, k);
+  if (x === y) { k = "number"; x = val(a, k); y = val(b, k); }
+  const c = k === "type" || k === "style" ? (x.toLowerCase() < y.toLowerCase() ? -1 : x.toLowerCase() > y.toLowerCase() ? 1 : 0) : pinNumbersCompare(x, y);
+  return asc ? c : -c;
 }

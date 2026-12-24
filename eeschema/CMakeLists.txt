@@ -143,6 +143,8 @@ set( EESCHEMA_DLGS
     dialogs/dialog_bom_base.cpp
     dialogs/dialog_change_symbols.cpp
     dialogs/dialog_change_symbols_base.cpp
+    dialogs/dialog_create_bus_alias.cpp
+    dialogs/dialog_create_bus_alias_base.cpp
     dialogs/dialog_database_lib_settings_base.cpp
     dialogs/dialog_database_lib_settings.cpp
     dialogs/dialog_edit_symbols_libid.cpp
@@ -201,8 +203,12 @@ set( EESCHEMA_DLGS
     dialogs/dialog_sheet_pin_properties_base.cpp
     dialogs/dialog_sheet_properties.cpp
     dialogs/dialog_sheet_properties_base.cpp
+    dialogs/dialog_sheet_name_entry.cpp
+    dialogs/dialog_sheet_name_entry_base.cpp
     dialogs/dialog_symbol_chooser.cpp
     dialogs/dialog_symbol_fields_table.cpp
+    dialogs/panel_symbol_fields_workspace.cpp
+    dialogs/panel_symbol_fields_workspace_base.cpp
     dialogs/dialog_symbol_properties.cpp
     dialogs/dialog_symbol_properties_base.cpp
     dialogs/dialog_symbol_remap.cpp
@@ -329,6 +335,7 @@ set( EESCHEMA_SIM_SRCS
     sim/sim_plot_colors.cpp
     sim/sim_plot_tab.cpp
     sim/sim_property.cpp
+    sim/sim_signal_utils.cpp
     sim/sim_tab.cpp
     sim/spice_simulator.cpp
     sim/spice_value.cpp
@@ -358,6 +365,7 @@ set( EESCHEMA_WIDGETS
     widgets/db_lib_preview_panel.cpp
     widgets/symbol_preview_widget.cpp
     widgets/symbol_tree_pane.cpp
+    widgets/workspace_parts_search.cpp
     )
 
 
@@ -370,6 +378,7 @@ set ( EESCHEMA_LIBEDIT_SRCS
     symbol_editor/symbol_editor.cpp
     symbol_editor/symbol_editor_tab_context.cpp
     symbol_editor/symbol_editor_import_export.cpp
+    symbol_editor/symbol_editor_datasheet.cpp
     symbol_editor/symbol_editor_plotter.cpp
     symbol_editor/symbol_editor_settings.cpp
     symbol_editor/symbol_editor_undo_redo.cpp
@@ -412,6 +421,7 @@ set( EESCHEMA_DIFF_MERGE_SRCS
     diff_merge/sch_geometry_extractor.cpp
     diff_merge/sch_diff_canvas_context.cpp
     diff_merge/sch_merge_applier.cpp
+    diff_merge/sym_digest.cpp
     diff_merge/sym_lib_differ.cpp
     diff_merge/sym_item_diff.cpp
     diff_merge/sym_diff_canvas_context.cpp
@@ -475,6 +485,9 @@ set( EESCHEMA_SRCS
     junction_helpers.cpp
     lib_fields_data_model.cpp
     lib_symbol.cpp
+    mdw_part_field.cpp
+    mdw_placed_parts.cpp
+    mdw_bom_compare.cpp
     link_imported_footprints.cpp
     menubar.cpp
     net_navigator.cpp
@@ -548,6 +561,7 @@ set( EESCHEMA_SRCS
 
     api/api_sch_enums.cpp
     api/api_sch_utils.cpp
+    api/api_sch_annotation.cpp
     api/api_handler_sch_libraries.cpp
     api/api_handler_sch.cpp
     api/api_handler_sch_tasks.cpp
@@ -564,6 +578,7 @@ set( EESCHEMA_SRCS
 
     collab/sch_collab_sync.cpp
     collab/sch_collab_tool.cpp
+    collab/sch_vendor_parts.cpp
 
     netlist_exporters/netlist_exporter_allegro.cpp
     netlist_exporters/netlist_exporter_base.cpp
@@ -579,6 +594,7 @@ set( EESCHEMA_SRCS
     tools/assign_footprints.cpp
     tools/backannotate.cpp
     tools/sch_align_tool.cpp
+    tools/sch_mdw_part_tool.cpp
     tools/ee_graphic_tool.cpp
     tools/ee_grid_helper.cpp
     tools/rule_area_create_helper.cpp
@@ -794,6 +810,29 @@ set_source_files_properties( eeschema.cpp PROPERTIES
 
 # if building eeschema, then also build eeschema_kiface if out of date.
 add_dependencies( eeschema eeschema_kiface )
+
+# The headless schematic engine of the web editor (wasm_engine/sch_engine_main.cpp) as a native
+# program: the same exports driven by JSON lines on stdin.  tools/wasm-engine/compare uses it to
+# check that the wasm module writes what a desktop build of the same source writes.
+if( JUNCTION_ENGINE_CLI )
+    add_executable( junction_sch_engine
+        wasm_engine/sch_engine_main.cpp
+        eeschema.cpp
+        )
+
+    target_link_libraries( junction_sch_engine
+        PRIVATE
+            common
+            eeschema_kiface_objects
+            pads_common
+            pcm
+            markdown_lib
+            core
+            Boost::headers
+            ${wxWidgets_LIBRARIES}
+            ${NGSPICE_LIBRARY}
+        )
+endif()
 
 # Generate link map with cross reference
 target_link_options( eeschema_kiface PRIVATE

@@ -14,7 +14,7 @@
 //
 // A tool-module action KiCad's menus do not place (CollabTools.<m>.actions) keeps its hotkey and context menu only.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { FPEDIT_MENUS, HOME_MENUS, LINKS, MENUS, MENU_CHECKS, NEEDS_SELECTION, READ_ONLY_OK, SUBMENU_ICONS, type MenuEntry } from "../../domains/pcb/tables";
+import { FPEDIT_MENUS, HOME_MENUS, LINKS, MENUS, MENU_CHECKS, READ_ONLY_OK, SCH_ATTRIBUTE_CHECKS, SUBMENU_ICONS, CONDITION_FIRST, conditionWhy, type ActionState, type MenuEntry, NEEDS_SELECTION } from "../../domains/pcb/tables";
 import { dispatch, useApp, type AppState, type Editor, type ModuleAction } from "../store";
 import { iconFor, isOn, keyFor, labelFor, runUiAction, unavailable, useAvail, type Avail } from "../../domains/pcb/actions";
 import { menuKey } from "../keys";
@@ -24,7 +24,10 @@ import { usePluginMenus } from "../../domains/pcb/plugins/PluginUi";
 import { PRODUCT_VERSION } from "../../domains/pcb/generated/product-version";
 import { ComboArrow, KIcon, MenuArrow, MenuCheck } from "./Icon";
 import { ICON_URL } from "../brand";
+import { CAD_SETTING_LABEL, CAD_SETTING_NOTE, setCadEnabled } from "../cad";
 import { behindTab, frontTabs, subscribeFront } from "../../domains/pcb/editor/pane-tabs";
+import { CommandPalette, type PaletteCommand } from "./CommandPalette";
+import { IS_MAC } from "../keys";
 
 // ---------------------------------------------------------------- the menu tree
 interface ItemNode { kind: "item"; id: string; label?: string }
@@ -61,7 +64,7 @@ export function editorMenus(editor: Editor, _moduleActions: ModuleAction[], sour
 }
 
 // ---------------------------------------------------------------- entry state
-interface Ctx { a: Avail; toggles: AppState["toggles"]; panes: AppState["panes"]; viewOnly: boolean; canCopy: boolean; canComment: boolean; canShare: boolean; guest: boolean; undo: AppState["undo"]; selCount: number; editing: boolean; inEditor: boolean }
+interface Ctx { a: Avail; toggles: AppState["toggles"]; panes: AppState["panes"]; viewOnly: boolean; canCopy: boolean; canComment: boolean; canShare: boolean; guest: boolean; undo: AppState["undo"]; selCount: number; act: ActionState | null; editing: boolean; inEditor: boolean }
 
 /** Why an available entry cannot run right now (KiCad greys these out); null when it can. */
 function disabledWhy(c: Ctx, id: string): string | null {
@@ -71,12 +74,12 @@ function disabledWhy(c: Ctx, id: string): string | null {
   if (id === "clone" && c.guest) return "Sign in to make your own copy";
   if (id === "share" && c.guest) return "Sign in to see who has access";
   if (id === "checkpoint" && c.viewOnly) return c.canComment ? "Comment-only access" : "View-only access";
-  if (id === "undo" && !c.undo.undo) return "Nothing to undo";
-  if (id === "redo" && !c.undo.redo) return "Nothing to redo";
+  // the action's enable condition (tables.ts conditionWhy), read as the menu opened
+  const st: ActionState = c.act ? { ...c.act, undo: c.undo.undo, redo: c.undo.redo } : { selCount: c.selCount, selKinds: [], itemCount: 1, idle: true, drawingWire: false, undo: c.undo.undo, redo: c.undo.redo, legacyLibIds: false, checks: {} };
+  if (id === "undo" || id === "redo") return conditionWhy(c.a.editor, id, st);
   // Plugin entries stay open to viewers: reading and exporting are theirs to do, and the plugin host refuses a viewer's writes itself.
   if (c.viewOnly && c.editing && !READ_ONLY_OK.has(id) && !id.startsWith("plugin")) return c.canComment ? "Comment-only access" : "View-only access";
-  if (NEEDS_SELECTION.has(id) && c.selCount === 0) return "Nothing selected";
-  return null;
+  return conditionWhy(c.a.editor, id, st);
 }
 const isCheckable = (id: string) => MENU_CHECKS.has(id);
 
@@ -84,7 +87,15 @@ const isCheckable = (id: string) => MENU_CHECKS.has(id);
 /* The "Junction" title opens the application menu, like the application menu of a desktop program:
    the places outside the current editor (projects, public projects, the part libraries, plugins, GitHub, AI assistants)
    and the account.  Each entry is an editor action (web/domains/pcb/editor/actions.ts HANDLERS). */
-interface AppEntry { id: string; label: string; icon: string; key?: string; why?: string | null }
+/** The Mechanical CAD switch (web/shared/cad.ts): the person's own setting, toggled here rather than run as an action. */
+const CAD_ENTRY = "cadSetting";
+interface AppEntry {
+  id: string; label: string; icon: string; key?: string; why?: string | null;
+  /** a setting of the person's, on or off: drawn with a switch (.switch), toggled in place rather than dispatched */
+  checked?: boolean;
+  /** a line under the label saying what the entry does */
+  note?: string;
+}
 /** Who may copy the open project: the owner's setting (server/src/access.rs), which the server enforces too. */
 interface CopyRights { canCopy: boolean; guest: boolean }
 function appEntries(me: AppState["me"], project: AppState["project"], inEditor: boolean, r: CopyRights): (AppEntry | "-")[] {
@@ -110,8 +121,10 @@ function appEntries(me: AppState["me"], project: AppState["project"], inEditor: 
     { id: "pluginManager", label: "Plugin and Content Manager", icon: "puzzle_piece" },
     "-",
     { id: "github", label: inEditor && project ? "GitHub Sync for This Project..." : "GitHub Sync...", icon: "import" },
+    ...(inEditor && project ? [{ id: "gitRemote", label: "Git Sync (SSH / Any Host)...", icon: "", why: !me ? "Sign in to sync with a git repository" : null }] : []),
     { id: "connectAI", label: "Connect an AI Assistant...", icon: "special_tools" },
     "-",
+    ...(me ? [{ id: CAD_ENTRY, label: CAD_SETTING_LABEL, note: CAD_SETTING_NOTE, icon: "", checked: !!me.cad }, "-" as const] : []),
     { id: "about", label: "About Junction", icon: "about" });
   if (me) out.push({ id: "signOut", label: "Log Out", icon: "" });
   return out;
@@ -132,6 +145,17 @@ function ChatButton() {
     </button>
   );
 }
+/** Share, beside Chat: the Share dialog (people, roles, links, access), the same as File → Add Collaborators. */
+function ShareButton() {
+  const btn = useRef<HTMLButtonElement | null>(null);
+  return (
+    <button type="button" className="chat-btn" id="shareBtn" ref={btn} title="Share: invite people, make share links and choose who can see this project"
+      onClick={() => { const app = window.CollabApp; if (app) app.dispatch({ type: "action", id: "share", anchor: btn.current ? btn.current.getBoundingClientRect() : null }); }}>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5.5" r="2.5" /><path d="M1.5 13.5a4.5 4.5 0 019 0" /><path d="M12.5 5v5M10 7.5h5" /></svg>
+      Share
+    </button>
+  );
+}
 function AppMenu({ inEditor }: { inEditor: boolean }) {
   const me = useApp((s) => s.me), project = useApp((s) => s.project), can = useApp((s) => s.can), guest = useApp((s) => s.guest);
   const [open, setOpen] = useState(false), [sel, setSel] = useState(-1);
@@ -142,6 +166,7 @@ function AppMenu({ inEditor }: { inEditor: boolean }) {
   const close = useCallback((refocus?: boolean) => { setOpen(false); setSel(-1); if (refocus && btn.current) btn.current.focus(); }, []);
   const run = useCallback((e: AppEntry) => {
     close();
+    if (e.id === CAD_ENTRY) { setCadEnabled(!e.checked); return; }
     const app = window.CollabApp;
     if (app) app.dispatch({ type: "action", id: e.id, anchor: btn.current ? btn.current.getBoundingClientRect() : null });
   }, [close]);
@@ -178,11 +203,16 @@ function AppMenu({ inEditor }: { inEditor: boolean }) {
           {entries.map((e, i) => e === "-"
             ? <div key={"sep" + i} className="h-px bg-line my-1 mx-1" role="separator" />
             : (
-              <button type="button" key={e.id} role="menuitem" data-appmenu={e.id} aria-disabled={e.why ? "true" : undefined} title={e.why || undefined}
+              <button type="button" key={e.id} role={e.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={e.checked} data-appmenu={e.id}
+                aria-disabled={e.why ? "true" : undefined} title={e.why || undefined}
                 className={cx(ROW, e.why ? "bg-transparent text-ink-3" : sel === i ? "bg-accent text-on-accent" : "bg-transparent")}
                 onMouseMove={() => setSel(e.why ? -1 : i)} onClick={() => { if (!e.why) run(e); }}>
-                <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center">{e.icon ? <KIcon name={e.icon} size={16} /> : null}</span>
-                <span className="flex-1">{e.label}</span>
+                <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center">{e.icon ? <span className={MENU_ICON}><KIcon name={e.icon} size={16} /></span> : null}</span>
+                {e.note
+                  ? <span className="flex-1 flex flex-col min-w-0"><span>{e.label}</span>
+                      <span className={cx("text-xs whitespace-normal max-w-[250px] leading-snug", sel === i ? "text-on-accent opacity-80" : "text-ink-3")}>{e.note}</span></span>
+                  : <span className="flex-1">{e.label}</span>}
+                {e.checked !== undefined ? <span className={cx("switch ml-4", e.checked && "on", sel === i && "inv")} aria-hidden="true" /> : null}
               </button>
             ))}
         </div>
@@ -195,6 +225,8 @@ function AppMenu({ inEditor }: { inEditor: boolean }) {
 const PANEL = "dd fixed min-w-[230px] bg-panel border border-line rounded-md p-1 z-50 shadow-panel overflow-y-auto overflow-x-hidden";
 const ROW = "mi flex items-center w-full text-left border-0 py-[5px] pl-1.5 pr-2.5 rounded-xs text-ink no-underline hover:no-underline cursor-default whitespace-nowrap";
 const KBD = "ml-6 text-xs font-mono font-normal leading-[normal] text-ink-3";
+/** COMMON_SETTINGS appearance.use_icons_in_menus off (Preferences > Common, the root's k-no-menu-icons): no entry icons */
+const MENU_ICON = "flex [.k-no-menu-icons_&]:hidden";
 
 interface PanelProps {
   nodes: MenuNode[]; depth: number; anchor: () => DOMRect | null; parentPanel: () => DOMRect | null;
@@ -234,20 +266,23 @@ function Panel({ nodes, depth, anchor, parentPanel, sel, open, c, onHover, onEnt
           return (
             <div key={"sub" + n.title} data-idx={i} data-sub={n.title} role="menuitem" aria-haspopup="true" aria-expanded={openIdx === i}
               className={cx(ROW, "sub", active ? "bg-accent text-on-accent" : "bg-transparent")} onMouseMove={() => onHover(depth, i)} onClick={() => onOpenSub(depth, i)}>
-              <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center">{icon ? <KIcon name={icon} size={16} /> : null}</span>
+              <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center">{icon ? <span className={MENU_ICON}><KIcon name={icon} size={16} /></span> : null}</span>
               <span className="flex-1">{n.title}</span><MenuArrow className="ml-6" />
               {openIdx === i ? <Panel nodes={n.nodes} depth={depth + 1} anchor={rectOf(i)} parentPanel={ownRect} sel={sel} open={open} c={c} onHover={onHover} onEnterPanel={onEnterPanel} onRun={onRun} onOpenSub={onOpenSub} /> : null}
             </div>
           );
         }
-        const id = n.id, why = unavailable(c.a, id), off = why ? null : disabledWhy(c, id);
-        const checkable = isCheckable(id), on = checkable && isOn(id, c.toggles, c.panes);
+        // an action KiCad greys by its own condition is greyed that way first (Remap Legacy Library Symbols)
+        const cond = c.a.editor === "sch" && c.act && CONDITION_FIRST.has(n.id) ? conditionWhy(c.a.editor, n.id, { ...c.act, undo: c.undo.undo, redo: c.undo.redo }) : null;
+        const id = n.id, why = cond ? null : unavailable(c.a, id), off = cond || (why ? null : disabledWhy(c, id));
+        // Edit > Attributes: the mark follows the selection (SCH_EDIT_TOOL's attribDNPCond …), not a stored toggle
+        const checkable = isCheckable(id), on = checkable && (c.a.editor === "sch" && SCH_ATTRIBUTE_CHECKS.has(id) ? !!(c.act && c.act.checks[id]) : isOn(id, c.toggles, c.panes));
         const k = keyFor(c.a, id), icon = checkable ? null : iconFor(c.a, id);
         const label = n.label || labelFor(c.a, id);
         const title = id === "undo" && c.undo.undo ? `${c.undo.undo} step${c.undo.undo === 1 ? "" : "s"}` : id === "redo" && c.undo.redo ? `${c.undo.redo} step${c.undo.redo === 1 ? "" : "s"}` : why || off || undefined;
         const body: ReactNode = (
           <>
-            <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center text-base leading-none" data-check={checkable ? (on ? "on" : "off") : undefined}>{checkable ? <MenuCheck on={on} /> : icon ? <KIcon name={icon} size={16} /> : null}</span>
+            <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center text-base leading-none" data-check={checkable ? (on ? "on" : "off") : undefined}>{checkable ? <MenuCheck on={on} /> : icon ? <span className={MENU_ICON}><KIcon name={icon} size={16} /></span> : null}</span>
             <span className="flex-1">{label}</span>{k ? <kbd className={cx(KBD, active && !off && "text-on-accent")}>{menuKey(k)}</kbd> : null}
           </>
         );
@@ -284,6 +319,9 @@ export function MenuBar() {
   const guest = useApp((s) => s.guest);
   const undo = useApp((s) => s.undo);
   const inEditor = view === "editor" && !!editor;
+  // a project is open, in KiCad's frame or in a domain's own editor ("cad": a part studio, an assembly), which
+  // brings its own toolbar and has no KiCad menus
+  const inProject = inEditor || view === "cad";
   const fpEdit = useApp((s) => s.document.docType === "footprint");
   const withPlugins = usePluginMenus(inEditor && editor ? (fpEdit ? FPEDIT_MENUS : MENUS[editor]) : HOME_MENUS, inEditor && editor ? editor : null);   // plugin actions, importers and exporters join KiCad's menus
   // the Footprint Editor's menus are KiCad's exactly: the board module's own commands do not join them
@@ -293,6 +331,7 @@ export function MenuBar() {
   const [st, setSt] = useState<Open | null>(null);       // the open menu, the highlighted index per depth, how many sub-menus are open
   const [focus, setFocus] = useState<number | null>(null); // a title focused from the keyboard without its menu open (Alt)
   const [selCount, setSelCount] = useState(0);
+  const [act, setAct] = useState<ActionState | null>(null);
   const stRef = useRef<Open | null>(null); stRef.current = st;
   const focusRef = useRef<number | null>(null); focusRef.current = focus;
   const menusRef = useRef(menus); menusRef.current = menus;
@@ -305,13 +344,14 @@ export function MenuBar() {
   const openMenu = useCallback((menu: number, first?: boolean) => {
     cancelTimer(); setFocus(null); hoverRef.current = "";
     setSelCount(window.CollabApp && window.CollabApp.selectionCount ? window.CollabApp.selectionCount() : 0);   // read as the menu opens, as KiCad evaluates its conditions
+    setAct(window.CollabApp && window.CollabApp.actionState ? window.CollabApp.actionState() : null);
     setSt({ menu, sel: first ? [firstIdx(menusRef.current[menu].nodes, 1, -1)] : [], open: 0 });
   }, []);
   useEffect(() => { close(); }, [view, editor, close]);
   // while a menu is open (or the bar is focused) the editor's hotkeys stand down (editor/hotkeys.ts typingTarget)
   useEffect(() => { if (st || focus !== null) document.body.dataset.menuOpen = "1"; else delete document.body.dataset.menuOpen; }, [st, focus]);
 
-  const c: Ctx = { a, toggles, panes, viewOnly, canCopy: !can || can.copy, canComment, canShare: !!can?.share, guest, undo, selCount, editing: false, inEditor };
+  const c: Ctx = { a, toggles, panes, viewOnly, canCopy: !can || can.copy, canComment, canShare: !!can?.share, guest, undo, selCount, act, editing: false, inEditor };
   const ctxFor = (menu: number): Ctx => ({ ...c, editing: inEditor && !/^(View|Preferences|Help)$/.test(menus[menu].title) });
   const cRef = useRef(c); cRef.current = c;
 
@@ -340,6 +380,41 @@ export function MenuBar() {
   }
 
   const run = useCallback((node: ItemNode, el: Element) => { close(); runUiAction(cRef.current.a, node.id, el); }, [close]);
+  // ---- Ctrl/Cmd+K: the command search (CommandPalette.tsx).  In an editor its commands are these menus' entries.
+  const [palette, setPalette] = useState(false);
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== "k" || ev.defaultPrevented) return;
+      if (view === "cad") return;   // a part studio or assembly has a tool search of its own on the same keys
+      ev.preventDefault(); ev.stopPropagation();
+      close(); setPalette((p) => !p);
+    };
+    const onOpen = () => { close(); setPalette(true); };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("junction:palette", onOpen);
+    return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("junction:palette", onOpen); };
+  }, [view, close]);
+  useEffect(() => { if (palette) { setSelCount(window.CollabApp && window.CollabApp.selectionCount ? window.CollabApp.selectionCount() : 0); setAct(window.CollabApp && window.CollabApp.actionState ? window.CollabApp.actionState() : null); } }, [palette]);
+  const commands = useMemo<PaletteCommand[]>(() => {
+    if (!palette || !inEditor) return [];
+    const out: PaletteCommand[] = [], seen = new Set<string>();
+    menus.forEach((m, mi) => {
+      const cc = ctxFor(mi);
+      const walk = (nodes: MenuNode[], path: string) => {
+        for (const n of nodes) {
+          if (n.kind === "sub") { walk(n.nodes, path + " › " + n.title); continue; }
+          if (n.kind !== "item" || seen.has(n.id) || n.id === "commandSearch") continue;
+          seen.add(n.id);
+          const why = unavailable(cc.a, n.id) || disabledWhy(cc, n.id);
+          const id = n.id;
+          out.push({ id, label: n.label || labelFor(cc.a, id), path, key: keyFor(cc.a, id), icon: iconFor(cc.a, id), why, run: (el) => runUiAction(cRef.current.a, id, el) });
+        }
+      };
+      walk(m.nodes, m.title);
+    });
+    return out;
+  }, [palette, inEditor, menus, selCount, act]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   const onHover = useCallback((depth: number, idx: number) => {
     const s = stRef.current; if (!s) return;
     const hk = `${s.menu}:${depth}:${idx}`; if (hoverRef.current === hk) return; hoverRef.current = hk;   // once per row entered, however much the pointer moves inside it
@@ -456,7 +531,7 @@ export function MenuBar() {
           );
         })}
       </div>
-      {inEditor && project ? (
+      {inProject && project ? (
         <>
           <span className="name ml-3.5 font-semibold min-w-0 truncate max-[700px]:hidden" id="projName" title={project.name}>{project.name}</span>
           <span className={cx("pill", role, "ml-1.5 flex-none max-[700px]:hidden")} id="roleChip">{role || "guest"}</span>
@@ -465,8 +540,16 @@ export function MenuBar() {
         </>
       ) : null}
       <div className="spacer flex-1" />
+      <button type="button" id="paletteBtn" className="mr-2 flex-none inline-flex items-center gap-1.5 h-5 pl-1.5 pr-1 rounded-sm border border-line bg-panel text-ink-3 text-xs cursor-pointer hover:border-line-2 hover:text-ink max-[700px]:hidden"
+        title={inEditor ? "Search commands and docs" : "Search the docs"} onClick={() => { close(); setPalette(true); }}>
+        <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="m16 16 4.5 4.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+        <span>Search</span><span className="kbd">{IS_MAC ? "⌘K" : "Ctrl+K"}</span>
+      </button>
+      <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} editorName={inEditor ? (fpEdit ? "footprint editor" : editor === "sch" ? "schematic" : "board") : null} />
+      {inEditor && project ? <AttentionPills /> : null}
+      {inEditor && project ? <ShareButton /> : null}
       {inEditor && project ? <ChatButton /> : null}
-      {inEditor ? (
+      {inProject ? (
         <a id="aiConnect" className="ai-connect" href="/connect" target="_blank" rel="noopener" title="Design with AI: connect any AI model or service that speaks MCP (Claude, ChatGPT, Gemini, Copilot, Cursor, your own) to this project. It edits here live, with its own cursor.">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>
           AI
@@ -477,10 +560,33 @@ export function MenuBar() {
           <>
             {me.avatarUrl ? <img className="w-5 h-5 rounded-full" src={me.avatarUrl} alt="" /> : null}
             <span className="max-[800px]:hidden">{me.name || me.login}</span>
-            {!inEditor ? <button type="button" className="btn sm" id="logoutBtn" onClick={() => window.CollabHome?.signOut()}>Log out</button> : null}
+            {!inProject ? <button type="button" className="btn sm" id="logoutBtn" onClick={() => window.CollabHome?.signOut()}>Log out</button> : null}
           </>
-        ) : <a className="btn sm" id="signinBtn" href={`/auth/github/login?next=${next}`}>Sign in with GitHub</a>}
+        ) : <a className="btn sm" id="signinBtn" href={`/signin?next=${next}`}>Sign in</a>}
       </div>
     </div>
+  );
+}
+
+/* Things waiting on the person (editor/attention.ts): the schematic is ahead of the board, or GitHub has changes the
+   editor could not pull by itself.  A red pill that pulses until it is dealt with; a click runs what clears it. */
+const ATTENTION_PILLS: { id: string; label: string; action: string }[] = [
+  { id: "githubPull", label: "Changes to pull", action: "github" },
+];
+function AttentionPills() {
+  const attention = useApp((s) => s.attention);
+  if (!attention) return null;
+  const shown = ATTENTION_PILLS.filter((p) => attention[p.id]);
+  if (!shown.length) return null;
+  return (
+    <>
+      {shown.map((p) => (
+        <button key={p.id} type="button" id={"attn-" + p.id} title={attention[p.id]} onClick={() => dispatch({ type: "action", id: p.action })}
+          className="attn-pill mr-2 flex-none inline-flex items-center gap-1.5 h-5 px-2 rounded-full border border-err text-err bg-transparent text-xs font-semibold cursor-pointer max-[700px]:px-1.5">
+          <span className="w-2 h-2 rounded-full bg-err animate-pulse" aria-hidden="true" />
+          <span className="max-[900px]:hidden">{p.label}</span>
+        </button>
+      ))}
+    </>
   );
 }

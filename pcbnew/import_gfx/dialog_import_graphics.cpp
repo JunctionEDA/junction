@@ -34,14 +34,24 @@
 #include <wildcards_and_files_ext.h>
 #include <bitmaps.h>
 #include <widgets/std_bitmap_button.h>
+#include <widgets/bitmap_button.h>
+#include <widgets/wx_filepickerctrl.h>
 #include <footprint.h>
-#include <wx/filedlg.h>
 #include <wx/msgdlg.h>
 #include <kiplatform/ui.h>
+#include <math/util.h>
 
+#include <limits>
 #include <memory>
 
 #include "settings/settings_manager.h"
+
+
+// A large scale can put the size past the range of board coordinates
+static int scaledIU( const EDA_IU_SCALE& aIuScale, double aMM )
+{
+    return KiROUND<double, int>( aMM * aIuScale.IU_PER_MM, true );
+}
 
 
 static PCB_LAYER_ID getAutoMappedLayer( const wxString& aSourceLayer, const LSET& aPermittedLayers )
@@ -109,6 +119,9 @@ DIALOG_IMPORT_GRAPHICS::DIALOG_IMPORT_GRAPHICS( PCB_BASE_FRAME* aParent ) :
     // Keyed apart from the schematic dialog, which has the same title and another layout.
     m_hash_key = "DIALOG_IMPORT_GRAPHICS";
 
+    m_lockAspectRatio->SetIsCheckButton();
+    m_lockAspectRatio->SetBitmap( KiBitmapBundle( BITMAPS::link ) );
+
     // Configure the layers list selector
     m_SelLayerBox->SetLayersHotkeys( false );    // Do not display hotkeys
     m_SelLayerBox->SetBoardFrame( m_parent );
@@ -122,17 +135,45 @@ DIALOG_IMPORT_GRAPHICS::DIALOG_IMPORT_GRAPHICS( PCB_BASE_FRAME* aParent ) :
                             {
                                 m_sourcePath.Clear();
 
-                                wxCommandEvent dummy;
+                                wxFileDirPickerEvent dummy;
                                 onFilenameChanged( dummy );
                                 aEvent.Skip();
                             } );
 
-    m_browseButton->SetBitmap( KiBitmapBundle( BITMAPS::small_folder ) );
+    m_filePickerCtrl->SetupPathHandlers(
+            [&]( const wxString& aRawPath )
+            {
+                std::function<bool( wxString* )> textResolver =
+                        [&]( wxString* token ) -> bool
+                        {
+                            return m_parent->GetBoard()->ResolveTextVar( token, 0 );
+                        };
 
-    wxCommandEvent dummy;
+                return ExpandPathVariables( aRawPath, &Prj(), &textResolver );
+            },
+            Prj().GetProjectPath() );
+
+    // Generate the list of handled file formats
+    wxString wildcardsDesc;
+    wxString allWildcards;
+
+    for( GRAPHICS_IMPORT_MGR::GFX_FILE_T pluginType : m_gfxImportMgr->GetImportableFileTypes() )
+    {
+        std::unique_ptr<GRAPHICS_IMPORT_PLUGIN> plugin = m_gfxImportMgr->GetPlugin( pluginType );
+        const std::vector<std::string>          extensions = plugin->GetFileExtensions();
+
+        wildcardsDesc += wxT( "|" ) + plugin->GetName() + AddFileExtListToFilter( extensions );
+        allWildcards += plugin->GetWildcards() + wxT( ";" );
+    }
+
+    wildcardsDesc = _( "All supported formats" ) + wxT( "|" ) + allWildcards + wildcardsDesc;
+
+    m_filePickerCtrl->SetWildcard( wildcardsDesc );
+
+    wxFileDirPickerEvent dummy;
     onFilenameChanged( dummy );
 
-    SetInitialFocus( m_textCtrlFileName );
+    SetInitialFocus( m_filePickerCtrl );
     SetupStandardButtons();
 
     GetSizer()->Fit( this );
@@ -153,32 +194,33 @@ bool DIALOG_IMPORT_GRAPHICS::TransferDataToWindow()
 
     // We have to set the filename field value here, otherwise it gets overwritten by state loading
     if( !m_filenameOverride.IsEmpty() )
-        m_textCtrlFileName->SetValue( m_filenameOverride );
+        m_filePickerCtrl->SetPath( m_filenameOverride );
 
     // The scale comes back from the last run without an event too, so the size fields have
     // to be told what it is before they are filled in.
     const double scale = EDA_UNIT_UTILS::UI::DoubleValueFromString( m_importScaleCtrl->GetValue() );
 
-    if( scale > 0.0 )
+    // An entry too large for a double reads as the largest one
+    if( scale > 0.0 && scale < std::numeric_limits<double>::max() )
     {
         m_xScale = scale;
         m_yScale = scale;
     }
 
     // A filename restored from the last run arrives without an event, so sync to it here.
-    wxCommandEvent dummy;
+    wxFileDirPickerEvent dummy;
     onFilenameChanged( dummy );
 
     return true;
 }
 
 
-void DIALOG_IMPORT_GRAPHICS::onFilenameChanged( wxCommandEvent& event )
+void DIALOG_IMPORT_GRAPHICS::onFilenameChanged( wxFileDirPickerEvent& event )
 {
     loadSourceFile();
 
     bool     enableDXFControls = true;
-    wxString ext = wxFileName( m_textCtrlFileName->GetValue() ).GetExt();
+    wxString ext = wxFileName( m_filePickerCtrl->GetPath() ).GetExt();
 
     if( std::unique_ptr<GRAPHICS_IMPORT_PLUGIN> plugin = m_gfxImportMgr->GetPluginByExt( ext ) )
         enableDXFControls = dynamic_cast<DXF_IMPORT_PLUGIN*>( plugin.get() ) != nullptr;
@@ -200,7 +242,7 @@ void DIALOG_IMPORT_GRAPHICS::onFilenameChanged( wxCommandEvent& event )
 
 void DIALOG_IMPORT_GRAPHICS::loadSourceFile()
 {
-    const wxString path = m_textCtrlFileName->GetValue();
+    const wxString path = m_filePickerCtrl->GetPath();
 
     if( path == m_sourcePath )
         return;
@@ -247,12 +289,12 @@ void DIALOG_IMPORT_GRAPHICS::updateSizeControls()
     // importer has no way to report, so only a traced image may be stretched.
     const bool stretchable = known && m_previewSource.IsOk();
 
-    m_aspectRatioCheckbox->Enable( stretchable );
+    m_lockAspectRatio->Enable( stretchable );
 
     if( !stretchable )
-        m_aspectRatioCheckbox->SetValue( true );
+        m_lockAspectRatio->Check();
 
-    if( m_aspectRatioCheckbox->IsChecked() )
+    if( m_lockAspectRatio->IsChecked() )
         m_yScale = m_xScale;
 
     sizeFromScale();
@@ -269,8 +311,8 @@ void DIALOG_IMPORT_GRAPHICS::sizeFromScale()
     }
 
     // ChangeValue(), so that writing one field does not look like the user typing in it.
-    m_importWidth.ChangeValue( pcbIUScale.mmToIU( m_sourceSizeMM.x * m_xScale ) );
-    m_importHeight.ChangeValue( pcbIUScale.mmToIU( m_sourceSizeMM.y * m_yScale ) );
+    m_importWidth.ChangeValue( scaledIU( pcbIUScale, m_sourceSizeMM.x * m_xScale ) );
+    m_importHeight.ChangeValue( scaledIU( pcbIUScale, m_sourceSizeMM.y * m_yScale ) );
 }
 
 
@@ -281,7 +323,7 @@ void DIALOG_IMPORT_GRAPHICS::scaleFromSize( bool aFromWidth )
 
     const double width = pcbIUScale.IUTomm( m_importWidth.GetIntValue() );
     const double height = pcbIUScale.IUTomm( m_importHeight.GetIntValue() );
-    const bool   locked = m_aspectRatioCheckbox->IsChecked();
+    const bool   locked = m_lockAspectRatio->IsChecked();
 
     // A half typed number is not a size to work from.
     if( aFromWidth && width > 0 )
@@ -303,9 +345,9 @@ void DIALOG_IMPORT_GRAPHICS::scaleFromSize( bool aFromWidth )
 
     // The field the user is typing in is left alone; only the one that follows is written.
     if( locked && aFromWidth )
-        m_importHeight.ChangeValue( pcbIUScale.mmToIU( m_sourceSizeMM.y * m_yScale ) );
+        m_importHeight.ChangeValue( scaledIU( pcbIUScale, m_sourceSizeMM.y * m_yScale ) );
     else if( locked )
-        m_importWidth.ChangeValue( pcbIUScale.mmToIU( m_sourceSizeMM.x * m_xScale ) );
+        m_importWidth.ChangeValue( scaledIU( pcbIUScale, m_sourceSizeMM.x * m_xScale ) );
 }
 
 
@@ -313,7 +355,7 @@ void DIALOG_IMPORT_GRAPHICS::onScaleChanged( wxCommandEvent& event )
 {
     const double scale = EDA_UNIT_UTILS::UI::DoubleValueFromString( m_importScaleCtrl->GetValue() );
 
-    if( scale <= 0.0 )
+    if( scale <= 0.0 || scale >= std::numeric_limits<double>::max() )
         return;
 
     m_xScale = scale;
@@ -338,7 +380,7 @@ void DIALOG_IMPORT_GRAPHICS::onHeightChanged( wxCommandEvent& event )
 void DIALOG_IMPORT_GRAPHICS::onLockAspectChanged( wxCommandEvent& event )
 {
     // Locking the ratio again keeps the width and brings the height back into step.
-    if( m_aspectRatioCheckbox->IsChecked() )
+    if( m_lockAspectRatio->IsChecked() )
     {
         m_yScale = m_xScale;
         sizeFromScale();
@@ -348,7 +390,7 @@ void DIALOG_IMPORT_GRAPHICS::onLockAspectChanged( wxCommandEvent& event )
 
 void DIALOG_IMPORT_GRAPHICS::updateImageControls()
 {
-    wxString ext = wxFileName( m_textCtrlFileName->GetValue() ).GetExt();
+    wxString ext = wxFileName( m_filePickerCtrl->GetResolvedPath() ).GetExt();
     bool     isImage = false;
 
     if( std::unique_ptr<GRAPHICS_IMPORT_PLUGIN> plugin = m_gfxImportMgr->GetPluginByExt( ext ) )
@@ -391,49 +433,12 @@ void DIALOG_IMPORT_GRAPHICS::onInvertChanged( wxCommandEvent& event )
 }
 
 
-void DIALOG_IMPORT_GRAPHICS::onBrowseFiles( wxCommandEvent& event )
-{
-    wxString path;
-    wxString filename = m_textCtrlFileName->GetValue();
-
-    if( !filename.IsEmpty() )
-    {
-        wxFileName fn( filename );
-        path = fn.GetPath();
-        filename = fn.GetFullName();
-    }
-
-    // Generate the list of handled file formats
-    wxString wildcardsDesc;
-    wxString allWildcards;
-
-    for( GRAPHICS_IMPORT_MGR::GFX_FILE_T pluginType : m_gfxImportMgr->GetImportableFileTypes() )
-    {
-        std::unique_ptr<GRAPHICS_IMPORT_PLUGIN> plugin = m_gfxImportMgr->GetPlugin( pluginType );
-        const std::vector<std::string>          extensions = plugin->GetFileExtensions();
-
-        wildcardsDesc += wxT( "|" ) + plugin->GetName() + AddFileExtListToFilter( extensions );
-        allWildcards += plugin->GetWildcards() + wxT( ";" );
-    }
-
-    wildcardsDesc = _( "All supported formats" ) + wxT( "|" ) + allWildcards + wildcardsDesc;
-
-    wxFileDialog dlg( m_parent, _( "Import Graphics" ), path, filename, wildcardsDesc,
-                      wxFD_OPEN | wxFD_FILE_MUST_EXIST );
-
-    KIPLATFORM::UI::AllowNetworkFileSystems( &dlg );
-
-    if( dlg.ShowModal() == wxID_OK && !dlg.GetPath().IsEmpty() )
-        m_textCtrlFileName->SetValue( dlg.GetPath() );
-}
-
-
 bool DIALOG_IMPORT_GRAPHICS::TransferDataFromWindow()
 {
     if( !wxDialog::TransferDataFromWindow() )
         return false;
 
-    if( m_textCtrlFileName->GetValue().IsEmpty() )
+    if( m_filePickerCtrl->GetPath().IsEmpty() )
     {
         wxMessageBox( _( "Please select a file to import." ) );
         return false;
@@ -449,10 +454,10 @@ bool DIALOG_IMPORT_GRAPHICS::TransferDataFromWindow()
     }
 
     PCBNEW_SETTINGS* cfg = m_parent->GetPcbNewSettings();
-    wxString ext = wxFileName( m_textCtrlFileName->GetValue() ).GetExt();
+    wxString ext = wxFileName( m_filePickerCtrl->GetPath() ).GetExt();
     double   scale = EDA_UNIT_UTILS::UI::DoubleValueFromString( m_importScaleCtrl->GetValue() );
 
-    if( scale <= 0.0 )
+    if( scale <= 0.0 || scale >= std::numeric_limits<double>::max() )
     {
         wxMessageBox( _( "Import scale must be a positive number." ) );
         return false;
@@ -501,7 +506,7 @@ bool DIALOG_IMPORT_GRAPHICS::TransferDataFromWindow()
         m_importer->ClearLayerMap();
 
         if( useSingleLayer )
-            m_importer->SetLayer( PCB_LAYER_ID( m_SelLayerBox->GetLayerSelection() ) );
+            m_importer->SetLayer( m_SelLayerBox->GetLayerIDSelection() );
         else
             m_importer->SetLayer( m_parent->GetActiveLayer() );
 
@@ -509,7 +514,7 @@ bool DIALOG_IMPORT_GRAPHICS::TransferDataFromWindow()
 
         LOCALE_IO dummy;    // Ensure floats can be read.
 
-        if( m_importer->Load( m_textCtrlFileName->GetValue() ) )
+        if( m_importer->Load( m_filePickerCtrl->GetResolvedPath() ) )
         {
             if( useDxfLayerMapping && dxfPlugin )
             {

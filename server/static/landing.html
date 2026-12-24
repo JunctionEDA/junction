@@ -19,7 +19,7 @@
 <meta name="twitter:image" content="{{SITE}}/icon-512.png">
 <meta name="theme-color" content="#001023">
 <link rel="icon" type="image/svg+xml" href="/brand/j2/icon.svg"><link rel="icon" type="image/png" sizes="192x192" href="/brand/j2/icon-192.png"><link rel="alternate icon" href="/brand/j2/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/brand/j2/icon-180.png">
-<script>document.documentElement.classList.add("js"); try { var t = localStorage.getItem("kui.theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<script>document.documentElement.classList.add("js"); /* the theme before the first paint (web/shared/theme.ts) */try{var s=localStorage,t=s.getItem("kui.theme");if(t!=="light"&&t!=="dark"&&t!=="system")t=s.getItem("kui.cad")==="1"?"light":"system";document.documentElement.setAttribute("data-theme",t)}catch(e){document.documentElement.setAttribute("data-theme","system")}</script>
 <style>
 {{THEME}}
   * { box-sizing: border-box; }
@@ -57,7 +57,7 @@
   .icon-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .icon-btn .moon { display: none; }
   :root[data-theme="dark"] .icon-btn .moon { display: block; } :root[data-theme="dark"] .icon-btn .sun { display: none; }
-  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .icon-btn .moon { display: block; } :root:not([data-theme="light"]) .icon-btn .sun { display: none; } }
+  @media (prefers-color-scheme: dark) { :root[data-theme="system"] .icon-btn .moon { display: block; } :root[data-theme="system"] .icon-btn .sun { display: none; } }
 
   .btn { display: inline-flex; align-items: center; gap: 9px; padding: 10px 18px; border-radius: 3px; border: 1px solid var(--line);
          background: var(--panel); color: var(--ink); font: 500 15px/1.3 var(--font); white-space: nowrap;
@@ -131,7 +131,7 @@
   .tb.text { width: auto; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px 0 4px; font: 12px var(--font); }
   .tb .id, :root[data-theme="dark"] .tb .il { display: none; }
   :root[data-theme="dark"] .tb .id { display: block; }
-  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tb .il { display: none; } :root:not([data-theme="light"]) .tb .id { display: block; } }
+  @media (prefers-color-scheme: dark) { :root[data-theme="system"] .tb .il { display: none; } :root[data-theme="system"] .tb .id { display: block; } }
   .win-tools .sep { width: 1px; height: 20px; background: var(--line); margin: 0 5px; }
   .layers { display: flex; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
   .layers button { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; background: var(--panel); border: 0; font: 12px var(--mono); color: var(--ink-2); }
@@ -259,12 +259,13 @@
   .titleblock a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
   .titleblock .big { font-weight: 600; font-size: 16px; display: flex; align-items: center; gap: 9px; }
   .titleblock .big svg { width: 20px; height: 20px; }
+  .titleblock a[href^="mailto:"] { overflow-wrap: anywhere; }
   .titleblock .wide { grid-column: span 4; color: var(--ink-2); font-size: 12.5px; }
 
   /* ---- the page's own look: KiCad's lettering and drawing-sheet furniture, the app's flat panels ---- */
   :root { --page: var(--sheet); }
   :root[data-theme="dark"] { --page: var(--panel); }
-  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --page: var(--panel); } }
+  @media (prefers-color-scheme: dark) { :root[data-theme="system"] { --page: var(--panel); } }
   /* the page lies on KiCad's schematic canvas: its sheet colour and its grid of dots */
   /* The dots hold still, as the canvas does: the pinned story and AI panels stand still while the page
      scrolls past them, so a grid that slid behind them would look like it was coming loose. */
@@ -338,7 +339,7 @@
     .get-grid { grid-template-columns: 1fr; }
     .get-grid > div + div { border-left: 0; border-top: 1px solid var(--line); }
     .titleblock { grid-template-columns: 1fr 1fr; }
-    .titleblock .wide, .titleblock .t1, .titleblock > div:nth-child(4), .titleblock > div:nth-last-child(2) { grid-column: span 2; }
+    .titleblock .wide, .titleblock .t1, .titleblock > div:nth-child(4), .titleblock > div:nth-child(8), .titleblock > div:nth-child(n+9) { grid-column: span 2; }
   }
   @media (max-width: 520px) {
     .wrap { width: calc(100% - 32px); }
@@ -366,13 +367,14 @@
       <a href="#ai">Design with an AI</a>
       <a href="#together">Working together</a>
       <a href="#get">Get it</a>
+      <a href="/docs">Docs</a>
     </nav>
     <span class="sp"></span>
     <button class="icon-btn" id="theme" type="button" aria-label="Switch between light and dark">
       <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M5.3 18.7l1.5-1.5M17.2 6.8l1.5-1.5"/></svg>
       <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
     </button>
-    <a class="btn sm" data-signin href="/auth/github/login?next=/">Sign in</a>
+    <a class="btn sm" data-signin href="/signin?next=/">Sign in</a>
   </div>
 </header>
 
@@ -432,7 +434,7 @@
     </div>
     <div class="keep">
       <p class="cap">Try it: this is the web editor's renderer on a real .kicad_pcb, an STM32 USB-C board. Mara, Jun and Ada are designing it from the bare outline: placing the parts, routing them, pouring the ground planes. When one of them leaves a review comment, another makes the change. Drag a part or a label, route a track (X), change layer and drop a via (V), and one of them comes over to put it back. Here they are scripted; in a project they are your teammates.</p>
-      <a class="btn" data-keep href="/auth/github/login?next=%2F%3Fstart%3Dmini" title="Opens your Devboard Demo in the editor">Keep going in a real project</a>
+      <a class="btn" data-keep href="/signin?next=%2F%3Fstart%3Dmini" title="Opens your Devboard Demo in the editor">Keep going in a real project</a>
     </div>
   </div>
 </section>
@@ -576,6 +578,10 @@
     <div><small>Guide</small><a href="https://github.com/JunctionEDA/junction/blob/master/COLLABORATION.md">Collaboration</a></div>
     <div><small>Explore</small><a href="/gallery">Public projects</a></div>
     <div><small>Sheet</small>1 / 1</div>
+    <div class="t1"><small>Contact</small><a href="mailto:hello@junctioneda.com">hello@junctioneda.com</a></div>
+    <div><small>Support</small><a href="mailto:support@junctioneda.com">support@junctioneda.com</a></div>
+    <div><small>Sales</small><a href="mailto:sales@junctioneda.com">sales@junctioneda.com</a></div>
+    <div><small>Ideas</small><a href="/ideas">Ideas board</a></div>
     <div class="wide">An independent fork of <a href="https://www.kicad.org/">KiCad</a>, not affiliated with or endorsed by the KiCad project. Built on the work of the KiCad developers.</div>
   </div>
 </footer>

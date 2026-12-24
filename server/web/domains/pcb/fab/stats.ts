@@ -48,7 +48,7 @@ function padHolePts(p: { x: number; y: number; rot: number; drill: { w: number; 
 }
 const localClearance = (n: unknown): number | null => { if (!Array.isArray(n)) return null; const c = kidOf(n as SNode, "clearance"); return c && isFinite(num(c[1])) ? num(c[1]) : null; };
 
-export function statAreas(m: BoardModel, o: { subtractHolesFromBoard: boolean; subtractHolesFromCopper: boolean; courtyards?: (fp: KItem) => Record<string, Pt[][]>; defaultClearance?: number }): StatAreas {
+export function statAreas(m: BoardModel, o: { subtractHolesFromBoard: boolean; subtractHolesFromCopper: boolean; courtyards?: (fp: KItem) => Record<string, Pt[][]>; defaultClearance?: number; netClearance?: (net: string) => number }): StatAreas {
   const doc = m.doc as unknown as KDoc;
   const shape = boardShape(doc);
   const hasOutline = !shape.fallback && shape.outlines.length > 0;
@@ -91,7 +91,9 @@ export function statAreas(m: BoardModel, o: { subtractHolesFromBoard: boolean; s
   for (const fp of m.footprints) for (const p of fp.pads) {
     if (!p.drill || !(p.drill.w > 0)) continue;
     if (p.type !== "np_thru_hole") {
-      const own = localClearance(p.node) ?? localClearance(fp.node) ?? defClr, cl = Math.min(defClr, own);
+      // PAD::GetOwnClearance: the DRC engine's clearance for the pad alone: its local override, its footprint's, else
+      // its net class's (with the board minimum under it)
+      const own = localClearance(p.node) ?? localClearance(fp.node) ?? (o.netClearance ? o.netClearance(p.net || "") : defClr), cl = Math.min(defClr, own);
       for (const [layer, list] of [["F.Cu", fc], ["B.Cu", bc]] as [string, Pt[][]][]) {
         const prims: Prim[] = []; padPrims(p, layer, m, prims, 2 * cl);
         for (const pr of prims) list.push(...primPolys(pr).filter((q) => q.length > 2));

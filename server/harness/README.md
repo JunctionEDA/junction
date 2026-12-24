@@ -52,6 +52,11 @@ is plain Python and the server speaks standard MCP.
 
 ## The calls
 
+Sub-sheets: `project.new_sheet("Power", title="Power supplies")` makes a hierarchical sub-sheet (its file and its
+sheet symbol on the root sheet) and returns it to draw on; `build(..., ports=[nets that leave the sheet])` ends
+those nets in global labels (`hierarchical=True`: hierarchical labels, brought out by `root.sheet_pins("Power")`);
+`project.sheets()` lists the sheet files and `board.sync()` reads the whole hierarchy.
+
 Schematic (`project.schematic()`): `place`, `attach`, `decouple`, `connect`, `net`, `label`, `power`,
 `no_connect`, `move`, `rotate`, `remove`, `set`, `text`, `build` (a whole sheet from a netlist), and to
 read: `refs`, `parts`, `pins`, `pin`, `nets`, `net_of`, `unconnected`, `check`.
@@ -84,6 +89,10 @@ itself (KiCad's 3D library first, the vendor's STEP file for a vendor part). `bo
 parts show as their real model, lists under `replaced` the ones shown with the closest model the library has
 (their own is not there) and under `without_model` the ones drawn as a stand-in shape, with the reason.
 `board.assign_models()` writes those closest models into the footprints, so KiCad on the desktop shows them too.
+`board.migrate_wrl_models()` does what Replace on the board-load notice does: every VRML (`.wrl`/`.wrz`) reference whose
+file is missing takes the STEP model of the same name, and a reference with none gets one found or converted to STEP
+(the project's or KiCad's older library's VRML file through KiCad's engine, else the LCSC model), kept with the project
+as `3dshapes/<name>.step`.  Only the model file names change.
 
 `build` swaps pins for a clean drawing, as a person does in the symbol editor: on the left and right of an IC (up to
 24 pins) supply straps go to the top, then pins whose parts rise to a supply, supply pins, signals, pins whose parts
@@ -99,8 +108,15 @@ rails. Supply symbols point up, ground symbols down, labels are horizontal, and 
 a net leaves its block. A net wired inside its block has no label (KiCad names it after a pin); pass
 `labels=["NAME"]` to keep a name on the sheet.
 
-Board (`project.board()`): `sync`, `outline`, `rules`, `zone`, `autoplace`, `place`, `move`, `rotate`,
+Board (`project.board()`): `sync`, `outline`, `rules`, `zone`, `autoplace`, `density`, `pack`, `shrink` (how full the
+board is, the gaps between clusters closed and the outline pulled in after them, the outline alone; pack.py),
+`under_caps` (a ball-grid chip's small capacitors on the back, under its balls), `place`, `move`, `rotate`,
 `flip`, `group`, `layers`, `route`, `fill`, `fix_thermals`, `pad_connection`, `connect`, `track`, `via`,
+`swap_pins`, `optimize_swaps` (pins in a part's `Swap Groups` field and its same-sized gates trade nets so connections do not
+cross; the schematic follows), `flex_stackup`, `flex_region`, `bend`, `stiffener` (rigid-flex: a flex stackup, where it
+applies, where it bends and where it is stiffened; the checks and the fabrication files follow),
+`embed`, `unembed`, `cavity`, `embedded_checks` (embedded components: parts on an inner copper layer inside a cavity cut
+into the stackup, with their depth checks and fabrication outputs),
 and to read: `refs`, `parts`, `pads`, `pad`, `nets`, `unrouted`, `info`, `check`. `layers(4, planes=["In1.Cu"])`
 makes a four layer board. `courtyards()` gives each part's size as placed and `clashes()` lists the pairs that sit on top of each other (with by how much), so a floorplan is checked in seconds before `route()`, the slow step. `route()` reports `left` (connections still open by net) instead of failing on a
 blocked net, lays tracks where the filled pour leaves a pad open, and joins a pad with a starved thermal
@@ -142,7 +158,10 @@ beside what, what goes on an edge, widths, order, the stackup to build on); `boa
 layers=4, finish="enig")` sets the physical stackup, material and finish and writes the fabricator's
 limits into the design rules (`material="flex"`, `"aluminium"`, `"rogers"`, `"ptfe"`; `board.bend_area(box)`
 on flex); `board.prepare()` puts antenna keep-outs and their ground vias in before routing;
-`board.finish()` adds RF fences, thermal vias and stitching after it; `board.review()` checks all of it.
+`board.finish()` adds RF fences, thermal vias and stitching after it; `board.review()` checks all of it;
+`board.em(quality="normal", wait=120)` checks the antenna or RF feed (a feed at once as transmission lines, a printed
+antenna through openEMS in 3D: S11, match, far field; `engine="openems"` puts a feed through 3D too; `job=` asks about
+a run again).
 `kh.calc` has the sums (impedance, current, clearance, wavelength, via pitch, bend radius) and
 `kh.calc.interface("ddr4")` the rules of each bus from I2C to DDR5. `kh.materials.choose(...)` picks a
 material and finish for the job. `sch.review()` checks the support circuits from the netlist before any of that: a bypass capacitor per

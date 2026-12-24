@@ -145,6 +145,13 @@ wxString DESIGN_BLOCK_TREE_MODEL_ADAPTER::GenerateInfo( LIB_ID const& aLibId, in
     if( !aLibId.IsValid() )
         return wxEmptyString;
 
+    // Junction: a Library row; its details come from the Library listing
+    if( IsSourceLibId( aLibId ) )
+    {
+        auto it = m_sourceInfo.find( wxString( aLibId.GetLibNickname().wx_str() ) );
+        return it != m_sourceInfo.end() ? it->second : wxString();
+    }
+
     const DESIGN_BLOCK* db = nullptr;
 
     try

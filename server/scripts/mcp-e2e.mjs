@@ -100,7 +100,7 @@ let clientId, tokens;
   check('a client registers itself', r.status === 201 && /^kcm_/.test(clientId) && j.token_endpoint_auth_method === 'none', JSON.stringify(j).slice(0, 200));
 
   const anon = await fetch(`${BASE}/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256' })}`, { redirect: 'manual' });
-  check('someone who is not signed in is sent to sign in first, and back', anon.status === 303 && /^\/auth\/github\/login\?next=%2Foauth%2Fauthorize/.test(anon.headers.get('location') || ''), anon.headers.get('location'));
+  check('someone who is not signed in is sent to sign in first, and back', anon.status === 303 && /^\/(auth\/github\/login|signin)\?next=%2Foauth%2Fauthorize/.test(anon.headers.get('location') || ''), anon.headers.get('location'));
   const stranger = await authorize('kcm_nobody', adaJwt);
   check('an unknown client gets a page, never a redirect', stranger.status === 400 && /not registered/.test(stranger.html));
   const elsewhere = await authorize(clientId, adaJwt, { redirect: 'https://evil.example/cb' });
@@ -164,7 +164,7 @@ const T = () => tokens.access_token;
   check('a notification is accepted with 202', note.status === 202);
   check('ping', JSON.stringify((await rpc(T(), 'ping')).result) === '{}');
   const list = (await rpc(T(), 'tools/list')).result.tools;
-  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 41 && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
+  check('tools/list: the catalog, each tool with a schema and annotations', list.length === 82 && list.some((t) => t.name === 'create_pcb') && list.some((t) => t.name === 'layout_candidates') && list.some((t) => t.name === 'design_assertions') && list.some((t) => t.name === 'plan_routes') && list.some((t) => t.name === 'main_paths') && list.some((t) => t.name === 'enclosure_from_board') && list.some((t) => t.name === 'layout_reuse') && list.some((t) => t.name === 'team_integrations') && list.some((t) => t.name === 'enterprise') && list.some((t) => t.name === 'kicad_export') && list.some((t) => t.name === 'ideas') && list.some((t) => t.name === 'import_gerbers') && list.some((t) => t.name === 'git_sync') && list.some((t) => t.name === 'hdi') && list.some((t) => t.name === 'bom_export') && list.some((t) => t.name === 'drawings') && list.some((t) => t.name === 'systems') && list.some((t) => t.name === 'harnesses') && list.some((t) => t.name === 'set_constraints') && list.some((t) => t.name === 'check_layout') && list.some((t) => t.name === 'review_design') && list.some((t) => t.name === 'get_run') && list.some((t) => t.name === 'cancel_run') && list.every((t) => t.inputSchema && t.inputSchema.type === 'object' && t.annotations && t.description.length > 40), `${list.length} tools`);
   check('the assistant\'s editor-only tools are not offered', !list.some((t) => ['focus_view', 'open_document', 'propose_changes'].includes(t.name)));
   const unknown = await rpc(T(), 'nope/nothing');
   check('an unknown method is a JSON-RPC error', unknown.error && unknown.error.code === -32601);
@@ -402,6 +402,13 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
   check('the tracks reach the other client', pcbWatch.changes().some((c) => c.kind === 'ADDED' && /segment/.test(c.sexpr || '')), `${pcbWatch.ops.length} ops`);
   const drc = await call(T(), 'run_checks', { project: NAME, document: pcbPath });
   check('the routed board passes the DRC with nothing unconnected', !drc.isError && drc.data.check === 'DRC' && drc.data.errors === 0 && !drc.data.violations.some((v) => v.code === 'unconnected_items'), drc.text.slice(0, 400));
+  // KiCad's own engine (wasm, web/domains/pcb/engine/node.ts) on the live board, where this server was built with it
+  if (fs.existsSync(new URL('../static/dist/pyodide/junction-engine.wasm', import.meta.url))) {
+    const kdrc = await call(T(), 'run_checks', { project: NAME, document: pcbPath, engine: 'kicad' });
+    check("run_checks engine kicad runs KiCad's engine on the live board", !kdrc.isError && kdrc.data.check === 'DRC' && /^KiCad engine \(wasm\)/.test(kdrc.data.engine || '') && typeof kdrc.data.errors === 'number' && !kdrc.data.violations.some((v) => v.code === 'unconnected_items' || v.code === 'clearance' || v.code === 'shorting_items'), kdrc.text.slice(0, 500));
+    const enc = await call(T(), 'enclosure_from_board', { project: NAME, document: pcbPath, format: 'step', wall: 2.5 });
+    check('enclosure_from_board fits a case to the board outline and writes it as STEP', !enc.isError && enc.data.size_mm && Math.abs(enc.data.size_mm[0] - (20 + 2 * 3)) < 0.01 && enc.data.options.wall === 2.5 && enc.data.file && enc.data.file.parts.join() === 'Base,Lid' && enc.data.file.size_kb > 5, enc.text.slice(0, 400));
+  }
   const pic = await call(T(), 'render_view', { project: NAME, document: 'board' });
   check('render_view draws the board', !pic.isError && pic.image && Buffer.from(pic.image.data, 'base64').length > 3000, pic.text.slice(0, 200));
   if (OUT) fs.writeFileSync(path.join(OUT, 'board-routed.png'), Buffer.from(pic.image.data, 'base64'));
@@ -423,6 +430,109 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
   check('and redoing the route puts the same tracks back', !reroute.isError && info5.data.unrouted_connections === 0 && info5.data.statistics.tracks.count === ar.segments, reroute.text + ' ' + JSON.stringify(info5.data.statistics.tracks));
   const log = await call(T(), 'list_changes', { project: NAME, document: 'board' });
   check('list_changes says what can be undone and redone', log.data.changes.every((c) => c.can_undo && !c.can_redo), log.text.slice(0, 300));
+
+  // the board's constraints: Constraint Manager, net classes, clearance matrix, fab rules (.kicad_dru and .kicad_pro)
+  const nets = await call(T(), 'list_nets', { project: NAME, document: 'board' });
+  const netNames = ((nets.data && (nets.data.nets || nets.data)) || []).map((n) => n.name || n).filter((n) => typeof n === 'string' && n && !/gnd/i.test(n));
+  const netName = netNames[0] || 'GND';
+  const c0 = await call(T(), 'get_constraints', { project: NAME });
+  check('get_constraints reads the board\'s constraints', !c0.isError && Array.isArray(c0.data.constraint_manager.objects) && Array.isArray(c0.data.fab.processes) && c0.data.fab.processes.some((f) => f.id === 'jlcpcb-2'), c0.text.slice(0, 300));
+  const setc = { project: NAME, net_classes: [{ name: 'PWR', clearance: 0.3, track_width: 0.5 }], assign: [{ pattern: netName, net_class: 'PWR' }], clearance_matrix: [{ a: 'PWR', b: 'Default', mm: 0.45 }], fab_process: 'jlcpcb-2', objects: netNames.map((n) => ({ kind: 'net', name: n, length: { max: 0.01 } })) };
+  const dry = await call(T(), 'set_constraints', Object.assign({ dry_run: true }, setc));
+  check('set_constraints dry run reports the checks before and after', !dry.isError && dry.data.applied === false && dry.data.checks_after && dry.data.would.length >= 4, dry.text.slice(0, 400));
+  const sc = await call(T(), 'set_constraints', setc);
+  const c1 = await call(T(), 'get_constraints', { project: NAME });
+  const row = c1.data && c1.data.constraint_manager.objects.find((o) => o.kind === 'net' && o.name === netName);
+  check('set_constraints writes the Constraint Manager, net class, pattern, matrix and fab block', !sc.isError && sc.data.change_id && row && row.length.max === 0.01 && c1.data.net_classes.some((c) => c.name === 'PWR' && c.track_width === 0.5) && c1.data.net_class_patterns.some((x) => x.pattern === netName && x.net_class === 'PWR') && c1.data.clearance_matrix.some((m) => m.mm === 0.45) && c1.data.fab.applied === 'jlcpcb-2', sc.text.slice(0, 300) + ' ' + c1.text.slice(0, 400));
+  const drc2 = await call(T(), 'run_checks', { project: NAME, document: 'board', dfa: true });
+  check('run_checks uses the .kicad_dru: the length window breaks and the custom rules are named', !drc2.isError && drc2.data.custom_rules && drc2.data.custom_rules.constraint_manager && drc2.data.custom_rules.fab_process && drc2.data.violations.some((v) => /length/i.test(v.code)), drc2.text.slice(0, 600));
+  const unc = await call(T(), 'undo_changes', { project: NAME, change_id: sc.data.change_id });
+  const c2 = await call(T(), 'get_constraints', { project: NAME });
+  check('undo_changes takes the constraints back', !unc.isError && c2.data.constraint_manager.objects.length === c0.data.constraint_manager.objects.length && !c2.data.net_classes.some((c) => c.name === 'PWR') && !c2.data.fab.applied, unc.text.slice(0, 200) + ' ' + c2.text.slice(0, 300));
+  const fabx = await call(T(), 'export_fab', { project: NAME, outputs: ['assembly_pdf', 'ipc_d356', 'ipc2581', 'odb'] });
+  check('export_fab adds the assembly drawing, IPC-D-356, IPC-2581 and ODB++', !fabx.isError && ['assembly.pdf', '.d356', 'IPC2581.xml', '-odb/README.txt'].every((n) => fabx.data.contains.some((c) => c.includes(n))), fabx.text.slice(0, 600));
+}
+
+// ------------------------------------------------------------------ releases, requirements, part revisions, where used
+
+{
+  const rq = await call(T(), 'requirements', { project: NAME, action: 'add', title: 'Runs from 5 V', links: [{ kind: 'ref', target: 'R1' }, { kind: 'ref', target: 'U999' }] });
+  const rq2 = await call(T(), 'requirements', { project: NAME, action: 'import', csv: 'key,title,status\nPWR-1,"Under 1 W, idle",met\n,Fits the case,\n' });
+  const cov = await call(T(), 'requirements', { project: NAME, action: 'coverage' });
+  check('requirements add, import and coverage (a link to a part the design lacks is broken)', !rq.isError && rq.data.key === 'REQ-1' && !rq2.isError && rq2.data.added === 2 && !cov.isError && cov.data.requirements === 3 && cov.data.broken_links.some((b) => b.target === 'U999') && !cov.data.broken_links.some((b) => b.target === 'R1') && cov.data.unlinked.length === 2, rq.text.slice(0, 200) + rq2.text.slice(0, 200) + cov.text.slice(0, 400));
+  const lk = await call(T(), 'requirements', { project: NAME, action: 'unlink', key: 'REQ-1', links: [{ kind: 'ref', target: 'U999' }] });
+  check('requirements unlink drops a link', !lk.isError && lk.data.links.length === 1, lk.text.slice(0, 300));
+  const rel = await call(T(), 'releases', { project: NAME, action: 'create', revision: 'A', notes: 'e2e', allow_errors: true });
+  const rels = await call(T(), 'releases', { project: NAME });
+  check('releases create runs the checks, keeps a version and lists it', !rel.isError && rel.data.revision === 'A' && rel.data.version_id && rel.data.checks && (rel.data.checks.drc || rel.data.checks.erc) && rels.data.releases.length === 1, rel.text.slice(0, 400));
+  const rel2 = await call(T(), 'releases', { project: NAME, action: 'create', revision: 'A', skip_checks: true });
+  check('a revision name is released once', rel2.isError && /already released/.test(rel2.text), rel2.text.slice(0, 200));
+  const wu = await call(T(), 'part_revisions', { project: NAME, action: 'where_used', kind: 'footprint', id: 'Resistor_SMD:R_0603_1608Metric' });
+  check('part_revisions where_used answers with the projects and a count', !wu.isError && Array.isArray(wu.data.projects) && typeof wu.data.count === 'number', wu.text.slice(0, 300));
+  const glp = await call(T(), 'get_library_part', { id: 'Device:R', kind: 'symbol', where_used: true });
+  check('get_library_part where_used adds the placements', !glp.isError && glp.data.where_used && Array.isArray(glp.data.where_used.projects), glp.text.slice(0, 300));
+  const pr = await call(T(), 'part_revisions', { project: NAME, action: 'release', kind: 'symbol', id: 'Nope:Missing' });
+  check('part_revisions release of a part the project does not own says so', pr.isError && /project's own|not one of this project's/.test(pr.text), pr.text.slice(0, 200));
+}
+
+// ------------------------------------------------------------------ layout candidates and design assertions
+
+// both run on KiCad's engine (wasm), where this server was built with it
+if (fs.existsSync(new URL('../static/dist/pyodide/junction-engine.wasm', import.meta.url))) {
+  const found = await call(T(), 'layout_candidates', { project: NAME, document: pcbPath, count: 3 });
+  const cands = found.isError ? [] : found.data.candidates;
+  check('layout_candidates find: scored placements, best first, beside the board as it stands', cands.length >= 1 && cands[0].rank === 1 && cands[0].score === 100 && cands.every((c, i) => !i || c.cost >= cands[i - 1].cost) && cands.every((c) => typeof c.metrics.ratsnest === 'number' && c.moves >= 1) && typeof found.data.current.score === 'number', found.text.slice(0, 400));
+  if (cands.length) {
+    const best = cands[0].candidate;
+    const at = async () => { const c = await call(T(), 'list_components', { project: NAME, document: pcbPath }); return JSON.stringify(c.data.components.map((x) => [x.ref, x.x, x.y])); };
+    const was = await at();
+    const put = await call(T(), 'layout_candidates', { project: NAME, document: pcbPath, mode: 'apply', candidate: best, count: 3 });
+    const moved = await at();
+    check('layout_candidates apply places the named candidate as one change', !put.isError && put.data.applied === true && put.data.change_id > 0 && moved !== was, put.text.slice(0, 300));
+    const back = await call(T(), 'undo_changes', { project: NAME, change_id: put.data.change_id });
+    check('and undo_changes takes the placement back', !back.isError && await at() === was, back.text.slice(0, 200));
+    const br = await call(T(), 'layout_candidates', { project: NAME, document: pcbPath, mode: 'branches', candidates: [best], count: 3 });
+    check('layout_candidates branches saves the candidate as a branch and leaves main alone', !br.isError && br.data.branches.length === 1 && br.data.branches[0].branch === `Layout ${best}` && !!br.data.branches[0].project && br.data.branches[0].project !== projectId && await at() === was, br.text.slice(0, 300));
+    const none = await call(T(), 'layout_candidates', { project: NAME, document: pcbPath, mode: 'apply', candidate: 'Z', count: 3 });
+    check('a candidate the run did not make is named as such', none.isError && /no candidate Z/.test(none.text), none.text.slice(0, 200));
+  }
+  const parsed = await call(T(), 'design_assertions', { project: NAME, action: 'parse', assertion: 'routed VOUT\nmatch A B 3 mm' });
+  check('design_assertions parse reads the good line and says what is wrong with the other', !parsed.isError && parsed.data.lines.length >= 1 && parsed.data.errors.length === 1 && /match A B 3 mm/.test(parsed.data.errors[0].line), parsed.text.slice(0, 400));
+  const a1 = await call(T(), 'design_assertions', { project: NAME, action: 'add', title: 'VOUT is routed', assertion: 'routed VOUT' });
+  const a2 = await call(T(), 'design_assertions', { project: NAME, action: 'add', title: 'R1 sits on R2', assertion: 'distance R1 R2 <= 1 mm' });
+  const a3 = await call(T(), 'design_assertions', { project: NAME, action: 'add', title: 'Nonsense', assertion: 'match A B 3 mm' });
+  check('design_assertions add keeps a requirement with its check, and refuses text it cannot read', !a1.isError && !!a1.data.key && a1.data.assertion === 'routed VOUT' && !a2.isError && a3.isError, a1.text.slice(0, 200) + a3.text.slice(0, 200));
+  const run = await call(T(), 'design_assertions', { project: NAME, action: 'run' });
+  const byKey = (k) => run.data.results.find((x) => x.key === k);
+  check('design_assertions run measures each one and keeps the outcome', !run.isError && run.data.passed === 1 && run.data.failed === 1 && run.data.kept === true && byKey(a1.data.key).pass === true && byKey(a2.data.key).pass === false && run.data.failing.join() === a2.data.key, run.text.slice(0, 500));
+  const listed = await call(T(), 'design_assertions', { project: NAME });
+  check('the requirements now say met and failed', !listed.isError && listed.data.assertions.find((x) => x.key === a1.data.key).status === 'met' && listed.data.assertions.find((x) => x.key === a2.data.key).status === 'failed', listed.text.slice(0, 400));
+  const strict = await call(T(), 'design_assertions', { project: NAME, action: 'run', strict: true });
+  check('design_assertions run strict is an error while one fails', strict.isError && /ASSERTIONS_FAILED: 1 of 2/.test(strict.text) && strict.text.includes(a2.data.key), strict.text.slice(0, 300));
+}
+
+// ------------------------------------------------------------------ design blocks, the footprint wizard, SPICE extras
+
+{
+  const sv = await call(T(), 'design_blocks', { project: NAME, action: 'save', library: 'blocks', create_library: true, name: 'divider', document: 'board', refs: ['R1', 'R2'], description: 'A divider' });
+  const ls = await call(T(), 'design_blocks', { project: NAME });
+  check('design_blocks saves part of the board as a block in a new library and lists it', !sv.isError && ls.data.libraries.some((l) => l.library === 'blocks' && l.blocks.some((b) => b.block === 'blocks:divider' && b.board)), sv.text.slice(0, 300) + ls.text.slice(0, 300));
+  const pl = await call(T(), 'apply_changes', { project: NAME, document: 'board', edits: [{ op: 'place_design_block', block: 'blocks:divider', x: 120, y: 120 }] });
+  check('place_design_block puts the block on the board', !pl.isError && /blocks:divider/.test(pl.text), pl.text.slice(0, 400));
+  if (!pl.isError && pl.data && pl.data.change_id) await call(T(), 'undo_changes', { project: NAME, change_id: pl.data.change_id });
+  check('design_blocks save records revision 1', !sv.isError && sv.data.revision === 1, sv.text.slice(0, 300));
+  const brel = await call(T(), 'design_blocks', { project: NAME, action: 'release', block: 'blocks:divider', note: 'checked' });
+  const brevs = await call(T(), 'design_blocks', { project: NAME, action: 'revisions', block: 'blocks:divider' });
+  check('design_blocks release marks the unchanged block released and revisions lists it', !brel.isError && brel.data.revision === 1 && brel.data.unchanged && brevs.data.revisions[0].state === 'released', brel.text.slice(0, 300) + brevs.text.slice(0, 300));
+  const bres = await call(T(), 'design_blocks', { project: NAME, action: 'restore', block: 'blocks:divider', revision: 1 });
+  check('design_blocks restore puts a revision back', !bres.isError && bres.data.from_revision === 1, bres.text.slice(0, 300));
+  const del = await call(T(), 'design_blocks', { project: NAME, action: 'delete', block: 'blocks:divider', confirm: true });
+  const ls2 = await call(T(), 'design_blocks', { project: NAME });
+  check('design_blocks delete removes the block', !del.isError && !ls2.data.libraries.some((l) => l.blocks.some((b) => b.block === 'blocks:divider')), del.text.slice(0, 300));
+  const wz = await call(T(), 'footprint_wizard', { wizard: 'ipc_gullwing', values: {} });
+  check('footprint_wizard builds an IPC-7351B footprint', !wz.isError && /^\(footprint /.test(wz.data.footprint) && wz.data.pads > 0, wz.text.slice(0, 300));
+  const sim = await call(T(), 'simulate', { project: NAME, netlist: 'rc\nV1 in 0 SIN(0 1 1k)\nR1 in out {R}\nC1 out 0 100n\n.param R=1k\n.tran 2u 5m\n.meas tran vmax MAX V(out)\n.end\n', probes: ['V(out)'], step: 'R list 1k 4.7k', fft: true });
+  check('simulate: .meas results, a .step sweep and an FFT', !sim.isError && sim.data.measurements && sim.data.measurements.vmax && sim.data.step && sim.data.step.runs.length === 2 && sim.data.fft && sim.data.fft.fundamental, sim.text.slice(0, 500));
 }
 
 // ------------------------------------------------------------------ comments and checkpoints
@@ -447,7 +557,7 @@ const pcbWatch = await watch(pcbDocId, adaJwt);
 
 {
   // a view-only project: Bob shares one of his with Ada as a viewer
-  const made = await (await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${bobJwt}` }, body: JSON.stringify({ name: 'mcp-e2e-bobs' }) })).json();
+  const made = await (await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${bobJwt}` }, body: JSON.stringify({ name: 'mcp-e2e-bobs', template: 'pcb' }) })).json();
   await db.query(`INSERT INTO permissions (project_id, user_id, role, created_by) VALUES ($1, $2, 'viewer', $3)`, [made.projectId, ada, bob]);
   const list = await call(T(), 'list_projects', {});
   check('a project shared with the person is listed with their role', list.data.projects.some((p) => p.name === 'mcp-e2e-bobs' && p.role === 'viewer' && p.owner === 'mcp-bob'), list.text.slice(0, 300));

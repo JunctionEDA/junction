@@ -45,6 +45,8 @@
 #include <wx/stattext.h>
 #include <dialog_shim.h>
 #include <project_pcb.h>
+#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
+#include <ki_exception.h>
 
 
 FOOTPRINT_PREVIEW_PANEL::FOOTPRINT_PREVIEW_PANEL( KIWAY* aKiway, wxWindow* aParent,
@@ -197,6 +199,10 @@ bool FOOTPRINT_PREVIEW_PANEL::DisplayFootprint( const LIB_ID& aFPID )
 
     try
     {
+        // Only the previewed library loads, since no PCB-side editor has preloaded the rest
+        if( !adapter->IsLibraryLoaded( aFPID.GetLibNickname() ) )
+            adapter->LoadOne( aFPID.GetLibNickname() );
+
         m_currentFootprint.reset( adapter->LoadFootprint( aFPID.GetLibNickname(), aFPID.GetLibItemName(), false ) );
     }
     catch( ... )
@@ -214,6 +220,33 @@ bool FOOTPRINT_PREVIEW_PANEL::DisplayFootprint( const LIB_ID& aFPID )
     ForceRefresh();
 
     return m_currentFootprint != nullptr;
+}
+
+
+bool FOOTPRINT_PREVIEW_PANEL::DisplayFootprintText( const wxString& aSexpr )
+{
+    std::shared_ptr<FOOTPRINT> footprint;
+
+    try
+    {
+        PCB_IO_KICAD_SEXPR io;
+        BOARD_ITEM*        parsed = io.Parse( aSexpr );
+
+        if( FOOTPRINT* fp = dynamic_cast<FOOTPRINT*>( parsed ) )
+            footprint.reset( fp );
+        else
+            delete parsed;
+    }
+    catch( const IO_ERROR& )
+    {
+    }
+
+    if( !footprint )
+        return false;
+
+    DisplayFootprints( footprint, nullptr );
+    ForceRefresh();
+    return true;
 }
 
 
@@ -235,10 +268,13 @@ void FOOTPRINT_PREVIEW_PANEL::DisplayFootprints( std::shared_ptr<FOOTPRINT> aFoo
 
     if( m_currentFootprint )
     {
-        wxCHECK( m_otherFootprint, /* void */ );
-
+        // Without a second footprint, the first alone (a vendor part's footprint that is in
+        // no library yet)
         renderFootprint( m_currentFootprint );
-        renderFootprint( m_otherFootprint );
+
+        if( m_otherFootprint )
+            renderFootprint( m_otherFootprint );
+
         m_pendingFit = true;
         fitToCurrentFootprint();
     }

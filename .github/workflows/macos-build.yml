@@ -92,6 +92,7 @@ jobs:
             -DKICAD_UPDATE_CHECK=OFF \
             -DKICAD_USE_PCH=ON \
             -DKICAD_INSTALL_DEMOS=OFF \
+            "-DJUNCTION_ENGINE_PUBLIC_KEY=${{ vars.JX_ENGINE_PUBLIC_KEY }}" \
             -DKICAD_APPLE_MAKE_RELOCATEABLE_BUNDLE=OFF
 
       - name: Build

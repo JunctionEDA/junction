@@ -7,7 +7,7 @@ import { dPS, shapeGap } from "./distances";
 import type { DruRule, RuleItem } from "./dru";
 import { evalAssertion, evalRuleConstraint, ruleMatches } from "./dru";
 import { viaTypeOf } from "./dru-eval";
-import { marker, mm4 } from "./drc";
+import { marker, mm4, mmPair, ruled } from "./drc";
 import { padsOf } from "./route-geom";
 import { K } from "./state";
 import { layerOf, pt, rotator } from "./util";
@@ -43,21 +43,21 @@ export function sizeMarkers(doc: BoardDoc, s: DesignSettings, rules: DruRule[], 
     if (c.kind === "segment" || c.kind === "arc") {
       const [a, b] = c.anchors; const layer = layerOf(c.item.node); const A: RuleItem = { kind: c.kind, node: c.item.node, item: c.item, layer, shape: c.shape };
       const r = resolve(rules, "track_width", doc, s, A, null, s.minTrackWidth || 0); const f = fails(r, c.width);
-      if (r && f) out.push(marker("track_width", sev(r), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, `Track width (${r.name} ${f.kind} width ${mm4(f.v)}; actual ${mm4(c.width)})`, [c.id]));
+      if (r && f) out.push(ruled(marker("track_width", sev(r), c.kind === "arc" ? a[0] : (a[0] + b[0]) / 2, c.kind === "arc" ? a[1] : (a[1] + b[1]) / 2, `Track width (${r.name} ${f.kind} width ${mmPair(f.v, c.width)[0]}; actual ${mmPair(f.v, c.width)[1]})`, [c.id]), r.severity));
       if (c.kind === "segment" && rules.length) {
         const L = Math.hypot(b[0] - a[0], b[1] - a[1]); const rl = resolve(rules, "track_segment_length", doc, s, A, null, null); const fl = fails(rl, L);
-        if (rl && fl) out.push(marker("track_segment_length", sev(rl), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, `Track segment length (${rl.name} ${fl.kind} length ${mm4(fl.v)}; actual ${mm4(L)})`, [c.id]));
+        if (rl && fl) out.push(ruled(marker("track_segment_length", sev(rl), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, `Track segment length (${rl.name} ${fl.kind} length ${mmPair(fl.v, L)[0]}; actual ${mmPair(fl.v, L)[1]})`, [c.id]), rl.severity));
       }
     } else if (c.kind === "via") {
       const [a] = c.anchors; const A: RuleItem = { kind: "via", node: c.item.node, item: c.item, layer: null, shape: c.shape };
-      if (c.drill >= c.size - 1e-6) { out.push(marker("annular_width", "error", a[0], a[1], `Annular width (drill ${mm4(c.drill)} is not smaller than the via diameter ${mm4(c.size)})`, [c.id])); continue; }
       const rd = resolve(rules, "via_diameter", doc, s, A, null, s.minViaDiameter || 0); const fd = fails(rd, c.size);
-      if (rd && fd) out.push(marker("via_diameter", sev(rd), a[0], a[1], `Via diameter (${rd.name} ${fd.kind} diameter ${mm4(fd.v)}; actual ${mm4(c.size)})`, [c.id]));
+      if (rd && fd) out.push(ruled(marker("via_diameter", sev(rd), a[0], a[1], `Via diameter (${rd.name} ${fd.kind} diameter ${mmPair(fd.v, c.size)[0]}; actual ${mmPair(fd.v, c.size)[1]})`, [c.id]), rd.severity));
       const micro = viaTypeOf(c.item.node) === "micro";
       const rh = resolve(rules, "hole_size", doc, s, A, null, micro ? (s.minMicroViaDrill || 0) : (s.minThroughDrill || 0), micro ? "board setup constraints micro-via" : "board setup constraints"); const fh = fails(rh, c.drill);
-      if (rh && fh) out.push(marker(micro ? "microvia_drill_out_of_range" : "drill_out_of_range", sev(rh), a[0], a[1], `${micro ? "Micro via hole size out of range" : "Hole size out of range"} (${rh.name} ${fh.kind} hole ${mm4(fh.v)}; actual ${mm4(c.drill)})`, [c.id]));
-      const ann = (c.size - c.drill) / 2; const ra = resolve(rules, "annular_width", doc, s, A, null, s.minViaAnnular || 0); const fa = fails(ra, ann);
-      if (ra && fa) out.push(marker("annular_width", sev(ra), a[0], a[1], `Annular width (${ra.name} ${fa.kind} annular width ${mm4(fa.v)}; actual ${mm4(ann)})`, [c.id]));
+      if (rh && fh) out.push(ruled(marker(micro ? "microvia_drill_out_of_range" : "drill_out_of_range", sev(rh), a[0], a[1], `${micro ? "Micro via hole size out of range" : "Hole size out of range"} (${rh.name} ${fh.kind} hole ${mmPair(fh.v, c.drill)[0]}; actual ${mmPair(fh.v, c.drill)[1]})`, [c.id]), rh.severity));
+      // ( ptA - ptB ).EuclideanNorm(): the drill edge and the via edge on one radius
+      const ann = Math.abs(c.size - c.drill) / 2; const ra = resolve(rules, "annular_width", doc, s, A, null, s.minViaAnnular || 0); const fa = fails(ra, ann);
+      if (ra && fa) out.push(ruled(marker("annular_width", sev(ra), a[0], a[1], `Annular width (${ra.name} ${fa.kind} annular width ${mmPair(fa.v, ann)[0]}; actual ${mmPair(fa.v, ann)[1]})`, [c.id]), ra.severity));
     }
   }
   out.push(...padAnnularMarkers(doc, s, rules));
@@ -73,7 +73,7 @@ export function sizeMarkers(doc: BoardDoc, s: DesignSettings, rules: DruRule[], 
       // max is tested against the major axis, min against the minor one; when both fail the min message is reported
       const f = r.min != null && r.min > 0 && minor < r.min - 1e-6 ? { kind: "min", v: r.min, actual: minor }
         : r.max != null && major > r.max + 1e-6 ? { kind: "max", v: r.max, actual: major } : null;
-      if (f) out.push(marker("drill_out_of_range", sev(r), p.x, p.y, `Hole size out of range (${r.name} ${f.kind} hole ${mm4(f.v)}; actual ${mm4(f.actual)})`, [it.id]));
+      if (f) out.push(ruled(marker("drill_out_of_range", sev(r), p.x, p.y, `Hole size out of range (${r.name} ${f.kind} hole ${mmPair(f.v, f.actual)[0]}; actual ${mmPair(f.v, f.actual)[1]})`, [it.id]), r.severity));
     }
   }
   return out;
@@ -170,7 +170,7 @@ export function padAnnularMarkers(doc: BoardDoc, s: DesignSettings, rules: DruRu
       const r = resolve(rules, "annular_width", doc, s, A, null, s.minViaAnnular || 0); if (!r) continue;
       const w = padAnnulus(p, sameNum, r, custom); if (w == null) continue;
       const f = fails(r, w); if (!f) continue;
-      out.push(marker("annular_width", sev(r), p.x, p.y, `Annular width (${r.name} ${f.kind} annular width ${mm4(f.v)}; actual ${mm4(w)})`, [it.id]));
+      out.push(ruled(marker("annular_width", sev(r), p.x, p.y, `Annular width (${r.name} ${f.kind} annular width ${mmPair(f.v, w)[0]}; actual ${mmPair(f.v, w)[1]})`, [it.id]), r.severity));
     }
   }
   return out;
@@ -226,7 +226,7 @@ export function trackAngleMarkers(doc: BoardDoc, s: DesignSettings, rules: DruRu
       const fmin = r.min != null && actual < r.min, fmax = r.max != null && actual > r.max;
       if (!fmin && !fmax) continue;
       const v = fmax ? r.max! : r.min!;   // constraintAngle: the max when both fail; the text names min first
-      out.push(marker("track_angle", sev(r), p0[0], p0[1], `Track angle (${r.name} ${fmin ? "min" : "max"} angle ${deg(v)}; actual ${deg(actual)})`, [a.id, b.id]));
+      out.push(ruled(marker("track_angle", sev(r), p0[0], p0[1], `Track angle (${r.name} ${fmin ? "min" : "max"} angle ${deg(v)}; actual ${deg(actual)})`, [a.id, b.id]), r.severity));
     }
   }
   return out;
@@ -270,7 +270,7 @@ export function disallowMarkers(doc: BoardDoc, s: DesignSettings, rules: DruRule
       const r = rules[i], c = r.constraints.find((k) => k.type === "disallow"); if (!c || !ruleMatches(r, doc, s, it, null)) continue;
       if (r.severity === "ignore") break;
       const flags = c.options || []; if (!flags.some((f) => kinds.includes(f) || (f === "hole" && (it.kind === "via" || (it.kind === "pad" && !!K.kid(it.node, "drill")))))) break;
-      const p = anchorOf(it); out.push(marker("items_not_allowed", r.severity === "warning" ? "warning" : "error", p[0], p[1], `Items not allowed (rule '${r.name}')`, [idOf(it)])); break;
+      const p = anchorOf(it); out.push(ruled(marker("items_not_allowed", "error", p[0], p[1], `Items not allowed (rule '${r.name}')`, [idOf(it)]), r.severity)); break;
     }
   }
   return out;
@@ -283,9 +283,80 @@ export function assertionMarkers(doc: BoardDoc, s: DesignSettings, rules: DruRul
       if (r.severity === "ignore" || !ruleMatches(r, doc, s, it, null)) continue;
       for (const c of r.constraints) {
         if (c.type !== "assertion") continue; const ok = evalAssertion(r, c, doc, s, it); if (ok !== false) continue;
-        const p = anchorOf(it); out.push(marker("assertion_failure", r.severity === "warning" ? "warning" : "error", p[0], p[1], `Assertion failure (rule '${r.name}')`, [idOf(it)]));
+        const p = anchorOf(it); out.push(ruled(marker("assertion_failure", "error", p[0], p[1], `Assertion failure (rule '${r.name}')`, [idOf(it)]), r.severity));
       }
     }
   }
   return out;
+}
+
+/** The constraint types ZONE_FILLER asks DRC_ENGINE::EvalRules for. */
+export const ZONE_FILL_RULE_TYPES = ["clearance", "physical_clearance", "hole_clearance", "physical_hole_clearance", "edge_clearance", "thermal_relief_gap", "thermal_spoke_width", "zone_connection"];
+/**
+ * The custom rules (.kicad_dru) the zone filler would get from EvalRules( type, zone, item, layer ), as plain data for
+ * the fill worker: `${type}|${zone id}|${item key}|${layer or *}` → the rule's min (zone_connection: the connection
+ * name).  Only rules that match are listed; the filler falls back to its implicit (netclass / board setup) value.
+ * Items: a pad `${footprint id}#${pad index}` (a pad with no rule of its own inherits its footprint's, `${footprint id}`),
+ * vias, tracks, zones and board drawings by id, and `edge` for the Edge.Cuts / Margin lines (the largest of them).
+ */
+export function zoneFillRuleTable(doc: BoardDoc, s: DesignSettings, rules: DruRule[]): { table: Record<string, number | string>; max: number } {
+  const table: Record<string, number | string> = {}; let max = 0;
+  const types = ZONE_FILL_RULE_TYPES.filter((t) => rules.some((r) => !r.error && r.constraints.some((c) => c.type === t)));
+  if (!types.length) return { table, max };
+  const layerSensitive = rules.some((r) => !!r.layer || /layer/i.test(r.condition || ""));
+  const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
+  const expand = (ls: string[]): string[] => { const out = new Set<string>(); for (const l of ls) { if (l === "*.Cu") copper.forEach((c) => out.add(c)); else if (l === "F&B.Cu") { out.add("F.Cu"); out.add("B.Cu"); } else if (/\.Cu$/.test(l)) out.add(l); } return [...out]; };
+  const zoneLayersOf = (n: SNode): string[] => { const l = K.kid(n, "layer"); if (l) return expand([K.str(l[1])]); const m = K.kid(n, "layers"); return m ? expand(m.slice(1).map(K.str)) : []; };
+  const zones = [...doc.items.values()].filter((it) => it.kind === "zone" && !K.kid(it.node, "keepout") && zoneLayersOf(it.node).length);
+  // the partners: pads (and their footprints), vias, tracks, other zones, board drawings and the board edge
+  type Partner = { key: string; item: RuleItem; bbox: number[] | null; edge?: boolean; fp?: string };
+  const partners: Partner[] = [];
+  const bb = (it: KItem): number[] | null => (it.bbox ? (it.bbox as unknown as number[]) : null);
+  for (const it of doc.items.values()) {
+    const k = it.kind;
+    if (k === "footprint") {
+      partners.push({ key: it.id, item: { kind: "footprint", node: it.node, item: it }, bbox: bb(it) });
+      K.kids(it.node, "pad").forEach((pad, i) => partners.push({ key: it.id + "#" + i, item: { kind: "pad", node: pad, parent: it }, bbox: bb(it), fp: it.id }));
+    } else if (k === "via" || k === "segment" || k === "arc" || k === "zone") partners.push({ key: it.id, item: { kind: k, node: it.node, item: it }, bbox: bb(it) });
+    else if (k === "image" || k === "group" || k === "point" || k === "generated") continue;
+    else {
+      const l = K.kid(it.node, "layer"); const layer = l ? K.str(l[1]) : "";
+      partners.push({ key: layer === "Edge.Cuts" || layer === "Margin" ? "edge" : it.id, item: { kind: k, node: it.node, item: it }, bbox: bb(it), edge: layer === "Edge.Cuts" || layer === "Margin" });
+    }
+  }
+  let reach = Math.max(s.clearance || 0, s.minClearance || 0, s.holeClearance || 0, s.edgeClearance || 0);
+  for (const r of rules) for (const c of r.constraints) if (types.includes(c.type) && c.min != null && typeof c.min === "number") reach = Math.max(reach, c.min);
+  const near = (a: number[] | null, b: number[] | null): boolean => !a || !b || !(b[0] > a[2] + reach || b[2] < a[0] - reach || b[1] > a[3] + reach || b[3] < a[1] - reach);
+  const evalBoth = (type: string, A: RuleItem, B: RuleItem) => evalRuleConstraint(rules, type, doc, s, A, B) || evalRuleConstraint(rules, type, doc, s, B, A);
+  for (const z of zones) {
+    const zb = bb(z);
+    const layers = layerSensitive ? zoneLayersOf(z.node) : ["*"];
+    for (const layer of layers) {
+      const evLayer = layer === "*" ? zoneLayersOf(z.node)[0] : layer;
+      const A: RuleItem = { kind: "zone", node: z.node, item: z, layer: evLayer };
+      for (const p of partners) {
+        if (p.item.item === z || !near(zb, p.bbox)) continue;
+        const B: RuleItem = Object.assign({}, p.item, { layer: evLayer });
+        for (const type of types) {
+          const thermal = type === "thermal_relief_gap" || type === "thermal_spoke_width" || type === "zone_connection";
+          if (thermal && p.item.kind !== "pad" && p.item.kind !== "via" && p.item.kind !== "footprint") continue;
+          if (type === "edge_clearance" ? !p.edge : p.edge) continue;
+          const h = evalBoth(type, A, B); if (!h) continue;
+          const key = `${type}|${z.id}|${p.key}|${layer}`;
+          if (type === "zone_connection") {
+            const opt = (rules.find((r) => `rule '${r.name}'` === h.name)?.constraints.find((c) => c.type === type)?.options || [])[0];
+            const CONN: Record<string, string> = { solid: "FULL", thermal_reliefs: "THERMAL", none: "NONE" };
+            if (opt && CONN[opt] && !(key in table)) table[key] = CONN[opt];
+            continue;
+          }
+          if (type === "thermal_spoke_width") { if (!(key in table)) table[key] = [h.min, h.opt, h.max].map((x) => (x == null ? "" : String(x))).join(","); continue; }
+          if (h.min == null) continue;
+          const v = h.min; if (!thermal) max = Math.max(max, v);
+          const prev = table[key];
+          table[key] = typeof prev === "number" ? Math.max(prev, v) : v;   // edge: the largest of the edge lines
+        }
+      }
+    }
+  }
+  return { table, max };
 }

@@ -15,13 +15,95 @@ import { clearAllSelection, selectItemId, selectionChanged } from "./gestures";
 import { E } from "./state";
 import { setTool } from "./tools";
 import { ago, api, toast } from "./util";
-import { applyView, cmtG, cmtPanel, mmH, mmW, mmX0, mmY0, pxPerMm, requestRender, stage, world, worldMm } from "./view";
+import { applyView, cmtG, cmtPanel, docToView, mmH, mmW, mmX0, mmY0, pxPerMm, requestRender, setCrossHairCursorPosition, stage, world, worldMm } from "./view";
 import { closeMark } from "../../../shared/components/kicon-dom";
+import { focusScreenPoint } from "../dialogs/erc-rules";
 
 export interface Anchor { kind: "item" | "net"; id: string; label: string; item?: string | null }
 export interface CommentRow {
   id: number; docId: string; parentId: number | null; authorId: number; authorLogin: string;
   x: number; y: number; body: string; resolved: boolean; createdAt: string; editedAt?: string | null; anchor?: Anchor | null;
+  /** a task (Altium's Tasks): who it is assigned to, its state and due date */
+  task?: Task | null;
+}
+export interface Task { state: "todo" | "in_progress" | "done"; assigneeId?: number | null; assignee?: string | null; due?: string | null }
+export const TASK_STATES: [Task["state"], string][] = [["todo", "To do"], ["in_progress", "In progress"], ["done", "Done"]];
+
+/** Jira issues linked to the project's threads (server/src/jira.rs), cached per project for a minute. */
+interface JiraLink { key: string; url: string; summary: string; status: string; commentId: number | null }
+let jiraFor: { id: string; at: number; links: Promise<{ connected: boolean; links: JiraLink[] } | null> } | null = null;
+function jiraLinks(projectId: string, fresh = false): Promise<{ connected: boolean; links: JiraLink[] } | null> {
+  if (fresh || !jiraFor || jiraFor.id !== projectId || Date.now() - jiraFor.at > 60_000)
+    jiraFor = { id: projectId, at: Date.now(), links: request(`/api/projects/${projectId}/jira`).then((j) => j as { connected: boolean; links: JiraLink[] }, () => null) };
+  return jiraFor.links;
+}
+/** The thread's Jira issues, and (editors, once the project's Jira secrets are set) make or link one. */
+function jiraRow(root: CommentRow, thread: CommentRow[], write: boolean): HTMLElement {
+  const row = el("div", "cmt-task cmt-jira"); row.dataset.jira = "";
+  const pid = project()?.projectId as string | undefined;
+  if (!pid) return row;
+  const fill = (fresh: boolean) => void jiraLinks(pid, fresh).then((j) => {
+    row.replaceChildren();
+    if (!j) return;
+    const mine = j.links.filter((l) => l.commentId === root.id);
+    if (!mine.length && !(write && j.connected)) return;
+    row.appendChild(el("span", "lbl", "Jira"));
+    for (const l of mine) {
+      const a = el("a", "cmt-jira-key", l.status ? `${l.key} · ${l.status}` : l.key) as HTMLAnchorElement;
+      a.href = l.url; a.target = "_blank"; a.rel = "noreferrer"; a.title = l.summary; a.dataset.jiraKey = l.key; row.appendChild(a);
+    }
+    if (!write || !j.connected) return;
+    const make = el("button", "btn sm", "Create issue"); make.type = "button"; make.dataset.jiraCreate = "";
+    make.addEventListener("click", () => {
+      make.disabled = true;
+      const summary = root.body.split("\n")[0].slice(0, 200);
+      const description = thread.map((c) => `${c.authorLogin}: ${c.body}`).join("\n\n");
+      void call(`/api/projects/${pid}/jira/issues`, "POST", { summary, description, commentId: root.id }).then(() => fill(true));
+    });
+    const link = el("button", "btn sm", "Link…"); link.type = "button";
+    link.addEventListener("click", () => {
+      const inp = el("input") as HTMLInputElement; inp.placeholder = "ABC-123"; inp.size = 9; inp.dataset.jiraKeyInput = "";
+      const go = () => { const k = inp.value.trim(); if (k) void call(`/api/projects/${pid}/jira/link`, "POST", { key: k, commentId: root.id }).then(() => fill(true)); };
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); ev.stopPropagation(); });
+      link.replaceWith(inp); inp.focus();
+    });
+    row.append(make, link);
+  });
+  fill(false);
+  return row;
+}
+
+/** The people a task can go to: the project's owner and members (cached per project). */
+let peopleFor: { id: string; logins: Promise<string[]> } | null = null;
+function people(projectId: string): Promise<string[]> {
+  if (peopleFor && peopleFor.id === projectId) return peopleFor.logins;
+  const logins = fetch(`/api/projects/${projectId}/members`, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : {})).then((j: { owner?: { login: string }; members?: { login: string }[] }) =>
+    Array.from(new Set([...(j.owner ? [j.owner.login] : []), ...(j.members || []).map((m) => m.login)])).sort()).catch(() => [] as string[]);
+  peopleFor = { id: projectId, logins }; return logins;
+}
+
+/** The thread's task row: Make task, or the assignee, state and due date with Remove task. */
+function taskRow(root: CommentRow, write: boolean): HTMLElement {
+  const row = el("div", "cmt-task"); row.dataset.task = root.task ? root.task.state : "";
+  const t = root.task;
+  if (!t) {
+    if (write) { const b = el("button", "btn sm", "Make task"); b.type = "button"; b.dataset.makeTask = ""; b.addEventListener("click", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { state: "todo" } }); }); row.append(el("span", "lbl", "Task"), b); }
+    return row;
+  }
+  const state = document.createElement("k-select") as unknown as HTMLSelectElement; state.dataset.taskState = ""; state.disabled = !write;
+  for (const [v, l] of TASK_STATES) { const o = el("option", "", l) as HTMLOptionElement; o.value = v; o.selected = v === t.state; state.appendChild(o); }
+  state.addEventListener("change", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { state: state.value } }); });
+  const who = document.createElement("k-select") as unknown as HTMLSelectElement; who.dataset.taskAssignee = ""; who.disabled = !write;
+  const none = el("option", "", "Unassigned") as HTMLOptionElement; none.value = ""; who.appendChild(none);
+  if (t.assignee) { const o = el("option", "", t.assignee) as HTMLOptionElement; o.value = t.assignee; o.selected = true; who.appendChild(o); }
+  const pid = project()?.projectId as string | undefined;
+  if (pid && write) void people(pid).then((list) => { for (const l of list) if (l !== t.assignee) { const o = el("option", "", l) as HTMLOptionElement; o.value = l; who.appendChild(o); } });
+  who.addEventListener("change", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { assignee: who.value } }); });
+  const due = el("input") as HTMLInputElement; due.type = "date"; due.value = t.due || ""; due.dataset.taskDue = ""; due.disabled = !write;
+  due.addEventListener("change", () => { void call(`/api/comments/${root.id}`, "PATCH", { task: { due: due.value } }); });
+  row.append(el("span", "lbl", "Task"), state, who, due);
+  if (write) { const x = el("button", "del", "Remove"); x.type = "button"; x.title = "Make it a plain comment again"; x.addEventListener("click", () => { void call(`/api/comments/${root.id}`, "PATCH", { clearTask: true }); }); row.appendChild(x); }
+  return row;
 }
 type Mm = [number, number];
 interface Me { id: number; login: string }
@@ -189,15 +271,36 @@ export function drawComments(): void {
 
 export function centerOn(xMm: number, yMm: number): void {
   const w = worldEl.clientWidth, h = (w * mmH()) / mmW();
-  E.panX = stageEl.clientWidth / 2 - ((xMm - mmX0()) / mmW()) * w * E.zoom;
-  E.panY = stageEl.clientHeight / 2 - ((yMm - mmY0()) / mmH()) * h * E.zoom;
+  const v = docToView(xMm, yMm);   // where the flipped or turned view draws it
+  E.panX = stageEl.clientWidth / 2 - ((v[0] - mmX0()) / mmW()) * w * E.zoom;
+  E.panY = stageEl.clientHeight / 2 - ((v[1] - mmY0()) / mmH()) * h * E.zoom;
+  applyView();
+}
+
+/**
+ * EDA_DRAW_FRAME::FocusOnLocation( pos, allowScroll ): the view is centred on the point only when it is near the edge
+ * of the viewport, off it, or under one of the dialogs (their client rectangles), and then onto the area the dialogs
+ * leave free; the zoom is kept.
+ */
+export function focusOnLocation(xMm: number, yMm: number, allowScroll: boolean, dialogs: { left: number; top: number; width: number; height: number }[] = []): void {
+  focusView(xMm, yMm, allowScroll, dialogs);
+  setCrossHairCursorPosition(xMm, yMm);   // SetCrossHairCursorPosition( aPos ), scrolled or not
+}
+function focusView(xMm: number, yMm: number, allowScroll: boolean, dialogs: { left: number; top: number; width: number; height: number }[]): void {
+  if (!allowScroll) return;
+  const w = worldEl.clientWidth, h = (w * mmH()) / mmW(), sr = stageEl.getBoundingClientRect();
+  const sx = E.panX + ((xMm - mmX0()) / mmW()) * w * E.zoom, sy = E.panY + ((yMm - mmY0()) / mmH()) * h * E.zoom;
+  const to = focusScreenPoint([sx, sy], { w: stageEl.clientWidth, h: stageEl.clientHeight }, dialogs.map((r) => ({ x: r.left - sr.left, y: r.top - sr.top, w: r.width, h: r.height })));
+  if (!to) return;
+  E.panX += to[0] - sx; E.panY += to[1] - sy;
   applyView();
 }
 
 function panelAt(xMm: number, yMm: number): void {
   const wr = worldEl.getBoundingClientRect(), sr = stageEl.getBoundingClientRect();
-  const px = wr.left - sr.left + ((xMm - mmX0()) / mmW()) * wr.width;
-  const py = wr.top - sr.top + ((yMm - mmY0()) / mmH()) * wr.height;
+  const v = docToView(xMm, yMm);
+  const px = wr.left - sr.left + ((v[0] - mmX0()) / mmW()) * wr.width;
+  const py = wr.top - sr.top + ((v[1] - mmY0()) / mmH()) * wr.height;
   panel.classList.add("open");
   const pw = panel.offsetWidth || 320, ph = panel.offsetHeight || 200;
   // beside the pin, on whichever side has the room
@@ -272,6 +375,8 @@ export function showThread(rootId: number, keepPlace = false): void {
     const what = root.anchor.kind === "net" ? `Net ${root.anchor.label || root.anchor.id}` : root.anchor.label || "The item";
     panel.appendChild(el("div", "cmt-gone", `${what} is no longer on this ${E.DOC_TYPE === "kicad_sch" ? "sheet" : "board"}. The thread stays where it was.`));
   }
+  panel.appendChild(taskRow(root, write));
+  panel.appendChild(jiraRow(root, thread, write));
   const listEl = el("div", "cmt-list");
   for (const c of thread) {
     const item = el("div", "cmt-item"); item.dataset.comment = String(c.id);

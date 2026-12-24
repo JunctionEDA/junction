@@ -222,7 +222,7 @@ bool DIFF_PAIR::BuildInitial( const DP_GATEWAY& aEntry, const DP_GATEWAY& aTarge
 
     int              mask = aEntry.AllowedAngles() | DIRECTION_45::ANG_STRAIGHT | DIRECTION_45::ANG_OBTUSE;
     auto             dbg = ROUTER::GetInstance()->GetInterface()->GetDebugDecorator();
-    wxString         failReason;
+    [[maybe_unused]] wxString failReason; // read only under DIFF_PLACER_EXTRA_VERBOSE
     bool             fail = false;
 
 #ifdef DIFF_PLACER_EXTRA_VERBOSE
@@ -1132,14 +1132,12 @@ static int minDimensionForPrimitive( const ITEM* aPrim )
         const BOX2I& bbox = shape->BBox();
         return std::min( bbox.GetWidth(), bbox.GetHeight() );
     }
-
-    return 0;
 }
 
 
 int DP_PRIMITIVE_PAIR::GetMinDimension() const
 {
-    if( !m_primN || !m_primN )
+    if( !m_primP || !m_primN )
         return 0;
 
     return std::min( minDimensionForPrimitive( m_primN ), minDimensionForPrimitive( m_primP ) );
@@ -1199,7 +1197,7 @@ bool commonParallelProjection( SEG p, SEG n, SEG &pClip, SEG& nClip )
 
     int64_t t[4] = { 0, p.TCoef( p.B ), p.TCoef( n_proj_p.A ), p.TCoef( n_proj_p.B ) };
     std::vector<int64_t> tv( t, t + 4 );
-    std::sort( tv.begin(), tv.end() ); // fixme: awful and disgusting way of finding 2 midpoints
+    std::stable_sort( tv.begin(), tv.end() ); // fixme: awful and disgusting way of finding 2 midpoints
 
     int64_t pLenSq = p.SquaredLength();
 
@@ -1239,8 +1237,17 @@ void DIFF_PAIR::CoupledSegmentPairs( COUPLED_SEGMENTS_VEC& aPairs,
  
     if ( aOverrideGapConstraint )
         gapConstraint = aOverrideGapConstraint.value();
-    else if( aUseGapConstraint )
+    else if( aUseGapConstraint && !m_dims.GapConstraint().IsNull() )
         gapConstraint = m_dims.GapConstraint();
+    else if( aUseGapConstraint && m_dims.Gap() >= 0 )
+    {
+        // A pair assembled from the board (TOPOLOGY::AssembleDiffPair, as the length tuner does)
+        // carries the gap it was measured at but no gap rule: the null rule read as "gap 0 ± 10 µm"
+        // and no segment of a real pair was coupled, so a pair never got a meander.  Its own gap
+        // is the one to recognise.
+        gapConstraint = DP_GAP_CONSTRAINT();
+        gapConstraint.SetOpt( m_dims.Gap() );
+    }
     
     double opt = gapConstraint.Opt();
 

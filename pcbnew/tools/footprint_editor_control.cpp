@@ -25,6 +25,7 @@
 
 #include <memory>
 
+#include <name_validation.h>
 #include <advanced_config.h>
 #include <string_utils.h>
 #include <pgm_base.h>
@@ -63,11 +64,15 @@
 #include <project_pcb.h>
 #include <view/view_controls.h>
 #include <widgets/appearance_controls.h>
+#include <widgets/mdw_member_index.h>
 #include <dialogs/dialog_kicad_diff.h>
 #include <diff_merge/fp_lib_differ.h>
 #include <diff_merge/pcb_diff_canvas_context.h>
 #include <diff_merge/pcb_geometry_extractor.h>
 #include <libraries/library_manager.h>
+#include <datasheet/dialog_datasheet_part.h>
+#include <datasheet/datasheet_part.h>
+#include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <wx/dirdlg.h>
 
 
@@ -144,6 +149,7 @@ bool FOOTPRINT_EDITOR_CONTROL::Init()
     ctxMenu.AddItem( ACTIONS::save,                   SELECTION_CONDITIONS::ShowAlways, 10 );
     ctxMenu.AddItem( ACTIONS::saveAs,                 libSelectedCondition || fpSelectedCondition, 10 );
     ctxMenu.AddItem( ACTIONS::revert,                 libSelectedCondition || libInferredCondition, 10 );
+    libraryTreeTool->AddTeamLibraryMenuItems( this, *m_menu, ctxMenu, libSelectedCondition );
 
     ctxMenu.AddSeparator( 10 );
     ctxMenu.AddItem( PCB_ACTIONS::cutFootprint,       fpSelectedCondition, 10 );
@@ -216,6 +222,9 @@ void FOOTPRINT_EDITOR_CONTROL::tryToSaveFootprintInLibrary( FOOTPRINT&    aFootp
             fpid.SetLibNickname( aTargetLib.GetLibNickname() );
             aFootprint.SetFPID( fpid );
 
+            // An empty new footprint is no edit to warn about, so the user's first real save warns instead
+            MDW_SILENT_SAVE silent;
+
             // Clear the modified flag only on a successful save, else the edits are silently
             // lost (issue #23850).
             if( m_frame->SaveFootprint( &aFootprint ) )
@@ -252,6 +261,9 @@ int FOOTPRINT_EDITOR_CONTROL::NewFootprint( const TOOL_EVENT& aEvent )
 
     canvas()->GetViewControls()->SetCrossHairCursorPosition( VECTOR2D( 0, 0 ), false );
     m_frame->AddFootprintToBoard( newFootprint );
+
+    // No file exists yet, so a baseline would read as a footprint changed on disk
+    m_frame->DiscardLoadBaseline();
 
     // Initialize data relative to nets and netclasses (for a new footprint the defaults are
     // used).  This is mandatory to handle and draw pads.
@@ -326,6 +338,71 @@ int FOOTPRINT_EDITOR_CONTROL::CreateFootprintFromWizard( const TOOL_EVENT& aEven
         wizard->Destroy();
     }
 
+    return 0;
+}
+
+
+int FOOTPRINT_EDITOR_CONTROL::CreateFootprintFromDatasheet( const TOOL_EVENT& aEvent )
+{
+    const LIB_ID        selected = m_frame->GetTargetFPID();
+    DATASHEET_PART_HOST host;
+
+    host.footprintEditor = true;
+    host.kiway = &m_frame->Kiway();
+
+    DIALOG_DATASHEET_PART dlg( m_frame, host );
+
+    if( dlg.ShowModal() != wxID_OK || dlg.GetFootprint().empty() )
+        return 0;
+
+    FOOTPRINT* newFootprint = nullptr;
+
+    try
+    {
+        PCB_IO_KICAD_SEXPR io;
+        static_assert( DATASHEET::FOOTPRINT_FILE_VERSION == SEXPR_BOARD_FILE_VERSION,
+                       "datasheet_part.h FOOTPRINT_FILE_VERSION follows SEXPR_BOARD_FILE_VERSION" );
+        BOARD_ITEM* parsed = io.Parse( wxString::FromUTF8( DATASHEET::FootprintFileText( dlg.GetFootprint() ) ) );
+
+        newFootprint = dynamic_cast<FOOTPRINT*>( parsed );
+
+        if( !newFootprint )
+            delete parsed;
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        m_frame->ShowInfoBarError( ioe.What() );
+        return 0;
+    }
+
+    if( !newFootprint )
+        return 0;
+
+    if( !m_frame->BeginNewFootprint( selected.GetLibNickname() ) )
+    {
+        delete newFootprint;
+        return 0;
+    }
+
+    newFootprint->SetParent( nullptr );
+    m_frame->CreateUnsavedFootprintTab();
+
+    canvas()->GetViewControls()->SetCrossHairCursorPosition( VECTOR2D( 0, 0 ), false );
+    m_frame->AddFootprintToBoard( newFootprint );
+    board()->BuildListOfNets();
+    newFootprint->SetPosition( VECTOR2I( 0, 0 ) );
+    newFootprint->ClearFlags();
+
+    m_frame->Zoom_Automatique( false );
+    m_frame->GetScreen()->SetContentModified();
+    m_frame->OnModify();
+
+    tryToSaveFootprintInLibrary( *newFootprint, selected );
+
+    m_frame->UpdateView();
+    canvas()->Refresh();
+    m_frame->Update3DView( true, true );
+    m_frame->SyncLibraryTree( false );
     return 0;
 }
 
@@ -479,7 +556,8 @@ int FOOTPRINT_EDITOR_CONTROL::DuplicateFootprint( const TOOL_EVENT& aEvent )
 
 int FOOTPRINT_EDITOR_CONTROL::RenameFootprint( const TOOL_EVENT& aEvent )
 {
-    LIBRARY_EDITOR_CONTROL* libTool   = m_toolMgr->GetTool<LIBRARY_EDITOR_CONTROL>();
+    LIB_ITEM_NAME_VALIDATOR    charValidator;
+    LIBRARY_EDITOR_CONTROL*    libTool   = m_toolMgr->GetTool<LIBRARY_EDITOR_CONTROL>();
     FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( &m_frame->Prj() );
 
     LIB_ID   fpID = m_frame->GetLibTree()->GetSelectedLibId();
@@ -498,27 +576,38 @@ int FOOTPRINT_EDITOR_CONTROL::RenameFootprint( const TOOL_EVENT& aEvent )
                     wxMessageBox( _( "Footprint must have a name." ) );
                     return false;
                 }
+                else if( LIB_ID::FixIllegalLibItemChars( newName ) != UTF8( newName ) )
+                {
+                    wxMessageBox( wxString::Format( _( "Footprint name may not contain '%s'." ),
+                                                    GetLibFilenameForbiddenCharsForDisplay() ) );
+                    return false;
+                }
 
                 // If no change, accept it without prompting
                 if( oldName != newName && adapter->FootprintExists( libraryName, newName ) )
                 {
                     msg = wxString::Format( _( "Footprint '%s' already exists in library '%s'." ),
-                                            newName, libraryName );
+                                            newName,
+                                            libraryName );
 
-                    KIDIALOG errorDlg( m_frame, msg, _( "Confirmation" ),
-                                       wxOK | wxCANCEL | wxICON_WARNING );
+                    KIDIALOG errorDlg( m_frame, msg, _( "Confirmation" ), wxOK | wxCANCEL | wxICON_WARNING );
                     errorDlg.SetOKLabel( _( "Overwrite" ) );
 
                     return errorDlg.ShowModal() == wxID_OK;
                 }
 
                 return true;
-            } ) )
+            },
+            &charValidator ) )
     {
         return 0;   // canceled by user
     }
 
     if( newName == oldName )
+        return 0;
+
+    // Renaming changes a released footprint, and replacing one removes it
+    if( m_frame->RefuseReleasedChange( fpID ) || m_frame->RefuseReleasedChange( LIB_ID( libraryName, newName ) ) )
         return 0;
 
     FOOTPRINT* footprint = nullptr;
@@ -901,7 +990,7 @@ int FOOTPRINT_EDITOR_CONTROL::OpenWithTextEditor( const TOOL_EVENT& aEvent )
 
     if( fullEditorName.IsEmpty() )
     {
-        wxMessageBox( _( "No text editor selected in KiCad. Please choose one." ) );
+        wxMessageBox( _( "No text editor selected in Junction. Please choose one." ) );
         return 0;
     }
 
@@ -1030,6 +1119,13 @@ void FOOTPRINT_EDITOR_CONTROL::editFootprintPropertiesFromLibrary( const LIB_ID&
     if( !libraryFootprint )
         return;
 
+    // The canvas lock only covers the footprint on screen, not one picked in the tree
+    if( m_frame->RefuseReleasedChange( aLibId ) )
+    {
+        delete libraryFootprint;
+        return;
+    }
+
     // Create a temporary board to hold the footprint (required by the dialog)
     std::unique_ptr<BOARD> tempBoard( new BOARD() );
 
@@ -1064,7 +1160,11 @@ void FOOTPRINT_EDITOR_CONTROL::editFootprintPropertiesFromLibrary( const LIB_ID&
 
     try
     {
-        adapter->SaveFootprint( libName, tempFootprint, true );
+        if( adapter->SaveFootprint( libName, tempFootprint, true ) == FOOTPRINT_LIBRARY_ADAPTER::SAVE_OK )
+        {
+            if( std::optional<LIBRARY_TABLE_ROW*> row = adapter->GetRow( libName ) )
+                MdwWarnLocalSave( m_frame, MDW_LIBRARY_TYPE::FOOTPRINT, **row );
+        }
 
         // Update the tree view
         wxDataViewItem treeItem = m_frame->GetLibTreeAdapter()->FindItem( oldFPID );
@@ -1283,9 +1383,12 @@ void FOOTPRINT_EDITOR_CONTROL::setTransitions()
     Go( &FOOTPRINT_EDITOR_CONTROL::NewFootprint,         PCB_ACTIONS::newFootprint.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::CreateFootprintFromWizard,
         PCB_ACTIONS::createFootprint.MakeEvent() );
+    Go( &FOOTPRINT_EDITOR_CONTROL::CreateFootprintFromDatasheet,
+        PCB_ACTIONS::createFootprintFromDatasheet.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::Save,                 ACTIONS::save.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::SaveAs,               ACTIONS::saveAs.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::Revert,               ACTIONS::revert.MakeEvent() );
+
     Go( &FOOTPRINT_EDITOR_CONTROL::DuplicateFootprint,   PCB_ACTIONS::duplicateFootprint.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::RenameFootprint,      PCB_ACTIONS::renameFootprint.MakeEvent() );
     Go( &FOOTPRINT_EDITOR_CONTROL::DeleteFootprint,      PCB_ACTIONS::deleteFootprint.MakeEvent() );

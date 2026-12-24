@@ -231,7 +231,7 @@ bool PCB_REFERENCE_IMAGE::Deserialize( const google::protobuf::Any& aContainer )
     kiapi::common::UnpackCustomProperties( refImage.custom_properties(), *this );
 
     m_referenceImage.SetOrientation( EDA_ANGLE( refImage.orientation().value_degrees(), DEGREES_T ) );
-    m_referenceImage.SetOpacity( refImage.opacity() );
+    m_referenceImage.SetOpacity( refImage.has_opacity() ? refImage.opacity() : 1.0 );
 
     return true;
 }
@@ -502,6 +502,6 @@ static struct PCB_REFERENCE_IMAGE_DESC
         // clang-format on
 
         // For future use
-        const wxString greyscale = _HKI( "Greyscale" );
+        [[maybe_unused]] const wxString greyscale = _HKI( "Greyscale" );
     }
 } _PCB_REFERENCE_IMAGE_DESC;

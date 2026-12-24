@@ -2,6 +2,7 @@
 import type { PcbCtx, Pt, TrackElem } from "./types";
 import { keysInText } from "../../../../shared/keys";
 import type { Ratline } from "./route-fix";
+import { engineHiddenIds, engineRoute } from "./engine-route";
 import { headVia, routeHaloClearance } from "./branch";
 import { settingsOf } from "./dialogs";
 import { drawDpRoute } from "./diffpair";
@@ -9,7 +10,7 @@ import { netClearance } from "./drc";
 import { viaNow } from "./edit-commands";
 import { drawShape, line, polyline, ring } from "./overlay";
 import { connLines } from "./select-move";
-import { CLEARANCE_MODE, HALO_COLOR, HALO_FILL_ALPHA, HALO_STROKE_ALPHA, K, RATSNEST, S, saturated } from "./state";
+import { CLEARANCE_MODE, HALO_COLOR, HALO_FILL_ALPHA, HALO_STROKE_ALPHA, K, S, ratsnestColor, saturated } from "./state";
 import { adjustColor, alphaOf } from "./overlay";
 import { color, layerOf, pt, widthOf } from "./util";
 
@@ -20,7 +21,7 @@ export function previewColor(layer: string, netKey?: string | null) {
 }
 /** PNS_KICAD_IFACE::DisplayRatline: the ratsnest colour (the net's when net colours are on) Brightened( 0.5 ), alpha + 0.4. */
 export function ratlineColor(netKey?: string | null) {
-  const base = (netKey && S.netColorMode && S.netColorMode !== "off" && S.ratsnestColors && S.ratsnestColors.get(netKey)) || RATSNEST;
+  const base = (netKey && S.netColorMode && S.netColorMode !== "off" && S.ratsnestColors && S.ratsnestColors.get(netKey)) || ratsnestColor();
   return adjustColor(base, 0.5, alphaOf(base) + 0.4);
 }
 const mode = () => (typeof S.trackClearance === "number" ? S.trackClearance : CLEARANCE_MODE.ROUTING_VIA);
@@ -68,6 +69,7 @@ export function previewOfNode(node: SNode): { layer: string; width: number; els:
 /** ROUTER::movePlacing's preview: the route's branch (ROUTER_PREVIEW_ITEM, layer colour at 0.8), the head (PNS_HEAD_TRACE, saturated). */
 export function drawRoute(c: CanvasRenderingContext2D, ctx: PcbCtx, px: number) {
   const rt = S.route;
+  if (engineRoute(rt)) return;   // drawEngineRoute shows what KiCad's router shows
   for (const st of rt!.stages) for (const op of st.ops) {
     const node = op.add || (op.set && op.node); if (!node) continue; const pv = previewOfNode(node); if (!pv) continue;
     if (pv.via) { drawViaPreview(c, pv.via.at, pv.via.size, pv.via.drill, px, 0.8); continue; }
@@ -96,7 +98,7 @@ export function drawRoute(c: CanvasRenderingContext2D, ctx: PcbCtx, px: number) 
 }
 /** What the board render leaves out while the route shows it elsewhere: items rewritten or removed on its branch, and those the shove pushed. */
 export function routeHiddenIds() {
-  const rt = S.route; if (!rt) return null; const out = new Set();
+  const rt = S.route; if (!rt) return null; if (engineRoute(rt)) return engineHiddenIds(); const out = new Set();
   for (const st of rt.stages) for (const op of st.ops) { if (op.set) out.add(op.set); if (op.del) out.add(op.del); }
   if (rt.shove) for (const id of rt.shove.preview.hidden) out.add(id);
   if (rt.loopHidden) for (const id of rt.loopHidden) out.add(id);

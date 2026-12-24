@@ -105,6 +105,35 @@ KIID::KIID( int null ) :
 }
 
 
+/// The forms boost::uuids::string_generator accepts: 32 hex digits, with a dash after the 4th, 6th, 8th and 10th
+/// byte or none, optionally in braces.
+static bool looksLikeUuid( const std::string& aString )
+{
+    size_t b = 0, e = aString.size();
+
+    if( e >= 2 && aString[0] == '{' && aString[e - 1] == '}' )
+    {
+        b = 1;
+        e -= 1;
+    }
+
+    const bool dashes = e - b == 36;
+
+    if( !dashes && e - b != 32 )
+        return false;
+
+    for( size_t i = b, k = 0; i < e; i++, k++ )
+    {
+        const bool dashAt = dashes && ( k == 8 || k == 13 || k == 18 || k == 23 );
+
+        if( dashAt ? aString[i] != '-' : !std::isxdigit( static_cast<unsigned char>( aString[i] ) ) )
+            return false;
+    }
+
+    return true;
+}
+
+
 KIID::KIID( const std::string& aString ) :
         m_uuid()
 {
@@ -132,11 +161,24 @@ KIID::KIID( const std::string& aString ) :
     }
     else
     {
-        try
+        // Only hand boost a string in a UUID's own shape: on an invalid one its string_generator throws, and in the
+        // wasm engine that throw stops the engine instead of reaching the catch below (a board written by a script
+        // with ids such as "edge").  Anything else gets a new random id, as the catch gives.
+        bool parsed = false;
+
+        if( looksLikeUuid( aString ) )
         {
-            m_uuid = stringGenerator( aString );
+            try
+            {
+                m_uuid = stringGenerator( aString );
+                parsed = true;
+            }
+            catch( ... )
+            {
+            }
         }
-        catch( ... )
+
+        if( !parsed )
         {
             // Failed to parse string representation; best we can do is assign a new
             // random one.
@@ -377,24 +419,10 @@ KIID_PATH::KIID_PATH( const wxString& aString )
 
 bool KIID_PATH::MakeRelativeTo( const KIID_PATH& aPath )
 {
-    KIID_PATH copy = *this;
-    clear();
+    if( !IsContainedWithin( aPath ) )
+        return false;
 
-    if( aPath.size() > copy.size() )
-        return false; // this path is not contained within aPath
-
-    for( size_t i = 0; i < aPath.size(); ++i )
-    {
-        if( copy.at( i ) != aPath.at( i ) )
-        {
-            *this = copy;
-            return false; // this path is not contained within aPath
-        }
-    }
-
-    for( size_t i = aPath.size(); i < copy.size(); ++i )
-        push_back( copy.at( i ) );
-
+    erase( begin(), begin() + aPath.size() );
     return true;
 }
 

@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <keepout_shapes.h>
 #include <atomic>
 #include <common.h>
 #include <board_design_settings.h>
@@ -97,6 +98,19 @@ bool DRC_TEST_PROVIDER_DISALLOW::Run()
 
                 return true;
             } );
+
+    // Shapes on a keep-out layer (Junction) stand for rule areas that allow no copper
+    for( ZONE* zone : KEEPOUT_SHAPES::Zones( board ) )
+    {
+        if( zone->GetDoNotAllowZoneFills() )
+            antiCopperKeepouts.push_back( zone );
+
+        if( zone->GetDoNotAllowTracks() )
+        {
+            for( PCB_LAYER_ID layer : zone->GetLayerSet() )
+                antiTrackKeepouts->Insert( zone, layer, CLEARANCE_CONSTRAINT );
+        }
+    }
 
     antiTrackKeepouts->Build();
 

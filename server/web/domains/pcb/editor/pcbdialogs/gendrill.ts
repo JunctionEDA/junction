@@ -14,7 +14,7 @@ import { fabContext, loadFab } from "../fab-outputs";
 import { loadBoardHeader } from "./board-setup";
 import { PLOT } from "./canvas";
 import { saveToBoard } from "./plot";
-import { deliver, docDir, loadPrefs, saveBlob, savePrefs } from "./plot-out";
+import { deliver, docDir, engineOutput, loadPrefs, saveBlob, savePrefs } from "./plot-out";
 import { bitmapButton, box, checkField, ensureCss, h, selectField, textField } from "./ui";
 
 interface DrillPrefs { gerber: boolean; mirror: boolean; minimal: boolean; merge: boolean; altOval: boolean; tenting: boolean; genMap: boolean; mapFormat: number; metric: boolean; zeros: number }
@@ -75,9 +75,15 @@ function show(fab: KiCadFabApi, ctx: ToolCtx, p: PlotParams, stored: PlotParams,
     if (!ctx.viewOnly && !PLOT().params.samePlotParams(stored, p)) { const t = Object.assign({}, p); void saveToBoard(t, version).then((ok) => { if (ok) Object.assign(stored, t); }); }
   };
   async function generate(): Promise<void> {
-    updateConfig();
+    updateConfig(); const engineLines: string[] = [];
     const fctx = await fabContext(); if (!fctx) return;
     try {
+      // KiCad Engine on: the desktop's own drill writer (JOB_EXPORT_PCB_DRILL), with this dialog's settings
+      const done = await engineOutput(fab, "drill", { format: rbGerber.checked ? "gerber" : "excellon", units: units.get() === 0 ? "mm" : "in", zero_format: ["decimal", "surpress_leading", "surpress_trailing", "keep_zeros"][zeros.get()] || "decimal",
+        "excellon.mirror_y": mirror.get(), "excellon.minimal_header": minimal.get(), "excellon.combine_pth_npth": merge.get(), "excellon.oval_drill_route": !altOval.get(),
+        drill_origin: origin.get() === 1 ? "plot" : "abs", generate_map: genMap.get(), map_format: ["postscript", "gerberx2", "dxf", "svg", "pdf"][mapFmt.get()] || "pdf", gerber_precision: p.gerberPrecision === 6 ? 6 : 5, generate_tenting: rbGerber.checked && tenting.get() },
+        "", `${fctx.projectName}-drill.zip`, (_sev, text) => { engineLines.push(text); say(engineLines.slice()); }, { dir: p.outputDirectory });
+      if (done !== null) return;
       const res = fab.drillJob(fctx, { format: rbGerber.checked ? "gerber" : "excellon", metric: units.get() === 0, zeros: ZEROS[zeros.get()], merge: merge.get(), minimalHeader: minimal.get(), mirrorY: mirror.get(),
         ovalMode: altOval.get() ? "g85" : "route", useAuxOrigin: origin.get() === 1, genDrill: true, genMap: genMap.get(), mapFormat: MAP_PLOT[mapFmt.get()] || 4, gerberPrecision: p.gerberPrecision, genTenting: rbGerber.checked && tenting.get(),
         outputDir: p.outputDirectory, boardDir: docDir() });

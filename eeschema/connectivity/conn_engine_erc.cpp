@@ -369,6 +369,19 @@ std::vector<BUS_NET_CONFLICT> ENGINE::BusNetConflicts() const
     return result;
 }
 
+/// A bus leaf's name without the outermost group prefix, the way named groups line up across a
+/// sheet boundary. Marked so it can't equal a plain member name.
+static wxString alignedName( const BUS_SCHEMA::LEAF& aLeaf )
+{
+    wxString name = wxS( "\x01" );
+
+    for( const wxString& prefix : aLeaf.groupPath )
+        name += prefix + wxS( "." );
+
+    return name + aLeaf.localName;
+}
+
+
 std::vector<BUS_BUS_CONFLICT> ENGINE::BusBusConflicts() const
 {
     wxASSERT( wxThread::IsMain() );
@@ -422,13 +435,22 @@ std::vector<BUS_BUS_CONFLICT> ENGINE::BusBusConflicts() const
                 position = fact->ports.front().position;
 
                 for( const auto& leaf : claim.schema->leaves )
+                {
                     leaves.insert( leaf.name );
+                    leaves.insert( alignedName( leaf ) );
+                }
 
                 continue;
             }
 
+            // Named groups align across a sheet boundary without their outermost prefix, so
+            // "A{MyBus}" on a sheet pin "testingA{MyBus}" shares members (KiCad #25634).
             if( std::ranges::any_of( claim.schema->leaves,
-                                     [&]( const BUS_SCHEMA::LEAF& leaf ) { return leaves.contains( leaf.name ); } ) )
+                                     [&]( const BUS_SCHEMA::LEAF& leaf )
+                                     {
+                                         return leaves.contains( leaf.name )
+                                                || leaves.contains( alignedName( leaf ) );
+                                     } ) )
             {
                 continue;
             }
@@ -764,9 +786,7 @@ std::vector<UNCONNECTED_PIN> ENGINE::UnconnectedPins() const
 
             if( island.value.dangling.at( pin.id ) == 0 )
             {
-                if( const auto found = auxiliary.NeighborsOf().find( { pin.id, key.inst } );
-                    found != auxiliary.NeighborsOf().end() )
-                    attached = std::ranges::any_of( found->second, contact );
+                attached = std::ranges::any_of( auxiliary.Neighbors( { pin.id, key.inst } ), contact );
 
                 for( const auto& [first, second] : island.value.ncContacts )
                 {
@@ -834,7 +854,9 @@ std::vector<LABEL_WIRE_CONFLICT> ENGINE::LabelWireConflicts() const
     wxASSERT( wxThread::IsMain() );
     std::map<std::pair<KIID_PATH, VECTOR2I>, LABEL_WIRE_CONFLICT, SHEET_POSITION_LESS> locations;
 
-    for( const auto& [key, neighbors] : m_published.Auxiliary().NeighborsOf() )
+    const auto& auxiliary = m_published.Auxiliary();
+
+    for( const auto& [key, island] : auxiliary.IslandOf() )
     {
         const auto& facts = m_inputs.InstanceScreenFacts( key.inst ).items;
         const ITEM_FACT* label = findFact( facts, key.item );
@@ -845,7 +867,7 @@ std::vector<LABEL_WIRE_CONFLICT> ENGINE::LabelWireConflicts() const
         const VECTOR2I position = label->ports.front().position;
         std::vector<KIID> wires;
 
-        for( const KIID& id : neighbors )
+        for( const KIID& id : auxiliary.Neighbors( key ) )
         {
             const ITEM_FACT* wire = findFact( facts, id );
 

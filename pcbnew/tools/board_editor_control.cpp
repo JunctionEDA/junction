@@ -25,6 +25,8 @@
 
 #include <algorithm>
 #include <collab/collab_stdlibs.h>
+#include <collab/pcb_collab_sync.h>
+#include <collab/pcb_collab_tool.h>
 #include <climits>
 #include <functional>
 #include <memory>
@@ -572,6 +574,13 @@ int BOARD_EDITOR_CONTROL::PageSettings( const TOOL_EVENT& aEvent )
                 } );
 
         m_frame->OnModify();
+
+        // The page settings are document content: send them to a live session.
+        if( PCB_COLLAB_TOOL* collabTool = m_toolMgr->GetTool<PCB_COLLAB_TOOL>() )
+        {
+            if( PCB_COLLAB_SYNC* sync = collabTool->GetSync() )
+                sync->SendDocProps();
+        }
     }
     else
     {
@@ -932,7 +941,7 @@ int BOARD_EDITOR_CONTROL::UpdateSchematicFromPCB( const TOOL_EVENT& aEvent )
     {
         DisplayErrorMessage( m_frame, _( "Cannot update schematic because Pcbnew is opened in "
                                          "stand-alone mode. In order to create or update PCBs "
-                                         "from schematics, you must launch the KiCad project "
+                                         "from schematics, you must launch the Junction project "
                                          "manager and create a project." ) );
         return 0;
     }

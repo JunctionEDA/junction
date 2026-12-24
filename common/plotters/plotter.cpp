@@ -32,6 +32,7 @@
  * is not handled here.
  */
 
+#include <cmath>
 #include <trigo.h>
 #include <eda_shape.h>
 #include <plotters/drill_markers.h>
@@ -166,7 +167,11 @@ void PLOTTER::Arc( const VECTOR2D& aStart, const VECTOR2D& aMid, const VECTOR2D&
     else
         angle.NormalizeNegative();
 
-    double radius = ( aStart - aCenter ).EuclideanNorm();
+    // The square root is exact to the last bit on every platform; hypot() (EuclideanNorm) is not, and the C
+    // libraries differ in that last bit, which a DXF file prints
+    VECTOR2D toStart = aStart - aCenter;
+    double   radius = std::sqrt( toStart.x * toStart.x + toStart.y * toStart.y );
+
     Arc( aCenter, startAngle, angle, radius, aFill, aWidth );
 }
 

@@ -8,17 +8,27 @@
 import type { Units } from "../../../../shared/store";
 import { angleText, messageText } from "../../../../shared/units";
 import { K, kid, kids, num, str, atOf, ptsOf } from "./state";
+import * as VM from "../../canvas/variant-model";
+import { unescapeText } from "../../canvas/text";
+import { ellipseLength } from "../../canvas/sexpr";
+import { root } from "../root";
 import { symbolPins, type SymPin } from "./autoplace";
+import { pinAltFunction } from "./pins";
 import { isPowerSymbol } from "./dom";
+import { symbolShownText } from "./annotate";
 import { spinOfNode } from "./autorotate";
 import { base64ToBytes, imageData, imageSize } from "./nodes";
 
 export interface MsgItem { title: string; value: string }
-export interface Connection { name: string; bus: boolean; netclass: string }
+export interface Connection { name: string; bus: boolean; netclass: string; /** the effective netclass's wire width, mm (SCH_JUNCTION::getEffectiveShape) */ wireWidth?: number; /** the bus aliases a bus group names, with their members */ aliases?: { name: string; members: string[] }[]; /** the committed net chain the net is on (GetNetChainForNet), "" or absent when none */ netChain?: string }
 export interface SchMsgOpts {
   units: Units;
   /** the human-readable path of the sheet on screen ("/" on the root, "/Sub/" below) */
   sheetPath?: string;
+  /** the root sheet's file name without its extension: PathHumanReadable( false ) starts with it */
+  rootName?: string;
+  /** the current design variant and the instance path of the sheet on screen (GetDNP( currentSheet, currentVariant )); the editor's when left out */
+  variant?: string; instancePath?: string | null;
   /** SCH_CONNECTIVITY::AppendConnectionInfo's source: the item's connection on this sheet (a pin by number) */
   connection?: (item: KItem, pin?: string) => Connection | null;
   /** KIUI::EllipsizeStatusText's width rule; the default only folds line breaks and tabs */
@@ -26,16 +36,15 @@ export interface SchMsgOpts {
   /** the image's PPI and pixel size (SCH_BITMAP), read by the caller from its data */
   imageInfo?: (item: KItem) => { ppi: number; px: [number, number] } | null;
 }
-export interface SchMsgSel { id: string; pin?: string; field?: string }
+export interface SchMsgSel { id: string; pin?: string; field?: string;
+  /** the item itself when it is not in the document: the one on the cursor (SetMsgPanel( item ) while placing) */
+  item?: KItem }
 
 const yes = (n: SNode | null | undefined): boolean => !!n && str(n[1]) !== "no";
 const flag = (node: SNode, key: string): boolean => { const k = kid(node, key); return k ? str(k[1] ?? "yes") !== "no" : node.includes(key); };
 
 /** UnescapeString: KiCad's {slash} / {dblquote} … escapes back to their characters. */
-export function unescapeString(s: string): string {
-  const MAP: Record<string, string> = { dblquote: '"', quote: "'", lt: "<", gt: ">", backslash: "\\", slash: "/", bar: "|", comma: ",", colon: ":", space: " ", dollar: "$", tab: "\t", return: "\n", brace: "{" };
-  return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in MAP ? MAP[k] : m));
-}
+export function unescapeString(s: string): string { return unescapeText(s); }
 
 // ---------------------------------------------------------------- text attributes (EDA_TEXT)
 function effects(node: SNode): SNode | null { return kid(node, "effects"); }
@@ -72,11 +81,30 @@ const ell = (s: string, o: SchMsgOpts): string => { const t = unescapeString(s).
 function connectionRows(item: KItem, o: SchMsgOpts, pin?: string): MsgItem[] {
   const c = o.connection ? o.connection(item, pin) : null; if (!c) return [];
   const out: MsgItem[] = [{ title: "Connection Name", value: unescapeString(c.name) }];
+  // "Bus Alias %s Members": one row per alias a bus group names, its members joined by spaces
+  if (c.bus) for (const a of c.aliases || []) out.push({ title: `Bus Alias ${a.name} Members`, value: a.members.join(" ") });
   if (!c.bus) out.push({ title: "Resolved Netclass", value: unescapeString(c.netclass || "Default") });
   return out;
 }
 
 // ---------------------------------------------------------------- symbols
+/** GetDNP( currentSheet, currentVariant ): the symbol's or sheet's DNP as the current variant has it on this sheet instance. */
+function dnpNow(doc: KDoc, node: SNode, o: SchMsgOpts): boolean {
+  const ed = root.CollabEditor as { currentVariant?: string; currentSheetPathOf?: () => string | null } | undefined;
+  const variant = o.variant !== undefined ? o.variant : String((ed && ed.currentVariant) || "");
+  if (!variant) return flag(node, "dnp");
+  const path = o.instancePath !== undefined ? o.instancePath : ed && ed.currentSheetPathOf ? ed.currentSheetPathOf() : null;
+  try { return VM.symbolFlagsForVariant(node, variant, path, doc.version).dnp; } catch (e) { return flag(node, "dnp"); }
+}
+/**
+ * LIB_SYMBOL::GetBodyStyleDescription: "Standard" / "Alternate" for De Morgan body styles, the library's own names
+ * for named ones ((body_styles "a" "b")), "?" otherwise.
+ */
+function bodyStyleDescription(lib: SNode | null, style: number): string {
+  const bs = lib ? kid(lib, "body_styles") : null, named = bs ? bs.slice(1).filter((x) => str(x) !== "demorgan").map((x) => str(x)) : [];
+  if (!bs || bs.slice(1).some((x) => str(x) === "demorgan")) { if (style === 2) return "Alternate"; if (style === 1) return "Standard"; return "?"; }
+  return style >= 1 && style <= named.length ? named[style - 1] : "?";
+}
 const fieldNode = (node: SNode, name: string): SNode | null => kids(node, "property").find((p) => str(p[1]) === name) || null;
 const fieldText = (node: SNode, name: string): string => { const f = fieldNode(node, name); return f ? str(f[2]) : ""; };
 function libOf(doc: KDoc, node: SNode): SNode | null {
@@ -108,7 +136,7 @@ function symbolRows(doc: KDoc, it: KItem, o: SchMsgOpts): MsgItem[] {
     if (flag(n, "exclude_from_sim")) m.push("Simulation");
     const bom = kid(n, "in_bom"); if (bom && str(bom[1]) === "no") m.push("BOM");
     const brd = kid(n, "on_board"); if (brd && str(brd[1]) === "no") m.push("Board");
-    if (flag(n, "dnp")) m.push("DNP");
+    if (dnpNow(doc, n, o)) m.push("DNP");
     if (m.length) out.push({ title: "Exclude from", value: m.join(", ") });
   };
   if (lib) {
@@ -124,7 +152,8 @@ function symbolRows(doc: KDoc, it: KItem, o: SchMsgOpts): MsgItem[] {
     const fp = ell(fieldText(n, "Footprint"), o);
     out.push({ title: "Footprint", value: fp || "<Unknown>" });
     const kw = fieldNode(lib, "ki_keywords");
-    out.push({ title: `Description: ${fieldText(n, "Description") || fieldText(lib, "Description")}`, value: `Keywords: ${kw ? str(kw[2]) : ""}` });
+    // the symbol's own Description field (GetField( FIELD_T::DESCRIPTION )->GetText()), the library's keywords
+    out.push({ title: `Description: ${fieldText(n, "Description")}`, value: `Keywords: ${kw ? str(kw[2]) : ""}` });
   } else {
     out.push({ title: "Reference", value: ref }, { title: "Value", value: ell(value, o) });
     excludes();
@@ -142,12 +171,15 @@ const PIN_ORIENT: Record<number, string> = { 0: "Right", 90: "Up", 180: "Left", 
 function pinRows(doc: KDoc, it: KItem, number: string, o: SchMsgOpts): MsgItem[] {
   const pin: SymPin | undefined = symbolPins(doc, it).find((p) => p.number === number); if (!pin) return [];
   const n = it.node, lib = libOf(doc, n), info = libUnitInfo(lib), out: MsgItem[] = [{ title: "Type", value: "Pin" }];
-  // SCH_ITEM::GetMsgPanelInfo: the parent symbol's unit and body style
-  const unit = kid(n, "unit") ? num(kid(n, "unit")![1], 1) : 1;
-  if (info.units > 1) out.push({ title: "Unit", value: info.names.get(unit) || unitLetter(unit) });
-  if (info.styles > 1) { const bs = kid(n, "body_style") || kid(n, "convert"); const s = bs ? num(bs[1], 1) : 1; out.push({ title: "Body Style", value: s === 1 ? "Standard" : s === 2 ? "Alternate" : `Body style ${s}` }); }
-  out.push({ title: "Name", value: unescapeString(pin.name === "~" ? "" : pin.name) }, { title: "Number", value: pin.number === "~" ? "" : pin.number },
-    { title: "Type", value: PIN_TYPE[pin.type] || "Unspecified" }, { title: "Style", value: PIN_SHAPE[pin.shape || "line"] || "Line" },
+  // SCH_ITEM::GetMsgPanelInfo when the parent symbol has several units / body styles: the pin's own (the library
+  // pin's: 0 for a pin common to all), as GetUnitDisplayName( GetUnit(), false ) and GetBodyStyleDescription( GetBodyStyle(), true )
+  const unit = pin.unit !== undefined ? pin.unit : kid(n, "unit") ? num(kid(n, "unit")![1], 1) : 1;
+  if (info.units > 1) out.push({ title: "Unit", value: unit === 0 ? "All units" : info.names.get(unit) || unitLetter(unit) });
+  if (info.styles > 1) { const bs = kid(n, "body_style") || kid(n, "convert"), style = pin.bodyStyle !== undefined ? pin.bodyStyle : bs ? num(bs[1], 1) : 1; out.push({ title: "Body Style", value: style === 0 ? "All body styles" : bodyStyleDescription(lib, style) }); }
+  // SCH_PIN::GetShownName / GetType / GetShape: the assigned alternate function's when the pin has one
+  const alt = pinAltFunction(doc, it, number), name = alt ? alt.name : pin.name, type = alt ? alt.type : pin.type, shape = alt ? alt.shape : pin.shape || "line";
+  out.push({ title: "Name", value: unescapeString(name === "~" ? "" : name) }, { title: "Number", value: pin.number === "~" ? "" : pin.number },
+    { title: "Type", value: PIN_TYPE[type] || "Unspecified" }, { title: "Style", value: PIN_SHAPE[shape] || "Line" },
     { title: "Visible", value: pin.hidden ? "No" : "Yes" }, { title: "Length", value: len(pin.len, o) },
     { title: "Orientation", value: PIN_ORIENT[((Math.round(pin.libRot || 0) % 360) + 360) % 360] || "Right" },
     { title: it.ref || fieldText(n, "Reference"), value: unescapeString(fieldText(n, "Value")) });
@@ -222,6 +254,13 @@ function shapeRows(it: KItem, o: SchMsgOpts): MsgItem[] {
     case "bezier": { const p = pts(); out.push({ title: "Shape", value: "Curve" }, { title: "Length", value: len(bezierLength(p), o) }); break; }
     case "rectangle": { const [, , w, h] = boxOf(n); out.push({ title: "Shape", value: "Rectangle" }, { title: "Width", value: len(Math.abs(w), o) }, { title: "Height", value: len(Math.abs(h), o) }); break; }
     case "polyline": out.push({ title: "Shape", value: "Polygon" }, { title: "Points", value: String(pts().length) }); break;
+    case "ellipse": case "ellipse_arc": {
+      const v = (k: string) => num((kid(n, k) || [])[1], 0);
+      out.push({ title: "Shape", value: it.kind === "ellipse" ? "Ellipse" : "Elliptical Arc" }, { title: "Length", value: len(ellipseLength(n), o) },
+        { title: "Major Radius", value: len(v("major_radius"), o) }, { title: "Minor Radius", value: len(v("minor_radius"), o) }, { title: "Rotation", value: angleText(v("rotation_angle")) });
+      if (it.kind === "ellipse_arc") out.push({ title: "Start Angle", value: angleText(v("start_angle")) }, { title: "End Angle", value: angleText(v("end_angle")) });
+      break;
+    }
     default: break;
   }
   out.push(...strokeRows(n, o));
@@ -246,20 +285,26 @@ function lineRows(it: KItem, o: SchMsgOpts): MsgItem[] {
   // a wire or bus whose own style is DEFAULT draws in its netclass's style (GetEffectiveLineStyle differs)
   if ((it.kind === "wire" || it.kind === "bus") && st.type === "default") out.push({ title: "Line Style", value: "from netclass" });
   else out.push(...strokeRows(n, o, true, false));
-  if (it.kind === "wire" || it.kind === "bus") out.push(...connectionRows(it, o));
+  if (it.kind === "wire" || it.kind === "bus") {
+    out.push(...connectionRows(it, o));
+    // the net's chain, after the connection info
+    const c = o.connection ? o.connection(it) : null;
+    if (c && c.netChain) out.push({ title: "Net Chain", value: unescapeString(c.netChain) });
+  }
   return out;
 }
 
-function sheetRows(it: KItem, o: SchMsgOpts): MsgItem[] {
+function sheetRows(doc: KDoc, it: KItem, o: SchMsgOpts): MsgItem[] {
   const n = it.node, name = fieldText(n, "Sheetname") || fieldText(n, "Sheet name"), file = fieldText(n, "Sheetfile") || fieldText(n, "Sheet file");
   const out: MsgItem[] = [{ title: "Sheet Name", value: ell(name, o) }];
-  if (o.sheetPath !== undefined) { const base = o.sheetPath.endsWith("/") ? o.sheetPath : o.sheetPath + "/"; out.push({ title: "Hierarchical Path", value: `${base}${name}/` }); }
+  // PathHumanReadable( false, true ): the root file's name, the sheet names down to this one, no trailing separator
+  if (o.sheetPath !== undefined) { const base = o.sheetPath.endsWith("/") ? o.sheetPath : o.sheetPath + "/"; out.push({ title: "Hierarchical Path", value: `${o.rootName || ""}${base}${name}` }); }
   out.push({ title: "File Name", value: ell(file, o) });
   const m: string[] = [];
   if (flag(n, "exclude_from_sim")) m.push("Simulation");
   const bom = kid(n, "in_bom"); if (bom && str(bom[1]) === "no") m.push("BOM");
   const brd = kid(n, "on_board"); if (brd && str(brd[1]) === "no") m.push("Board");
-  if (flag(n, "dnp")) m.push("DNP");
+  if (dnpNow(doc, n, o)) m.push("DNP");
   if (m.length) out.push({ title: "Exclude from", value: m.join(", ") });
   return out;
 }
@@ -285,7 +330,7 @@ export function imageInfoOf(node: SNode): { ppi: number; px: [number, number] } 
  * (`sel.pin`), a symbol or sheet field (`sel.field`) or any other schematic item.  [] when it shows nothing.
  */
 export function msgPanelInfo(doc: KDoc, sel: SchMsgSel, o: SchMsgOpts): MsgItem[] {
-  const it = doc.items.get(sel.id); if (!it) return [];
+  const it = sel.item || doc.items.get(sel.id); if (!it) return [];
   if (sel.pin !== undefined && it.kind === "symbol") return pinRows(doc, it, sel.pin, o);
   if (sel.field !== undefined) return fieldRows(it, sel.field, o);
   switch (it.kind) {
@@ -295,11 +340,14 @@ export function msgPanelInfo(doc: KDoc, sel: SchMsgSel, o: SchMsgOpts): MsgItem[
     case "label": case "global_label": case "hierarchical_label": case "directive_label": case "netclass_flag": return labelRows(it, o);
     case "text": return textRows(it, o);
     case "text_box": return textBoxRows(it, o);
-    case "rectangle": case "circle": case "arc": case "bezier": return shapeRows(it, o);
-    case "sheet": return sheetRows(it, o);
+    case "rectangle": case "circle": case "arc": case "bezier": case "ellipse": case "ellipse_arc": return shapeRows(it, o);
+    case "sheet": return sheetRows(doc, it, o);
     case "junction": {
       const d = kid(it.node, "diameter"), dia = d && num(d[1], 0) > 0 ? num(d[1]) : (doc as KDoc & { schSettings?: { junctionDiameter?: number } }).schSettings?.junctionDiameter ?? 0.9144;
-      return [{ title: "Junction", value: "" }, { title: "Size", value: len(dia, o) }, ...connectionRows(it, o)];
+      // SCH_JUNCTION::getEffectiveShape: at least 170 % of the connected wire's width, unless the diameter is 1 IU ("do not draw")
+      const c = o.connection ? o.connection(it) : null, ww = c && c.wireWidth ? Math.trunc(Math.round(c.wireWidth * 1e4) * 1.7) / 1e4 : 0;
+      const eff = Math.round(dia * 1e4) === 1 ? dia : Math.max(dia, ww);
+      return [{ title: "Junction", value: "" }, { title: "Size", value: len(eff, o) }, ...connectionRows(it, o)];
     }
     case "bus_entry": return [{ title: "Bus Entry Type", value: "Wire" }, ...connectionRows(it, o)];
     case "image": {
@@ -327,18 +375,32 @@ export function ellipsizeMenuText(s: string): string {
  * menu (SELECTION_TOOL::doSelectionMenu), from sch_line.cpp, sch_symbol.cpp, sch_label.cpp, sch_shape.cpp, sch_sheet.cpp …
  * `field` names a symbol / sheet field (SCH_FIELD::GetItemDescription), `pin` a symbol pin by number.
  */
-export function itemDescription(doc: KDoc, id: string, units: Units, sub?: { field?: string; pin?: string }): string {
+export function itemDescription(doc: KDoc, id: string, units: Units, sub?: { field?: string; pin?: string }, full = false): string {
   const it = doc.items.get(id); if (!it) return "";
-  const n = it.node, L = (mm: number) => messageText(mm, units, "sch", true), text = () => ellipsizeMenuText(str(n[1]));
+  const n = it.node, L = (mm: number) => messageText(mm, units, "sch", true);
+  // aFull: the text as GetShownText( FOR_GUI ) gives it (its variables resolved) in place of EllipsizeMenuText
+  const isLabel = it.kind === "label" || it.kind === "global_label" || it.kind === "hierarchical_label" || it.kind === "directive_label" || it.kind === "netclass_flag";
+  const shown = (t: string): string => unescapeString(isLabel ? K.labelShownText(it, t, doc) : it.kind === "symbol" ? K.expandDocVars(doc, symbolShownText(n, t)) : K.expandDocVars(doc, t));
+  const textOf = (t: string): string => (full ? shown(t) : ellipsizeMenuText(t));
+  const text = () => textOf(str(n[1]));
   if (sub && sub.field !== undefined) {
-    const f = fieldNode(n, sub.field), content = f ? ellipsizeMenuText(str(f[2])) : "";
+    const f = fieldNode(n, sub.field), content = f ? textOf(str(f[2])) : "";
     return content ? `Field ${unescapeString(sub.field)} '${content}'` : `Field ${unescapeString(sub.field)} (empty)`;
   }
   switch (it.kind) {
     case "symbol": {
       const libId = str((kid(n, "lib_id") || [])[1]), name = libId.slice(libId.indexOf(":") + 1);
       const ref = ellipsizeMenuText(it.ref || fieldText(n, "Reference"));
-      if (sub && sub.pin !== undefined) return `Symbol ${ref} Pin ${sub.pin}`;
+      if (sub && sub.pin !== undefined) {
+        // SCH_PIN::GetItemDescription: "Symbol %s %s" with "Pin %s [%s, %s, %s]" (no name: "[%s, %s]"; "Hidden pin …")
+        const number = sub.pin, pin = symbolPins(doc, it).find((p) => p.number === number);
+        const cur = unescapeString(it.ref || fieldText(n, "Reference"));
+        if (!pin) return `Symbol ${cur} Undefined library pin.`;
+        const alt = pinAltFunction(doc, it, number), nm = unescapeString(alt ? alt.name : pin.name === "~" ? "" : pin.name);
+        const ty = PIN_TYPE[alt ? alt.type : pin.type] || "Unspecified", sh = PIN_SHAPE[alt ? alt.shape : pin.shape || "line"] || "Line";
+        const shownNumber = pin.number === "~" ? "" : pin.number;
+        return `Symbol ${cur} ${pin.hidden ? "Hidden pin" : "Pin"} ${shownNumber} ${nm ? `[${nm}, ${ty}, ${sh}]` : `[${ty}, ${sh}]`}`;
+      }
       return `Symbol ${ref} [${ellipsizeMenuText(name)}]`;
     }
     case "wire": case "bus": case "polyline": {
@@ -357,12 +419,12 @@ export function itemDescription(doc: KDoc, id: string, units: Units, sub?: { fie
     case "hierarchical_label": return `Hierarchical Label '${text()}'`;
     case "directive_label": case "netclass_flag": {
       const f = kids(n, "property")[0]; if (!f) return "Directive Label";
-      const content = ellipsizeMenuText(str(f[2])), name = unescapeString(str(f[1]));
+      const content = textOf(str(f[2])), name = unescapeString(str(f[1]));
       return content ? `Directive Label [${name} ${content}]` : `Directive Label [${name} (empty)]`;
     }
     case "text": return `Graphic Text '${text()}'`;
     case "text_box": return `Text box '${text()}'`;
-    case "sheet": return `Hierarchical Sheet '${ellipsizeMenuText(fieldText(n, "Sheetname") || fieldText(n, "Sheet name"))}'`;
+    case "sheet": return `Hierarchical Sheet '${textOf(fieldText(n, "Sheetname") || fieldText(n, "Sheet name"))}'`;
     case "image": return "Image";
     case "rule_area": return "Schematic rule area";
     case "table": { const c = kid(n, "column_count"); return `${c ? num(c[1], 0) : 0} Column Table`; }

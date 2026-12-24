@@ -26,6 +26,7 @@
 #include <geometry/shape_arc.h>
 #include <geometry/shape_circle.h>
 #include <geometry/shape_line_chain.h>
+#include <geometry/shape_rect.h>
 #include <geometry/shape_segment.h>
 #include <geometry/shape_simple.h>
 #include <trigo.h>
@@ -838,6 +839,50 @@ BOOST_DATA_TEST_CASE( CollideSeg, boost::unit_test::data::make( arc_seg_collide_
     }
 }
 
+
+// A wider clearance brings in candidate points farther from the arc, but the reported
+// distance is still the closest one
+BOOST_AUTO_TEST_CASE( CollideSegReportsClosestCandidate )
+{
+    SHAPE_ARC arc( VECTOR2I( -1000000, 0 ), VECTOR2I( 0, 1000000 ), VECTOR2I( 1000000, 0 ), 400000 );
+    SEG       seg( VECTOR2I( -1000000, 1800000 ), VECTOR2I( 1000000, 1800000 ) );
+
+    int      narrowDist = -1;
+    int      wideDist = -1;
+    VECTOR2I narrowPoint;
+    VECTOR2I widePoint;
+
+    BOOST_REQUIRE( arc.Collide( seg, 700000, &narrowDist, &narrowPoint ) );
+    BOOST_REQUIRE( arc.Collide( seg, 1400000, &wideDist, &widePoint ) );
+
+    BOOST_CHECK_EQUAL( narrowDist, 600000 );
+    BOOST_CHECK_EQUAL( wideDist, narrowDist );
+    BOOST_CHECK_EQUAL( widePoint, narrowPoint );
+}
+
+
+// A closed or nearly closed arc is still a stroke of its own width, not just its centerline
+BOOST_AUTO_TEST_CASE( CollideSegAgainstStrokedFullCircle )
+{
+    // A full circle through three points, then an arc whose gap is smaller than the clearance
+    const SHAPE_ARC circle( VECTOR2I( 1000000, 0 ), VECTOR2I( -1000000, 0 ), VECTOR2I( 1000000, 0 ), 400000 );
+    const SHAPE_ARC nearlyClosed( VECTOR2I( 0, 0 ), VECTOR2I( 1000000, 0 ), EDA_ANGLE( 330.0, DEGREES_T ), 400000 );
+    const SEG       above( VECTOR2I( -1000000, 1800000 ), VECTOR2I( 1000000, 1800000 ) );
+
+    for( const SHAPE_ARC& arc : { circle, nearlyClosed } )
+    {
+        int dist = -1;
+
+        BOOST_REQUIRE( arc.Collide( above, 700000, &dist ) );
+        BOOST_CHECK_EQUAL( dist, 600000 );
+        BOOST_CHECK( !arc.Collide( above, 500000 ) );
+
+        // The middle stays hollow
+        BOOST_CHECK( !arc.Collide( SEG( VECTOR2I( -100000, 0 ), VECTOR2I( 100000, 0 ) ), 100000 ) );
+    }
+}
+
+
 struct ARC_DATA_MM
 {
     // Coordinates and dimensions in millimeters
@@ -986,6 +1031,28 @@ BOOST_DATA_TEST_CASE( CollideArc, boost::unit_test::data::make( arc_arc_collide_
     BOOST_CHECK_EQUAL( result_arc_to_chain, c.m_exp_result );
     BOOST_CHECK_EQUAL( result_chain_to_arc, c.m_exp_result );
     BOOST_CHECK_EQUAL( result_chain_to_chain, c.m_exp_result );
+}
+
+
+// KiCad #25395: an arc whose end lies inside a closed shape collides even when the curve never
+// crosses the shape's edge.
+BOOST_AUTO_TEST_CASE( ArcEndpointInsideClosedShapeCollides )
+{
+    SHAPE_ARC                arc( { 0, 0 }, { 413489, 82248 }, { 764000, 316500 }, 127000 );
+    SHAPE_RECT               rect( { 480750, 46500 }, 565500, 540000 );
+    const SHAPE_LINE_CHAIN   outline = rect.Outline();
+    const SHAPE_SIMPLE       polygon( outline );
+    SHAPE_CIRCLE             circle( { 764000, 316500 }, 270000 );
+
+    BOOST_CHECK( arc.Collide( &rect, 0, nullptr, nullptr ) );
+    BOOST_CHECK( arc.Collide( &outline, 0, nullptr, nullptr ) );
+    BOOST_CHECK( arc.Collide( &polygon, 0, nullptr, nullptr ) );
+    BOOST_CHECK( arc.Collide( &circle, 0, nullptr, nullptr ) );
+
+    // The reversed arc hits the same way.
+    SHAPE_ARC reversed = arc.Reversed();
+    BOOST_CHECK( reversed.Collide( &rect, 0, nullptr, nullptr ) );
+    BOOST_CHECK( reversed.Collide( &outline, 0, nullptr, nullptr ) );
 }
 
 
@@ -1711,6 +1778,46 @@ BOOST_AUTO_TEST_CASE( GetClearanceBeyondCutoff )
     const SHAPE_SEGMENT b( VECTOR2I( 1500000000, 0 ), VECTOR2I( 1500000000, 0 ) );
 
     BOOST_CHECK_EQUAL( a.GetClearance( &b ), std::numeric_limits<int>::max() );
+}
+
+
+// A rectangle that swallows the arc collides, however far away its outline is
+BOOST_AUTO_TEST_CASE( CollideArcInsideSolidRectangle )
+{
+    SHAPE_RECT      rect( VECTOR2I( -1000000, -1000000 ), 2000000, 2000000 );
+    const SHAPE_ARC arc( VECTOR2I( -250000, 0 ), VECTOR2I( 0, 250000 ), VECTOR2I( 250000, 0 ), 200000 );
+
+    int      actual = -1;
+    VECTOR2I location;
+
+    BOOST_REQUIRE( arc.SHAPE::Collide( &rect, 200000, &actual, &location ) );
+    BOOST_CHECK_EQUAL( actual, 0 );
+    BOOST_CHECK( rect.SHAPE::Collide( &arc, 200000 ) );
+
+    // The pushout has to clear the whole arc
+    VECTOR2I mtv;
+    BOOST_REQUIRE( arc.SHAPE::Collide( &rect, 200000, &mtv ) );
+    rect.Move( mtv );
+    BOOST_CHECK( !arc.SHAPE::Collide( &rect, 200000 ) );
+}
+
+
+// A rectangle buried in the arc's stroke overlaps it, even where the centerline misses
+BOOST_AUTO_TEST_CASE( CollideRectangleInsideArcStroke )
+{
+    const SHAPE_ARC arc( VECTOR2I( -250000, 0 ), VECTOR2I( 0, 250000 ), VECTOR2I( 250000, 0 ), 200000 );
+
+    // Stroke runs from radius 150000 to radius 350000, so both rectangles sit inside it
+    for( int radius : { 200000, 300000 } )
+    {
+        const SHAPE_RECT rect( VECTOR2I( -10000, radius - 10000 ), VECTOR2I( 10000, radius + 10000 ) );
+
+        int actual = -1;
+
+        BOOST_REQUIRE( arc.SHAPE::Collide( &rect, 0, &actual ) );
+        BOOST_CHECK_EQUAL( actual, 0 );
+        BOOST_CHECK( rect.SHAPE::Collide( &arc, 0 ) );
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -27,6 +27,9 @@ pub const VENDORS: [&str; 4] = ["lcsc", "mouser", "digikey", "farnell"];
 
 pub struct VendorCfg {
     pub easyeda_url: String,
+    /// EasyEDA's Chinese site (JLCEDA): the same library behind another CDN, asked when
+    /// easyeda.com has turned the server away for a while
+    pub lceda_url: String,
     pub easyeda_models_url: String,
     pub jlcsearch_url: String,
     pub jlcpcb_url: String,
@@ -51,6 +54,7 @@ pub fn cfg() -> &'static VendorCfg {
     static CFG: OnceLock<VendorCfg> = OnceLock::new();
     CFG.get_or_init(|| VendorCfg {
         easyeda_url: env_url("EASYEDA_API_URL", "https://easyeda.com"),
+        lceda_url: env_url("LCEDA_API_URL", "https://lceda.cn"),
         easyeda_models_url: env_url("EASYEDA_MODELS_URL", "https://modules.easyeda.com"),
         jlcsearch_url: env_url("JLCSEARCH_URL", "https://jlcsearch.tscircuit.com"),
         jlcpcb_url: env_url("JLCPCB_API_URL", "https://jlcpcb.com"),
@@ -134,10 +138,10 @@ pub struct VendorErr {
 }
 
 impl VendorErr {
-    fn new(kind: ErrKind, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: ErrKind, message: impl Into<String>) -> Self {
         VendorErr { kind, message: message.into() }
     }
-    fn net(what: &str, e: reqwest::Error) -> Self {
+    pub(crate) fn net(what: &str, e: reqwest::Error) -> Self {
         let why = if e.is_timeout() { "timed out" } else if e.is_connect() { "could not be reached" } else { "did not answer properly" };
         VendorErr::new(ErrKind::Unreachable, format!("{what} {why}."))
     }
@@ -172,6 +176,28 @@ pub struct PartInfo {
     /// JLCPCB's assembly class for an LCSC part: "basic", "preferred" or "extended".
     pub assembly: String,
     pub lifecycle: String,
+    /// The factory lead time in weeks when the vendor gives one (Mouser LeadTime, DigiKey ManufacturerLeadWeeks,
+    /// Farnell stock.leastLeadTime in days); what a buyer waits once the stock is gone.
+    pub lead_weeks: Option<f64>,
+}
+
+/// A lead time as vendors word it ("12 Weeks", "84 Days", "12", 12) in weeks; `days` reads a bare number as days.
+pub fn lead_weeks_of(v: Option<&Value>, days: bool) -> Option<f64> {
+    let v = v?;
+    let (n, unit) = match v {
+        Value::Number(n) => (n.as_f64()?, String::new()),
+        Value::String(t) => {
+            let t = t.trim().to_ascii_lowercase();
+            let num: String = t.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+            (num.parse::<f64>().ok()?, t[num.len()..].trim().to_string())
+        }
+        _ => return None,
+    };
+    if !n.is_finite() || n <= 0.0 {
+        return None;
+    }
+    let w = if unit.starts_with("day") || (unit.is_empty() && days) { n / 7.0 } else { n };
+    Some((w * 10.0).round() / 10.0)
 }
 
 pub fn vendor_label(vendor: &str) -> &'static str {
@@ -394,19 +420,213 @@ async fn lcsc_index(q: &str, limit: usize) -> VResult<Vec<PartInfo>> {
     Ok(v.get("components").and_then(Value::as_array).map(|a| a.iter().filter_map(lcsc_from_index).collect()).unwrap_or_default())
 }
 
+// ------------------------------------------------------------------ EasyEDA's door
+
+/// EasyEDA's CDN turns a caller away (a bare 403) for about two minutes after some two dozen
+/// quick requests, and every person's lookups come from this one server.  So each EasyEDA host
+/// gets a budget per rolling two minutes, a refusal pauses that host (two minutes, doubling up
+/// to half an hour while it keeps refusing), and the background checks of the part choosers
+/// leave room for what a person is waiting on (opening a part).
+const DOOR_WINDOW: Duration = Duration::from_secs(120);
+/// Requests of the budget only a person's own lookups may use.
+const DOOR_RESERVED: usize = 6;
+
+/// Requests per host per two minutes (EASYEDA_BUDGET; the test rig raises it).
+fn door_budget() -> usize {
+    static B: OnceLock<usize> = OnceLock::new();
+    *B.get_or_init(|| std::env::var("EASYEDA_BUDGET").ok().and_then(|v| v.parse().ok()).filter(|&n| n > DOOR_RESERVED).unwrap_or(20))
+}
+
+/// The first pause after a refusal (EASYEDA_PAUSE_SECS; the test rig shortens it).
+fn first_pause() -> Duration {
+    static P: OnceLock<u64> = OnceLock::new();
+    Duration::from_secs(*P.get_or_init(|| std::env::var("EASYEDA_PAUSE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(120)))
+}
+
+#[derive(Default)]
+struct Door {
+    sent: std::collections::VecDeque<Instant>,
+    paused_until: Option<Instant>,
+    pause: Duration,
+}
+
+fn doors() -> &'static Mutex<[Door; 2]> {
+    static DOORS: OnceLock<Mutex<[Door; 2]>> = OnceLock::new();
+    DOORS.get_or_init(|| Mutex::new([Door::default(), Door::default()]))
+}
+
+tokio::task_local! {
+    /// Set while a part chooser's search checks which parts have drawings: such requests may
+    /// not use the budget kept for a person's own lookups.
+    pub static BACKGROUND_CHECK: bool;
+}
+
+fn background() -> bool {
+    BACKGROUND_CHECK.try_with(|b| *b).unwrap_or(false)
+}
+
+/// May host `i` be asked now?  Counts the request when it may.  Err: seconds until it may.
+fn door_enter(i: usize) -> Result<(), u64> {
+    let mut g = doors().lock().unwrap_or_else(|e| e.into_inner());
+    let d = &mut g[i];
+    let now = Instant::now();
+    if let Some(until) = d.paused_until {
+        if now < until {
+            return Err((until - now).as_secs().max(1));
+        }
+        d.paused_until = None;
+    }
+    while d.sent.front().is_some_and(|t| now.duration_since(*t) >= DOOR_WINDOW) {
+        d.sent.pop_front();
+    }
+    let cap = if background() { door_budget() - DOOR_RESERVED } else { door_budget() };
+    if d.sent.len() >= cap {
+        let oldest = *d.sent.front().expect("a full window has requests");
+        return Err((DOOR_WINDOW.saturating_sub(now.duration_since(oldest))).as_secs().max(1));
+    }
+    d.sent.push_back(now);
+    Ok(())
+}
+
+/// What host `i` answered: a refusal pauses it, anything else ends a pause streak.
+fn door_answered(i: usize, refused: bool) {
+    let mut g = doors().lock().unwrap_or_else(|e| e.into_inner());
+    let d = &mut g[i];
+    if refused {
+        d.pause = if d.pause.is_zero() { first_pause() } else { (d.pause * 2).min(Duration::from_secs(1800)) };
+        d.paused_until = Some(Instant::now() + d.pause);
+    } else {
+        d.pause = Duration::ZERO;
+    }
+}
+
+fn easyeda_hosts() -> [&'static str; 2] {
+    [cfg().easyeda_url.as_str(), cfg().lceda_url.as_str()]
+}
+
+const EASYEDA: &str = "EasyEDA (LCSC's drawing library)";
+
+fn busy(wait: u64) -> VendorErr {
+    VendorErr::new(
+        ErrKind::Unreachable,
+        format!("EasyEDA (LCSC's drawing library) is limiting how often it can be asked. Trying again in about {wait} s."),
+    )
+}
+
+/// One EasyEDA request, through whichever host's door is open (easyeda.com first).
+/// `send` builds the request for a host's base URL.  Returns the host index that answered.
+async fn easyeda_send(send: impl Fn(&str) -> reqwest::RequestBuilder) -> VResult<(usize, u16, String)> {
+    let mut wait = u64::MAX;
+    for (i, base) in easyeda_hosts().into_iter().enumerate() {
+        if let Err(w) = door_enter(i) {
+            wait = wait.min(w);
+            continue;
+        }
+        let resp = match send(base).send().await {
+            Ok(r) => r,
+            Err(e) => return Err(VendorErr::net(EASYEDA, e)),
+        };
+        let status = resp.status().as_u16();
+        let text = resp.text().await.map_err(|e| VendorErr::net(EASYEDA, e))?;
+        let refused = status == 403 || status == 429;
+        door_answered(i, refused);
+        if refused {
+            tracing::warn!(host = base, status, "EasyEDA turned the server away; pausing that host");
+            wait = wait.min(first_pause().as_secs().max(1));
+            continue;
+        }
+        return Ok((i, status, text));
+    }
+    Err(busy(if wait == u64::MAX { 120 } else { wait }))
+}
+
 /// EasyEDA's answer for one LCSC part: the `result` object, drawings included.
 pub async fn easyeda_component(lcsc_id: &str) -> VResult<Value> {
     let id = lcsc_id.trim().to_ascii_uppercase();
     if !is_lcsc_id(&id) {
         return Err(VendorErr::new(ErrKind::NotFound, "An LCSC part number looks like C8734."));
     }
-    let url = format!("{}/api/products/{id}/components", cfg().easyeda_url);
-    let (status, v) = read_json("EasyEDA (LCSC's drawing library)", http().get(&url).query(&[("version", "6.4.19.5")]).send().await).await?;
-    let result = v.get("result").cloned().unwrap_or(Value::Null);
-    if status == 404 || !result.is_object() || result.get("dataStr").is_none() {
-        return Err(VendorErr::new(ErrKind::NotFound, format!("LCSC has no part {id}, or no drawings for it.")));
+    let (host, status, text) = easyeda_send(|base| http().get(format!("{base}/api/products/{id}/components")).query(&[("version", "6.4.19.5")])).await?;
+    let v = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    let mut out = easyeda_result(&id, status, &v);
+    // The Chinese site lacks some of the international library: only easyeda.com's "not found" counts
+    if host != 0 {
+        if let Err(e) = &out {
+            if e.kind == ErrKind::NotFound {
+                out = Err(busy(120));
+            }
+        }
     }
-    Ok(result)
+    if let Err(e) = &out {
+        // what EasyEDA really said, so a refusal is never mistaken for "no drawings" again
+        let head: String = text.chars().take(200).collect();
+        tracing::warn!(part = %id, host, status, kind = ?e.kind, body = %head, "easyeda component lookup failed");
+    }
+    out
+}
+
+/// EasyEDA's library search lists at most about this many parts: a list this long may have
+/// left some out.
+pub const EASYEDA_LIST_CAP: usize = 30;
+
+/// The LCSC parts EasyEDA's library has drawings for, as its own library search finds them for
+/// `q` (one request lists them all, without the drawings): what the part choosers check their
+/// LCSC results against.  Remembered for six hours per search text.
+pub async fn easyeda_drawn(q: &str) -> VResult<std::collections::HashSet<String>> {
+    type Memo = std::collections::HashMap<String, (std::collections::HashSet<String>, Instant)>;
+    static MEMO: OnceLock<Mutex<Memo>> = OnceLock::new();
+    let key = q.trim().to_lowercase();
+    {
+        let g = MEMO.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((set, at)) = g.get(&key) {
+            if at.elapsed() < Duration::from_secs(6 * 3600) {
+                return Ok(set.clone());
+            }
+        }
+    }
+    let form = [("type", "3"), ("doctype[]", "2"), ("returnListStyle", "classifyarr"), ("wd", q.trim()), ("version", "6.4.19.5")];
+    let (_, status, text) = easyeda_send(|base| http().post(format!("{base}/api/components/search")).form(&form)).await?;
+    let v = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    let list = v.get("result").and_then(|r| r.get("lists")).and_then(|l| l.get("lcsc")).and_then(Value::as_array);
+    let Some(list) = list.filter(|_| status < 400) else {
+        let head: String = text.chars().take(200).collect();
+        tracing::warn!(status, body = %head, "easyeda library search failed");
+        return Err(VendorErr::new(ErrKind::Unreachable, format!("EasyEDA's library search answered {status}.")));
+    };
+    let set: std::collections::HashSet<String> = list
+        .iter()
+        .filter_map(|item| {
+            let n = item.get("lcsc").and_then(|l| l.get("number")).and_then(Value::as_str).map(str::to_string).or_else(|| {
+                item.get("dataStr").and_then(|d| d.get("head")).and_then(|h| h.get("c_para")).and_then(|c| c.get("Supplier Part")).and_then(Value::as_str).map(str::to_string)
+            })?;
+            let n = n.trim().to_ascii_uppercase();
+            is_lcsc_id(&n).then_some(n)
+        })
+        .collect();
+    let mut g = MEMO.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if g.len() > 2000 {
+        g.clear();
+    }
+    g.insert(key, (set.clone(), Instant::now()));
+    Ok(set)
+}
+
+/// What EasyEDA's answer means.  Only its own "not found" says the part has no drawings: a refusal
+/// (403/429 when it has had too many requests) or an answer without drawings is the service's bad
+/// moment, and must not be remembered or shown as "this part has none".
+fn easyeda_result(id: &str, status: u16, v: &Value) -> VResult<Value> {
+    let result = v.get("result").cloned().unwrap_or(Value::Null);
+    let code = int(v.get("code"));
+    if result.is_object() && result.get("dataStr").is_some_and(|d| !d.is_null()) {
+        return Ok(result);
+    }
+    if status == 404 || code == Some(404) || (status < 400 && v.get("success").and_then(Value::as_bool) == Some(false) && code.is_none()) {
+        return Err(VendorErr::new(ErrKind::NotFound, format!("LCSC has no drawings for {id}.")));
+    }
+    if status == 403 || status == 429 || code == Some(403) || code == Some(429) {
+        return Err(VendorErr::new(ErrKind::Unreachable, "EasyEDA (LCSC's drawing library) is refusing requests for a moment. Try again in a few minutes.".to_string()));
+    }
+    Err(VendorErr::new(ErrKind::Unreachable, format!("EasyEDA (LCSC's drawing library) gave no drawings for {id} (it answered {status}). Try again in a few minutes.")))
 }
 
 /// Part data out of EasyEDA's answer (it names the part, its maker, package, stock and price).
@@ -549,6 +769,7 @@ fn mouser_part(p: &Value) -> Option<PartInfo> {
         prices,
         attributes,
         lifecycle: s(p, "LifecycleStatus"),
+        lead_weeks: lead_weeks_of(p.get("LeadTime"), true),
         ..Default::default()
     })
 }
@@ -695,6 +916,7 @@ fn digikey_part(p: &Value) -> Option<PartInfo> {
         prices,
         attributes,
         lifecycle: nested("ProductStatus", "Status"),
+        lead_weeks: lead_weeks_of(p.get("ManufacturerLeadWeeks"), false),
         ..Default::default()
     })
 }
@@ -846,6 +1068,7 @@ fn farnell_part(p: &Value, store: &str) -> Option<PartInfo> {
         prices,
         attributes,
         lifecycle: s(p, "productStatus"),
+        lead_weeks: lead_weeks_of(p.get("stock").and_then(|st| st.get("leastLeadTime")), true),
         ..Default::default()
     })
 }
@@ -937,6 +1160,19 @@ pub async fn fetch_info(vendor: &str, keys: &Keys, id: &str) -> VResult<PartInfo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_lead_times() {
+        assert_eq!(lead_weeks_of(Some(&json!("12 Weeks")), true), Some(12.0));
+        assert_eq!(lead_weeks_of(Some(&json!("84 Days")), true), Some(12.0));
+        assert_eq!(lead_weeks_of(Some(&json!("14")), true), Some(2.0));
+        assert_eq!(lead_weeks_of(Some(&json!("14")), false), Some(14.0));
+        assert_eq!(lead_weeks_of(Some(&json!(26)), false), Some(26.0));
+        assert_eq!(lead_weeks_of(Some(&json!("")), true), None);
+        assert_eq!(lead_weeks_of(None, true), None);
+        let m = mouser_part(&json!({ "MouserPartNumber": "603-RC0402FR-0710KL", "LeadTime": "70 Days" })).unwrap();
+        assert_eq!(m.lead_weeks, Some(10.0));
+    }
 
     #[test]
     fn parses_prices_and_numbers() {
@@ -1075,5 +1311,24 @@ mod tests {
         assert_eq!(part.datasheet, "https://www.st.com/ds.pdf");
         assert_eq!(part.package, "48-LQFP");
         assert_eq!(part.lifecycle, "Active");
+    }
+}
+
+#[cfg(test)]
+mod easyeda_answer_tests {
+    use super::*;
+
+    #[test]
+    fn only_easyeda_s_own_not_found_means_no_drawings() {
+        let found = json!({ "success": true, "result": { "dataStr": { "head": {} } } });
+        assert!(easyeda_result("C1", 200, &found).is_ok());
+        let missing = json!({ "success": false, "code": 404, "message": "Component not found" });
+        assert_eq!(easyeda_result("C1", 200, &missing).unwrap_err().kind, ErrKind::NotFound);
+        assert_eq!(easyeda_result("C1", 404, &Value::Null).unwrap_err().kind, ErrKind::NotFound);
+        // a refusal, a challenge page or an empty answer is EasyEDA's bad moment, not "no drawings"
+        assert_eq!(easyeda_result("C1", 403, &Value::Null).unwrap_err().kind, ErrKind::Unreachable);
+        assert_eq!(easyeda_result("C1", 429, &Value::Null).unwrap_err().kind, ErrKind::Unreachable);
+        assert_eq!(easyeda_result("C1", 200, &Value::Null).unwrap_err().kind, ErrKind::Unreachable);
+        assert_eq!(easyeda_result("C1", 503, &Value::Null).unwrap_err().kind, ErrKind::Unreachable);
     }
 }

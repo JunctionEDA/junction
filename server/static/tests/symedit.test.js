@@ -22,7 +22,19 @@ const LIBS = ["eeschema/libs/4xxx.kicad_sym", "cli/sym_lib_test/Amplifier_Video.
 for (const rel of LIBS) {
   const f = path.join(QA, rel); if (!fs.existsSync(f)) continue;
   test("round trip is byte-identical: " + rel, () => {
-    const t = fs.readFileSync(f, "utf8"); const out = M.serializeLibrary(M.parseLibrary(t));
+    let t = fs.readFileSync(f, "utf8"); const out = M.serializeLibrary(M.parseLibrary(t));
+    // SCH_IO_KICAD_SEXPR_PARSER before 20250318 reads "~" as an empty field value / pin name / pin number, which the
+    // writer then writes as "": the library a KiCad save writes (canvas/legacy.ts)
+    const v = Number((/\(version (\d+)\)/.exec(t) || [])[1]) || 0;
+    if (v > 0 && v < 20250318) t = t.replace(/\((name|number) "~"/g, '($1 ""').replace(/(\(property "[^"]*") "~"/g, '$1 ""');
+    // formatLibraryHeader writes the header afresh: this build's generator_version (the one a new library carries)
+    const gv = /\(generator_version "[^"]*"\)/.exec(M.NEW_LIBRARY_TEXT)[0];
+    t = t.replace(/\(generator_version "[^"]*"\)/, gv);
+    // a library kept before 20251028 leaves the default (in_pos_files yes) out (SCH_IO_KICAD_SEXPR_LIB_CACHE::SaveSymbol)
+    if (v > 0 && v < 20251028) t = t.replace(/\n\t*\(in_pos_files yes\)/g, "");
+    // a body that needs a newer version than the stamp is saved at that version (formatLibrary), never an older one
+    const vo = Number((/\(version (\d+)\)/.exec(out) || [])[1]) || 0;
+    assert.ok(vo >= v, "the version is never lowered"); t = t.replace(/\(version \d+\)/, "(version " + vo + ")");
     if (out !== t) { let i = 0; while (out[i] === t[i]) i++; assert.fail("differs at " + i + ": " + JSON.stringify(t.slice(i - 40, i + 40)) + " vs " + JSON.stringify(out.slice(i - 40, i + 40))); }
   });
 }
@@ -38,12 +50,16 @@ test("prettify: short lists stay on one line, xy runs wrap, closing parens on th
   assert.ok(/\(pts\n\t+\(xy 0 0\) \(xy 1 1\)\n/.test(s), s);
   assert.ok(s.endsWith(")\n"));
 });
-test("saving orders symbols by inheritance depth, then name", () => {
+test("saving orders symbols as the desktop does: inheritance depth, then name", () => {
   const lib = M.emptyLibrary();
   const base = M.createSymbol(Object.assign(M.defaultNewSymbolProps(), { name: "Z_base" }));
   const kid = M.createSymbol(Object.assign(M.defaultNewSymbolProps(), { name: "A_kid" }), base);
   lib.symbols.set("A_kid", kid); lib.symbols.set("Z_base", base); lib.symbols.set("M", M.createSymbol(Object.assign(M.defaultNewSymbolProps(), { name: "M" })));
   assert.deepStrictEqual(M.saveOrder(lib), ["M", "Z_base", "A_kid"]);
+  assert.deepStrictEqual([...M.parseLibrary(M.serializeLibrary(lib)).symbols.keys()], ["M", "Z_base", "A_kid"]);
+  // a library KiCad wrote is already in that order: a save moves nothing
+  const again = M.parseLibrary(M.serializeLibrary(lib));
+  assert.deepStrictEqual(M.saveOrder(again), [...again.symbols.keys()]);
   assert.ok(M.isDerived(kid)); assert.strictEqual(M.parentNameOf(kid), "Z_base");
 });
 test("New Symbol: mandatory fields, unit count, De Morgan body styles, power flags", () => {

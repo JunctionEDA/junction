@@ -87,6 +87,11 @@ public:
     ///< while Copy Share Link answered "No collaboration session".
     bool sessionActive() const { return !m_docId.IsEmpty(); }
 
+    ///< The server's id of the joined board doc (an online board), empty when none.
+    const wxString& DocId() const { return m_docId; }
+    /// The online project the board belongs to ("" for a local board).
+    const wxString& ProjectId() const { return m_projectId; }
+
     // COLLAB_DOC_ADAPTER; all calls arrive on the UI thread.
     void OnPresenceChanged() override;
     void OnSessionStateChanged() override;
@@ -184,6 +189,7 @@ private:
     ///< Selection events only mark presence dirty; the timer tick throttles the send.
     int onSelectionChange( const TOOL_EVENT& aEvent );
 
+
     ///< 100 ms tick: join the board doc when the session is live, then send presence.
     void onTimer( wxTimerEvent& aEvent );
 
@@ -252,6 +258,11 @@ private:
 
     ///< The board's file name, relative to the project (forward slashes).
     wxString boardFile() const;
+
+    /// False while a board is being swapped in: the frame already holds the new board but the tool manager still
+    /// points at the old, deleted one until the view is rebuilt, and the load's progress dialog lets our timers run
+    /// in between.  Nothing may touch board() then.
+    bool boardIsCurrent() const;
 
     ///< Rebuild the remote-cursor overlay from the current peers and repaint.
     void rebuildOverlay();

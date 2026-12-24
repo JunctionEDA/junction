@@ -123,6 +123,29 @@ await shot(B, '06-symbol-on-the-other-client');
 const op = (await db.query(`SELECT changes::text AS c FROM ops WHERE doc_id = $1 ORDER BY seq DESC LIMIT 1`, [SCH])).rows[0].c;
 check('the op carries the library symbol and the vendor fields', op.includes('LCSC:STM32F103C8T6') && op.includes('lib_symbols') && op.includes('\\"LCSC\\" \\"C8734\\"') && op.includes('\\"MPN\\" \\"STM32F103C8T6\\"') && op.includes('LCSC:LQFP-48_L7.0-W7.0-P0.50-LS9.0-BL'));
 
+// ---------------------------------------------------------------- recently used parts
+await openDialog(A);
+await A.waitForSelector('#kp-recent tr.kp-row', { timeout: 8000 }).catch(() => {});
+check('the dialog lists the part just placed under Recently used', await A.locator('#kp-recent tr.kp-row[data-id="C8734"]').count() === 1, await A.locator('#kp-results').innerText().catch(() => ''));
+await shot(A, '06a-recently-used');
+await A.click('#kp-recent tr.kp-row[data-id="C8734"]').catch(() => {});
+await A.waitForFunction(() => { const t = document.querySelector('#kp-side .kp-mono'); return t && t.textContent === 'C8734'; }, null, { timeout: 8000 }).catch(() => {});
+check('a recent part opens like a search hit', (await A.locator('#kp-place').count()) === 1);
+await A.keyboard.press('Escape'); await A.waitForTimeout(300);
+// Place Symbols with an empty search box: the Vendors group lists the recent parts
+await A.evaluate(() => window.KiCadLibrary && window.KiCadLibrary.chooseSymbol ? void window.KiCadLibrary.chooseSymbol({}) : null).catch(() => {});
+if (!(await A.locator('.klib-dialog').count())) { await A.mouse.move(700, 450); await A.keyboard.press('a'); }
+await A.waitForSelector('.klib-dialog', { timeout: 8000 }).catch(() => {});
+await A.fill('.klib-dialog input[type=search], .klib-dialog .klib-filter input', '').catch(() => {});
+await A.waitForFunction(() => [...document.querySelectorAll('.klib-dialog .klib-row')].some((r) => /^Vendors \(LCSC/.test(r.textContent || '')), null, { timeout: 10000 }).catch(() => {});
+const vendorRow = A.locator('.klib-dialog .klib-row', { hasText: 'Vendors (LCSC' }).first();
+check('with an empty search the chooser shows the Vendors group', await vendorRow.count() === 1);
+await vendorRow.click().catch(() => {}); await A.keyboard.press('ArrowRight').catch(() => {}); await A.waitForTimeout(400);
+if (!(await A.locator('.klib-dialog .klib-row', { hasText: 'STM32F103C8T6' }).count())) { await vendorRow.dblclick().catch(() => {}); await A.waitForTimeout(400); }
+check('… holding the part placed lately', await A.locator('.klib-dialog .klib-row', { hasText: 'STM32F103C8T6' }).count() >= 1, await A.locator('.klib-dialog .klib-rows').innerText().catch(() => ''));
+await shot(A, '06b-chooser-recent');
+await A.keyboard.press('Escape'); await A.waitForTimeout(300);
+
 // ---------------------------------------------------------------- save to a library
 await openDialog(A); await search(A, 'C25804');
 await A.waitForFunction(() => { const t = document.querySelector('#kp-side .kp-mono'); return t && t.textContent === 'C25804'; });

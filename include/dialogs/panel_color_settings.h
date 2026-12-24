@@ -47,7 +47,7 @@ public:
 
     virtual wxString GetResetTooltip() const override
     {
-        return _( "Reset all colors in this theme to the KiCad defaults" );
+        return _( "Reset all colors in this theme to the defaults" );
     }
 
     bool Show( bool show ) override;
@@ -70,6 +70,12 @@ protected:
      * @param aCurrent is the filename of the current color theme (no extension)
      */
     void createThemeList( const wxString& aCurrent );
+
+    /**
+     * @return the registered theme behind a theme list entry, or nullptr for the separator and "New Theme...".
+     *         Another panel may reload the themes after the list is built, which leaves its stored pointers stale.
+     */
+    COLOR_SETTINGS* themeAt( int aIndex ) const;
 
     void createSwatch( int aLayer, const wxString& aName );
 

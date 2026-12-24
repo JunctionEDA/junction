@@ -47,7 +47,19 @@ struct KICOMMON_API COLLAB_PEER
     wxString       login;
     wxString       name;
     wxString       color;
+    /// The kind of client: "web" for a browser, "mcp" for an assistant working for the person,
+    /// otherwise a desktop editor.  One person's tabs and apps are grouped by userId; an
+    /// assistant is never folded into the person it works for.
+    wxString       kind;
     nlohmann::json state;   ///< empty/null when the peer has no live presence
+
+    /// When this session was first seen in the background (steady clock, ms), 0 while it is in
+    /// front.  A sender that says how long it has been away ("awayMs") is dated by that.
+    double         awaySinceMs = 0.0;
+
+    /// When the pointer last moved (steady clock, ms): of one person's sessions in front, only
+    /// the one they moved last draws a pointer.
+    double         movedAtMs = 0.0;
 
     /// Bumped each time a presence message brings this peer a state, so a reader can tell a
     /// fresh update (even one identical to the last: the sender saying it stopped) from the
@@ -211,8 +223,30 @@ public:
                  std::optional<long long> aBaseSeq, const nlohmann::json& aChanges );
     void RequestResync( const wxString& aDocId );
 
-    /// Remote peers of a document (never includes ourselves).
+    /// Remote peers of a document (never includes ourselves, nor our own other tabs and apps:
+    /// like Figma, a person never sees their own other sessions).
     const std::map<wxString, COLLAB_PEER>& Peers( const wxString& aDocId ) const;
+
+    /// A session of the signed-in person themselves (another tab, window or app), not an
+    /// assistant working for them.
+    bool IsOwnSession( const COLLAB_PEER& aPeer ) const;
+
+    /// The key one person's sessions share: their account, or the session itself for a guest
+    /// or an assistant.
+    static wxString PersonKey( const COLLAB_PEER& aPeer );
+
+    /// How many people are in a document: somebody with three tabs open is one, and a tab left
+    /// in the background for a long while is not counted.
+    size_t PeopleCount( const wxString& aDocId ) const;
+
+    /// Whether a session's pointer and selection are drawn: not a background tab of somebody who
+    /// is looking from another session, nor one that has been in the background for a while.
+    bool DrawsPeer( const wxString& aDocId, const wxString& aClientId ) const;
+
+    /// In the background this long, a session's pointer is no longer drawn.
+    static constexpr double AWAY_CURSOR_MS = 2.0 * 60'000.0;
+    /// In the background this long, a session no longer counts as somebody here.
+    static constexpr double AWAY_GONE_MS = 30.0 * 60'000.0;
 
     /**
      * The current project's docs array (from the server project json), so editors
@@ -284,6 +318,9 @@ private:
     wxString                          m_clientId;
     wxString                          m_selfColor;
     wxString                          m_selfLogin;
+    /// Date a peer's time in the background from its presence (see COLLAB_PEER::awaySinceMs).
+    static void notePeerAway( COLLAB_PEER& aPeer );
+
     long long                         m_selfUserId = 0;
     bool                              m_serverPings = false; ///< hello_ok offered "ping"
     double                            m_rttMs = 0.0;

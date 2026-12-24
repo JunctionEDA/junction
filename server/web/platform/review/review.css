@@ -124,6 +124,12 @@ button.cmt-anchor:hover { border-color: var(--blue); }
 .cmt-item .meta .acts button:hover { color: var(--blue); }
 .cmt-item .meta .acts button.del:hover { color: var(--err); }
 .cmt-item .cbody { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmt-taskchip { font-size: 11px; color: var(--ink-2); margin: 2px 0; }
+.cmt-taskchip[data-task-state="in_progress"] { color: var(--accent); }
+.cmt-task { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.cmt-task .lbl { color: var(--ink-3); font-weight: 600; margin-right: 2px; }
+.cmt-task select, .cmt-task input[type=date] { font: inherit; font-size: 12px; padding: 1px 4px; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-2); }
+.cmt-task[data-task="done"] select:first-of-type { color: var(--teal); }
 .cmt-form { flex: none; padding: 6px 10px 10px; }
 .cmt-form textarea, .cmt-item textarea { display: block; width: 100%; min-height: 52px; resize: vertical; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-2); color: var(--ink); padding: 6px; font: inherit; }
 .cmt-form textarea:focus, .cmt-item textarea:focus { outline: none; border-color: var(--blue); }

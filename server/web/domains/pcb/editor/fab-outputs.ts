@@ -11,6 +11,7 @@ import { E } from "./state";
 import { toast } from "./util";
 import { download, fileStem } from "./download";
 import { loadBoardHeader } from "./pcbdialogs/board-setup";
+import { openFabShare } from "./fab-share";
 import { box, checkField, h, note, openDialog, reportPanel, selectField, type Field, type ReportLine } from "./pcbdialogs/ui";
 
 export type FabFocus = "gerber" | "drill" | "placement" | "bom";
@@ -25,7 +26,9 @@ function fabGlobal(): KiCadFabApi | undefined { return (window as unknown as { K
 /** Fetch the writers once; the URL carries the same cache-busting version as the editor's own script. */
 export function loadFab(): Promise<KiCadFabApi> {
   // every plot starts here: the fonts of the open document's text are fetched first, so it is plotted in them
-  return Promise.all([loadFabScript(), (KiCadCanvas.loadFontsFor ? KiCadCanvas.loadFontsFor(E.kdoc).catch(() => undefined) : Promise.resolve())]).then(([fab]) => fab);
+  // and FreeType, which hints their glyphs as KiCad's (fab/freetype.ts); a plot without it is unhinted, not refused
+  const fab = loadFabScript().then((f) => (f.preloadHinter ? f.preloadHinter().catch(() => false) : Promise.resolve(false)).then(() => f));
+  return Promise.all([fab, (KiCadCanvas.loadFontsFor ? KiCadCanvas.loadFontsFor(E.kdoc).catch(() => undefined) : Promise.resolve())]).then(([f]) => f);
 }
 function loadFabScript(): Promise<KiCadFabApi> {
   const ready = fabGlobal(); if (ready && typeof ready.buildPackage === "function") return Promise.resolve(ready);
@@ -49,7 +52,13 @@ export async function fabContext(): Promise<FabContext | null> {
   const doc = boardDoc(); if (!doc) return null;
   let setup: FabContext["setup"] = null;
   try { const header = await loadBoardHeader(); setup = (header && header.setup) as FabContext["setup"]; } catch (e) { setup = null; }
-  return { doc: doc as unknown as FabContext["doc"], setup, projectName: fileStem().stem };
+  // a rigid-flex board (Place > Rigid-Flex) adds its regions, bends and flex stackups to the package
+  let rigidFlex: FabContext["rigidFlex"] = null;
+  try { const rf = (window as unknown as { PcbTools?: { rigidFlex?: { rigidFlexModel(d: unknown, pro: unknown): FabContext["rigidFlex"] } } }).PcbTools?.rigidFlex; rigidFlex = rf ? rf.rigidFlexModel(doc, E.proSettings) : null; } catch (e) { rigidFlex = null; }
+  // cavities and embedded parts (Place > Embedded Components), with the part heights the checks use
+  let embedded: FabContext["embedded"] = undefined;
+  try { const em = (window as unknown as { PcbTools?: { embedded?: { embeddedModel(d: unknown, pro: unknown): FabContext["embedded"] } } }).PcbTools?.embedded; if (em) embedded = em.embeddedModel(doc, E.proSettings); } catch (e) { embedded = undefined; }
+  return { doc: doc as unknown as FabContext["doc"], setup, projectName: fileStem().stem, rigidFlex, embedded };
 }
 
 const PRESET_KEY = "kicad.fab.preset";
@@ -120,6 +129,7 @@ function drawLayer(cv: HTMLCanvasElement, fab: KiCadFabApi, pkg: FabPackage, lay
 
 /** File → Fabrication Outputs → Gerbers / Drill Files / Component Placement / Bill of Materials. */
 export function openFabOutputs(focus: FabFocus = "gerber"): void {
+  window.dispatchEvent(new CustomEvent("kc:action", { detail: { id: "fabPackage" } }));   // the LED tutorial's last step watches for it
   if (!boardDoc()) { toast("Fabrication outputs are made from a board: open the PCB editor first"); return; }
   Promise.all([loadFab(), fabContext()]).then(([fab, ctx]) => { if (ctx) show(fab, ctx, focus); })
     .catch((e: unknown) => { console.warn(e); toast("The fabrication output writers could not be loaded"); });
@@ -287,6 +297,15 @@ function show(fab: KiCadFabApi, ctx: FabContext, focus: FabFocus): void {
     build(body, dialog) {
       applyPreset();
       dialog.okButton?.before(order);
+      // Share with Manufacturer: the package behind a link the fab opens without an account (fab-share.ts)
+      const share = h("button", { type: "button", class: "btn", "data-k": "fab-share", title: "A link to this package for the manufacturer, with a note; no account needed to open it" }, "Share with Manufacturer...") as HTMLButtonElement;
+      share.addEventListener("click", () => {
+        if (!pkg) return; const p = pkg; const s = p.summary;
+        openFabShare(async () => { const z = await fab.packageZip(p); return { name: z.name, data: z.data as Uint8Array }; },
+          { size: `${s.width.toFixed(2)} × ${s.height.toFixed(2)} mm`, copperLayers: s.copperLayers, holes: s.holes, slots: s.slots, parts: s.placed, bomLines: s.bomLines, preset: p.preset.name,
+            thickness: specs.thickness ? `${specs.thickness} mm` : undefined, finish: specs.finish || undefined });
+      });
+      order.before(share);
       const details = h("details", null, h("summary", null, "Board stackup"),
         note([specs.thickness && `${specs.thickness} mm board thickness`, specs.finish].filter(Boolean).join(" · ") || "Board thickness and finish are unspecified."),
         ...specs.layers.filter((l) => l.thickness !== null).map((l) => note([l.layer, l.material, `${l.thickness} mm`].filter(Boolean).join(" · "))));

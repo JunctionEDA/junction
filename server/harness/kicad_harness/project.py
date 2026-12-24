@@ -33,6 +33,7 @@ _SHAPE = {"output": "output", "power_out": "output", "input": "input", "power_in
           "open_collector": "bidirectional", "open_emitter": "bidirectional"}     # a global label's shape from the pin it stands on
 _GND_ROT = {"bottom": 0, "right": 90, "top": 180, "left": 270}
 _SUPPLY_ROT = {"top": 0, "left": 90, "bottom": 180, "right": 270}
+SCRATCH_X, SCRATCH_Y = 1524.0, 508.0      # where the sheet's blocks are drawn before they are packed onto the page (sheet.SCRATCH)
 _GROUND = re.compile(r"^(A|D|P)?(GND|VSS|VEE)|^GND|^-\d|^Earth", re.I)
 # names that read as a supply although KiCad's power library has no symbol for them; a measurement or control net named after one is not
 _SUPPLY = re.compile(r"^(\+.+|[AD]?V(DD|CC|BUS|BAT|BATT|SYS|IN|OUT|REF|IO|PP|AA|M|CORE|REG|USB|DC|MAIN|RTC|SPI)(_?[A-Z0-9+.]+)*)$")
@@ -126,12 +127,187 @@ class Project:
 
     def refusal(self) -> str:
         """The refusal as one message: what is wrong and that nothing was kept."""
-        return ("The layout was refused and nothing was drawn: a board with these faults is not shown to anyone. Fix what is named (in the placement where it says so) and run again; "
+        return ("The design was refused and nothing was drawn: a board or sheet with these faults is not shown to anyone. Fix what is named (in the placement or netlist where it says so) and run again; "
                 "use dry_run until nothing is refused.\n" + "\n".join("- " + r for r in self.refused[:12]) + (f"\n- and {len(self.refused) - 12} more" if len(self.refused) > 12 else ""))
 
     # ---- documents
     def documents(self) -> list:
         return [d["path"] for d in self._docs]
+
+    def bom_checks(self, boards: int = 1) -> dict:
+        """The bill of materials checks that need no vendor (Altium's ActiveBOM checks; get_bom over MCP adds the ones
+        that ask the vendors: obsolete, stock, package): parts with no vendor part or MPN, parts with no value, one part
+        number on lines with different values or footprints, and one value and footprint bought as several parts.
+        Returns {"lines", "parts", "checks": [{"code", "severity", "refs", "text"}]}."""
+        return self.transport.call("bom_checks", {"boards": boards})
+
+    # ---- KiCad's own exporters (the wasm engine: the code kicad-cli runs)
+    def kicad_export(self, format: str, path: str | None = None, document: str | None = None, **args) -> dict:
+        """One of KiCad's own exporters on the design as it is now: gerbers, drill, position, svg, pdf, dxf, ps,
+        ipc2581, ipc_d356, odb, gencad, specctra_dsn, idf, stats, stackup from the board; netlist (settings
+        {"format": "kicad", "xml", "orcadpcb2", "cadstar", "pads", "allegro", "spice" or "spicemodel"}), bom,
+        sch_pdf, sch_svg, sch_dxf, sch_ps from the schematic.  settings={...} overrides the exporter's options by
+        the names a KiCad jobset stores; layers="F.Cu,B.Cu" picks layers; variant names a design variant.  Online
+        it returns a download link (and the text of a small file); on a local project the files are written
+        beside it (or to path)."""
+        a = dict(args, format=format)
+        if document:
+            a["document"] = document
+        return _write_files(self, self.transport.call("kicad_export", a), path)
+
+    # ---- drawings (Draftsman): fabrication and assembly drawing documents, drawn from the board
+    def drawings(self, action: str = "list", **args) -> dict:
+        """The drawings tool as one call: action list, create, get, render, export, add, update, remove or add_sheet,
+        with that action's arguments (template, name, drawing, sheet, type, props, objects, id, ids, paper, dry_run).
+        list gives the drawings, templates and object types; most scripts use new_drawing() and drawing() instead."""
+        return self.transport.call("drawings", dict(args, action=action))
+
+    def new_drawing(self, template: str = "fabrication_assembly", name: str | None = None, title: str | None = None, paper: str | None = None) -> "Drawing":
+        """A new drawing laid out for the board from a template: fabrication (drill map with dimensions, drill table,
+        layer stack, section, notes), assembly (a view and BOM per populated side), fabrication_assembly, or blank."""
+        args = {"template": template}
+        if name:
+            args["name"] = name
+        if title is not None:
+            args["title"] = title
+        if paper:
+            args["paper"] = paper
+        r = self.drawings("create", **args)
+        return Drawing(self, r["created"])
+
+    def drawing(self, name: str | None = None) -> "Drawing":
+        """A drawing of the board by name or path (the only one when name is left out)."""
+        found = self.drawings("list")["drawings"]
+        if name is None:
+            if len(found) != 1:
+                raise HarnessError("Say which drawing: " + (", ".join(d["drawing"] for d in found) or "the board has none yet (new_drawing makes one)") + ".")
+            return Drawing(self, found[0]["drawing"])
+        q = name.lower().removesuffix(".jdrw")
+        for d in found:
+            if d["drawing"].lower().removesuffix(".jdrw") == q or d["name"].lower() == q:
+                return Drawing(self, d["drawing"])
+        raise HarnessError(f"There is no drawing {name!r}. The drawings: " + (", ".join(d["drawing"] for d in found) or "(none)") + ".")
+
+    def simulate(self, command: str | None = None, probes: list | None = None, **more) -> dict:
+        """Run the schematic through ngspice, as the MCP simulate tool does (an online project: over MCP or inside
+        run_python; local files have no simulator).  command is the analysis line (".tran 10u 20m"); more takes the
+        tool's other arguments: netlist, step, fft, monte_carlo, smoke, optimize."""
+        args = {k: v for k, v in {"command": command, "probes": probes, **more}.items() if v is not None}
+        args["plot"] = False
+        return self.transport.call("simulate", args)
+
+    def simulink(self, path: str | None = None, probes: list | None = None, inputs: list | None = None, model: str | None = None) -> dict:
+        """Co-simulation with MATLAB Simulink: the circuit as a MATLAB script that builds it as a Simscape subsystem,
+        the probes' nets (["out"] or ["V(out)"]) as outports and the sources in inputs (["V1"]) driven by inports.
+        Written to `path` when given.  Returns {"file", "script", "blocks", "outputs", "inputs", "skipped"}."""
+        args = {k: v for k, v in {"export": "simulink", "probes": probes, "inputs": inputs, "model": model}.items() if v is not None}
+        r = self.transport.call("simulate", args)
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(r["script"])
+        return r
+
+    def optimize(self, params: list, goals: list, command: str | None = None, max_runs: int = 60, **more) -> dict:
+        """The simulator's Optimizer: move part values (by reference) or .param values inside bounds until the goals
+        are met, then the nearest standard values.  params=[{"name": "R2", "min": "1k", "max": "100k", "series": "E96"}],
+        goals=[{"measure": "vout", "target": 3.3}] (a .meas name or a probe figure such as "V(out).end"; or
+        "minimize"/"maximize": True).  Returns {"best": {"values", "measures"}, "ideal", "start", "runs", ...};
+        nothing in the design changes: set the values with sch.set(ref, value=...) afterwards."""
+        return self.simulate(command, optimize={"params": params, "goals": goals, "max_runs": max_runs}, **more).get("optimize")
+
+    # ---- lifecycle (online projects): releases, requirements, part and block revisions, where used
+    def _online(self, what: str) -> None:
+        if getattr(self.transport, "kind", "") == "local":
+            raise HarnessError(f"{what} are kept on the Junction server: open the project online (over MCP or in run_python).")
+
+    def releases(self, action: str = "list", **args) -> dict:
+        """The releases tool: action list, create (revision, notes, fab_token, skip_checks, allow_errors) or obsolete."""
+        self._online("Releases")
+        return self.transport.call("releases", dict(args, action=action))
+
+    def release(self, revision: str, notes: str = "", **args) -> dict:
+        """Release the project as it is now as revision (A, 1.0): ERC and DRC run first, and the files are kept as the
+        named version "Release <revision>"."""
+        return self.releases("create", revision=revision, notes=notes, **args)
+
+    def requirements(self, action: str = "list", **args) -> dict:
+        """The requirements tool: list, add (title, text, key, status, links), update, link / unlink (key, links),
+        delete (key, confirm), import (csv) or coverage (unlinked, broken links, not met)."""
+        self._online("Requirements")
+        return self.transport.call("requirements", dict(args, action=action))
+
+    def part_revisions(self, action: str = "revisions", **args) -> dict:
+        """The part_revisions tool: revisions, release (kind, id, state, note), restore (id, revision) or where_used."""
+        self._online("Part revisions")
+        return self.transport.call("part_revisions", dict(args, action=action))
+
+    def database_libraries(self, action: str = "list", **args) -> dict:
+        """The database_libraries tool: list, search (query, dblib, library, limit), part (id), test,
+        list_secrets, set_secret (name, value) or delete_secret (name)."""
+        self._online("Database libraries")
+        return self.transport.call("database_libraries", dict(args, action=action))
+
+    def database_parts(self, query: str, limit: int = 25, **args) -> list:
+        """Parts of the project's .kicad_dbl databases matching every word of query."""
+        return self.database_libraries("search", query=query, limit=limit, **args).get("parts", [])
+
+    def database_part(self, id: str, **args) -> dict:
+        """One database part, "library:key": its symbol lib id, footprints and fields."""
+        return self.database_libraries("part", id=id, **args)
+
+    def webhooks(self, action: str = "webhooks", **args) -> dict:
+        """The releases tool's PLM webhooks: webhooks, add_webhook (url, name, events, secret), update_webhook,
+        test_webhook or remove_webhook (webhook_id)."""
+        return self.releases(action, **args)
+
+    def where_used(self, id: str, kind: str = "symbol") -> dict:
+        """The projects you can open whose sheets (symbol) or boards (footprint) place this library part, with the references."""
+        return self.part_revisions("where_used", id=id, kind=kind)
+
+    def design_blocks(self, action: str = "list", **args) -> dict:
+        """The design_blocks tool: list, save, delete, revisions, release (block, state, note) or restore (block, revision)."""
+        self._online("Design block libraries")
+        return self.transport.call("design_blocks", dict(args, action=action))
+
+    def systems(self, action: str = "list", **args) -> dict:
+        """The systems tool as one call (multi-board systems, .jsys): action list, create, get, check, nets, render,
+        export or edit.  Most scripts use new_system() and system() instead."""
+        return self.transport.call("systems", dict(args, action=action))
+
+    def harnesses(self, action: str = "list", **args) -> dict:
+        """The harnesses tool as one call (cable harnesses, .jhar): action list, create, get, check, bom, wires,
+        render, export or edit.  Most scripts use new_harness() and harness() instead."""
+        return self.transport.call("harnesses", dict(args, action=action))
+
+    def new_system(self, name: str | None = None, boards: list | None = None) -> "System":
+        """A new multi-board system document, with the given boards of the project (paths or names) placed side by side."""
+        args: dict = {}
+        if name:
+            args["name"] = name
+        if boards:
+            args["boards"] = list(boards)
+        return System(self, self.systems("create", **args)["created"])
+
+    def system(self, name: str | None = None) -> "System":
+        """A system of the project by name or path (the only one when name is left out)."""
+        found = [s["system"] for s in self.systems("list")["systems"]]
+        return System(self, _pick(found, name, ".jsys", "system", "new_system() makes one"))
+
+    def new_harness(self, name: str | None = None, title: str | None = None, edits: list | None = None) -> "Harness":
+        """A new harness document; edits (the same as Harness.edit) are applied as it is made."""
+        args: dict = {}
+        if name:
+            args["name"] = name
+        if title is not None:
+            args["title"] = title
+        if edits:
+            args["edits"] = list(edits)
+        return Harness(self, self.harnesses("create", **args)["created"])
+
+    def harness(self, name: str | None = None) -> "Harness":
+        """A harness of the project by name or path (the only one when name is left out)."""
+        found = [s["harness"] for s in self.harnesses("list")["harnesses"]]
+        return Harness(self, _pick(found, name, ".jhar", "harness", "new_harness() makes one"))
 
     def schematic(self, name: str | None = None) -> "Schematic":
         return self._doc(name, "schematic")
@@ -157,11 +333,66 @@ class Project:
 
     sheet = schematic
 
+    def sheets(self) -> list:
+        """The schematic's sheet files, the root sheet first: project.sheet(name) opens one."""
+        root = self._root_path()
+        paths = [d["path"] for d in self._docs if d["type"] == "schematic"]
+        return ([root] if root in paths else []) + [q for q in paths if q != root]
+
+    def _root_path(self) -> str | None:
+        """The root sheet's file: the one named after the project, else the first schematic."""
+        schs = [d["path"] for d in self._docs if d["type"] == "schematic"]
+        stem = lambda q: re.sub(r"\.kicad_sch$", "", q.rsplit("/", 1)[-1]).lower()
+        return next((q for q in schs if stem(q) == str(self.name).lower()), schs[0] if schs else None)
+
+    def new_sheet(self, name: str, title: str | None = None, file: str | None = None, parent=None, at=None, size=None) -> "Schematic":
+        """A hierarchical sub-sheet: a new schematic file (`file`, else the name in lower case, .kicad_sch) and its
+        sheet symbol "name" on the parent sheet (the root sheet unless `parent`, a Schematic or a sheet's name, is
+        given), at `at` (else the next free place in a row) with `size` (width, height).  Returns the sub-sheet as a
+        Schematic, to draw on like any sheet (sch.build, place, connect); `title` goes into its title block.  A
+        design is split by function, one sub-sheet per block (power, MCU, memory, connectors).  Nets cross sheets
+        by name: supplies by their power symbols and signals by global labels need nothing more (what sch.build
+        draws); hierarchical labels (build(ports=..., hierarchical=True)) need parent.sheet_pins(name).  References
+        are numbered over the whole project, and board.sync() reads every sheet.  A file that exists is shown,
+        not replaced."""
+        par = parent if isinstance(parent, Schematic) else self._doc(parent, "schematic") if parent else self._doc(self._root_path(), "schematic")
+        e: dict = {"op": "add_sheet", "name": name}
+        if file:
+            e["file"] = file
+        if at is not None:
+            e["x"], e["y"] = _r(at[0]), _r(at[1])
+        if size is not None:
+            e["width"], e["height"] = _r(size[0]), _r(size[1])
+        par.flush()
+        par._edit(e)
+        res = par.flush() or {}
+        made = next((x["add_sheet"] for x in res.get("details") or [] if "add_sheet" in x), None)
+        if not made:
+            raise HarnessError(f"The sheet {name} was not made.")
+        path = made["document"]
+        if not any(d["path"] == path for d in self._docs):
+            self._docs.append({"path": path, "type": "schematic"})
+        sch = self._doc(path, "schematic")
+        if title:
+            sch.title(title)
+        return sch
+
     def board(self) -> "Board":
         return self._doc(None, "board")
 
     def _doc(self, name, kind):
+        if not name and kind == "schematic":
+            name = self._root_path()      # the schematic of a project with sub-sheets is its root sheet
         hits = [d for d in self._docs if d["type"] == kind and (not name or name.lower() in (d["path"].lower(), d["path"].lower().rsplit("/", 1)[-1], re.sub(r"\.kicad_\w+$", "", d["path"].lower().rsplit("/", 1)[-1])))]
+        if not hits and name and kind == "schematic":
+            # a sheet another script made since this one started: read the project's documents again
+            try:
+                fresh = self.transport.call("documents").get("documents", [])
+            except HarnessError:
+                fresh = []
+            if len(fresh) > len(self._docs):
+                self._docs = fresh
+                return self._doc(name, kind)
         if not hits:
             raise HarnessError(f"This project has no {kind}{' named ' + name if name else ''}. Its documents are: {', '.join(self.documents()) or 'none'}.")
         path = hits[0]["path"]
@@ -299,11 +530,12 @@ class _Doc:
         if diffs:
             raise HarnessError("The circuit changed inside a block that must leave it as it was: " + "; ".join(diffs[:8]) + (f"; and {len(diffs) - 8} more" if len(diffs) > 8 else "") + ".")
 
-    def check(self, limit: int = 6, kind: str | None = None, warnings: bool = False) -> dict:
+    def check(self, limit: int = 6, kind: str | None = None, warnings: bool = False, engine: str | None = None) -> dict:
         """Run the rules check (ERC on a sheet, DRC on the board): counts by kind and the first few violations, errors first.
         `kind` lists only that kind ("unconnected_items", "clearance"); `warnings=True` lists warnings after the errors.
-        What lies wholly inside one footprint (its own pads, holes, silk or courtyard, as its maker drew it) is not reported."""
-        r = self._call("run_checks")
+        What lies wholly inside one footprint (its own pads, holes, silk or courtyard, as its maker drew it) is not reported.
+        `engine="kicad"` runs KiCad's own checker on a board (run_checks engine "kicad"); the result names the engine used."""
+        r = self._call("run_checks", engine=engine) if engine else self._call("run_checks")
         kinds, wkinds = {}, {}
         for v in r.get("violations", []):
             d = kinds if v["severity"] == "error" else wkinds
@@ -396,9 +628,82 @@ class _Doc:
             args["note"] = note
         return self._call("trace_net", **args)
 
+    def reliability(self, ambient_c: float = 40, environment: str = "ground_benign", mission_h: float | None = None,
+                    target_mtbf_h: float | None = None, overrides: dict | None = None) -> dict:
+        """Reliability / MTBF of the board (or of this sheet's parts): a parts-count prediction, review_design rule
+        "reliability".  Returns {"fit", "mtbf_h", "mtbf_years", "reliability" (surviving the mission), "by_class",
+        "top": [{ref, class, fit, share}], "findings": [...]}.  environment: ground_benign, ground_fixed,
+        ground_mobile, naval, airborne, automotive or space; overrides={ref: FIT} from a datasheet."""
+        opts = {k: v for k, v in {"ambient_c": ambient_c, "environment": environment, "mission_h": mission_h, "target_mtbf_h": target_mtbf_h, "overrides": overrides}.items() if v is not None}
+        r = self._call("review_design", rule="reliability", reliability=opts)
+        out = dict(r.get("reliability") or {})
+        out["findings"] = [f"{f['level']} {f['rule']}: {f['message']}" for f in r.get("findings", [])]
+        return out
+
     def add_item(self, sexpr: str) -> None:
         """Escape hatch for an item the other calls do not cover: one complete KiCad s-expression."""
         self._edit({"op": "add_item", "sexpr": sexpr})
+
+    # ---- smart guides (the editor's Figma-style alignment)
+    def align(self, refs, mode: str, to: str | None = None) -> None:
+        """Align / Distribute parts: mode left, right, top, bottom, center_x, center_y, pins_x, pins_y (pins / pads in
+        a column or row), distribute_x, distribute_y (equal gaps), distribute_left / _right / _top / _bottom /
+        _center_x / _center_y (those edges or centres evenly spaced), group_left / _right / _top / _bottom /
+        _center_x / _center_y (the parts as one block onto `to`, else the board outline or the page).  The reference
+        is `to`, else the first of refs."""
+        refs = [refs] if isinstance(refs, str) else list(refs)
+        e = {"op": "align", "refs": refs, "mode": mode}
+        if to:
+            e["to"] = to
+        self.flush()
+        self._edit(e)
+        self.flush()
+
+    def set_net(self, ids, net: str) -> None:
+        """Route > Assign Net by Clicking: put tracks, vias, zones or copper shapes (ids) on a net ("" for none)."""
+        ids = [ids] if isinstance(ids, str) else list(ids)
+        self.flush()
+        self._edit({"op": "set_net", "ids": ids, "net": net})
+        self.flush()
+
+    def align_to_grid(self, refs=None, grid: float | tuple = 0.5, origin=None, off_grid: bool = False, **opts) -> None:
+        """Edit > Align to Grid: put footprints / vias (refs or ids) on the grid (mm, a number or (x, y)); tracks and
+        lines go point by point.  off_grid=True fixes everything Inspect > Off-Grid Items lists (opts: tolerance,
+        graphics, footprints, vias, tracks)."""
+        e = {"op": "align_to_grid", "grid": list(grid) if isinstance(grid, (tuple, list)) else grid}
+        if off_grid:
+            e["off_grid"] = True
+            e.update(opts)
+        else:
+            refs = [refs] if isinstance(refs, str) else list(refs or [])
+            e["refs"] = refs
+        if origin is not None:
+            e["origin"] = list(origin)
+        self.flush()
+        self._edit(e)
+        self.flush()
+
+    def snap(self, ref: str, to=None, tolerance: float = 0.5, **guides) -> None:
+        """Move a part (to a point, or where it is) with the smart guides: it is pulled onto the nearest pin / pad,
+        edge, centre, courtyard or equal-spacing alignment within `tolerance` mm.  guides: pins, edges, centers,
+        courtyard, equal_spacing, geometry, midpoints (each True by default)."""
+        e = {"op": "snap", "ref": ref, "tolerance": tolerance}
+        if to is not None:
+            e["x"], e["y"] = _r(to[0]), _r(to[1])
+        for k in ("pins", "edges", "centers", "courtyard", "equal_spacing", "geometry", "midpoints"):
+            if k in guides:
+                e[k] = bool(guides[k])
+        self._edit(e, "item:" + ref)
+
+    def measure(self, a: str, b: str, layer: str | None = None) -> None:
+        """A measurement between two parts on the board (Figma's redline): an orthogonal dimension across the gap
+        between them, on Cmts.User unless `layer` is given."""
+        e = {"op": "measure", "refs": [a, b]}
+        if layer:
+            e["layer"] = layer
+        self.flush()
+        self._edit(e)
+        self.flush()
 
 
 class Schematic(_Doc):
@@ -770,6 +1075,34 @@ class Schematic(_Doc):
             return None
         return end
 
+    def harness(self, name: str, members=None, rename: str | None = None, remove: bool = False) -> None:
+        """Define, change, rename or delete a signal harness: a named bundle of nets kept as a KiCad bus alias in the
+        project file.  members are nets ("SDA"), vector buses ("DATA[0..7]") or other harnesses as "{SWD}" (or
+        "DBG{SWD}" for nets named DBG.SWDIO), so harnesses nest.  The harness travels on a bus labelled {NAME}."""
+        e = {"op": "harness", "name": name}
+        if members is not None:
+            e["members"] = [members] if isinstance(members, str) else list(members)
+        if rename:
+            e["rename"] = rename
+        if remove:
+            e["remove"] = True
+        self._edit(e, "harness:" + name)
+        self.flush()
+
+    def harness_connector(self, harness: str, at, prefix: str | None = None, side: str = "right", label_kind: str = "label") -> dict:
+        """The Harness Connector: the harness broken out at `at` into a bus stub carrying {NAME}, a bus line down and
+        one bus entry with its net label per net.  Returns {"label", "nets", "ends": [{net, x, y}]}: wire each end to
+        its pin.  label_kind global_label or hierarchical_label sends the harness off the sheet."""
+        e = {"op": "place_harness", "harness": harness, "x": _r(at[0]), "y": _r(at[1]), "side": side, "label_kind": label_kind}
+        if prefix:
+            e["prefix"] = prefix
+        self._edit(e)
+        r = self.flush() or {}
+        for d in r.get("details") or []:
+            if isinstance(d, dict) and "place_harness" in d:
+                return d["place_harness"]
+        return {}
+
     def label(self, pin, name: str, kind: str | None = None, shape: str | None = None) -> None:
         """Put a net's name on a pin, on a short stub away from the symbol.  `pin` may name several pins ("U1.GND").
         A stub that reaches one pin and carries on elsewhere by name gets a global label (a hierarchical one with
@@ -1004,8 +1337,13 @@ class Schematic(_Doc):
         {"overlaps": n, "by_kind": {...}, "first": [...]}.  Fields that are already clear stay where they are, so a sheet drawn
         by build() keeps its look; autoplace_fields() is the call that puts every field back beside its part."""
         self.flush()
+        before = {frozenset(v) for v in self.nets().values()}
         self._edit({"op": "clear_fields", "power": True})      # a supply symbol's name over a wire or another name moves too
         self.flush()
+        after = {frozenset(v) for v in self.nets().values()}
+        if before != after:      # moving text must never change who is joined to whom
+            gone = sorted(", ".join(sorted(g)[:6]) for g in before - after)
+            raise HarnessError("tidy() changed the circuit, so it is refused: nets that were " + "; ".join(f"({g})" for g in gone[:6]) + " are joined differently now.")
         r = self.layout(limit=12)
         return {"overlaps": r.get("count", 0), "by_kind": r.get("by_kind", {}), "first": [f"{o['what']}: {o['a']} / {o['b']} at ({o['x']}, {o['y']})" for o in r.get("overlaps", [])]}
 
@@ -1091,6 +1429,24 @@ class Schematic(_Doc):
         paper(was)
         self.project.note(f"{self.path}: the drawing ({round(w)} x {round(h)} mm) does not fit on {sizes[-1][0]}; split it over several sheets.")
         return {"paper": was, "was": was, "moved": [0, 0], "fits": False}
+
+    def sheet_pins(self, sheet: str, pins: list | None = None, labels: bool = True) -> list:
+        """Bring a sub-sheet's hierarchical labels out as pins of its sheet symbol on this sheet (Place > Sheet Pins,
+        all at once): `sheet` is the symbol's name or file; a pin is added for every hierarchical label of the
+        sub-sheet that has none, inputs on the left and the rest on the right, and the symbol grows to hold them.
+        pins=[names or {"name", "shape", "side"}] adds those instead.  labels=True ends each new pin in a short wire
+        carrying the pin's name, so the pins of two sheets that share a name are joined here without drawing; pass
+        False to wire them yourself (the result gives each pin's point).  Returns [{"name", "side", "x", "y"}]."""
+        e: dict = {"op": "sheet_pins", "sheet": sheet}
+        if pins:
+            e["ports"] = [({"edge" if k == "side" else k: v for k, v in q.items()}) if isinstance(q, dict) else {"name": str(q)} for q in pins]
+        if labels:
+            e["labels"] = True
+        self.flush()
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["sheet_pins"] for x in res.get("details") or [] if "sheet_pins" in x), {})
+        return d.get("added", [])
 
     def title(self, title: str | None = None, rev: str | None = None, date: str | None = None, company: str | None = None) -> None:
         """Fill in the sheet's title block (File, Page Settings): title, revision, date, company.  Lines not given stay as
@@ -1248,7 +1604,8 @@ class Schematic(_Doc):
     # ---- a whole sheet from a netlist
     def build(self, parts: dict, nets: dict, groups: dict | None = None, no_connect: list | None = None,
               notes: dict | None = None, frames: bool = True, labels: list | None = None, swap_pins: bool = True,
-              supplies: dict | None = None, global_labels: bool = True, review: bool = True) -> dict:
+              supplies: dict | None = None, global_labels: bool = True, review: bool = True,
+              ports: list | None = None, hierarchical: bool = False, power_flags: str | bool = "entry") -> dict:
         """Draw a schematic from a netlist in one call.
 
         parts: {ref: {"lib": "Device:R", "value": "10k", "footprint": "...", "fields": {...}}} (lib may be a
@@ -1266,6 +1623,17 @@ class Schematic(_Doc):
         "amps": (min, typ, max)}} writes the supply list on the sheet; "review" in the result is what the house checklist
         (sch.review()) still finds, so fix that before reporting the sheet done (review=False skips it).  Returns counts, anything that did
         not connect, and "overlaps": what the layout check still finds (0 for a clean sheet).
+
+        On a sub-sheet (project.new_sheet) give this sheet's parts and nets only.  ports=[names] are the nets that go
+        on to other sheets: each gets a label here even when only one of its pins is on this sheet, a global label
+        (joined to its name on every sheet, nothing more to do), or with hierarchical=True a hierarchical label,
+        which parent.sheet_pins(name) then brings out as pins of the sheet symbol.  Supplies cross sheets by their
+        power symbols and are not ports.
+
+        power_flags: a supply KiCad's ERC calls undriven gets a PWR_FLAG only when it comes in on a connector, terminal,
+        battery or test point, or is declared in supplies= (ground follows once any supply does).  A supply nothing
+        feeds is not hidden: it stays an ERC error and "problems" names it.  power_flags="all" flags every one (a
+        block whose regulator is on another sheet); False adds none.
         """
         if set(parts) & set(self.refs()):      # these parts are on the sheet already: it is the same design run again, so the
             self.clear()                       # sheet is redrawn, and what comes out identical is left alone when the plan is drawn
@@ -1310,9 +1678,23 @@ class Schematic(_Doc):
         # ---- 1. every block off the page, drawn the way a datasheet draws its application circuit: wires inside the
         #         block, parts hanging on and in line with the wires of the IC pins, labels only where a net leaves it
         from .sheet import Blocks
-        intent = self._intent(parts, nets)
-        drawer = Blocks(self, parts, nets, groups, intent, _GROUND, arrange_pins=swap_pins)
-        drawer.force |= set(labels or [])
+        # a symbol of several units (an FPGA's banks, an op amp's second amplifier and power unit): unit 1 is drawn in
+        # its block like any chip, every further unit becomes a section of its own after the blocks are drawn, each pin
+        # on a short stub with its net's name or supply symbol; the nets they share with the blocks are named there
+        extra = self._extra_units(parts)
+        unit_pin = {(r, n) for r, us in extra.items() for _, ns in us for n in ns}
+        nets_b, forced = nets, set()
+        if unit_pin:
+            nets_b = {}
+            for n, pins in nets.items():
+                keep = [p for p in pins if tuple(str(p).split(".", 1)) not in unit_pin]
+                if len(keep) < len(pins):
+                    forced.add(n)
+                if keep:
+                    nets_b[n] = keep
+        intent = self._intent(parts, nets_b)
+        drawer = Blocks(self, parts, nets_b, groups, intent, _GROUND, arrange_pins=swap_pins)
+        drawer.force |= set(labels or []) | forced | set(ports or [])
         drawer.subs = split
         for subs in split.values():
             for name, mine in subs:
@@ -1322,6 +1704,32 @@ class Schematic(_Doc):
         for (ref, num), name in intent.items():      # a net wired inside its block has no label: remember it by one of its pins
             self.project.net_pins.setdefault(name, f"{ref}.{num}")
         bands, placed, problems = drawer.run()
+        if extra:
+            self.flush()
+            right = max([b[2] for _, b in bands] + [SCRATCH_X + 600])
+            name_of = {tuple(str(p).split(".", 1)): n for n, pins in nets.items() for p in pins}
+            k = 0
+            for ref, units in extra.items():
+                spec = parts[ref] if isinstance(parts[ref], dict) else {"lib": parts[ref]}
+                for u, nums in units:
+                    x, y = _snap(right + 300 + 400 * k), _snap(SCRATCH_Y); k += 1
+                    self.place(spec.get("lib"), at=(x, y), ref=ref, unit=u, value=spec.get("value"), footprint=spec.get("footprint"), fields=spec.get("fields"))
+                    self.flush()
+                    for num in nums:
+                        name = name_of.get((ref, num))
+                        if not name:
+                            continue
+                        try:
+                            if self._is_power(name):
+                                self.power(f"{ref}.{num}", name)
+                            else:
+                                self.label(f"{ref}.{num}", name)
+                        except HarnessError as e:
+                            problems.append(f"{ref}.{num}: {e}")
+                    self.flush()
+                    gname = next((g for g, rs in groups.items() if ref in rs), None)
+                    bands.append((f"{gname}: {ref} unit {chr(64 + u)}" if gname and named else f"{ref} unit {chr(64 + u)}", [x - 180, y - 250, x + 180, y + 250]))
+                    placed.append(f"{ref}{chr(64 + u)}")
         # ---- 2. no-connect flags
         for spec in no_connect or []:
             try:
@@ -1330,12 +1738,17 @@ class Schematic(_Doc):
                 problems.append(str(e))
         self.flush()
         self._repair(nets)
-        self._join_labels(nets, groups, set(labels or []))
+        self._join_labels(nets, groups, set(labels or []) | forced)
         for _n, x, y in self.crossings():      # a wire that crosses its own net is joined to it there, so the drawing says what the netlist says
             self.junction((x, y))
         self.flush()
         if global_labels:      # a name at the end of a wire sends the net elsewhere: it is a global label with a direction, not text
             self.globalize()
+        if ports:              # the nets that leave this sheet: by name everywhere (global), or through the sheet symbol's pins
+            if hierarchical:
+                self.globalize(*ports, kind="hierarchical_label")
+            elif global_labels:
+                self.globalize(*ports, all=True)
         # ---- 3. measure each block as drawn, and what its heading and notes need
         blocks = []
         for gname, band in bands:
@@ -1405,7 +1818,12 @@ class Schematic(_Doc):
         self._remember_names(nets)
         if hasattr(self, "power_flags"):      # a supply fed through a connector gets its PWR_FLAG, so the ERC stays quiet about it
             try:
-                self.power_flags()
+                self.unsourced = []
+                if power_flags:
+                    self.power_flags("all" if power_flags == "all" else "entry", declared=list(supplies or {}))
+                for name in self.unsourced:
+                    problems.append(f"supply {name} has power inputs and nothing that drives it (no regulator output, connector or battery on it): "
+                                    "no PWR_FLAG was added, so the ERC still reports it; add its source, or a connector it comes in on")
             except HarnessError as e:
                 problems.append(str(e))
         # ---- 6. the page fits the drawing: the smallest paper it sits on (a sheet that had something on it was packed
@@ -1418,11 +1836,21 @@ class Schematic(_Doc):
         if self.layout(limit=1).get("count"):
             self._edit({"op": "clear_fields", "power": True})
             self.flush()
-        # ---- 8. what was asked for against what is there
+        # ---- 8. what was asked for against what is there: every requested net must be exactly its pins, joined to each
+        #         other and to nothing else.  A sheet that differs is never kept: in a dry run it is reported as refused
+        #         (with the diff), otherwise build raises and the run's edits are taken back.
         wrong = self._miswired(nets)
+        if wrong:
+            self.project.refused = [r for r in self.project.refused if not r.startswith(f"schematic {self.path}:")] + [f"schematic {self.path}: {w}" for w in wrong]
+            if not self.project.dry_run:
+                raise HarnessError(f"sch.build drew a circuit that differs from the netlist it was given, so it is not kept ({self.path}):\n"
+                                   + "\n".join("- " + w for w in wrong[:16]) + (f"\n- and {len(wrong) - 16} more" if len(wrong) > 16 else "")
+                                   + "\nNothing was kept from this run. Run it with dry_run to see the sheet, and report the netlist that does this.")
         lay = self.layout(limit=8)
         out = {"placed": len(placed), "nets": len(nets), "sections": len([b for b in blocks if b["framed"]]), "page": paper[0],
                "problems": problems + wrong, "unconnected": self.unconnected()[:40], "overlaps": lay.get("count", 0)}
+        if wrong:
+            out["miswired"] = wrong      # only reached in a dry run: the diff between the netlist and the drawing
         if drawer.swapped:
             out["pins_swapped"] = drawer.swapped      # symbols redrawn with supply straps on top and ground straps at the bottom of their side
         if review:      # the house checklist, so what is missing is known before anyone looks at the sheet
@@ -1435,6 +1863,30 @@ class Schematic(_Doc):
             out["overlap_list"] = [f"{o['what']}: {o['a']} / {o['b']} at ({o['x']}, {o['y']})" for o in lay.get("overlaps", [])]
         self.project.note(f"{self.path}: built {len(placed)} parts and {len(nets)} nets in {out['sections']} sections on {paper[0]}"
                           + (f", {len(out['problems'])} problems" if out["problems"] else "") + (f", {out['overlaps']} overlaps" if out["overlaps"] else ""))
+        return out
+
+    def _extra_units(self, parts: dict) -> dict:
+        """{ref: [(unit, [pin numbers])]} for the parts whose symbol has more than one unit: every unit after the
+        first, with the pins that are its own (a pin the first unit also has is drawn there)."""
+        out: dict = {}
+        for ref, spec in parts.items():
+            lib = spec.get("lib") if isinstance(spec, dict) else spec
+            if lib is None or isinstance(lib, dict):
+                continue
+            try:
+                units = (self.lib(lib) or {}).get("units") or []
+            except HarnessError:
+                continue
+            if len(units) < 2:
+                continue
+            first = {q["number"] for q in units[0].get("pins") or []}
+            more = []
+            for u in units[1:]:
+                nums = [q["number"] for q in u.get("pins") or [] if q["number"] not in first and not q.get("hidden")]
+                if nums:
+                    more.append((int(u.get("unit") or len(more) + 2), nums))
+            if more:
+                out[ref] = more
         return out
 
     def _miswired(self, nets: dict) -> list:
@@ -1725,7 +2177,37 @@ class Board(_Doc):
                 return q
         raise HarnessError(f"{ref} has no pad {num}.")
 
-    def swap_pins(self, ref: str, nets: list, apply: bool = True, sheet: str | None = None) -> dict:
+    def swap_footprint(self, ref: str, footprint: str) -> dict:
+        """Change a part's footprint ("Package_SON:Texas_DRC0010J_ThermalVias", or an id the project's own parts give) and
+        put the new one where the old one was: the schematic symbol's Footprint field is set, then KiCad's Update PCB from
+        Schematic replaces the footprint (Change Footprint: same place, turn and side, pads keep their nets by number,
+        tracks stay).  Returns {"ref", "footprint", "was", "netless_pads": pads of the new footprint on no net (a thermal
+        via numbered apart from its exposed pad, a mounting pad), "sync": the update's answer}."""
+        self.flush()
+        was = next((p for p in self.geometry()["parts"] if p["ref"].lower() == ref.lower()), None)
+        if was is None:
+            raise HarnessError(f"There is no footprint {ref} on the board.")
+        sheet = None
+        for d in self.project._docs:
+            if d["type"] != "schematic":
+                continue
+            rows = self.project.transport.call("list_components", {"document": d["path"]}).get("components", [])
+            if any(str(c.get("ref") or c.get("reference") or "").lower() == ref.lower() for c in rows):
+                sheet = self.project.schematic(d["path"])
+                break
+        if sheet is None:
+            raise HarnessError(f"No schematic sheet holds {ref}: its footprint comes from the symbol's Footprint field.")
+        sheet.set(was["ref"], footprint=footprint)
+        try:
+            res = self.sync(engine="kicad", replace_footprints=True)
+        except HarnessError as err:
+            if "engine is not available" not in str(err):
+                raise
+            res = self.sync(replace_footprints=True)      # the editor's own port of BOARD::ExchangeFootprint
+        pads = self.pads(was["ref"])
+        return {"ref": was["ref"], "footprint": footprint, "was": was.get("footprint"), "netless_pads": [q["number"] for q in pads if not q.get("net")], "sync": res}
+
+    def swap_pins(self, ref: str, nets: list, apply: bool = True, sheet: str | None = None, bypass: bool = True) -> dict:
         """Choose the pin each net uses on a chip whose pins are interchangeable, from where the parts sit: every net in
         `nets` lands on the pin that faces the part it goes to, so the connections leave the chip side by side instead of
         crossing each other, which is what forces vias.  Call it after placement and before routing, with only the nets
@@ -1755,9 +2237,14 @@ class Board(_Doc):
                     targets.setdefault(n, []).append((q[1], q[2]))
         names = [n for n in mine if n in targets]; pins = [mine[n] for n in names]
 
-        def way_out(q):      # a pin leaves its chip straight out from the side it is on
+        rot = math.radians(float(me.get("rotation") or 0))
+
+        def way_out(q):      # a pin leaves its chip straight out from the side it is on (in the chip's own frame, so a chip turned 45 degrees too)
             dx, dy = q[1] - cx, q[2] - cy
-            return (q[1] + math.copysign(2, dx), q[2]) if abs(dx) >= abs(dy) else (q[1], q[2] + math.copysign(2, dy))
+            lx, ly = dx * math.cos(rot) - dy * math.sin(rot), dx * math.sin(rot) + dy * math.cos(rot)
+            ux, uy = (math.copysign(1, lx), 0.0) if abs(lx) >= abs(ly) else (0.0, math.copysign(1, ly))
+            wx, wy = ux * math.cos(rot) + uy * math.sin(rot), -ux * math.sin(rot) + uy * math.cos(rot)
+            return (q[1] + 2 * wx, q[2] + 2 * wy)
 
         outs = [way_out(q) for q in pins]
         cost = [[min(math.hypot(o[0] - t[0], o[1] - t[1]) for t in targets[n]) for n in names] for o in outs]
@@ -1777,8 +2264,207 @@ class Board(_Doc):
                 pass
             self.project.schematic(sheet).assign_pins(me["ref"], change) if sheet else self.project.schematic().assign_pins(me["ref"], change)
             self.sync()
-            self._geom = None; out["bypass"] = self.place_bypass(me["ref"])
+            self._geom = None
+            if bypass:      # off when the placement is to stay as it is (design(reroute=True))
+                out["bypass"] = self.place_bypass(me["ref"])
             self.project.note(f"board: {me['ref']}: {len(change)} pins reassigned so their nets leave towards their parts ({out['before_mm']} to {out['after_mm']} mm)")
+        return out
+
+    def optimize_swaps(self, refs: list | None = None, pins: bool = True, gates: bool = True, apply: bool = True, sheet: str | None = None) -> dict:
+        """Let the parts that declare it trade nets between interchangeable pins and gates so every connection is as
+        short as it can be: the shortest assignment of straight connections never has two of them crossing, and a
+        crossing is what costs a via.  A part declares its interchangeable pins in its "Swap Groups" field ("IO: 1-8,
+        11; ADC: A1-A4"; pins in one group may trade nets); its gates are its units with the same pin count (an op amp's
+        A and B).  Pads that already have a track keep their net.  The same method as the editor's Tools > Optimize
+        Pin and Gate Swaps.  Call it after placement and before routing; `board.design()` calls it on its own.
+
+        apply=True carries every change back to the schematic (the labels on those pins are renamed,
+        `sch.assign_pins`), takes up any copper of the nets that moved and syncs the board.  A part whose pins are wired
+        straight to another part (no label to rename) is left as it is and listed under "kept".
+        Returns {"parts": {ref: {pin: net}}, "before_mm", "after_mm", "kept": {ref: reason}}."""
+        import math
+        g = self.geometry(); parts = g["parts"]
+        want = {r.lower() for r in refs} if refs else None
+        reach: dict = {}
+        for p in parts:
+            for q in p["pads"]:
+                n = (q[3] or "").lstrip("/")
+                if n:
+                    reach.setdefault(n, []).append((p["ref"], q[1], q[2]))
+        routed = {(p["ref"], n) for p in parts for n in (p.get("routed_pads") or [])}
+
+        def cost(ref, q, net):
+            d = [math.hypot(x - q[1], y - q[2]) for r, x, y in reach.get(net, []) if r != ref]
+            return min(d) if d else 0.0
+
+        out = {"parts": {}, "before_mm": 0.0, "after_mm": 0.0, "kept": {}}
+        for p in parts:
+            ref = p["ref"]
+            if want is not None and ref.lower() not in want:
+                continue
+            groups = p.get("swap_groups") or []; units = p.get("units") or []
+            if not (groups and pins) and not (units and gates):
+                continue
+            pads = {}
+            for q in p["pads"]:
+                pads.setdefault(q[0], q)
+            net_now = {num: (q[3] or "").lstrip("/") for num, q in pads.items()}
+            free = lambda num: num in pads and (ref, num) not in routed
+            if gates and len(units) > 1:
+                by_size: dict = {}
+                for u in units:
+                    by_size.setdefault(len(u["pins"]), []).append(u)
+                for n, us in by_size.items():
+                    us = [u for u in us if n and all(free(x) for x in u["pins"])]
+                    if len(us) < 2:
+                        continue
+                    sig = [[net_now[x] for x in u["pins"]] for u in us]
+                    if all(s == sig[0] for s in sig):
+                        continue
+                    c = [[sum(cost(ref, pads[x], sig[j][i]) for i, x in enumerate(u["pins"])) for j in range(len(us))] for u in us]
+                    pick = _assign(c); was = sum(c[i][i] for i in range(len(us))); now = sum(c[i][pick[i]] for i in range(len(us)))
+                    if was - now < 0.05:
+                        continue
+                    out["before_mm"] += was; out["after_mm"] += now
+                    for i, u in enumerate(us):
+                        for k, x in enumerate(u["pins"]):
+                            net_now[x] = sig[pick[i]][k]
+            if pins:
+                for grp in groups:
+                    mem = [x for x in grp["pins"] if free(x) and net_now.get(x) and not net_now[x].startswith("unconnected-")]
+                    if len(mem) < 2:
+                        continue
+                    nets = [net_now[x] for x in mem]
+                    c = [[cost(ref, pads[x], nets[j]) for j in range(len(mem))] for x in mem]
+                    pick = _assign(c); was = sum(c[i][i] for i in range(len(mem))); now = sum(c[i][pick[i]] for i in range(len(mem)))
+                    if was - now <= 1e-6:
+                        continue
+                    out["before_mm"] += was; out["after_mm"] += now
+                    for i, x in enumerate(mem):
+                        net_now[x] = nets[pick[i]]
+            change = {num: net for num, net in net_now.items() if net != (pads[num][3] or "").lstrip("/")}
+            if change:
+                out["parts"][ref] = change
+        out["before_mm"] = round(out["before_mm"], 1); out["after_mm"] = round(out["after_mm"], 1)
+        if apply and out["parts"]:
+            sch = self.project.schematic(sheet) if sheet else self.project.schematic()
+            done = {}
+            for ref, change in list(out["parts"].items()):
+                try:
+                    sch.assign_pins(ref, change)
+                    done[ref] = change
+                except HarnessError as e:
+                    out["kept"][ref] = str(e).split("\n")[0][:200]
+            out["parts"] = done
+            if done:
+                try:
+                    self.unroute(*sorted({n for c in done.values() for n in c.values()}))
+                except HarnessError:
+                    pass
+                self.sync(); self._geom = None
+                self.project.note(f"board: pins and gates swapped on {', '.join(done)} ({out['before_mm']} to {out['after_mm']} mm of connections)")
+        return out
+
+    def retrace(self, *nets: str, widths: bool = True, gaps: bool = True) -> dict:
+        """Fit routed copper to the rules as they stand now, keeping each track's path (Route > Retrace): every track of
+        the nets (all of them when none are named) takes the width its custom rule or net class gives it, a pair member
+        the pair width, and the coupled runs of a differential pair move to the rule's diff_pair_gap.  Call it after
+        changing a net class or rule instead of re-routing.  A change that would break a clearance is left out.
+        Returns {"changed": [{"id", "net", "layer", "what", "from", "to"}], "kept": [{..., "reason"}]}."""
+        e = {"op": "retrace", "widths": widths, "gaps": gaps, "if_needed": True}
+        if nets:
+            e["nets"] = [n.lstrip("/") for n in nets]
+        self._edit(e)
+        res = self.flush() or {}
+        out = {"changed": [], "kept": []}
+        for d in res.get("details") or []:
+            if isinstance(d, dict) and d.get("retrace"):
+                out = {"changed": d["retrace"].get("changed") or [], "kept": d["retrace"].get("kept") or []}
+        if out["changed"]:
+            self.project.note(f"board: retraced {len(out['changed'])} track widths and pair gaps" + (f", {len(out['kept'])} kept for clearance" if out["kept"] else ""))
+        return out
+
+    def testpoints(self, *nets: str, side: str = "bottom", min_size: float = 0.8, min_pitch: float = 1.27, edge_clearance: float = 1.0,
+                   part_clearance: float = 0.25, component_pads: bool = False, clear: bool = False) -> dict:
+        """Give every net (or the named nets) a test point a fixture probe reaches from `side` (bottom for a bed of nails,
+        "both" for a flying probe), as Tools > Testpoint Manager does: an existing test pad, then a through-hole pad,
+        then a via opened in the mask on that side, then (component_pads=True) a part's own SMD pad, each at least
+        min_size across and min_pitch from every other test point.  Call it when the routing is final.
+        clear=True takes the test points off again.  Returns {"assigned": [{"net", "kind", "ref", "pad", "x", "y"}],
+        "without": [{"net", "reason"}]}."""
+        e = {"op": "assign_testpoints", "side": side, "min_size": min_size, "min_pitch": min_pitch, "edge_clearance": edge_clearance,
+             "part_clearance": part_clearance, "component_pads": component_pads, "if_needed": True}
+        if clear:
+            e["clear"] = True
+        if nets:
+            e["nets"] = [n.lstrip("/") for n in nets]
+        self._edit(e)
+        res = self.flush() or {}
+        out = next((d["assign_testpoints"] for d in res.get("details") or [] if isinstance(d, dict) and "assign_testpoints" in d), {"assigned": [], "without": []})
+        if out["assigned"]:
+            self.project.note(f"board: {len(out['assigned'])} test points assigned ({side})" + (f", {len(out['without'])} nets without one" if out["without"] else ""))
+        return out
+
+    def query(self, expr: str) -> list:
+        """The items a KiCad rule expression over A matches (Edit > Query and Batch Edit; the language of custom rule
+        conditions and Find by Properties): "A.Type == 'Via' && A.NetClass == 'Power'", "A.Type == 'Pad' &&
+        A.Layer == 'F.Cu'", "A.insideCourtyard('U1')".  Returns one row per match: {"id", "kind", "ref", "pad", "net",
+        "layer", "x", "y", "width", "size", "drill", "value", "locked"} (only the keys the item has); pads come as their
+        footprint's id with "pad" set."""
+        self.flush()
+        rows, off = [], 0
+        while True:
+            got = self._call("get_items", query=expr, offset=off) or {}
+            rows += got.get("items") or []
+            if not got.get("truncated") or not got.get("items"):
+                return rows
+            off = len(rows)
+
+    def set_where(self, expr: str, **props) -> dict:
+        """Set props on every item the query matches, as one edit (Query and Batch Edit, Apply to Matches): width,
+        layer, net, locked, via_diameter, via_drill, value, fields={"MPN": ...}, dnp, exclude_from_bom,
+        exclude_from_pos, text_size, text_thickness, zone_priority, zone_clearance, zone_min_width, pad_property.
+        A property that a matched item does not carry is skipped for it.  Returns {"matched", "edited", "skipped"}."""
+        self._edit({"op": "set_where", "query": expr, "props": props, "if_needed": True})
+        res = self.flush() or {}
+        out = next((d["set_where"] for d in res.get("details") or [] if isinstance(d, dict) and "set_where" in d), {"matched": 0, "edited": 0, "skipped": []})
+        if out.get("edited"):
+            self.project.note(f"board: set {', '.join(props)} on {out['edited']} items where {expr}")
+        return out
+
+    def panelize(self, nx: int = 2, ny: int = 2, separation: str = "tabs", save: str | None = None, **opts) -> dict:
+        """The board repeated nx by ny times on a panel (File > Fabrication Outputs > Panelize; Altium's embedded board
+        array): separation "tabs" (milled channels bridged by tabs), "mousebites" (the tabs perforated) or "vscore"
+        (copies butted together, V-score lines on Cmts.User); opts: spacing, rails ("tb", "lr", "all", "none"),
+        rail_width, tab_width, tabs_per_edge, mousebite_drill, mousebite_pitch, fiducials ("top", "both", "none"),
+        tooling_holes, tooling_drill.  Each copy's nets are renamed Board_<n>-<net>.  save writes the panel's
+        .kicad_pcb to that path.  Returns {"width", "height", "boards", "tabs", "holes", "vscores", "warnings", "text"}."""
+        self.flush()
+        out = self._call("panelize", nx=nx, ny=ny, separation=separation, **opts) or {}
+        if save:
+            with open(save, "w", encoding="utf-8") as f:
+                f.write(out.get("text", ""))
+            self.project.note(f"board: {out.get('boards')} copies panelized ({separation}) to {save}")
+        return out
+
+    def body_clearance(self, clearance: float = 0.25) -> list:
+        """The parts' 3D bodies checked against each other (Inspect > 3D Body Clearance; Altium's component clearance
+        in 3D): modelled solids where the part is modelled, else the courtyard raised to its Height field or an
+        estimate.  On a rigid-flex board the board is also folded at its bend areas and checked again (side "folded":
+        parts that meet another part or the board).  Returns [{"code", "severity", "message", "refs", "x", "y"}],
+        collisions as errors, closer than clearance as warnings."""
+        res = self._call("run_checks", body_clearance=clearance) or {}
+        return [v for v in res.get("violations") or [] if str(v.get("code", "")).startswith("body_clearance")]
+
+    def folded_view(self, svg: str | None = None, yaw: float = -35, pitch: float = 35) -> dict:
+        """The rigid-flex board folded at its bend areas, drawn in 3D (render_view view "folded"): the largest rigid
+        piece stays flat, parts that collide are red.  svg writes the picture to that path.  Returns {"bends",
+        "clashes", "warnings"}."""
+        out = self._call("folded_view", yaw=yaw, pitch=pitch) or {}
+        if svg:
+            with open(svg, "w", encoding="utf-8") as f:
+                f.write(out.get("svg", ""))
+        out.pop("svg", None)
         return out
 
     def place_bypass(self, ref: str | None = None, caps: list | None = None, reach: float = 7.0, apply: bool = True, skip=()) -> dict:
@@ -1901,10 +2587,11 @@ class Board(_Doc):
             self.project.note("board: bypass capacitors placed " + ", ".join(f"{k} {len(v)}" for k, v in out.items()))
         return out
 
-    def nets(self, filter: str | None = None) -> dict:
-        """name -> {"pads": [...], "unrouted": n, "length_mm": x, "vias": n}"""
-        r = self._call("list_nets", limit=1000000, **({"filter": filter} if filter else {}))
-        return {n["name"]: {"pads": n["pads"], "unrouted": n["unrouted_connections"], "length_mm": n["routed_length_mm"], "vias": n.get("vias", 0)} for n in r.get("nets", [])}
+    def nets(self, filter: str | None = None, engine: str | None = None) -> dict:
+        """name -> {"pads": [...], "unrouted": n, "length_mm": x, "vias": n}.  engine="kicad" counts the unrouted
+        connections with KiCad's own ratsnest and adds "ratsnest": [[x1, y1, x2, y2], ...] to a net that has some."""
+        r = self._call("list_nets", limit=1000000, **({"filter": filter} if filter else {}), **({"engine": engine} if engine else {}))
+        return {n["name"]: {"pads": n["pads"], "unrouted": n["unrouted_connections"], "length_mm": n["routed_length_mm"], "vias": n.get("vias", 0), **({"ratsnest": n["ratsnest"]} if n.get("ratsnest") else {})} for n in r.get("nets", [])}
 
     def unrouted(self) -> dict:
         """Nets that still have missing connections: name -> how many."""
@@ -1919,7 +2606,9 @@ class Board(_Doc):
         return {"size_mm": r.get("size_mm"), "copper_layers": r.get("copper_layers"), "footprints": (r.get("statistics") or {}).get("footprints", {}).get("total"),
                 "nets": r.get("nets"), "unrouted_connections": r.get("unrouted_connections"), "ratsnest_mm": lay.get("ratsnest_mm"), "vias": lay.get("vias"),
                 "ground_vias": lay.get("ground_vias"), "signal_and_supply_vias": lay.get("other_vias"),
-                "track_length_mm": lay.get("track_length_mm"), "clearance": rules.get("clearance"), "min_track_width": rules.get("min_track_width")}
+                "track_length_mm": lay.get("track_length_mm"), "clearance": rules.get("clearance"), "min_track_width": rules.get("min_track_width"),
+                **({"rigid_flex": r["rigid_flex"]} if r.get("rigid_flex") else {}),
+                **{k: r[k] for k in ("cavities", "embedded_parts", "embedded_checks") if r.get(k)}}
 
     def models(self) -> dict:
         """Which parts show as their real 3D model: {"parts", "from_kicad_library", "from_vendor", "replaced": [{"ref", "footprint",
@@ -1951,6 +2640,22 @@ class Board(_Doc):
             raise
         return dict(next((x["assign_models"] for x in res.get("details") or [] if "assign_models" in x), {"assigned": [], "without_model": []}))
 
+    def migrate_wrl_models(self, refs: list[str] | None = None, convert: bool = True) -> dict:
+        """Tools > Migrate 3D Models, as the board-load notice's Replace does it: every VRML (.wrl/.wrz) model reference
+        whose file is missing takes the STEP model of the same name.  With `convert`, a reference with no STEP model of
+        that name is looked up first: a VRML file of that name in the project or in KiCad's older 3D library is
+        converted to a STEP solid by KiCad's engine, else KiCad's library or LCSC STEP model is used, and the file is
+        kept with the project as 3dshapes/<name>.step.  Only the model file names change; offset, rotation and scale
+        stay.  `refs` limits it to those parts.  Returns {"rewritten", "replaced": [{"from", "to"}], "found": [{"file",
+        "status", "path", "source", "detail"}], "still_missing": [file]}."""
+        self.flush()
+        e: dict = {"op": "migrate_wrl_models", "convert": bool(convert), "if_needed": True}
+        if refs:
+            e["refs"] = [str(r) for r in refs]
+        self._edit(e)
+        res = self.flush() or {}
+        return dict(next((x["migrate_wrl_models"] for x in res.get("details") or [] if "migrate_wrl_models" in x), {"rewritten": 0, "replaced": [], "found": [], "still_missing": []}))
+
     def align_models(self, refs: list[str] | None = None, fix: bool = True) -> dict:
         """Check that every part's 3D model sits on its pads: the model is loaded as the 3D view loads it and its pins
         must land on pin 1 and on the pad farthest from pin 1 (pin 1 alone passes a header turned half a turn about
@@ -1966,11 +2671,20 @@ class Board(_Doc):
         return dict(next((x["align_models"] for x in res.get("details") or [] if "align_models" in x), {"checked": 0, "aligned": 0, "turned": [], "misaligned": [], "not_loaded": []}))
 
     # ---- setting up
-    def sync(self, placements: dict | None = None) -> dict:
+    def sync(self, placements: dict | None = None, engine: str | None = None, **options) -> dict:
         """Update the board from the schematic: missing footprints are added, pad nets and values brought into line.
         A net the sheet renamed (a redrawn sheet, a label added or dropped) keeps its tracks, vias and zones: they take the
-        new name with the pads, listed under "nets_renamed"."""
+        new name with the pads, listed under "nets_renamed".
+        engine="kicad" runs the desktop's own Update PCB from Schematic (KiCad's netlist exporter and board updater on
+        the wasm engine); options are replace_footprints, delete_unused, override_locks, update_fields,
+        remove_extra_fields, transfer_groups, relink_by_reference.  It returns {"engine", "added", "changed",
+        "removed", "new_footprints", "errors", "warnings", "report"}; new footprints sit in a block at the origin."""
         e: dict = {"op": "update_from_schematic"}
+        if engine:
+            e["engine"] = engine
+            e.update({k: v for k, v in options.items() if v is not None})
+        elif options.get("replace_footprints"):
+            e["replace_footprints"] = True     # Change Footprint for parts whose Footprint field differs from the board's
         if placements:
             e["placements"] = {r: ({"x": v[0], "y": v[1], **({"rotation": v[2]} if len(v) > 2 else {})} if not isinstance(v, dict) else v) for r, v in placements.items()}
         if self.project.footprints:
@@ -1988,6 +2702,10 @@ class Board(_Doc):
             extra = re.search(r"not in the schematic: (.*)$", str(err))      # nothing to do is a result, not a failure
             return {"added": 0, "updated": 0, "nets": None, "problems": [], "not_in_schematic": [x.strip() for x in extra.group(1).split(",")] if extra else []}
         d = next((x["update_from_schematic"] for x in res.get("details") or [] if "update_from_schematic" in x), {})
+        if d.get("engine") == "kicad":
+            self.__dict__.pop("_names", None)
+            self.project.note(f"board: synced from the schematic with KiCad's updater, {d.get('added', 0)} added, {d.get('changed', 0)} changed, {d.get('removed', 0)} removed")
+            return {k: v for k, v in d.items() if k != "note"}
         out = {"added": len(d.get("added", [])), "updated": len(d.get("updated", [])), "nets": d.get("nets"), "problems": d.get("problems") or [], "not_in_schematic": d.get("not_in_schematic") or []}
         if d.get("nets_renamed"):      # nets the sheet now calls something else: their tracks, vias and zones were renamed with the pads
             out["nets_renamed"] = d["nets_renamed"]
@@ -2051,30 +2769,47 @@ class Board(_Doc):
         self._edit(dict({"op": "set_rules"}, **rules))
         self.flush()
 
-    def zone(self, net: str, layer: str = "B.Cu", box=None, clearance: float = 0.3, connect: str = "thermal") -> None:
-        """A copper pour on a net over a rectangle (the board outline by default).
+    def zone(self, net: str, layer: str = "B.Cu", box=None, clearance: float = 0.3, connect: str = "thermal", priority: int | None = None,
+             name: str = "") -> dict:
+        """A copper pour on a net over a rectangle [x0, y0, x1, y1] or a polygon [(x, y), ...] (the board outline by default).
 
-        connect: how pads of the net join it: "thermal" (reliefs, KiCad's default) or "solid"."""
+        connect: how pads of the net join it: "thermal" (reliefs, KiCad's default) or "solid".
+        priority: KiCad's zone priority; where two pours of different nets overlap on a layer the higher one fills
+        first and the lower flows round it.  Left out it is 0, unless the new pour sits inside another net's pour on
+        that layer (an island of +1V0 in a GND plane): then it is one above the pours it sits in, so it is cut out of
+        them.  A second net over most of a same-priority pour that is not smaller than it is refused: give priority.
+        Returns {"priority": the priority used, "net": the net}."""
         b = box or self.geometry().get("outline")
         if not b:
             raise HarnessError("The board has no outline yet; draw one or give the zone a box.")
-        pts = " ".join(f"(xy {_r(x)} {_r(y)})" for x, y in ((b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])))
+        corners = _poly(b)
+        bb = [min(p[0] for p in corners), min(p[1] for p in corners), max(p[0] for p in corners), max(p[1] for p in corners)]
+        pts = " ".join(f"(xy {_r(x)} {_r(y)})" for x, y in corners)
         net = self._net(net)
         self.flush()
-        for z in self.zones():      # a plane of another net already over this area of the layer: a second pour at its priority would fight it
-            if z.get("keepout") or z["net"] in ("", net) or layer not in z["layers"] or z["priority"] != 0 or not z.get("box"):
-                continue
-            if _overlap_frac(z["box"], [min(b[0], b[2]), min(b[1], b[3]), max(b[0], b[2]), max(b[1], b[3])]) > 0.5:
-                raise HarnessError(f'zone: {layer} already carries a {z["net"]} pour over most of this area; a {net} pour at the same priority would fight it for the copper. Give one a priority or pick another layer.')
+        area = lambda q: max(0.0, (q[2] - q[0]) * (q[3] - q[1]))     # noqa: E731
+        others = [z for z in self.zones() if not z.get("keepout") and z["net"] not in ("", net) and layer in z["layers"] and z.get("box")
+                  and _overlap_frac(z["box"], bb) > 0.5]
+        if priority is None:
+            # an island clearly smaller than the pour round it; a pour about the size of the plane under it (the whole
+            # board over a person's +3.3V plane, whose outline runs a little past the edge) is not one: it is refused below
+            inside = [z for z in others if area(bb) < 0.8 * area(z["box"])]
+            priority = max((z["priority"] for z in inside), default=-1) + 1 if inside else 0
+        for z in others:      # a plane of another net over this area of the layer at the same priority: the two would fight for the copper
+            if z["priority"] == priority:
+                raise HarnessError(f'zone: {layer} already carries a {z["net"]} pour at priority {priority} over most of this area; a {net} pour at the same priority would fight it for the copper. '
+                                   f'Pass priority= (higher fills first and the lower pour flows round it) or pick another layer.')
         for z in self._call("get_items", kinds=["zone"]).get("items", []):      # one pour of a net on a layer over a box: asking again adds nothing
             sx = z.get("sexpr", "")
             if "keepout" in sx or f'"{layer}"' not in sx or not re.search(r'\(net(_name)? "?' + re.escape(net) + r'"?\)', sx):
                 continue
-            pts = [(float(a), float(c)) for a, c in re.findall(r"\(xy ([-\d.]+) ([-\d.]+)\)", sx.split("(filled_polygon")[0])]
-            if pts and abs(min(p[0] for p in pts) - min(b[0], b[2])) < 0.01 and abs(max(p[0] for p in pts) - max(b[0], b[2])) < 0.01 and abs(min(p[1] for p in pts) - min(b[1], b[3])) < 0.01 and abs(max(p[1] for p in pts) - max(b[1], b[3])) < 0.01:
-                return
-        self.add_item(f'(zone (net "{net}") (layer "{layer}") (uuid "{_uuid.uuid4()}") (hatch edge 0.5) (connect_pads{' yes' if connect == 'solid' else ''} (clearance {clearance})) (min_thickness 0.25) '
+            have = [(float(a), float(c)) for a, c in re.findall(r"\(xy ([-\d.]+) ([-\d.]+)\)", sx.split("(filled_polygon")[0])]     # not `pts`: that is the new zone's outline
+            if have and abs(min(p[0] for p in have) - bb[0]) < 0.01 and abs(max(p[0] for p in have) - bb[2]) < 0.01 and abs(min(p[1] for p in have) - bb[1]) < 0.01 and abs(max(p[1] for p in have) - bb[3]) < 0.01:
+                return {"priority": int((re.search(r"\(priority (\d+)\)", sx) or [None, 0])[1]), "net": net, "existing": True}
+        self.add_item(f'(zone (net "{net}") (layer "{layer}") (uuid "{_uuid.uuid4()}")' + (f' (name "{name}")' if name else "") + ' (hatch edge 0.5)' + (f" (priority {int(priority)})" if priority else "") +
+                      f' (connect_pads{' yes' if connect == 'solid' else ''} (clearance {clearance})) (min_thickness 0.25) '
                       f'(fill (thermal_gap 0.3) (thermal_bridge_width 0.4)) (polygon (pts {pts})))')
+        return {"priority": int(priority), "net": net}
 
     def keepout(self, box, layers=None, tracks: bool = True, vias: bool = True, copper: bool = True, footprints: bool = False, name: str = "") -> None:
         """A rule area (KiCad keepout) over a rectangle [x0, y0, x1, y1] (or a polygon [(x, y), ...]): nothing of the kinds named may enter it.
@@ -2093,6 +2828,96 @@ class Board(_Doc):
         lay = f'(layer "{ls[0]}")' if len(ls) == 1 else "(layers " + " ".join(f'"{l}"' for l in ls) + ")"
         self.add_item(f'(zone (net 0) (net_name "") {lay} (uuid "{_uuid.uuid4()}")' + (f' (name "{name}")' if name else "") + ' (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) '
                       f'(keepout (tracks {ok(tracks)}) (vias {ok(vias)}) (pads allowed) (copperpour {ok(copper)}) (footprints {ok(footprints)})) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts {pts})))')
+
+    def flex_stackup(self, name: str, layers=None, copper: float = 0.018, core: float = 0.025, coverlay: float = 0.0275,
+                     core_material: str = "Polyimide", dynamic: bool = False, transition_clearance: float | None = None) -> None:
+        """Add or replace a flex stackup of a rigid-flex board (Place > Rigid-Flex > Rigid-Flex Setup), in mm.
+
+        layers: the board's copper layers that run through the flex (default the outer two).  copper / core /
+        coverlay: each copper foil, each polyimide core between them, and the coverlay on each side.  dynamic: the
+        flex bends in use (a hinge), which raises the minimum bend radius from 12 to 100 times the flex thickness.
+        The rigid parts keep the board's own stackup; flex_region then marks where this one applies."""
+        cu = list(self.info().get("copper_layers") or ["F.Cu", "B.Cu"])
+        ls = list(layers) if layers else [cu[0], cu[-1]]
+        self.flush()
+        rf = (self._call("get_board_info").get("rigid_flex") or {}).get("stackups") or []
+        rows = [t for t in rf if t.get("name") != name] + [{"name": name, "layers": ls, "copper_thickness": copper, "core_thickness": core, "core_material": core_material,
+                                                            "coverlay_top": coverlay, "coverlay_bottom": coverlay, "dynamic": bool(dynamic)}]
+        e = {"op": "set_rigid_flex", "stackups": rows}
+        if transition_clearance is not None:
+            e["transition_clearance"] = transition_clearance
+        self._edit(e)
+        self.flush()
+
+    def flex_region(self, box, stackup: str | None = None) -> None:
+        """Mark a flex region: a rectangle [x0, y0, x1, y1] or a polygon [(x, y), ...] that is made with a flex stackup
+        (the first one unless named).  Copper stays off the layers the flex lacks, and the rules check and the
+        fabrication files (IPC-2581C StackupZone, the RigidFlex Gerber and notes) know it.  Parts on a flex region
+        need a stiffener under them."""
+        e = {"op": "add_flex_area", "area": "flex", "points": _poly(box)}
+        if stackup:
+            e["stackup"] = stackup
+        self._edit(e)
+        self.flush()
+
+    def bend(self, box, radius: float, angle: float = 90, inner: str = "top") -> None:
+        """Mark where a flex region bends: the area inside a flex region, the inner bend radius in mm, the angle in
+        degrees and the side on the inside of the bend.  Nothing but tracks may cross it, tracks must cross it square
+        to the bend line, and the radius is checked against the flex stackup's minimum."""
+        self._edit({"op": "add_flex_area", "area": "bend", "points": _poly(box), "radius": radius, "angle": angle, "inner": "bottom" if inner == "bottom" else "top"})
+        self.flush()
+
+    def stiffener(self, box, material: str = "FR4", thickness: float = 0.2, side: str = "bottom") -> None:
+        """A stiffener bonded to a flex region (under its connector or parts): material, thickness in mm, and the side."""
+        self._edit({"op": "add_flex_area", "area": "stiffener", "points": _poly(box), "material": material, "thickness": thickness, "side": "top" if side == "top" else "bottom"})
+        self.flush()
+
+    def cavity(self, floor: str, ceiling: str = "F.Cu", box=None, ref: str | None = None, open: bool | None = None, margin: float = 0.25) -> None:
+        """Cut a cavity for embedded parts (Place > Embedded Components > Draw Cavity): the dielectric between copper
+        layers floor (inner, where the parts are soldered) and ceiling is removed inside box ([x0, y0, x1, y1] or a
+        polygon), or a rectangle margin mm round part ref.  open (default: True when the ceiling is F.Cu or B.Cu) mills
+        it open to that surface; False leaves it buried under the ceiling copper.  Its depth comes from the stackup:
+        board.info()["cavities"] reads room_mm and routed_depth_mm back."""
+        e: dict = {"op": "add_cavity", "floor": floor, "ceiling": ceiling, "margin": margin}
+        if box is not None:
+            e["points"] = _poly(box)
+        elif ref:
+            e["ref"] = ref
+        else:
+            raise HarnessError("cavity: give box (the outline) or ref (a part to cut it round)")
+        if open is not None:
+            e["open"] = bool(open)
+        self.flush()
+        self._edit(e)
+        self.flush()
+
+    def embed(self, refs, layer: str = "In1.Cu", cavity: bool = True, open: bool = True, margin: float = 0.25) -> None:
+        """Place surface-mount parts on an inner copper layer, inside the board (Place > Embedded Components > Place on
+        Inner Layer).  Their pads move to layer (no paste or mask: the fabricator places them before lamination) and
+        each keeps its side, which is the way it faces (front: up).  With cavity (the default) a cavity is cut round
+        each, open to the side it faces unless open=False (then buried under the next copper layer).  Route to the pads
+        on that layer; check() adds the cavity checks (too tall, wrong facing, too close to the wall, vias through it)."""
+        refs = [refs] if isinstance(refs, str) else list(refs)
+        self.flush()                                    # a move of the same part queued before goes first
+        self._edit({"op": "embed", "refs": refs, "layer": layer, "cavity": bool(cavity), "open": bool(open), "margin": margin})
+        self.flush()
+
+    def unembed(self, refs) -> None:
+        """Embedded parts back on their outer layer exactly as they were (Return to Surface).  Their cavities stay."""
+        refs = [refs] if isinstance(refs, str) else list(refs)
+        self.flush()
+        self._edit({"op": "unembed", "refs": refs})
+        self.flush()
+
+    def embedded_checks(self, wall_clearance: float | None = None, copper_clearance: float | None = None, height_margin: float | None = None, depth_tolerance: float | None = None) -> None:
+        """The embedded-component checks in mm (Embedded Components Setup): pad to cavity wall, copper to cavity wall,
+        room a closed cavity keeps over its parts, and the routed depth tolerance printed in the fab notes."""
+        e = {"op": "set_embedded"}
+        for k, v in (("wall_clearance", wall_clearance), ("copper_clearance", copper_clearance), ("height_margin", height_margin), ("depth_tolerance", depth_tolerance)):
+            if v is not None:
+                e[k] = v
+        self._edit(e)
+        self.flush()
 
     def _fresh_checks(self) -> dict:
         """The rules check on freshly filled pours, as KiCad's DRC refills first: on the stored fills every via or track
@@ -2152,14 +2977,146 @@ class Board(_Doc):
             self.fill()
         return done
 
-    def check(self, limit: int = 6, kind: str | None = None, warnings: bool = False, refill: bool = True) -> dict:
+    def check(self, limit: int = 6, kind: str | None = None, warnings: bool = False, refill: bool = True, engine: str | None = None) -> dict:
         """DRC: counts by kind and the first few violations, errors first.  Zones are refilled first, as KiCad's DRC dialog does.
         `kind` lists only that kind ("unconnected_items", "clearance"); `warnings=True` lists warnings after the errors."""
         if refill:
             self.fill()
-        return super().check(limit, kind, warnings)
+        return super().check(limit, kind, warnings, engine)
+
+    def check_rule_sets(self, *sets: str) -> dict:
+        """Check Design Rule Sets on their own (Inspect > Design Rule Sets): the named sets, or every set with rules.
+        Each set's custom rules run alone, so its count shows what that interface or fab's rules flag.
+        Returns {set: {"errors", "warnings", "first": [...]}}; Board Setup's own constraints are left out (check() has them)."""
+        r = self._call("run_checks", rule_set=list(sets) if sets else "*")
+        out = {}
+        for s in r.get("sets", []):
+            out[s["set"]] = {"errors": s["errors"], "warnings": s["warnings"], "enabled": s.get("enabled", True),
+                             "first": [f"{v['severity']} {v['code']}: {v['message']} at ({v['x']}, {v['y']})" for v in s.get("violations", [])[:6]]}
+            if s.get("error"):
+                out[s["set"]]["error"] = s["error"]
+        return out
+
+    def timing(self) -> list:
+        """View > Timing Vision as data: every net with a length or delay rule, its measured value ("mm" or "ps"),
+        the rule's min and max, the margin to the nearer bound and its state: ok, near (within 5 % of a bound),
+        short or long.  Use it while tuning to see which nets still need meanders."""
+        r = self.project.transport.call("timing", {})
+        return r.get("nets") or r.get("timing") or []   # get_constraints answers it as "timing" over a server
+
+    def insight(self, at, layer: str | None = None) -> dict | None:
+        """What View > Board Insight HUD shows at a point: the copper there ("item"), its net, net class, layer,
+        width or size, the net's routed length and vias, and "nearest_net" {net, gap_mm, required_mm, violation}.
+        None when there is no copper at the point."""
+        a = {"x": _r(at[0]), "y": _r(at[1])}
+        if layer:
+            a["layer"] = layer
+        return self._call("get_items", insight_at=a).get("insight")
 
     # ---- placing
+    def sketch_route(self, path, nets=None, layer: str | None = None, gap: float | None = None, width: float | None = None,
+                     reach: float | None = None, allow_vias: bool = True, time_s: float | None = None) -> dict:
+        """Lay tracks along a rough line, as a person sketches a route: path is [[x, y], ...] in mm, from the pads to
+        connect to where they connect.  One net follows it in 45 degree steps; several are laid side by side as a bus
+        (route_bus).  nets left out: every open connection with one end within reach mm (default 3) of the path's
+        start and the other of its end.  Nothing that breaks a clearance is laid; what does not fit along the path is
+        finished by the autorouter.  Returns {"nets", "routed", "segments", "vias", "layer", "order", "members",
+        "unrouted", "notes"}."""
+        return self._sketch("sketch_route", path, nets, layer, gap, width, reach, allow_vias, time_s)
+
+    def route_bus(self, nets, path, layer: str | None = None, gap: float | None = None, width: float | None = None,
+                  allow_vias: bool = True, time_s: float | None = None) -> dict:
+        """Route two or more nets together as one bundle of parallel tracks along path ([[x, y], ...] in mm): each net
+        gets a lane in the order its pads lie across the bundle (widths from the net classes, gap the larger clearance
+        unless given) and every pad joins its lane with a straight run and one staggered 45 degree jog.  Pads on
+        another layer, blocked lanes and ends that cross over are finished by the autorouter; "members" says how each
+        end was joined (direct, routed, open)."""
+        return self._sketch("route_bus", path, list(nets), layer, gap, width, None, allow_vias, time_s)
+
+    def active_route(self, nets=None, refs=None, pads=None, layers=None, guide=None, gap: float | None = None,
+                     width: float | None = None, allow_vias: bool = False, time_s: float | None = None) -> dict:
+        """Route unrouted connections at once, without drawing a path (Route > ActiveRoute): the board's open
+        connections narrowed to nets, refs (two or more footprints: the connections between them) and pads
+        (["U1.3", ...]); with none of them every open connection that is not a pour's.  Connections that leave
+        together and arrive together are laid as groups of parallel tracks on the allowed layer (layers, the first
+        preferred) their pads are on.  No vias unless allow_vias.  guide ([[x, y], ...] in mm) is a path every picked
+        connection follows.  Returns {"connections", "routed", "segments", "vias", "groups", "unrouted", "notes"}."""
+        self.flush()
+        e: dict = {"op": "active_route"}
+        for k, v in (("nets", nets), ("refs", refs), ("pads", pads), ("layers", layers)):
+            if v:
+                e[k] = list(v)
+        if guide:
+            e["path"] = [[float(p[0]), float(p[1])] for p in guide]
+        for k, v in (("gap", gap), ("width", width), ("time_s", time_s)):
+            if v is not None:
+                e[k] = v
+        if allow_vias:
+            e["allow_vias"] = True
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["active_route"] for x in res.get("details") or [] if "active_route" in x), {})
+        self.project.note(f"board: active_route {d.get('routed')} of {d.get('connections')} connections")
+        return d
+
+    def route_multiple(self, nets, path, layer: str | None = None, gap: float | None = None, width: float | None = None,
+                       open_end: bool | None = None, start: dict | None = None, allow_vias: bool = False,
+                       time_s: float | None = None) -> dict:
+        """Route several nets together from their pads along path ([[x, y], ...] in mm), as a person drags a group
+        of tracks with the cursor (Route > Route Multiple Tracks): side by side one gap apart, each joined to its pad
+        by one staggered jog.  At the end of the path they stop side by side (open_end=True) or join the pads there
+        (open_end=False); left out, they join when the pads lie at the end of the path.  start maps a net to the
+        points it may start at ({net: [[x, y]]}), to carry on from tracks laid earlier.  Returns route_bus's fields
+        and "open_end"."""
+        self.flush()
+        e: dict = {"op": "route_multiple", "nets": list(nets), "path": [[float(p[0]), float(p[1])] for p in path]}
+        for k, v in (("layer", layer), ("gap", gap), ("width", width), ("open_end", open_end), ("time_s", time_s)):
+            if v is not None:
+                e[k] = v
+        if start:
+            e["from"] = {str(n): [[float(p[0]), float(p[1])] for p in pts] for n, pts in start.items()}
+        if allow_vias:
+            e["allow_vias"] = True
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["route_multiple"] for x in res.get("details") or [] if "route_multiple" in x), {})
+        self.project.note(f"board: route_multiple {d.get('routed')} of {d.get('nets')} nets")
+        return d
+
+    def _sketch(self, op, path, nets, layer, gap, width, reach, allow_vias, time_s) -> dict:
+        self.flush()
+        e: dict = {"op": op, "path": [[float(p[0]), float(p[1])] for p in path]}
+        if nets:
+            e["nets"] = list(nets)
+        for k, v in (("layer", layer), ("gap", gap), ("width", width), ("reach", reach), ("time_s", time_s)):
+            if v is not None:
+                e[k] = v
+        if not allow_vias:
+            e["allow_vias"] = False
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x[op] for x in res.get("details") or [] if op in x), {})
+        self.project.note(f"board: {op} {d.get('routed')} of {d.get('nets')} nets")
+        return d
+
+    def sketch_place(self, refs, path, closed: bool | None = None, spacing: float | None = None, rotate: str | None = None,
+                     angle_step: float | None = None, sort: str | None = None, grid: float | None = None) -> dict:
+        """Place footprints by a rough line: along an open path ([[x, y], ...] in mm) they are spread evenly from its
+        start to its end; with closed=True (or a path that ends where it began) they are packed inside the loop.
+        rotate "along" / "across" turns each part's long side to follow or cross the line (angle_step degrees, default
+        45); sort "path" keeps the order they lie in now, "ref" sorts by reference, "net" puts connected parts next to
+        each other.  Courtyards keep spacing mm (default 0.5).  Returns {"mode", "placed", "unplaced", "notes"}."""
+        self.flush()
+        e: dict = {"op": "sketch_place", "refs": list(refs), "path": [[float(p[0]), float(p[1])] for p in path]}
+        for k, v in (("closed", closed), ("spacing", spacing), ("rotate", rotate), ("angle_step", angle_step), ("sort", sort), ("grid", grid)):
+            if v is not None:
+                e[k] = v
+        self._edit(e)
+        res = self.flush() or {}
+        d = next((x["sketch_place"] for x in res.get("details") or [] if "sketch_place" in x), {})
+        self.project.note(f"board: sketch_place {len(d.get('placed') or [])} footprints ({d.get('mode')})")
+        return d
+
     def place(self, ref: str, at, rotation: float | None = None, side: str | None = None) -> None:
         """Put a footprint at a point, optionally turned and on a side ("front" or "back")."""
         e = {"op": "move", "ref": ref, "x": _r(at[0]), "y": _r(at[1])}
@@ -2195,7 +3152,8 @@ class Board(_Doc):
 
     def autoplace(self, groups: dict | None = None, near: dict | None = None, edges: dict | None = None, fixed: dict | None = None,
                   outline=None, spacing: float | None = None, only: list | None = None, fit: bool = False, max_fill: float | None = None,
-                  rotations: dict | None = None, bypass: bool = True, seat: bool = True) -> dict:
+                  rotations: dict | None = None, bypass: bool = True, seat: bool = True, pack: bool | None = None, under: bool = True,
+                  verbose: bool = False) -> dict:
         """Place footprints with the placement engine: blocks packed around their anchors, blocks arranged inside the outline.
 
         groups: {block: [refs]} (first ref is the anchor) in addition to those declared with group(); near: {ref: ref}
@@ -2208,7 +3166,19 @@ class Board(_Doc):
         Every footprint is placed unless `only` names the ones to place.  Afterwards the bypass capacitors go to their
         supply pins (place_bypass) and every other small part goes in front of the pin it serves (seat): a pull-down
         at its connector pin with its ground end out, a crystal turned to its oscillator pins, a matching network in
-        line at the radio pin.  bypass=False / seat=False leave those out.
+        line at the radio pin.  bypass=False / seat=False leave those out.  A ball-grid chip's small capacitors go on the
+        back, under its balls (board.under_caps; under=False keeps them on top).
+
+        pack (default: on when fit is on and a floor plan is given as fixed=) then closes the gaps between clusters and
+        pulls the outline in after them (board.pack): the hand floor plan keeps its arrangement and comes out tight.
+        Without fixed= the engine's own fit already packs the blocks; pack=True squeezes further (2 mm between clusters,
+        at most 46 % fill), which on the RP2040 test board cost open connections, so check the routing after it.  Leave
+        fit and pack off only when the board's size is set from outside (a case, a connector pattern).
+
+        The result is short whatever the board's size: {"placed", "score" (counts, the first few clashes), "outline",
+        "density": board.density() of the result (fill, slack per side, largest empty square, findings), "bypass" and
+        "seated" (on a board of more than 40 parts only for those that found no place or stand in a pin's way)}; verbose=True
+        gives every part's entry on any board.
         """
         self.flush()      # moves queued before it go in first: the engine re-places those parts in a batch of its own
         specs: dict = {}
@@ -2247,7 +3217,7 @@ class Board(_Doc):
         self._edit(e)
         res = self.flush() or {}
         d = next((x["auto_place"] for x in res.get("details") or [] if "auto_place" in x), {})
-        out = {"placed": len(d.get("placements", [])), "score": d.get("score"), "outline": d.get("outline"), "unknown_refs": d.get("unknown_refs") or []}
+        out = {"placed": d.get("placed") or len(d.get("placements") or []), "score": d.get("score"), "outline": d.get("outline"), "unknown_refs": d.get("unknown_refs") or []}
         if d.get("turned"):      # square chips the engine stood at 45 degrees because their cluster came out smaller
             out["turned_45"] = d["turned"]
         if d.get("motion_sensors"):      # accelerometers, gyros, IMUs: square to the board, and which way their axes point
@@ -2271,11 +3241,40 @@ class Board(_Doc):
         if seat:      # then the crystal and every other part that serves a pin
             self._geom = None
             out["seated"].update(self.seat(skip=hold + caps + radio))
+        if under:      # a ball grid's small capacitors on the back, under its balls (the one exception to top side only)
+            self._geom = None
+            got = self.under_caps(apply=True) if any(True for _ in self._grid_chips()) else {}
+            if got:
+                out["under"] = {c: sum(1 for v in d.values() if "at" in v) for c, d in got.items()}
         if seat or bypass:
             moved = self.settle(skip=hold)
             if moved:
                 out["settled"] = moved
+        if (fit and bool(fixed)) if pack is None else pack:
+            self._geom = None
+            got = self.pack()
+            out["packed"] = {"clusters_moved": len(got.get("moved") or {}), "size_mm": got.get("size_mm")}
+            out["outline"] = (self.geometry() or {}).get("outline")
+        self._geom = None
+        out["density"] = self.density()
+        if not verbose and (out.get("placed") or 0) > 40:      # a big board: only what needs looking at: a part with no place, a capacitor standing in a pin's way
+            if isinstance(out.get("bypass"), dict):
+                out["bypass"] = {c: {r: v for r, v in caps.items() if v.get("left") or v.get("blocks")} for c, caps in out["bypass"].items()}
+                out["bypass"] = {c: v for c, v in out["bypass"].items() if v}
+                if not out["bypass"]:
+                    del out["bypass"]
+            if isinstance(out.get("seated"), dict):
+                out["seated"] = {r: v for r, v in out["seated"].items() if isinstance(v, dict) and v.get("left")}
+                if not out["seated"]:
+                    del out["seated"]
+            if isinstance(out.get("settled"), dict) and len(out["settled"]) > 12:
+                stuck = [r for r, v in out["settled"].items() if v is None]
+                out["settled"] = {"moved": len(out["settled"]) - len(stuck), "no_room": stuck[:12]}
         return out
+
+    def _grid_chips(self):
+        from .pack import _is_grid
+        return [p["ref"] for p in (self.geometry() or {}).get("parts") or [] if p["ref"][:1] in ("U", "I") and _is_grid(p)]
 
     # ---- copper
     def track(self, net: str, points, layer: str = "F.Cu", width: float | None = None) -> None:
@@ -2293,6 +3292,271 @@ class Board(_Doc):
         if width:
             e["width"] = width
         self._edit(e)
+
+    def diff_pairs(self, pairs: list) -> None:
+        """Name the differential pairs whose nets do not end in _P / _N or + / -: pairs is [(p, n)] or [(name, p, n)] or
+        [{"name", "p", "n"}] with full net names.  The list replaces the project's; [] removes them all.  The router,
+        the length tuner and the rules then treat each as a differential pair."""
+        rows = []
+        for d in pairs:
+            if isinstance(d, dict):
+                rows.append({k: d[k] for k in ("name", "p", "n") if d.get(k)})
+            elif len(d) == 3:
+                rows.append({"name": d[0], "p": d[1], "n": d[2]})
+            else:
+                rows.append({"p": d[0], "n": d[1]})
+        self._edit({"op": "set_diff_pairs", "pairs": rows})
+        self.flush()
+
+    def push_route(self, points, layer: str | None = None, layers: list | None = None, mode: str = "walkaround", width: float | None = None, diff_pair: bool = False) -> dict:
+        """A track laid by KiCad's own interactive router (the desktop's push and shove router, on the KiCad engine)
+        from the first point to the last through the ones between; a point may be a pad written "REF.pad".  The net is
+        the one found at the start.  mode: "walkaround" goes round what is in the way, "shove" pushes other tracks aside,
+        "highlight" goes straight and marks collisions.  layer is the layer to start on; layers gives, per point, the layer
+        the track leaves that point on (a change places a via there).  width overrides the net class; diff_pair routes the
+        pair.  Returns {"tracks", "vias", "pushed", "nets", "finished"}; finished False means the router stopped short."""
+        pts = []
+        for p in points:
+            if isinstance(p, str):
+                q = self.pad(p)
+                pts.append([q["x"], q["y"]])
+            else:
+                pts.append([_r(p[0]), _r(p[1])])
+        e: dict = {"op": "route", "points": pts, "router_mode": mode}
+        if layer:
+            e["layer"] = layer
+        if layers:
+            e["layers"] = list(layers)
+        if width:
+            e["width"] = width
+        if diff_pair:
+            e["diff_pair"] = True
+        self.flush()
+        self._edit(e)
+        res = self.flush() or {}
+        self._geom = None
+        d = next((x["route"] for x in res.get("details") or [] if "route" in x), {})
+        out = {"tracks": d.get("tracks", 0), "vias": d.get("vias", 0), "pushed": d.get("pushed", 0) or 0, "nets": d.get("nets") or [], "finished": bool(d.get("finished"))}
+        self.project.note(f"board: KiCad router laid {out['tracks']} segments, {out['vias']} vias" + ("" if out["finished"] else " (stopped short)"))
+        return out
+
+    def _engine_edit(self, e: dict) -> dict:
+        self.flush()
+        self._edit(e)
+        res = self.flush() or {}
+        self._geom = None
+        return next((x[e["op"]] for x in res.get("details") or [] if e["op"] in x), {})
+
+    def autoroute_selected(self, refs: list | None = None, ids: list | None = None) -> dict:
+        """Route > Autoroute Selected on KiCad's own router (the KiCad engine): every unrouted connection of the
+        footprints `refs` (and tracks or vias `ids`) is started at its end and finished with Attempt Finish, as the desktop
+        does.  Returns {"routed", "failed": [{"at", "net", "reason"}]}; route the failed ones with push_route."""
+        e: dict = {"op": "route_selected"}
+        if refs:
+            e["refs"] = list(refs)
+        if ids:
+            e["ids"] = list(ids)
+        d = self._engine_edit(e)
+        out = {"routed": d.get("routed", 0), "failed": d.get("failed") or []}
+        self.project.note(f"board: KiCad autoroute selected routed {out['routed']}" + (f", {len(out['failed'])} left" if out["failed"] else ""))
+        return out
+
+    def tune(self, at, to, target: float | None = None, min: float | None = None, max: float | None = None, mode: str = "single",
+             spacing: float | None = None, amplitude: float | None = None, corner: str | None = None, single_sided: bool | None = None,
+             replace: bool = True, tolerance: float | None = None, side: str | None = None, net: str | None = None,
+             layer: str | None = None) -> dict:
+        """KiCad's length tuner: a tuning pattern on the track at `at` (x, y), along it to `to`, its meanders fitted to the
+        target length in mm (target, or the window min..max; for mode "skew" the skew).  A bare target is met within
+        `tolerance` mm (default 0.1, KiCad's own).  mode: "single", "diff_pair" or
+        "skew".  Without a target the net's length rule applies.  Returns {"status", "status_text", "length_mm"}.
+        A stretch that already carries a tuning pattern is tuned afresh: the old pattern is taken out and the new one laid
+        on the track it stood on ("replaced": True in the result), so a net never carries two patterns on one stretch.
+        replace=False refuses instead, as KiCad's own tool does.  side: "left" or "right" of the track (walking from `at`
+        to `to`) for the meanders; by default both sides are tried and the one that meets the target is laid.  net and layer
+        pick the track (give them in a bus stacked over several layers, where the nearest track may be another net's)."""
+        e: dict = {"op": "tune", "at": [_r(at[0]), _r(at[1])], "to": [_r(to[0]), _r(to[1])], "mode": mode}
+        for k, v in (("target", target), ("tolerance", tolerance), ("min", min), ("max", max), ("spacing", spacing), ("amplitude", amplitude), ("corner", corner), ("single_sided", single_sided), ("side", side), ("net", net), ("layer", layer)):
+            if v is not None:
+                e[k] = v
+        if not replace:
+            e["replace"] = False
+        d = self._engine_edit(e)
+        self.project.note(f"board: KiCad tuner {d.get('status_text') or d.get('status') or 'done'}" + (" (replaced the old pattern)" if d.get("replaced") else ""))
+        out = {"status": d.get("status"), "status_text": d.get("status_text"), "length_mm": d.get("length_mm")}
+        if d.get("replaced"):
+            out["replaced"] = True
+        return out
+
+    # ---- hand routing by the numbers: you decide the order, the layers and the lanes; these lay exactly that
+    def streets(self, ref: str, width: float | None = None, clearance: float | None = None, layers: list | None = None,
+                pours: bool = True) -> dict:
+        """The channels between a grid array's via rows (after board.fanout): {"grid", "box", "streets": [{"id", "along"
+        ("x" or "y" of the part), "from", "to", "between" ("vias": along a ball row, between two rows of dogbone vias;
+        "balls": between two ball rows), "layers": {layer: {"gap_mm", "tracks" (how many of `width` fit at `clearance`),
+        "used": [nets], "free", "reserved": ["net pad"]}}}], "supplies": [{"pad", "net", "at", "via", "layers": {layer:
+        "fed" | "island"}}]}.  reserved names the supply balls whose pour a track in that street would cut off: keep
+        the street free on that layer, or link the ball with a track afterwards (board.islands()).  Nothing is drawn."""
+        a: dict = {"action": "streets", "ref": ref}
+        for k, v in (("width", width), ("clearance", clearance), ("layers", layers)):
+            if v is not None:
+                a[k] = v
+        if not pours:
+            a["pours"] = False
+        return self._call("hand_route", **a)
+
+    def planar_order(self, a: str, b: str, nets: list | None = None, layers: list | None = None, swap=None,
+                     together: list | None = None, fixed: dict | None = None, max_per_layer: int | None = None,
+                     width: float | None = None, clearance: float | None = None) -> dict:
+        """A bus between two parts, put in order before anything is drawn: where each net leaves `a` and `b` (its
+        fan-out via, else its pad) and so the order of the nets across the bundle at each end.  swap lets nets trade
+        pins: {"U1": [[net, ...], ...]} (each list a group whose pins on that part are interchangeable: a byte's data
+        bits on an FPGA) or "field" for the parts' own Swap Groups; each group's pins are handed out in the other
+        end's order.  Then every net gets one of `layers` so that no two nets on a layer cross (together=[[nets]]
+        keeps groups on one layer, fixed={net: layer} pins a choice; the two halves of a differential pair always
+        share one).  A layer also takes no more nets than can leave a grid array side by side: a net leaves on one
+        of the two streets beside its via row, so of a layer's nets those in any k via rows number at most k + 1
+        streets' worth (counted with the bus's own track width and clearance, or width / clearance, and the fan-out
+        vias that are there); what does not fit is in "unplaced" with the reason, and needs another layer or a way
+        round the array.  Returns {"nets": [{"net", "a": {"pad", "at",
+        "via", "across_mm"}, "b", "layer"}], "crossings_before", "crossings_after", "swaps": [{"part", "net", "from",
+        "to"}], "assign": {part: {pad: net}}, "layers": [{"layer", "nets": [in lane order]}], "unplaced": [{"net",
+        "crosses"}]}.  Nothing is changed: accept the swaps with sch.assign_pins(part, assign[part]) and board.sync(),
+        change what you disagree with, then hand each layer's nets to board.lanes()."""
+        r: dict = {"action": "planar_order", "a": a, "b": b}
+        for k, v in (("nets", nets), ("layers", layers), ("swap", swap), ("together", together), ("fixed", fixed), ("max_per_layer", max_per_layer),
+                     ("width", width), ("clearance", clearance)):
+            if v is not None:
+                r[k] = v
+        return self._call("hand_route", **r)
+
+    def lanes(self, nets: list, layer: str, through, pitch: float | None = None, offsets: list | None = None,
+              width: float | None = None, ends: dict | None = None, waypoints: dict | None = None, join: str = "auto",
+              force: bool = False, check: bool = False, escape: str = "auto", reach: float | None = None,
+              couple_pairs: bool = True) -> dict:
+        """An ordered bundle of parallel tracks on one layer, drawn exactly as asked: nets in lane order (the first is
+        the leftmost lane walking along `through`, the centre line [[x, y], ...]), `pitch` mm between lane centres (or
+        offsets=[mm across the centre line per net], to sit lanes on a grid array's streets).  Each net runs from what
+        it has on the layer nearest the start of its lane (a fan-out via, a pad) to what it has nearest the end, with
+        one 45 degree jog at each end ("early": the jog first, then straight, the way out of a via field; "late":
+        straight, then the jog; "auto" picks early inside a grid array).  ends={net: {"from": (x, y), "to": (x, y)}}
+        names the ends, waypoints={net: {"start": [...], "end": [...]}} adds points between a pad and its lane.
+
+        An end inside a grid array (a BGA) leaves it by a street: in lane order each net takes the first free line
+        between the via rows within `reach` mm of its via (default one ball pitch) that keeps the order, runs straight
+        out of the array on it and jogs once onto its lane, the jogs staggered so neighbours keep their clearance.
+        For that the first (or last) stretch of `through` must point straight out of the array.  A net with no street
+        left comes back as a clash with what holds the streets round it ("streets": taken_by / blocked_by): move it
+        to another layer or place in the order, raise reach, or give waypoints.  escape="none" turns this off.  The
+        two halves of a differential pair in neighbouring lanes run coupled at the pair's gap (couple_pairs=False
+        keeps them at the lane pitch).  Leave room to tune: lanes 0.8 mm apart take accordions, lanes at the minimum
+        do not.
+
+        Every segment is checked against every rule (copper, drilled holes, edges, keep-outs, the other lanes) and
+        ALL the clashes come back in one answer: {"fits", "clashes": [{"net", "lane", "segment", "with": {"kind",
+        "net", "ref", "at"}, "gap_mm", "need_mm", "short_mm"}], "lanes": [{"net", "from", "to", "length_mm",
+        "points", "longest_run"}], "room_mm" (free space between neighbouring lanes, for tuning)}.  Nothing is
+        searched or moved for you: when it does not fit, nothing is drawn (force=True draws anyway).  check=True
+        only checks."""
+        a: dict = {"action": "lanes", "nets": list(nets), "layer": layer, "through": [[float(p[0]), float(p[1])] for p in through], "join": join}
+        for k, v in (("pitch", pitch), ("offsets", offsets), ("width", width), ("ends", ends), ("waypoints", waypoints)):
+            if v is not None:
+                a[k] = v
+        if force:
+            a["force"] = True
+        if escape != "auto":
+            a["escape"] = escape
+        if reach is not None:
+            a["reach"] = float(reach)
+        if not couple_pairs:
+            a["couple_pairs"] = False
+        r = self._call("hand_route", **a)
+        edits = r.pop("edits", None) or []
+        r["drawn"] = False
+        if edits and not check:
+            for e in edits:
+                self._edit(dict(e))
+            self.flush()
+            self._geom = None
+            r["drawn"] = True
+            self.project.note(f"board: lanes laid {len(edits)} nets on {layer}")
+        return r
+
+    def tune_flight(self, nets: list, match=None, target_ps: float | None = None, tolerance_ps: float | None = None, area=None,
+                    stretches: dict | None = None, frm: str | None = None, to: str | None = None, measure: str | None = None,
+                    side: str | None = None, amplitude: float | None = None, spacing: float | None = None, corner: str | None = None,
+                    single_sided: bool | None = None, replace: bool = True, passes: int | None = None, check: bool = False,
+                    pair_tolerance_ps: float | None = None) -> dict:
+        """Bring a group of nets to one flight time in one call: a data byte to its strobe, an address bus to its
+        clock.  match is the net (or the pair [p, n]) to tune to, or target_ps a delay; with neither the longest net
+        of the group is the target.  Each net gets ONE of KiCad's tuning patterns, on its longest straight run inside
+        area=[x0, y0, x1, y1] (the open stretch between the chips) or on stretches={net: {"at": (x, y), "to": (x, y)}}.
+        What is matched is the delay the timing check measures (the simulated flight time for DDR nets, the routed
+        path's delay otherwise; frm / to name the driving and the receiving part), pass by pass, so the result is the
+        delay asked and not a length that lands short.  A differential pair listed with both halves is tuned as one:
+        the shorter half first gets a small bump of its own (pair skew to within pair_tolerance_ps, default 1), then
+        one coupled pattern brings the pair to the target.  A pattern can only add, so when some nets are already
+        longer than the match the answer says so ("advice", "longest_ps"): list the match nets in nets too and give
+        that target_ps.  The pass that came nearest is the one kept.  Returns {"ok", "target_ps", "measured", "nets": [{"net",
+        "before_ps", "after_ps", "error_ps", "added_mm", "ok", "note"}]}; a net already longer than the target, or a
+        stretch with too little room, is reported, not guessed round.  check=True only previews."""
+        e: dict = {"nets": list(nets)}
+        for k, v in (("match", match), ("target_ps", target_ps), ("tolerance_ps", tolerance_ps), ("area", area), ("stretches", stretches), ("from", frm), ("to", to),
+                     ("measure", measure), ("side", side), ("amplitude", amplitude), ("spacing", spacing), ("corner", corner), ("single_sided", single_sided), ("passes", passes),
+                     ("pair_tolerance_ps", pair_tolerance_ps)):
+            if v is not None:
+                e[k] = v
+        if not replace:
+            e["replace"] = False
+        if check:
+            return self._call("hand_route", action="tune", **e)
+        d = self._engine_edit({"op": "tune_flight", **e})
+        self.project.note(f"board: tune_flight {d.get('patterns')} patterns to {d.get('target_ps')} ps")
+        return {k: v for k, v in d.items() if k != "engine"}
+
+    def islands(self, nets: list | None = None, width: float | None = None, link: bool = False) -> dict:
+        """After board.fill(): the pads and vias of poured nets that the copper did not reach (a supply ball boxed in
+        by signal vias, a ground via cut off by a lane), each with up to three straight links that would join it to
+        its net's main copper, the ones that keep every clearance first: {"filled", "islands": n, "nets": [{"net",
+        "islands": [{"pads", "vias", "links": [{"layer", "from", "to", "length_mm", "width_mm", "fits",
+        "blocked_by"}]}]}]}.  link=True lays the first link that fits for every island (then fill again and ask
+        again); "linked" and "left" count them."""
+        a: dict = {"action": "islands"}
+        if nets:
+            a["nets"] = list(nets)
+        if width is not None:
+            a["width"] = width
+        r = self._call("hand_route", **a)
+        if link:
+            done = left = 0
+            for n in r.get("nets") or []:
+                for isl in n.get("islands") or []:
+                    best = next((l for l in isl.get("links") or [] if l.get("fits")), None)
+                    if not best:
+                        left += 1
+                        continue
+                    self.track(n["net"], [best["from"], best["to"]], layer=best["layer"], width=best.get("width_mm"))
+                    isl["linked"] = best
+                    done += 1
+            if done:
+                self.flush()
+                self._geom = None
+            r["linked"], r["left"] = done, left
+        return r
+
+    def teardrops(self, how: str = "rebuild") -> dict:
+        """Edit > Teardrops on the whole board with KiCad's teardrop manager: "rebuild" makes them all again from the pads'
+        and vias' teardrop settings, "remove" takes them off.  Returns {"added", "removed"}."""
+        d = self._engine_edit({"op": "teardrops", "how": how})
+        return {"added": d.get("added", 0), "removed": d.get("removed", 0)}
+
+    def regenerate(self, ids: list | None = None) -> dict:
+        """Tuning patterns rebuilt on the copper as it is now (all, or the generator ids given), as KiCad does after an edit
+        under them.  Returns {"changed"}."""
+        e: dict = {"op": "regenerate"}
+        if ids:
+            e["ids"] = list(ids)
+        d = self._engine_edit(e)
+        return {"changed": d.get("changed", 0)}
 
     def via(self, net: str, at, size: float | None = None, drill: float | None = None) -> None:
         """A via of `net` at (x, y); size and drill default to the net class (a smaller one fits a tight spot when the rules
@@ -2372,7 +3636,22 @@ class Board(_Doc):
             nm = re.search(r'\(net (?:"((?:[^"\\]|\\.)*)"|(\d+))\)', sx); net = (nm.group(1) or names.get(nm.group(2), nm.group(2))) if nm else ""
             lay = re.search(r'\(layers? "([^"]+)"', sx); layer = lay.group(1) if lay else ""
             a = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", sx)
-            if it.get("kind") in ("segment", "arc") and a:
+            arc = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(mid ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", sx)
+            if it.get("kind") == "arc" and arc:
+                # an arc track: distance to the curve itself (an arc's chord would miss its bulge)
+                ax, ay, mx, my, bx, by = map(float, arc.groups()); w = float((re.search(r"\(width ([\d.]+)\)", sx) or [0, 0.2])[1])
+                dd = 2 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
+                if abs(dd) < 1e-12:
+                    gap = min(math.hypot(x - ax, y - ay), math.hypot(x - bx, y - by)) - w / 2
+                else:
+                    ux = ((ax * ax + ay * ay) * (my - by) + (mx * mx + my * my) * (by - ay) + (bx * bx + by * by) * (ay - my)) / dd
+                    uy = ((ax * ax + ay * ay) * (bx - mx) + (mx * mx + my * my) * (ax - bx) + (bx * bx + by * by) * (mx - ax)) / dd
+                    rr = math.hypot(ax - ux, ay - uy); t0, tm, t1, tp = (math.atan2(q[1] - uy, q[0] - ux) for q in ((ax, ay), (mx, my), (bx, by), (x, y)))
+                    span = (t1 - t0) % (2 * math.pi); ccw = (tm - t0) % (2 * math.pi) <= span
+                    on = ((tp - t0) % (2 * math.pi) <= span) if ccw else ((t0 - tp) % (2 * math.pi) <= 2 * math.pi - span)
+                    gap = (abs(math.hypot(x - ux, y - uy) - rr) if on else min(math.hypot(x - ax, y - ay), math.hypot(x - bx, y - by))) - w / 2
+                where = {"start": [ax, ay], "mid": [mx, my], "end": [bx, by], "width": w}
+            elif it.get("kind") in ("segment", "arc") and a:
                 x0, y0, x1, y1 = map(float, a.groups()); w = float((re.search(r"\(width ([\d.]+)\)", sx) or [0, 0.2])[1])
                 dx, dy = x1 - x0, y1 - y0; t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / ((dx * dx + dy * dy) or 1)))
                 gap = math.hypot(x - (x0 + t * dx), y - (y0 + t * dy)) - w / 2
@@ -2635,60 +3914,76 @@ class Board(_Doc):
         for v in rows:
             if v.get("code") != "track_right_angle":
                 continue
-            x, y = float(v["x"]), float(v["y"])
             m = re.search(r"net '((?:[^'\\]|\\.)*)'", v.get("message", ""))
-            got = self._call("get_items", kinds=["segment"], near={"x": x, "y": y, "radius": 0.02}, **({"net": m.group(1)} if m else {}))
-            segs = []
-            for it in got.get("items", []):
-                s = it.get("sexpr", "")
-                a = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", s)
-                if not a:
-                    continue
-                x0, y0, x1, y1 = map(float, a.groups())
-                if math.hypot(x0 - x1, y0 - y1) < 1e-4:      # a zero-length segment left at the corner: it goes
-                    self._edit({"op": "remove", "id": it["id"]})
-                    continue
-                if math.hypot(x0 - x, y0 - y) < 0.002:
-                    far = (x1, y1)
-                elif math.hypot(x1 - x, y1 - y) < 0.002:
-                    far = (x0, y0)
-                else:
-                    continue
-                nm = re.search(r'\(net (?:"((?:[^"\\]|\\.)*)"|(\d+))\)', s)      # a name, or a net number in older files
-                segs.append((it["id"], far, float(re.search(r"\(width ([\d.]+)\)", s).group(1)), re.search(r'\(layer "([^"]+)"\)', s).group(1),
-                             (m.group(1) if m else None) or (nm.group(1) or nm.group(2) if nm else ""), re.sub(r'\s*\(uuid "[^"]*"\)', "", s)))
-            if len(segs) != 2 or segs[0][3] != segs[1][3] or segs[0][4] != segs[1][4]:
-                continue
-            (i1, f1, w1, layer, net, sx1), (i2, f2, w2, _, _, sx2) = segs
-            u, w = (f1[0] - x, f1[1] - y), (f2[0] - x, f2[1] - y)
-            back = (u[0] * w[0] + u[1] * w[1]) / ((math.hypot(*u) * math.hypot(*w)) or 1) > 0.985   # the track doubles back on itself
-            self._edit({"op": "remove", "id": i1}); self._edit({"op": "remove", "id": i2})
-            # a doubled-back tip is cut off (one straight run between the far ends); a real bend is laid again through its corner
-            cosa = (u[0] * w[0] + u[1] * w[1]) / ((math.hypot(*u) * math.hypot(*w)) or 1)
-            if back:
-                pts = [[f1[0], f1[1]], [f2[0], f2[1]]]
-            elif cosa > 0.2:      # an acute zigzag: go straight from end to end with one 45-degree knee instead
-                dx, dy = f2[0] - f1[0], f2[1] - f1[1]; d = min(abs(dx), abs(dy))
-                knee = [f1[0] + math.copysign(d, dx), f1[1] + math.copysign(d, dy)]
-                pts = [[f1[0], f1[1]], knee, [f2[0], f2[1]]]
-            else:
-                pts = [[f1[0], f1[1]], [x, y], [f2[0], f2[1]]]
-            if math.hypot(f1[0] - f2[0], f1[1] - f2[1]) > 1e-4:      # out and back to the same point is a dead spur: nothing is laid
-                # the new path must keep every rule; when it does not (a straightened zigzag through a pad), the two
-                # segments go back as they were and the corner is left for a person
-                self.flush()
-                ok = True
-                with contextlib.suppress(Exception):
-                    ok = bool(self.fits(net, track=[tuple(q) for q in pts], layer=layer, width=min(w1, w2)).get("fits", True))
-                if not ok:
-                    self.add_item(sx1); self.add_item(sx2); self.flush()
-                    continue
-                self._edit({"op": "add_track", "net": net, "layer": layer, "points": pts, "width": min(w1, w2)})
-            done += 1
+            if self._smooth_corner((float(v["x"]), float(v["y"])), m.group(1) if m else None):
+                done += 1
         if done:
             self.flush()
             self.project.note(f"board: cut {done} square track corners into 45-degree bends")
         return done
+
+    def _smooth_corner(self, at, net: str | None = None, sharper_than: float | None = None) -> bool:
+        """The corner where exactly two tracks of one net meet on one layer at `at`, laid again as fix_corners lays it:
+        a track that doubles back loses its dead tip, an acute zigzag becomes one run with a 45-degree knee, a square
+        corner is chamfered.  The new path must pass board.fits(); when it does not, or the check cannot run, the two
+        tracks stay as they were.  sharper_than (degrees): leave a corner whose inside angle is that or wider alone
+        (the hairpins left where an unused fan-out via came up).  True when something changed."""
+        x, y = float(at[0]), float(at[1])
+        got = self._call("get_items", kinds=["segment"], near={"x": x, "y": y, "radius": 0.02}, **({"net": net} if net else {}))
+        segs = []
+        for it in got.get("items", []):
+            s = it.get("sexpr", "")
+            a = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", s)
+            if not a:
+                continue
+            x0, y0, x1, y1 = map(float, a.groups())
+            if math.hypot(x0 - x1, y0 - y1) < 1e-4:      # a zero-length segment left at the corner: it goes
+                self._edit({"op": "remove", "id": it["id"]})
+                continue
+            if math.hypot(x0 - x, y0 - y) < 0.002:
+                far = (x1, y1)
+            elif math.hypot(x1 - x, y1 - y) < 0.002:
+                far = (x0, y0)
+            else:
+                continue
+            nm = re.search(r'\(net (?:"((?:[^"\\]|\\.)*)"|(\d+))\)', s)      # a name, or a net number in older files
+            segs.append((it["id"], far, float(re.search(r"\(width ([\d.]+)\)", s).group(1)), re.search(r'\(layer "([^"]+)"\)', s).group(1),
+                         net or (nm.group(1) or nm.group(2) if nm else ""), re.sub(r'\s*\(uuid "[^"]*"\)', "", s)))
+        if len(segs) != 2 or segs[0][3] != segs[1][3] or segs[0][4] != segs[1][4]:
+            return False
+        # a via or a pad at the corner holds it: the tracks meet there on purpose
+        if any(it["kind"] in ("via", "pad") and it.get("gap_mm", 1) <= 0.01 for it in self.whats_at((x, y), radius=0.01)):
+            return False
+        (i1, f1, w1, layer, net_, sx1), (i2, f2, w2, _, _, sx2) = segs
+        u, w = (f1[0] - x, f1[1] - y), (f2[0] - x, f2[1] - y)
+        cosa = (u[0] * w[0] + u[1] * w[1]) / ((math.hypot(*u) * math.hypot(*w)) or 1)
+        if sharper_than is not None and cosa < math.cos(math.radians(sharper_than)):
+            return False
+        back = cosa > 0.985      # the track doubles back on itself
+        # a doubled-back tip is cut off (one straight run between the far ends); a real bend is laid again through its corner
+        if back:
+            pts = [[f1[0], f1[1]], [f2[0], f2[1]]]
+        elif cosa > 0.2:      # an acute zigzag: go straight from end to end with one 45-degree knee instead
+            dx, dy = f2[0] - f1[0], f2[1] - f1[1]; d = min(abs(dx), abs(dy))
+            knee = [f1[0] + math.copysign(d, dx), f1[1] + math.copysign(d, dy)]
+            pts = [[f1[0], f1[1]], knee, [f2[0], f2[1]]]
+        else:
+            pts = [[f1[0], f1[1]], [x, y], [f2[0], f2[1]]]
+        pts = [q for i, q in enumerate(pts) if i == 0 or math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) > 1e-4]
+        self._edit({"op": "remove", "id": i1}); self._edit({"op": "remove", "id": i2})
+        if math.hypot(f1[0] - f2[0], f1[1] - f2[1]) > 1e-4:      # out and back to the same point is a dead spur: nothing is laid
+            # the new path must keep every rule; when it does not (a straightened zigzag through a pad), the two
+            # segments go back as they were and the corner is left for a person
+            self.flush()
+            # a check that cannot be run counts as a refusal: laying the path unchecked shorted BGA balls (FPGA board)
+            ok = False
+            with contextlib.suppress(Exception):
+                ok = bool(self.fits(net_, track=[tuple(q) for q in pts], layer=layer, width=min(w1, w2)).get("fits", False))
+            if not ok:
+                self.add_item(sx1); self.add_item(sx2); self.flush()
+                return False
+            self._edit({"op": "add_track", "net": net_, "layer": layer, "points": pts, "width": min(w1, w2)})
+        return True
 
     def zones(self) -> list:
         """The copper pours, planes and keep-out areas already on the board, one dict each: {"net", "layers", "name", "id" (board.remove(id) takes it off),
@@ -2783,14 +4078,19 @@ class Board(_Doc):
 
     def route(self, nets: list | None = None, order: list | None = None, widths: dict | None = None, layers: list | None = None,
               net_options: dict | None = None, keepouts: list | None = None, allow_vias: bool = True, time_s: float | None = None,
-              fill: bool = True, max_vias: int | None = None, kinds: dict | None = None, separate=None, fence=None,
+              fill: bool = True, max_vias: int | None = 2, kinds: dict | None = None, separate=None, fence=None,
               ground_vias: bool = True, fanout_lanes=None, via_cost: float | None = None, groups=None, explain: bool = False,
-              keep_rules: bool = False, escapes=None, plan=None, ripup: str | None = None) -> dict:
+              keep_rules: bool = False, escapes=None, plan=None, ripup: str | None = None, pair_escape: bool = True,
+              max_uncoupled: float | None = None, pours=None) -> dict:
         """Autoroute the missing connections (every unrouted net by default) and report what was done.
+
+        pair_escape: a differential pair whose pads have no room for two tracks side by side (balls inside a BGA) leaves
+        each pad as a single track and runs coupled from the nearest open place; max_uncoupled is the longest single
+        part allowed at one end in mm (default 10).  out["pairs"][i]["uncoupled"] says how long it came out.
 
         order: the few nets to lay first (USB pair, crystal); widths: {net: mm} for supply nets; net_options and
         keepouts are passed to the engine as they are.  Route a whole board in one call.
-        max_vias: the most vias one pad-to-pad connection may use (2 keeps every track to one trip to the other side).
+        max_vias: the most vias one pad-to-pad connection may use (default 2, the owner's rule: one trip to the other side and back; None lifts it).
         groups: {name: [refs]}, the clusters (a chip with the parts that serve it).  The engine lays the critical nets
         first, then wires every cluster inside itself, then power, then the tracks between clusters.  Parts not named
         are grouped from the board (a small part belongs to the nearest chip it shares a net with); False turns the
@@ -2815,6 +4115,12 @@ class Board(_Doc):
         [...], "return_vias": False} sets the pitch, fences more nets, or drops the return vias.
         The result's `domains` and `ground_vias` say what was kept apart, where the gap had to give, and how many
         vias went in.  Areas nothing may cross (under an antenna, an isolation gap) are `board.keepout(...)`.
+        pours: True (or {"currents": {net: amps}, "temp_rise": K, "min_current": A, "nets": [...], "ground": bool,
+        "stitch_spacing": mm, "stitch": bool}) lets the engine design the ground and high-current supply pours itself:
+        ground on the outer layers (and the first inner plane), each supply of 1 A or more routed first at its IPC-2221
+        width and poured round it (or given the last inner plane), via arrays where the current changes layer and
+        stitching vias.  The result's `pours` lists each net's current, width, layers and vias; the zones are filled
+        with the rest when fill is on.
 
         On a board with copper zones the zones are then filled, what the real fill leaves open is routed again
         (twice at most) and the zones are filled once more, so the result counts a pour the way KiCad does.
@@ -2847,8 +4153,19 @@ class Board(_Doc):
         per mm off the planned layer, "vias": True lets a connection the plan sends through a via change layer at once,
         "open": mm, "steer": "moved" | "all" | "none", "order": False, "rip": False} tune it.  The result's `plan` gives
         the overflow before and after negotiation, how many connections it moved and fought over, and how many steered
-        routes stayed inside their corridors.  Off by default: it made no board of the benchmark better (Ledify lost
-        connections).
+        routes stayed inside their corridors.  Off by default here (design() turns it on).
+        Your own plan for a crowded chip (read it first with board.channels("U4")):
+            plan={"paths": {"GPIO20": [[121.0, 40.5, "F.Cu"], [123.0, 40.5, "B.Cu"], [130.0, 45.0, "B.Cu"]]},
+                  "order": ["SWDIO", "GPIO20"], "escapes": {"U4:S": "via stagger", "U4.31": "via 1.2 E"}, "ring": 0.5}
+        paths: per net, the points one connection runs through ([x, y, layer]: the track leaves the point on that
+        layer, so two points on different layers put a via at the second; the pads at the ends are joined on), or a
+        list of such lists for a net with several connections (each goes to the connection whose ends are nearest).
+        Each path holds its tiles in the plan, everything else is negotiated round it, and the router lays it first,
+        searching inside its corridor (the path's tiles and `ring` mm round them) before anywhere else.  order: nets laid
+        before everything else (the path nets follow it).  escapes: board.escape(spec), laid before routing (which way
+        each pin leaves: a via, a stub out, a 45-degree leg).  The result's `plan.given` / `given_inside` say how many
+        paths were used and how many routes stayed inside them, `plan.given_missed` which could not be matched, and
+        `escapes` what was laid and what was skipped.
         ripup="mincut" changes what the repair after the routing passes takes up to lay a connection left open: the
         cheapest set of routes whose removal opens a way (a minimum cut, after Copper's repair stage), each route priced
         by what laying it again costs (4 mm, more for a wide or critical one), instead of everything the cheapest way
@@ -2871,6 +4188,17 @@ class Board(_Doc):
         house = "" if keep_rules else self._house_vias()
         self.flush()
         fix = self._net
+        escaped = None
+        if isinstance(plan, dict) and (plan.get("escapes") or plan.get("order") or plan.get("paths")):
+            # the routing AI's own plan: its escapes laid first, its crowded nets first in its order, its paths to the engine
+            from .craft import _escape, _plan_for_engine
+            if plan.get("escapes"):
+                escaped = _escape(self, plan["escapes"])
+                if nets and escaped.get("moved"):      # what an escape took up is laid again with the nets asked for
+                    nets = list(nets) + [n for n in escaped["moved"] if n not in nets]
+            first = list(plan.get("order") or []) + [n for n in (plan.get("paths") or {}) if n not in (plan.get("order") or [])]
+            order = first + [n for n in (order or []) if n not in first]
+            plan = _plan_for_engine(self, plan)
         e: dict = {"op": "autoroute"}
         if nets:
             e["nets"] = [fix(n) for n in nets]
@@ -2901,6 +4229,8 @@ class Board(_Doc):
             e["keepouts"] = keepouts
         if not allow_vias:
             e["allow_vias"] = False
+        if pours:
+            e["pours"] = True if pours is True else {k: ({fix(n): a for n, a in v.items()} if k == "currents" else [fix(n) for n in v] if k == "nets" else v) for k, v in dict(pours).items()}
         if not time_s and not nets:      # a dense board needs longer than a breakout: the budget follows the work there is
             try:
                 time_s = min(300, 30 + 1.5 * (self.info().get("unrouted_connections") or 0))
@@ -2916,6 +4246,10 @@ class Board(_Doc):
             e["groups"] = {str(n): list(refs) for n, refs in groups.items()}
         if max_vias is not None:
             e["max_vias"] = max_vias
+        if not pair_escape:
+            e["pair_escape"] = False
+        if max_uncoupled:
+            e["max_uncoupled"] = float(max_uncoupled)
         if separate is not None:
             e["separate"] = separate
         if fanout_lanes is not None:
@@ -2937,6 +4271,8 @@ class Board(_Doc):
             except HarnessError:
                 pre = None
         out = self._autoroute(e)
+        if escaped is not None:
+            out["escapes"] = escaped
         if pre and pre.get("vias"):
             out["ground_vias_first"] = pre["vias"]
         if fill:
@@ -3011,7 +4347,7 @@ class Board(_Doc):
             out["more_unrouted"] = len(un) - 25
         if d.get("explain"):
             out["explain"] = dict(d["explain"], longest_detours=d.get("longest_detours") or [])
-        for k in ("domains", "ground_vias", "groups", "fanout", "plan", "ladder"):
+        for k in ("domains", "ground_vias", "groups", "fanout", "plan", "ladder", "pours"):
             if d.get(k):
                 out[k] = d[k]
         return out
@@ -3046,3 +4382,257 @@ class Board(_Doc):
         if len(nets) > 1:
             raise HarnessError(f"These pads are on different nets ({', '.join(nets)}); a track cannot join them. Change the schematic and sync.")
         return self.route(nets=nets, widths={nets[0]: width} if width else None, time_s=time_s)
+
+
+def _assign(cost: list) -> list:
+    """Minimum-cost assignment of a square matrix (the Hungarian method): row i gets column result[i]."""
+    n = len(cost)
+    if not n:
+        return []
+    INF = float("inf"); u = [0.0] * (n + 1); v = [0.0] * (n + 1); p = [0] * (n + 1); way = [0] * (n + 1)
+    for i in range(1, n + 1):
+        p[0] = i; j0 = 0; minv = [INF] * (n + 1); used = [False] * (n + 1)
+        while True:
+            used[j0] = True; i0 = p[j0]; delta = INF; j1 = 0
+            for j in range(1, n + 1):
+                if not used[j]:
+                    cur = cost[i0 - 1][j - 1] - u[i0] - v[j]
+                    if cur < minv[j]:
+                        minv[j] = cur; way[j] = j0
+                    if minv[j] < delta:
+                        delta = minv[j]; j1 = j
+            for j in range(n + 1):
+                if used[j]:
+                    u[p[j]] += delta; v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while True:
+            j1 = way[j0]; p[j0] = p[j1]; j0 = j1
+            if not j0:
+                break
+    out = [0] * n
+    for j in range(1, n + 1):
+        if p[j]:
+            out[p[j] - 1] = j - 1
+    return out
+
+
+def _poly(box) -> list:
+    """A rectangle [x0, y0, x1, y1] or a polygon [(x, y), ...] as a list of corners."""
+    if box and isinstance(box[0], (list, tuple)):
+        return [[float(x), float(y)] for x, y in box]
+    x0, y0, x1, y1 = (min(box[0], box[2]), min(box[1], box[3]), max(box[0], box[2]), max(box[1], box[3]))
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+class Drawing:
+    """A fabrication / assembly drawing of the board (a .jdrw document): sheets of board views, detail and section
+    views, the drill table, layer stack legend, BOM table, notes, text and dimensions.  Its pages are drawn from the
+    board as it is when they are read, so they follow the board."""
+
+    def __init__(self, project: "Project", path: str):
+        self.project = project
+        self.path = path
+
+    def _call(self, action: str, **args) -> dict:
+        return self.project.drawings(action, drawing=self.path, **args)
+
+    def get(self) -> dict:
+        """Its title block, sheets and objects (each with its page box and what it shows of the board), and any problems."""
+        return self._call("get")
+
+    def objects(self, type: str | None = None) -> list:   # noqa: A002
+        out = [o for s in self.get()["sheets"] for o in s["objects"]]
+        return [o for o in out if type is None or o["type"] == type]
+
+    def render(self, sheet=None) -> dict:
+        """A sheet as an SVG picture (all sheets, up to 6, when sheet is left out): {"shown", "svg" or "svgs"}."""
+        return self._call("render", **({"sheet": sheet} if sheet is not None else {}))
+
+    def export(self, path: str | None = None) -> dict:
+        """The PDF.  Local projects: written to path (default <drawing>.pdf beside the project).  Online: a download link."""
+        r = self._call("export")
+        if "pdf" in r:
+            import base64
+            import os
+            folder = getattr(self.project, "folder", ".")
+            out = path or os.path.join(folder, os.path.splitext(os.path.basename(self.path))[0] + ".pdf")
+            with open(out, "wb") as f:
+                f.write(base64.b64decode(r.pop("pdf")))
+            r["written"] = out
+        return r
+
+    def add(self, type: str, dry_run: bool = False, **props) -> dict:   # noqa: A002
+        """Add an object: drawing.add("drill_table", sheet="Fabrication", x=250, y=30); a dimension:
+        drawing.add("dimension", view="Drill Map", a="top_left", b="top_right", offset=8)."""
+        return self._call("add", type=type, props=props, dry_run=dry_run)
+
+    def update(self, id: str, dry_run: bool = False, **props) -> dict:   # noqa: A002
+        """Change an object's properties (by id or name); id "title_block" for the title block, a sheet's id for its paper."""
+        return self._call("update", id=id, props=props, dry_run=dry_run)
+
+    def remove(self, *ids: str, dry_run: bool = False) -> dict:
+        return self._call("remove", ids=list(ids), dry_run=dry_run)
+
+    def add_sheet(self, name: str | None = None, paper: str | None = None, portrait: bool = False) -> dict:
+        args: dict = {"portrait": portrait}
+        if name:
+            args["name"] = name
+        if paper:
+            args["paper"] = paper
+        return self._call("add_sheet", **args)
+
+    def __repr__(self):
+        return f"Drawing({self.path!r})"
+
+
+def _pick(found: list, name, ext: str, what: str, make: str) -> str:
+    import os
+    if name is None:
+        if len(found) != 1:
+            raise HarnessError(f"Say which {what}: " + (", ".join(found) or f"the project has none yet ({make})") + ".")
+        return found[0]
+    q = os.path.basename(str(name)).lower().removesuffix(ext)
+    for f in found:
+        if f.lower() == str(name).lower() or os.path.basename(f).lower().removesuffix(ext) == q:
+            return f
+    raise HarnessError(f"There is no {what} {name!r}. The {what}s: " + (", ".join(found) or "(none)") + ".")
+
+
+def _write_files(project, r: dict, path: str | None = None) -> dict:
+    """Local projects: the files an export returns are written beside the project (or to path)."""
+    files = r.pop("files", None)
+    if not files:
+        return r
+    import base64
+    import os
+    folder = getattr(project, "folder", ".")
+    written = []
+    for f in files:
+        out = path if (path and len(files) == 1) else os.path.join(path or folder, f["name"])
+        data = f["data"]
+        os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+        if f.get("base64") or f["name"].lower().endswith(".pdf"):
+            with open(out, "wb") as fh:
+                fh.write(base64.b64decode(data))
+        else:
+            with open(out, "w", encoding="utf-8", newline="") as fh:
+                fh.write(data)
+        written.append(out)
+    r["written"] = written[0] if len(written) == 1 else written
+    return r
+
+
+class System:
+    """A multi-board system (a .jsys document): boards of the project placed in 3D, connections between their
+    connectors (pin-to-pin, with a mapping), and the harnesses between them.  Its checks follow every net across
+    the boards: one net name per system net, power never shorted, every mated pin matched, no boards colliding."""
+
+    def __init__(self, project: "Project", path: str):
+        self.project = project
+        self.path = path
+
+    def _call(self, action: str, **args) -> dict:
+        return self.project.systems(action, system=self.path, **args)
+
+    def get(self, pins: bool = False) -> dict:
+        """Its boards (placement, size, connectors), connections (with each pin pair's nets when pins=True), harnesses."""
+        return self._call("get", pins=pins)
+
+    def check(self, severity: str | None = None, waived: bool = False) -> dict:
+        """The cross-board checks: {"errors", "warnings", "messages": [...]} (waived ones listed with waived=True)."""
+        args: dict = {"waived": waived}
+        if severity:
+            args["severity"] = severity
+        return self._call("check", **args)
+
+    def nets(self, net: str | None = None, all: bool = False) -> dict:   # noqa: A002
+        """The system nets: each with the board nets it joins and the harness wires it runs through."""
+        args: dict = {"all": all}
+        if net:
+            args["net"] = net
+        return self._call("nets", **args)
+
+    def edit(self, *edits: dict, dry_run: bool = False) -> dict:
+        """Apply edits: {"op": "add_board", "board": "sensor"}, {"op": "connect", "a": "Main.J3", "b": "Sensor.J1",
+        "mapping": "reverse", "mate": True}, {"op": "place", "board": "Sensor", "z": 12}, {"op": "waive", "key": ...}."""
+        return self._call("edit", edits=list(edits), dry_run=dry_run)
+
+    def add_board(self, board: str, **place) -> dict:
+        return self.edit(dict({"op": "add_board", "board": board}, **place))
+
+    def connect(self, a: str, b: str, mapping: str = "straight", mate: bool = True, **more) -> dict:
+        """Join connector a ("Board.J1") to b pin by pin and, with mate, move b's board so they meet."""
+        return self.edit(dict({"op": "connect", "a": a, "b": b, "mapping": mapping, "mate": mate}, **more))
+
+    def place(self, board: str, **place) -> dict:
+        """Move a board: x, y, z (mm), rot (degrees), flip, hidden, by=[dx, dy, dz], turn=degrees."""
+        return self.edit(dict({"op": "place", "board": board}, **place))
+
+    def render(self, view: str = "both", **args) -> dict:
+        """The layout (top) and/or the 3D view as SVG: {"svg"} or {"svgs"}."""
+        return self._call("render", view=view, **args)
+
+    def export(self, output: str = "netlist", path: str | None = None) -> dict:
+        """output "netlist" (CSV of system nets, written beside the project when local) or "assembly" (an assembly
+        document with every board where the system places them)."""
+        return _write_files(self.project, self._call("export", output=output), path)
+
+    def __repr__(self):
+        return f"System({self.path!r})"
+
+
+class Harness:
+    """A cable harness (a .jhar document): connectors (one that plugs into a board takes its pins and nets), splices,
+    wires (colour, gauge, length), cables and other parts.  It draws a wiring diagram, a layout with the cut list
+    and a BOM, and checks every wire against the boards' nets."""
+
+    def __init__(self, project: "Project", path: str):
+        self.project = project
+        self.path = path
+
+    def _call(self, action: str, **args) -> dict:
+        return self.project.harnesses(action, harness=self.path, **args)
+
+    def get(self) -> dict:
+        return self._call("get")
+
+    def check(self) -> dict:
+        return self._call("check")
+
+    def bom(self) -> dict:
+        """The harness BOM: connector housings, terminals, splices, wire by length per gauge and colour, cables, parts."""
+        return self._call("bom")
+
+    def wires(self) -> dict:
+        """The wire cut list: each wire's ends, signal, colour, gauge, length and cut length (with the strip allowance)."""
+        return self._call("wires")
+
+    def edit(self, *edits: dict, dry_run: bool = False) -> dict:
+        """Apply edits: {"op": "add_connector", "name": "X1", "mates": {"board": "main", "ref": "J3"}, "mpn": ...},
+        {"op": "add_wire", "from": "X1.1", "to": "X2.1", "gauge": 24, "color": "RD", "length": 300},
+        {"op": "wire_all", "from": "X1", "to": "X2", "length": 300}, {"op": "add_cable", "cores": 4, "wires": [...]}."""
+        return self._call("edit", edits=list(edits), dry_run=dry_run)
+
+    def add_connector(self, name: str | None = None, **props) -> dict:
+        return self.edit(dict({"op": "add_connector"}, **({"name": name} if name else {}), **props))
+
+    def add_wire(self, frm: str, to: str, **props) -> dict:
+        return self.edit(dict({"op": "add_wire", "from": frm, "to": to}, **props))
+
+    def wire_all(self, frm: str, to: str, **props) -> dict:
+        return self.edit(dict({"op": "wire_all", "from": frm, "to": to}, **props))
+
+    def render(self, sheet: str | None = None) -> dict:
+        """A sheet of the harness drawing as SVG: "diagram", "layout" or "bom"."""
+        return self._call("render", **({"sheet": sheet} if sheet else {}))
+
+    def export(self, output: str = "pdf", path: str | None = None) -> dict:
+        """output "pdf" (the harness drawing), "bom_csv" or "wires_csv"; written beside the project when local."""
+        return _write_files(self.project, self._call("export", output=output), path)
+
+    def __repr__(self):
+        return f"Harness({self.path!r})"

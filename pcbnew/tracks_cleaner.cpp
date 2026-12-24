@@ -326,8 +326,7 @@ bool TRACKS_CLEANER::deleteDanglingTracks( bool aTrack, bool aVia )
 
                 if( !m_dryRun )
                 {
-                    m_brd->Remove( track );
-                    m_commit.Removed( track );
+                    removeItem( track );
                     modified = true;
                 }
             }
@@ -813,8 +812,7 @@ bool TRACKS_CLEANER::mergeCollinearSegments( PCB_TRACK* aSeg1, PCB_TRACK* aSeg2 
         m_brd->GetConnectivity()->Update( aSeg1 );
 
         // Merge successful, seg2 has to go away
-        m_brd->Remove( aSeg2 );
-        m_commit.Removed( aSeg2 );
+        removeItem( aSeg2 );
     }
 
     return true;
@@ -824,8 +822,22 @@ bool TRACKS_CLEANER::mergeCollinearSegments( PCB_TRACK* aSeg1, PCB_TRACK* aSeg2 
 void TRACKS_CLEANER::removeItems( std::set<BOARD_ITEM*>& aItems )
 {
     for( BOARD_ITEM* item : aItems )
+        removeItem( item );
+}
+
+
+void TRACKS_CLEANER::removeItem( BOARD_ITEM* aItem )
+{
+    PCB_GENERATOR* generator = dynamic_cast<PCB_GENERATOR*>( aItem->GetParentGroup() );
+
+    m_brd->Remove( aItem );
+    m_commit.Removed( aItem );
+
+    // A tuning pattern whose tracks are all gone would stay behind, invisible but selectable,
+    // and deleting it later would bring its original track back (KiCad #25681).
+    if( generator && generator->GetItems().empty() && !generator->HasFlag( STRUCT_DELETED ) )
     {
-        m_brd->Remove( item );
-        m_commit.Removed( item );
+        m_brd->Remove( generator );
+        m_commit.Removed( generator );
     }
 }

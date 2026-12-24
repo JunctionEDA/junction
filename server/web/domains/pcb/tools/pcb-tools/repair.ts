@@ -1,6 +1,6 @@
 // pcb-tools/repair.ts — Tools > Repair Board (BOARD_EDITOR_CONTROL::RepairBoard, BOARD::RepairDuplicateItemUuids):
 // every item that shares its uuid with one claimed before it gets a new one.  Footprints claim first, then pads,
-// then tracks, then everything else a footprint owns, then the rest of the board.
+// then tracks, then each footprint's Reference, Value, drawings, zones and groups, then the rest of the board.
 import type { BoardDoc, PcbChange } from "./types";
 import { addedChange, removedChange, replacedChange, upsertChange } from "./changes";
 import { K } from "./state";
@@ -18,6 +18,8 @@ export interface RepairResult {
 }
 
 const TRACKS = new Set(["segment", "arc", "via"]);
+/** Footprint children that are not in its m_drawings (BOARD::RepairDuplicateItemUuids walks them apart, or not at all). */
+const NOT_DRAWINGS = new Set(["property", "pad", "zone", "group", "model", "point", "constraint"]);
 const uuidKid = (n: SNode): SNode | null => (K.kid(n, "uuid") || K.kid(n, "tstamp")) as SNode | null;
 
 /** A board-level item of the file: the one its id names in doc.items, or a later copy (parseDoc dupItems). */
@@ -48,7 +50,14 @@ export function repairBoard(doc: BoardDoc): RepairResult {
   for (const t of fps) claim(t.node, retag(t));
   for (const t of fps) inFp(t, (c) => c[0] === "pad");
   for (const t of tops) if (TRACKS.has(t.kind)) claim(t.node, retag(t));
-  for (const t of fps) inFp(t, (c) => c[0] !== "pad" && !!uuidKid(c));   // fields, graphics, zones, groups
+  // per footprint: Reference(), Value(), GraphicalItems(), Bodies(), Zones(), Groups(); the other fields, the points
+  // and the constraints are not walked (FOOTPRINT m_fields beyond the two, m_points, m_constraints)
+  const field = (c: SNode, name: string): boolean => c[0] === "property" && K.str(c[1]) === name;
+  const drawing = (c: SNode): boolean => !NOT_DRAWINGS.has(String(c[0])) && !!uuidKid(c);
+  for (const t of fps) {
+    inFp(t, (c) => field(c, "Reference")); inFp(t, (c) => field(c, "Value")); inFp(t, drawing);
+    inFp(t, (c) => c[0] === "zone"); inFp(t, (c) => c[0] === "group");
+  }
   for (const t of tops) if (t.kind !== "footprint" && !TRACKS.has(t.kind)) claim(t.node, retag(t));
 
   const removals: PcbChange[] = [], rest: PcbChange[] = [];

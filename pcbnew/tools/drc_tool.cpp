@@ -26,6 +26,10 @@
 #include <tools/zone_filler_tool.h>
 #include <tools/pcb_selection_tool.h>
 #include <tools/drc_tool.h>
+#include <engine/pcb_engine.h>
+#include <board_design_settings.h>
+#include <drc/drc_item.h>
+#include <wx/log.h>
 #include <kiface_base.h>
 #include <dialog_drc.h>
 #include <footprint.h>
@@ -192,8 +196,47 @@ void DRC_TOOL::RunTests( PROGRESS_REPORTER* aProgressReporter, bool aRefillZones
                 commit.Add( marker );
             } );
 
-    m_drcEngine->RunTests( m_editFrame->GetUserUnits(), aReportAllTrackErrors, aTestFootprints,
-                           &commit );
+    // A newer engine than this desktop's own (a fetched engine bundle, see common/engine_host) runs the checks when
+    // one is in use.  It has no schematic and no footprint libraries, so those two tests still run here; if the
+    // engine cannot run, every test runs here as always.
+    bool     onEngine = false;
+    EDA_UNITS units = m_editFrame->GetUserUnits();
+
+    if( PCB_ENGINE::UseNewerEngine()
+        && ( units == EDA_UNITS::MM || units == EDA_UNITS::INCH || units == EDA_UNITS::MILS
+             || units == EDA_UNITS::UM || units == EDA_UNITS::CM ) )
+    {
+        int      engineUnits = units == EDA_UNITS::INCH ? 1
+                               : units == EDA_UNITS::MILS ? 2
+                               : units == EDA_UNITS::UM ? 3
+                               : units == EDA_UNITS::CM ? 4 : 0;
+        wxString error;
+
+        onEngine = PCB_ENGINE::RunDrc( m_pcb, m_drcEngine.get(), engineUnits, aReportAllTrackErrors,
+                                       [&]( PCB_MARKER* aMarker )
+                                       {
+                                           commit.Add( aMarker );
+                                       },
+                                       aProgressReporter, &error );
+
+        if( !onEngine )
+            wxLogTrace( wxT( "JUNCTION_ENGINE" ), wxT( "newer engine could not run DRC (%s); checking here" ), error );
+    }
+
+    BOARD_DESIGN_SETTINGS& bds = m_pcb->GetDesignSettings();
+    bool                   libraryTests = !bds.Ignore( DRCE_LIB_FOOTPRINT_ISSUES )
+                                          || !bds.Ignore( DRCE_LIB_FOOTPRINT_MISMATCH );
+
+    if( onEngine && ( aTestFootprints || libraryTests ) )
+    {
+        m_drcEngine->SetProviderFilter( { wxT( "schematic_parity" ), wxT( "library_parity" ) } );
+        m_drcEngine->RunTests( units, aReportAllTrackErrors, aTestFootprints, &commit );
+        m_drcEngine->SetProviderFilter( {} );
+    }
+    else if( !onEngine )
+    {
+        m_drcEngine->RunTests( units, aReportAllTrackErrors, aTestFootprints, &commit );
+    }
 
     m_drcEngine->SetSchematicNetlist( nullptr );
     m_drcEngine->SetProgressReporter( nullptr );

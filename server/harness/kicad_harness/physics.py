@@ -22,6 +22,7 @@ The methods are attached to Board when the package is imported.
 from __future__ import annotations
 
 import contextlib
+import os
 import math
 import re
 
@@ -452,7 +453,334 @@ _ALIAS = {"usb": "usb2", "usb20": "usb2", "usbhs": "usb2", "usb30": "usb3", "usb
           "spiflash": "qspi", "octospi": "qspi", "iic": "i2c", "twi": "i2c", "swd": "jtag", "audio": "i2s", "antenna": "rf", "rf50": "rf", "lora": "rf", "gps": "rf", "gnss": "rf", "wifi": "rf", "ble": "rf", "bluetooth": "rf"}
 
 
+def _em(self, antenna: str | None = None, net: str | None = None, source: str | None = None, load: str | None = None, mode: str = "auto",
+        band_ghz: tuple | list | None = None, quality: str = "normal", margin: float | None = None, whole_board: bool | None = None,
+        farfield: bool = True, wait: float = 120, job: str | None = None, stop: bool = False, model_only: bool = False,
+        engine: str = "auto", touchstone: str | None = None) -> dict:
+    """The finished board's antenna or RF feed through openEMS (a full-wave FDTD solver): the copper, vias and
+    stackup round the antenna and its feed, a 50 ohm port at the chip pin that drives it and the matching parts as
+    lumped elements.  Returns {"ok", "verdict": [sentences], "summary": {best_db, best_hz, worst_in_band_db,
+    minus10_hz, zin_centre, farfield: {gain_dbi, radiation_efficiency}}, "matching_network", "sweep"}; a feed check
+    (no antenna, a chip antenna, or load="J1.1") adds S21 and is solved at once as transmission lines (each track's
+    cross-section by the field solver); engine="openems" solves a feed in 3D too.  A 3D run takes minutes: when it is not done within `wait`
+    seconds the answer is {"job", "state", "progress"}; board.em(job=...) later gives the answer (wait=0 only starts
+    it).  model_only=True says what would be simulated without running it.  Run it last, on the routed and poured
+    board; act on the verdict (trim the arm, retune the network, fix the feed width) and run it again.
+    touchstone="feed.s2p" also writes the S-parameters as a Touchstone 1.1 file (.s1p for an antenna, .s2p for a
+    feed; the 3D solver drives each port in turn for S12 and S22) and returns its path under "touchstone"."""
+    args = dict(antenna=antenna, net=net, source=source, load=load, mode=mode, band_ghz=list(band_ghz) if band_ghz else None, quality=quality,
+                margin_mm=margin, whole_board=whole_board, farfield=farfield, wait_s=wait, job=job, stop=stop or None, model_only=model_only or None,
+                engine=None if engine == "auto" else engine, output="touchstone" if touchstone else None)
+    res = self._call("simulate_em", **{k: v for k, v in args.items() if v is not None})
+    ts = res.pop("touchstone", None) if isinstance(res, dict) else None
+    if touchstone and isinstance(ts, dict) and ts.get("text"):
+        with open(touchstone, "w", encoding="utf-8") as f:
+            f.write(ts["text"])
+        res["touchstone"] = touchstone
+    return res
+
+
+def _write_svgs(res, svg):
+    """Write a result's plots: svg="w.svg" writes the first to w.svg and the next ones to w-2.svg, w-3.svg ..."""
+    pics = (res.pop("svgs", None) or []) if isinstance(res, dict) else []
+    one = res.pop("svg", None) if isinstance(res, dict) else None
+    if one and not pics:
+        pics = [one]
+    if svg and pics:
+        stem, ext = os.path.splitext(svg)
+        paths = []
+        for i, pic in enumerate(pics):
+            path = svg if i == 0 else f"{stem}-{i + 1}{ext or '.svg'}"
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(pic)
+            paths.append(path)
+        res["svg"] = paths[0]
+        if len(paths) > 1:
+            res["svgs"] = paths
+    return res
+
+
+def _si_waveform(self, net: str, driver: str | None = None, receivers: list | None = None, models: dict | None = None, corner: str = "typ",
+                 freq_mhz: float | None = None, crosstalk: bool = True, aggressors: list | None = None, svg: str | None = None) -> dict:
+    """Reflections and crosstalk on a routed net in time (sim/si-wave.ts; Inspect > Signal Integrity, Waveform): the
+    net's tracks, vias and series parts as lossless lines from the real stackup, the driver and receivers as IBIS
+    models (models={"U1": {"ibis": "part.ibs", "component": "...", "model": "..."}, "*": {"vdd": 1.8, "ron": 30,
+    "rise_ns": 0.8}}; a footprint's Sim.Library .ibs field is used when it is in the project folder; otherwise
+    interface defaults), and every same-layer neighbour within 0.8 mm as an aggressor (Kb, Kf from a 2D field solve).
+    Returns {"ok", "summary", "net", "driver", "receivers": [{pin, delay_rise_ns, delay_fall_ns, overshoot_v, undershoot_v, ringback_margin_v, settle_ns,
+    monotonic}], "crosstalk", "findings": [{code, severity, message}], "notes"}; svg="w.svg" writes the waveform plot
+    (and w-2.svg the crosstalk).  Act on overshoot and ringback with a series resistor at the driver, on crosstalk
+    with more spacing or a ground track."""
+    args = dict(mode="waveform", net=net, driver=driver, receivers=receivers, models=models, corner=corner, freq_mhz=freq_mhz,
+                crosstalk=None if crosstalk else False, aggressors=aggressors, plot=None if svg else False)
+    return _write_svgs(self._call("check_signal_integrity", **{k: v for k, v in args.items() if v is not None}), svg)
+
+
+def _eye(self, net: str | None = None, rate_gbps: float | None = None, diff: bool | None = None, touchstone: str | None = None, ffe: list | None = None,
+         ctle_db: float | None = None, dfe_taps: int | None = None, tx_ami: str | None = None, rx_ami: str | None = None, mask: str | None = None,
+         ber: float | None = None, bits: int | None = None, svg: str | None = None, **extra) -> dict:
+    """Channel compliance of a fast link (sim/si-channel.ts; Inspect > Signal Integrity, Eye / Channel): the routed
+    net (or pair, diff=True) as lossy lines from the stackup (or a measured channel, touchstone="ch.s4p" in the
+    project folder), a PRBS through it with Tx FFE taps, a CTLE (ctle_db) and DFE taps, or the settings of an
+    IBIS-AMI .ami file (tx_ami / rx_ami), and the eye at the BER (default 1e-12) against the interface's mask
+    (usb2, usb3, pcie3, ddr4 ...; mask=).  Returns {"ok", "eye": {height_mv, width_ui, height_at_ber_mv,
+    width_at_ber_ui}, "mask", "pass", "margin", "loss_db_nyquist", "equalisation", "findings", "notes"}; svg="eye.svg" writes the eye diagram."""
+    args = dict(mode="channel", net=net, rate_gbps=rate_gbps, diff=diff, touchstone=touchstone, ffe=ffe, ctle_db=ctle_db, dfe_taps=dfe_taps,
+                tx_ami=tx_ami, rx_ami=rx_ami, mask=mask, ber=ber, bits=bits, plot=None if svg else False, **extra)
+    return _write_svgs(self._call("check_signal_integrity", **{k: v for k, v in args.items() if v is not None}), svg)
+
+
+def _ddr_timing(self, svg: str | None = None, **opts) -> dict:
+    """DDR timing of the memory bus (sim/si-ddr.ts; Inspect > Signal Integrity, DDR Timing): the byte lanes, strobes,
+    clock and address / command nets found by name, each net's flight time to the memory by the IBIS reference-load
+    method, and DQ to DQS skew, setup and hold (tDS / tDH, DDR4's TdIVW mask), address and command to clock (tIS /
+    tIH) and pair skew against the JEDEC budget of the speed grade (opts: family="ddr4", rate_mts=2400, controller="U1", memories=["U2"], ...).
+    Returns {"ok", "summary", "family", "rate_mts", "timing", "checks" (worst margin first), "nets", "findings"}."""
+    args = dict(mode="ddr", plot=None if svg else False, **opts)
+    return _write_svgs(self._call("check_signal_integrity", **{k: v for k, v in args.items() if v is not None}), svg)
+
+
+def _si_check(self, nets: list | None = None, scope: str | None = None, rate_gbps: float | None = None, rates: dict | None = None,
+              max_stub: float | None = None, margin: float | None = None, return_via: float | None = None, fill: bool = True) -> dict:
+    """The fast nets' signal integrity against the stackup (sim/si-check.ts): every track walked over the copper of
+    the layers above and below it for gaps, slots, plane edges, a reference a layer further away and split crossings
+    (with or without a stitching capacitor), an antenna's clear area skipped (antenna_mm), a plane voided on purpose
+    by a keep-out under an RF feed taking the deeper plane as its reference, and RF feeds checked for a ground via
+    fence (rf.fence); a return via (or a capacitor) where a fast net changes layer; every via's
+    stub against 300 mil per Gb/s of the net's line rate, with a backdrill planned for each that is too long.
+    Returns {"ok", "summary", "nets": [{net, solid_pct, gap_mm, edge_mm, far_mm, splits, worst_stub_mm, ...}],
+    "findings": [{rule, level, net, text, at, layer}], "stubs_too_long", "backdrill", "backdrill_edits"}.  The zones
+    are filled first (fill=False reads the fills as they are).  board.backdrill() carries the plan out."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(nets=list(nets) if nets else None, scope=scope, rate_gbps=rate_gbps, rates=rates, max_stub_mm=max_stub, margin=margin, return_via_mm=return_via)
+    return self._call("check_signal_integrity", **{k: v for k, v in args.items() if v is not None})
+
+
+def _backdrill(self, nets: list | None = None, rate_gbps: float | None = None, max_stub: float | None = None) -> dict:
+    """Backdrill every fast-net via whose stub is too long for its line rate, as board.si_check() plans it: from the
+    stub's side through the layer before the one the signal uses, the drill 0.2 mm over the hole.  The drill files
+    (board.fab()) then carry a backdrill file for each span (the set_backdrill edit with clear: true
+    takes one off).  Returns {"backdrilled": n, "plans": [...], "warnings": [...], "after": board.si_check() summary}."""
+    res = self.si_check(nets=nets, rate_gbps=rate_gbps, max_stub=max_stub)
+    edits = res.get("backdrill_edits") or []
+    for e in edits:
+        self._edit(dict(e, if_needed=True), key=f"{e.get('id') or (e.get('x'), e.get('y'))}:{e.get('start')}")
+    self.flush()
+    after = self.si_check(nets=nets, rate_gbps=rate_gbps, max_stub=max_stub, fill=False) if edits else res
+    return {"backdrilled": len(edits), "plans": res.get("backdrill") or [], "warnings": [p["warning"] for p in (res.get("backdrill") or []) if p.get("warning")],
+            "after": after.get("summary"), "stubs_left": after.get("stubs_too_long") or []}
+
+
+def _ir_drop(self, net: str | None = None, source=None, loads: dict | None = None, current: float | None = None, volts: float | None = None,
+             max_drop_pct: float | None = None, rise_c: float | None = None, cell: float | None = None, map: str = "drop", layer: str | None = None,
+             svg: str | None = None, fill: bool = True, summary: bool = False, limit: int | None = None) -> dict:
+    """DC power integrity of a supply net (sim/ir-drop.ts): the copper of every layer (pours, tracks, pads, via
+    barrels) solved as a resistor network from its source (a regulator's output pin, else the connector; or source=
+    "U2.5" / "U2") to its loads (loads={"U1": 0.25, "U3.7": 0.05} in A, else `current` shared by the load pins).
+    Returns {"ok", "summary", "worst": {pad, volts, drop_mv, drop_pct}, "loads", "peak_density": {a_mm2, a_per_mm, at,
+    layer}, "tracks" and "vias" (current against IPC-2221), "findings", "power_mw"}.  With no net every supply net
+    is solved and summarised.  svg="path.svg" writes the heat map of the drop (map="density": current density).
+    summary=True answers the verdict, the worst load and the findings only (a few hundred words); limit caps every list."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(net=net, source=source, loads=loads, current=current, volts=volts, max_drop_pct=max_drop_pct, rise_c=rise_c, cell=cell, map=map, layer=layer,
+                summary=summary or None, limit=limit, plot=True if svg else None)
+    res = self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+    pic = res.pop("svg", None) if isinstance(res, dict) else None
+    if svg and pic:
+        with open(svg, "w", encoding="utf-8") as f:
+            f.write(pic)
+        res["svg"] = svg
+    return res
+
+
+def _pdn_ac(self, net: str, target_ohm: float | None = None, ripple_pct: float | None = None, transient_a: float | None = None, load: str | None = None,
+            f_max: float | None = None, vrm_r: float | None = None, vrm_l_nh: float | None = None, add: list | None = None, suggest: bool = True,
+            svg: str | None = None, fill: bool = True) -> dict:
+    """AC power integrity of a supply net (sim/pdn-ac.ts; Inspect > Power Integrity, AC Impedance): |Z| at the load
+    from 10 kHz to 1 GHz, built from the regulator (vrm_r ohm, vrm_l_nh), every capacitor from the net to ground (ESR,
+    ESL by package or its ESR / ESL field, mounting: pad run and via to the plane, and plane spreading inductance to
+    the load) and the plane pair's capacitance, against target_ohm (default volts x ripple_pct / transient_a, 5 % of
+    1 A).  Returns {"ok", "target_ohm", "over_target", "anti_resonances", "capacitors", "suggestions" (standard MLCCs
+    that meet the target, with count), "meets_target_with_suggestions", "plane", "notes"}.  add=[{"value": "100n",
+    "package": "0402", "count": 4}] tries capacitors before placing them; svg="z.svg" writes the impedance plot."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="ac", net=net, target_ohm=target_ohm, ripple_pct=ripple_pct, transient_a=transient_a, load=load, f_max=f_max, vrm_r=vrm_r, vrm_l_nh=vrm_l_nh, add=add,
+                suggest=None if suggest else False)
+    res = self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+    pic = res.pop("svg", None) if isinstance(res, dict) else None
+    if svg and pic:
+        with open(svg, "w", encoding="utf-8") as f:
+            f.write(pic)
+        res["svg"] = svg
+    return res
+
+
+def _thermal(self, powers: dict | None = None, rails: dict | None = None, ambient_c: float | None = None, airflow_ms: float | None = None,
+             limits: dict | None = None, theta_jb: dict | None = None, board_max_c: float | None = None, h_top: float | None = None,
+             h_bottom: float | None = None, cell: float | None = None, couple: bool = True, layer: str | None = None,
+             svg: str | None = None, fill: bool = True) -> dict:
+    """The board's steady temperature (sim/thermal.ts; Inspect > Thermal Map): every copper layer solved through the
+    stackup (all nets' pours, pads, tracks and via barrels spreading the heat, the laminate between layers, convection
+    and radiation to the air from both faces) for the heat of the parts (powers={"U1": 0.8} W, else a part's Power
+    field, else a linear regulator's (Vin - Vout) I) and the rails' copper (rails={"3V3": 0.5} A, or {"3V3": {"loads":
+    {...}, "source": "U2"}}: the DC drop solve's I^2 R), coupled both ways with the drop (copper's resistance follows
+    its temperature; couple=False solves it once cold).  Returns {"ok", "summary", "max": {c, at, layer}, "parts"
+    (temp_c against max_c: limits, else the Max Temp field, else 85 C chips / 125 C passives; junction_c with
+    theta_jb), "hotspots", "rails" (drop cold and hot), "heat" (W in and to the air), "findings"}.  svg="t.svg"
+    writes the heat map of `layer` (default the hottest)."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="thermal", powers=powers, rails=rails, ambient_c=ambient_c, airflow_ms=airflow_ms, limits=limits, theta_jb=theta_jb,
+                board_max_c=board_max_c, h_top=h_top, h_bottom=h_bottom, cell=cell, couple=None if couple else False, layer=layer,
+                plot=None if svg else False)
+    res = self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+    pic = res.pop("svg", None) if isinstance(res, dict) else None
+    if svg and pic:
+        with open(svg, "w", encoding="utf-8") as f:
+            f.write(pic)
+        res["svg"] = svg
+    return res
+
+
+def _thermal3d(self, powers: dict | None = None, rails: dict | None = None, ambient_c: float | None = None, airflow_ms: float | None = None,
+               airflow_dir: str | None = None, orientation: str | None = None, resolution: str | None = None, limits: dict | None = None,
+               heights: dict | None = None, packages: dict | None = None, heatsinks: list | None = None, cold_plate: dict | None = None,
+               clamps: list | None = None, insulate: list | None = None, sweep: dict | None = None, section: dict | None = None,
+               profile: dict | None = None, coupling: bool | None = None, board_max_c: float | None = None, fill: bool = True) -> dict:
+    """The board and its parts solved in 3D for their steady temperature (pcbnew/analysis/thermal_3d.cpp; Inspect >
+    3D Thermal Simulation): every copper layer a slab of its own thickness, the laminate and via barrels between, each
+    part a body (Height field, 3D model or class; heights={"J1": 8.5}) with its package inside (packages={"U1": "bga"}:
+    chip, leaded, exposed_pad, bga, bare_die, tht, module), heat into the dies (powers={"U1": 0.8} W, else a Power
+    field or a linear regulator's (Vin - Vout) I; rails={"3V3": 0.5} A adds the copper's Joule heat), every free face
+    losing heat by convection (airflow_ms along airflow_dir, orientation "flat" or "vertical") and radiation, or to
+    heatsinks=[{"ref": "U1", "r_sa": 12}], cold_plate={"side": "bottom", "temp_c": 40}, clamps=[{"x", "y", "r", "temp_c"}],
+    insulate=["bottom"].  Returns {"ok", "summary", "parts" (junction_c, case_c, board_c, thermal: theta_ja, psi_jt,
+    psi_jb, to_board_pct), "coupling" (refs, k_per_w, offset_c: junction = offset + k_per_w x W), "board_max",
+    "heat", "findings", "assumed"}; with sweep={"param": "ambient_c", "values": [...]}, section or profile those too."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="thermal3d", powers=powers, rails=rails, ambient_c=ambient_c, airflow_ms=airflow_ms, airflow_dir=airflow_dir,
+                orientation=orientation, resolution=resolution, limits=limits, heights=heights, packages=packages, heatsinks=heatsinks,
+                cold_plate=cold_plate, clamps=clamps, insulate=insulate, sweep=sweep, section=section, profile=profile,
+                coupling=coupling, board_max_c=board_max_c, plot=False)
+    return self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+
+
+def _power_check(self, max_drop_pct: float = 3.0, heal: bool = True, widths=(1.0, 0.8, 0.6, 0.5), edge_mm: float = 1.0) -> dict:
+    """The DC drop of every supply rail (board.ir_drop on each, the copper as it is), and for a rail over
+    `max_drop_pct` what feeds it badly: its narrow tracks (the solve's current-carrying pieces, widest first that the
+    rules allow: `widths` mm, each checked with board.fits before it is laid again), and its tracks that run along the
+    board edge (within `edge_mm`, the long way round a board, the FPGA board's +1V0 fed by a track round the whole edge).
+    heal=True widens what fits and solves again.  design() runs it after routing and refuses a board whose rail is
+    still over the limit (accept=["power.drop"] waives it).
+    Returns {"ok", "rails": [{"net", "drop_pct", "ok", "worst", "widened", "edge_mm", "after_pct"}], "notes"}."""
+    try:
+        self.fill()
+    except HarnessError:
+        pass
+    try:
+        res = self._call("simulate_power", plot=False)
+    except HarnessError as e:
+        return {"ok": True, "rails": [], "notes": [f"no DC drop solve: {str(e).splitlines()[0][:200]}"]}
+    rows = res.get("nets") or ([res] if res.get("net") else [])
+    out: dict = {"ok": True, "rails": [], "notes": []}
+    if res.get("could_not_solve"):
+        out["notes"] += [f"{x['net']}: {x['why'][:160]}" for x in res["could_not_solve"]]
+    g = None
+    for r in rows:
+        worst = r.get("worst") or {}
+        pct = float(worst.get("drop_pct") or 0)
+        rail = {"net": r.get("net"), "drop_pct": round(pct, 2), "ok": pct <= max_drop_pct}
+        if worst:
+            rail["worst"] = worst.get("pad")
+        if rail["ok"]:
+            out["rails"].append(rail)
+            continue
+        net = self._net(str(r.get("net")))
+        g = g or self.geometry()
+        box = g.get("outline")
+        segs = []
+        for it in self._call("get_items", net=net, kinds=["segment"]).get("items", []):
+            sx = it.get("sexpr", "")
+            a = re.search(r"\(start ([\d.\-]+) ([\d.\-]+)\)\s*\(end ([\d.\-]+) ([\d.\-]+)\)", sx)
+            wm = re.search(r"\(width ([\d.]+)\)", sx); lm = re.search(r'\(layer "([^"]+)"\)', sx)
+            if a and wm and lm:
+                segs.append((it["id"], tuple(map(float, a.groups())), float(wm.group(1)), lm.group(1), sx))
+        if box and len(box) == 4:
+            x0, y0, x1, y1 = box
+            def near_edge(c):
+                return all(min(abs(px - x0), abs(px - x1)) <= edge_mm for px in (c[0], c[2])) or all(min(abs(py - y0), abs(py - y1)) <= edge_mm for py in (c[1], c[3]))
+            along = sum(math.hypot(c[2] - c[0], c[3] - c[1]) for _, c, _, _, _ in segs if near_edge(c))
+            if along > 5:
+                rail["edge_mm"] = round(along, 1)
+        if heal:
+            widened = 0
+            for sid, c, w, layer, sx in sorted(segs, key=lambda t: t[2]):
+                for nw in widths:
+                    if nw <= w + 1e-6:
+                        break
+                    try:
+                        ok = bool(self.fits(net, track=[(c[0], c[1]), (c[2], c[3])], layer=layer, width=nw).get("fits"))
+                    except HarnessError:
+                        ok = False
+                    if ok:
+                        self._edit({"op": "remove", "id": sid})
+                        self.add_item(re.sub(r'\s*\(uuid "[^"]*"\)', "", re.sub(r"\(width [\d.]+\)", f"(width {nw:g})", sx, count=1)))
+                        self.flush()
+                        widened += 1
+                        break
+            if widened:
+                rail["widened"] = widened
+                with contextlib.suppress(HarnessError):
+                    self.fill()
+                with contextlib.suppress(HarnessError):
+                    again = self._call("simulate_power", net=r.get("net"), plot=False)
+                    rail["after_pct"] = round(float((again.get("worst") or {}).get("drop_pct") or 0), 2)
+                    rail["ok"] = rail["after_pct"] <= max_drop_pct
+        if not rail["ok"]:
+            out["ok"] = False
+            why = []
+            if rail.get("edge_mm"):
+                why.append(f"{rail['edge_mm']} mm of its track runs along the board edge")
+            why.append("feed it from a plane or a pour under its loads (board.zone with a box, or an inner-layer plane), with a via array at the source")
+            rail["fix"] = "; ".join(why)
+        out["rails"].append(rail)
+    bad = [x for x in out["rails"] if not x["ok"]]
+    self.project.note("board: DC drop " + (", ".join(f"{x['net']} {x.get('after_pct', x['drop_pct'])} %" for x in bad) + f" over {max_drop_pct:g} %" if bad
+                                           else f"of {len(out['rails'])} rails within {max_drop_pct:g} %"))
+    return out
+
+
 def install(Project, Schematic, Board) -> None:      # noqa: ARG001
+    Board.em = _em
+    Board.si_check = _si_check
+    Board.si_waveform = _si_waveform
+    Board.eye = _eye
+    Board.ddr_timing = _ddr_timing
+    Board.backdrill = _backdrill
+    Board.ir_drop = _ir_drop
+    Board.power_check = _power_check
+    Board.pdn_ac = _pdn_ac
+    Board.thermal = _thermal
+    Board.thermal3d = _thermal3d
     Board.review = _board_review
     Board.plan = _layout_plan
     Board.prepare = _prepare
@@ -466,19 +794,25 @@ def install(Project, Schematic, Board) -> None:      # noqa: ARG001
 # ---------------------------------------------------------------- RF feeds built to their impedance
 
 def _chain(segs):
-    """Order a net's track pieces into runs from end to end: [[(x, y), ...], ...]."""
+    """Order a net's track pieces into runs from end to end: [[(x, y), ...], ...].  A run ends where three or more
+    pieces meet (a tee, a short leg into a pad at a bend): rounding that bend would leave the third piece hanging."""
     key = lambda p: (round(p[0], 3), round(p[1], 3))   # noqa: E731
     left = [list(s) for s in segs]; runs = []
+    meet: dict = {}
+    for s in left:
+        for p in s:
+            meet[key(p)] = meet.get(key(p), 0) + 1
+    through = lambda p: meet.get(key(p), 0) == 2       # noqa: E731
     while left:
         a, b = left.pop(0); run = [a, b]
         grew = True
         while grew:
             grew = False
             for i, (c, d) in enumerate(left):
-                if key(c) == key(run[-1]): run.append(d)
-                elif key(d) == key(run[-1]): run.append(c)
-                elif key(d) == key(run[0]): run.insert(0, c)
-                elif key(c) == key(run[0]): run.insert(0, d)
+                if key(c) == key(run[-1]) and through(c): run.append(d)
+                elif key(d) == key(run[-1]) and through(d): run.append(c)
+                elif key(d) == key(run[0]) and through(d): run.insert(0, c)
+                elif key(c) == key(run[0]) and through(c): run.insert(0, d)
                 else: continue
                 left.pop(i); grew = True; break
         out = [run[0]]
@@ -527,7 +861,7 @@ def _rounded(pts, w):
         m = (c[0] - bis[0] / lb * r, c[1] - bis[1] / lb * r)
         if math.hypot(a[0] - cur[0], a[1] - cur[1]) > 1e-4:
             out.append(("seg", cur, a))
-        out.append(("arc", a, m, b)); cur = b
+        out.append(("arc", a, m, b, p1)); cur = b
     out.append(("seg", cur, pts[-1]))
     return out
 
@@ -536,6 +870,102 @@ def _seg_dist(p, a, b):
     ax, ay = b[0] - a[0], b[1] - a[1]; L = ax * ax + ay * ay
     t = 0 if L == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * ax + (p[1] - a[1]) * ay) / L))
     return math.hypot(p[0] - a[0] - t * ax, p[1] - a[1] - t * ay)
+
+
+def _seg_seg(a, b, c, d):
+    """Distance between segments a-b and c-d (0 when they cross)."""
+    def cross(o, p, q):
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    d1, d2, d3, d4 = cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d)
+    if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)) and d1 and d2 and d3 and d4:
+        return 0.0
+    return min(_seg_dist(a, c, d), _seg_dist(b, c, d), _seg_dist(c, a, b), _seg_dist(d, a, b))
+
+
+def _in_poly(p, poly):
+    inside = False
+    for i in range(len(poly)):
+        (x0, y0), (x1, y1) = poly[i - 1], poly[i]
+        if (y0 > p[1]) != (y1 > p[1]) and p[0] < x0 + (p[1] - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside
+
+
+def _seg_poly(a, b, poly):
+    """Distance from segment a-b to a filled polygon (0 when it touches or lies inside)."""
+    if _in_poly(a, poly) or _in_poly(b, poly):
+        return 0.0
+    return min(_seg_seg(a, b, poly[i - 1], poly[i]) for i in range(len(poly)))
+
+
+def _pad_poly(q):
+    """A pad row of get_geometry ([number, x, y, net, w, h, rot]) as its rotated rectangle."""
+    x, y, w, h = q[1], q[2], q[4] or 0, q[5] or 0
+    t = math.radians(-(q[6] if len(q) > 6 and q[6] else 0)); c, s = math.cos(t), math.sin(t)
+    return [(x + dx * c - dy * s, y + dx * s + dy * c) for dx, dy in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))]
+
+
+_TRACK = re.compile(r"\((?:start|mid|end) ([\d.\-]+) ([\d.\-]+)\)")
+
+
+def _copper_of(self, skip_net: str):
+    """Other nets' copper as (layer or None for every layer, kind, geometry, net): pads as rectangles, track pieces as
+    (a, b, half width), vias as (centre, radius).  Arcs go as their two chords."""
+    out = []
+    with contextlib.suppress(HarnessError, KeyError, TypeError):
+        for p_ in self.geometry()["parts"]:
+            for q in p_["pads"]:
+                if len(q) > 5 and q[3] != skip_net and q[4] and q[5]:
+                    out.append((None, "poly", _pad_poly(q), q[3]))
+    for it in self._all_items(["segment", "arc", "via"]):
+        sx = it.get("sexpr") or ""
+        nm = re.search(r'\(net "((?:[^"\\]|\\.)*)"\)', sx); net = nm.group(1) if nm else ""
+        if net == skip_net:
+            continue
+        if sx.startswith("(via"):
+            at = re.search(r"\(at ([\d.\-]+) ([\d.\-]+)\)", sx); sz = re.search(r"\(size ([\d.]+)", sx)
+            if at and sz:
+                out.append((None, "via", ((float(at.group(1)), float(at.group(2))), float(sz.group(1)) / 2), net))
+            continue
+        lay = re.search(r'\(layer "([^"]+)"\)', sx); wd = re.search(r"\(width ([\d.]+)\)", sx)
+        pts = [(float(a), float(b)) for a, b in _TRACK.findall(sx)]
+        if sx.startswith("(arc") and len(pts) == 3:
+            pts = _arc_pts(*pts)
+        if lay and wd and len(pts) >= 2:
+            for i in range(len(pts) - 1):
+                out.append((lay.group(1), "seg", (pts[i], pts[i + 1], float(wd.group(1)) / 2), net, it["id"]))
+    return out
+
+
+def _arc_pts(a, m, b, n=8):
+    """Points along the arc through a, m and b (n pieces), so chords follow it within a micron or so."""
+    ax, ay, bx, by, cx, cy = a[0], a[1], m[0], m[1], b[0], b[1]
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-12:
+        return [a, b]
+    ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d
+    uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d
+    r = math.hypot(ax - ux, ay - uy); t0, tm, t1 = (math.atan2(p[1] - uy, p[0] - ux) for p in (a, m, b))
+    span = (t1 - t0) % (2 * math.pi)
+    if (tm - t0) % (2 * math.pi) > span:      # the arc runs the other way round
+        span -= 2 * math.pi
+    return [(ux + r * math.cos(t0 + span * i / n), uy + r * math.sin(t0 + span * i / n)) for i in range(n + 1)]
+
+
+def _room(a, b, layer, copper, clr):
+    """The widest track along a-b on `layer` that keeps `clr` from all of `copper`."""
+    best = math.inf
+    for c in copper:
+        if c[0] is not None and c[0] != layer:
+            continue
+        if c[1] == "poly":
+            d = _seg_poly(a, b, c[2])
+        elif c[1] == "via":
+            d = _seg_dist(c[2][0], a, b) - c[2][1]
+        else:
+            d = _seg_seg(a, b, c[2][0], c[2][1]) - c[2][2]
+        best = min(best, 2 * (d - clr))
+    return best
 
 
 def _clear_stitching(self, segs, reach):
@@ -599,15 +1029,58 @@ def _rf_feeds(self, net: str | None = None, impedance: float = 50, min_width: fl
                 x0, y0, x1, y1 = map(float, m.groups()); segs.append(((x0, y0), (x1, y1)))
                 self._edit({"op": "remove", "id": it["id"]})
         nm = self._net(full)
+        # the width it was routed at: always clear, so a piece never necks below it
+        w0 = min([float(x) for it in items for x in re.findall(r"\(width ([\d.]+)\)", it["sexpr"])] or [w])
+        rl0 = self.rules(); clr = max(rl0.get("clearance") or 0.1, ((rl0.get("net_classes") or {}).get("Default") or {}).get("clearance") or 0)
+        # the planes cut away under the feed: another net's track there now runs through a keep-out; it is laid again
+        voids = [[tuple(p) for p in poly] for poly in f.get("void_polygons") or []]
+        copper = _copper_of(self, nm)
+        moved = sorted({c[3] for c in copper if c[1] == "seg" and c[0] in (f.get("voided") or []) and c[3]
+                        and any(_seg_poly(c[2][0], c[2][1], v) <= c[2][2] for v in voids)})
+        if moved:
+            gnd = None
+            with contextlib.suppress(HarnessError, KeyError):
+                gnd = self._net("GND")
+            # the ground net keeps its stitching: only its pieces inside the cut-away are taken up
+            for c in copper:
+                if c[1] == "seg" and c[3] == gnd and c[0] in (f.get("voided") or []) and any(_seg_poly(c[2][0], c[2][1], v) <= c[2][2] for v in voids):
+                    self._edit({"op": "remove", "id": c[4]})
+            if [n_ for n_ in moved if n_ != gnd]:
+                self.unroute(*[n_ for n_ in moved if n_ != gnd])
+            self.flush()
+            copper = _copper_of(self, nm)
+        necked = 0
+        def neck_room(p):
+            ap = [p[1], p[2]] if p[0] == "seg" else _arc_pts(p[1], p[2], p[3])
+            return min(_room(a, b, layer, copper, clr + 0.002) for a, b in zip(ap, ap[1:]))
         for run in _chain(segs):
             parts = _rounded(run, w) if round_bends else [("seg", run[i], run[i + 1]) for i in range(len(run) - 1)]
+            # a rounded bend cuts inside the corner the router laid: where that brings it nearer other copper than
+            # even the routed width allows, the bend keeps the router's corner
+            flat = []
             for p in parts:
-                if p[0] == "seg":
-                    self.add_item(f'(segment (start {_r(p[1][0])} {_r(p[1][1])}) (end {_r(p[2][0])} {_r(p[2][1])}) (width {_r(w)}) (layer "{layer}") (net "{nm}"))')
+                if p[0] == "arc" and neck_room(p) < w0 - 1e-6:
+                    flat += [("seg", p[1], p[4]), ("seg", p[4], p[3])]
                 else:
-                    self.add_item(f'(arc (start {_r(p[1][0])} {_r(p[1][1])}) (mid {_r(p[2][0])} {_r(p[2][1])}) (end {_r(p[3][0])} {_r(p[3][1])}) (width {_r(w)}) (layer "{layer}") (net "{nm}"))')
+                    flat.append(p)
+            for p in flat:
+                # a piece that passes another net's pad or track closer than the clearance at the full width keeps
+                # the widest width that fits there (a neck into the pad), never less than it was routed at
+                room = neck_room(p)
+                pw = w if room >= w else max(w0, math.floor(room * 1000) / 1000)
+                necked += pw < w
+                if p[0] == "seg":
+                    self.add_item(f'(segment (start {_r(p[1][0])} {_r(p[1][1])}) (end {_r(p[2][0])} {_r(p[2][1])}) (width {_r(pw)}) (layer "{layer}") (net "{nm}"))')
+                else:
+                    self.add_item(f'(arc (start {_r(p[1][0])} {_r(p[1][1])}) (mid {_r(p[2][0])} {_r(p[2][1])}) (end {_r(p[3][0])} {_r(p[3][1])}) (width {_r(pw)}) (layer "{layer}") (net "{nm}"))')
         self.flush()
-        row = {k: f[k] for k in ("net", "layer", "width", "gap", "impedance", "model", "reference", "voided", "note") if k in f}
+        if necked:
+            f["note"] = (f.get("note", "") + f" {necked} piece(s) necked beside other copper").strip()
+        if moved:
+            # the nets taken out of the cut-away planes, laid again round the keep-outs and the finished feed
+            r_ = self.route(nets=moved, fill=False)
+            f["rerouted"] = {"nets": moved, "left": r_.get("left") or {}}
+        row = {k: f[k] for k in ("net", "layer", "width", "gap", "impedance", "model", "reference", "voided", "note", "rerouted") if k in f}
         if fence:
             try:
                 rl = self.rules(); dc = (rl.get("net_classes") or {}).get("Default", {})

@@ -59,7 +59,16 @@ type OptionList = HTMLOptionElement[] & { item(i: number): HTMLOptionElement | n
 
 /** The option's KiCad icon, both theme variants kept like kicadIcon() everywhere else: the shadow tree does not see the
  *  page's theme rules, so its CSS switches them through the inherited --kic-lt / --kic-dk the page's theme sets. */
-function optionIcon(o: HTMLOptionElement): SVGSVGElement | null {
+function optionIcon(o: HTMLOptionElement): Element | null {
+  // data-swatch: a colour swatch (wxBitmapComboBox with LAYER_PRESENTATION::DrawColorSwatch: the colour over a
+  // checkerboard, so a see-through one shows as such)
+  const sw = o.getAttribute("data-swatch");
+  if (sw) {
+    const s = document.createElement("span");
+    s.className = "sw"; s.setAttribute("aria-hidden", "true");
+    s.style.cssText = `display:inline-block;flex:none;width:14px;height:14px;box-sizing:border-box;border:1px solid rgba(128,128,128,.7);background:linear-gradient(${sw},${sw}),repeating-conic-gradient(#bbb 0 25%,#fff 0 50%) 0 0/6px 6px`;
+    return s;
+  }
   const name = o.getAttribute("data-icon"); if (!name) return null;
   return kicadIcon(name, 16);
 }
@@ -203,7 +212,7 @@ export function defineKSelect(): void {
       if (this.btn) {
         this.btn.tabIndex = dis ? -1 : 0; this.btn.setAttribute("aria-disabled", dis ? "true" : "false");
         const os = this.options, s = this.current(); if (this.label) fillRow(this.label, s);
-        const icons = os.some((o) => o.hasAttribute("data-icon"));
+        const icons = os.some((o) => o.hasAttribute("data-icon") || o.hasAttribute("data-swatch"));
         const all = os.filter((o) => !this.isSep(o)).map((o) => o.label || o.text), key = (icons ? "\u0003" : "") + all.join("\u0001");
         if (this.sizer && key !== this.sizedFor) { this.sizedFor = key; this.sizer.replaceChildren(...all.map((t) => { const e = document.createElement("span"); e.textContent = t; if (icons) e.className = "ic"; return e; })); }
         if (this.pop) this.fillPop();
@@ -366,11 +375,13 @@ export function defineKSelect(): void {
   }
   customElements.define(KSELECT_TAG, KSelect);
   // <label for=id> focuses (and does not otherwise act on) the control it names, as it does a native <select>: a
-  // custom element is not labelable, so the browser would do nothing
+  // custom element is not labelable, so the browser would do nothing.  So does a <label> wrapped around one (and no
+  // native control), as `<label>Material <k-select></label>` reads
   document.addEventListener("click", (ev) => {
-    const l = ev.target instanceof Element ? (ev.target.closest("label") as HTMLLabelElement | null) : null; if (!l || !l.htmlFor) return;
-    const t = (l.getRootNode() as Document | ShadowRoot).getElementById?.(l.htmlFor) || document.getElementById(l.htmlFor);
-    if (t && t.tagName === "K-SELECT" && !(t as HTMLSelectElement).disabled) { ev.preventDefault(); (t as HTMLElement).focus(); }
+    const l = ev.target instanceof Element ? (ev.target.closest("label") as HTMLLabelElement | null) : null; if (!l) return;
+    const t = l.htmlFor ? (l.getRootNode() as Document | ShadowRoot).getElementById?.(l.htmlFor) || document.getElementById(l.htmlFor)
+      : !l.control ? l.querySelector(KSELECT_TAG) : null;
+    if (t && t.tagName === "K-SELECT" && !t.contains(ev.target as Node) && !(t as HTMLSelectElement).disabled) { ev.preventDefault(); (t as HTMLElement).focus(); }
   });
 }
 

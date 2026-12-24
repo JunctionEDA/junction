@@ -63,6 +63,11 @@ public:
     static wxString GetUserPluginsPath();
 
     /**
+     * Gets the user path holding the local copies of team library sources
+     */
+    static wxString GetUserTeamLibrariesPath();
+
+    /**
      * Gets the default path we point users to create projects
      */
     static wxString GetDefaultUserProjectsPath();
@@ -110,6 +115,20 @@ public:
      * were downloaded while the program runs.
      */
     static void ForgetStockLibraryProbe();
+
+    /**
+     * The KiCad major version of the standard library set GetStockEDALibraryPath() points at
+     * (from the version its library table was written for), or 0 when there is none.  An
+     * installed KiCad older than 10 is only used while nothing newer is on the computer, and
+     * then this says so: its libraries are in an older layout than this program's tables.
+     */
+    static int GetStockLibraryVersion();
+
+    /**
+     * The KiCad major version of the standard library set in @a aDir (a folder holding
+     * symbols, footprints and template), or 0 when it holds none.
+     */
+    static int LibrarySetVersion( const wxString& aDir );
 
     /**
      * Gets the default path for PCM packages
@@ -273,7 +292,7 @@ public:
     static const wxString& GetBuildRoot();
 
     /**
-     * True when KiCad runs from its build tree or KICAD_RUN_FROM_BUILD_DIR is set.
+     * True when KICAD_RUN_FROM_BUILD_DIR is set or, outside macOS and Windows, the executable is in a build tree.
      */
     static bool RunningFromBuildDir();
 

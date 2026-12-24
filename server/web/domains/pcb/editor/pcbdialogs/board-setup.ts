@@ -20,20 +20,48 @@ import { state } from "../appstore";
 import { api, toast } from "../util";
 import { sendOp } from "../net";
 import { applyChanges } from "../doc";
-import { DRC_ITEMS } from "../../canvas/drc-items";
+import { DRC_ITEMS_WITH_SEVERITIES } from "../../canvas/drc-items";
 import { DEFAULTS_DEFAULTS, DIMENSION_DEFAULTS, LAYER_CLASSES, NETCLASS_DEFAULTS, NETCLASS_INT_KEYS, RULE_DEFAULTS, editProject, parseProject, toPlain, type Plain, type ProjectEdit } from "../../canvas/project-file";
 import type { BoardHeader, LayerRow } from "../../canvas/board-setup";
-import { adoptProjectFile, canWriteProject, liveDocument, loadProjectFile, projectDoc, saveProjectFile, saveTextDocument } from "../projectfile";
+import { adoptProjectFile, canWriteProject, liveDocument, loadProjectFile, projectDoc, openBoard, saveProjectFile, saveTextDocument } from "../projectfile";
+import { saveBoardSetup } from "./board-setup-save";
 import { BS } from "./canvas";
-import { put, box, checkField, currentUnits, focusError, form, grid, gridButtons, h, iconButton, bitmapButton, staticBitmap, infoBar, lenField, messageBox, note, numField, openDialog, selectField, spinField, textEntryBox, unitLabel, unitName, fmtLen, fmtLenU, parseLen, swatch, type CellValue, type Field, type TreeGroup, treeBook } from "./ui";
+import { put, box, checkField, currentUnits, focusError, form, grid, gridButtons, h, iconButton, bitmapButton, staticBitmap, infoBar, lenField, listDialog, messageBox, note, numField, openDialog, selectField, spinField, textEntryBox, unitLabel, unitName, fmtLen, fmtLenU, parseLen, swatch, type CellValue, type Field, type TreeGroup, treeBook } from "./ui";
+import { stackupCavitiesBox } from "./embedded";
 import { colorPicker, fromHex, toHex, type RGBA } from "./color-picker";
-import { drillChartPage, viaStacksPage, zonesPage, tuningPatternsPage, tuningProfilesPage, componentClassesPage, embeddedFilesPage, IMPORT_OPTIONS, type PageError, type SetupCtx } from "./board-setup-pages";
-import { ruleAtLine, ruleErrors, rulesEditor } from "./rules-editor";
-import { markdownToHtml } from "../markdown";
-import { RULES_HELP_MD } from "../../generated/rules-help";
-import { keysInText } from "../../../../shared/keys";
-import type { DrillProfile, StackupLayer } from "../../canvas/board-setup";
-import { applyFabStackup, BOARD_TYPES, FAB_STACKUPS, outer50Ohm } from "./fab-stackups";
+import { drillChartPage, viaStacksPage, zonesPage, tuningPatternsPage, tuningProfilesPage, componentClassesPage, embeddedFilesPage, IMPORT_OPTIONS, type BoardEmbeddedEdit, type PageError, type SetupCtx } from "./board-setup-pages";
+import { textFaces } from "../../fonts-used";
+import { embeddedFileNode, fetchFontFiles, removeEmbeddedFile } from "../../library/embedded-file";
+import { ruleAtLine, ruleErrors, ruleReport, rulesEditor, type RuleMessage } from "./rules-editor";
+import { rulesHelpHtml } from "../syntax-help";
+import type { DielectricModel, DrillProfile, StackupLayer, StackupSub } from "../../canvas/board-setup";
+import { applyFabStackup, BOARD_TYPES, OPTION_KEYS, VENDORS, buildOptions, resolveFabOptions, vendorNote, fabSourceOf, fabSourceJson, type OptionPicks, buildThickness, colorCss, colorLabel, flexPartOf, layerCount, outer50Ohm, vendorOf, type BoardKind } from "./fab-stackups";
+import { FAMILIES, RuleDocument, constraintText, editedDefaults, entryCondition, entryLayer, homePanel, importGroup, netclassValuesFor, pageEditingDefault, pageTitleFor, rulesCanOverride, ruleScopeText, sectionsFor, allSections, type NetclassLike, type Section } from "./constraint-rules";
+import { constraintRulesPage, linkToPage, overrideIcon, type PopupRow, type RulePage, type StagedSettings } from "./constraint-rules-page";
+import { typeById as dreType } from "./drc-rule-model";
+import { newViaSectionState, setLayersFromStackup, stackupItems, viaSectionPreview } from "./via-cross-section";
+
+/** PANEL_SETUP_BOARD_STACKUP::m_specFreqChoices */
+export const FREQ_UNITS = ["Hz", "kHz", "MHz", "GHz"];
+/** PANEL_SETUP_BOARD_STACKUP::normaliseFrequency: the value in the largest unit it reaches. */
+export function normaliseFrequency(f: number): { value: number; units: number } {
+  if (f >= 1e9) return { value: f / 1e9, units: 3 };
+  if (f >= 1e6) return { value: f / 1e6, units: 2 };
+  if (f >= 1e3) return { value: f / 1e3, units: 1 };
+  return { value: f, units: 0 };
+}
+/** The frequency text in the chosen units as Hz, or null when it is not a number >= 0. */
+export function specFreqFromText(text: string, units: number): number | null {
+  const v = Number(text.trim().replace(",", ".")); if (!text.trim() || !isFinite(v) || v < 0) return null;
+  return v * [1, 1e3, 1e6, 1e9][units] || 0;
+}
+/** BOARD_STACKUP_ITEM::RemoveDielectricPrms: sublayer 0 is the item's own parameters, the next one takes its place. */
+export function removeDielectricPrms(l: StackupLayer, sub: number): void {
+  const subs = l.subs || []; if (!subs.length) return;
+  if (sub > 0) { subs.splice(sub - 1, 1); return; }
+  const n = subs.shift()!;
+  Object.assign(l, { thickness: n.thickness, locked: n.locked, material: n.material, epsilonR: n.epsilonR, lossTangent: n.lossTangent, color: n.color, specFreq: n.specFreq, dielectricModel: n.dielectricModel });
+}
 
 type Obj = { [key: string]: Plain };
 const isObj = (v: Plain | undefined): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -102,16 +130,49 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
   // board-file state shared between the layer and stackup pages
   let layerRows: LayerRow[] = BS().layerRows(header ? header.layers : null);
   const layers0 = BS().layersText(layerRows);
+  const enabled0 = layerRows.filter((r) => r.enabled).map((r) => r.name);   // m_pcb->GetEnabledLayers() when the dialog opened
   let layersTouched = false, refreshLayers: (() => void) | null = null, refreshStackup: (() => void) | null = null;
   const setupEdit: Parameters<ReturnType<typeof BS>["editSetup"]>[1] = {};
   if (!dru) druText = "(version 2)\n";     // PANEL_SETUP_RULES::TransferDataToWindow for a board without a rules file
-  let rules0 = druText, rulesEd: ReturnType<typeof rulesEditor> | null = null;
+  let rulesEd: ReturnType<typeof rulesEditor> | null = null;
+  type DruTools = { parseDru?: (t: string) => { errors: string[]; messages?: RuleMessage[] }; ruleMatchingItems?: (d: KDoc, s: unknown, t: string, n: string) => string[] | null; designSettings?: (p: unknown) => unknown; boardLayerName?: (d: KDoc, l: string) => string };
+  const druTools = (): DruTools => ((globalThis as { PcbTools?: DruTools }).PcbTools || {});
+  /** DRC_RULES_PARSER as DRC_RULE_DOCUMENT uses it: text with a parse error is kept verbatim and its rules are not edited */
+  const druParses = (t: string): boolean => {
+    const tl = druTools(); if (!tl.parseDru) return true;
+    const r = tl.parseDru(t);
+    return r.messages ? !r.messages.some((m) => m.severity === "error" || (m as RuleMessage & { fatal?: boolean }).fatal) : !r.errors.length;
+  };
+  // DRC_RULE_DOCUMENT: one document for every Design Rules page and Custom Rules, written to the rules file on OK
+  const ruleDoc = new RuleDocument(druParses);
+  ruleDoc.load(druText);
   const bar = infoBar();
   let book: ReturnType<typeof treeBook> | null = null;
   /** PAGED_DIALOG::SetError: the info bar for 10 s, the page shown, the control (or grid cell) focused */
-  const setError = (page: string, e: PageError): void => { if (book) book.show(page, true); bar.show(e.msg, 10000); focusError(e.ctrl, e.row, e.col); };
+  const setError = (page: string, e: PageError): void => { if (book) book.show(page, true); bar.show(e.msg, 10000, "warning"); focusError(e.ctrl, e.row, e.col); };
+  // m_stagedSettings: the board defaults the Constraints page, the rule pages and Solder Mask/Paste share.  A page writes
+  // only the fields changed since it last loaded them, and loads them again each time it is shown.
+  const MASK_KEYS = ["solder_mask_expansion", "solder_mask_min_width", "solder_paste_margin"];
+  const stagedValues = new Map<string, number>();
+  const loadStagedRules = (): void => { for (const [, d] of editedDefaults()) if (!MASK_KEYS.includes(d.setting)) stagedValues.set(d.setting, numOr(rules[d.setting], Number(RULE_DEFAULTS[d.setting] ?? 0))); };
+  const loadStagedMask = (setup: SNode | null): void => { const m = BS().maskPaste(setup); stagedValues.set("solder_mask_expansion", m.maskExpansion); stagedValues.set("solder_mask_min_width", m.maskMinWidth); stagedValues.set("solder_paste_margin", m.pasteClearance); };
+  loadStagedRules(); loadStagedMask(header ? header.setup : null);
+  const staged: StagedSettings = { values: stagedValues, issues: (v) => ({
+    errors: BS().validateDesignRules(v, currentUnits(), { maskExpansion: v.solder_mask_expansion, maskMinWidth: v.solder_mask_min_width, pasteMargin: v.solder_paste_margin }),
+    warnings: BS().designRuleWarnings(v, currentUnits()) }) };
+  register("Design Rules defaults", { edits: () => Array.from(stagedValues).filter(([k]) => !MASK_KEYS.includes(k)).map(([k, v]) => ({ path: [...DS, "rules", k], value: v, ints: k === "min_resolved_spokes" })) });
+  let maskExtra: { pasteRatio: number; allowBridges: boolean } | null = null;
+  let refreshConstraints: (() => void) | null = null, refreshMask: (() => void) | null = null;
 
   // ------------------------------------------------------------ Board Stackup
+  // PANEL_SETUP_LAYERS::initialize_*_tech_layers: the check boxes' tool tips (the other fixed layers have none)
+  const LAYER_TIPS: Record<string, string> = {
+    "F.Fab": "If you want a fabrication layer for the front side of the board", "F.Adhes": "If you want an adhesive template for the front side of the board",
+    "F.Paste": "If you want a solder paste layer for front side of the board", "F.SilkS": "If you want a silk screen layer for the front side of the board",
+    "F.Mask": "If you want a solder mask layer for the front of the board", "B.Mask": "If you want a solder mask layer for the back side of the board",
+    "B.SilkS": "If you want a silk screen layer for the back side of the board", "B.Paste": "If you want a solder paste layer for the back side of the board",
+    "B.Adhes": "If you want an adhesive layer for the back side of the board", "B.Fab": "If you want a fabrication layer for the back side of the board",
+    "Cmts.User": "If you want a separate layer for comments or notes", "Dwgs.User": "If you want a layer for documentation drawings" };
   const layersPage = (el: HTMLElement): void => {
     const host = h("div", { class: "pd-layers" });
     const boxes = new Map<string, HTMLInputElement>();
@@ -119,7 +180,7 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
       host.replaceChildren(); boxes.clear();
       const table = h("table", { class: "pd-layertable" });
       for (const r of layerRows) {
-        const cb = h("input", { type: "checkbox", checked: r.enabled, disabled: roBoard || r.mandatory || r.copper, title: r.copper ? "Use the Physical Stackup page to change the number of copper layers." : r.mandatory ? "This layer is required and cannot be disabled" : "If you want this layer in your board, check this box" });
+        const cb = h("input", { type: "checkbox", checked: r.enabled, disabled: roBoard || r.mandatory || r.copper, title: r.copper ? "Use the Physical Stackup page to change the number of copper layers." : LAYER_TIPS[r.name] || "" });
         cb.addEventListener("change", () => { r.enabled = cb.checked; layersTouched = true; });
         boxes.set(r.name, cb);
         const shown = r.userName || (r.copper || r.userDefined ? r.name : BS().defaultLayerName(r.name));
@@ -132,7 +193,7 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
         let type: HTMLElement;
         if (r.copper || r.userDefined) {
           const opts = r.copper ? BS().COPPER_TYPES : BS().USER_TYPES;
-          const s = h("k-select", { disabled: roBoard, title: r.copper ? "Copper layer type for Freerouter and other external routers.\nPower plane layers are removed from Freerouter's layer menus." : "Layer type" });
+          const s = h("k-select", { disabled: roBoard, title: r.copper ? "Copper layer type for Freerouter and other external routers.\nPower plane layers are removed from Freerouter's layer menus." : "Auxiliary layers do not flip with board side, while back and front layers do." });
           for (const [v, label] of opts) { const o = h("option", { value: v }, label); if (v === r.type) o.selected = true; s.append(o); }
           s.addEventListener("change", () => { r.type = s.value; layersTouched = true; });
           type = s;
@@ -143,95 +204,186 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     };
     refreshLayers = draw; draw();
     const add = h("button", { type: "button", disabled: roBoard }, "Add User Defined Layer...");
+    // addUserDefinedLayer: EDA_LIST_DIALOG "Add User-defined Layer" over the user layers not shown yet
     add.addEventListener("click", () => {
       const used = new Set(layerRows.filter((r) => r.userDefined).map((r) => r.name));
-      let n = 1; while (n <= 45 && used.has(`User.${n}`)) n++;
-      if (n > 45) { bar.show("All user defined layers are in use", 10000); return; }
-      layerRows.push({ name: `User.${n}`, id: 39 + 2 * (n - 1), type: "user", userName: "", enabled: true, copper: false, mandatory: false, description: "", userDefined: true });
-      layerRows.sort((a, b) => (a.userDefined && b.userDefined ? a.id - b.id : 0));
-      layersTouched = true; draw();
+      const free: string[] = []; for (let n = 1; n <= 45; n++) if (!used.has(`User.${n}`)) free.push(`User.${n}`);
+      if (!free.length) { messageBox("Error", "All user-defined layers have already been added."); return; }
+      listDialog("Add User-defined Layer", ["Layers"], free.map((l) => [l]), (row) => {
+        const name = row && row[0]; const n = name ? Number(name.slice(5)) : NaN; if (!name || !(n >= 1)) return;
+        layerRows.push({ name, id: 39 + 2 * (n - 1), type: "user", userName: "", enabled: true, copper: false, mandatory: false, description: "", userDefined: true });
+        layerRows.sort((a, b) => (a.userDefined && b.userDefined ? a.id - b.id : 0));
+        layersTouched = true; draw();
+      }, { listLabel: "Select layer to add:", child: true });
     });
     put(el, h("div", { class: "pd-row" }, add), host, roBoard ? null : note(BOARD_NOTE));
-    validate("Board Editor Layers", () => {
-      // a layer that still carries items is not switched off here: Board Setup does not delete design content
-      const used = new Map<string, number>();
-      if (E.kdoc) for (const it of E.kdoc.items.values()) { const seen = new Set<string>(); for (const g of it.geom || []) if (g.layer && !seen.has(g.layer)) { seen.add(g.layer); used.set(g.layer, (used.get(g.layer) || 0) + 1); } }
-      for (const r of layerRows) if (!r.enabled && (used.get(r.name) || 0) > 0) return { msg: `Layer ${r.userName || r.name} still carries ${used.get(r.name)} item(s) and cannot be removed here. Move or delete them first.`, ctrl: boxes.get(r.name) };
-      return null;
-    });
+    // the items on a removed layer are listed and deleted on OK (removedLayersCheck), not refused here
   };
 
   // stackup items as the Physical Stackup page edits them; null until the page is built
   let stack: StackupLayer[] | null = null, impedance: Field<boolean> | null = null;
+  /** a rigid-flex stackup's flex part, applied on the Physical Stackup page: written to the project file's
+   *  junction.rigid_flex (Place > Rigid-Flex > Rigid-Flex Setup) on OK, replacing a stackup of the same name */
+  let pendingFlex: ReturnType<typeof flexPartOf> = null;
+  register("Rigid-flex stackups", { edits: () => {
+    if (!pendingFlex) return [];
+    const rf = (globalThis as { PcbTools?: { rigidFlex?: { rigidFlexSettings(p: unknown): { stackups: { name: string }[] }; rigidFlexJson(s: unknown): Record<string, unknown>; flexStackup(o: unknown): { name: string } } } }).PcbTools?.rigidFlex;
+    if (!rf) return [];
+    const st = rf.rigidFlexSettings(proText), t = rf.flexStackup(pendingFlex);
+    st.stackups = [...st.stackups.filter((x) => x.name !== t.name), t];
+    return [{ path: ["junction", "rigid_flex"], value: rf.rigidFlexJson(st) as Plain }];
+  } });
+  // Manufacturer or custom stackup (junction.fab_stackup in the project file): which one the Physical Stackup page
+  // shows, and the manufacturer stackup applied; written on OK when the choice changed
+  const savedSource = fabSourceOf(obj(pro.junction).fab_stackup);
+  let fabMode = savedSource.mode, fabApplied = savedSource.build, fabSourceTouched = false;
+  register("Stackup source", { edits: () => (fabSourceTouched ? [{ path: ["junction", "fab_stackup"], value: fabSourceJson(fabMode, fabApplied) as unknown as Plain }] : []) });
   const stackupPage = (el: HTMLElement): void => {
     const counts: [number, string][] = []; for (let n = 2; n <= 32; n += 2) counts.push([n, String(n)]);
     const cuNow = (): number => layerRows.filter((r) => r.copper).length;
-    const fromHeader = (): StackupLayer[] => BS().stackupLayers(header ? BS().editSetup(header.setup, setupEdit.copper ? { copper: setupEdit.copper, boardThickness: setupEdit.boardThickness } : {}) : null);
+    // PANEL_SETUP_BOARD_STACKUP::synchronizeWithBoard: a board without a (stackup …) shows BuildDefaultStackupList's
+    const fromHeader = (): StackupLayer[] => {
+      const got = BS().stackupLayers(header ? BS().editSetup(header.setup, setupEdit.copper ? { copper: setupEdit.copper, boardThickness: setupEdit.boardThickness } : {}) : null);
+      if (got.length || !header) return got;
+      const t = header.general ? Number((KiCadCanvas.kid(header.general, "thickness") as SNode | null)?.[1]) : NaN;
+      return defaultStackupLayers(layerRows.filter((r) => r.enabled).map((r) => r.name), cuNow(), setupEdit.boardThickness || (isFinite(t) && t > 0 ? t : 1.6));
+    };
     stack = fromHeader();
-    const count = selectField<number>(cuNow(), counts, { ro: roBoard, key: "copperCount", onChange: (n) => {
-      const inner = layerRows.filter((r) => r.copper).map((r) => r.name).slice(n - 1, -1);   // the inner layers that go away
-      const busy = inner.filter((name) => E.kdoc && Array.from((E.kdoc as KDoc).items.values()).some((it) => (it.geom || []).some((g) => g.layer === name)));
-      if (busy.length) { setError("Physical Stackup", { msg: `Items have been found on ${busy.join(", ")}: move or delete them before removing the layer.`, ctrl: count.input }); count.set(cuNow()); return; }
+    /** The copper layer count changes (the Copper layers choice, or a manufacturer stackup with another count). */
+    const setCount = (n: number): boolean => {
+      // the items on the inner layers that go are listed and deleted on OK (removedLayersCheck)
       layerRows = BS().setCopperCount(layerRows, n); layersTouched = true;
       setupEdit.copper = layerRows.filter((r) => r.copper).map((r) => r.name);
       setupEdit.boardThickness = header && header.general ? Number((KiCadCanvas.kid(header.general, "thickness") as SNode | null)?.[1]) || 1.6 : 1.6;
       stack = fromHeader(); touched = false;
+      count.set(n);
       if (refreshLayers) refreshLayers(); draw(); showBuilds();
-    } });
+      return true;
+    };
+    const count = selectField<number>(cuNow(), counts, { ro: roBoard, key: "copperCount", onChange: (n) => { setCount(n); } });
     count.input.title = "Select the number of copper layers in the stackup";
     const st0 = header && header.setup ? (KiCadCanvas.kid(header.setup, "stackup") as SNode | null) : null;
     impedance = checkField(st0 ? String(((KiCadCanvas.kid(st0, "dielectric_constraints") as SNode | null) || [])[1]) === "yes" : false, "Impedance controlled", { ro: roBoard, key: "impedance", tip: "If Impedance Controlled option is set,\nLoss tangent and EpsilonR will be added to constraints.", onChange: () => { touched = true; } });
     let touched = false, selRow = -1;
     const host = h("div"), total = h("span", { class: "pd-value", "data-k": "stackupThickness" });
-    const vendor = selectField("JLCPCB", [["JLCPCB", "JLCPCB"], ["PCBWay", "PCBWay"]], { key: "stackup-vendor", onChange: showBuilds });
-    const initialType = stack?.some((l) => /coverlay|polyimide/i.test(l.material || "")) ? "flex"
+    // Manufacturer stackups: every stackup the chosen fab publishes for the board type (fab-stackups.ts), applied with
+    // the fab's mask, silkscreen and coverlay colours; a rigid-flex one also hands its flex part to Place > Rigid-Flex
+    const vendor = selectField(fabApplied ? fabApplied.vendor : VENDORS[0].name, VENDORS.map((v): [string, string] => [v.name, v.name]), { key: "stackup-vendor", onChange: showBuilds });
+    const initialType: BoardKind = stack?.some((l) => /coverlay|polyimide|PET\b/i.test(l.material || "")) ? (stack.some((l) => /FR4/i.test(l.material || "")) ? "rigid-flex" : "flex")
       : stack?.some((l) => /alumini?um|metal core/i.test(l.material || "")) ? "metal" : "rigid";
-    const type = selectField<string>(initialType, BOARD_TYPES.map(([id, label]) => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
+    const type = selectField<string>(fabApplied ? fabApplied.type : initialType, BOARD_TYPES.map(([id, label]): [string, string] => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
     const builds = h("div");
+    // the order options chosen so far; kept when the fab or board type changes, as far as the new one offers them
+    const picks: OptionPicks = fabApplied ? Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(fabApplied!)[k][0]])) : {};
+    // Manufacturer: the picker, folded to one line once a stackup is applied (Change... opens it again); Custom: the
+    // picker is hidden and the table below is edited by hand, as in KiCad
+    let fabOpen = !fabApplied;
+    const modeRadio = (mode: "manufacturer" | "custom", label: string, tip: string): HTMLElement => {
+      const input = h("input", { type: "radio", name: "stackup-source", checked: fabMode === mode, disabled: roBoard, "data-k": `stackup-source-${mode}` }) as HTMLInputElement;
+      input.addEventListener("change", () => { if (!input.checked) return; fabMode = mode; fabSourceTouched = true; showSource(); });
+      return h("label", { class: "pd-check", title: tip }, input, label);
+    };
+    const sourceRow = h("div", { class: "pd-row" }, h("label", null, "Stackup:"),
+      modeRadio("manufacturer", "Manufacturer stackup", "Pick a stackup a fab publishes, by its order options"),
+      modeRadio("custom", "Custom stackup", "Set the layers, materials and thicknesses yourself in the table below"));
+    const mfg = h("div");
+    function showSource(): void {
+      if (fabMode === "custom") { mfg.replaceChildren(); return; }
+      if (fabApplied && !fabOpen) {
+        const change = h("button", { type: "button", class: "btn", "data-k": "stackup-change", disabled: roBoard, onclick: () => { fabOpen = true; showSource(); } }, "Change...");
+        mfg.replaceChildren(h("div", { class: "pd-row", "data-k": "stackup-applied" }, h("span", null, h("b", null, fabApplied.id), ` · ${fabApplied.vendor} · ${fabApplied.nominal} mm`), change));
+        return;
+      }
+      mfg.replaceChildren(h("div", { class: "pd-row" }, h("label", null, "Manufacturer"), vendor.el, h("label", null, "Board type"), type.el), builds);
+      showBuilds();
+    }
+    const colorField = (key: string, list: string[], tip: string): Field<string> => {
+      const f = selectField<string>(list[0], list.map((c): [string, string] => [c, colorLabel(c)]), { key, swatches: Object.fromEntries(list.map((c) => [c, colorCss(c)])) });
+      f.input.title = tip; return f;
+    };
     function showBuilds(): void {
-      const name = vendor.get();
-      const kind = BOARD_TYPES.find(([id]) => id === type.get()) || BOARD_TYPES[0];
-      const choices = FAB_STACKUPS.filter((b) => b.vendor === name && b.type === kind[0] && b.copper.length === cuNow());
-      const source = name === "JLCPCB" ? kind[2] : kind[3];
-      const list = selectField("", [["", "Choose a stackup"], ...choices.map((b): [string, string] => [b.id, `${b.id} · ${b.nominal} mm nominal`])],
-        { key: "stackup-build", ro: !choices.length });
-      const hint = note(choices.length ? "" : source ? `No preset for ${cuNow()} copper layers. Use the vendor’s specifications for a custom stackup.` : `${name} does not list this board type.`);
-      const apply = h("button", { type: "button", class: "btn", disabled: true }, "Apply stackup") as HTMLButtonElement;
+      const name = vendor.get(), v = vendorOf(name);
+      const kind = (BOARD_TYPES.find(([id]) => id === type.get()) || BOARD_TYPES[0])[0];
+      // JLCPCB-style order options, one dropdown each (layers, thickness, copper weights, residual copper, material, and
+      // the stackup when the fab publishes several for the same options); each offers only what a published build has
+      const cu = cuNow(), source = v.pages[kind] || "";
+      const prefer: OptionPicks = { layers: `${cu} layers`, thickness: "1.6 mm", outer: "1 oz", inner: "0.5 oz" };
+      const r = resolveFabOptions(name, kind, picks, prefer);
+      const choices = r.builds;
+      const grid = h("div", { class: "pd-form", style: "grid-template-columns: max-content minmax(120px, 210px) max-content minmax(120px, 210px)" });
+      for (const d of r.dims) {
+        const f = selectField<string>(d.value, d.values.map((x): [string, string] => [x, x]), { key: `stackup-opt-${d.key}`, ro: d.values.length < 2,
+          onChange: (x) => { picks[d.key] = x; for (const [k2] of OPTION_KEYS.slice(OPTION_KEYS.findIndex(([k]) => k === d.key) + 1)) if (k2 === "build") delete picks[k2]; showBuilds(); } });
+        f.input.title = d.values.length < 2 ? `${name} offers only ${d.value} here` : `${d.label}: what ${name} offers with the options before it`;
+        grid.append(h("label", null, d.label), d.key === "build" ? h("div", { style: "grid-column: span 3; display: grid" }, f.el) : f.el);
+      }
+      const list = { get: (): string => (r.build ? r.build.id : "") };
+      const flexy = kind === "flex" || kind === "rigid-flex";
+      const mask = colorField("stackup-mask-color", v.mask, "Solder mask colour the stackup is applied with");
+      const silk = colorField("stackup-silk-color", v.silk, "Silkscreen colour the stackup is applied with");
+      const cov = colorField("stackup-coverlay-color", v.coverlay && v.coverlay.length ? v.coverlay : ["Yellow"], "Coverlay colour of the flex");
+      const info = note(vendorNote(name, kind));
+      const hint = note(choices.length && !choices.some((b) => b.copper.length === cu) ? `No ${name} stackup for ${cu} copper layers. Picking one of these changes the copper layer count.` : "");
+      const apply = h("button", { type: "button", class: "btn", disabled: true, "data-k": "stackup-apply" }, "Apply stackup") as HTMLButtonElement;
       const selected = () => choices.find((b) => b.id === list.get());
-      list.input.addEventListener("change", () => {
+      const describe = (): void => {
         const build = selected();
         apply.disabled = !build || roBoard;
-        const width = build ? outer50Ohm(build) : null;
-        hint.textContent = width === null ? "" : `Estimated 50 Ω outer trace: ${width.toFixed(3)} mm over the adjacent plane, without mask or coverlay. Confirm with the manufacturer.`;
-      });
+        if (!build) { hint.textContent = ""; return; }
+        const width = build.type === "rigid" ? outer50Ohm(build) : null;
+        const other = build.copper.length !== cuNow() ? `Applying it changes the board to ${build.copper.length} copper layers. ` : "";
+        hint.replaceChildren(h("b", null, build.id), ". ", `${other}Stack ${buildThickness(build)} mm (${build.nominal} mm ordered). `,
+          width === null ? "" : `Estimated 50 Ω outer trace: ${width.toFixed(3)} mm over the adjacent plane, without mask. `,
+          build.derived ? `Derived: ${build.derived}. ` : "",
+          build.flex ? "The flex part is added to Place > Rigid-Flex > Rigid-Flex Setup on OK. " : "",
+          h("a", { href: build.source, target: "_blank", rel: "noopener" }, "Source"), ` read ${build.checked}.`);
+      };
+      describe();
       apply.onclick = () => {
         const build = selected(); if (!build || roBoard) return;
-        stack = applyFabStackup(build, stack || []);
+        if (build.copper.length !== cuNow() && !setCount(build.copper.length)) return;
+        // the whole stack is replaced: every row of the old one goes, the build's rows (with the fab's colours) come in
+        stack = applyFabStackup(build, stack || [], { mask: mask.get(), silk: silk.get(), coverlay: cov.get() });
+        pendingFlex = flexPartOf(build);
+        fabApplied = build; fabOpen = false; fabSourceTouched = true;
         selRow = -1; touched = true; draw();
+        // setCount rebuilt the options: show the applied stackup's again
+        Object.assign(picks, Object.fromEntries(OPTION_KEYS.map(([k]) => [k, buildOptions(build)[k][0]]))); showSource();
       };
-      builds.replaceChildren(h("div", { class: "pd-row" }, list.el, apply,
-        source ? h("a", { href: source, target: "_blank", rel: "noopener" }, "Manufacturer specs") : ""), hint);
+      builds.replaceChildren(choices.length ? grid : "", h("div", { class: "pd-row" }, apply, source ? h("a", { href: source, target: "_blank", rel: "noopener" }, "Manufacturer specs") : ""),
+        h("div", { class: "pd-row" }, h("label", null, flexy ? "Coverlay" : "Solder mask"), flexy ? cov.el : mask.el, ...(kind === "rigid-flex" ? [h("label", null, "Solder mask"), mask.el] : []), h("label", null, "Silkscreen"), silk.el),
+        hint, info);
     }
     const userName = (n: string): string => { const r = layerRows.find((x) => x.name === n); return (r && r.userName) || n; };
     const MATERIALS: Record<string, [string, number, number][]> = {
       dielectric: [["FR4", 4.5, 0.02], ["FR408-HR", 3.69, 0.0091], ["Polyide", 3.2, 0.004], ["Kapton", 3.2, 0.004], ["Polyimide", 3.2, 0.004], ["Teflon", 2.1, 0.0004], ["PTFE", 2.1, 0.0004], ["Aluminum", 8.7, 0.001]],
       mask: [["Epoxy", 3.3, 0], ["Liquid Ink", 3.3, 0], ["Dry Film", 3.3, 0]], silk: [["Liquid Photo", 0, 0], ["Direct Printing", 0, 0]] };
-    const COLORS: Record<string, string[]> = { mask: ["Green", "Red", "Blue", "Purple", "Black", "White", "Yellow", "Matte Green", "Matte Black", "Not specified"], silk: ["White", "Yellow", "Black", "Not specified"], dielectric: ["FR4 natural", "PTFE natural", "Polyimide", "Phenolic natural", "Aluminum", "Not specified"] };
+    // GetStandardColors( type ): gbrjobColors for mask and silkscreen, dielectricColors for dielectrics (stackup_predefined_prms.cpp);
+    // "User defined" opens the colour picker and keeps the colour as #RRGGBBAA
+    const COLORS: Record<string, string[]> = { mask: ["Not specified", "Green", "Red", "Blue", "Purple", "Black", "White", "Yellow"], silk: ["Not specified", "Green", "Red", "Blue", "Purple", "Black", "White", "Yellow"],
+      dielectric: ["Not specified", "FR4 natural", "PTFE natural", "Polyimide", "Phenolic natural", "Aluminum"] };
+    const USER_COLOR = "User defined";
+    const hexOf = (css: string): string => { const c = rgbaOf(css); if (!c) return ""; const x = (n: number): string => Math.round(n * 255).toString(16).padStart(2, "0").toUpperCase(); return `#${x(c.r)}${x(c.g)}${x(c.b)}${x(c.a)}`; };
+    // getColorIconItem: the row's icon colour (copperColor, dielectricColor, the mask or silkscreen colour, pasteColor)
+    const ICON = { copper: "rgb(220,180,30)", dielectric: "rgb(75,120,75)", paste: "rgb(200,200,200)" };
     const kindOf = (l: StackupLayer): string => (l.type === "core" || l.type === "prepreg" ? "dielectric" : /Solder Mask/.test(l.type) ? "mask" : /Silk/.test(l.type) ? "silk" : /Paste/.test(l.type) ? "paste" : "copper");
     const draw = (): void => {
       host.replaceChildren();
       if (!stack || !stack.length) { host.append(note("This board has no physical stackup.")); total.textContent = ""; return; }
       const table = h("table");
       // the header of the thickness-lock column is m_bitmapLockThickness (BITMAPS::locked), not text
-      const head = h("tr"); for (const t of ["Layer", "Id", "Type", "Material", "Thickness", "", "Color", "Epsilon R", "Loss Tan"]) head.append(h("th", null, t));
-      const lockHead = head.children[5] as HTMLElement; lockHead.title = "Lock the thickness of this layer when adjusting dielectric thickness"; lockHead.style.cssText = "min-width:26px;width:26px;text-align:center;padding:0 4px"; lockHead.append(staticBitmap("locked", 16, 16, "vertical-align:middle"));
+      const head = h("tr"); for (const t of ["", "Layer", "Id", "Type", "Material", "Thickness", "", "Color", "Epsilon R", "Loss Tan", "Spec Freq", "", "Dielectric Model"]) head.append(h("th", null, t));
+      const lockHead = head.children[6] as HTMLElement; lockHead.title = "Lock the thickness of this layer when adjusting dielectric thickness"; lockHead.style.cssText = "min-width:26px;width:26px;text-align:center;padding:0 4px"; lockHead.append(staticBitmap("locked", 16, 16, "vertical-align:middle"));
       table.append(h("thead", null, head));
       const body = h("tbody");
       let row = 0;
-      const mk = (l: StackupLayer, sub: { thickness: number; locked?: boolean; material: string; epsilonR: number; lossTangent: number; color?: string } | null, subIdx: number): void => {
-        const o = (sub || l) as { thickness?: number; locked?: boolean; material?: string; epsilonR?: number; lossTangent?: number; color?: string };
+      const mk = (l: StackupLayer, sub: StackupSub | null, subIdx: number): void => {
+        const o = (sub || l) as { thickness?: number; locked?: boolean; material?: string; epsilonR?: number; lossTangent?: number; color?: string; specFreq?: number; dielectricModel?: DielectricModel };
         const k = kindOf(l), d = /^dielectric (\d+)$/.exec(l.name), r = row++;
-        const tr = h("tr", { class: r === selRow ? "sel" : "", "data-row": r });
+        // the row's icon (m_Icon, a 24×7 bar in the item's colour) and, like the type column, the row tinted by its kind
+        const iconColor = k === "copper" ? ICON.copper : k === "dielectric" ? ICON.dielectric : k === "paste" ? ICON.paste : colorCss(o.color);
+        const tr = h("tr", { class: `${r === selRow ? "sel " : ""}stk-${k}`, "data-row": r, "data-kind": k });
+        tr.append(h("td", { class: "stk-icon" }, h("i", { style: `background:${iconColor}` })));
         tr.addEventListener("pointerdown", () => { selRow = r; Array.from(body.children).forEach((x, i) => x.classList.toggle("sel", i === r)); });
         const label = d ? `Dielectric ${d[1]}${l.subs && l.subs.length ? ` (${subIdx + 1}/${l.subs.length + 1})` : ""}` : userName(l.name);
         tr.append(h("td", { class: "txt" }, label), h("td", { class: "ro" }, d ? d[1] : ""));
@@ -253,34 +405,61 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
           tr.append(h("td", { class: "chk" }, k === "dielectric" ? lock : null));
         } else tr.append(h("td", { class: "ro" }), h("td"));
         if (k === "mask" || k === "silk" || k === "dielectric") {
-          const opts = (COLORS[k] || []).map((c): [string, string] => [c, c]); const cur = o.color || "Not specified";
-          const c = selectField<string>(cur, opts.some((x) => x[0] === cur) ? opts : [[cur, cur], ...opts], { ro: roBoard, onChange: (v) => { o.color = v === "Not specified" ? undefined : v; touched = true; } });
-          c.el.style.minWidth = "120px"; tr.append(h("td", null, c.el));
+          // createColorBox: a wxBitmapComboBox, each colour with its swatch, the board's own colour added when it is not a standard one
+          const cur = o.color || "Not specified", list = (COLORS[k] || []).slice();
+          if (!list.includes(cur)) list.push(cur);
+          const opts: [string, string][] = [...list.map((c): [string, string] => [c, c.startsWith("#") ? colorLabel(c) : c]), [USER_COLOR, USER_COLOR]];
+          const c = selectField<string>(cur, opts, { ro: roBoard, swatches: Object.fromEntries(list.map((x) => [x, colorCss(x)])), onChange: (v) => {
+            if (v === USER_COLOR) { pickColor(colorCss(o.color), (css) => { const hx = hexOf(css); if (hx) { o.color = hx; touched = true; } draw(); }); return; }
+            o.color = v === "Not specified" ? undefined : v; touched = true; draw();
+          } });
+          c.el.style.minWidth = "130px"; tr.append(h("td", null, c.el));
         } else tr.append(h("td", { class: "ro" }));
         if (k === "dielectric" || k === "mask") {
           const er = numField(o.epsilonR ?? 1, { ro: roBoard }); er.input.addEventListener("change", () => { o.epsilonR = er.get(); touched = true; });
           const lt = numField(o.lossTangent ?? 0, { ro: roBoard }); lt.input.addEventListener("change", () => { o.lossTangent = lt.get(); touched = true; });
           tr.append(h("td", null, er.el), h("td", null, lt.el));
         } else tr.append(h("td", { class: "ro" }), h("td", { class: "ro" }));
+        if (k === "dielectric") {   // HasSpecFreqValue: the frequency (normaliseFrequency), its units and the dielectric model
+          const nf = normaliseFrequency(o.specFreq ?? 1e9);
+          const fq = h("input", { type: "text", value: String(+nf.value.toFixed(6)), disabled: roBoard, "data-k": "specFreq", style: "width:70px" });
+          const fu = selectField<number>(nf.units, FREQ_UNITS.map((u, i): [number, string] => [i, u]), { ro: roBoard });
+          const apply = (): void => { o.specFreq = specFreqFromText(fq.value, fu.get()) ?? o.specFreq; touched = true; };
+          fq.addEventListener("change", apply); fu.input.addEventListener("change", apply);
+          (fq as HTMLInputElement & { stackupFreq?: () => number | null }).stackupFreq = () => specFreqFromText(fq.value, fu.get());
+          const dm = selectField<DielectricModel>(o.dielectricModel || "constant", [["constant", "Constant"], ["djordjevic_sarkar", "Djordjevic-Sarkar"]], { ro: roBoard, onChange: (v) => { o.dielectricModel = v; touched = true; } });
+          tr.append(h("td", null, fq), h("td", null, fu.el), h("td", null, dm.el));
+        } else tr.append(h("td", { class: "ro" }), h("td", { class: "ro" }), h("td", { class: "ro" }));
         body.append(tr);
       };
       for (const l of stack) { mk(l, null, 0); (l.subs || []).forEach((s, i) => mk(l, s, i + 1)); }
       table.append(body);
-      host.append(h("div", { class: "pd-grid", style: "max-height:330px", "data-k": "stackupGrid" }, table));
+      host.append(h("div", { class: "pd-grid pd-stackup", style: "max-height:330px", "data-k": "stackupGrid" }, table));
       total.textContent = fmtLenU(BS().stackupLayersThickness(stack));
     };
     refreshStackup = draw; draw();
-    const dielectrics = (): string[] => (stack || []).filter((l) => /^dielectric \d+$/.test(l.name)).map((l) => l.name.replace("dielectric", "Layer"));
+    // onAddDielectricLayer / onRemoveDielectricLayer: EDA_LIST_DIALOG over the dielectric rows in stackup order
+    const dielRows = (): { l: StackupLayer; sub: number; count: number }[] => (stack || []).filter((l) => /^dielectric \d+$/.test(l.name)).flatMap((l) => { const n = (l.subs || []).length + 1; return Array.from({ length: n }, (_, i) => ({ l, sub: i, count: n })); });
+    const dielName = (l: StackupLayer): string => `Dielectric ${l.name.replace(/^dielectric /, "")}`;   // FormatDielectricLayerName
     const addDiel = (): void => {
-      const names = dielectrics(); if (!names.length) return;
-      void import("../../dialogs/dom").then((m) => { const r = addBtn.getBoundingClientRect(); m.popupMenu(r.left, r.bottom, names.map((n) => ({ label: n, run: () => {
-        const l = (stack || []).find((x) => x.name === n.replace("Layer", "dielectric")); if (!l) return;
-        (l.subs = l.subs || []).push({ thickness: l.thickness || 0.1, material: l.material || "FR4", epsilonR: l.epsilonR ?? 4.5, lossTangent: l.lossTangent ?? 0.02 }); touched = true; draw(); } }))); });
+      const rows = dielRows(); if (!rows.length) return;
+      const labels = rows.map((r) => [r.count > 1 ? `Layer '${dielName(r.l)}' (sublayer ${r.sub + 1}/${r.count})` : dielName(r.l)]);
+      listDialog("Add Dielectric Layer", ["Layers"], labels, (row) => {
+        const r = rows[labels.findIndex((x) => x[0] === (row && row[0]))]; if (!r) return;
+        // AddDielectricPrms( sublayer + 1 ): a DIELECTRIC_PRMS with its defaults inserted after the picked sublayer
+        const subs = (r.l.subs = r.l.subs || []);
+        subs.splice(r.sub, 0, { thickness: 0, material: "", epsilonR: 1, lossTangent: 0, specFreq: 0, dielectricModel: "constant" });
+        touched = true; draw(); removeBtn.disabled = roBoard || !removable();
+      }, { listLabel: "Select layer to add:", child: true });
     };
+    const removable = (): boolean => (stack || []).some((l) => /^dielectric \d+$/.test(l.name) && (l.subs || []).length > 0);   // onRemoveDielUI
     const removeDiel = (): void => {
-      const withSubs = (stack || []).filter((l) => l.subs && l.subs.length);
-      if (!withSubs.length) { bar.show("No sub-layer to remove: a dielectric layer can only lose the sub-layers added to it.", 10000); return; }
-      void import("../../dialogs/dom").then((m) => { const r = removeBtn.getBoundingClientRect(); m.popupMenu(r.left, r.bottom, withSubs.map((l) => ({ label: l.name.replace("dielectric", "Layer"), run: () => { (l.subs as unknown[]).pop(); touched = true; draw(); } }))); });
+      const rows = dielRows().filter((r) => r.count > 1); if (!rows.length) return;
+      const labels = rows.map((r) => [`Layer '${dielName(r.l)}' sublayer ${r.sub + 1}/${r.count}`]);
+      listDialog("Remove Dielectric Layer", ["Layers"], labels, (row) => {
+        const r = rows[labels.findIndex((x) => x[0] === (row && row[0]))]; if (!r) return;
+        removeDielectricPrms(r.l, r.sub); touched = true; draw(); removeBtn.disabled = roBoard || !removable();
+      }, { listLabel: "Select layer to remove:", child: true });
     };
     const adjust = (): void => {
       if (!stack) return;
@@ -298,23 +477,34 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
       const lines = (stack || []).flatMap((l) => [l, ...(l.subs || []).map((s) => ({ ...l, ...s, subs: undefined, name: l.name }))]).map((l) => [l.name, l.type, l.material || "", l.thickness !== undefined ? fmtLenU(l.thickness) : "", l.color || "", l.epsilonR ?? "", l.lossTangent ?? ""].join("\t"));
       void navigator.clipboard?.writeText(lines.join("\n") + `\nBoard thickness: ${fmtLenU(BS().stackupLayersThickness(stack || []))}\n`);
     };
-    const addBtn = h("button", { type: "button", class: "btn", disabled: roBoard, onclick: addDiel }, "Add Dielectric Layer..."), removeBtn = h("button", { type: "button", class: "btn", disabled: roBoard, onclick: removeDiel }, "Remove Dielectric Layer...");
-    showBuilds();
-    put(el, box("Manufacturer stackups", h("div", { class: "pd-row" },
-        h("label", null, "Manufacturer"), vendor.el, h("label", null, "Board type"), type.el), builds),
+    const addBtn = h("button", { type: "button", class: "btn", disabled: roBoard, onclick: addDiel }, "Add Dielectric Layer..."), removeBtn = h("button", { type: "button", class: "btn", disabled: roBoard || !removable(), onclick: removeDiel }, "Remove Dielectric Layer...");
+    showSource();
+    put(el, box("Stackup source", sourceRow, mfg),
       h("div", { class: "pd-row" }, h("label", null, "Copper layers:"), count.el, impedance.el, h("span", { style: "flex:1" }), addBtn, removeBtn), host,
       h("div", { class: "pd-row" }, h("label", null, "Board thickness from stackup:"), total, h("span", { style: "flex:1" }), h("button", { type: "button", class: "btn", disabled: roBoard, onclick: adjust }, "Adjust Dielectric Thickness"), h("button", { type: "button", class: "btn", onclick: exportClip }, "Export to Clipboard")),
-      roBoard ? null : note(BOARD_NOTE));
+      stackupCavitiesBox(), roBoard ? null : note(BOARD_NOTE));
     validate("Physical Stackup", () => {
+      // transferDataFromUIToStackup's checks, in its order, one message per kind
+      if (stack) {
+        const all = stack.flatMap((l) => [l as { thickness?: number; epsilonR?: number; lossTangent?: number }, ...(l.subs || [])]);
+        const msgs: string[] = [];
+        if (all.some((o) => o.epsilonR !== undefined && !(o.epsilonR >= 0))) msgs.push("Incorrect value for Epsilon R (Epsilon R must be positive or null if not used)");
+        if (all.some((o) => o.lossTangent !== undefined && !(o.lossTangent >= 0))) msgs.push("Incorrect value for Loss tg (Loss tg must be positive or null if not used)");
+        const freqs = Array.from(host.querySelectorAll<HTMLInputElement & { stackupFreq?: () => number | null }>("input[data-k=specFreq]"));
+        if (freqs.some((i) => i.stackupFreq && i.stackupFreq() == null)) msgs.push("Incorrect value for specified frequency (must be positive or null if not used)");
+        if (all.some((o) => o.thickness !== undefined && o.thickness < 0)) msgs.push("A layer thickness is < 0. Fix it");
+        if (msgs.length) return { msg: msgs.join("\n") };
+      }
       if (touched && stack && header) {
         const fin = finishNow ? finishNow() : BS().boardFinish(header.setup);
-        setupEdit.stackup = BS().stackupText(stack, fin, !!(impedance && impedance.get()));
+        setupEdit.stackup = BS().stackupText(stack, fin, !!(impedance && impedance.get()), false, header.version);
         setupEdit.boardThickness = BS().stackupLayersThickness(stack);
       }
       return null;
     });
   };
 
+  let refreshFinishPreview: (() => void) | null = null;
   let finishNow: (() => ReturnType<ReturnType<typeof BS>["boardFinish"]>) | null = null;
   const finishPage = (el: HTMLElement): void => {
     const f = BS().boardFinish(header ? header.setup : null);
@@ -322,21 +512,63 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     const finish = selectField<string>(f.copperFinish, (BS().COPPER_FINISHES.includes(f.copperFinish) ? BS().COPPER_FINISHES : [f.copperFinish, ...BS().COPPER_FINISHES]).map((x): [string, string] => [x, x]), { ro: roBoard, key: "copperFinish" });
     const edge = selectField<string>(f.edgeConnector, [["no", "None"], ["yes", "Yes"], ["bevelled", "Yes, bevelled"]], { ro: roBoard, key: "edgeConnector" });
     edge.input.title = "Options for edge card connectors.";
-    put(el, plated.el, form([["Copper finish:", finish.el], ["Edge card connectors:", edge.el]]), roBoard ? null : note(BOARD_NOTE));
+    // PANEL_SETUP_BOARD_FINISH's via protection group (VIA_PROTECTION_RULES gates which choices are allowed)
+    const v0 = BS().viaProtection(header ? header.setup : null);
+    const onVia = (): void => { enableVias(); let cleared = false; for (const c of viaChecks) if (c.input.disabled && c.get()) { c.set(false); cleared = true; } if (cleared) enableVias(); updateViaPreview(); };
+    const vc = (v: boolean, label: string, tip: string, key: string): Field<boolean> => checkField(v, label, { ro: roBoard, key, tip, onChange: onVia });
+    const PLUG = "Plugged: the hole is partly filled from this side.", TENT = "Tented: vias are covered with solder mask.\nNot tented: vias are not covered with solder mask.", COVER = "Covered: a second coat is applied over the via on this side.";
+    const fillV = vc(v0.fill, "", "Filled: the hole is completely filled.", "fillVias"), capV = vc(v0.cap, "", "Capped: copper is plated over the filled hole, giving a flat solderable surface.", "capVias");
+    const plugF = vc(v0.plugFront, "front", PLUG, "plugViasFront"), plugB = vc(v0.plugBack, "back", PLUG, "plugViasBack");
+    const tentF = vc(v0.tentFront, "front", TENT, "tentViasFront"), tentB = vc(v0.tentBack, "back", TENT, "tentViasBack");
+    const coverF = vc(v0.coverFront, "front", COVER, "coverViasFront"), coverB = vc(v0.coverBack, "back", COVER, "coverViasBack");
+    const viaChecks = [fillV, capV, plugF, plugB, tentF, tentB, coverF, coverB];
+    const enable = (c: Field<boolean>, on: boolean): void => { if (roBoard) return; c.input.disabled = !on; c.el.classList.toggle("disabled", !on); };
+    function enableVias(): void {
+      const filled = fillV.get();
+      enable(capV, filled); enable(plugF, !filled); enable(plugB, !filled);
+      enable(coverF, filled || tentF.get() || plugF.get()); enable(coverB, filled || tentB.get() || plugB.get());
+    }
+    enableVias();
+    // m_viaPreview: the board's default via with the eight settings, over the stackup and copper count (SetStackup)
+    const preview = viaSectionPreview({ width: 240, height: 120 });
+    function updateViaPreview(): void {
+      const cu = layerRows.filter((r) => r.copper && r.enabled).length || 2, st = newViaSectionState();
+      st.innerLayers = Math.max(0, cu - 2);
+      const tn = header && header.general ? (header.general.find((x) => Array.isArray(x) && x[0] === "thickness") as SNode | undefined) : undefined;
+      const thickness = tn ? Number(tn[1]) || 1.6 : 1.6;
+      setLayersFromStackup(st, stackupItems(BS().stackupLayers(header ? header.setup : null), cu, thickness), cu);
+      const def = obj(arr(net.classes).find((c) => obj(c).name === "Default"));
+      const vd = numOr(def.via_diameter, 0), vh = numOr(def.via_drill, 0);
+      if (vh > 0) st.padRatio = vd / vh;
+      st.filled = fillV.get(); st.capped = capV.get(); st.plugFront = plugF.get(); st.plugBack = plugB.get();
+      st.tentFront = tentF.get(); st.tentBack = tentB.get(); st.coverFront = coverF.get(); st.coverBack = coverB.get();
+      preview.setState(st);
+    }
+    refreshFinishPreview = updateViaPreview;
+    const pair = (a: Field<boolean>, b: Field<boolean>): HTMLElement => h("div", { class: "pd-row" }, a.el, b.el);
+    put(el, plated.el, form([["Copper finish:", finish.el], ["Edge card connectors:", edge.el]]),
+      h("div", { class: "pd-row" }, h("label", null, "Settings for Vias with Protection Features Set to \"From rules\":")),
+      h("div", { class: "pd-row", style: "align-items:center;flex-wrap:nowrap" },
+        form([["Fill vias:", fillV.el], ["Cap vias:", capV.el], ["Plug vias:", pair(plugF, plugB)], ["Tent vias:", pair(tentF, tentB)], ["Cover vias:", pair(coverF, coverB)]]), preview.el),
+      roBoard ? null : note(BOARD_NOTE));
+    updateViaPreview();
     finishNow = () => ({ copperFinish: finish.get(), edgeConnector: edge.get() as "no" | "yes" | "bevelled", edgePlating: plated.get(), hasStackup: f.hasStackup });
     validate("Board Finish", () => {
       const now = (finishNow as () => ReturnType<ReturnType<typeof BS>["boardFinish"]>)();
       if (now.copperFinish !== f.copperFinish || now.edgeConnector !== f.edgeConnector || now.edgePlating !== f.edgePlating) setupEdit.finish = now;
+      const vias = { fill: fillV.get(), cap: capV.get(), plugFront: plugF.get(), plugBack: plugB.get(), tentFront: tentF.get(), tentBack: tentB.get(), coverFront: coverF.get(), coverBack: coverB.get() };
+      if ((Object.keys(vias) as (keyof typeof vias)[]).some((k) => vias[k] !== v0[k])) setupEdit.vias = vias;
       return null;
     });
   };
 
   const maskPage = (el: HTMLElement): void => {
     const m = BS().maskPaste(header ? header.setup : null);
-    const exp = lenField(m.maskExpansion, { ro: roBoard, key: "maskExpansion" }), web = lenField(m.maskMinWidth, { ro: roBoard, key: "maskMinWidth" });
+    const sv = (k: string): number => stagedValues.get(k) ?? 0;
+    const exp = lenField(sv("solder_mask_expansion"), { ro: roBoard, key: "maskExpansion" }), web = lenField(sv("solder_mask_min_width"), { ro: roBoard, key: "maskMinWidth" });
     const toCu = lenField(numOr(rules.solder_mask_to_copper_clearance, 0), { ro: roPro, key: "maskToCopper" });
     const bridges = checkField(m.allowBridges, "Allow bridged solder mask apertures between pads within footprints", { ro: roBoard, key: "allowBridges", tip: "Disable DRC error checking for solder mask aperture bridging between pads in the same footprint." });
-    const paste = lenField(m.pasteClearance, { ro: roBoard, key: "pasteClearance" }), ratio = numField(+(m.pasteRatio * 100).toFixed(4), { ro: roBoard, key: "pasteRatio" });
+    const paste = lenField(sv("solder_paste_margin"), { ro: roBoard, key: "pasteClearance" }), ratio = numField(+(m.pasteRatio * 100).toFixed(4), { ro: roBoard, key: "pasteRatio" });
     exp.input.title = MASK_TIPS.exp; web.input.title = MASK_TIPS.web; toCu.input.title = MASK_TIPS.toCu; paste.input.title = MASK_TIPS.paste; ratio.input.title = MASK_TIPS.ratio;
     put(el,
       note("Consult your PCB manufacturer's specifications for solder mask expansion, web width, and clearance settings."),
@@ -348,11 +580,15 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
       const issues = BS().validateDesignRules({}, currentUnits(), { maskExpansion: exp.get(), maskMinWidth: web.get(), maskToCopper: toCu.get(), pasteMargin: paste.get(), pasteRatio: ratio.get() / 100 });
       const ctrl: Record<string, HTMLElement> = { solder_mask_expansion: exp.input, solder_mask_min_width: web.input, solder_mask_to_copper_clearance: toCu.input, solder_paste_margin: paste.input, solder_paste_margin_ratio: ratio.input };
       if (issues.length) return { msg: issues[0].message, ctrl: ctrl[issues[0].setting] };
-      // the tenting flags are not on this page in KiCad 10 (they moved to the padstack); the file's values stay
-      const now = { maskExpansion: exp.get(), maskMinWidth: web.get(), pasteClearance: paste.get(), pasteRatio: +(ratio.get() / 100).toFixed(6), allowBridges: bridges.get(), tentFront: m.tentFront, tentBack: m.tentBack };
-      if ((Object.keys(now) as (keyof typeof now)[]).some((k) => now[k] !== m[k])) setupEdit.maskPaste = now;
+      // the three values the rule pages also edit go to the staged settings (finishOk writes them with these two)
+      for (const [k, f] of shared) { const v = f.get(); if (v !== loaded.get(k)) { stagedValues.set(k, v); loaded.set(k, v); } }
+      maskExtra = { pasteRatio: +(ratio.get() / 100).toFixed(6), allowBridges: bridges.get() };
       return null;
     });
+    const shared: [string, Field<number>][] = [["solder_mask_expansion", exp], ["solder_mask_min_width", web], ["solder_paste_margin", paste]];
+    const loaded = new Map<string, number>();
+    refreshMask = () => { for (const [k, f] of shared) { loaded.set(k, sv(k)); f.set(sv(k)); } };
+    refreshMask();
     register("Solder Mask/Paste", { edits: () => [{ path: [...DS, "rules", "solder_mask_to_copper_clearance"], value: toCu.get() }] });
   };
 
@@ -435,7 +671,7 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     validate("Text Variables", () => {
       // PANEL_TEXT_VARIABLES::TransferDataFromWindow: a name is required, and unique
       const rs = g.rows(), seen = new Set<string>();
-      for (let i = 0; i < rs.length; i++) { const n = String(rs[i].name).trim(); if (!n && !String(rs[i].value)) continue; if (!n) return { msg: "Text variable cannot be empty.", ctrl: g.el, row: i, col: 0 }; if (seen.has(n)) return { msg: `Variable name '${n}' already in use.`, ctrl: g.el, row: i, col: 0 }; seen.add(n); }
+      for (let i = 0; i < rs.length; i++) { const n = String(rs[i].name).trim(); if (!n && !String(rs[i].value)) continue; if (!n) return { msg: "Variable name cannot be empty.", ctrl: g.el, row: i, col: 0 }; if (seen.has(n)) return { msg: `Variable name '${n}' already in use.`, ctrl: g.el, row: i, col: 0 }; seen.add(n); }
       return null;
     });
   };
@@ -447,14 +683,18 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     // keeps the bitmap column empty, as the wxFlexGridSizer does
     const label = (text: string, bitmap: string | null): HTMLElement => h("span", { class: "pd-bmplabel" }, bitmap ? staticBitmap(bitmap, 24) : h("span", { class: "pd-bitmap", style: "width:24px" }), text);
     const len = (key: string, text: string, tip: string, bitmap: string | null = null): [HTMLElement, HTMLElement, HTMLElement, string] => {
-      const f = lenField(numOr(rules[key], Number(RULE_DEFAULTS[key])), { ro: roPro, key }); fields.push({ key, f, warn: f.warn });
+      const f = lenField(stagedValues.get(key) ?? numOr(rules[key], Number(RULE_DEFAULTS[key])), { ro: roPro, key }); fields.push({ key, f, warn: f.warn });
       f.input.title = tip;
-      return [label(text, bitmap), h("span", { style: "display:inline-flex;align-items:center;width:100%" }, f.el, f.warn.el), unitLabel(), tip];
+      // a value read elsewhere too (a rule page edits it, or rules can override it) carries the small_new_window badge
+      const badge = pageEditingDefault(key) || rulesCanOverride(key) ? overrideIcon(() => overridePopupRows(key)) : null;
+      return [label(text, bitmap), h("span", { style: "display:inline-flex;align-items:center;width:100%" }, f.el, f.warn.el, badge), unitLabel(), tip];
     };
     const chk = (key: string, label: string, tip: string, where: "rules" | "top"): HTMLElement => { const src = where === "rules" ? rules[key] : ds[key]; const f = checkField(boolOr(src, where === "rules" ? !!RULE_DEFAULTS[key] : false), label, { ro: roPro, key, tip }); fields.push({ key: where === "top" ? "^" + key : key, f }); return f.el; };
-    const spokes = spinField(numOr(rules.min_resolved_spokes, 2), { min: 0, max: 99, ro: roPro, key: "min_resolved_spokes" }); fields.push({ key: "min_resolved_spokes", f: spokes, int: true });
+    const spokes = spinField(stagedValues.get("min_resolved_spokes") ?? numOr(rules.min_resolved_spokes, 2), { min: 0, max: 99, ro: roPro, key: "min_resolved_spokes" }); fields.push({ key: "min_resolved_spokes", f: spokes, int: true });
     spokes.el.style.width = "64px";
     const R = "If set, this can only be reduced by custom rules.";
+    // m_maxErrorTitle's own tool tip (the control keeps the other one)
+    const maxErrorRow = (r: [HTMLElement, HTMLElement, HTMLElement, string]): [HTMLElement, HTMLElement, HTMLElement, string] => [r[0], r[1], r[2], "This is the maximum distance between a circle and the polygonal shape that approximate it.\nThe error max defines the number of segments of this polygon."];
     const slow = h("div", { class: "pd-small" }, `Note: zone filling can be slow when < ${fmtLenU(0.005)}.`);
     put(el, h("div", { class: "pd-cols2" },
       h("div", null,
@@ -477,10 +717,10 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
         box("Silk", form([
           len("min_silk_clearance", "Minimum item clearance:", "Minimum clearance between two items on the same silkscreen layer. If set this can improve legibility.  (Note: does not apply to multiple shapes within a single footprint.)"),
           len("min_text_height", "Minimum text height:", ""), len("min_text_thickness", "Minimum text thickness:", "")])),
-        box("Arc/Circle Approximations", form([len("max_error", "Maximum allowed deviation:", "The maximum allowed deviation between a true arc or circle and segments used to approximate it.  Smaller values produce smoother graphics at the expense of performance."), slow])),
+        box("Arc/Circle Approximations", form([maxErrorRow(len("max_error", "Maximum allowed deviation:", "The maximum allowed deviation between a true arc or circle and segments used to approximate it.  Smaller values produce smoother graphics at the expense of performance.")), slow])),
         // m_filletBitmap (zone_fillet) beside the fillets option, m_spokeBitmap (thermal_spokes) beside the spoke count
         box("Zone Fill Strategy", h("div", { class: "pd-row", style: "align-items:center" }, staticBitmap("zone_fillet", 24), chk("zones_allow_external_fillets", "Allow fillets/chamfers outside zone outline", "", "top")),
-          form([[label("Minimum thermal relief spoke count:", "thermal_spokes"), spokes.el]])),
+          form([[label("Minimum thermal relief spoke count:", "thermal_spokes"), h("span", { style: "display:inline-flex;align-items:center" }, spokes.el, linkToPage(pageEditingDefault("min_resolved_spokes"), () => showSetupPage(pageEditingDefault("min_resolved_spokes"))))]])),
         box("Length Tuning", chk("use_height_for_length_calcs", "Include stackup height in track length calculations", "When enabled, the distance between copper layers will be included in track length calculations for tracks with vias.  When disabled, via stackup height is ignored.", "rules")))));
     const values = (): Record<string, number> => { const o: Record<string, number> = {}; for (const x of fields) if (x.key[0] !== "^" && typeof x.f.get() === "number") o[x.key] = x.f.get() as number; return o; };
     // updateWarnings, debounced so a half-typed value does not flash a warning
@@ -493,12 +733,16 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     el.addEventListener("input", () => { if (timer) clearTimeout(timer); timer = window.setTimeout(updateWarnings, 250); });
     el.addEventListener("change", updateWarnings);
     updateWarnings();
-    register("Constraints", { edits: () => fields.map((x) => (x.key[0] === "^" ? { path: [...DS, x.key.slice(1)], value: x.f.get() } : { path: [...DS, "rules", x.key], value: x.f.get(), ints: x.int })) });
+    // the staged values are written by "Design Rules defaults"; this page writes the rest
+    register("Constraints", { edits: () => fields.filter((x) => !stagedValues.has(x.key)).map((x) => (x.key[0] === "^" ? { path: [...DS, x.key.slice(1)], value: x.f.get() } : { path: [...DS, "rules", x.key], value: x.f.get(), ints: x.int })) });
+    const loaded = new Map<string, number>();
+    refreshConstraints = () => { for (const x of fields) if (stagedValues.has(x.key)) { const v = stagedValues.get(x.key) as number; loaded.set(x.key, v); (x.f as Field<number>).set(v); } updateWarnings(); };
+    for (const x of fields) if (stagedValues.has(x.key)) loaded.set(x.key, stagedValues.get(x.key) as number);
     validate("Constraints", () => {
       const errs = BS().validateDesignRules(values(), currentUnits());
-      if (!errs.length) return null;
-      const x = fields.find((f) => f.key === errs[0].setting);
-      return { msg: errs[0].message, ctrl: x ? x.f.input : null };
+      if (errs.length) { const x = fields.find((f) => f.key === errs[0].setting); return { msg: errs[0].message, ctrl: x ? x.f.input : null }; }
+      for (const x of fields) if (stagedValues.has(x.key)) { const v = x.f.get() as number; if (v !== loaded.get(x.key)) { stagedValues.set(x.key, v); loaded.set(x.key, v); } }
+      return null;
     });
   };
 
@@ -643,6 +887,12 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
         const j = names.findIndex((n, k) => k !== i && n.toLowerCase() === names[i].toLowerCase());
         if (j >= 0) return { msg: "Netclass name already in use.", ctrl: g.el, row: Math.max(i, j), col: 0 };
       }
+      // validateNetclassClearance: a clearance above MAXIMUM_CLEARANCE (500 mm) is clipped to it, with the message
+      const rows = g.rows();
+      for (let i = 0; i < rows.length; i++) {
+        const v = Number(rows[i].clearance);
+        if (isFinite(v) && v > 500) { rows[i].clearance = 500; g.refresh(); return { msg: `Clearance was too large.  It has been clipped to ${fmtLenU(500)}.`, ctrl: g.el, row: i, col: 1 }; }
+      }
       return null;
     });
   };
@@ -650,20 +900,33 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
   const rulesPage = (el: HTMLElement): void => {
     const ro = !canWriteProject();
     const report = h("div", { class: "pd-errors", "data-k": "errorsReport" });
-    const say = (lines: { severity: string; text: string; line?: number; col?: number }[]): void => {
+    // "ERROR: <a href='line:offset'>message</a>rest": the link text is the message, the link goes to its place
+    const say = (lines: { severity: string; text: string; line?: number; col?: number; rest?: string }[]): void => {
       report.replaceChildren(...lines.map((l) => { const d = h("div", { class: "ln " + l.severity });
-        if (l.line !== undefined) { const a = h("a", { href: "#", "data-k": "errorLink" }, `${l.line}:${l.col || 1} ${l.text}`); a.addEventListener("click", (ev) => { ev.preventDefault(); if (rulesEd) rulesEd.gotoLine(l.line as number, l.col); }); d.append(l.severity === "error" ? "ERROR: " : "", a); }
+        if (l.line) { const a = h("a", { href: "#", "data-k": "errorLink", "data-at": `${l.line}:${l.col || 1}` }, l.text); a.addEventListener("click", (ev) => { ev.preventDefault(); if (rulesEd) rulesEd.gotoLine(l.line as number, l.col); }); d.append(l.severity === "error" ? "ERROR: " : "", a, l.rest || ""); }
         else d.append(l.text);
         return d; }));
     };
-    const compile = (t: string): { errors: string[] } | null => { const tools = (globalThis as { PcbTools?: { parseDru?: (t: string) => { errors: string[] } } }).PcbTools; return tools && tools.parseDru ? tools.parseDru(t) : null; };
-    const check = (): void => { const errs = ruleErrors(rulesEd ? rulesEd.get() : "", compile); say(errs.length ? errs.map((e) => ({ severity: "error", text: e.message, line: e.line, col: e.col })) : []); };
+    const compile = (t: string): { errors: string[]; messages?: RuleMessage[] } | null => { const tools = (globalThis as { PcbTools?: { parseDru?: (t: string) => { errors: string[]; messages?: RuleMessage[] } } }).PcbTools; return tools && tools.parseDru ? tools.parseDru(t) : null; };
+    // OnCompile: Parse's messages, then checkPlausibility's warnings over the parsed rules (not after a PARSE_ERROR)
+    const plausibility = (t: string): string[] => {
+      const tools = (globalThis as { PcbTools?: { parseDru?: (t: string) => { rules: unknown[]; messages?: RuleMessage[] }; rulesPlausibility?: (r: unknown[], en: Set<string>, nc: Set<string>, ln: (l: string) => string) => string[]; boardLayerName?: (d: KDoc, l: string) => string } }).PcbTools;
+      if (!tools || !tools.parseDru || !tools.rulesPlausibility) return [];
+      const parsed = tools.parseDru(t);
+      if ((parsed.messages || []).some((x) => (x as RuleMessage & { fatal?: boolean }).fatal)) return [];
+      const enabled = new Set(enabled0);   // board->GetEnabledLayers(), not the Layers page's pending state
+      const pro = (E.proSettings ? (() => { try { return JSON.parse(E.proSettings as string) as { net_settings?: { classes?: { name?: string }[] } }; } catch { return null; } })() : null);
+      const classes = new Set(((pro && pro.net_settings && pro.net_settings.classes) || []).map((c) => String(c && c.name || "")).filter((n) => n && n !== "Default"));
+      const doc = E.kdoc as KDoc | null;
+      return tools.rulesPlausibility(parsed.rules, enabled, classes, (l) => (doc && tools.boardLayerName ? tools.boardLayerName(doc, l) : l));
+    };
+    const check = (): void => { const t = rulesEd ? rulesEd.get() : ""; say([...ruleReport(t, compile).map((e) => ({ severity: e.severity || "error", text: e.message, line: e.line, col: e.col, rest: e.rest })), ...plausibility(t).map((w) => ({ severity: "warning", text: w }))]); };
     const showMatching = (): void => {
       const text = rulesEd ? rulesEd.get() : "", line = rulesEd ? rulesEd.caretLine() : 1;
       const name = ruleAtLine(text, line);
       if (name === null) { say([{ severity: "action", text: "Place the cursor inside a (rule ...) block to show matching items." }]); return; }
       if (!name) { say([{ severity: "action", text: "The rule under the cursor has no name; add a name to identify it." }]); return; }
-      const errs = ruleErrors(text, compile); if (errs.length) { say(errs.map((e) => ({ severity: "error", text: e.message, line: e.line, col: e.col }))); return; }
+      const errs = ruleErrors(text, compile); if (errs.length) { say(errs.map((e) => ({ severity: "error", text: e.message, line: e.line, col: e.col, rest: e.rest }))); return; }
       const tools = (globalThis as { PcbTools?: { ruleMatchingItems?: (d: KDoc, s: unknown, t: string, n: string) => string[] | null; designSettings?: (p: unknown) => unknown } }).PcbTools;
       const ids = tools && tools.ruleMatchingItems && E.kdoc ? tools.ruleMatchingItems(E.kdoc, tools.designSettings ? tools.designSettings(E.proSettings || null) : {}, text, name) : null;
       if (!ids) { say([{ severity: "error", text: `Rule '${name}' could not be located after parsing.` }]); return; }
@@ -672,13 +935,13 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
       if (pcb && pcb.state) { pcb.state.sel = new Set(ids); ctx.requestRender(); }
       say([{ severity: "info", text: `Rule '${name}': ${ids.length} matching item(s).` }]);
     };
-    rulesEd = rulesEditor(druText, { ro, onShowMatching: showMatching });
+    rulesEd = rulesEditor(ruleDoc.getText(), { ro, onShowMatching: showMatching });
     if (dru) setTimeout(check, 0);     // OnCompile once the file is loaded
     const help = h("a", { href: "#", "data-k": "syntax-help", title: "Show syntax help window" }, "Syntax help");
     help.addEventListener("click", (ev) => {
       ev.preventDefault();
-      const md = keysInText(RULES_HELP_MD);   // panel_setup_rules.cpp: Ctrl+ reads Cmd+ on a Mac
-      if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.open({ title: "Syntax Help", width: 760, modeless: true, child: true, buttons: [], build(body: HTMLElement) { const d = h("div", { class: "kd-help", "data-k": "rules-help", style: "max-height:70vh;overflow:auto;font-size:12px;line-height:1.35" }); d.innerHTML = markdownToHtml(md); body.append(d); } });
+      const html = rulesHelpHtml();   // panel_setup_rules.cpp: Ctrl+ reads Cmd+ on a Mac
+      if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.open({ title: "Syntax Help", width: 760, modeless: true, child: true, buttons: [], build(body: HTMLElement) { const d = h("div", { class: "kd-help", "data-k": "rules-help", style: "max-height:70vh;overflow:auto;font-size:12px;line-height:1.35" }); d.innerHTML = html; body.append(d); } });
     });
     // m_compileButton: a STD_BITMAP_BUTTON with BITMAPS::drc, "Check rule syntax" its tooltip, left of the errors report
     const btn = bitmapButton("drc", "Check rule syntax", check); btn.dataset.k = "checkSyntax";
@@ -691,7 +954,7 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
   const severityPage = (el: HTMLElement): void => {
     const sev = obj(ds.rule_severities), table = h("table", { class: "pd-sevtable" });
     const pick = new Map<string, string>();
-    for (const [title, code, def] of DRC_ITEMS) {
+    for (const [title, code, def] of DRC_ITEMS_WITH_SEVERITIES) {   // GetItemsWithSeverities: not the internal group
       if (!code) { table.append(h("tr", { class: "hd" }, h("td", { colspan: "4" }, title))); continue; }
       const cur = typeof sev[code] === "string" ? String(sev[code]) : def; pick.set(code, cur);
       const tr = h("tr", null, h("td", null, title));
@@ -705,8 +968,9 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
     register("Violation Severity", { edits: () => Array.from(pick, ([code, v]) => ({ path: [...DS, "rule_severities", code], value: v })) });
   };
 
-  let drillEdit: DrillProfile | null = null;
-  const sctx = (): SetupCtx => ({ pro, ds, header, roPro, roBoard, boardText, register: (label, edits) => register(label, { edits }), validate, layerRows: () => layerRows, setDrillProfile: (p) => { drillEdit = p; },
+  let drillEdit: DrillProfile | null = null; let zoneDefaultsEdit: string | null | undefined; let embeddedEdit: (() => BoardEmbeddedEdit | null) | null = null;
+  const liveBoard = E.kdoc && E.kdoc.type === "pcb" && !(E.kdoc as { fpEditor?: boolean }).fpEditor ? E.kdoc as KDoc & { embeddedFiles?: SNode | null; embeddedFonts?: boolean } : null;
+  const sctx = (): SetupCtx => ({ pro, ds, header, roPro, roBoard, boardText, embedded: liveBoard ? { files: liveBoard.embeddedFiles || null, fonts: !!liveBoard.embeddedFonts } : undefined, boardFonts, setEmbeddedFiles: (get) => { embeddedEdit = get; }, register: (label, edits) => register(label, { edits }), validate, layerRows: () => layerRows, setDrillProfile: (p) => { drillEdit = p; }, setZoneDefaults: (t) => { zoneDefaultsEdit = t; },
     selectionRefs: () => {
       const sel = (CollabTools as unknown as { pcb?: { state?: { sel?: Set<string> } } }).pcb?.state?.sel, doc = E.kdoc;
       if (!sel || !doc) return [];
@@ -728,64 +992,204 @@ export async function openBoardSetup(ctx: ToolCtx, startPage?: string): Promise<
       E.highlightIds = ids.length ? new Set(ids) : null; ctx.requestRender();
       return ids.length;
     } });
+  // ------------------------------------------------------------ the constraint family pages (PANEL_SETUP_CONSTRAINT_RULES)
+  const rulePages = new Map<string, RulePage>();
+  const showSetupPage = (title: string): void => { if (book && title) book.show(title); };
+  const netclassList = (): NetclassLike[] => arr(net.classes).map((c) => ({ ...obj(c), name: String(obj(c).name ?? "") }));
+  const syntaxHelp = (): void => {
+    const html = rulesHelpHtml();
+    if (typeof KDialogs !== "undefined" && KDialogs) KDialogs.open({ title: "Syntax Help", width: 760, modeless: true, child: true, buttons: [], build(body: HTMLElement) { const d = h("div", { class: "kd-help", "data-k": "rules-help", style: "max-height:70vh;overflow:auto;font-size:12px;line-height:1.35" }); d.innerHTML = html; body.append(d); } });
+  };
+  /** SetChangeCallback: every page showing rules reads the document again */
+  const rulesChanged = (): void => { for (const [title, p] of rulePages) if (book && book.built(title)) p.refreshFromDocument(); };
+  const rulePage = (section: Section) => (el: HTMLElement): void => {
+    const doc = E.kdoc as KDoc | null;
+    const p = constraintRulesPage({ doc: ruleDoc, staged, ro: !canWriteProject(), noProject: !proText,
+      netclasses: netclassList, showPage: showSetupPage, changed: rulesChanged,
+      setError: (msg, ctrl) => { bar.show(msg, 10000, "warning"); if (ctrl) focusError(ctrl); },
+      showMatches: (text, name) => {
+        const tl = druTools(), full = "(version 1)\n" + text;
+        if (!druParses(full) || !tl.ruleMatchingItems || !doc) return -1;
+        const ids = tl.ruleMatchingItems(doc, tl.designSettings ? tl.designSettings(E.proSettings || null) : {}, full, name);
+        if (!ids) return -1;
+        // FocusOnItems: the matching items are selected on the board
+        const pcb = (CollabTools as unknown as { pcb?: { state?: { sel?: Set<string> } } }).pcb;
+        if (pcb && pcb.state) { pcb.state.sel = new Set(ids); ctx.requestRender(); }
+        return ids.length;
+      },
+      checkSyntax: (text) => ruleErrors("(version 1)\n" + text, (t) => (druTools().parseDru ? (druTools().parseDru as (t: string) => { errors: string[]; messages?: RuleMessage[] })(t) : null)).map((e) => e.message + (e.rest || "")),
+      syntaxHelp,
+      enabledLayers: () => layerRows.filter((r) => r.enabled).map((r) => r.name),
+      layerName: (l) => { const tl = druTools(); return doc && tl.boardLayerName ? tl.boardLayerName(doc, l) : l; },
+      netNames: () => { const d = doc as (KDoc & { nets?: Map<number, string> }) | null; const out = new Set<string>(); if (d && d.nets) for (const v of d.nets.values()) if (v) out.add(String(v)); return [...out].sort(); },
+      areaNames: () => { const out: string[] = []; if (doc) for (const it of doc.items.values()) if (it.kind === "zone") { const n = (it.node as SNode).find((x) => Array.isArray(x) && x[0] === "name") as SNode | undefined; if (n && n[1]) out.push(String(n[1])); } return [...new Set(out)].sort(); },
+    }, section);
+    rulePages.set(section.title, p);
+    p.build(el);
+    validate(section.title, () => p.applyDefaults());
+  };
+  /** OVERRIDING_RULES_POPUP's rows for a Constraints page field: the rules setting it, the net class values, its page */
+  const overridePopupRows = (setting: string): PopupRow[] => {
+    const rows: PopupRow[] = [], code = rulesCanOverride(setting);
+    if (code) {
+      const idx = ruleDoc.indicesSetting(code);
+      if (idx.length) {
+        rows.push({ heading: setting === "min_clearance" ? "User clearance rules" : "Overridden by user rules" });
+        for (const i of idx) {
+          const r = ruleDoc.entries[i], home = dreType(r.type).panel === "custom" ? homePanel(code) : r.type;
+          rows.push({ name: r.name, detail: ruleScopeText(constraintText(r, home, fmtLenU), entryCondition(r), entryLayer(r)),
+            open: () => { const t = pageTitleFor(home); showSetupPage(t); const rp = rulePages.get(t); if (rp) rp.showRule(home, i); } });
+        }
+      }
+    }
+    const nc = netclassValuesFor(setting, netclassList());
+    if (nc.length) { rows.push({ heading: "Net class values" }); for (const [v, names] of nc) rows.push({ name: names.join(", "), detail: fmtLenU(v), open: () => showSetupPage("Net Classes") }); }
+    const page = pageEditingDefault(setting);
+    if (page) rows.push({ link: `Edit on the ${page} page`, open: () => showSetupPage(page) });
+    return rows;
+  };
   const groups: TreeGroup[] = [
-    { label: "Board Stackup", pages: [{ label: "Board Editor Layers", build: layersPage }, { label: "Physical Stackup", build: stackupPage }, { label: "Board Finish", build: finishPage }, { label: "Solder Mask/Paste", build: maskPage }, { label: "Drill Chart", build: (el) => drillChartPage(sctx())(el) }] },
+    { label: "Board Stackup", pages: [{ label: "Board Editor Layers", build: layersPage }, { label: "Physical Stackup", build: stackupPage }, { label: "Board Finish", build: finishPage }, { label: "Drill Chart", build: (el) => drillChartPage(sctx())(el) }] },
     { label: "Text & Graphics", pages: [{ label: "Defaults", build: defaultsPage }, { label: "Formatting", build: formattingPage }, { label: "Text Variables", build: variablesPage }] },
-    { label: "Design Rules", pages: [{ label: "Constraints", build: constraintsPage }, { label: "Pre-defined Sizes", build: sizesPage }, { label: "Microvia Stacks", build: (el) => viaStacksPage(sctx())(el) }, { label: "Zones", build: (el) => zonesPage(sctx())(el) },
+    { label: "Design Rules", pages: [{ label: "Constraints", build: constraintsPage },
+      // the constraint family nodes (a family shows its first page); Solder Mask/Paste heads Mask and Paste
+      ...FAMILIES.map(([f, label]) => ({ label, build: () => undefined, sub: [...(f === "SOLDER_MASK" ? [{ label: "Solder Mask/Paste", build: maskPage }] : []), ...sectionsFor(f).map((s) => ({ label: s.title, build: rulePage(s) }))] })),
+      { label: "Pre-defined Sizes", build: sizesPage }, { label: "Microvia Stacks", build: (el) => viaStacksPage(sctx())(el) }, { label: "Zones", build: (el) => zonesPage(sctx())(el) },
       { label: "Teardrops", build: teardropsPage }, { label: "Length-tuning Patterns", build: (el) => tuningPatternsPage(sctx())(el) }, { label: "Tuning Profiles", build: (el) => tuningProfilesPage(sctx())(el) },
       { label: "Net Classes", build: netClassesPage }, { label: "Component Classes", build: (el) => componentClassesPage(sctx())(el) }, { label: "Custom Rules", build: rulesPage }, { label: "Violation Severity", build: severityPage }] },
     { label: "Board Data", pages: [{ label: "Embedded Files", build: (el) => embeddedFilesPage(sctx())(el) }] }];
-  const order = groups.flatMap((g) => g.pages.map((p) => p.label));
+  const order = groups.flatMap((g) => g.pages.flatMap((p) => (p.sub ? p.sub.map((x) => x.label) : [p.label])));
 
   let dlg: ReturnType<typeof openDialog> = null;
   /** DIALOG_BOARD_SETUP::canDiscardChanges */
-  const rulesModified = (): boolean => (rulesEd ? rulesEd.get() : druText) !== rules0;
+  const syncCustomRules = (): void => { if (rulesEd && book && book.current() === "Custom Rules") ruleDoc.setText(rulesEd.get()); };
+  const rulesModified = (): boolean => { syncCustomRules(); return ruleDoc.modified; };
   const importSettings = (): void => importSettingsDialog(async (sel, src) => {
     // the other board's project file, header and rules stand in for this board's on the chosen pages, which are rebuilt
-    const map: Record<string, string[]> = { layers: ["Board Editor Layers", "Physical Stackup", "Board Finish"], mask: ["Solder Mask/Paste"], textDefaults: ["Defaults"], formatting: ["Formatting"], constraints: ["Constraints"], sizes: ["Pre-defined Sizes", "Microvia Stacks"],
-      zones: ["Zones"], teardrops: ["Teardrops"], tuning: ["Length-tuning Patterns"], netclasses: ["Net Classes"], componentClasses: ["Component Classes"], tuningProfiles: ["Tuning Profiles"], rules: ["Custom Rules"], severities: ["Violation Severity"] };
+    // a rule page goes with the group its board defaults belong to, and with the rules
+    const groupPages = (g: string): string[] => allSections().filter((s) => s.defaults.length && importGroup(s) === g).map((s) => s.title);
+    const map: Record<string, string[]> = { layers: ["Board Editor Layers", "Physical Stackup", "Board Finish"], mask: ["Solder Mask/Paste", ...groupPages("Solder Mask/Paste")], textDefaults: ["Defaults"], formatting: ["Formatting"], constraints: ["Constraints", ...groupPages("Constraints")], sizes: ["Pre-defined Sizes", "Microvia Stacks"],
+      zones: ["Zones"], teardrops: ["Teardrops"], tuning: ["Length-tuning Patterns"], netclasses: ["Net Classes"], componentClasses: ["Component Classes"], tuningProfiles: ["Tuning Profiles"], rules: ["Custom Rules", ...allSections().map((s) => s.title)], severities: ["Violation Severity"] };
     if (src.pro) { pro = obj(toPlain(parseProject(src.pro))); ds = obj(obj(pro.board).design_settings); rules = obj(ds.rules); defaults = obj(ds.defaults); net = obj(pro.net_settings); }
     if (sel.includes("layers") && src.header) { header = { ...(header || src.header), layers: src.header.layers, setup: src.header.setup, general: src.header.general }; layerRows = BS().layerRows(header.layers); layersTouched = true; setupEdit.copper = layerRows.filter((r) => r.copper).map((r) => r.name); }
-    if (sel.includes("rules") && src.rules !== null) druText = src.rules;
-    const labels = sel.flatMap((k) => map[k] || []);
+    if (sel.includes("constraints")) loadStagedRules();
+    if (sel.includes("mask") && src.header) loadStagedMask(src.header.setup);
+    if (sel.includes("rules")) ruleDoc.loadFrom(src.rules);
+    const labels = [...new Set(sel.flatMap((k) => map[k] || []))];
     if (book) for (const l of labels) book.rebuild(l);
   });
   dlg = openDialog({ title: "Board Setup", width: 980, height: 620, readOnly: !canPro && !canBoard,
     extra: [{ label: "Import Settings from Another Board...", fn: importSettings }],
     build(body) {
-      book = treeBook(groups, startPage || lastPage, { canLeave: (from) => {
+      book = treeBook(groups, startPage || lastPage, { canLeave: (from, to) => {
         // onPageChanging: the page being left must validate (the custom rules are written only on OK, so Cancel can still drop them)
-        if (from === "Custom Rules") return true;
-        const v = validators.get(from); const e = v ? v() : null; if (e) { setError(from, e); return false; } return true; } });
+        if (from === "Custom Rules") { if (rulesEd) ruleDoc.setText(rulesEd.get()); return true; }
+        const v = validators.get(from); const e = v ? v() : null; if (e) { setError(from, e); return false; }
+        // PANEL_SETUP_CONSTRAINT_RULES::ConfirmPendingRule: a rule left in the form is added, applied or dropped first
+        const rp = rulePages.get(from);
+        if (rp && rp.hasPendingRule()) { rp.confirmPendingRule((ok) => { if (ok && book) book.show(to, true); }); return false; }
+        return true; },
+      onShow: (label) => {
+        // every page refreshes the shared defaults and the rule document when it comes up
+        const rp = rulePages.get(label);
+        if (rp) { rp.refreshDefaults(); rp.refreshFromDocument(); }
+        if (label === "Constraints" && refreshConstraints) refreshConstraints();
+        if (label === "Solder Mask/Paste" && refreshMask) refreshMask();
+        if (label === "Board Finish" && refreshFinishPreview) refreshFinishPreview();
+        if (label === "Custom Rules" && rulesEd && rulesEd.get() !== ruleDoc.getText()) rulesEd.set(ruleDoc.getText());
+      } });
       body.append(bar.el, book.el);
       body.addEventListener("click", () => { if (book) lastPage = book.current(); });
-      if (!proText || !canWriteProject()) bar.show("Project is missing or read-only. Some settings will not be editable.");
+      if (!proText || !canWriteProject()) bar.show("Project is missing or read-only. Some settings will not be editable.", 0, "warning");
     },
     cancel() {
       if (!rulesModified()) return true;
-      messageBox("Confirmation", "Discard changes to custom rules?", [{ label: "Cancel" }, { label: "Discard Changes", fn: () => { rulesEd = null; druText = rules0; if (dlg) dlg.close(); } }], 0);
+      messageBox("Confirmation", "Discard changes to custom rules?", [{ label: "Cancel" }, { label: "Discard Changes", fn: () => { rulesEd = null; ruleDoc.load(druText); if (dlg) dlg.close(); } }], 0);
       return false;
     },
     ok() {
+      const pending = book ? rulePages.get(book.current()) : undefined;
+      if (pending && pending.hasPendingRule()) { pending.confirmPendingRule((ok) => { if (ok && dlg && dlg.okButton) dlg.okButton.click(); }); return false; }
       for (const label of order) { if (!book || !book.built(label)) continue; const v = validators.get(label); const e = v ? v() : null; if (e) { setError(label, e); return false; } }
+      if (!removedLayersCheck()) return false;
+      return finishOk();
+    } });
+  /**
+   * PANEL_SETUP_LAYERS::TransferDataFromWindow for the layers being removed: "Footprints have some items on removed
+   * layers" (IsOK) for non-copper layers footprints use, then DIALOG_ITEMS_LIST "Warning" over the board items on
+   * them; accepted, the selection is cleared and BOARD::RemoveAllItemsOnLayer runs for each, then the rest applies.
+   * false while one of those questions is open (it finishes the OK itself).
+   */
+  let removalAccepted = false;
+  function removedLayersCheck(): boolean {
+    const doc = E.kdoc as KDoc | null;
+    if (removalAccepted || !canBoard || !header || !layersTouched || !doc || doc.type !== "pcb") return true;
+    const removed = enabled0.filter((l) => !layerRows.some((r) => r.name === l && r.enabled));
+    if (!removed.length) return true;
+    const GD = (window as unknown as { PcbTools: { globalDeletion: { removedLayerItems(d: KDoc, l: string[], u: string, n?: (l: string) => string): { id: string; desc: string }[]; removeItemsOnLayers(d: KDoc, l: string[]): KChange[] }; boardLayerName(d: KDoc, l: string): string; applySelection?(c: ToolCtx, ids: string[]): void } }).PcbTools;
+    const layerName = (l: string): string => GD.boardLayerName(doc, l);
+    // getRemovedLayersWithItems / getNonRemovableLayers
+    const onFp = (fp: SNode, l: string): boolean => { const walk = (n: SNode): boolean => n.some((c) => Array.isArray(c) && ((c[0] === "layer" && c[1] === l) || (c[0] === "layers" && c.slice(1).includes(l)) || walk(c as SNode))); return walk(fp); };
+    const fps = Array.from(doc.items.values()).filter((it) => it.kind === "footprint");
+    const notRemovable = removed.filter((l) => !/\.Cu$/.test(l) && fps.some((fp) => onFp(fp.node, l)));
+    const items = GD.globalDeletion.removedLayerItems(doc, removed, currentUnits(), layerName);
+    const proceed = (): void => {
+      removalAccepted = true;
+      const changes = GD.globalDeletion.removeItemsOnLayers(doc, removed);
+      if (changes.length) { if (GD.applySelection) GD.applySelection(ctx, []); ctx.commit(changes, "Board Setup"); }   // ACTIONS::selectionClear first
+      if (finishOk() && dlg) dlg.close();
+    };
+    const warnItems = (): void => {
+      if (!items.length) { proceed(); return; }
+      // DIALOG_ITEMS_LIST: the message, "Show Details" with the descriptions (a click selects the item on the board)
+      const details = h("div", { class: "pd-report", "data-k": "itemsList", style: "display:none;height:160px;min-height:0;margin-top:6px" });
+      for (const it of items) { const ln = h("div", { class: "ln action", tabindex: "0" }, it.desc); ln.addEventListener("click", () => { for (const r of Array.from(details.children)) r.classList.toggle("sel", r === ln); if (GD.applySelection) GD.applySelection(ctx, [it.id]); ctx.requestRender(); }); details.append(ln); }
+      const toggle = h("a", { href: "#", "data-k": "showDetails" }, "Show Details");
+      toggle.addEventListener("click", (ev) => { ev.preventDefault(); const on = details.style.display === "none"; details.style.display = on ? "" : "none"; toggle.textContent = on ? "Hide Details" : "Show Details"; });
+      openDialog({ title: "Warning", width: 520, child: true,
+        build(body) { body.append(h("p", { style: "margin:4px 0 8px;white-space:pre-wrap" }, "Items have been found on removed layers. This operation will delete all items from removed layers and cannot be undone."), toggle, details); },
+        ok() { setTimeout(proceed, 0); return true; } });
+    };
+    if (notRemovable.length) {
+      messageBox("Confirmation", `Footprints have some items on removed layers:\n${notRemovable.map((l) => layerName(l) + "\n").join("")}These items will be no longer accessible\nDo you wish to continue?`,
+        [{ label: "No" }, { label: "Yes", fn: () => setTimeout(warnItems, 0) }], 0);
+      return false;
+    }
+    if (!items.length) return true;
+    warnItems();
+    return false;
+  }
+  function finishOk(): boolean {
       const edits: ProjectEdit[] = [];
       if (canPro) for (const p of pages.values()) edits.push(...p.edits().filter((e) => initial.get(pathKey(e)) !== JSON.stringify(e.value)));
       const sections: { layers?: string; setup?: string; general?: string } = {};
       if (canBoard && header) {
         if (layersTouched) { const text = BS().layersText(layerRows); if (text !== layers0) sections.layers = text; }
         if (drillEdit) setupEdit.drillProfile = drillEdit;
-        if (setupEdit.maskPaste || setupEdit.finish || setupEdit.dash || setupEdit.copper || setupEdit.drillProfile || setupEdit.stackup) sections.setup = BS().sectionText(BS().editSetup(header.setup, setupEdit));
+        if (zoneDefaultsEdit !== undefined) setupEdit.zoneDefaults = zoneDefaultsEdit;
+        {
+          // the staged mask and paste values, with the two only Solder Mask/Paste edits; the tenting flags are not on
+          // that page in KiCad 10 (they moved to the padstack), so the file's values stay
+          const m = BS().maskPaste(header.setup), sv = (k: string): number => stagedValues.get(k) ?? 0;
+          const now = { maskExpansion: sv("solder_mask_expansion"), maskMinWidth: sv("solder_mask_min_width"), pasteClearance: sv("solder_paste_margin"),
+            pasteRatio: maskExtra ? maskExtra.pasteRatio : m.pasteRatio, allowBridges: maskExtra ? maskExtra.allowBridges : m.allowBridges, tentFront: m.tentFront, tentBack: m.tentBack };
+          if ((Object.keys(now) as (keyof typeof now)[]).some((k) => now[k] !== m[k])) setupEdit.maskPaste = now;
+        }
+        if (setupEdit.maskPaste || setupEdit.finish || setupEdit.vias || setupEdit.dash || setupEdit.copper || setupEdit.drillProfile || setupEdit.stackup || setupEdit.zoneDefaults !== undefined) sections.setup = BS().sectionText(BS().editSetup(header.setup, setupEdit));
         if (setupEdit.stackup && header.general && setupEdit.boardThickness) {
           const g = BS().sectionText(header.general).replace(/\(thickness [^)]*\)/, `(thickness ${+setupEdit.boardThickness.toFixed(6)})`);
           if (g !== BS().sectionText(header.general)) sections.general = g;
         }
       }
-      const rulesNow = rulesEd ? rulesEd.get() : druText;     // imported rules count even when the page was never shown
-      const rulesText = canWriteProject() && rulesNow !== rules0 ? rulesNow : null;
+      const ee = canBoard && embeddedEdit ? embeddedEdit() : null;
+      if (ee) applyEmbeddedFiles(ctx, ee);
+      // the rule document, once, when any page changed it (imported rules count even when no page was shown)
+      syncCustomRules();
+      const rulesText = canWriteProject() && ruleDoc.modified ? ruleDoc.getText() : null;
       void save(ctx, proText, edits, sections, dru ? dru.docId : null, rulesText);
-      rules0 = rulesText === null ? rules0 : rulesText;
+      if (rulesText !== null) ruleDoc.modified = false;
       return true;
-    } });
+  }
 }
 /** DIALOG_IMPORT_SETTINGS: "Import from:" another board of the person's projects, the options to import, Import Settings. */
 function importSettingsDialog(onImport: (sel: string[], src: { pro: string | null; header: BoardHeader | null; rules: string | null }) => Promise<void>): void {
@@ -835,53 +1239,84 @@ function importSettingsDialog(onImport: (sel: string[], src: { pro: string | nul
 }
 let lastPage = "";
 
-/** S-expression well-formedness of a rules file: the first problem found, or "". */
+/** The first error DRC_RULES_PARSER reports for a rules file ("ERROR: <message><rest>"), or "". */
 export function ruleSyntaxError(text: string): string {
-  let depth = 0, line = 1, inStr = false, any = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === "\n") line++;
-    if (inStr) { if (c === "\\") i++; else if (c === '"') inStr = false; continue; }
-    if (c === "#") { while (i < text.length && text[i] !== "\n") i++; line++; continue; }
-    if (c === '"') inStr = true;
-    else if (c === "(") { depth++; any = true; }
-    else if (c === ")") { depth--; if (depth < 0) return `ERROR: unexpected ')' at line ${line}.`; }
-  }
-  if (inStr) return "ERROR: unterminated string.";
-  if (depth) return `ERROR: ${depth} unclosed '('.`;
-  if (any && !/^\s*(#[^\n]*\n\s*)*\(version\s+\d+\)/.test(text)) return "ERROR: missing (version 1) header.";
-  // DRC_RULES_PARSER compiles each condition: an unknown property or function, or a function missing its argument, is an error
-  const tools = (globalThis as { PcbTools?: { parseDru?: (t: string) => { errors: string[] } } }).PcbTools;
+  const tools = (globalThis as { PcbTools?: { parseDru?: (t: string) => { errors: string[]; messages?: RuleMessage[] } } }).PcbTools;
   const res = tools && tools.parseDru ? tools.parseDru(text) : null;
-  if (res && res.errors.length) return "ERROR: " + res.errors[0].replace(/^rule '/, "Rule '");
+  const e = res && res.messages ? res.messages.find((m) => m.severity === "error") : null;
+  if (e) return `ERROR: ${e.text}${e.rest || ""}`;
+  if (res && !res.messages && res.errors.length) return "ERROR: " + res.errors[0];
   return "";
 }
 
-async function save(ctx: ToolCtx, proText: string | null, edits: ProjectEdit[], sections: { layers?: string; setup?: string; general?: string }, druDocId: string | null, rulesText: string | null): Promise<void> {
-  const done: string[] = [], failed: string[] = [];
-  if (proText && edits.length) {
-    let res: { text: string; changed: ProjectEdit[] } | null = null;
-    try { res = editProject(proText, edits); } catch (e) { failed.push("project file"); }
-    if (res && res.changed.length) {
-      if (await saveProjectFile(res.text, res.changed)) { adoptProjectFile(res.text); done.push("project settings"); } else failed.push("project file");
+function save(ctx: ToolCtx, proText: string | null, edits: ProjectEdit[], sections: { layers?: string; setup?: string; general?: string }, druDocId: string | null, rulesText: string | null): Promise<void> {
+  const board = state.project ? (state.project as { docs: { docId: string; path: string }[] }).docs.find((d) => d.docId === state.docId) : null;
+  return saveBoardSetup({
+    saveProjectFile, adoptProjectFile, boardSetupChange: (sec) => BS().boardSetupChange(sec),
+    send(changes) { sendOp(changes as KChange[], false); applyChanges(changes as KChange[]); },
+    boardPath: board ? board.path : null,
+    saveCustomRules: E.api && E.api.saveCustomRules ? (path, text) => E.api!.saveCustomRules!(path, text) : undefined,
+    saveTextDocument: (docId, text, change) => saveTextDocument(docId, text, change as KChange),
+    setDruText(t) { E.druText = t; }, openBoard, toast: (t, ms) => ctx.toast(t, ms), requestRender: () => ctx.requestRender(),
+  }, proText, edits, sections, druDocId, rulesText);
+}
+
+/** BOARD::GetFonts as files: the outline fonts of the board's own text (Drawings(), not the footprints') that may be embedded. */
+async function boardFonts(): Promise<{ name: string; bytes: Uint8Array }[]> {
+  const doc = E.kdoc, pid = state.project ? (state.project as { projectId: string }).projectId : "";
+  if (!doc || !pid) return [];
+  const items = new Map<string, unknown>(); for (const [id, it] of doc.items) if (it.kind === "gr_text" || it.kind === "gr_text_box" || it.kind === "dimension") items.set(id, it);
+  let uploads: { family: string; styles: { bold: boolean; italic: boolean; fileName?: string }[] }[] = [];
+  try { const r = await api(`/api/projects/${pid}/fonts`) as { fonts?: typeof uploads }; uploads = r.fonts || []; } catch { uploads = []; }
+  return fetchFontFiles(pid, textFaces({ items }), uploads);
+}
+/**
+ * PANEL_EMBEDDED_FILES::TransferDataFromWindow on the board: a removed file some footprint also embeds asks once whether
+ * to delete it from the footprints as well (they change as one "Board Setup" step); the board takes the panel's files
+ * and the Embed fonts flag (a BOARD_SETUP change, canvas/board-setup.ts).
+ */
+function applyEmbeddedFiles(ctx: ToolCtx, edit: BoardEmbeddedEdit): void {
+  const doc = E.kdoc;
+  const change = BS().embeddedFilesChange(edit.put, { remove: edit.remove, fonts: edit.fonts });
+  sendOp([change], false); applyChanges([change]);
+  if (!doc || doc.type !== "pcb" || !edit.remove.length) return;
+  const users = (Array.from(doc.items.values()) as KItem[]).filter((it) => { if (it.kind !== "footprint") return false; const ef = KiCadCanvas.kid(it.node, "embedded_files") as SNode | null; return !!ef && edit.remove.some((n) => embeddedFileNode(ef, n)); });
+  if (!users.length) return;
+  messageBox("Confirmation", "Deleted embedded files are also referenced in some footprints.\nDelete from footprints as well?", [{ label: "No" }, { label: "Yes", fn: () => {
+    if (E.kdoc !== doc) return;
+    const PT = (window as unknown as { PcbTools: { replacedChange(item: unknown, node: SNode): KChange } }).PcbTools;
+    const changes: KChange[] = [];
+    for (const it of users) {
+      const node = KiCadCanvas.cloneNode(it.node), ef = KiCadCanvas.kid(node, "embedded_files") as SNode;
+      for (const n of edit.remove) removeEmbeddedFile(ef, n);
+      if (ef.length <= 1) node.splice(node.indexOf(ef), 1);
+      changes.push(PT.replacedChange(it, node));
     }
-  }
-  if (sections.layers || sections.setup || sections.general) {
-    const change = BS().boardSetupChange(sections);
-    sendOp([change], false); applyChanges([change]);
-    done.push(sections.layers ? "board layers" : "board settings");
-  }
-  if (!druDocId && rulesText !== null) {
-    // PANEL_SETUP_RULES::TransferDataFromWindow: a project without a rules file gets one beside the board
-    const board = state.project ? (state.project as { docs: { docId: string; path: string }[] }).docs.find((d) => d.docId === state.docId) : null;
-    const path = board ? board.path.replace(/\.kicad_pcb$/i, "") + ".kicad_dru" : "rules.kicad_dru";
-    const ok = E.api && E.api.saveCustomRules ? await E.api.saveCustomRules(path, rulesText) : false;
-    if (ok) done.push("custom rules"); else failed.push("custom rules");
-  } else if (druDocId && rulesText !== null) {
-    const ok = await saveTextDocument(druDocId, rulesText, { id: "rules", kind: "MODIFIED", typeName: "DESIGN_RULES_FILE", properties: [{ name: "text", after: { type: "string", v: rulesText } }] });
-    if (ok) { done.push("custom rules"); E.druText = rulesText; } else failed.push("custom rules");
-  }
-  if (failed.length) ctx.toast(`Board Setup: could not save the ${failed.join(" and ")}`, 5000);
-  else if (done.length) ctx.toast(`Board Setup: ${done.join(", ")} saved`);
-  ctx.requestRender();
+    ctx.commit(changes, "Board Setup"); ctx.requestRender();
+  } }], 0);
+}
+
+/**
+ * BOARD_STACKUP::BuildDefaultStackupList as dialog rows: silk, paste and mask (10 µm, Er 3.3) on enabled sides,
+ * 35 µm copper, and FR4 dielectrics (core, prepreg, core …, Er 4.5, loss 0.02) sharing what is left of the thickness.
+ */
+export function defaultStackupLayers(enabled: string[], copperCount: number, thicknessMm: number): StackupLayer[] {
+  const on = new Set(enabled), out: StackupLayer[] = [];
+  const masks = (on.has("F.Mask") ? 1 : 0) + (on.has("B.Mask") ? 1 : 0);
+  const diel = Math.trunc((thicknessMm * 1e6 - 35000 * copperCount - 10000 * masks) / Math.max(1, copperCount - 1)) / 1e6;
+  const side = (s: "F" | "B"): StackupLayer[] => {
+    const top = s === "F" ? "Top" : "Bottom", r: StackupLayer[] = [];
+    if (on.has(`${s}.SilkS`)) r.push({ name: `${s}.SilkS`, type: `${top} Silk Screen` });
+    if (on.has(`${s}.Paste`)) r.push({ name: `${s}.Paste`, type: `${top} Solder Paste` });
+    if (on.has(`${s}.Mask`)) r.push({ name: `${s}.Mask`, type: `${top} Solder Mask`, thickness: 0.01, epsilonR: 3.3, lossTangent: 0 });
+    return s === "F" ? r : r.reverse();
+  };
+  out.push(...side("F"));
+  const cu = ["F.Cu"]; for (let i = 1; i <= copperCount - 2; i++) cu.push(`In${i}.Cu`); cu.push("B.Cu");
+  cu.forEach((name, k) => {
+    out.push({ name, type: "copper", thickness: 0.035 });
+    if (k < cu.length - 1) out.push({ name: `dielectric ${k + 1}`, type: k % 2 === 0 ? "core" : "prepreg", thickness: diel, material: "FR4", epsilonR: 4.5, lossTangent: 0.02 });
+  });
+  out.push(...side("B"));
+  return out;
 }

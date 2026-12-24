@@ -53,6 +53,90 @@ impl std::fmt::Display for HostError {
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
+// ------------------------------------------------------------------ a call as a job
+//
+// A long call (an autoroute, a placement, a script of them) tells what it is doing while it
+// computes: the host writes { run, event } lines between its answers (host.ts runHooks), kept
+// here by run.  A stop or a cancel goes the other way as a small file the host looks for,
+// because its process is busy for the whole computation and reads nothing meanwhile.
+
+/// What a running call has told so far.
+struct JobState {
+    user: i64,
+    progress: Option<Value>,
+    log: std::collections::VecDeque<String>,
+    lines: u64,
+    asked: Option<&'static str>,
+}
+
+fn jobs() -> &'static Mutex<HashMap<String, JobState>> {
+    static JOBS: OnceLock<Mutex<HashMap<String, JobState>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn job_file(run: &str) -> PathBuf {
+    let clean: String = run.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    std::env::temp_dir().join(format!("junction-run-{clean}.ctl"))
+}
+
+/// A call starts as a run of this person.
+pub fn job_begin(run: &str, user: i64) {
+    let _ = std::fs::remove_file(job_file(run));
+    jobs().lock().unwrap().insert(run.to_string(), JobState { user, progress: None, log: Default::default(), lines: 0, asked: None });
+}
+
+/// The run is over (answered, collected or forgotten).
+pub fn job_end(run: &str) {
+    jobs().lock().unwrap().remove(run);
+    let _ = std::fs::remove_file(job_file(run));
+}
+
+fn job_event(run: &str, event: &Value) {
+    let mut all = jobs().lock().unwrap();
+    let Some(job) = all.get_mut(run) else { return };
+    match event["type"].as_str() {
+        Some("log") => {
+            if let Some(line) = event["line"].as_str() {
+                job.lines += 1;
+                job.log.push_back(line.chars().take(400).collect());
+                while job.log.len() > 200 {
+                    job.log.pop_front();
+                }
+            }
+        }
+        Some("progress") => job.progress = Some(event.clone()),
+        _ => {}
+    }
+}
+
+/// Where a run is: its last progress event, how many log lines it has said and the last `tail`
+/// of them.  None when the run is not this person's or is over.
+pub fn job_snapshot(run: &str, user: i64, tail: usize) -> Option<Value> {
+    let all = jobs().lock().unwrap();
+    let job = all.get(run).filter(|j| j.user == user)?;
+    let skip = job.log.len().saturating_sub(tail);
+    Some(serde_json::json!({
+        "progress": job.progress,
+        "log_lines": job.lines,
+        "log": job.log.iter().skip(skip).collect::<Vec<_>>(),
+        "asked": job.asked,
+    }))
+}
+
+/// Ask a running call to stop and keep what it has (`keep`) or to cancel.  False when there is
+/// no such run of this person.
+pub fn job_control(run: &str, user: i64, keep: bool) -> bool {
+    let mut all = jobs().lock().unwrap();
+    let Some(job) = all.get_mut(run).filter(|j| j.user == user) else { return false };
+    // a cancel is never softened into a stop afterwards
+    if job.asked == Some("cancel") {
+        return true;
+    }
+    let what = if keep { "stop" } else { "cancel" };
+    job.asked = Some(what);
+    std::fs::write(job_file(run), what).is_ok()
+}
+
 struct Host {
     /// Held for the length of a call: the process runs one at a time, and a call's time
     /// limit must start when it starts running, not while it waits behind a long one.
@@ -69,6 +153,11 @@ impl Host {
     fn stop(&self) {
         self.alive.store(false, Ordering::Relaxed);
         if let Some(mut child) = self.child.lock().unwrap().take() {
+            #[cfg(unix)]
+            if let Some(pid) = child.id() {
+                // SAFETY: a plain signal to the process group this process leads
+                unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+            }
             let _ = child.start_kill();
         }
         self.pending.lock().unwrap().clear();
@@ -83,6 +172,11 @@ pub struct HostPool {
     hosts: Mutex<HashMap<i64, Arc<Host>>>,
     next_id: AtomicU64,
     max: usize,
+    /// A person's process is stopped after this long without a call (`KC_MCP_HOST_IDLE_S`, default 300 s).
+    /// Each one holds a Node heap of a few hundred megabytes once it has loaded a board, and before this
+    /// they were only stopped to make room for a 25th person, so every person who had used the tools
+    /// since the last deploy kept one: the server's memory grew by that much for good.
+    idle_limit: Duration,
 }
 
 fn node_binary() -> String {
@@ -107,7 +201,47 @@ fn script_path() -> Result<&'static PathBuf, String> {
 impl HostPool {
     pub fn new() -> Self {
         let max = std::env::var("MCP_MAX_HOSTS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(24);
-        HostPool { hosts: Mutex::new(HashMap::new()), next_id: AtomicU64::new(1), max }
+        let idle_s = std::env::var("KC_MCP_HOST_IDLE_S").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(300);
+        HostPool { hosts: Mutex::new(HashMap::new()), next_id: AtomicU64::new(1), max, idle_limit: Duration::from_secs(idle_s) }
+    }
+
+    /// Stop every process that has had no call for longer than the idle limit (and forget dead ones).
+    /// The next call of that person starts a fresh one, which reads the design again.
+    pub fn stop_idle(&self) -> usize {
+        let mut hosts = self.hosts.lock().unwrap();
+        let before = hosts.len();
+        hosts.retain(|_, h| {
+            if !h.alive.load(Ordering::Relaxed) {
+                return false;
+            }
+            let quiet = h.last_used.lock().unwrap().elapsed() > self.idle_limit;
+            if quiet && h.idle() {
+                h.stop();
+                return false;
+            }
+            true
+        });
+        before - hosts.len()
+    }
+
+    /// How many processes are running, and their process ids (for the admin page's memory figures).
+    pub fn pids(&self) -> Vec<u32> {
+        self.hosts.lock().unwrap().values().filter_map(|h| h.child.lock().unwrap().as_ref().and_then(Child::id)).collect()
+    }
+
+    /// Check for idle processes once a minute for as long as the server runs.
+    pub fn start_reaper(&'static self) {
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let n = self.stop_idle();
+                if n > 0 {
+                    tracing::info!("mcp host: stopped {n} idle process(es)");
+                }
+            }
+        });
     }
 
     async fn spawn(&self) -> Result<Arc<Host>, HostError> {
@@ -122,6 +256,8 @@ impl HostPool {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
+            // its own process group, so stopping it also stops a run_python sandbox it started
+            .process_group(0)
             .spawn()
             .map_err(|e| HostError::Unavailable(format!("Node.js could not be started ({e}). Install node 22 or set KC_NODE to its path.")))?;
         let stdin = child.stdin.take().expect("piped stdin");
@@ -137,6 +273,10 @@ impl HostPool {
                 let mut lines = BufReader::new(stdout).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                    if let (Some(run), Some(event)) = (msg.get("run").and_then(Value::as_str), msg.get("event")) {
+                        job_event(run, event);
+                        continue;
+                    }
                     let Some(id) = msg.get("id").and_then(Value::as_u64) else { continue };
                     if let Some(tx) = pending.lock().unwrap().remove(&id) {
                         let _ = tx.send(msg);

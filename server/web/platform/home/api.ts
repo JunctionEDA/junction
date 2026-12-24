@@ -8,6 +8,8 @@ export interface Project {
   createdAt?: string; updatedAt: string;
   /** The GitHub repository the project is linked to, if any. */
   github?: { repo: string; branch: string } | null;
+  /** The team the project belongs to, if any (src/teams.rs). */
+  teamId?: string | null; teamName?: string | null;
 }
 export interface Member { userId: number; login: string; avatarUrl?: string | null; role: Role }
 export interface Invite { inviteId: number; login?: string | null; email?: string | null; role: Role }
@@ -54,7 +56,7 @@ function signedOut() {
   window.dispatchEvent(new Event(SIGNED_OUT));
 }
 /** Where "Sign in" leads: GitHub, and then back to the page the person is on. */
-export const loginUrl = (next: string = location.pathname) => `/auth/github/login?next=${encodeURIComponent(next)}`;
+export const loginUrl = (next: string = location.pathname) => `/signin?next=${encodeURIComponent(next)}`;
 
 export async function api<T = unknown>(path: string, opts: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, ...rest } = opts;
@@ -78,7 +80,8 @@ export interface Trashed { projectId: string; name: string; docCount: number; de
 export const listTrash = () => api<{ projects: Trashed[] }>("/api/trash").then((j) => j.projects);
 export const setStar = (id: string, on: boolean) => api(`/api/projects/${id}/star`, { method: on ? "PUT" : "DELETE" });
 export const transferProject = (id: string, userId: number) => api(`/api/projects/${id}/transfer`, { method: "POST", json: { userId } });
-export const createBlank = (name: string) => api<UploadResult>("/api/projects/blank", { method: "POST", json: { name } });
+/** A new project: with Mechanical CAD on an empty one (it opens on its Home tab; PCBs, part studios and assemblies are added there), else a schematic and a board (server/src/http.rs create_blank_project decides by the person's setting). */
+export const createBlank = (name: string, isPrivate = false) => api<UploadResult>("/api/projects/blank", { method: "POST", json: { name, private: isPrivate } });
 /** A starter template (server/src/templates.rs): a finished KiCad project a new one can begin from. */
 export interface Template {
   id: string; title: string; summary: string; detail: string; level: string; tags: string[];
@@ -91,7 +94,7 @@ export interface Template {
 let templates: Promise<Template[]> | null = null;
 /** The list does not change while the page is open, so it is asked for once. */
 export const listTemplates = () => (templates ||= api<{ templates: Template[] }>("/api/templates").then((j) => j.templates).catch((e) => { templates = null; throw e; }));
-export const createFromTemplate = (req: { template: string; name?: string; guided?: boolean; board?: string }) =>
+export const createFromTemplate = (req: { template: string; name?: string; guided?: boolean; board?: string; private?: boolean }) =>
   api<UploadResult & { template: string }>("/api/projects/from-template", { method: "POST", json: req });
 export const leaveProject = (id: string) => api(`/api/projects/${id}/leave`, { method: "POST" });
 export const cloneProject = (id: string) => api<{ projectId: string; name: string }>(`/api/projects/${id}/clone`, { method: "POST" });
@@ -147,9 +150,11 @@ export async function addProjectFile(projectId: string, path: string, file: Blob
 }
 
 /** POST /api/projects with upload progress (fetch has none): a single .zip goes as `archive`, anything else as loose `file` parts. */
-export function uploadProject(name: string, files: UploadFile[], onProgress: (fraction: number) => void): { promise: Promise<UploadResult>; abort: () => void } {
+export function uploadProject(name: string, files: UploadFile[], onProgress: (fraction: number) => void, isPrivate = false): { promise: Promise<UploadResult>; abort: () => void } {
   const form = new FormData();
   if (name.trim()) form.append("name", name.trim());
+  // new projects are public unless "Private" was ticked (server/src/http.rs create_project)
+  if (isPrivate) form.append("private", "1");
   if (files.length === 1 && /\.zip$/i.test(files[0].path)) form.append("archive", files[0].file, files[0].path);
   else for (const f of files) form.append("file", f.file, f.path);
   const xhr = new XMLHttpRequest();
@@ -171,6 +176,7 @@ export function uploadProject(name: string, files: UploadFile[], onProgress: (fr
 export function isProjectFile(path: string): boolean {
   const base = path.split("/").pop() || path;
   if (base === "sym-lib-table" || base === "fp-lib-table" || base === "design-block-lib-table") return true;
+  if (/(^|\/)[^/]+\.kicad_block\/[^/]+\.(kicad_sch|kicad_pcb|json)$/i.test(path)) return true;   // a design block's files (design_block_file)
   return /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_prl|kicad_sym|kicad_mod|kicad_dru|kicad_wks|step|stp|wrl|wrz|lib|sub|cir|mod|model|sp|spice|ibs|in|equ|wbk)$/i.test(base);
 }
 /** Another EDA tool's design the server converts to a KiCad project (server/src/nonkicad_import.rs): EasyEDA in every
@@ -178,9 +184,9 @@ export function isProjectFile(path: string): boolean {
  *  Autotrax, Fabmaster, gEDA, LTspice, IPC-2581 and ODB++ (what Flux exports).  .json / .xml / .txt / .zip are
  *  decided by the server from their content. */
 export function isNonKicadFile(path: string): boolean {
-  return /\.(epro|epro2|eprj|elibz|elibz2|esch|epcb|esym|efoo|eblob|ecop|json|zip|pcbdoc|schdoc|cmpcbdoc|cspcbdoc|swpcbdoc|cmschdoc|csschdoc|prjpcb|brd|mdd|dsn|sch|cpa|csa|dip|dch|lay6|lay|t3001|fab|pcb|prj|asc|cvg|xml|txt)$/i.test(path.split("/").pop() || path);
+  return /\.(epro|epro2|eprj|eprj2|eprj3|esch2|epcb2|epan2|ecfg|elibz|elibz2|esch|epcb|esym|efoo|eblob|ecop|json|zip|pcbdoc|schdoc|cmpcbdoc|cspcbdoc|swpcbdoc|cmschdoc|csschdoc|prjpcb|brd|mdd|dsn|sch|cpa|csa|dip|dch|lay6|lay|t3001|fab|pcb|prj|asc|cvg|xml|txt)$/i.test(path.split("/").pop() || path);
 }
-export const NONKICAD_ACCEPT = ".epro,.epro2,.eprj,.elibz,.elibz2,.esch,.epcb,.json,.zip,.pcbdoc,.schdoc,.cmpcbdoc,.cspcbdoc,.swpcbdoc,.cmschdoc,.csschdoc,.prjpcb,.brd,.mdd,.dsn,.sch,.cpa,.csa,.dip,.dch,.lay6,.lay,.t3001,.fab,.pcb,.prj,.asc,.cvg,.xml,.txt";
+export const NONKICAD_ACCEPT = ".epro,.epro2,.eprj,.eprj2,.eprj3,.esch2,.epcb2,.epan2,.ecfg,.elibz,.elibz2,.esch,.epcb,.json,.zip,.pcbdoc,.schdoc,.cmpcbdoc,.cspcbdoc,.swpcbdoc,.cmschdoc,.csschdoc,.prjpcb,.brd,.mdd,.dsn,.sch,.cpa,.csa,.dip,.dch,.lay6,.lay,.t3001,.fab,.pcb,.prj,.asc,.cvg,.xml,.txt";
 export function isLocalState(path: string): boolean {
   return path.split("/").some((d) => d.endsWith(".collab") || d.endsWith("-backups") || d === ".history" || d === ".git");
 }

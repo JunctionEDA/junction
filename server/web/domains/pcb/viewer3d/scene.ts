@@ -1,9 +1,11 @@
-// viewer3d/scene.ts — the three.js objects of one board: the body (the Edge.Cuts outline with its
-// cut-outs and drilled holes, extruded to the stackup thickness), the two faces carrying the composed
-// layer images (textures.ts), the hole barrels and the placeholder component bodies (bodies.ts).
+// viewer3d/scene.ts — the three.js objects of one board: the board as KiCad's OpenGL renderer builds it, one
+// solid per board layer (layers3d.ts: the body with its holes, copper, mask, silkscreen, paste, adhesive and the
+// user layers, the plated barrels, via covers and post-machining plugs), drawn with RENDER_3D_OPENGL's materials,
+// polygon offsets and order (render_3d_opengl.cpp setupMaterials / setLayerMaterial / Redraw), and the parts:
+// their 3D models, or the stand-in bodies of bodies.ts for a footprint without one (the owner's rule: a part with
+// no model gets a box fallback, where KiCad draws nothing).
 //
-// Everything is merged into a handful of meshes — two faces, the board edge, the barrels and one mesh
-// per body class — so a board with thousands of tracks and holes is still half a dozen draw calls.
+// One mesh per layer and one per body class, so a board with thousands of tracks and holes is a few dozen draw calls.
 //
 // Model space: millimetres, X right, Y up (the document's Y is down, so it is negated), Z towards the
 // viewer of the front side; the board is centred on the origin with its front face at z = 0.
@@ -11,13 +13,14 @@ import * as THREE from "three";
 import { Body, BodyClass, boardBodies } from "./bodies";
 import { ModelRef, ModelStore, placeMesh } from "./models";
 import { EXTRA_LAYERS, RGBA, colorStamp, layerColor } from "./colors";
-import { BoardShape, Hole, Pt, assignHoles, boardHoles, boardShape, polyArea } from "./outline";
-import { FaceComposer, FaceLayers, Side, TextureExtent, textureExtent } from "./textures";
+import { DEFAULT_RENDER_OPTIONS, type Board3D, type LayerMesh, type BoardBuilder, type RenderOptions3D, boardBuilder, layerZPos } from "./layers3d";
+import { BoardShape, Hole, Pt, boardShape, polyArea } from "./outline";
 
 /** The rows of the Appearance panel (KiCad: 3d-viewer/dialogs/appearance_controls_3D.cpp). */
 export interface Visibility {
   board: boolean; barrels: boolean; copperTop: boolean; copperBottom: boolean; paste: boolean;
-  /** the inner copper layers (APPEARANCE_CONTROLS_3D Show / Hide All Inner Layers); not drawn by the web viewer */
+  /** the inner copper layers (APPEARANCE_CONTROLS_3D Show / Hide All Inner Layers); drawn when the board body is
+   *  hidden or no more than 0.8 opaque (RENDER_3D_OPENGL::Redraw) */
   copperInner?: boolean;
   silkTop: boolean; silkBottom: boolean; maskTop: boolean; maskBottom: boolean;
   tht: boolean; smd: boolean; virtual: boolean;
@@ -41,7 +44,9 @@ export const DEFAULT_VISIBILITY: Visibility = {
   extra: EXTRA_LAYERS.filter((l) => l.on).map((l) => l.key),
 };
 
-export interface BoardStats { outlines: number; cutouts: number; holes: number; holesPainted: number; bodies: number; models: number; missingModels: string[]; replacedModels: string[]; generatedModels?: string[]; fallbackOutline: boolean; texture: [number, number]; thickness: number }
+export interface BoardStats { outlines: number; cutouts: number; holes: number; bodies: number; models: number; missingModels: string[]; replacedModels: string[]; generatedModels?: string[]; fallbackOutline: boolean; thickness: number;
+  /** the board meshes built (one per layer and kind) and their triangles */
+  layers: number; triangles: number }
 
 /** Accumulates indexed triangles with per-vertex normals, colours and (optionally) texture coordinates. */
 class MeshData {
@@ -218,15 +223,6 @@ function material(opts: THREE.MeshPhongMaterialParameters): THREE.MeshPhongMater
   return new THREE.MeshPhongMaterial(Object.assign({ shininess: 18, specular: new THREE.Color(0x222222) }, opts));
 }
 
-/** Everything the board meshes depend on, as a string: two documents with equal signatures share geometry. */
-function shapeSignature(shape: BoardShape, holes: Hole[], thickness: number): string {
-  const f = (v: number) => Math.round(v * 1e4);
-  const parts: (number | string)[] = [f(thickness)];
-  for (const o of shape.outlines) { parts.push("o"); for (const p of o.contour) parts.push(f(p[0]), f(p[1])); for (const c of o.cutouts) { parts.push("c"); for (const p of c) parts.push(f(p[0]), f(p[1])); } }
-  for (const h of holes) parts.push("h", f(h.x), f(h.y), f(h.r), h.pts.length, h.plated ? 1 : 0);
-  return parts.join(",");
-}
-
 /** The axis-aligned box of the vertices `m` gained from float offset `from` on, as 12 line segments into `out` (Model Bounding Boxes). */
 function boxOf(out: MeshData, m: MeshData, from: number): void {
   if (m.pos.length <= from) return;
@@ -238,94 +234,323 @@ function boxOf(out: MeshData, m: MeshData, from: number): void {
     out.pos.push(ax, ay, z0, bx, by, z0, ax, ay, z1, bx, by, z1, ax, ay, z0, ax, ay, z1); }
 }
 
+/**
+ * The laminate as triangles: the two faces (with texture coordinates from `uvOf`), the edge with the walls of
+ * cut-outs and unplated holes, and the plated barrels.  Front face at z = 0, back at −thickness.
+ */
+function slabInto(out: { top: MeshData; bottom: MeshData; edge: MeshData; barrels: MeshData }, shape: BoardShape, perOutline: Hole[][], thickness: number, toModel: (p: Pt) => Pt, uvOf: (p: Pt) => [number, number]): { cutouts: number; drilled: number } {
+  let cutouts = 0, drilled = 0;
+  shape.outlines.forEach((o, i) => {
+    const contour = o.contour.map(toModel); const cuts = o.cutouts.map((c) => c.map(toModel)); cutouts += cuts.length;
+    const drills = perOutline[i]; drilled += drills.length;
+    const holeLoops = cuts.concat(drills.map((h) => h.pts.map(toModel)));
+    const faces = triangulate(contour, holeLoops);   // the costly step on a board with thousands of holes: once for both faces
+    cap(out.top, contour, holeLoops, 0, true, undefined, uvOf, faces);
+    cap(out.bottom, contour, holeLoops, -thickness, false, undefined, uvOf, faces);
+    wall(out.edge, contour, 0, -thickness, layerColor("board"), false);
+    for (const c of cuts) wall(out.edge, c, 0, -thickness, layerColor("board"), true);
+    for (const h of drills) {
+      const loop = h.pts.map(toModel); const centre = toModel([h.x, h.y]);
+      if (h.plated) wall(out.barrels, loop, 0, -thickness, layerColor("copper"), true, centre);
+      else wall(out.edge, loop, 0, -thickness, layerColor("board"), true, centre);
+    }
+  });
+  return { cutouts, drilled };
+}
+
+/** The laminate of a board as four geometries (null when empty), for a caller that draws the board itself (exports/board3d.ts). */
+export function slabGeometries(shape: BoardShape, perOutline: Hole[][], thickness: number, toModel: (p: Pt) => Pt, uvOf: (p: Pt) => [number, number]): { top: THREE.BufferGeometry | null; bottom: THREE.BufferGeometry | null; edge: THREE.BufferGeometry | null; barrels: THREE.BufferGeometry | null } {
+  const d = { top: new MeshData(), bottom: new MeshData(), edge: new MeshData(), barrels: new MeshData() };
+  slabInto(d, shape, perOutline, thickness, toModel, uvOf);
+  const g = (m: MeshData) => (m.empty ? null : m.geometry());
+  return { top: g(d.top), bottom: g(d.bottom), edge: g(d.edge), barrels: g(d.barrels) };
+}
+
+/** The scene Z of the face a part stands on: the board's front (0) or back (−thickness), or an embedded part's floor. */
+const faceZ = (body: Body, thickness: number): number => (body.face !== undefined ? body.face : body.back ? -thickness : 0);
+
+/** A footprint's loaded models, placed as KiCad's viewer places them, added to `m`; false when none has loaded. */
+function addBodyModels(m: MeshData, body: Body, models: ModelStore | null, toModel: (p: Pt) => Pt, thickness: number, lift: number): boolean {
+  if (!models) return false;
+  let drawn = false; const [px, py] = toModel([body.x, body.y]);
+  const f = faceZ(body, thickness), at = { x: px, y: py, z: body.back ? f - lift : f + lift, rot: body.rot, back: body.back };
+  for (const ref of body.models) {
+    const mesh = models.get(ref.url); if (!mesh || mesh === "missing") continue;
+    const base = m.pos.length / 3; const c: RGBA = [0, 0, 0, 1];
+    placeMesh(mesh, ref, at, (x, y, z, nx, ny, nz, i) => { c[0] = mesh.col[i * 3]; c[1] = mesh.col[i * 3 + 1]; c[2] = mesh.col[i * 3 + 2]; m.vertex(x, y, z, nx, ny, nz, c); });
+    // a mirror in the model's scale turns its triangles inside out
+    const flip = ref.scale[0] * ref.scale[1] * ref.scale[2] < 0;
+    for (let i = 0; i < mesh.idx.length; i += 3) m.idx.push(base + mesh.idx[i], base + mesh.idx[i + (flip ? 2 : 1)], base + mesh.idx[i + (flip ? 1 : 2)]);
+    drawn = true;
+  }
+  return drawn;
+}
+
+/** A footprint's stand-in solids (parts.ts), or the plain prism over its outline, added to `m`. */
+function addBodySolids(m: MeshData, body: Body, toModel: (p: Pt) => Pt, thickness: number, lift: number): void {
+  if (body.solids && body.solids.length) {
+    // heights are from the face the part sits on: up from the front, down from the back
+    const f = faceZ(body, thickness), sgn = body.back ? -1 : 1, zOf = (h: number) => (body.back ? f - lift - h : f + lift + h);
+    for (const so of body.solids) {
+      if (so.k === "prism") prismSolid(m, so.pts.map(toModel), zOf(so.z0), zOf(so.z1), sgn, so.color, !!so.round, so.bevel || 0);
+      else if (so.k === "sweep") { const sec = (loop: Pt[]): Pt[] => loop.map((p) => [p[0], zOf(p[1])] as Pt); sweepSolid(m, toModel(so.a), toModel(so.b), sec(so.outer), so.inner ? sec(so.inner) : null, so.color, !!so.smooth, !!so.capA, !!so.capB); }
+      else cylinderSolid(m, toModel(so.a), toModel(so.b), so.r, zOf(so.z), so.color);
+    }
+    return;
+  }
+  const pts = body.pts.map(toModel);
+  const f = faceZ(body, thickness), z0 = body.back ? f - lift : f + lift, z1 = body.back ? f - lift - body.height : f + lift + body.height;
+  const round = pts.length > 8; let centre: Pt | undefined;
+  if (round) { let sx = 0, sy = 0; for (const p of pts) { sx += p[0]; sy += p[1]; } centre = [sx / pts.length, sy / pts.length]; }
+  wall(m, pts, z0, z1, body.color, false, centre);
+  cap(m, pts, [], z1, !body.back, body.color);
+  cap(m, pts, [], z0, body.back, body.color);
+}
+
+/** The triangles of one part, on its own: what the merged class meshes of a BoardScene are made of. */
+export interface PartTriangles { positions: Float32Array; normals: Float32Array; colors: Float32Array; indices: Uint32Array; /** drawn from the part's real 3D model, not a stand-in */ real: boolean }
+
+/**
+ * One part as triangles in the scene's model space (front face of the board at z = 0, back at −thickness, parts
+ * `lift` above the laminate): its loaded 3D model when `models` has one, the stand-in solids otherwise.  For a
+ * caller that keeps a mesh per footprint instead of BoardScene's merged ones (exports/board3d.ts).
+ */
+export function partTriangles(body: Body, thickness: number, models: ModelStore | null, toModel: (p: Pt) => Pt = (p) => p, lift = 0.04): PartTriangles {
+  const m = new MeshData();
+  const real = addBodyModels(m, body, models, toModel, thickness, lift);
+  if (!real) addBodySolids(m, body, toModel, thickness, lift);
+  return { positions: new Float32Array(m.pos), normals: new Float32Array(m.nrm), colors: new Float32Array(m.col), indices: new Uint32Array(m.idx), real };
+}
+
+/** SMATERIAL as OglSetMaterial sets it: diffuse (the layer's colour), specular, shininess and transparency. */
+interface Mat { diffuse: RGBA; specular: [number, number, number]; shininess: number; transparency: number }
+const mapf = (x: number, a: number, b: number, c: number, d: number): number => { x = Math.max(a, Math.min(b, x)); return (x - a) * (d - c) / (b - a) + c; };
+/** RENDER_3D_OPENGL::setupMaterials / setLayerMaterial / renderBoardBody for one mesh kind of one layer. */
+export function layerMaterial(mesh: Pick<LayerMesh, "layer" | "kind">, opts: RenderOptions3D): Mat {
+  const sq = (c: RGBA, k = 0): [number, number, number] => [c[0] * c[0] + k, c[1] * c[1] + k, c[2] * c[2] + k];
+  const copper = (c: RGBA): Mat => ({ diffuse: c, specular: [c[0] * 0.75 + 0.25, c[1] * 0.75 + 0.25, c[2] * 0.75 + 0.25],
+    // "This guess the material type (ex: copper vs gold) to determine the shininess factor between 0.1 and 0.4"
+    shininess: (0.40 - mapf(Math.abs(c[0] - c[1]), 0.15, 1.00, 0.00, 0.30)) * 128, transparency: 0 });
+  const back = /^B\./.test(mesh.layer);
+  const cuColor = layerColor(back ? "copperBottom" : "copperTop");
+  switch (mesh.kind) {
+    case "body": case "plugs": { const c = layerColor("board"); return { diffuse: c, specular: [18 / 255, 3 / 255, 20 / 255], shininess: 0.1 * 128, transparency: 1 - c[3] }; }
+    case "barrels": return copper(layerColor("copperBottom"));
+    case "plated": case "offboard": return copper(cuColor);
+    case "copper":
+      // DifferentiatePlatedCopper: the unplated copper in m_NonPlatedCopper (raw copper)
+      if (opts.differentiatePlatedCopper) return { diffuse: [184 / 255, 115 / 255, 50 / 255, 1], specular: [0.256, 0.137, 0.086], shininess: 0.1 * 128, transparency: 0 };
+      return copper(cuColor);
+    case "mask": case "cover": { const c = layerColor(back ? "maskBottom" : "maskTop"); return { diffuse: c, specular: sq(c), shininess: 0.8 * 128, transparency: 1 - c[3] }; }
+    case "paste": { const c = layerColor("paste"); return { diffuse: c, specular: sq(c), shininess: 0.1 * 128, transparency: 0 }; }
+    case "adhesive": { const c = layerColor("adhesive"); return { diffuse: c, specular: sq(c), shininess: 0.1 * 128, transparency: 0 }; }
+    case "silk": { const c = layerColor(back ? "silkBottom" : "silkTop"); return { diffuse: c, specular: sq(c, 0.10), shininess: 0.078125 * 128, transparency: 0 }; }
+    default: {
+      // m_Plastic in the user / fab / courtyard colours
+      const x = EXTRA_LAYERS.find((e) => e.layers.includes(mesh.layer)); const c = x ? layerColor(x.key) : layerColor("Dwgs.User");
+      return { diffuse: c, specular: [c[0] * 0.7, c[1] * 0.7, c[2] * 0.7], shininess: 0.078125 * 128, transparency: 0 };
+    }
+  }
+}
+/** glPolygonOffset( factor, units ) of Redraw for each kind: plated copper −0.1/−2, other layers 0/−4, the body 0/2, the masks 0/−2. */
+function polygonOffset(kind: LayerMesh["kind"]): [number, number] | null {
+  if (kind === "plated" || kind === "offboard") return [-0.1, -2];
+  if (kind === "body" || kind === "plugs") return [0, 2];
+  if (kind === "mask" || kind === "cover") return [0, -2];
+  if (kind === "copper" || kind === "barrels") return null;
+  return [0, -4];
+}
+
+/** One layer mesh in the scene's model space: X − cx, cy − Y (which mirrors the winding), Z less half the body. */
+function layerGeometry(m: LayerMesh, cx: number, cy: number, zShift: number): THREE.BufferGeometry {
+  const t = m.tris, n = t.pos.length / 3;
+  const pos = new Float32Array(t.pos.length), nrm = new Float32Array(t.nrm.length);
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] = t.pos[i * 3] - cx; pos[i * 3 + 1] = cy - t.pos[i * 3 + 1]; pos[i * 3 + 2] = t.pos[i * 3 + 2] + zShift;
+    nrm[i * 3] = t.nrm[i * 3]; nrm[i * 3 + 1] = -t.nrm[i * 3 + 1]; nrm[i * 3 + 2] = t.nrm[i * 3 + 2];
+  }
+  const idx = n > 65535 ? new Uint32Array(t.idx.length) : new Uint16Array(t.idx.length);
+  for (let i = 0; i < t.idx.length; i += 3) { idx[i] = t.idx[i]; idx[i + 1] = t.idx[i + 2]; idx[i + 2] = t.idx[i + 1]; }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.BufferAttribute(nrm, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeBoundingSphere();
+  return g;
+}
+
+/** The Appearance row a board mesh belongs to (Is3dLayerEnabled, Redraw's layerFlags). */
+function meshShown(m: LayerMesh, v: Visibility, inner: boolean): boolean {
+  switch (m.kind) {
+    case "body": case "plugs": return v.board;
+    case "barrels": return v.barrels;
+    case "mask": case "cover": return m.layer === "F.Mask" ? v.maskTop : v.maskBottom;
+    case "silk": return m.layer === "F.SilkS" ? v.silkTop : v.silkBottom;
+    case "paste": return v.paste;
+    case "copper": case "plated": case "offboard":
+      if (m.layer === "F.Cu") return v.copperTop;
+      if (m.layer === "B.Cu") return v.copperBottom;
+      return v.copperInner !== false && inner;
+    default: { const x = EXTRA_LAYERS.find((e) => e.layers.includes(m.layer)); return !!x && v.extra.includes(x.key); }
+  }
+}
+
+/** Is a step of the board builder (layers3d.ts boardBuilder: a layer, "board", "barrels", "plugs") drawn under this visibility? */
+function stepShown(layer: string, v: Visibility, inner: boolean): boolean {
+  if (layer === "board") return true;      // the body is always built: the scene's size and thickness are its
+  if (layer === "plugs") return v.board;
+  if (layer === "barrels") return v.barrels;
+  if (/\.Cu$/.test(layer)) return meshShown({ layer, kind: "copper" } as LayerMesh, v, inner);
+  if (/\.Mask$/.test(layer)) return meshShown({ layer, kind: "mask" } as LayerMesh, v, inner);
+  if (/\.SilkS$/.test(layer)) return meshShown({ layer, kind: "silk" } as LayerMesh, v, inner);
+  if (/\.Paste$/.test(layer)) return v.paste;
+  return meshShown({ layer, kind: "user" } as LayerMesh, v, inner);
+}
+
+/**
+ * How much of the board a BoardScene builds at once.  "shown" (the default): the layers the visibility shows, the
+ * rest when their Appearance row is first turned on (BOARD_ADAPTER::CreateLayers builds what Is3dLayerEnabled names;
+ * a multilayer board's inner copper and its user layers are most of its polygons and are not drawn by default).
+ * "all": every layer.  "steps": the body and the parts now, the shown layers one per buildNext() call, so the
+ * caller can draw in between.
+ */
+export type BuildMode = "shown" | "all" | "steps";
+
 export class BoardScene {
   readonly group = new THREE.Group();
   readonly stats: BoardStats;
   /** half extents of the board in model space, for fitting the camera */
   readonly size: { w: number; h: number; t: number };
-  private composer: FaceComposer;
-  private extent: TextureExtent;
-  private painted: Hole[];
-  private faceCanvas: Record<Side, HTMLCanvasElement | null> = { F: null, B: null };
-  private texture: Record<Side, THREE.CanvasTexture | null> = { F: null, B: null };
-  private faces: Record<Side, THREE.Mesh | null> = { F: null, B: null };
-  private edge: THREE.Mesh | null = null;
-  private barrels: THREE.Mesh | null = null;
+  /** the board as layers3d.ts built it (tests, picking) */
+  readonly layers: Board3D;
+  private meshes: { def: LayerMesh; mesh: THREE.Mesh }[] = [];
   private bodies: Record<BodyClass, THREE.Mesh | null> = { tht: null, smd: null, virtual: null };
   private bboxMesh: THREE.LineSegments | null = null;
-  private faceKey: Record<Side, string> = { F: "", B: "" };
-  private signature = "";
-  private released = false;
   private bodyList: Body[] = [];
   private toModel: (p: Pt) => Pt = (p) => p;
   private thickness = 1.6;
+  private colorKey = "";
+  private opts: RenderOptions3D;
+  /** Where the board file's origin (0, 0) is in this scene: what places solids given in board coordinates (Viewer.setExtras). */
+  origin(): Pt { return this.toModel([0, 0]); }
+  /** A board point (mm, Y down) in this scene's model space. */
+  modelPoint(p: Pt): Pt { return this.toModel(p); }
   private models: ModelStore | null = null;
   private vis: Visibility;
-  /** true when this scene took its board meshes from the one it replaced (tests) */
-  readonly reusedGeometry: boolean;
+  private builder: BoardBuilder;
+  private enabled: (layer: string) => boolean;
+  private centre: Pt = [0, 0];
+  /** the steps of a "steps" build still to do (buildNext) */
+  private pending: string[] = [];
+  /** kept for callers that ask; the layer meshes are rebuilt from the document every time */
+  readonly reusedGeometry = false;
 
-  /** `prev` is the scene being replaced: its board meshes are taken over when outline and holes are unchanged. */
-  constructor(doc: KDoc, maxTextureSize: number, anisotropy: number, vis: Visibility, prev?: BoardScene | null, models?: ModelStore | null) {
-    const thickness = Math.max(0.1, Number((doc as KDoc & { thickness?: number }).thickness) || 1.6);
+  /** `prev` is the scene being replaced (its parts' models stay in the store); `render` the EDA_3D_VIEWER_SETTINGS render options. */
+  constructor(doc: KDoc, vis: Visibility, _prev?: BoardScene | null, models?: ModelStore | null, render: RenderOptions3D = DEFAULT_RENDER_OPTIONS, build: BuildMode = "shown") {
+    this.opts = { ...render };
     const shape: BoardShape = boardShape(doc);
-    const holes = boardHoles(doc);
-    const { perOutline, rest } = assignHoles(shape, holes);
-    this.painted = rest;
     const b = shape.bbox; const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
-    this.size = { w: b[2] - b[0], h: b[3] - b[1], t: thickness };
     const toModel = (p: Pt): Pt => [p[0] - cx, cy - p[1]];
-    this.extent = textureExtent(b, Math.min(maxTextureSize, 8192));
-    const e = this.extent;
-    // texture coordinates of a model point: the face images are drawn in document space (Y down), CanvasTexture flips Y
-    const uvOf = (p: Pt): [number, number] => [(p[0] + cx - e.x0) / e.w, 1 - ((cy - p[1]) - e.y0) / e.h];
-    this.composer = new FaceComposer(doc, e);
-
-    // An edit that leaves the outline and the drills alone (most do: a track, a zone, silkscreen) keeps the
-    // board's meshes; only the face images are composed again.
-    this.signature = shapeSignature(shape, holes, thickness);
-    const reuse = prev && prev.signature === this.signature ? prev.releaseGeometry() : null;
-    const top = new MeshData(), bottom = new MeshData(), edge = new MeshData(), barrels = new MeshData();
-    let cutouts = 0, drilled = 0;
-    if (reuse) { cutouts = prev ? prev.stats.cutouts : 0; drilled = prev ? prev.stats.holes : 0; }
-    else shape.outlines.forEach((o, i) => {
-      const contour = o.contour.map(toModel); const cuts = o.cutouts.map((c) => c.map(toModel)); cutouts += cuts.length;
-      const drills = perOutline[i]; drilled += drills.length;
-      const holeLoops = cuts.concat(drills.map((h) => h.pts.map(toModel)));
-      const faces = triangulate(contour, holeLoops);   // the costly step on a board with thousands of holes: once for both faces
-      cap(top, contour, holeLoops, 0, true, undefined, uvOf, faces);
-      cap(bottom, contour, holeLoops, -thickness, false, undefined, uvOf, faces);
-      wall(edge, contour, 0, -thickness, layerColor("board"), false);
-      for (const c of cuts) wall(edge, c, 0, -thickness, layerColor("board"), true);
-      for (const h of drills) {
-        const loop = h.pts.map(toModel); const centre = toModel([h.x, h.y]);
-        if (h.plated) wall(barrels, loop, 0, -thickness, layerColor("copper"), true, centre);
-        else wall(edge, loop, 0, -thickness, layerColor("board"), true, centre);
-      }
-    });
-
-    for (const side of ["F", "B"] as Side[]) {
-      const data = side === "F" ? top : bottom; const geometry = reuse ? reuse[side] : data.empty ? null : data.geometry(); if (!geometry) continue;
-      const canvas = this.composer.compose(side, this.faceLayers(side, vis), this.painted);
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = Math.max(1, Math.min(8, anisotropy)); tex.generateMipmaps = true;
-      tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
-      this.faceCanvas[side] = canvas; this.texture[side] = tex; this.faceKey[side] = JSON.stringify(this.faceLayers(side, vis));
-      // drawn from both sides: the triangulator drops collinear outline points, and the hairline cracks that
-      // leaves along long edges then show the inside of the opposite face instead of the bright background
-      const mesh = new THREE.Mesh(geometry, material({ map: tex, alphaTest: 0.02, shininess: 30, specular: new THREE.Color(0x2a2a2a), side: THREE.DoubleSide }));
-      mesh.name = side === "F" ? "face-front" : "face-back";
-      this.faces[side] = mesh; this.group.add(mesh);
-    }
-    const edgeGeo = reuse ? reuse.edge : edge.empty ? null : edge.geometry(), barrelGeo = reuse ? reuse.barrels : barrels.empty ? null : barrels.geometry();
-    if (edgeGeo) { this.edge = new THREE.Mesh(edgeGeo, material({ vertexColors: true })); this.edge.name = "board-edge"; this.group.add(this.edge); }
-    if (barrelGeo) { this.barrels = new THREE.Mesh(barrelGeo, material({ vertexColors: true, shininess: 60, specular: new THREE.Color(0x554422) })); this.barrels.name = "barrels"; this.group.add(this.barrels); }
-
-    this.bodyList = boardBodies(doc, true); this.toModel = toModel; this.thickness = thickness; this.models = models || null; this.vis = vis;
-    this.stats = { outlines: shape.outlines.length, cutouts, holes: drilled, holesPainted: rest.length, bodies: this.bodyList.length, models: 0, missingModels: [], replacedModels: [],
-      fallbackOutline: shape.fallback, texture: [e.width, e.height], thickness };
-    this.reusedGeometry = !!reuse;
+    // Is3dLayerEnabled: the layers the board has (BOARD::IsLayerEnabled), every one built so the Appearance rows only show or hide
+    const has = (l: string): boolean => !!doc.layers && (doc.layers.has(l) || /\.Cu$/.test(l));
+    this.builder = boardBuilder(doc as never, this.opts);
+    this.layers = this.builder.board3D;
+    this.enabled = (l) => this.builder.always(l) || has(l);
+    const thickness = this.layers.stack.body;
+    this.size = { w: b[2] - b[0], h: b[3] - b[1], t: thickness };
+    this.centre = [cx, cy];
+    this.vis = { ...vis }; this.colorKey = colorStamp();
+    this.stats = { outlines: shape.outlines.length, cutouts: 0, holes: 0, bodies: 0, models: 0, missingModels: [], replacedModels: [], fallbackOutline: shape.fallback, thickness, layers: 0, triangles: 0 };
+    this.addStep("board");
+    const inner = this.innerShown(vis);
+    const first = this.builder.layerOrder.filter((l) => this.enabled(l) && (build === "all" || stepShown(l, vis, inner)));
+    if (build === "steps") this.pending = first; else for (const l of first) this.addStep(l);
+    // the web keeps the front of the laminate at z = 0 (the parts sit on it); KiCad's Z has the middle there
+    const zShift = -thickness / 2;
+    let cutouts = 0; for (const o of shape.outlines) cutouts += o.cutouts.length;
+    const body = this.layers.meshes.find((m) => m.kind === "body");
+    const holes = body ? body.polys.length - shape.outlines.length - cutouts : 0;
+    this.bodyList = boardBodies(doc, true);
+    // embedded parts stand on their inner layer's copper, inside their cavity (fab/cavities.ts)
+    for (const b of this.bodyList) if (b.inner && this.layers.stack.z.has(b.inner)) { const z = layerZPos(this.layers.stack, b.inner); b.face = (b.back ? z.bot : z.top) + zShift; }
+    this.toModel = toModel; this.thickness = thickness; this.models = models || null; this.vis = vis;
+    this.stats.cutouts = cutouts; this.stats.holes = Math.max(0, holes); this.stats.bodies = this.bodyList.length;
     this.buildBodies();
     this.applyVisibility(vis, false);
+  }
+
+  /** "Do not show inner layers when it is displaying the board and board body is opaque enough" (opacity_min 0.8) */
+  private innerShown(v: Visibility): boolean { return !(v.board && layerColor("board")[3] > 0.8); }
+
+  /** Build one step of the board (layers3d.ts boardBuilder) and add its meshes to the scene; nothing for a step already built. */
+  private addStep(layer: string): void {
+    if (this.builder.built(layer)) return;
+    const zShift = -this.layers.stack.body / 2;
+    for (const def of this.builder.build(layer)) {
+      const mesh = new THREE.Mesh(layerGeometry(def, this.centre[0], this.centre[1], zShift), this.materialOf(def));
+      mesh.name = "layer-" + def.kind + "-" + def.layer; mesh.userData.layer = def.layer; mesh.userData.kind = def.kind;
+      mesh.renderOrder = def.kind === "body" || def.kind === "plugs" ? 1 : def.kind === "mask" || def.kind === "cover" ? 2 : 0;
+      mesh.visible = meshShown(def, this.vis, this.innerShown(this.vis));
+      this.meshes.push({ def, mesh }); this.group.add(mesh);
+      this.stats.layers++; this.stats.triangles += def.tris.count;
+    }
+  }
+
+  /** The steps a "steps" build has still to do. */
+  get pendingSteps(): number { return this.pending.length; }
+
+  /** Build the next step of a "steps" build that is still shown; false once nothing is left to build. */
+  buildNext(): boolean {
+    const inner = this.innerShown(this.vis);
+    while (this.pending.length) {
+      const l = this.pending.shift()!;
+      if (this.builder.built(l) || !stepShown(l, this.vis, inner)) continue;
+      this.addStep(l); break;
+    }
+    return this.pending.length > 0;
+  }
+
+  /** The layers the visibility shows that are not built yet (and not waiting in a "steps" build): built now. */
+  private buildShown(): void {
+    const inner = this.innerShown(this.vis);
+    for (const l of this.builder.layerOrder) if (!this.builder.built(l) && !this.pending.includes(l) && this.enabled(l) && stepShown(l, this.vis, inner)) this.addStep(l);
+  }
+
+  /** The render options the board was built with. */
+  get renderOptions(): RenderOptions3D { return { ...this.opts }; }
+
+  /** Each mesh's material from the current layer colours (colors.ts), redone when they change. */
+  private materialOf(def: LayerMesh): THREE.MeshPhongMaterial {
+    const m = layerMaterial(def, this.opts);
+    const see = m.transparency > 0;
+    const mat = new THREE.MeshPhongMaterial({ color: new THREE.Color().setRGB(m.diffuse[0], m.diffuse[1], m.diffuse[2], THREE.SRGBColorSpace),
+      specular: new THREE.Color().setRGB(Math.min(1, m.specular[0]), Math.min(1, m.specular[1]), Math.min(1, m.specular[2]), THREE.SRGBColorSpace), shininess: m.shininess,
+      // a disk of the via covers is drawn on its side only (DrawTop / DrawBot); everything else is closed
+      side: def.kind === "cover" ? THREE.DoubleSide : THREE.FrontSide,
+      transparent: see, opacity: 1 - m.transparency });
+    const off = polygonOffset(def.kind);
+    if (off) { mat.polygonOffset = true; mat.polygonOffsetFactor = off[0]; mat.polygonOffsetUnits = off[1]; }
+    return mat;
+  }
+
+  private applyMaterials(): void {
+    this.colorKey = colorStamp();
+    for (const { def, mesh } of this.meshes) {
+      const old = mesh.material as THREE.Material;
+      mesh.material = this.materialOf(def); old.dispose();
+      // Redraw's order: copper and the other layers, the models, the board body, then the transparent masks
+      mesh.renderOrder = def.kind === "body" || def.kind === "plugs" ? 1 : def.kind === "mask" || def.kind === "cover" ? 2 : 0;
+    }
+  }
+
+  /**
+   * Redraw: the masks are drawn back to front from the camera (B.Mask first when the camera is in front of the
+   * board, F.Mask first behind it).  `cameraZ` is the camera's Z in the board group's frame.
+   */
+  orderForCamera(cameraZ: number): void {
+    for (const { def, mesh } of this.meshes) {
+      if (def.kind !== "mask" && def.kind !== "cover") continue;
+      const front = def.layer === "F.Mask";
+      mesh.renderOrder = cameraZ > 0 ? (front ? 3 : 2) : (front ? 2 : 3);
+    }
   }
 
   /** Every model the board's footprints name (for ModelStore.want). */
@@ -383,79 +608,29 @@ export class BoardScene {
   }
 
   /** The footprint's loaded models, placed as KiCad's viewer places them; false when none has loaded. */
-  private addModels(m: MeshData, body: Body, lift: number): boolean {
-    if (!this.models) return false;
-    let drawn = false; const [px, py] = this.toModel([body.x, body.y]);
-    const at = { x: px, y: py, z: body.back ? -this.thickness - lift : lift, rot: body.rot, back: body.back };
-    for (const ref of body.models) {
-      const mesh = this.models.get(ref.url); if (!mesh || mesh === "missing") continue;
-      const base = m.pos.length / 3; const c: RGBA = [0, 0, 0, 1];
-      placeMesh(mesh, ref, at, (x, y, z, nx, ny, nz, i) => { c[0] = mesh.col[i * 3]; c[1] = mesh.col[i * 3 + 1]; c[2] = mesh.col[i * 3 + 2]; m.vertex(x, y, z, nx, ny, nz, c); });
-      // a mirror in the model's scale turns its triangles inside out
-      const flip = ref.scale[0] * ref.scale[1] * ref.scale[2] < 0;
-      for (let i = 0; i < mesh.idx.length; i += 3) m.idx.push(base + mesh.idx[i], base + mesh.idx[i + (flip ? 2 : 1)], base + mesh.idx[i + (flip ? 1 : 2)]);
-      drawn = true;
-    }
-    return drawn;
-  }
+  private addModels(m: MeshData, body: Body, lift: number): boolean { return addBodyModels(m, body, this.models, this.toModel, this.thickness, lift); }
 
-  /** Hand the board's geometries to the scene that replaces this one; dispose() then leaves them alone. */
-  private releaseGeometry(): { F: THREE.BufferGeometry | null; B: THREE.BufferGeometry | null; edge: THREE.BufferGeometry | null; barrels: THREE.BufferGeometry | null } {
-    this.released = true;
-    const g = (m: THREE.Mesh | null) => (m ? m.geometry : null);
-    return { F: g(this.faces.F), B: g(this.faces.B), edge: g(this.edge), barrels: g(this.barrels) };
-  }
+  private addBody(m: MeshData, body: Body, toModel: (p: Pt) => Pt, thickness: number, lift: number): void { addBodySolids(m, body, toModel, thickness, lift); }
 
-  private addBody(m: MeshData, body: Body, toModel: (p: Pt) => Pt, thickness: number, lift: number): void {
-    if (body.solids && body.solids.length) {
-      // heights are from the face the part sits on: up from the front, down from the back
-      const sgn = body.back ? -1 : 1, zOf = (h: number) => (body.back ? -thickness - lift - h : lift + h);
-      for (const so of body.solids) {
-        if (so.k === "prism") prismSolid(m, so.pts.map(toModel), zOf(so.z0), zOf(so.z1), sgn, so.color, !!so.round, so.bevel || 0);
-        else if (so.k === "sweep") { const sec = (loop: Pt[]): Pt[] => loop.map((p) => [p[0], zOf(p[1])] as Pt); sweepSolid(m, toModel(so.a), toModel(so.b), sec(so.outer), so.inner ? sec(so.inner) : null, so.color, !!so.smooth, !!so.capA, !!so.capB); }
-        else cylinderSolid(m, toModel(so.a), toModel(so.b), so.r, zOf(so.z), so.color);
-      }
-      return;
-    }
-    const pts = body.pts.map(toModel);
-    const z0 = body.back ? -thickness - lift : lift, z1 = body.back ? -thickness - lift - body.height : lift + body.height;
-    const round = pts.length > 8; let centre: Pt | undefined;
-    if (round) { let sx = 0, sy = 0; for (const p of pts) { sx += p[0]; sy += p[1]; } centre = [sx / pts.length, sy / pts.length]; }
-    wall(m, pts, z0, z1, body.color, false, centre);
-    cap(m, pts, [], z1, !body.back, body.color);
-    cap(m, pts, [], z0, body.back, body.color);
-  }
-
-  private faceLayers(side: Side, v: Visibility): FaceLayers {
-    return side === "F" ? { body: v.board, copper: v.copperTop, mask: v.maskTop, silk: v.silkTop, paste: v.paste, extra: v.extra }
-      : { body: v.board, copper: v.copperBottom, mask: v.maskBottom, silk: v.silkBottom, paste: v.paste, extra: v.extra };
-  }
-
-  /** Show / hide per the Appearance panel; the face images are recomposed only when their layers changed. */
+  /** Show / hide per the Appearance panel; colours that changed redo the materials. */
   applyVisibility(v: Visibility, recompose = true): void {
     const parts = (x: Visibility): string => `${x.notInPos}${x.dnp}${x.missing}${x.bbox}`;
     const rebuild = recompose && parts(v) !== parts(this.vis);
     this.vis = { ...v };
     if (rebuild) this.buildBodies();
-    for (const side of ["F", "B"] as Side[]) {
-      const mesh = this.faces[side], canvas = this.faceCanvas[side], tex = this.texture[side]; if (!mesh || !canvas || !tex) continue;
-      const layers = this.faceLayers(side, v); const key = JSON.stringify(layers) + colorStamp();
-      if (recompose && key !== this.faceKey[side]) { this.composer.compose(side, layers, this.painted, canvas); tex.needsUpdate = true; this.faceKey[side] = key; }
-      mesh.visible = layers.body || layers.copper || layers.mask || layers.silk || layers.paste || !!(layers.extra && layers.extra.length);
-    }
-    if (this.edge) this.edge.visible = v.board;
-    if (this.barrels) this.barrels.visible = v.barrels;
+    if (recompose && colorStamp() !== this.colorKey) this.applyMaterials();
+    if (recompose) this.buildShown();
+    const inner = this.innerShown(v);
+    for (const { def, mesh } of this.meshes) mesh.visible = meshShown(def, v, inner);
     for (const cls of ["tht", "smd", "virtual"] as BodyClass[]) { const b = this.bodies[cls]; if (b) b.visible = v[cls]; }
   }
 
   dispose(): void {
     this.group.traverse((o) => {
-      const mesh = o as THREE.Mesh; if (!mesh.isMesh) return;
-      if (!this.released || mesh.name.startsWith("bodies-")) mesh.geometry.dispose();
+      const mesh = o as THREE.Mesh; if (!mesh.isMesh && !(o as THREE.LineSegments).isLineSegments) return;
+      mesh.geometry.dispose();
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const mat of mats) mat.dispose();
     });
-    for (const side of ["F", "B"] as Side[]) { const t = this.texture[side]; if (t) t.dispose(); const c = this.faceCanvas[side]; if (c) c.width = c.height = 1; }
-    this.composer.dispose();
   }
 }

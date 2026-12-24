@@ -66,7 +66,8 @@ test("annular width slow path: trapezoid, custom and offset pads measured to the
   assert.equal(w[1], null, "a custom outline comes from the plotter, which drc() hands in");
   assert.equal(w[2], 0, "the hole 1.5 off a 2 mm square is outside the copper");
   const m = P.drc(doc, P.designSettings({ board: { design_settings: { rules: { min_via_annular_width: 0.15 } } } }), { unconnected: false }).filter((x) => x.code === "annular_width");
-  assert.deepEqual(m.map((x) => x.text), ["Annular width (board setup constraints min annular width 0.1500 mm; actual 0.0953 mm)", "Annular width (board setup constraints min annular width 0.1500 mm; actual 0.0000 mm)"],
+  // the anchor disc is TransformCircleToPolygon( ERROR_INSIDE ): 24 sides for 0.6 mm at 0.005 mm, 0.6 cos(pi / 24) - 0.5
+  assert.deepEqual(m.map((x) => x.text), ["Annular width (board setup constraints min annular width 0.1500 mm; actual 0.0949 mm)", "Annular width (board setup constraints min annular width 0.1500 mm; actual 0.0000 mm)"],
     "the custom pad's disc anchor (1.2 mm, 1 mm hole) is the narrowest part of its merged outline");
 });
 
@@ -228,8 +229,11 @@ test("KiCad 5 boards: (module) loads as a footprint (issue4257 silk over its pad
   assert.ok(m.filter((x) => x.code === "silk_over_copper").length >= 4);
 });
 test("courtyards: ends 0.01 mm apart still close, and a 6 um overlap is legal after the 5 um deflate (issue25101)", () => {
-  const ov = drcOf("issue25101").filter((m) => m.code === "courtyards_overlap").map((m) => m.text);
-  assert.ok(ov.some((t) => /\bC13\b/.test(t) && /\bCG1\b/.test(t)), JSON.stringify(ov));
+  // the message is the bare title (no courtyard_clearance rule); the pair is named by its items
+  const doc = K.parseDoc(read("issue25101", ".kicad_pcb"), "kicad_pcb"), ref = (id) => (doc.items.get(id) || {}).ref;
+  const ov = drcOf("issue25101").filter((m) => m.code === "courtyards_overlap");
+  assert.ok(ov.every((m) => m.text === "Courtyards overlap"));
+  assert.ok(ov.some((m) => m.ids.map(ref).includes("C13") && m.ids.map(ref).includes("CG1")), JSON.stringify(ov.map((m) => m.ids.map(ref))));
   const sq = [[0, 0], [2, 0], [2, 2], [0, 2]]; const d = P.deflatePoly(sq, 0.005);
   assert.deepEqual(d.map((p) => p.map((v) => Math.round(v * 1000) / 1000)), [[0.005, 0.005], [1.995, 0.005], [1.995, 1.995], [0.005, 1.995]]);
 });

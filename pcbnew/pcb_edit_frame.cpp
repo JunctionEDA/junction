@@ -41,6 +41,10 @@
 #include <settings/color_settings.h>
 #include <pgm_base.h>
 #include <pcb_edit_frame.h>
+#include "analysis/dialog_inspect_more.h"
+#include "analysis/dialog_ar_inspect.h"
+#include <analysis/board_analysis_tool.h>
+#include <analysis/route_plans_tool.h>
 #include <3d_viewer/eda_3d_viewer_frame.h>
 #include <api/api_handler_common.h>
 #include <api/api_handler_libraries.h>
@@ -62,6 +66,7 @@
 #include <pcb_layer_box_selector.h>
 #include <footprint_edit_frame.h>
 #include <dialog_find.h>
+#include <embedded_model_extractor.h>
 #include <dialogs/dialog_find_by_properties.h>
 #include <dialogs/dialog_footprint_fields_table.h>
 #include <dialog_footprint_properties.h>
@@ -94,10 +99,13 @@
 #include <project/project_local_settings.h>
 #include <settings/common_settings.h>
 #include <settings/settings_manager.h>
+#include <widgets/mdw_library_notice.h>
+#include <widgets/mdw_status_pill.h>
 #include <local_history.h>
 #include <tool/tool_manager.h>
 #include <tool/tool_dispatcher.h>
 #include <tool/action_toolbar.h>
+#include <tool/reopen_panels_tool.h>
 #include <tool/common_control.h>
 #include <tool/common_tools.h>
 #include <tool/embed_tool.h>
@@ -571,6 +579,9 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     resolveCanvasType();
     ActivateGalCanvas();
 
+    // Starting without a file still shows a board, so give it the project settings as File > New does
+    LoadProjectSettings();
+
     // Default shutdown reason until a file is loaded
     KIPLATFORM::APP::SetShutdownBlockReason( this, _( "New PCB file is unsaved" ) );
 
@@ -641,6 +652,15 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
         m_eventCounterTimer->Start( 1000 );
     }
+
+    if( GetStatusBar() )
+    {
+        m_workspacePill = new MDW_STATUS_PILL( GetStatusBar() );
+        m_workspacePill->PlaceInStatusBar( 7 );
+        UpdateWorkspacePill();
+    }
+
+    m_libraryUpdates = WatchTeamLibraryUpdates( this );
 
     m_acceptedExts.emplace( FILEEXT::KiCadPcbFileExtension, &PCB_ACTIONS::ddAppendBoard );
     m_acceptedExts.emplace( FILEEXT::LegacyPcbFileExtension, &PCB_ACTIONS::ddAppendBoard );
@@ -1147,7 +1167,25 @@ void PCB_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new EMBED_TOOL );
     m_toolManager->RegisterTool( new DIFF_PHASE_SKEW_TOOL );
     m_toolManager->RegisterTool( new PCB_COLLAB_TOOL );
+    m_toolManager->RegisterTool( new BOARD_ANALYSIS_TOOL );
+    m_toolManager->RegisterTool( new ROUTE_PLANS_TOOL );
+    m_toolManager->RegisterTool( new REOPEN_PANELS_TOOL );
     m_toolManager->InitTools();
+
+    // The panels View > Closed Panels brings back (each through its own toggle)
+    if( REOPEN_PANELS_TOOL* panels = m_toolManager->GetTool<REOPEN_PANELS_TOOL>() )
+    {
+        panels->AddPanel( PropertiesPaneName(), &ACTIONS::showProperties );
+        panels->AddPanel( AppearancePanelName(), &PCB_ACTIONS::showLayersManager );
+        panels->AddPanel( NetInspectorPanelName(), &PCB_ACTIONS::showNetInspector );
+        panels->AddPanel( SearchPaneName(), &PCB_ACTIONS::showSearch );
+        panels->AddPanel( ConstraintsPaneName(), &PCB_ACTIONS::showConstraintsPanel );
+
+        if( ADVANCED_CFG::GetCfg().m_EnablePcbDesignBlocks )
+            panels->AddPanel( DesignBlocksPaneName(), &PCB_ACTIONS::showDesignBlockPanel );
+
+        panels->AddPanel( wxS( "CollabHistory" ) );     // Junction's version history (PCB_COLLAB_TOOL)
+    }
 
     for( TOOL_BASE* tool : m_toolManager->Tools() )
     {
@@ -1181,6 +1219,12 @@ void PCB_EDIT_FRAME::setupUIConditions()
                     return true;
 
                 return GetUndoCommandCount() > 0;
+            };
+
+    auto hasEmbedded3DModels =
+            [this]( const SELECTION& aSel )
+            {
+                return EMBEDDED_MODEL_EXTRACTOR::HasEmbeddedModels( *GetBoard() );
             };
 
     auto groupWithDesignBlockLink =
@@ -1223,13 +1267,20 @@ void PCB_EDIT_FRAME::setupUIConditions()
                                   == COLLAB_SESSION::STATE::DISCONNECTED;
             };
 
-    wxASSERT( mgr );
+    wxCHECK2( mgr, return );
 
 #define ENABLE( x ) ACTION_CONDITIONS().Enable( x )
 #define CHECK( x )  ACTION_CONDITIONS().Check( x )
 // clang-format off
 
-    mgr->SetConditions( PCB_ACTIONS::collabStartSession, ENABLE( collabIdle ) );
+    // Add Collaborators puts an idle project online, and copies an invite link for a live one
+    auto collabCanInvite =
+            [collabIdle, collabLive]( const SELECTION& aSel )
+            {
+                return collabIdle( aSel ) || collabLive( aSel );
+            };
+
+    mgr->SetConditions( PCB_ACTIONS::collabStartSession, ENABLE( collabCanInvite ) );
     mgr->SetConditions( PCB_ACTIONS::collabJoinSession,  ENABLE( collabIdle ) );
     mgr->SetConditions( PCB_ACTIONS::collabLeaveSession, ENABLE( collabLive ) );
 
@@ -1248,6 +1299,10 @@ void PCB_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( ACTIONS::redo,         ENABLE( cond.RedoAvailable() ) );
 
     mgr->SetConditions( ACTIONS::toggleGrid,          CHECK( cond.GridVisible() ) );
+    mgr->SetConditions( PCB_ACTIONS::toggleLiveDrc,
+                        CHECK( []( const SELECTION& ) { return ANALYSIS::LiveDrcOn(); } ) );
+    mgr->SetConditions( PCB_ACTIONS::arInspect,
+                        CHECK( []( const SELECTION& ) { return DIALOG_AR_INSPECT::IsOpen(); } ) );
     mgr->SetConditions( ACTIONS::toggleGridOverrides, CHECK( cond.GridOverrides() ) );
     mgr->SetConditions( ACTIONS::togglePolarCoords,   CHECK( cond.PolarCoordinates() ) );
 
@@ -1557,6 +1612,7 @@ void PCB_EDIT_FRAME::setupUIConditions()
     mgr->SetConditions( PCB_ACTIONS::drawZoneCutout,  ENABLE( singleZoneCond ) );
     mgr->SetConditions( PCB_ACTIONS::drawSimilarZone, ENABLE( singleZoneCond ) );
     mgr->SetConditions( PCB_ACTIONS::zoneMerge,       ENABLE( zoneMergeCond ) );
+    mgr->SetConditions( PCB_ACTIONS::extract3DModels, ENABLE( hasEmbedded3DModels ) );
 
     mgr->SetConditions( ACTIONS::selectSetRect,       CHECK( cond.CurrentTool( ACTIONS::selectionTool ) ) );
     mgr->SetConditions( ACTIONS::selectSetLasso,      CHECK( cond.CurrentTool( ACTIONS::selectionTool ) ) );
@@ -2039,7 +2095,7 @@ void PCB_EDIT_FRAME::RefreshProjectSettings()
 
                 if( item->Type() == PCB_PAD_T )
                 {
-                    if( settings->m_Display.m_PadClearance )
+                    if( settings->m_ViewersDisplay.m_PadClearance )
                         flags |= KIGFX::REPAINT;
                 }
 
@@ -2127,7 +2183,7 @@ void PCB_EDIT_FRAME::LoadSettings( APP_SETTINGS_BASE* aCfg )
     PCB_BASE_FRAME::LoadSettings( aCfg );
 
     PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( aCfg );
-    wxASSERT( cfg );
+    wxCHECK2( cfg, return );
 
     if( cfg )
     {
@@ -2143,7 +2199,7 @@ void PCB_EDIT_FRAME::SaveSettings( APP_SETTINGS_BASE* aCfg )
     PCB_BASE_FRAME::SaveSettings( aCfg );
 
     PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( aCfg );
-    wxASSERT( cfg );
+    wxCHECK2( cfg, return );
 
     if( cfg )
     {
@@ -2283,6 +2339,10 @@ void PCB_EDIT_FRAME::SetActiveLayer( PCB_LAYER_ID aLayer, bool aForceRedraw )
 
 void PCB_EDIT_FRAME::OnBoardLoaded()
 {
+    std::string sheetPath;
+    Kiway().ExpressMail( FRAME_SCH, MAIL_SCH_GET_CURRENT_SHEET, sheetPath, this );
+    SetLastSchematicSheetPath( KIID_PATH( wxString::FromUTF8( sheetPath ) ) );
+
     wxFileName fn( GetBoard()->GetFileName() );
 
     ENUM_MAP<PCB_LAYER_ID>& layerEnum = ENUM_MAP<PCB_LAYER_ID>::Instance();
@@ -2324,15 +2384,42 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
         // STEP sibling.  Leaves ambiguous cases for the infobar below.
         DIALOG_MIGRATE_3D_MODELS::AutoMigrateByFilename( this );
 
-        if( int unresolved = DIALOG_MIGRATE_3D_MODELS::CountUnresolvedWrlReferences( this ) )
-        {
-            wxString msg = _( "WRL 3D model could not be matched to equivalent STEP model." );
+        // The references left over: a same-named .wrl in the project folder is converted to STEP at once
+        // (3dshapes/<name>.step, one "Convert WRL 3D Models to STEP" commit; only model paths change).
+        wxString convertReport;
+        int      converted = 0;
 
-            if( unresolved > 1 )
-            {
-                msg = wxString::Format( _( "%d WRL 3D models could not be matched to equivalent STEP models." ),
-                                        unresolved );
-            }
+        if( !DIALOG_MIGRATE_3D_MODELS::UnresolvedWrlReferences( this ).empty() )
+            converted = DIALOG_MIGRATE_3D_MODELS::ConvertUnresolvedWrlModels( this, convertReport );
+
+        std::vector<wxString> unresolved = DIALOG_MIGRATE_3D_MODELS::UnresolvedWrlReferences( this );
+
+        if( unresolved.empty() && converted > 0 )
+        {
+            ShowInfoBarMsg( convertReport );
+        }
+        else if( !unresolved.empty() )
+        {
+            // name the models: a count alone leaves the person guessing which part has no STEP model
+            auto nameOf = []( const wxString& aRef ) { return wxFileName( aRef ).GetFullName(); };
+            wxString names = nameOf( unresolved[0] );
+
+            if( unresolved.size() == 2 )
+                names = wxString::Format( _( "%s and %s" ), names, nameOf( unresolved[1] ) );
+            else if( unresolved.size() > 2 )
+                names = wxString::Format( _( "%s, %s and %d more" ), names, nameOf( unresolved[1] ),
+                                          (int) unresolved.size() - 2 );
+
+            wxString msg = unresolved.size() == 1
+                    ? wxString::Format( _( "%s has no STEP model of the same name, and no .wrl file of that "
+                                           "name was found in the project folder to convert." ), names )
+                    : wxString::Format( _( "%s have no STEP models of the same names, and no .wrl files of "
+                                           "those names were found in the project folder to convert." ), names );
+
+            if( converted > 0 )
+                msg = ( converted == 1 ? _( "A WRL 3D model was converted to STEP." )
+                                       : wxString::Format( _( "%d WRL 3D models were converted to STEP." ), converted ) )
+                      + wxS( " " ) + msg;
 
             m_loadNoticeInfoBar->RemoveAllButtons();
             m_loadNoticeInfoBar->AddLink( _( "Show options" ),
@@ -2347,7 +2434,7 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
                             m_loadNoticeInfoBar->Dismiss();
                     } );
             m_loadNoticeInfoBar->AddCloseButton();
-            m_loadNoticeInfoBar->ShowMessageFor( msg, 10000, wxICON_INFORMATION );
+            m_loadNoticeInfoBar->ShowMessageFor( msg, 15000, wxICON_INFORMATION );
         }
     }
 
@@ -2391,7 +2478,7 @@ void PCB_EDIT_FRAME::OnBoardLoaded()
 
     // Sync the net inspector now we have connectivity calculated
     if( m_netInspectorPanel )
-        m_netInspectorPanel->OnBoardChanged();
+        m_netInspectorPanel->OnBoardChanged( true );
 
     // Display the loaded board:
     Zoom_Automatique( false );
@@ -2495,6 +2582,15 @@ void PCB_EDIT_FRAME::SetLastPath( LAST_PATH_TYPE aType, const wxString& aLastPat
 }
 
 
+bool PCB_EDIT_FRAME::HandleApiRequest( const std::string& aRequest, std::string& aResponse )
+{
+    if( !m_apiHandler )
+        return false;
+
+    return m_apiHandler->HandleInternalApiRequest( aRequest, aResponse );
+}
+
+
 void PCB_EDIT_FRAME::OnModify()
 {
     PCB_BASE_FRAME::OnModify();
@@ -2552,6 +2648,20 @@ void PCB_EDIT_FRAME::HardRedraw()
     std::vector<MSG_PANEL_ITEM> msg_list;
     GetBoard()->GetMsgPanelInfo( this, msg_list );
     SetMsgPanel( msg_list );
+}
+
+
+void PCB_EDIT_FRAME::UpdateWorkspacePill()
+{
+    if( !m_workspacePill )
+        return;
+
+    m_workspacePill->TrackProject( Prj().GetProjectFullName(),
+                                   Pgm().MdwFrameworkOrNull() != nullptr,
+                                   [this]()
+                                   {
+                                       return GetBoard()->GetFileName();
+                                   } );
 }
 
 
@@ -2770,7 +2880,7 @@ bool PCB_EDIT_FRAME::FetchNetlistFromSchematic( NETLIST& aNetlist, const wxStrin
     {
         DisplayErrorMessage( this, _( "Cannot update the PCB because PCB editor is opened in stand-alone mode. "
                                       "In order to create or update PCBs from schematics, you must launch the "
-                                      "KiCad project manager and create a project." ) );
+                                      "Junction project manager and create a project." ) );
         return false;       // Not in standalone mode
     }
 
@@ -2824,7 +2934,7 @@ bool PCB_EDIT_FRAME::FetchNetlistFromSchematic( NETLIST& aNetlist, const wxStrin
         wxString extra_info = e.Problem() + wxT( " : " ) + e.What() + wxT( " at " ) + e.Where();
 
         DisplayErrorMessage( this, _( "Received an error while reading netlist.  Please report this issue to "
-                                      "the KiCad team using the menu Help->Report Bug." ),
+                                      "the Junction team using the menu Help->Report Bug." ),
                              extra_info );
         return false;
     }
@@ -2913,6 +3023,7 @@ void PCB_EDIT_FRAME::CommonSettingsChanged( int aFlags )
 {
     PCB_BASE_EDIT_FRAME::CommonSettingsChanged( aFlags );
     m_appearancePanel->CommonSettingsChanged( aFlags );
+    UpdateWorkspacePill();
 
     PrepareLayerIndicator();
 

@@ -60,6 +60,8 @@ export interface InstalledPlugin {
 }
 
 export const ID_RE = /^[a-zA-Z][-_a-zA-Z0-9.]{0,98}[a-zA-Z0-9]$/;
+/** API_PLUGIN::IsValidIdentifier */
+export const API_ID_RE = /^[a-zA-Z]{2,}(\.([a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9]|[a-zA-Z0-9])){2,}$/;
 const SUB_ID_RE = /^[a-zA-Z][-_a-zA-Z0-9.]{0,48}[a-zA-Z0-9]$/;
 const TOOL_RE = /^[a-z][a-z0-9_]{1,40}$/;
 const HOST_RE = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(:\d{1,5})?$/;
@@ -98,6 +100,9 @@ export function validateManifest(m: any): string[] {
   const bad: string[] = [];
   if (!m || typeof m !== "object" || Array.isArray(m)) return ["plugin.json is not a JSON object"];
   if (!str(m.identifier, 100) || !ID_RE.test(m.identifier)) bad.push("identifier must look like com.example.my-plugin");
+  // common/api/api_plugin.cpp API_PLUGIN_CONFIG: past the schema, API_PLUGIN::IsValidIdentifier asks for a reverse-DNS
+  // name (a package from KiCad's repository keeps its PCM identifier and is not an API plugin)
+  else if (!isPython(m) && !API_ID_RE.test(m.identifier)) bad.push(`identifier '${m.identifier}' is invalid`);
   if (!str(m.name, 200)) bad.push("name is required (200 characters at most)");
   if (typeof m.description !== "string" || m.description.length > 500) bad.push("description is required (500 characters at most)");
   if (!m.runtime || typeof m.runtime !== "object") bad.push("runtime is required");

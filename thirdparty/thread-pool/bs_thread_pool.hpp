@@ -1416,6 +1416,13 @@ public:
     template <typename F>
     void detach_task(F&& task, const priority_t priority = 0)
     {
+#ifdef KICAD_SINGLE_THREAD_POOL
+        // Junction: a build without threads (the wasm engine in a plain web worker) runs each
+        // task where it is submitted; the futures callers wait on are ready when they get them.
+        (void) priority;
+        std::forward<F>(task)();
+        return;
+#endif
         {
             const std::scoped_lock tasks_lock(tasks_mutex);
             if constexpr (priority_enabled)
@@ -1901,11 +1908,18 @@ private:
         threads = std::make_unique<thread_t[]>(thread_count);
         {
             const std::scoped_lock tasks_lock(tasks_mutex);
+#ifdef KICAD_SINGLE_THREAD_POOL
+            tasks_running = 0;
+#else
             tasks_running = thread_count;
+#endif
 #ifndef __cpp_lib_jthread
             workers_running = true;
 #endif
         }
+#ifdef KICAD_SINGLE_THREAD_POOL
+        return; // no worker threads: detach_task() runs tasks inline
+#endif
         for (std::size_t i = 0; i < thread_count; ++i)
         {
             threads[i] = thread_t(
@@ -1935,8 +1949,10 @@ private:
             workers_running = false;
         }
         task_available_cv.notify_all();
+#ifndef KICAD_SINGLE_THREAD_POOL
         for (std::size_t i = 0; i < thread_count; ++i)
             threads[i].join();
+#endif
     }
 #endif
 

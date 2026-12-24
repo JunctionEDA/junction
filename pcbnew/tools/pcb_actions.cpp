@@ -1287,6 +1287,13 @@ TOOL_ACTION PCB_ACTIONS::createFootprint( TOOL_ACTION_ARGS()
         .Tooltip( _( "Create a new footprint using the Footprint Wizard" ) )
         .Icon( BITMAPS::module_wizard ) );
 
+TOOL_ACTION PCB_ACTIONS::createFootprintFromDatasheet( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.ModuleEditor.createFootprintFromDatasheet" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "New Footprint from Datasheet..." ) )
+        .Tooltip( _( "Create a footprint (and its symbol) from the package drawing and pin table of a datasheet PDF" ) )
+        .Icon( BITMAPS::datasheet ) );
+
 TOOL_ACTION PCB_ACTIONS::editFootprint( TOOL_ACTION_ARGS()
         .Name( "pcbnew.ModuleEditor.editFootprint" )
         .Scope( AS_GLOBAL )
@@ -1828,6 +1835,13 @@ TOOL_ACTION PCB_ACTIONS::collect3DModels( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Collect And Embed 3D Models" ) )
         .Tooltip( _( "Collect footprint 3D models and embed them into the board" ) )
         .Icon( BITMAPS::import3d ) );
+
+TOOL_ACTION PCB_ACTIONS::extract3DModels( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.EditorControl.extract3DModels" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Extract Embedded 3D Models" ) )
+        .Tooltip( _( "Write embedded 3D models to the project folder and link to them there" ) )
+        .Icon( BITMAPS::export3d ) );
 
 
 // Track & via size control
@@ -2663,6 +2677,187 @@ TOOL_ACTION PCB_ACTIONS::boardStatistics( TOOL_ACTION_ARGS()
         .Tooltip( _( "Shows board statistics" ) )
         .Icon( BITMAPS::editor ) );
 
+// Junction: the board analyses (pcbnew/analysis)
+TOOL_ACTION PCB_ACTIONS::signalIntegrity( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.signalIntegrity" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Signal Integrity..." ) )
+        .Tooltip( _( "Check the fast nets' reference planes, return vias and via stubs, and plan backdrills" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::powerIntegrity( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.powerIntegrity" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Power Integrity..." ) )
+        .Tooltip( _( "Solve a supply net's DC voltage drop and current density over its copper" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::thermalMap( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.thermalMap" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Thermal Map..." ) )
+        .Tooltip( _( "Solve the board's steady temperature from the parts' power and the rails' copper loss" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::thermal3d( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.thermal3d" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "3D Thermal Simulation..." ) )
+        .Tooltip( _( "Solve the board and its parts in 3D for their steady temperature: junctions, cases, thermal "
+                     "resistances and coupling" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::emSimulation( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.emSimulation" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "EM Simulation (openEMS)..." ) )
+        .Tooltip( _( "Check the antenna's match and the RF feed: the feed as transmission lines, the antenna in 3D "
+                     "with openEMS" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::manufacturingChecks( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.manufacturingChecks" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Manufacturing Checks..." ) )
+        .Tooltip( _( "Hold the board to a fab's standard process and check it for assembly (DFM and DFA)" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::clearanceMatrix( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.clearanceMatrix" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Clearance Matrix..." ) )
+        .Tooltip( _( "Set the clearance between every pair of net classes in one grid" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::offGridItems( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.offGridItems" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Off-Grid Items..." ) )
+        .Tooltip( _( "List the footprints, vias and track ends that are off the grid, and put them on it" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::alignToGrid( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.alignToGrid" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Align to Grid" ) )
+        .Tooltip( _( "Move the selected items onto the grid" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::reliabilityAnalysis( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.reliabilityAnalysis" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Reliability Analysis..." ) )
+        .Tooltip( _( "Predict the board's failure rate (FIT) and MTBF from its parts" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::designRuleSets( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.designRuleSets" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Design Rule Sets..." ) )
+        .Tooltip( _( "Group the custom rules into sets, check one set at a time or switch a set off" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::libraryDrift( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.libraryDrift" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Library Drift Report..." ) )
+        .Tooltip( _( "Compare every footprint of the board with its library at once" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::toggleLiveDrc( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.toggleLiveDrc" )
+        .Scope( AS_GLOBAL )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE )
+        .FriendlyName( _( "Live DRC" ) )
+        .Tooltip( _( "Check the design rules round each edit as you make it" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::printedElectronics( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.printedElectronics" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Printed Electronics..." ) )
+        .Tooltip( _( "Find crossings of inks on different layers and add the dielectric patches between them" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::panelize( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.panelize" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Panelize (Board Array)..." ) )
+        .Tooltip( _( "Repeat this board, and others, into a panel with rails, tabs, mouse bites or V-scores" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::alignHolesToCentres( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.alignHolesToCentres" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Align Vias and Holes to Part Centres" ) )
+        .Tooltip( _( "Move the selected vias and mounting holes onto the centre of the part they sit over, or of "
+                     "the selected part" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::testpointManager( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.testpointManager" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Testpoint Manager..." ) )
+        .Tooltip( _( "Which nets a test fixture or flying probe can reach, and one test point per net" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::enclosureFromBoard( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.enclosureFromBoard" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Enclosure from Board..." ) )
+        .Tooltip( _( "Make a two-part case that fits the board: standoffs at the mounting holes, openings for the "
+                     "connectors at the edge; export it as STEP or STL" ) )
+        .Icon( BITMAPS::export_step ) );
+
+TOOL_ACTION PCB_ACTIONS::reuseLayout( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.reuseLayout" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Reuse Past Layout..." ) )
+        .Tooltip( _( "Place the selected chip's decoupling capacitors, crystal and other small parts as they were "
+                     "placed round the same chip on another board, with their tracks and vias" ) )
+        .Icon( BITMAPS::copy ) );
+
+TOOL_ACTION PCB_ACTIONS::layoutCandidates( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.layoutCandidates" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Layout Candidates..." ) )
+        .Tooltip( _( "Run Auto Place several ways, compare the results side by side by the length left to route, "
+                     "crossings and congestion, apply one or save them as branches" ) )
+        .Icon( BITMAPS::mode_module ) );
+
+TOOL_ACTION PCB_ACTIONS::optimizeSwaps( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.optimizeSwaps" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Optimize Pin and Gate Swaps..." ) )
+        .Tooltip( _( "Let swappable pins and gates take the nets that keep the connections shortest" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::autoplaceFootprints( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.autoplaceFootprints" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Auto Place Footprints..." ) )
+        .Tooltip( _( "Lay the footprints out in functional groups where their connections are shortest" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::constraintManager( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.constraintManager" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Constraint Manager..." ) )
+        .Tooltip( _( "Every rule of the board in one spreadsheet, with match groups and the measured values" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::requirements( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.requirements" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Requirements..." ) )
+        .Tooltip( _( "The project's requirements, linked to parts, nets, rules and documents" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::vendorBom( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.vendorBom" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Bill of Materials with Vendor Prices..." ) )
+        .Tooltip( _( "The board's parts as order lines with vendor stock, prices, checks and supply risk" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::vendorLibraries( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.vendorLibraries" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Part Libraries..." ) )
+        .Tooltip( _( "Your saved vendor part libraries and the project's: place, add, share and export parts" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::bodyClearance( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.bodyClearance" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "3D Body Clearance..." ) )
+        .Tooltip( _( "Check the parts' 3D bodies against each other, flat and with a rigid-flex board folded" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::arInspect( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.arInspect" )
+        .Scope( AS_GLOBAL )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE )
+        .FriendlyName( _( "AR Inspect" ) )
+        .Tooltip( _( "Draw the board over a photo or the live camera of the real board, to find parts and nets "
+                     "at the bench" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::inspectClearance( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InspectionTool.InspectClearance" )
         .Scope( AS_GLOBAL )
@@ -3114,6 +3309,103 @@ TOOL_ACTION PCB_ACTIONS::routerSettingsDialog( TOOL_ACTION_ARGS()
         .Tooltip( _( "Open Interactive Router settings" ) )
         .Icon( BITMAPS::tools ) );
 
+TOOL_ACTION PCB_ACTIONS::autoroute( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.autoroute" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Autoroute..." ) )
+        .Tooltip( _( "Route the unrouted connections of the board, or of the selection, within the design rules" ) )
+        .Icon( BITMAPS::ps_router ) );
+
+TOOL_ACTION PCB_ACTIONS::routePlanner( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.routePlanner" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Route Planner..." ) )
+        .Tooltip( _( "Plan the open connections before routing them: the order, each one's corridor, what blocks them and where the board is congested" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::mainPathView( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.mainPathView" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Main Path View..." ) )
+        .Tooltip( _( "Show only the connections between the main devices, with the small parts folded away, or the supply rails and what they feed" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::fanoutBga( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.fanoutBga" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Fanout BGA..." ) )
+        .Tooltip( _( "Give every ball of a grid array a dogbone to a via between the balls" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::retraceSelected( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.retraceSelected" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Retrace..." ) )
+        .Tooltip( _( "Fit the routed tracks to the rules as they stand now: widths and pair gaps, keeping each path" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::assignNetTool( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.assignNetTool" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Assign Net by Clicking" ) )
+        .Tooltip( _( "Take a net from a pad, track, via or zone, then click copper to put it on that net" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::sketchRoute( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.sketchRoute" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Sketch Route" ) )
+        .Tooltip( _( "Draw a rough line and the tracks follow it: the selected nets, or the connections at its ends" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::routeBus( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.routeBus" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Route Bus" ) )
+        .Tooltip( _( "Route the selected nets side by side along a line you draw, evenly spaced" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::activeRoute( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.activeRoute" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_SHIFT + 'A' )
+        .FriendlyName( _( "ActiveRoute" ) )
+        .Tooltip( _( "Route the selected connections at once, buses side by side; with nothing selected, click the "
+                     "ratsnest lines to route or drag a line across them" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::activeRouteGuide( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.activeRouteGuide" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "ActiveRoute Along a Guide" ) )
+        .Tooltip( _( "Pick connections as for ActiveRoute, then draw the guide they follow" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::activeRouteSettings( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.activeRouteSettings" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "ActiveRoute Settings..." ) )
+        .Tooltip( _( "The layers ActiveRoute may use, whether it may place vias, and the gap between tracks of a group" ) ) );
+
+TOOL_ACTION PCB_ACTIONS::routeMultiple( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.routeMultiple" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Route Multiple Tracks" ) )
+        .Tooltip( _( "Route the selected pads or track ends together: the tracks follow the cursor side by side, "
+                     "corner by corner" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::sketchPlace( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.sketchPlace" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Sketch Placement..." ) )
+        .Tooltip( _( "Spread the selected footprints along a line you draw, or pack them inside a loop" ) )
+        .Flags( AF_ACTIVATE ) );
+
+TOOL_ACTION PCB_ACTIONS::tuneMatchGroup( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.RoutePlans.tuneMatchGroup" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Tune Match Group..." ) )
+        .Tooltip( _( "Tune a whole match group of the Constraint Manager at once: meanders for every member short "
+                     "of the target, pairs as pairs, then their phase" ) )
+        .Icon( BITMAPS::ps_tune_length ) );
+
 TOOL_ACTION PCB_ACTIONS::routerDiffPairDialog( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveRouter.DiffPairDialog" )
         .Scope( AS_GLOBAL )
@@ -3449,8 +3741,8 @@ TOOL_ACTION PCB_ACTIONS::placeSubGrid( TOOL_ACTION_ARGS()
 TOOL_ACTION PCB_ACTIONS::collabStartSession( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Collab.startSession" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Start Collaboration Session..." ) )
-        .Tooltip( _( "Upload this project to the collaboration server and copy a share link" ) )
+        .FriendlyName( _( "Add Collaborators..." ) )
+        .Tooltip( _( "Put this project online and copy an invite link, so others can design it with you live" ) )
         .Icon( BITMAPS::library_archive ) );
 
 TOOL_ACTION PCB_ACTIONS::collabJoinSession( TOOL_ACTION_ARGS()
@@ -3487,8 +3779,8 @@ TOOL_ACTION PCB_ACTIONS::collabHistory( TOOL_ACTION_ARGS()
 TOOL_ACTION PCB_ACTIONS::collabCopyLink( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Collab.copyLink" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Copy Share Link" ) )
-        .Tooltip( _( "Copy an invite link for the current collaboration session" ) ) );
+        .FriendlyName( _( "Copy Invite Link" ) )
+        .Tooltip( _( "Copy a link that lets someone join this shared project" ) ) );
 
 TOOL_ACTION PCB_ACTIONS::collabVendorParts( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Collab.vendorParts" )

@@ -30,8 +30,14 @@
 #include "board_stackup.h"
 #include "stackup_predefined_prms.h"
 #include "dielectric_material.h"
+#include "fab_stackups.h"
+#include <map>
 
 class wxBitmapComboBox;
+class wxHyperlinkCtrl;
+class wxStaticBoxSizer;
+class wxWrapSizer;
+class wxRadioButton;
 class PANEL_SETUP_LAYERS;
 class PANEL_SETUP_BOARD_FINISH;
 
@@ -264,6 +270,50 @@ private:
     static std::pair<double, FREQ_UNITS> normaliseFrequency( double aFreq );
 
 private:
+    /**
+     * Manufacturer stackups (Junction): the box above the stackup grid with the fab, the board type and one dropdown
+     * per order option (layers, thickness, copper weights, residual copper, material, stackup), like the fab's order
+     * page.  Each dropdown offers only the values a published stackup has, and Apply replaces the whole stack with
+     * the stackup they resolve to.  Same data as the web editor (fab_stackups_data.h is generated from it).
+     */
+    void buildFabStackupsBox();
+    void showFabOptions();
+    void onFabApply( wxCommandEvent& aEvent );
+    void relayoutFab();
+    std::string fabVendor() const;
+    std::string fabType() const;
+
+    wxStaticBoxSizer*  m_fabBox = nullptr;
+    wxStaticText*      m_fabVendorLabel = nullptr;
+    wxStaticText*      m_fabTypeLabel = nullptr;
+    wxChoice*          m_fabVendor = nullptr;
+    wxChoice*          m_fabType = nullptr;
+    wxBoxSizer*        m_fabSource = nullptr;              // the Stackup: choice, and the applied stackup's line
+    wxRadioButton*     m_fabSrcManufacturer = nullptr;
+    wxRadioButton*     m_fabSrcCustom = nullptr;
+    wxWrapSizer*       m_fabGrid = nullptr;            // label + dropdown pairs, wrapping in a narrow dialog
+    wxBoxSizer*        m_fabColors = nullptr;
+    wxBoxSizer*        m_fabActions = nullptr;
+    wxBitmapComboBox*  m_fabMaskColor = nullptr;
+    wxBitmapComboBox*  m_fabSilkColor = nullptr;
+    wxBitmapComboBox*  m_fabCoverlayColor = nullptr;
+    wxButton*          m_fabApply = nullptr;
+    wxHyperlinkCtrl*   m_fabSpecs = nullptr;
+    wxStaticText*      m_fabHint = nullptr;
+    wxStaticText*      m_fabNote = nullptr;
+    std::vector<wxWindow*>             m_fabOptionWindows;
+    std::map<std::string, std::string> m_fabPicks;     // the order options chosen so far
+    const FAB_STACKUPS::BUILD*         m_fabBuild = nullptr;
+    // Stackup source, kept in the project file as junction.fab_stackup (the web editor's key): a manufacturer's
+    // stackup (m_fabApplied, folded to one line with Change... until reopened) or a custom one (picker hidden)
+    bool                               m_fabCustom = true;
+    bool                               m_fabOpen = true;
+    bool                               m_fabSourceTouched = false;
+    int                                m_fabLastWidth = -1;
+    const FAB_STACKUPS::BUILD*         m_fabApplied = nullptr;
+    const FAB_STACKUPS::BUILD*         m_fabFlexPending = nullptr;  // rigid-flex build applied: its flex part is
+                                                                     //   written to the project file on OK
+
     BOARD_STACKUP       m_stackup;
     PANEL_SETUP_LAYERS* m_panelLayers;      // The associated PANEL_SETUP_LAYERS, to know enabled
                                             //   layers and copper layer names

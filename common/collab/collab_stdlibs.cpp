@@ -33,6 +33,7 @@
 #include <wx/filename.h>
 #include <wx/intl.h>
 #include <wx/uri.h>
+#include <wx/time.h>
 #include <wx/utils.h>
 #include <wx/wfstream.h>
 #include <wx/zipstrm.h>
@@ -47,6 +48,7 @@
 #include <pgm_base.h>
 #include <settings/common_settings.h>
 #include <settings/environment.h>
+#include <startwizard/startwizard_provider_libraries.h>
 
 
 namespace
@@ -690,10 +692,9 @@ wxString unpack( const ARCHIVE& aArchive, const wxString& aZip, const wxString& 
 
 bool COLLAB_STDLIBS::Needed()
 {
-    wxFileName symbols;
-    symbols.AssignDir( PATHS::GetStockSymbolsPath() );
-
-    return !symbols.DirExists();
+    // None at all, or only an installed KiCad older than 10 (used meanwhile, see
+    // PATHS::GetStockEDALibraryPath()).
+    return PATHS::GetStockLibraryVersion() < 10;
 }
 
 
@@ -1058,11 +1059,17 @@ void COLLAB_STDLIBS::Activate()
         Pgm().SetLocalEnvVariables();
     }
 
+    // Tables that list another version's standard libraries, or are chained to another
+    // install's table (imported from an older KiCad, or written while its libraries stood in
+    // for these), follow the libraries to where they are now.
+    LIBRARY_MANAGER& manager = Pgm().GetLibraryManager();
+
+    STARTWIZARD_PROVIDER_LIBRARIES::MigrateGlobalTables();
+    manager.LoadGlobalTables();
+
     // A global table written while there were no libraries is an empty list: give it the
     // standard set now.  A table that already lists libraries of the user's own keeps them and
     // gets the standard set added when it is not in it yet.
-    LIBRARY_MANAGER& manager = Pgm().GetLibraryManager();
-
     for( LIBRARY_TABLE_TYPE type : { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } )
     {
         if( !wxFileName( LIBRARY_MANAGER::StockTablePath( type ) ).IsFileReadable() )

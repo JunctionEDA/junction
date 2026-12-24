@@ -16,6 +16,8 @@ export interface TextEffects {
   face?: string;
   /** (effects (font (color r g b a))): EDA_TEXT::GetTextColor as css, absent when COLOR4D::UNSPECIFIED (alpha 0) */
   color?: string;
+  /** (effects (font (line_spacing n))): EDA_TEXT::GetLineSpacing, absent when 1 */
+  lineSpacing?: number;
 }
 
 /** A centre / radius / start and end angle arc through three points (arcFrom3). */
@@ -47,6 +49,8 @@ export type GeomFlags = {
   noStroke?: boolean;
   /** a filled sector (arcs: the via hole halves); read off circles too */
   pie?: boolean;
+  /** a pie half of a via hole: the copper layer whose colour it shows (the painter maps it through the live theme) */
+  holeLayer?: string;
   cap?: string;
   dash?: boolean; dashType?: string;
   /** opacity the painters multiply in */
@@ -55,6 +59,22 @@ export type GeomFlags = {
   track?: boolean; via?: boolean; hole?: boolean; npth?: boolean; point?: boolean;
   /** a via's ring: its size, type, layer pair, and whether it carries the net label; a via hole's plating ring (circles only) */
   viaSize?: number; viaType?: string; viaLayers?: string[]; viaLabel?: boolean; wallR?: number; wallColor?: string;
+  /** a via's solder mask opening; the copper layers a via's hole crosses */
+  viaMask?: boolean; viaSpan?: string[];
+  /** a via ring / pad copper shape on a layer its padstack drops where nothing connects (FlashLayer, remove_unused_layers) */
+  unusedLayer?: boolean;
+  /** a backdrill or post-machining indicator (dashed circle) */
+  indicator?: boolean;
+  /** a pad copper shape or hole: the pad is on a front / back layer (LAYER_FOOTPRINTS_FR / BK decide it) */
+  padFront?: boolean; padBack?: boolean;
+  /** a shape's solder mask opening (a copy on the mask layer), a PCB_SHAPE's geometry, a copper graphic segment with a net */
+  maskCopy?: boolean; gfxShape?: boolean; netSeg?: boolean;
+  /** a hatch line of a shape's hatched fill */
+  hatchLine?: boolean;
+  /** a footprint text whose raw text is ${REFERENCE} / ${VALUE} */
+  varRole?: string;
+  /** a rule area's outline */
+  ruleArea?: boolean; /** a track's solder mask opening */ trackMask?: boolean;
   /** a primitive of a footprint pad, its index among the footprint's pads, number, type and net name */
   pad?: boolean; padIndex?: number; padNumber?: string; padType?: string; netName?: string;
   /** a board graphic that also opens the solder mask, and its margin (plotting) */
@@ -63,6 +83,12 @@ export type GeomFlags = {
   noBox?: boolean;
   /** a pad label, and which one: the net name or the number */
   padText?: boolean; padNet?: boolean; padNum?: boolean;
+  /** a pad label on LAYER_PAD_NETNAMES (several copper layers): NETNAMES_LAYER_ID_START's colour, never inverted */
+  padPth?: boolean;
+  /** pad labels: the two-line layout (number and net), whether the pad has both, whether its net label is the "x" / "*" mark */
+  padPair?: boolean; padBoth?: boolean; padMark?: boolean;
+  /** a pad label: the index of its pad among the footprint's pads */
+  labelPad?: number;
   /** the points of a polygon (PolyGeom; optional on the others, which some readers probe for) */
   pts?: Pt[];
   zoneFill?: boolean; zoneOutline?: boolean; teardrop?: boolean; zoneUnfilled?: boolean; zoneClearance?: number; zoneHatch?: boolean;
@@ -70,16 +96,24 @@ export type GeomFlags = {
   field?: string;
   /** a hidden field kept for the showHiddenText option */
   hiddenText?: boolean;
+  /** a hidden net label's own text / flag (effects hide): drawn in LAYER_HIDDEN under show_hidden_fields, else not at all */
+  hiddenLabel?: boolean;
+  /** a hidden schematic field: the colour it is drawn in when forced visible (EDA_ITEM::SetForceVisible, Find) */
+  shownColor?: string;
   /** pcbnew group membership (render's group numbers) */
   group?: number[] | number;
   fp?: string;
   id?: string;
+  /** a footprint graphic's primitive: the uuid of the fp_* child that drew it */
+  fpChild?: string;
   /** painter caches on the record, rebuilt with the geometry: its Path2D, its box (render's per-geometry cull) */
   _p?: Path2D | null; _bb?: Box | null;
   /** the pin (number, or sheet pin name) a primitive of a symbol / sheet draws: a net highlight brightens single pins */
   pinNo?: string;
   /** a schematic's excluded-from-simulation marker (drawn under markSimExclusions) */
   simMarker?: boolean;
+  /** schematic: the colour of the wide net class highlight pass under this wire / bus / bus entry (render.ts netStyled) */
+  ncColor?: string | null;
   /** a PCB_DIMENSION_BASE's lines and text: the sketch graphics mode draws them as hairlines (PCB_PAINTER outline_mode) */
   dim?: boolean;
   /** hatch fill lines: no selection shadow of their own */
@@ -87,7 +121,11 @@ export type GeomFlags = {
 };
 
 export type LineGeom = GeomFlags & { t: "line"; x1: number; y1: number; x2: number; y2: number };
-export type PolyGeom = GeomFlags & { t: "poly"; pts: Pt[]; close?: boolean };
+/**
+ * dashBreaks: the vertices where a dashed outline restarts its pattern (STROKE_PARAMS::Stroke strokes the SHAPE_SEGMENTs and
+ * SHAPE_ARCs of EDA_SHAPE::MakeEffectiveShapes one by one); without it the pattern runs on across the vertices (a line chain).
+ */
+export type PolyGeom = GeomFlags & { t: "poly"; pts: Pt[]; close?: boolean; dashBreaks?: number[] };
 export type RectGeom = GeomFlags & { t: "rect"; x: number; y: number; h: number; wd?: number; rot?: number };
 export type CircleGeom = GeomFlags & { t: "circle"; x: number; y: number; r: number };
 export type ArcGeom = GeomFlags & { t: "arc"; x: number; y: number; r: number; a0: number; a1: number; anticlockwise: boolean };
@@ -96,9 +134,13 @@ export type PadGeom = GeomFlags & { t: "pad"; x: number; y: number; h: number; r
 export type TextGeom = GeomFlags & {
   t: "text"; x: number; y: number; text: string; bars?: [number, number][] | null; size: number; rot: number; h: string; v: string;
   sizeX?: number; bold?: boolean; italic?: boolean; mirror?: boolean; face?: string;
+  /** EDA_TEXT::GetLineSpacing: the interline of a multi-line text is multiplied by it (1 when absent) */
+  lineSpacing?: number;
   /** the marked-up source: the stroke painter lays out ~{} _{} ^{} itself */
   raw?: string;
   multiline?: boolean; knockout?: boolean | number[]; layoutW?: number;
+  /** a later line (1, 2, …) of a multi-line text: it belongs to the record of line 0 before it (one EDA_TEXT box) */
+  lineNo?: number;
   padMin?: number; padLayers?: string[]; minPx?: number;
   /** an outline-font text's stored render cache (board coordinates) and where the text was when it was noted */
   outline?: { node: SNode; x: number; y: number; rot: number; shown: string; upright?: boolean };
@@ -117,7 +159,7 @@ export type ImageGeom = GeomFlags & { t: "image"; x: number; y: number; h: numbe
   entry: ImageEntry; pxMm: number; scale: number; opacity?: number };
 
 /** A decoded image (tables-images imageEntry): its data URL, pixel size and PPI, and the bitmap once it loads. */
-export interface ImageEntry { key: string; id: string; url: string; mime: string; w: number; h: number; ppi: number; img: HTMLImageElement | null; loaded: boolean; failed: boolean }
+export interface ImageEntry { key: string; id: string; url: string; mime: string; w: number; h: number; ppi: number; legacyPpi?: number; img: HTMLImageElement | null; loaded: boolean; failed: boolean }
 
 /** One primitive of an item's geometry. */
 export type Geom = LineGeom | PolyGeom | RectGeom | CircleGeom | ArcGeom | PadGeom | TextGeom | ImageGeom;
@@ -131,19 +173,27 @@ export interface Item extends Omit<KItem, "geom" | "hiddenGeom" | "bbox"> {
   bbox: Box | null;
   /** the schematic theme its geometry was built under */
   schTheme?: string;
+  /** the hatched shapes among its geometry, for the knockouts (geom-pcb.ts ensureHatchKnockouts) */
+  hatchSrcs?: { outline: Pt[]; type: string; w: number; color: string; layer: string; z: number }[];
   /** the font generation (outline-text.ts FONT_GEN) its outline-font text was laid out under; undefined without any */
   fontGen?: number;
   /** a board outline item (Edge.Cuts) */
   edge?: boolean;
   unit?: number; page?: string; net?: number; scale?: number; viaType?: string;
+  /** a via or plated pad with copper layers it may leave out where nothing connects (geoms tagged unusedLayer) */
+  unusedFlash?: boolean;
 }
 
 /** The drawing-sheet context the title block resolves (sheet.ts sheetTextVars). */
 export interface SheetContext {
   page: Pt; paper?: string; portrait?: boolean; titleBlock?: Record<string, string>; pageNumber?: string; sheetCount?: number;
-  fileName?: string; filePath?: string; fileRoot?: string; sheetName?: string; sheetPath?: string; projectName?: string;
+  fileName?: string; filePath?: string; fileRoot?: string; sheetName?: string; sheetPath?: string; projectName?: string; vcsHash?: string; vcsShortHash?: string;
   projectVars?: Record<string, string> | null; kicadVersion?: string; sheetLayer?: string; sheetVars?: Record<string, string> | null;
   isFirstPage?: boolean;
+  /** the displayed sheet instance's path ("/<root uuid>/<sheet uuid>…"): the symbols show that instance's reference and unit */
+  instancePath?: string | null;
+  /** the project's field name templates: a ${NAME} of one a symbol lacks reads as empty */
+  templateFieldNames?: string[] | null;
   /** the session's current design variant (${VARIANT}, empty for the default) and its description (${VARIANT_DESC}) */
   variantName?: string; variantDesc?: string;
   /** the document's own (kicad_wks …), parsed; null for KiCad's built-in sheet */
@@ -162,6 +212,8 @@ export interface Doc extends Omit<KDoc, "items" | "bbox" | "page">, SheetContext
   bbox: Box | null;
   page: Pt;
   schTheme?: string;
+  /** the geometry generation its hatch knockouts were worked out at (geom-pcb.ts ensureHatchKnockouts) */
+  hatchSig?: string;
   /** the font generation its items were last brought up to (geom.ts ensureFontGeom) */
   fontGen?: number;
   version: number;
@@ -170,12 +222,17 @@ export interface Doc extends Omit<KDoc, "items" | "bbox" | "page">, SheetContext
   stackup?: SNode | null;
   /** the board file's (setup …) and (general …) sections as they stand (a stackup edit starts from them) */
   setupNode?: SNode | null; generalNode?: SNode | null;
+  /** a board's (net_chains …): the nets' chains and terminal pads (canvas/net-chains.ts parseBoardChains) */
+  netChainsNode?: SNode | null;
+  /** the board's (property "k" "v") entries (BOARD::m_properties) */ boardProperties?: Record<string, string>;
   /** board net name -> code (geom-pcb netCode), and the last code handed out */
   netCodes?: Map<string, number>; netSeq?: number;
   /** schematic settings the app reads from the project (junction size …) */
   schSettings?: { junctionDiameter?: number; [k: string]: unknown } | null;
   path?: string;
   /** the file's top-level (embedded_files …), as read */
+  /** (embedded_fonts yes|no): the board's or the root schematic's GetAreFontsEmbedded() */
+  embeddedFonts?: boolean;
   embeddedFiles?: SNode | null;
   /** a library footprint open in the Footprint Editor (footprint-doc.ts): its header and what it was read from */
   fpEditor?: boolean; fpState?: import("./footprint-doc").FpDocState;
@@ -238,12 +295,18 @@ export interface RatsLine { net: number; name?: string; a: number[] | null; b: n
 export interface ObjectsOpt { hide?: Set<string>; show?: Set<string>; opacity?: Record<string, number> }
 /** render()'s options (see its comment for each). */
 export interface RenderOpts {
-  hidden?: Set<string>; grid?: number; gridStyle?: string; gridMinSpacing?: number; gridLineWidth?: number; gridShowMajor?: boolean; gridOrigin?: number[] | null; gridColor?: string;
+  hidden?: Set<string>; grid?: number; /** the grid's Y pitch (grid is X); grid when absent */ gridY?: number; gridStyle?: string; gridMinSpacing?: number; gridLineWidth?: number; gridShowMajor?: boolean; gridOrigin?: number[] | null; gridColor?: string;
   gridAxes?: boolean; gridAxesColor?: string; frame?: boolean;
+  /** pcbnew: m_ForceShowFieldsWhenFPSelected (on unless false); m_UseViaColorForNormalTHPadstacks */
+  forceShowFields?: boolean; viaColorForTHPads?: boolean;
   /** board: the grid items (PCB_GRID_ITEM, Appearance ▸ Grids, LAYER_SUBGRIDS); false hides them; their colour */
   subgrids?: boolean; gridItemColor?: string;
   selected?: Set<string> | null; highlight?: Set<string> | null; lockedIds?: Set<string> | null;
-  showHiddenPins?: boolean; showHiddenText?: boolean; /** eeschema's View > Show Hidden Fields (not pcbnew's hidden text) */ showHiddenFields?: boolean; zoneOutline?: boolean; padNumbers?: boolean;
+  /** LAYER_CONSTRAINT_SHADOW (PCB_RENDER_SETTINGS::SetConstrainedItems / SetHighlightedConstraintMembers): the items a geometric
+   *  constraint binds, and the selected constraint's members drawn brighter with twice the margin */
+  constrainedIds?: Set<string> | null; constraintHighlightIds?: Set<string> | null;
+  /** schematic items brightened by a cross-probe (EDA_ITEM::IsBrightened), named as `highlight` names them */ schBrightened?: Set<string> | null;
+  showHiddenPins?: boolean; showHiddenText?: boolean; /** eeschema's View > Show Hidden Fields (not pcbnew's hidden text) */ showHiddenFields?: boolean; /** "id#field:Name" of hidden schematic fields drawn as if shown (EDA_ITEM::SetForceVisible: Find's matches) */ forceVisible?: Set<string> | null; zoneOutline?: boolean; padNumbers?: boolean;
   /** GetShowPageLimits (m_ShowPageLimits / eeschema's show_page_limits): the paper outline; on unless false */ pageLimits?: boolean;
   /** PCB_VIEWERS_SETTINGS_BASE m_ViewersDisplay.m_DisplayGraphicsFill / m_DisplayTextFill off (View > Sketch Graphic Items, Sketch Text Items) */ sketchGraphics?: boolean; sketchText?: boolean;
   /** PCB_DISPLAY_OPTIONS m_RatsnestThickness: the ratsnest line width in pixels (0.5) */ ratsnestThickness?: number;
@@ -260,8 +323,25 @@ export interface RenderOpts {
   /** board: the entered group's member ids; everything else is drawn at outsideGroupOpacity */
   enteredGroup?: Set<string> | null; outsideGroupOpacity?: number;
   ids?: Set<string> | string[] | null; skip?: Set<string> | null;
-  netColors?: Map<number, string> | null; netNames?: boolean; netNamesMode?: number; zoneFill?: boolean; flip?: boolean;
+  /**
+   * ours: told, as the pass goes, which slot of the drawing order and which item what is drawn next belongs to: `z` and
+   * `phase` place it (a layer's own pass, its net names, the ratsnest over it …), `owner` is the item ("" for what no one
+   * item draws: the sheet, the ratsnest, the markers).  The WebGL board keeps an item's drawing by it (gl-board.ts).
+   */
+  trace?: ((z: number, phase: number, owner: string, lit: boolean) => void) | null;
+  /**
+   * ours, with trace: a highlight brightens what it names but leaves the rest its own colour (the WebGL board darkens
+   * that itself, so a highlight that comes or goes changes only the items it names); `lit` tells which is which
+   */
+  highlightNoDark?: boolean;
+  /** ours: a track pattern ("stripes", "dashes", "dots") by item id, drawn over the track (Appearance > Nets) */
+  netPatterns?: Map<string, string> | null;
+  /** ours: draw order within a layer, item id → rank (canvas/draw-order.ts) */
+  drawOrder?: Map<string, number> | null;
+  netColors?: Map<number, string> | null; netNames?: boolean; netNamesMode?: number; zoneFill?: boolean; flip?: boolean; viewRot?: number; viewRotAt?: number[] | null;
   ratsnest?: RatsLine[] | null; ratsnestNets?: Set<number> | null; markers?: Marker[] | null;
+  /** board: the editor's live ratsnest (RATSNEST_VIEW_ITEM), its lines by colour, drawn in the LAYER_RATSNEST slot; `thickness` in pixels */
+  liveRatsnest?: { batches: { color: string; lines: { a: number[]; b: number[] }[] }[]; curved: boolean; thickness: number } | null;
   layerColors?: Map<string, string> | null; objects?: ObjectsOpt | null;
   /** Appearance > Objects colours the user changed (ratsnest, drcWarnings, drcErrors, drcExclusions, anchors, boardArea, drawingSheet, grid) */
   objectColors?: Record<string, string> | null;
@@ -283,11 +363,30 @@ export interface RenderOpts {
   moving?: Set<string> | null;
   /** schematic View-menu display options (EESCHEMA_SETTINGS appearance) */
   showDirectiveLabels?: boolean; markSimExclusions?: boolean; showErcErrors?: boolean; showErcWarnings?: boolean; showErcExclusions?: boolean;
+  /** schematic: EESCHEMA_SETTINGS selection.selection_thickness / highlight_thickness (3 / 2), fill_shapes (off) and draw_selected_children (on) */
+  selThickness?: number; hlThickness?: number; selFill?: boolean; selChildren?: boolean;
+  /** schematic: the entered group's id (SCH_GROUP::IsEntered: its box is drawn) */
+  schEnteredGroup?: string | null;
+  /** schematic: each connected item's effective net class style, by item id (colour, wire / bus width in mm, line style) */
+  schNetStyle?: Map<string, SchNetStyle> | null;
+  /** schematic: the highlighted net chain (SCH_PAINTER): its wires tinted in the chain's colour, and the terminal pins'
+   *  circles ("symbolId#pin:<number>" at x, y mm; the chain's colour, null for the brightened pin colour Brightened( 0.5 )) */
+  schNetChain?: { wires: Map<string, string>; terminals: { key: string; x: number; y: number; color: string | null }[] } | null;
+  /** board: PCB_PAINTER's highlighted net chain (m_highlightedNetChain): the net codes of its nets and its colour override
+   *  (BOARD::GetNetChainColor, null when the board has none); `terminals`: the terminal pads (by uuid) of the highlighted
+   *  nets, true when the pad's net is on the highlighted chain */
+  pcbNetChain?: { nets: Set<number>; color: string | null; terminals: Map<string, boolean> } | null;
+  /** schematic: selection.highlight_netclass_colors: wires in the layer colour over a wider translucent pass in the class colour (thickness in mils, alpha 0..1) */
+  netclassHighlight?: { thickness: number; alpha: number } | null;
 }
+/** NETCLASS::GetSchematicColor / GetWireWidth / GetBusWidth / GetLineStyle of an item's effective net class. */
+export interface SchNetStyle { color?: string | null; wireWidth?: number; busWidth?: number; dashType?: string | null }
 /** renderSvg / renderPng options: render()'s, plus the export area and format. */
 export interface ExportOpts extends RenderOpts {
   /** the schematic colour theme to export in (KiCad Default unless given) */
   colorTheme?: string;
+  /** a board colour theme's board namespace to export a board PNG in (KiCad Default unless given) */
+  boardColors?: Record<string, string> | null;
   /** [x0, y0, x1, y1] mm: the export area */
   bbox?: number[] | null;
   /** mm around the area */

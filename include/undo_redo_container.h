@@ -66,7 +66,8 @@ enum class UNDO_REDO {
     GRIDORIGIN,         // origin changed (like CHANGED, contains the origin and a copy)
     PAGESETTINGS,       // page settings or title block changes
     REPEAT_ITEM,        // storage entry for the editor's global repeatItems list
-    VARIANTS            // one or more variants were added, deleted, or changed
+    VARIANTS,           // one or more variants were added, deleted, or changed
+    EMBEDDED_FILES      // files removed from or restored to the board's own embedded files
 };
 
 
@@ -91,6 +92,15 @@ public:
 
     KIID GetGroupId() const { return m_groupId; }
     std::vector<KIID> GetGroupMembers() const { return m_groupMembers; }
+
+    /**
+     * Replace the group state recorded from the item or its link.
+     */
+    void SetGroupState( const KIID& aGroupId, const std::vector<KIID>& aGroupMembers )
+    {
+        m_groupId = aGroupId;
+        m_groupMembers = aGroupMembers;
+    }
 
     BASE_SCREEN* GetScreen() const { return m_screen; }
 

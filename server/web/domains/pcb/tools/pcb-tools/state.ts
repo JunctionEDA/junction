@@ -1,13 +1,18 @@
 // pcb-tools/state.ts — the module state S, the canvas API K and the constants every section shares.
 import type { PcbCanvasApi, PcbCtx, PcbState } from "./types";
+import { SEXPR_BOARD_FILE_VERSION } from "../../canvas/format-version";
 import { root } from "../root";
 import { ensureDom } from "./dom";
 
 export let K = root.KiCadCanvas as PcbCanvasApi;                 // re-bound from ctx.K on every hook
 export const WIDTHS = [0.2, 0.25, 0.3, 0.5, 0.8, 1.0];
 export const HL = "#FFB43A", VIA = "#ECECEC", DEL = "#FF5C5C";
-export const ANCHOR = "rgb(255, 38, 226)";   // LAYER_ANCHOR (builtin_color_themes.h): the snap guides
-export const RATSNEST = "rgba(0, 248, 255, 0.35)";   // LAYER_RATSNEST (builtin_color_themes.h)
+/** A GAL colour of the live board colour theme (canvas colors.ts), KiCad Default's `dflt` without the canvas. */
+export function themeColor(key: string, dflt: string): string { return K && typeof K.boardColor === "function" ? K.boardColor(key) : dflt; }
+/** LAYER_ANCHOR of the live theme (KiCad Default rgb(255, 38, 226)): the snap guides. */
+export function anchorColor(): string { return themeColor("anchor", "rgb(255, 38, 226)"); }
+/** LAYER_RATSNEST of the live theme (KiCad Default rgba(0, 248, 255, 0.35)). */
+export function ratsnestColor(): string { return themeColor("ratsnest", "rgba(0, 248, 255, 0.35)"); }
 // the router's preview colours: the ratsnest Brightened(0.8) with alpha + 0.4 for the routed net, Brightened(0.5) for
 // the leading line from the head (DisplayRatline), and DARKDARKGRAY clearance halos
 export const RATSNEST_BRIGHT = "rgba(204, 250, 255, 0.575)", RATSNEST_LEAD = "rgba(128, 252, 255, 0.75)", HALO_COLOR = "rgb(72, 72, 72)";
@@ -29,7 +34,7 @@ export const SNAP_MM = 0.5, HIT_MM = 0.2, DBL_MS = 400;
 // The desktop applier only parses kicad_pcb documents (a bare item takes the
 // legacy-format branches), so every fragment travels wrapped.  The version is
 // the one boards from this build carry — it must never exceed the desktop's.
-export const BOARD_VERSION = 20260728;
+export const BOARD_VERSION = SEXPR_BOARD_FILE_VERSION;
 
 export const S = {
   layer: "F.Cu", gfxLayer: "F.Cu",   // graphics, text and dimensions are drawn on the active layer, as DRAWING_TOOL does
@@ -40,8 +45,8 @@ export const S = {
   markers: [],                            // the last DRC run's markers [{ x, y, severity, text, ids, code }]
   padClearance: true,                     // pcb_display.pad_clearance (Show pad clearance), on by default
   trackClearance: 2,                      // pcb_display.track_clearance_mode (Preferences ▸ PCB Editor ▸ Display Options), SHOW_WITH_VIA_WHILE_ROUTING
-  showRatsnest: true, localRatsnest: false, hiddenNets: new Set(), rats: null, ratsDirty: true,   // ratsnest display (KiCad shows it by default)
-  settings: null, settingsSrc: null, settingsCache: null, highlightNet: null,
+  showRatsnest: true, ratsLocal: new Map(), ratsLocalFor: true, hiddenNets: new Set(), rats: null, ratsDirty: true,   // ratsnest display (KiCad shows it by default)
+  settings: null, settingsSrc: null, settingsCache: null, highlightNet: null, hlShown: [], hlCurrent: [], hlLast: [],
   docVer: 0, rworld: null, nlc: null, violations: null,   // the router's caches (per document change) and the obstacles shown in violation
   tune: { pattern: null, picker: null, cursor: null },   // the length tuner: the pattern being placed, the track under the cursor
 } as unknown as PcbState;   // rs, tuneSettings and the rest are set by the later sections' own top-level statements as the script loads

@@ -8,6 +8,7 @@
 // Both are read from the board, so they describe exactly what the Gerbers describe.  A footprint marked
 // "exclude from position files" or "exclude from BOM" is left out of that table, and "do not populate"
 // parts are left out of both unless asked for.
+import { embeddedLayerOf } from "./cavities";
 import { type BoardModel, type Footprint } from "./model";
 import { type Pt, rot } from "./prims";
 
@@ -51,6 +52,9 @@ export interface PlacementOptions {
   excludeDnp: boolean;
   /** Positions relative to the drill / place origin. */
   useAuxOrigin: boolean;
+  /** Embedded parts (fab/cavities.ts: footprints on an inner layer): left out of the assembly files (the default), or
+   *  the only ones listed, for the fabricator who places them before lamination. */
+  embedded?: "exclude" | "only" | "include";
   negateBottomX: boolean;
 }
 export interface Placement { ref: string; value: string; pkg: string; x: number; y: number; rot: number; side: "top" | "bottom"; fp: Footprint }
@@ -63,6 +67,8 @@ export function placements(m: BoardModel, opt: PlacementOptions): Placement[] {
     if (opt.side === "front" && back) continue;
     if (opt.side === "back" && !back) continue;
     if (fp.excludeFromPos) continue;
+    const emb = !!embeddedLayerOf(fp.node), want = opt.embedded || "exclude";
+    if ((want === "exclude" && emb) || (want === "only" && !emb)) continue;
     if (opt.smdOnly && !fp.smd) continue;
     if (opt.excludeThroughHole && fp.pads.some((p) => p.type === "thru_hole")) continue;
     if (opt.excludeDnp && fp.dnp) continue;
@@ -81,11 +87,12 @@ export function placementCsv(rows: Placement[], inch = false): string {
 }
 
 /** KiCad's plain-text (.pos) placement file. */
-export function placementAscii(rows: Placement[], side: string, date: string, software: string, inch = false): string {
+/** `version` is GetBuildVersion(): the header reads "### Printed by KiCad version <version>". */
+export function placementAscii(rows: Placement[], side: string, date: string, version: string, inch = false): string {
   const k = inch ? 1 / 25.4 : 1;
   const u = (s: string): string => s.replace(/ /g, "_");
   const lr = Math.max(8, ...rows.map((r) => r.ref.length)), lv = Math.max(8, ...rows.map((r) => r.value.length)), lp = Math.max(16, ...rows.map((r) => r.pkg.length));
-  const L = [`### Footprint positions - created on ${date} ###`, `### Printed by ${software}`, inch ? "## Unit = inches, Angle = deg." : "## Unit = mm, Angle = deg.", `## Side : ${side === "front" ? "top" : side === "back" ? "bottom" : "All"}`,
+  const L = [`### Footprint positions - created on ${date} ###`, `### Printed by KiCad version ${version}`, inch ? "## Unit = inches, Angle = deg." : "## Unit = mm, Angle = deg.", `## Side : ${side === "front" ? "top" : side === "back" ? "bottom" : "All"}`,
     `${"# Ref".padEnd(lr)}  ${"Val".padEnd(lv)}  ${"Package".padEnd(lp)}  ${"PosX".padStart(9)}  ${"PosY".padStart(9)}  ${"Rot".padStart(8)}  Side`];
   for (const r of rows) L.push(`${u(r.ref).padEnd(lr)}  ${u(r.value).padEnd(lv)}  ${u(r.pkg).padEnd(lp)}  ${(r.x * k).toFixed(4).padStart(9)}  ${(r.y * k).toFixed(4).padStart(9)}  ${r.rot.toFixed(4).padStart(8)}  ${r.side}`);
   L.push("## End");

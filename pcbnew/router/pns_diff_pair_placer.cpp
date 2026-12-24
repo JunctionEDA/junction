@@ -606,7 +606,7 @@ bool DIFF_PAIR_PLACER::findDpEndingPrimitives( NODE* aWorld, const VECTOR2I& aP,
         return false;
     }
 
-    std::set<ITEM*> coupledItems;
+    ITEMS_IN_ORDER coupledItems;
 
     aWorld->AllItemsInNet( coupledNet, coupledItems );
     double bestDist = std::numeric_limits<double>::max();

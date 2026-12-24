@@ -332,10 +332,34 @@ const starredA = (await (await fetch(`${BASE}/api/projects`, { headers: authA })
 check('a star is per person', star.status === 200 && starredB?.starred === true && starredA?.starred === false);
 await fetch(`${BASE}/api/projects/${project.projectId}/star`, { method: 'DELETE', headers: authB });
 
+// Mechanical CAD is off for this person (a new account's default; web/shared/cad.ts): a blank project is the PCB
+// editor's, the three files KiCad's File > New Project writes.  With CAD on it is the project shell's empty one.
+await fetch(`${BASE}/api/me/cad`, { method: 'PUT', headers: jsonA, body: JSON.stringify({ enabled: false }) });
 const blankRes = await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'E2E blank: one/two' }) });
 const blank = await blankRes.json();
 check('blank project: a project file, a schematic and a board with a safe file name', blankRes.status === 200 && blank.docs?.length === 3
   && blank.docs.every(d => !/[\/:]/.test(d.path.replace(/\.kicad_\w+$/, ''))), JSON.stringify(blank.docs?.map(d => d.path)));
+const emptyRes = await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'E2E blank: one/two', template: 'empty' }) });
+const empty = await emptyRes.json();
+check('blank project with template "empty": only the project\'s own document (no schematic, no board)', emptyRes.status === 200 && empty.docs?.length === 1
+  && empty.docs[0].docType === 'project_shell' && empty.docs[0].path === 'project.jproj', JSON.stringify(empty.docs?.map(d => d.path)));
+{
+  await fetch(`${BASE}/api/me/cad`, { method: 'PUT', headers: jsonA, body: JSON.stringify({ enabled: true }) });
+  const r = await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'E2E blank with CAD' }) });
+  const withCad = await r.json();
+  await fetch(`${BASE}/api/me/cad`, { method: 'PUT', headers: jsonA, body: JSON.stringify({ enabled: false }) });
+  check('with Mechanical CAD on, a blank project is the empty one that opens on its Home tab', r.status === 200 && withCad.docs?.length === 1 && withCad.docs[0].docType === 'project_shell', JSON.stringify(withCad.docs?.map(d => d.path)));
+  if (withCad.projectId) await fetch(`${BASE}/api/projects/${withCad.projectId}`, { method: 'DELETE', headers: authA });
+}
+{
+  const pcb = await fetch(`${BASE}/api/projects/${empty.projectId}/pcbs`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'Main: board/one' }) });
+  const made = await pcb.json();
+  check('a PCB added to a project is a KiCad project in its own folder, named safely', pcb.status === 200 && made.dir === 'Main_ board_one' && made.docs?.length === 3
+    && made.docs.every(d => d.path.startsWith('Main_ board_one/Main_ board_one.kicad_')), JSON.stringify(made));
+  const again = await (await fetch(`${BASE}/api/projects/${empty.projectId}/pcbs`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'main_ BOARD_one' }) })).json();
+  check('a second PCB of the same name gets a folder of its own', again.dir === 'main_ BOARD_one 2', JSON.stringify(again.dir));
+  await fetch(`${BASE}/api/projects/${empty.projectId}`, { method: 'DELETE', headers: authA });
+}
 for (const bad of ['', '   ', '..', 'x'.repeat(121)]) {
   const r = await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: bad }) });
   check(`blank project: name ${JSON.stringify(bad.slice(0, 8))} is refused`, r.status === 400, `got ${r.status}`);
@@ -395,7 +419,7 @@ check('…later edits and a resync give them nothing', leaked.length === 0, JSON
 
 // --- a watcher of a project that goes to the Trash is cut off too ---
 {
-  const r = await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'E2E trash watch' }) });
+  const r = await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'E2E trash watch', template: 'pcb' }) });
   const p = await r.json();
   const d = p.docs.find(x => x.path.endsWith('.kicad_sch'));
   await fetch(`${BASE}/api/projects/${p.projectId}/invites`, { method: 'POST', headers: jsonA, body: JSON.stringify({ login: 'e2e-bob', role: 'viewer' }) });
@@ -424,7 +448,7 @@ check('…later edits and a resync give them nothing', leaked.length === 0, JSON
   if (nn.status === 200) nnName = (await (await fetch(`${BASE}/api/projects/${nnp.projectId}`, { headers: authA })).json()).name;
   check('an upload whose project file has no name is called "untitled"', nn.status === 200 && nnName === 'untitled', `${nn.status} ${JSON.stringify(nnName)}`);
 
-  const b2 = await (await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'e2edocs' }) })).json();
+  const b2 = await (await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'e2edocs', template: 'pcb' }) })).json();
   const existing = b2.docs.find(x => x.path.endsWith('.kicad_sch')).path;
   const mk = (path) => fetch(`${BASE}/api/projects/${b2.projectId}/docs`, { method: 'POST', headers: jsonA, body: JSON.stringify({ path }) });
   const same = await mk(existing);

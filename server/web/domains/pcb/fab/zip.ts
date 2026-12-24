@@ -43,7 +43,7 @@ export async function zip(entries: ZipEntry[], when = new Date()): Promise<Uint8
     const cen = new Uint8Array(46 + name.length); const cv = new DataView(cen.buffer);
     cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(10, method, true);
     cv.setUint16(12, time, true); cv.setUint16(14, date, true); cv.setUint32(16, crc, true); cv.setUint32(20, body.length, true); cv.setUint32(24, raw.length, true);
-    cv.setUint16(28, name.length, true); cv.setUint32(42, offset, true); cen.set(name, 46);
+    cv.setUint16(28, name.length, true); if (e.name.endsWith("/")) cv.setUint32(38, 0x10, true); /* wxZipOutputStream::PutNextDirEntry: FILE_ATTRIBUTE_DIRECTORY */ cv.setUint32(42, offset, true); cen.set(name, 46);
     parts.push(local, body); central.push(cen); offset += local.length + body.length;
   }
   const cenSize = central.reduce((n, c) => n + c.length, 0);
@@ -54,6 +54,22 @@ export async function zip(entries: ZipEntry[], when = new Date()): Promise<Uint8
   for (const c of central) { out.set(c, o); o += c.length; }
   out.set(end, o);
   return out;
+}
+
+/** The entries of common/gestfich.cpp WriteDirectoryArchive: the top directory first (when there is one), then every
+ *  folder and file below it sorted by collectArchiveSources' key (the relative path, with "/" after a folder).
+ *  Folders that only hold files are listed too, as wxDir walks them.  Folder names end in "/". */
+export function archiveSources(topDir: string, dirs: string[], files: { path: string; data: Uint8Array | string }[]): ZipEntry[] {
+  const pre = topDir ? topDir + "/" : "";
+  const all = new Set<string>();
+  const addDir = (d: string): void => { const parts = d.split("/").filter(Boolean); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join("/")); };
+  for (const d of dirs) addDir(d);
+  for (const f of files) addDir(f.path.split("/").slice(0, -1).join("/"));
+  const src = [...all].map((d) => ({ key: pre + d + "/", e: { name: pre + d + "/", data: new Uint8Array(0) } as ZipEntry }))
+    .concat(files.map((f) => ({ key: pre + f.path, e: { name: pre + f.path, data: f.data } })));
+  // std::sort on wxString operator< : code point order
+  src.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return (topDir ? [{ name: pre, data: new Uint8Array(0) } as ZipEntry] : []).concat(src.map((s) => s.e));
 }
 
 /** A ustar archive of text files (and their folders), for the TGZ choice. */
@@ -82,4 +98,32 @@ export async function gzip(data: Uint8Array): Promise<Uint8Array> {
   const cs = new CompressionStream("gzip");
   const writer = cs.writable.getWriter(); void writer.write(data as BufferSource); void writer.close();
   return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+}
+
+/** The files of a ZIP archive (stored or deflated; folders left out), for reading packed libraries back.  Names are
+ *  taken as UTF-8.  Throws when the bytes are not a ZIP archive. */
+export async function unzip(data: Uint8Array): Promise<{ name: string; data: Uint8Array }[]> {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let end = data.length - 22;
+  while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error("not a zip archive");
+  const count = v.getUint16(end + 10, true); let p = v.getUint32(end + 16, true);
+  const out: { name: string; data: Uint8Array }[] = []; const dec = new TextDecoder();
+  for (let i = 0; i < count; i++) {
+    if (p + 46 > data.length || v.getUint32(p, true) !== 0x02014b50) throw new Error("damaged zip archive");
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nameLen = v.getUint16(p + 28, true);
+    const extra = v.getUint16(p + 30, true), comment = v.getUint16(p + 32, true), local = v.getUint32(p + 42, true);
+    const name = dec.decode(data.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extra + comment;
+    if (name.endsWith("/")) continue;
+    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    let body = data.subarray(start, start + size);
+    if (method === 8) {
+      const DS = (globalThis as { DecompressionStream?: new (f: string) => TransformStream<Uint8Array, Uint8Array> }).DecompressionStream;
+      if (!DS) throw new Error("this browser cannot read deflated zip entries");
+      body = new Uint8Array(await new Response(new Blob([body as BlobPart]).stream().pipeThrough(new DS("deflate-raw"))).arrayBuffer());
+    } else if (method !== 0) throw new Error(`zip entry ${name} uses an unsupported compression method (${method})`);
+    out.push({ name, data: body });
+  }
+  return out;
 }

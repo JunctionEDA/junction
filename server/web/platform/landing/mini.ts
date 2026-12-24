@@ -712,7 +712,7 @@ export function startMini(root: HTMLElement): void {
   const keep = document.querySelector<HTMLAnchorElement>("[data-keep]");   // under the window, beside the caption
   if (keep) {
     const next = "/?start=demo";
-    keep.href = document.documentElement.dataset.me ? next : "/auth/github/login?next=" + encodeURIComponent(next);
+    keep.href = document.documentElement.dataset.me ? next : "/signin?next=" + encodeURIComponent(next);
     keep.addEventListener("click", () => { endRoute(); settle(); });
   }
 

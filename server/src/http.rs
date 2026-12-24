@@ -50,7 +50,15 @@ pub(crate) fn allowed_file(name: &str) -> bool {
     if matches!(base, "sym-lib-table" | "fp-lib-table" | "design-block-lib-table") {
         return true;
     }
+    if design_block_file(name) {
+        return true;
+    }
     let ext = base.rsplit('.').next().unwrap_or("");
+    // Touchstone S-parameter files (.s1p ... .s99p): a channel or a part's network, for the signal-integrity tools
+    let e = ext.to_ascii_lowercase();
+    if e.len() >= 3 && e.starts_with('s') && e.ends_with('p') && e[1..e.len() - 1].chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
     matches!(
         ext.to_ascii_lowercase().as_str(),
         "kicad_pro" | "kicad_sch" | "kicad_pcb" | "kicad_prl" | "kicad_sym" | "kicad_mod"
@@ -58,13 +66,37 @@ pub(crate) fn allowed_file(name: &str) -> bool {
             // SPICE / IBIS simulation model libraries (DIALOG_SIM_MODEL's "Browse Models" filter, and the
             // other names KiCad's demos include: amplifier-ac's 2n2222.model, Simulation_SPICE.sp)
             | "lib" | "sub" | "cir" | "mod" | "model" | "sp" | "spice" | "ibs"
+            // IBIS-AMI parameter files a model's [Algorithmic Model] names
+            | "ami"
             // XSPICE digital state files a model names (up-down-counter's state-3bit-count.in)
             | "in"
             // CvPcb footprint association (equivalence) files (DIALOG_CONFIG_EQUFILES)
             | "equ"
+            // database libraries (DATABASE_LIB's .kicad_dbl) and the SQLite part databases they may name (dblib.rs)
+            | "kicad_dbl" | "sqlite" | "sqlite3"
             // the simulator's workbook (SIMULATOR_FRAME_UI::SaveWorkbook, <project>.wbk)
             | "wbk"
+            // Junction's own documents: a part studio, an assembly and the project's own document (JSON item
+            // documents, itemdoc.rs; shell.rs)
+            | "jpart" | "jasm" | "jproj"
+            // a drawing document (Draftsman-style fabrication and assembly drawings of a board, web/domains/pcb/drawing)
+            | "jdrw"
+            // a multi-board system and a cable harness (web/domains/pcb/system)
+            | "jsys" | "jhar"
     )
+}
+
+/// A file of a KiCad design block (DESIGN_BLOCK_IO): `<lib>.kicad_blocks/<name>.kicad_block/<name>.kicad_sch`, its
+/// `.kicad_pcb` and its `.json` metadata (description, keywords, default fields).  The design block libraries a
+/// project's design-block-lib-table names live in the project like its other libraries; their files are library
+/// files, not the project's own sheets and boards.
+pub(crate) fn design_block_file(path: &str) -> bool {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    let Some(base) = parts.pop() else { return false };
+    let Some(dir) = parts.last() else { return false };
+    let Some(stem) = dir.strip_suffix(".kicad_block") else { return false };
+    let ext = base.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    !stem.is_empty() && matches!(ext.as_str(), "kicad_sch" | "kicad_pcb" | "json")
 }
 
 /// Auto-detected document class, from the file name.  Editors join only the types
@@ -74,6 +106,9 @@ pub(crate) fn doc_type_for(path: &str) -> &'static str {
     if matches!(base, "sym-lib-table" | "fp-lib-table" | "design-block-lib-table") {
         return "lib_table";
     }
+    if design_block_file(path) {
+        return "design_block";
+    }
     match base.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
         "kicad_sch" => "kicad_sch",
         "kicad_pcb" => "kicad_pcb",
@@ -82,6 +117,13 @@ pub(crate) fn doc_type_for(path: &str) -> &'static str {
         "kicad_mod" => "footprint",
         "kicad_wks" => "worksheet",
         "kicad_dru" => "design_rules",
+        "kicad_dbl" => "database_lib",
+        "jpart" => "part_studio",
+        "jasm" => "assembly",
+        "jproj" => "project_shell",
+        "jdrw" => "drawing",
+        "jsys" => "system",
+        "jhar" => "harness",
         "step" | "stp" | "wrl" | "wrz" => "model3d",
         "lib" | "sub" | "cir" | "mod" | "model" | "sp" | "spice" | "ibs" => "spice_model",
         _ => "other",
@@ -181,11 +223,16 @@ pub async fn create_project(
     // Nothing of an upload is held in memory: each file is written to a spool folder as it
     // arrives (a zip is unpacked there entry by entry) and read back one at a time when it is
     // stored, so a 200 MB board costs one copy of itself, not one per step.
+    crate::billing::check_storage(&state.pool, crate::billing::Storage::Owner(user.id), 0).await?;
     let spool = SpoolDir::new().map_err(|e| anyhow::anyhow!("upload spool: {e}"))?;
     let mut spooled = 0usize;
     let mut archive: Option<std::path::PathBuf> = None;
     let mut archive_name: Option<String> = None;
     let mut name: Option<String> = None;
+    // A team to make the project in (`team` part: its id); an API token's bot always makes it in its own team.
+    let mut team_field: Option<String> = None;
+    // "Private" ticked at creation (a `private` part of "1"/"true"/"on"); else the project is public.
+    let mut private = false;
     // Files that may be another tool's design (EasyEDA, Altium, Eagle, ... by extension, or a .json / .xml / .txt /
     // .zip whose content decides); converted to a KiCad project below when the upload holds no KiCad design.
     let mut easyeda: Vec<(String, std::path::PathBuf)> = Vec::new();
@@ -213,6 +260,10 @@ pub async fn create_project(
                 }
             }
             Some("name") => name = field.text().await.ok(),
+            Some("team") => team_field = field.text().await.ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+            Some("private") => {
+                private = matches!(field.text().await.unwrap_or_default().trim(), "1" | "true" | "on" | "yes")
+            }
             Some("file") => {
                 let raw = field.file_name().unwrap_or("").to_string();
                 let Some(path) = safe_zip_name(&raw) else {
@@ -311,7 +362,14 @@ pub async fn create_project(
             .map(str::trim)
             .filter(|n| !n.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| crate::nonkicad_import::project_name_for(&eda_sources[0].0));
+            .unwrap_or_else(|| {
+                // a project folder's index names it better than the first of its sheet files
+                let lead = eda_sources
+                    .iter()
+                    .find(|(n, _)| n.to_ascii_lowercase().ends_with(".eprj3"))
+                    .unwrap_or(&eda_sources[0]);
+                crate::nonkicad_import::project_name_for(&lead.0)
+            });
         let converted = crate::nonkicad_import::convert(&eda_sources, &suggested).await.map_err(AppError::BadRequest)?;
         if name.as_deref().map(str::trim).unwrap_or("").is_empty() {
             name = Some(suggested);
@@ -425,7 +483,25 @@ pub async fn create_project(
         .unwrap_or_else(|| "untitled".to_string());
     let project_name: String = project_name.chars().take(MAX_NAME_CHARS).collect();
 
-    let project = persist::create_project(&state.pool, user.id, &project_name).await?;
+    let bot = crate::tokens::bot_of(&state.pool, user.id).await?;
+    let team: Option<Uuid> = match (&bot, team_field.as_deref()) {
+        (Some((_, scope)), _) if scope == "read" => return Err(AppError::Api(axum::http::StatusCode::FORBIDDEN, "token_scope", "a read-only API token cannot make projects".into())),
+        (Some((t, _)), _) => Some(*t),
+        (None, Some(t)) => Some(Uuid::parse_str(t).map_err(|_| AppError::BadRequest("team is a team's id".into()))?),
+        (None, None) => None,
+    };
+    if let Some(t) = team {
+        crate::teams::require(&state.pool, t, user.id, crate::teams::TeamRole::Member).await?;
+        crate::billing::check_project_room(&state, t).await?;
+        let policy: serde_json::Value = sqlx::query_scalar("SELECT policies FROM teams WHERE id = $1").bind(t).fetch_one(&state.pool).await?;
+        if crate::access::Policies::from_json(&policy).no_public {
+            private = true;
+        }
+    }
+    let project = persist::create_project(&state.pool, user.id, &project_name, !private).await?;
+    if let Some(t) = team {
+        sqlx::query("UPDATE projects SET team_id = $2 WHERE id = $1").bind(project.id).bind(t).execute(&state.pool).await?;
+    }
     let mut docs = Vec::new();
     // Libraries and 3D models the project names as its own and did not bring along.
     let mut lacking = crate::projectlibs::MissingScan::default();
@@ -452,10 +528,14 @@ pub async fn create_project(
     }
 
     let missing = lacking.finish();
+    if let Some(t) = team {
+        crate::teams::audit(&state.pool, t, Some(user.id), "project.create", &project.id.to_string(), json!({ "project": project.id, "name": project.name })).await;
+        state.access_changed();
+    }
 
     Ok(Json(json!({
         "projectId": project.id, "name": project.name, "docs": docs, "skipped": skipped, "missing": missing,
-        "converted": converted_from,
+        "converted": converted_from, "teamId": team,
     }))
     .into_response())
 }
@@ -467,7 +547,14 @@ pub async fn list_projects(
 ) -> AppResult<Response> {
     // Sign-in already made the Devboard Demo; this catches an account whose copy failed then.
     crate::demo::ensure_quietly(&state, user.id).await;
-    let list = persist::list_projects_for_user(&state.pool, user.id).await?;
+    let mut list = persist::list_projects_for_user(&state.pool, user.id).await?;
+    // An API token's bot: its team's projects, with its scope's role (access.rs).
+    if let Some((team, scope)) = crate::tokens::bot_of(&state.pool, user.id).await? {
+        list.retain(|p| p.team_id == Some(team));
+        for p in &mut list {
+            p.role = if scope == "read" { "viewer".into() } else { "editor".into() };
+        }
+    }
     let ids: Vec<Uuid> = list.iter().map(|p| p.id).collect();
     let linked = crate::github::linked_repos(&state.pool, &ids).await?;
     let projects: Vec<_> = list
@@ -480,7 +567,7 @@ pub async fn list_projects(
                 "ownerId": p.owner_id, "ownerLogin": p.owner_login,
                 "ownerAvatarUrl": p.owner_avatar_url,
                 "role": p.role, "public": p.public, "canCopy": p.can_copy, "docCount": p.doc_count,
-                "memberCount": p.member_count, "starred": p.starred,
+                "memberCount": p.member_count, "starred": p.starred, "teamId": p.team_id, "teamName": p.team_name,
                 "createdAt": p.created_at.to_rfc3339(),
                 "updatedAt": p.updated_at.to_rfc3339(),
             })
@@ -519,7 +606,8 @@ pub async fn update_project(
     LenientJson(req): LenientJson<UpdateProjectRequest>,
 ) -> AppResult<Response> {
     let project = persist::get_project(&state.pool, id).await?.ok_or(AppError::NotFound)?;
-    if project.owner_id != user.id {
+    // The owner, or an owner or admin of the team that owns it (teams.rs).
+    if project.owner_id != user.id && !access::manages(&state.pool, user.id, id).await? {
         return Err(AppError::Forbidden);
     }
     let name = req.name.as_deref().map(str::trim);
@@ -535,6 +623,9 @@ pub async fn update_project(
     }
     if name.is_none() && req.public.is_none() && description.is_none() {
         return Err(AppError::BadRequest("nothing to update".into()));
+    }
+    if req.public == Some(true) && access::policies_of_project(&state.pool, id).await?.no_public {
+        return Err(policy_denied("This project's team keeps its projects private."));
     }
     persist::update_project(&state.pool, id, name, req.public, description).await?;
     if req.public.is_some() {
@@ -582,8 +673,11 @@ pub async fn clone_project(
         ));
     }
 
+    let size = crate::billing::project_bytes(&state.pool, id).await?;
+    crate::billing::check_storage(&state.pool, crate::billing::Storage::Owner(user.id), size).await?;
     let name = format!("{} (copy)", project.name);
-    let clone = persist::create_project(&state.pool, user.id, &name).await?;
+    // A copy is as public as what it was copied from: a private project's copy stays private.
+    let clone = persist::create_project(&state.pool, user.id, &name, project.public).await?;
 
     if !project.description.is_empty() {
         persist::update_project(&state.pool, clone.id, None, None, Some(&project.description))
@@ -601,6 +695,26 @@ pub async fn clone_project(
     }
 
     Ok(Json(json!({ "projectId": clone.id, "name": name })).into_response())
+}
+
+/// Previews can carry a client-pushed SVG (upload_preview), which is attacker-controlled content
+/// served from our own origin.  An SVG opened as a top-level document runs its `<script>`, so every
+/// preview response is served non-executable: `sandbox` (a unique opaque origin, no scripts, no
+/// plugins), `nosniff`, and `inline` disposition.  These are ignored when the SVG is drawn in an
+/// `<img>` (where it never scripts anyway), so normal thumbnails are unaffected.
+const SVG_CSP: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+fn svg_response(cache: &'static str, svg: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, cache),
+            (header::CONTENT_SECURITY_POLICY, SVG_CSP),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_DISPOSITION, "inline"),
+        ],
+        svg,
+    )
+        .into_response()
 }
 
 /// Render (and cache) an SVG preview of a project's board via kicad-cli.
@@ -622,7 +736,9 @@ pub async fn preview_svg(
         // pushes a picture of an empty board), shows its root sheet.
         let fit = q.fit.unwrap_or(true);
         let mut svg = None;
-        for doc in docs.iter().find(|d| d.doc_type == "kicad_pcb").into_iter().chain(root_schematic(&docs)) {
+        // A project of mechanical parts alone shows its first part studio or assembly (dockind.rs).
+        let others = docs.iter().filter(|d| !d.doc_type.starts_with("kicad_") && crate::dockind::of(&d.doc_type).thumbnail);
+        for doc in docs.iter().find(|d| d.doc_type == "kicad_pcb").into_iter().chain(root_schematic(&docs)).chain(others) {
             if let Some((_seq, found)) = persist::get_preview(&state.pool, doc.id, fit).await? {
                 svg = Some(found);
                 break;
@@ -632,15 +748,8 @@ pub async fn preview_svg(
             return Err(AppError::NotFound);
         };
 
-        return Ok((
-            [
-                (axum::http::header::CONTENT_TYPE, "image/svg+xml"),
-                // not "public": a private project's picture must not sit in a shared cache
-                (axum::http::header::CACHE_CONTROL, "private, max-age=60"),
-            ],
-            svg,
-        )
-            .into_response());
+        // not "public": a private project's picture must not sit in a shared cache
+        return Ok(svg_response("private, max-age=60", svg));
     };
 
     let docs = persist::project_documents(&state.pool, id).await?;
@@ -662,7 +771,7 @@ pub async fn preview_svg(
     ));
 
     if let Ok(bytes) = tokio::fs::read(&cache_file).await {
-        return Ok(([(header::CONTENT_TYPE, "image/svg+xml")], bytes).into_response());
+        return Ok(svg_response("private, max-age=60", bytes));
     }
 
     tokio::fs::create_dir_all(cache_dir)
@@ -703,7 +812,7 @@ pub async fn preview_svg(
     let _ = tokio::fs::write(&cache_file, &svg).await;
     let _ = tokio::fs::remove_dir_all(&work).await;
 
-    Ok(([(header::CONTENT_TYPE, "image/svg+xml")], svg).into_response())
+    Ok(svg_response("private, max-age=60", svg))
 }
 
 /// Best-effort footprint index for the web viewer's hit-testing: uuid, lib id
@@ -792,14 +901,8 @@ pub async fn doc_preview_svg(
         None => persist::get_preview(&state.pool, doc.id, !fit).await?,
     };
     let Some((_seq, svg)) = preview else { return Err(AppError::NotFound) };
-    Ok((
-        [
-            (axum::http::header::CONTENT_TYPE, "image/svg+xml"),
-            (axum::http::header::CACHE_CONTROL, "public, max-age=60"),
-        ],
-        svg,
-    )
-        .into_response())
+    // private, not public: a private document's preview must not sit in a shared cache
+    Ok(svg_response("private, max-age=60", svg))
 }
 
 /// Balanced-paren block starting at `start`; `None` if unbalanced.
@@ -929,10 +1032,17 @@ pub async fn doc_items(
     Ok(Json(json!({ "seq": seq, "symbols": symbols, "sheets": sheets })).into_response())
 }
 
+/// `?doc=`: which board, in a project that has several PCBs.  Without it, the project's first board.
+#[derive(Deserialize)]
+pub struct BoardItemsQuery {
+    pub doc: Option<Uuid>,
+}
+
 pub async fn board_items(
     State(state): State<AppState>,
     jar: axum_extra::extract::CookieJar,
     Path(id): Path<Uuid>,
+    Query(q): Query<BoardItemsQuery>,
 ) -> AppResult<Response> {
     access::resolve(&state.pool, &Viewer::from_jar(&state, &jar).await, id)
         .await?
@@ -941,7 +1051,7 @@ pub async fn board_items(
     let docs = persist::project_documents(&state.pool, id).await?;
     let doc = docs
         .iter()
-        .find(|d| d.doc_type == "kicad_pcb")
+        .find(|d| d.doc_type == "kicad_pcb" && q.doc.is_none_or(|want| d.id == want))
         .ok_or_else(|| AppError::BadRequest("project has no board".into()))?;
 
     let (seq, content) =
@@ -1074,6 +1184,51 @@ pub struct NewCommentRequest {
     pub parent_id: Option<i64>,
     /// The part or net a new thread is about; replies have none.
     pub anchor: Option<AnchorRequest>,
+    /// Make the new thread a task (Altium's Tasks): an assignee, a state, a due date.
+    pub task: Option<TaskRequest>,
+}
+
+/// A comment task: `assignee` is a login with access to the project ("" or null leaves it unassigned), `state` is
+/// todo, in_progress or done, `due` an ISO date (YYYY-MM-DD, "" for none).
+#[derive(Deserialize, Default, Clone)]
+pub struct TaskRequest {
+    pub assignee: Option<String>,
+    pub state: Option<String>,
+    pub due: Option<String>,
+}
+
+/// A checked task: the assignee's user id, the state, and the due date.
+async fn checked_task(
+    state: &AppState,
+    project_id: Uuid,
+    t: &TaskRequest,
+    was: Option<&persist::Comment>,
+) -> Result<(Option<i64>, String, Option<chrono::NaiveDate>), AppError> {
+    let task_state = match t.state.as_deref() {
+        None => was.and_then(|c| c.task_state.clone()).unwrap_or_else(|| "todo".into()),
+        Some(s @ ("todo" | "in_progress" | "done")) => s.to_string(),
+        Some(_) => return Err(AppError::BadRequest("a task's state is todo, in_progress or done".into())),
+    };
+    let assignee = match t.assignee.as_deref().map(str::trim) {
+        None => was.and_then(|c| c.assignee_id),
+        Some("") => None,
+        Some(login) => {
+            let user = persist::find_user_by_login(&state.pool, login.trim_start_matches('@')).await?
+                .ok_or_else(|| AppError::BadRequest(format!("there is no user {login}")))?;
+            // the assignee must be able to answer: comment on the project, not only view it
+            if !access::resolve_for(&state.pool, Some(user.id), &[], project_id).await?.is_some_and(|a| a.can_comment()) {
+                return Err(AppError::BadRequest(format!("{login} cannot comment on this project; share it with them first")));
+            }
+            Some(user.id)
+        }
+    };
+    let due = match t.due.as_deref().map(str::trim) {
+        None => was.and_then(|c| c.due_on),
+        Some("") => None,
+        Some(d) => Some(chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+            .map_err(|_| AppError::BadRequest("a task's due date is YYYY-MM-DD".into()))?),
+    };
+    Ok((assignee, task_state, due))
 }
 
 #[derive(Deserialize)]
@@ -1088,6 +1243,11 @@ pub struct UpdateCommentRequest {
     /// true drops the anchor, leaving the thread pinned to its position.
     #[serde(default)]
     pub unpin: bool,
+    /// Make the thread a task, or change its assignee, state or due date.
+    pub task: Option<TaskRequest>,
+    /// true makes a task a plain comment again.
+    #[serde(default, rename = "clearTask")]
+    pub clear_task: bool,
 }
 
 /// Comment access (access.rs): anyone who can see the project reads its comments;
@@ -1163,7 +1323,7 @@ pub async fn create_comment(
     Path(doc_id): Path<Uuid>,
     LenientJson(req): LenientJson<NewCommentRequest>,
 ) -> AppResult<Response> {
-    let (_, user) = comment_access(&state, &viewer, doc_id, true).await?;
+    let (doc, user) = comment_access(&state, &viewer, doc_id, true).await?;
     let user = user.ok_or(AppError::Forbidden)?;
 
     let body = req.body.trim();
@@ -1188,15 +1348,29 @@ pub async fn create_comment(
         _ => None,
     };
 
-    let comment = persist::insert_comment(&state.pool, doc_id, req.parent_id, user.id, req.x,
+    let task = match (&req.task, req.parent_id) {
+        (Some(t), None) => Some(checked_task(&state, doc.project_id, t, None).await?),
+        (Some(_), Some(_)) => return Err(AppError::BadRequest("only a thread's first comment can be a task".into())),
+        _ => None,
+    };
+
+    let mut comment = persist::insert_comment(&state.pool, doc_id, req.parent_id, user.id, req.x,
                                           req.y, body, anchor.as_ref())
         .await?;
+    if let Some((assignee, task_state, due)) = task {
+        persist::set_comment_task(&state.pool, comment.id, assignee, Some(&task_state), due).await?;
+        comment = persist::get_comment(&state.pool, comment.id).await?.ok_or(AppError::NotFound)?;
+    }
 
     state
         .doc_event(doc_id, crate::doc_actor::DocMsg::Comment {
                 payload: json!({ "action": "added", "comment": comment.to_json() }),
         })
         .await;
+    if let Some(team) = crate::teams::team_of_project(&state.pool, doc.project_id).await? {
+        crate::teams::audit(&state.pool, team, Some(user.id), "comment.create", &comment.id.to_string(),
+            json!({ "project": doc.project_id, "doc": doc_id, "path": doc.path, "reply": req.parent_id.is_some(), "body": body.chars().take(500).collect::<String>() })).await;
+    }
 
     Ok(Json(comment.to_json()).into_response())
 }
@@ -1211,8 +1385,22 @@ pub async fn update_comment(
     let (doc, user) = comment_access(&state, &viewer, comment.doc_id, true).await?;
     let user = user.ok_or(AppError::Forbidden)?;
 
-    let _ = doc;
     let mut any = false;
+
+    // Anyone who can comment may make a thread a task, assign it, or move it along (Altium's Tasks).
+    if req.task.is_some() || req.clear_task {
+        if comment.parent_id.is_some() {
+            return Err(AppError::BadRequest("only a thread's first comment can be a task".into()));
+        }
+        match &req.task {
+            Some(t) if !req.clear_task => {
+                let (assignee, task_state, due) = checked_task(&state, doc.project_id, t, Some(&comment)).await?;
+                persist::set_comment_task(&state.pool, id, assignee, Some(&task_state), due).await?;
+            }
+            _ => { persist::set_comment_task(&state.pool, id, None, None, None).await?; }
+        }
+        any = true;
+    }
 
     // Anyone who can comment may resolve/unresolve (the Figma model).
     if let Some(resolved) = req.resolved {
@@ -1328,6 +1516,10 @@ pub async fn delete_project(
             if project.owner_id != user.id {
                 return Err(AppError::Forbidden);
             }
+            if let Some(team) = crate::teams::team_of_project(&state.pool, id).await? {
+                crate::teams::audit(&state.pool, team, Some(user.id), "project.delete", &id.to_string(),
+                    json!({ "project": id, "name": project.name, "permanent": q.permanent })).await;
+            }
             if q.permanent {
                 persist::delete_project(&state.pool, id).await?;
             } else {
@@ -1433,6 +1625,15 @@ pub async fn transfer_project(
 #[derive(Deserialize)]
 pub struct BlankProjectRequest {
     pub name: String,
+    /// "pcb": start with a KiCad project at the root.  "empty": an empty project (the project shell's).  Absent:
+    /// as the creator's Mechanical CAD setting says (`blank_template`).
+    #[serde(default)]
+    pub template: Option<String>,
+    /// "Private" ticked at creation; new projects are public otherwise.
+    #[serde(default)]
+    pub private: Option<bool>,
+    #[serde(default)]
+    pub public: Option<bool>,
 }
 
 /// A name that is safe as the stem of the project's files.
@@ -1445,21 +1646,10 @@ pub(crate) fn file_stem_for(name: &str) -> String {
     if stem.is_empty() { "untitled".into() } else { stem.chars().take(64).collect() }
 }
 
-/// POST /api/projects/blank: start an empty project online — the same three
-/// stub files KiCad's project manager writes for File > New Project (see
-/// KICAD_MANAGER_FRAME::CreateNewProject), in the KiCad 9 file format so every
-/// client can open them; an editor upgrades the format only when content needs it.
-pub async fn create_blank_project(
-    State(state): State<AppState>,
-    AuthUser(user): AuthUser,
-    LenientJson(req): LenientJson<BlankProjectRequest>,
-) -> AppResult<Response> {
-    let name = req.name.trim();
-    if name.is_empty() {
-        return Err(AppError::BadRequest("give the project a name".into()));
-    }
-    checked_name(name)?;
-    let stem = file_stem_for(name);
+/// The three files of a new, empty KiCad project named `stem`, as KiCad's project manager writes them for
+/// File > New Project (KICAD_MANAGER_FRAME::CreateNewProject), in the KiCad 9 file format so every client can open
+/// them; an editor upgrades the format only when content needs it.  The names have no folder.
+pub(crate) fn pcb_stub_files(stem: &str) -> Vec<(String, Vec<u8>)> {
     let pro = serde_json::to_vec_pretty(&json!({
         // vias 0.4 / 0.25 mm by default (the person's choice), with the board minimums that let them pass
         "board": { "design_settings": { "defaults": {}, "diff_pair_dimensions": [], "drc_exclusions": [],
@@ -1476,13 +1666,22 @@ pub async fn create_blank_project(
         "text_variables": {}
     }))
     .unwrap();
+    // A document never loaded is written at the current format version (SEXPR_SCHEMATIC_FILE_VERSION,
+    // SEXPR_BOARD_FILE_VERSION) with this KiCad's GetMajorMinorVersion() as generator_version.
+    let generator_version = crate::projectlibs::kicad_generator_version();
     let sch = format!(
-        "(kicad_sch\n\t(version 20250114)\n\t(generator \"eeschema\")\n\t(generator_version \"9.0\")\n\t(uuid \"{}\")\n\t(paper \"A4\")\n\t(lib_symbols)\n\t(sheet_instances\n\t\t(path \"/\"\n\t\t\t(page \"1\")\n\t\t)\n\t)\n\t(embedded_fonts no)\n)\n",
+        "(kicad_sch\n\t(version {})\n\t(generator \"eeschema\")\n\t(generator_version \"{}\")\n\t(uuid \"{}\")\n\t(paper \"A4\")\n\t(lib_symbols)\n\t(sheet_instances\n\t\t(path \"/\"\n\t\t\t(page \"1\")\n\t\t)\n\t)\n\t(embedded_fonts no)\n)\n",
+        crate::projectlibs::kicad_format_version("SEXPR_SCHEMATIC_FILE_VERSION"),
+        generator_version,
         Uuid::new_v4()
     );
     // The header KiCad writes for a new board: without the layer table there is no copper to route on.
+    let pcb_head = format!(
+        "(kicad_pcb\n\t(version {})\n\t(generator \"pcbnew\")\n\t(generator_version \"{}\")\n",
+        crate::projectlibs::kicad_format_version("SEXPR_BOARD_FILE_VERSION"),
+        generator_version
+    );
     let pcb = concat!(
-        "(kicad_pcb\n\t(version 20241229)\n\t(generator \"pcbnew\")\n\t(generator_version \"9.0\")\n",
         "\t(general\n\t\t(thickness 1.6)\n\t\t(legacy_teardrops no)\n\t)\n\t(paper \"A4\")\n\t(layers\n",
         "\t\t(0 \"F.Cu\" signal)\n\t\t(2 \"B.Cu\" signal)\n\t\t(9 \"F.Adhes\" user \"F.Adhesive\")\n\t\t(11 \"B.Adhes\" user \"B.Adhesive\")\n",
         "\t\t(13 \"F.Paste\" user)\n\t\t(15 \"B.Paste\" user)\n\t\t(5 \"F.SilkS\" user \"F.Silkscreen\")\n\t\t(7 \"B.SilkS\" user \"B.Silkscreen\")\n",
@@ -1493,13 +1692,49 @@ pub async fn create_blank_project(
         "\t(embedded_fonts no)\n)\n"
     );
 
-    let project = persist::create_project(&state.pool, user.id, name).await?;
-    let mut docs = Vec::new();
-    for (path, content) in [
+    vec![
         (format!("{stem}.kicad_pro"), pro),
         (format!("{stem}.kicad_sch"), sch.into_bytes()),
-        (format!("{stem}.kicad_pcb"), pcb.as_bytes().to_vec()),
-    ] {
+        (format!("{stem}.kicad_pcb"), format!("{pcb_head}{pcb}").into_bytes()),
+    ]
+}
+
+/// Which template a blank project with none named starts from.  The project shell (a Home tab, several PCBs, part
+/// studios and assemblies) comes with Mechanical CAD (web/shared/cad.ts): a person who has it on gets an empty
+/// project, which opens on its Home tab; anybody else gets what the PCB editor has always made, a KiCad project at
+/// the root.
+pub(crate) fn blank_template(cad: bool) -> &'static str {
+    if cad { "empty" } else { "pcb" }
+}
+
+/// POST /api/projects/blank {name, template?}: start a project online.  `template: "pcb"` is a KiCad project at
+/// the root (a project file, a schematic and a board), which is also what an assistant's `create_project` asks
+/// for.  `template: "empty"` is an empty project that opens on its Home tab, where a PCB, a part studio or an
+/// assembly is one click (web/platform/projecthome); its one document is the project's own (`project.jproj`,
+/// shell.rs): the order of the tabs, the folders, and the room everybody in the project meets in.  With no
+/// template, the creator's Mechanical CAD setting chooses (`blank_template`).
+pub async fn create_blank_project(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    LenientJson(req): LenientJson<BlankProjectRequest>,
+) -> AppResult<Response> {
+    let name = req.name.trim();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("give the project a name".into()));
+    }
+    checked_name(name)?;
+    let template = match req.template.as_deref() {
+        None | Some("") => blank_template(persist::cad_enabled(&state.pool, user.id).await?),
+        Some(other) => other,
+    };
+    let files = match template {
+        "empty" => vec![(crate::shell::SHELL_PATH.to_string(), crate::shell::SHELL_TEXT.as_bytes().to_vec())],
+        "pcb" => pcb_stub_files(&file_stem_for(name)),
+        other => return Err(AppError::BadRequest(format!("unknown template: {other}"))),
+    };
+    let project = persist::create_project(&state.pool, user.id, name, persist::public_unless_private(req.private, req.public)).await?;
+    let mut docs = Vec::new();
+    for (path, content) in files {
         let doc = persist::create_document(&state.pool, project.id, &path, doc_type_for(&path)).await?;
         persist::insert_snapshot(&state.pool, doc.id, 0, &content, None, Some(user.id)).await?;
         docs.push(json!({ "docId": doc.id, "path": doc.path, "docType": doc.doc_type }));
@@ -1651,6 +1886,10 @@ pub async fn download_archive(
 // Changing or removing someone who is already in stays with the owner.
 
 /// The caller's access, refused unless they may share the project.
+fn policy_denied(msg: &str) -> AppError {
+    AppError::Api(StatusCode::FORBIDDEN, "policy", msg.to_string())
+}
+
 async fn sharing_access(state: &AppState, user: &persist::User, id: Uuid) -> AppResult<access::Access> {
     let access = access::resolve(&state.pool, &Viewer::user(user), id).await?.ok_or(AppError::NotFound)?;
     if !access.can_share() {
@@ -1661,7 +1900,8 @@ async fn sharing_access(state: &AppState, user: &persist::User, id: Uuid) -> App
 
 async fn owner_only(state: &AppState, user: &persist::User, id: Uuid) -> AppResult<persist::Project> {
     let project = persist::get_project(&state.pool, id).await?.ok_or(AppError::NotFound)?;
-    if project.owner_id != user.id {
+    // The owner, or an owner or admin of the team that owns it (teams.rs).
+    if project.owner_id != user.id && !access::manages(&state.pool, user.id, id).await? {
         return Err(AppError::Forbidden);
     }
     Ok(project)
@@ -1696,6 +1936,9 @@ pub async fn create_link(
     LenientJson(req): LenientJson<CreateLinkRequest>,
 ) -> AppResult<Response> {
     sharing_access(&state, &user, id).await?;
+    if access::policies_of_project(&state.pool, id).await?.no_share_links {
+        return Err(policy_denied("This project's team does not allow share links."));
+    }
     let role = Role::checked(req.role.as_deref().unwrap_or("editor"))?;
     let expires_at = match req.expires_in_days {
         Some(d) if (1..=3650).contains(&d) => Some(
@@ -1954,6 +2197,11 @@ pub async fn invite(
         (None, Some(email)) => persist::find_user_by_email(&state.pool, email).await?,
         (None, None) => None,
     };
+    let policy = access::policies_of_project(&state.pool, id).await?;
+    let email = existing.as_ref().and_then(|u| u.email.clone()).or_else(|| req.email.clone());
+    if !policy.invite_ok(email.as_deref()) {
+        return Err(policy_denied(&format!("This project's team invites only people with an email at {}.", policy.invite_domains.join(", "))));
+    }
 
     if let Some(invitee) = existing {
         if invitee.id == project.owner_id {
@@ -2275,11 +2523,34 @@ pub async fn create_doc(
 
     let doc_type = req.doc_type.unwrap_or_else(|| doc_type_for(&path).to_string());
     let doc = persist::create_document(&state.pool, id, &path, &doc_type).await?;
-    notify_docs_added(&state, id, doc.id).await;
+    notify_docs(&state, id, &user, "added", doc.id, &doc.path, &doc.doc_type, None).await;
 
     Ok(Json(json!({ "docId": doc.id, "path": doc.path, "docType": doc.doc_type,
                     "existing": false }))
         .into_response())
+}
+
+/// Tell everyone who has the project open that its list of documents changed (a document was added, renamed
+/// or deleted), so their tabs follow without asking.  Each socket has joined documents, not the project, so the
+/// notice goes to every open document of the project (`also`: one that is no longer in the list).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn notify_docs(state: &AppState, project_id: Uuid, user: &persist::User, change: &str, doc_id: Uuid, path: &str,
+                     doc_type: &str, from: Option<&str>) {
+    let Ok(docs) = persist::project_documents(&state.pool, project_id).await else { return };
+    let n = Uuid::new_v4();
+    let mut ids: Vec<Uuid> = docs.iter().map(|d| d.id).collect();
+    if !ids.contains(&doc_id) {
+        ids.push(doc_id);
+    }
+    for id in ids {
+        // `addedDocId`: what the schematic editor reads to open a new sheet (as notify_docs_added sends it)
+        let added = (change == "added").then_some(doc_id);
+        let payload = json!({ "type": "docs", "docId": id, "projectId": project_id, "n": n, "change": change, "from": from,
+                              "addedDocId": added,
+                              "doc": { "docId": doc_id, "path": path, "docType": doc_type },
+                              "by": { "userId": user.id, "login": user.login, "name": user.name } });
+        state.doc_event(id, crate::doc_actor::DocMsg::Notice { payload }).await;
+    }
 }
 
 /// Tell every open document of a project that a file joined it (a sheet drawn by somebody else): the web
@@ -2294,10 +2565,23 @@ pub async fn notify_docs_added(state: &AppState, project_id: Uuid, doc_id: Uuid)
     }
 }
 
+/// A parent sheet's links changed. Editors on that document already receive the committed op.
+pub async fn notify_sheet_changed(state: &AppState, project_id: Uuid, parent: Uuid) {
+    if let Ok(docs) = persist::project_documents(&state.pool, project_id).await {
+        for d in docs.iter().filter(|d| d.id != parent && d.doc_type == "kicad_sch") {
+            let payload = json!({ "type": "hierarchy", "docId": d.id, "parentDocId": parent });
+            state.doc_event(d.id, crate::doc_actor::DocMsg::Notice { payload }).await;
+        }
+    }
+}
+
 /// The document types a client may delete or move: library files (a footprint, a symbol library, a library table,
-/// a 3D model, a drawing sheet) and other loose files.  A project's own schematic, board and project file stay put.
+/// a 3D model, a drawing sheet), other loose files, and the part studios and assemblies the document tabs create,
+/// rename and delete.  A project's own schematic, board and project file stay put.
 fn doc_is_movable(doc_type: &str) -> bool {
-    matches!(doc_type, "footprint" | "symbol_lib" | "lib_table" | "model3d" | "worksheet" | "spice_model" | "other")
+    // the project's own document (shell.rs) stays where it is
+    matches!(doc_type, "footprint" | "symbol_lib" | "lib_table" | "model3d" | "worksheet" | "spice_model" | "design_block" | "database_lib" | "other")
+        || (crate::itemdoc::is_item_doc(doc_type) && doc_type != "project_shell")
 }
 
 /// DELETE /api/docs/{id}: the Footprint Editor's Delete Footprint (and the same for other library files).
@@ -2317,6 +2601,9 @@ pub async fn delete_doc(
         return Err(AppError::BadRequest(format!("a {} cannot be deleted here", doc.doc_type)));
     }
     let deleted = persist::delete_document(&state.pool, doc_id).await?;
+    if deleted {
+        notify_docs(&state, doc.project_id, &user, "deleted", doc_id, &doc.path, &doc.doc_type, None).await;
+    }
     Ok(Json(json!({ "ok": deleted, "docId": doc_id })).into_response())
 }
 
@@ -2357,6 +2644,7 @@ pub async fn move_doc(
         }
     }
     let moved = persist::rename_document(&state.pool, doc_id, &path).await?.ok_or(AppError::NotFound)?;
+    notify_docs(&state, doc.project_id, &user, "renamed", moved.id, &moved.path, &moved.doc_type, Some(&doc.path)).await;
     Ok(Json(json!({ "ok": true, "docId": moved.id, "path": moved.path, "docType": moved.doc_type })).into_response())
 }
 
@@ -2450,9 +2738,35 @@ pub async fn upload_preview(
     {
         return Err(AppError::BadRequest("body must be an SVG document".into()));
     }
+    // Defence in depth: the preview is served non-executable (svg_response), but a plotted board
+    // never contains script or external references, so refuse an SVG that carries any — it could
+    // only be an attempt to turn a stored preview into active content.
+    if svg_has_active_content(&body) {
+        return Err(AppError::BadRequest("a board preview must not contain scripts or external references".into()));
+    }
     persist::upsert_preview(&state.pool, doc_id, q.fit, q.seq, &body).await?;
     Ok(Json(json!({ "ok": true, "docId": doc_id, "seq": q.seq, "fit": q.fit }))
         .into_response())
+}
+
+/// Whether an SVG body carries anything that could execute or fetch when the document is opened
+/// directly: a script element, an inline event handler, a `javascript:`/`data:text/html` URL, or a
+/// foreignObject.  KiCad's board plotter emits none of these, so their presence marks a tampered
+/// preview.  A deliberately loose, case-insensitive scan — it errs toward rejecting.
+fn svg_has_active_content(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body).to_ascii_lowercase();
+    text.contains("<script")
+        || text.contains("<foreignobject")
+        || text.contains("javascript:")
+        || text.contains("<!entity")
+        || text.contains("<iframe")
+        || text.contains("<use")
+        // an inline event handler: on<name>= (onload=, onclick=, …)
+        || text.match_indices("on").any(|(i, _)| {
+            let rest = &text[i + 2..];
+            let name_end = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
+            name_end > 0 && rest[name_end..].trim_start().starts_with('=')
+        })
 }
 
 pub async fn upload_snapshot(
@@ -2525,6 +2839,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preview_svg_rejects_active_content() {
+        // a real plotted preview passes
+        assert!(!svg_has_active_content(br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4" style="fill:#000"/><text>R1</text></svg>"#));
+        // the ways an SVG can run or fetch when opened directly
+        assert!(svg_has_active_content(br#"<svg><script>alert(1)</script></svg>"#));
+        assert!(svg_has_active_content(br#"<svg onload="alert(1)"><rect/></svg>"#));
+        assert!(svg_has_active_content(br#"<svg><a href="javascript:alert(1)">x</a></svg>"#));
+        assert!(svg_has_active_content(br#"<svg><foreignObject><body xmlns="http://www.w3.org/1999/xhtml"><img src=x onerror=alert(1)></body></foreignObject></svg>"#));
+        assert!(svg_has_active_content(br#"<svg><image onload="x()"/></svg>"#));
+        assert!(svg_has_active_content(b"<svg><iframe src=\"//evil\"></iframe></svg>"));
+        assert!(svg_has_active_content(b"<svg><use href=\"//evil#x\"/></svg>"));
+        // the attributes KiCad's plotter actually emits (which contain "on" mid-word) are not handlers
+        assert!(!svg_has_active_content(br#"<svg><text font-family="sans" font-size="2" transform="rotate(90)">R1</text></svg>"#));
+    }
+
+    #[test]
+    fn design_block_files_are_library_files() {
+        for p in ["blocks.kicad_blocks/amp.kicad_block/amp.kicad_sch", "lib/blocks.kicad_blocks/amp.kicad_block/amp.kicad_pcb",
+                  "blocks.kicad_blocks/amp.kicad_block/amp.json"] {
+            assert!(allowed_file(p), "{p}");
+            assert_eq!(doc_type_for(p), "design_block", "{p}");
+        }
+        assert!(doc_is_movable("design_block"));
+        // JSON anywhere else is still refused, and a project's own sheet stays a schematic
+        assert!(!allowed_file("notes.json") && !allowed_file("x.kicad_blocks/notes.json") && !allowed_file(".kicad_block/a.json"));
+        assert_eq!(doc_type_for("amp.kicad_sch"), "kicad_sch");
+        assert_eq!(doc_type_for("x.kicad_block/sub/amp.kicad_sch"), "kicad_sch");
+    }
+
+    #[test]
     fn archive_layout_for_shared_files() {
         let home = archive_home("hardware/keybit", "Keybit", 1);
         assert_eq!(home, vec!["keybit"]);
@@ -2560,10 +2904,22 @@ mod tests {
         assert!(!allowed_file("notes.txt"));
         assert!(allowed_file("models/opamp.lib") && allowed_file("spice/q.SUB") && allowed_file("x.ibs"));
         assert!(allowed_file("footprints.equ") && allowed_file("libs/Passives.EQU"));
+        assert_eq!(doc_type_for("libs/company.kicad_dbl"), "database_lib");
         assert_eq!(doc_type_for("models/opamp.lib"), "spice_model");
         assert_eq!(doc_type_for("sim/test.CIR"), "spice_model");
         assert!(allowed_file("2n2222.model") && allowed_file("Simulation_SPICE.sp") && allowed_file("state-3bit-count.in"));
         assert_eq!(doc_type_for("2n2222.model"), "spice_model");
+        assert_eq!(doc_type_for("Enclosure.jpart"), "part_studio");
+        assert_eq!(doc_type_for("cad/Product.JASM"), "assembly");
+        assert!(allowed_file("Enclosure.jpart") && allowed_file("Product.jasm") && allowed_file("drawings/Fabrication.jdrw"));
+        assert_eq!(doc_type_for("drawings/Fabrication.JDRW"), "drawing");
+        assert_eq!(doc_type_for("Product.jsys"), "system");
+        assert_eq!(doc_type_for("cables/Display.JHAR"), "harness");
+        assert!(allowed_file("Product.jsys") && allowed_file("cables/Display.jhar"));
+        assert!(doc_is_movable("part_studio") && doc_is_movable("assembly") && !doc_is_movable("kicad_pcb"));
+        // a blank project: the PCB editor's three files, or with Mechanical CAD on the project shell's empty one
+        assert_eq!(blank_template(false), "pcb");
+        assert_eq!(blank_template(true), "empty");
     }
 
     /// The extraction loop must bound the decoder, not trust the header's

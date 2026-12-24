@@ -123,7 +123,7 @@ export function grid<R>(host: HTMLElement, columns: GridColumn<R>[], rows: R[], 
   function refresh(): void {
     const cols = api.columns;
     // a column with a browse button keeps its width (the grid scrolls sideways instead of squeezing the text under it)
-    table.innerHTML = `<thead${opts.noHeader ? ' style="display:none"' : ""}><tr>${cols.map((c) => `<th${c.width ? ` style="width:${c.width}px${c.button ? `;min-width:${c.width}px` : ""}"` : ""}>${esc(c.label)}${c.sort ? `<span class="ksort${c.sort === "desc" ? " desc" : ""}" data-sort-ind="${c.sort}" aria-hidden="true"></span>` : ""}</th>`).join("")}</tr></thead>`;
+    table.innerHTML = `<thead${opts.noHeader ? ' style="display:none"' : ""}><tr>${cols.map((c) => `<th${c.width ? ` style="width:${c.width}px${c.button || c.keepWidth ? `;min-width:${c.width}px` : ""}"` : ""}>${esc(c.label)}${c.sort ? `<span class="ksort${c.sort === "desc" ? " desc" : ""}" data-sort-ind="${c.sort}" aria-hidden="true"></span>` : ""}</th>`).join("")}</tr></thead>`;
     const tb = el("tbody");
     rows.forEach((r, i) => {
       const tr = el("tr"); if (i === sel || multi.has(i)) tr.classList.add("sel");
@@ -147,6 +147,13 @@ export function grid<R>(host: HTMLElement, columns: GridColumn<R>[], rows: R[], 
     });
     table.appendChild(tb);
     if (opts.onHeader) [...table.querySelectorAll<HTMLElement>("th")].forEach((th, i) => { th.style.cursor = "pointer"; th.addEventListener("click", () => opts.onHeader!(cols[i], i)); });
+    // EnableDragColMove: a header dropped on another column's header moves the column to that position
+    if (opts.onColMove) [...table.querySelectorAll<HTMLElement>("th")].forEach((th, i) => {
+      th.draggable = true; th.dataset.colPos = String(i);
+      th.addEventListener("dragstart", (ev) => { if (ev.dataTransfer) { ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/x-kd-col", String(i)); } });
+      th.addEventListener("dragover", (ev) => { if (ev.dataTransfer && [...ev.dataTransfer.types].includes("text/x-kd-col")) { ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; } });
+      th.addEventListener("drop", (ev) => { const from = ev.dataTransfer ? parseInt(ev.dataTransfer.getData("text/x-kd-col"), 10) : NaN; if (isNaN(from)) return; ev.preventDefault(); if (from !== i) opts.onColMove!(from, i); });
+    });
   }
   wrap.appendChild(table); host.appendChild(wrap); refresh();
   installGridTricks(table, api, opts, () => sel, (i) => { sel = i; });

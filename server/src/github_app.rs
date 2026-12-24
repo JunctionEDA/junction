@@ -405,7 +405,7 @@ fn admin_only(state: &AppState, headers: &HeaderMap, msg: &str) -> Response {
 /// GET /admin/github-app: show the registered app, or register one.
 pub async fn admin_page(State(state): State<AppState>, headers: HeaderMap, jar: CookieJar) -> AppResult<Response> {
     let Some(user) = auth::user_from_jar(&state, &jar).await else {
-        return Ok(Redirect::to("/auth/github/login?next=/admin/github-app").into_response());
+        return Ok(Redirect::to("/signin?next=/admin/github-app").into_response());
     };
     if !crate::plugins::is_admin(&user.login) {
         return Ok(admin_only(&state, &headers, "Only the logins listed in KC_ADMINS can register this server's GitHub App."));

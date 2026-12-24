@@ -209,6 +209,10 @@ test("MigrateSimModel: KiCad 6 fields become Sim.* fields (library, inferred, so
   let f = MG.migrateSimModel(fields({ Reference: "V1", Value: "x", Spice_Primitive: "V", Spice_Model: "sin(0 1 1k)", Spice_Node_Sequence: "2 1" }), ctx("V", ["1", "2"]));
   assert.strictEqual(get(f, "Sim.Device"), "V"); assert.strictEqual(get(f, "Sim.Type"), "SIN"); assert.strictEqual(get(f, "Sim.Params"), "dc=0 ampl=1 f=1k");
   assert.strictEqual(get(f, "Sim.Pins"), "2=1 1=2"); assert.ok(!f.some((x) => /^Spice_/.test(x.name)));
+  // wxStringTokenizer( "{:,; }" ) in wxTOKEN_RET_EMPTY mode: a leading delimiter and a doubled one give empty tokens (pin 0),
+  // a trailing one does not
+  f = MG.migrateSimModel(fields({ Reference: "V3", Value: "x", Spice_Primitive: "V", Spice_Model: "sin(0 1 1k)", Spice_Node_Sequence: "{2,,1}" }), ctx("V", ["1", "2"]));
+  assert.strictEqual(get(f, "Sim.Pins"), "0=1 2=2 0=3 1=4");
   // "dc(1)": the value only
   f = MG.migrateSimModel(fields({ Reference: "V2", Value: "x", Spice_Primitive: "V", Spice_Model: "dc(1)" }), ctx("V", ["1", "2"]));
   assert.strictEqual(get(f, "Value"), "1"); assert.strictEqual(get(f, "Sim.Type"), "DC"); assert.strictEqual(get(f, "Sim.Params"), undefined); assert.strictEqual(get(f, "Sim.Pins"), "1=+ 2=-");

@@ -14,7 +14,9 @@ export interface ObjectRow { id: string; label: string; tip: string; spacer?: bo
   /** the row's colour in the user's theme and the theme default: rows with one show a COLOR_SWATCH */
   color?: string; defaultColor?: string }
 
-export interface NetRow { name: string; code: number; color: string | null; visible: boolean; netclass: string }
+/** ours: a net's track pattern (Appearance > Nets, right-click), drawn over its tracks */
+export type NetPattern = "stripes" | "dashes" | "dots";
+export interface NetRow { name: string; code: number; color: string | null; visible: boolean; netclass: string; pattern?: NetPattern | null }
 export interface NetClassRow { name: string; color: string | null; visible: boolean; /** NETCLASS::GetSchematicColor (null: unspecified) */ schColor?: string | null }
 
 export type InactiveMode = "normal" | "dim" | "hide";
@@ -31,6 +33,8 @@ export interface AppearanceState {
   /** built-in presets first, then the user's; `preset` is the one the current visibility matches (null = unsaved) */
   presets: string[]; builtinPresets: string[]; preset: string | null;
   viewports: string[]; viewport: string | null;
+  /** the frame's colour theme is built in (COLOR_SETTINGS::IsReadOnly): a swatch click shows onReadOnlySwatch instead of the picker */
+  readOnlyColors?: boolean;
 }
 
 export type LayerMenuCmd = "showAllCu" | "hideAllCu" | "hideAllButActive" | "showAllNonCu" | "hideAllNonCu" | "showAll" | "hideAll"
@@ -65,7 +69,7 @@ export interface PropGrid {
 // ---------------------------------------------------------------- Search (SEARCH_PANE and its handlers)
 /** A handler's columns with their proportions (tenths of the list's width) and alignment (wxLIST_FORMAT_LEFT / CENTER / RIGHT). */
 export interface SearchTab { id: string; label: string; columns: string[]; props: number[]; align: ("left" | "center" | "right")[] }
-export interface SearchRow { key: string; ids: string[]; cells: string[]; docId?: string; /** the texts the query matches (else the cells) */ match?: string[] }
+export interface SearchRow { key: string; ids: string[]; cells: string[]; docId?: string; /** a schematic hit's sheet instance (its human path: SCH_SEARCH_HIT::sheetPath) */ inst?: string; /** the texts the query matches (else the cells) */ match?: string[] }
 export interface SearchResult { tab: string; rows: SearchRow[]; total: number }
 /** APP_SETTINGS_BASE::SEARCH_PANE plus the list's sort column (-1: the handler's own order). */
 export interface SearchOpts { hidden: boolean; metadata: boolean; sortCol: number; ascending: boolean }
@@ -99,6 +103,8 @@ export interface PanelsState {
   selVersion: number;
   /** bumped when the board's net highlight changes */
   hlVersion?: number;
+  /** bumped when the constraint badge selection or isolation changes (PANEL_CONSTRAINTS::SelectConstraint follows it) */
+  conVersion?: number;
 }
 
 export type PanelAction =
@@ -109,12 +115,14 @@ export type PanelAction =
   | { t: "objVisible"; id: string; on: boolean }
   | { t: "objOpacity"; id: string; value: number }
   | { t: "objColor"; id: string; color: string | null }
+  | { t: "readOnlySwatch" }
   | { t: "showNetInspector" }
   | { t: "boardSetup"; page: string }
   | { t: "inactive"; mode: InactiveMode }
   | { t: "flip"; on: boolean }
   | { t: "netVisible"; name: string; on: boolean }
   | { t: "netColor"; name: string; color: string | null }
+  | { t: "netPattern"; name: string; pattern: NetPattern | null }
   | { t: "netCmd"; cmd: NetCmd; name: string }
   | { t: "classVisible"; name: string; on: boolean }
   | { t: "classColor"; name: string; color: string | null }
@@ -126,7 +134,7 @@ export type PanelAction =
   | { t: "viewport"; name: string }
   | { t: "viewportSave" } | { t: "viewportDelete" }
   | { t: "hierOpen"; path: string }
-  | { t: "hierRename"; path: string }
+  | { t: "hierRename"; path: string; /** the name typed into the row's in-place editor */ name: string }
   | { t: "hierPage"; path: string }
   | { t: "hierNewTop" }
   | { t: "hierDeleteTop"; path: string }
@@ -156,6 +164,11 @@ export interface PanelsApi {
   /** The browse button of a row with `browse` (PG_FPID_EDITOR / PG_URL_EDITOR::OnEvent): the footprint chooser, whose
    *  choice is committed like setProp, or the datasheet opened. */
   browseProp(id: string): void;
+  /** The property row this person is typing in (null when they leave it): their collaborators see "<name> is editing"
+   *  on that row of the same item (editor/presence-activity.ts). */
+  editingProp?(id: string | null): void;
+  /** Who else is typing in this row of the selected item right now, if anyone. */
+  peerEditing?(id: string): { name: string; color: string } | null;
   /** DIALOG_COLOR_PICKER over the pane (COLOR_SWATCH::GetNewSwatchColor): `done` gets the css colour picked, or null
    *  when it was cleared (no default) or set back to the default; nothing on Cancel. */
   pickColor(color: string | null, def: string | null, opacity: boolean, done: (c: string | null) => void): void;
@@ -165,7 +178,15 @@ export interface PanelsApi {
   netInspector(): NetInspModel;
   netInspectorCmd(c: NetInspCmd): void;
   netInspectorFilter(text: string): void;
+  /** The board's Geometric Constraints pane (PANEL_CONSTRAINTS): its rows and the badge-selected row (editor/panels/constraints.ts). */
+  constraints(): ConstraintsModel;
+  constraintsCmd(c: ConstraintsCmd): void;
 }
+
+/** PANEL_CONSTRAINTS' data view: Item 1 / Item 2 / Constraint / State per constraint, the badge-selected one marked. */
+export interface ConstraintsModel { rows: { id: string; cells: string[] }[]; selected: string | null }
+/** select: a row (col 0 / 1: that member alone) highlights its members; activate: EditConstraintById; delete: the constraint goes. */
+export type ConstraintsCmd = { t: "select"; id: string; col: number } | { t: "activate"; id: string } | { t: "delete"; id: string };
 
 declare global {
   interface Window { CollabPanels?: PanelsApi }

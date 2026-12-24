@@ -1,7 +1,8 @@
-import type { SchCtx, Pt, SAtom, SheetJob } from "./types";
+import type { SchCtx, Pt, SAtom, SheetJob, SheetPinPlace } from "./types";
+import { GENERATOR_VERSION, SEXPR_SCHEMATIC_FILE_VERSION } from "../../canvas/format-version";
 import { root } from "../root";
 import { labelDefaults } from "./dom";
-import { sheetNode, sheetPinNode } from "./nodes";
+import { PIN_SIDE, sheetNode, sheetPinNode } from "./nodes";
 import { rememberPlaced } from "./repeat";
 import { mmPerPx } from "./snap";
 import { K, S, atOf, kid, kids, num, str } from "./state";
@@ -13,7 +14,20 @@ import { switchTool } from "./junction";
 export const SHEET_EXT = ".kicad_sch";
 export const baseName = (p: SAtom | undefined) => str(p).split("/").pop()!;   // split always yields one part
 export const dirName = (p: SAtom | undefined) => { const s = str(p).split("/"); s.pop(); return s.join("/"); };
-export const joinPath = (dir: string, file: string) => dir ? dir + "/" + file : file;
+export function joinPath(dir: string, file: string): string {
+  const parts: string[] = [];
+  for (const p of (dir + "/" + file).split("/")) {
+    if (p === "..") parts.pop();
+    else if (p && p !== ".") parts.push(p);
+  }
+  return parts.join("/");
+}
+function existingSheet(ctx: SchCtx, target: string, file: string) {
+  const docs = schDocs(ctx), exact = docs.find(d => d.path === target) || docs.find(d => d.path === file);
+  if (exact || file.includes("/")) return exact;
+  const matches = docs.filter(d => baseName(d.path) === file);
+  return matches.length === 1 ? matches[0] : undefined;
+}
 // Relative path from directory `dir` to `path` (both project-relative, "/" separated) — what Sheetfile holds.
 export function relPath(dir: string, path: string) {
   const a = dir ? dir.split("/") : [], b = path.split("/"); let i = 0;
@@ -31,18 +45,19 @@ export function currentDoc(ctx: SchCtx) {
 }
 export function normSheetFile(file: string) { file = str(file).trim().replace(/\\/g, "/").replace(/^\/+/, ""); if (!file) return ""; if (!/\.kicad_sch$/i.test(file)) file += SHEET_EXT; return file; }
 export function sheetFileFor(name: string) { return normSheetFile(str(name).trim().replace(/[\\/:*?"<>|]+/g, "_")); }
-export function emptySheetDoc() { return `(kicad_sch (version 20250114) (generator "kicad-collab-web") (generator_version "9.0") (uuid "${K.newUuid()}") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "1"))))\n`; }
+/** A new sheet file: written at the root sheet's version, as SCH_IO_KICAD_SEXPR does for a sheet never loaded (0: current). */
+export function emptySheetDoc(version = 0) { return `(kicad_sch (version ${version || SEXPR_SCHEMATIC_FILE_VERSION}) (generator "eeschema") (generator_version "${GENERATOR_VERSION}") (uuid "${K.newUuid()}") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "1"))))\n`; }
 // Reference the project doc for a sheet file, creating it (POST …/docs, then snapshot 0) when there is none.
-export async function ensureSheetDoc(ctx: SchCtx, file: string) {
+export async function ensureSheetDoc(ctx: SchCtx, file: string, seed?: string) {
   file = normSheetFile(file); if (!file) throw new Error("no sheet file name");
   const cur = currentDoc(ctx), dir = cur ? dirName(cur.path) : "", target = joinPath(dir, file);
-  const found = schDocs(ctx).find((d) => d.path === target || d.path === file) || schDocs(ctx).find((d) => baseName(d.path) === baseName(file));
+  const found = existingSheet(ctx, target, file);
   if (found) return { file: relPath(dir, found.path), docId: found.docId, created: false };
   if (typeof ctx.api !== "function" || !ctx.project || !ctx.project.projectId) throw new Error("this session cannot create sheet files");
   // the server's reply: the new (or existing) document's id and path
   const res = (await ctx.api(`/api/projects/${ctx.project.projectId}/docs`, { method: "POST", body: JSON.stringify({ path: target, docType: "kicad_sch" }) })) as { docId?: string; path?: string; existing?: boolean } | null;
   if (!res || !res.docId) throw new Error("no document id returned");
-  if (!res.existing) await ctx.api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: emptySheetDoc() });
+  if (!res.existing) await ctx.api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: seed !== undefined ? seed : emptySheetDoc(Number((ctx.doc as { version?: number } | null)?.version) || 0) });   // the open sheet's version: the project's (a design block's sheet: the block's schematic)
   const entry = { docId: res.docId as string, path: res.path || target, docType: "kicad_sch" };
   if (Array.isArray(ctx.docs) && !ctx.docs.some((d) => d && d.docId === entry.docId)) ctx.docs.push(entry);
   return { file, docId: entry.docId, created: !res.existing };
@@ -58,12 +73,22 @@ export function sheetPathHere(doc: KDoc) {
   const top = (m: Map<string, number>) => { let best: string | null = null, bn = 0; for (const [k, n] of m) if (n > bn) { bn = n; best = k; } return best; };
   return { path: top(paths), project: top(names) };
 }
-// Next free page: the project's sheet count (root is page 1), bumped past the pages used on this screen.
+// SCH_SHEET_LIST::GetNextPageNumber: the smallest positive integer no sheet instance of the hierarchy has as its page
+// (pages that are not numbers do not count).  The hierarchy's pages come from the editor (S.hierarchyPages); without
+// them, the pages this screen and its loaded sub-sheets record stand in.
 export function nextPage(ctx: SchCtx, doc: KDoc) {
-  const used = new Set(["1"]);
-  for (const it of doc.items.values()) if (it.kind === "sheet") for (const inst of kids(it.node, "instances")) for (const pr of kids(inst, "project")) for (const pa of kids(pr, "path")) { const pg = kid(pa, "page"); if (pg) used.add(str(pg[1])); }
-  let n = Math.max(2, schDocs(ctx).length);
-  while (used.has(String(n))) n++;
+  const used = new Set<number>(), take = (t: string) => { if (/^\s*[+-]?\d+\s*$/.test(t)) { const n = parseInt(t, 10); if (n > 0) used.add(n); } };
+  const pagesOf = (d: KDoc) => { for (const it of d.items.values()) if (it.kind === "sheet") for (const inst of kids(it.node, "instances")) for (const pr of kids(inst, "project")) for (const pa of kids(pr, "path")) { const pg = kid(pa, "page"); if (pg) take(str(pg[1])); } };
+  let all: string[] | null = null; try { all = S.hierarchyPages ? S.hierarchyPages() : null; } catch (e) { all = null; }
+  if (all) for (const p of all) take(p);
+  else {
+    take(str((doc as KDoc & { pageNumber?: string }).pageNumber || "1"));
+    const subs = ctx.sheetDocs ? (ctx.sheetDocs instanceof Map ? [...ctx.sheetDocs.values()] : Object.values(ctx.sheetDocs)) : [];
+    for (const d of subs) if (d && typeof d !== "string") pagesOf(d);
+  }
+  pagesOf(doc);   // the sheets drawn since the hierarchy was read
+  let n = 1;
+  while (used.has(n)) n++;
   return n;
 }
 export function sheetInstance(ctx: SchCtx, doc: KDoc, page: number) {
@@ -76,6 +101,7 @@ export function sheetInstance(ctx: SchCtx, doc: KDoc, page: number) {
 // Place a sheet: make sure its file is a project doc, then commit the sheet node.  One at a time;
 // clicks are ignored while the request is out, and a document switch drops the result.
 export function placeSheet(ctx: SchCtx, a: Pt, b: Pt, name: string, file: string) {
+  const label = "Draw Sheet";
   if (S.sheetJob) { ctx.toast("Still creating the previous sheet…"); return S.sheetJob.promise; }
   const doc = ctx.doc, job: SheetJob = { doc, promise: null }; S.sheetJob = job;
   job.promise = (async () => {
@@ -85,7 +111,7 @@ export function placeSheet(ctx: SchCtx, a: Pt, b: Pt, name: string, file: string
       const node = sheetNode(a, b, name, ref.file);
       const inst = sheetInstance(ctx, doc, nextPage(ctx, doc)); if (inst) node.push(inst);
       const { item, change } = addNode(doc, node);
-      ctx.commit([change], "sheet");
+      ctx.commit([change], label, { newSheet: true });
       rememberPlaced(item.kind, item.node);
       ctx.setSelected({ id: item.id });
       return item;
@@ -95,22 +121,30 @@ export function placeSheet(ctx: SchCtx, a: Pt, b: Pt, name: string, file: string
   return job.promise;
 }
 // The sheet from DIALOG_SHEET_PROPERTIES: its file is linked (after asking, when it exists) or created, then the sheet is added.
-export function placeSheetNode(ctx: SchCtx, node: SNode, file: string) {
+export function placeSheetNode(ctx: SchCtx, node: SNode, file: string, label = "Draw Sheet", opts?: { seed?: string; group?: { name: string; libId: string } | null }) {
   if (S.sheetJob) { ctx.toast("Still creating the previous sheet…"); return S.sheetJob.promise; }
   const doc = ctx.doc, job: SheetJob = { doc, promise: null }; S.sheetJob = job;
   job.promise = (async () => {
     try {
       file = normSheetFile(file);
       const cur = currentDoc(ctx), dir = cur ? dirName(cur.path) : "", target = joinPath(dir, file);
-      const exists = schDocs(ctx).find((x) => x.path === target || x.path === file);
+      const exists = existingSheet(ctx, target, file);
       if (exists && root.KDialogs && root.KDialogs.confirm && !(await root.KDialogs.confirm("Confirmation", `'${baseName(file)}' already exists.\n\nLink '${target}' to this file?`))) return null;
-      const ref = await ensureSheetDoc(ctx, file);
+      const ref = await ensureSheetDoc(ctx, file, opts && opts.seed);
       if (S.sheetJob !== job || ctx.doc !== doc) return null;
       const fp = kids(node, "property").find((q) => /^Sheet ?file$/i.test(str(q[1]))); if (fp) fp[2] = ref.file;
       const { item, change } = addNode(doc, node);
-      ctx.commit([change], "sheet");
+      const changes = [change];
+      // drawSheetFromDesignBlock with place_as_group: the sheet goes into a new group linked to the block
+      let sel = item.id;
+      if (opts && opts.group) {
+        let name = opts.group.name; const taken = new Set<string>(); for (const it of doc.items.values()) if (it.kind === "group") taken.add(str(it.node[1]));
+        if (taken.has(name)) { let n = 1; while (taken.has(name + n)) n++; name = name + n; }   // UniqueGroupName
+        const g = addNode(doc, ["group", name, ["uuid", K.newUuid()], ["lib_id", opts.group.libId], ["members", item.id]]); changes.push(g.change); sel = g.item.id;
+      }
+      ctx.commit(changes, label, { newSheet: true });
       rememberPlaced(item.kind, item.node);
-      ctx.setSelected({ id: item.id });
+      ctx.setSelected({ id: sel });
       return item;
     } catch (e) { ctx.toast("Could not create the sheet: " + ((e && (e as Error).message) || e), 4000); return null; }
     finally { if (S.sheetJob === job) S.sheetJob = null; ctx.requestRender(); }
@@ -208,16 +242,75 @@ export function movePinPlace(ctx: SchCtx, mm: Pt): void {
   const at = constrainOnEdge(ctx, sheet, mm);
   if (pp.item && pp.p[0] === at.p[0] && pp.p[1] === at.p[1] && pp.side === at.side) return;
   const ts = labelDefaults().textSize;   // createNewSheetPin: m_DefaultTextSize
-  const node = deep(sheet.node), pin = sheetPinNode(pp.name, at.p, at.side, ts); pin[2] = pp.shape;
-  const i = node.findIndex((c) => Array.isArray(c) && c[0] === "instances"); if (i >= 0) node.splice(i, 0, pin); else node.push(pin);
+  let node: SNode;
+  if (pp.move) node = movedPinNode(pp.move.orig, pp.move.index, at.p, at.side);
+  else {
+    node = deep(sheet.node); const pin = sheetPinNode(pp.name, at.p, at.side, ts); pin[2] = pp.shape;
+    const i = node.findIndex((c) => Array.isArray(c) && c[0] === "instances"); if (i >= 0) node.splice(i, 0, pin); else node.push(pin);
+  }
   // the ghost is the sheet with the new pin, under a uuid of its own so it never stands in for the real sheet
   const g = deep(node); const u = g.findIndex((c) => Array.isArray(c) && c[0] === "uuid"); if (u >= 0) g.splice(u, 1);
   pp.node = node; pp.p = at.p; pp.side = at.side; pp.item = ghost(ctx.doc, g);
   ctx.requestRender();
 }
-export function cancelPinPlace(ctx: SchCtx): void { S.pinPlace = null; ctx.requestRender(); }
+export function cancelPinPlace(ctx: SchCtx): void {
+  const pp = S.pinPlace; S.pinPlace = null;
+  if (pp && pp.move) endPinMove(ctx, pp, null);
+  ctx.requestRender();
+}
+/** The sheet node with its pin `index` moved to p on `side` (SCH_SHEET_PIN::SetPosition + SetSide: angle and spin style). */
+export function movedPinNode(orig: SNode, index: number, p: Pt, side: string): SNode {
+  const node = deep(orig), pin = kids(node, "pin")[index]; if (!pin) return node;
+  const [rot, just] = PIN_SIDE[side] || PIN_SIDE.left;
+  K.setAt(pin, r4(p[0]), r4(p[1]), rot);
+  let ef = kid(pin, "effects"); if (!ef) { ef = ["effects"]; pin.push(ef); }
+  const j = kid(ef, "justify"), extra = j ? j.slice(1).filter((v) => v !== "left" && v !== "right") : [], nj: SNode = ["justify", just, ...extra];
+  const ji = ef.findIndex((c) => Array.isArray(c) && c[0] === "justify"); if (ji >= 0) ef[ji] = nj; else ef.push(nj);
+  return node;
+}
+/**
+ * SCH_MOVE_TOOL with a sheet pin selected (Move, Drag, or a held-button drag of the selected pin): the pin rides the
+ * sheet's edge with the cursor (SCH_SHEET_PIN::ConstrainOnEdge), the sheet shown without it meanwhile; a click (or
+ * the release of the button) places it.  Drag takes the wire ends on the pin along.  Returns false when there is no
+ * such pin.
+ */
+export function beginSheetPinMove(ctx: SchCtx, sheetId: string, name: string, mm: Pt, byPointer = false, drag = S.dragMode === "drag"): boolean {
+  if (ctx.viewOnly) { ctx.toast("View-only access"); return false; }
+  const sheet = ctx.doc.items.get(sheetId); if (!sheet || sheet.kind !== "sheet") return false;
+  const pins = kids(sheet.node, "pin"), index = pins.findIndex((q) => str(q[1]) === name); if (index < 0) return false;
+  const orig = deep(sheet.node), pin = pins[index], a = atOf(pin);
+  switchTool(ctx, "sheetpin");
+  // the sheet without the pin while it moves (restored before the commit, as the drag engine does)
+  const at0: Pt = [a[0], a[1]];
+  const rest = deep(orig), ri = rest.indexOf(kids(rest, "pin")[index]); rest.splice(ri, 1);
+  sheet.node.length = 0; for (const c of rest) sheet.node.push(c); K.replaceChange(ctx.doc, sheet);
+  S.pinPlace = { sheetId, name, shape: str(pin[2] || "input"), node: orig, item: null, p: at0, side: "", move: { orig, index, byPointer, drag, at0 } };
+  movePinPlace(ctx, byPointer ? mm : at0);
+  return true;
+}
+function endPinMove(ctx: SchCtx, pp: SheetPinPlace, place: { p: Pt; side: string } | null): void {
+  const mv = pp.move!, sheet = ctx.doc.items.get(pp.sheetId);
+  if (sheet) { sheet.node.length = 0; for (const c of deep(mv.orig)) sheet.node.push(c); K.replaceChange(ctx.doc, sheet); }
+  if (sheet && place && (place.p[0] !== mv.at0[0] || place.p[1] !== mv.at0[1] || PIN_SIDE[place.side][0] !== (atOf(kids(mv.orig, "pin")[mv.index])[2] || 0))) {
+    const changes = [modChange(ctx.doc, sheet, movedPinNode(mv.orig, mv.index, place.p, place.side))];
+    // Drag: the wire ends on the pin follow it (getConnectedDragItems)
+    if (mv.drag) for (const it of ctx.doc.items.values()) {
+      if (it.kind !== "wire" && it.kind !== "bus") continue;
+      const q = K.ptsOf(it.node); if (q.length !== 2) continue;
+      const hit = q.map((v: number[]) => Math.abs(v[0] - mv.at0[0]) < 1e-4 && Math.abs(v[1] - mv.at0[1]) < 1e-4);
+      if (!hit[0] && !hit[1]) continue;
+      const n = deep(it.node), np = q.map((v: number[], i: number) => (hit[i] ? [r4(place.p[0]), r4(place.p[1])] : v.slice())); K.setPts(n, np); changes.push(modChange(ctx.doc, it, n));
+    }
+    ctx.commit(changes, mv.drag ? "Drag" : "Move");
+  }
+  switchTool(ctx, "select");
+  // the pin stays selected (finalizeMoveOperation)
+  const sel = (ctx as SchCtx & { selectPins?: (p: { id: string; number: string }[]) => void }).selectPins;
+  if (sel && ctx.doc.items.get(pp.sheetId)) sel([{ id: pp.sheetId, number: pp.name }]);
+}
 function placePinPlace(ctx: SchCtx, mm: Pt): void {
   const pp = S.pinPlace; if (!pp) return;
+  if (pp.move) { movePinPlace(ctx, mm); const q = S.pinPlace; S.pinPlace = null; if (q) endPinMove(ctx, q, { p: q.p, side: q.side }); ctx.requestRender(); return; }
   movePinPlace(ctx, mm);
   const sheet = ctx.doc.items.get(pp.sheetId); S.pinPlace = null; if (!sheet) return;
   // commit.Modify( sheet ); sheet->AddPin( pin )
@@ -234,7 +327,7 @@ export function placeSheetPin(ctx: SchCtx, sheet: KItem, name: string, p: Pt, si
   const node = deep(sheet.node), pin = sheetPinNode(name, p, side);
   const at = node.findIndex((c) => Array.isArray(c) && c[0] === "instances");
   if (at >= 0) node.splice(at, 0, pin); else node.push(pin);
-  ctx.commit([modChange(ctx.doc, sheet, node)], "sheet pin");
+  ctx.commit([modChange(ctx.doc, sheet, node)], "Add Sheet Pin");
   ctx.requestRender();
   return pin;
 }

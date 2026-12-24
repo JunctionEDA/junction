@@ -21,7 +21,9 @@ import { ChatPane } from "./panes/Chat";
 import { SearchPane } from "./panes/Search";
 import { NetNavigatorPane } from "./panes/NetNavigator";
 import { LibrariesPane } from "./panes/Libraries";
+import { DesignBlocksPane } from "./panes/DesignBlocks";
 import { NetInspectorPane } from "./panes/NetInspector";
+import { ConstraintsPane } from "./panes/Constraints";
 import { FilterSummary } from "./panes/SelectionFilter";
 import { bringToFront, frontOf, frontTabs, groupKey, groupOf, subscribeFront } from "../../domains/pcb/editor/pane-tabs";
 
@@ -178,13 +180,15 @@ function paneBody(name: string): { body: ReactNode; footer?: ReactNode } | null 
     case "search": return { body: <SearchPane /> };
     case "netnav": return { body: <NetNavigatorPane /> };
     case "netinsp": return { body: <NetInspectorPane /> };
+    case "constraints": return { body: <ConstraintsPane /> };
     case "libtree": return { body: <LibrariesPane /> };
+    case "designblocks": return { body: <DesignBlocksPane /> };
     default: return null;
   }
 }
 
 function usePaneCount(name: string): number | undefined {
-  const peerN = useApp((s) => s.peers.list.length);
+  const peerN = useApp((s) => s.peers.list.length + (s.peers.elsewhere ? s.peers.elsewhere.length : 0));
   const cmtN = useApp((s) => s.comments.filter((c) => !c.parentId && !c.resolved).length);
   const chatN = useApp((s) => (s.chat ? s.chat.unread : 0));
   return name === "peers" ? peerN : name === "comments" ? cmtN : name === "chat" ? chatN || undefined : undefined;

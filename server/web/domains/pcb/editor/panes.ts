@@ -14,9 +14,9 @@ import { loadUnits, saveUnits, unitsAppFor } from "../../../shared/units";
 import { behindTab, bringToFront } from "./pane-tabs";
 // ================================================================ KiCad frame (the React chrome reads the store)
 // Docked panes: which are open, per editor, remembered in localStorage (kui.panes.<editor>).
-export const PANE_NAMES = ["props", "hier", "filter", "history", "peers", "comments", "chat", "appearance", "search", "netnav", "netinsp", "libtree"];
+export const PANE_NAMES = ["props", "hier", "filter", "history", "peers", "comments", "chat", "appearance", "search", "netnav", "netinsp", "libtree", "designblocks", "constraints"];
 
-export const PANE_EDITOR_ONLY: Record<string, "sch" | "pcb" | undefined> = { hier: "sch", netnav: "sch", netinsp: "pcb" };
+export const PANE_EDITOR_ONLY: Record<string, "sch" | "pcb" | undefined> = { hier: "sch", netnav: "sch", netinsp: "pcb", constraints: "pcb" };
 
 import { PANE_DEFAULT_HIDDEN } from "../tables";
 export { PANE_DEFAULT_HIDDEN };
@@ -30,7 +30,7 @@ export function savedPanes(ed: string): Record<string, boolean> { try { return J
 
 export function loadPanes(ed: "sch" | "pcb") {
   const saved = savedPanes(ed), out: Record<string, boolean> = {};
-  for (const n of PANE_NAMES) { const allowed = n === "libtree" ? E.DOC_TYPE === "footprint" : !PANE_EDITOR_ONLY[n] || PANE_EDITOR_ONLY[n] === ed; out[n] = allowed && (saved[n] !== undefined ? !!saved[n] : !PANE_DEFAULT_HIDDEN[ed].includes(n)); }
+  for (const n of PANE_NAMES) { const allowed = n === "libtree" ? E.DOC_TYPE === "footprint" : (!PANE_EDITOR_ONLY[n] || PANE_EDITOR_ONLY[n] === ed) && !(n === "constraints" && E.DOC_TYPE === "footprint"); out[n] = allowed && (saved[n] !== undefined ? !!saved[n] : !PANE_DEFAULT_HIDDEN[ed].includes(n)); }
   out.filter = filterFollows(out, ed);
   return out;
 }
@@ -47,13 +47,26 @@ export function filterFollows(panes: Record<string, boolean>, ed: "sch" | "pcb")
 (E.hooks as Record<string, unknown>).showPane = (name: string, show?: unknown): void => showPane(name, show);   // dialogs/find.ts's "Show search panel"
 /** Panes that belong to the project rather than to one editor: shown or hidden in both at once. */
 const PROJECT_PANES = new Set(["chat"]);
+let closedPanes: string[] = [];
+
+/** REOPEN_PANELS_TOOL::ReopenLast: show the pane closed last again (false when none is closed). */
+export function reopenLastPane(): boolean {
+  while (closedPanes.length) {
+    const name = closedPanes.pop()!;
+    if (!E.panes[name]) { showPane(name, true); return true; }
+  }
+  return false;
+}
+
 export function showPane(name: string, show?: unknown) {
   const ed = editorId();
-  if (!PANE_NAMES.includes(name) || (PANE_EDITOR_ONLY[name] && PANE_EDITOR_ONLY[name] !== ed) || (name === "libtree" && E.DOC_TYPE !== "footprint")) return;
+  if (!PANE_NAMES.includes(name) || (PANE_EDITOR_ONLY[name] && PANE_EDITOR_ONLY[name] !== ed) || (name === "libtree" && E.DOC_TYPE !== "footprint") || (name === "constraints" && E.DOC_TYPE === "footprint")) return;
   if (name === "filter") return;   // follows the panes it docks with (filterFollows)
   // a pane shown behind another tab of its dock slot (pane-tabs.ts) comes to the front instead of closing
   if (show === undefined && behindTab(name, E.panes)) { bringToFront(name); return; }
   const next = show === undefined ? !E.panes[name] : !!show;
+  // closed panes, for View > Reopen Last Closed Panel (REOPEN_PANELS_TOOL on the desktop)
+  closedPanes = closedPanes.filter((n) => n !== name); if (!next && E.panes[name]) closedPanes.push(name);
   if (next) bringToFront(name);
   E.panes = Object.assign({}, E.panes, { [name]: next });
   E.panes.filter = filterFollows(E.panes, ed);
@@ -86,7 +99,7 @@ export function setupEditorChrome() {
   // each KiCad application keeps its own system.units and system.last_imperial_units
   const us = loadUnits(unitsAppFor(E.DOC_TYPE)); E.units = us.units; E.lastImperial = us.lastImperial;
   renderModuleTools();
-  store.set({ document: Object.assign({}, store.get().document, { editor: ed, docType: E.DOC_TYPE }), panes: Object.assign({}, E.panes), filter: Object.assign({}, filters[ed]) });
+  store.set({ document: Object.assign({}, store.get().document, { editor: ed, docType: E.DOC_TYPE }), panes: Object.assign({}, E.panes), filter: Object.assign(ed === "sch" && !(filters[ed] && filters[ed].lockedItems !== undefined) ? { lockedItems: false } : {}, filters[ed]) });   // the schematic's Locked items box starts off (SCH_SELECTION_FILTER_OPTIONS)
   setRadio("Units", ({ mm: "millimetersUnits", in: "inchesUnits", mil: "milsUnits" } as Record<string, string>)[E.units]);
   setRadio("Selection modes", E.selMode === "lasso" ? "selectSetLasso" : "selectSetRect");
   setRadio("Crosshair modes", E.crosshairMode === "full" ? "cursorFullCrosshairs" : E.crosshairMode === "45" ? "cursor45Crosshairs" : "cursorSmallCrosshairs");

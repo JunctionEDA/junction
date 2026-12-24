@@ -3,21 +3,43 @@ mod admin;
 mod ai;
 mod datasheet;
 mod demo;
+mod doc_trash;
+mod docs_assets;
 mod downloads;
+mod engine_bundle;
 mod kicadlib;
 mod modelgen;
+mod models3d;
 mod auth;
+mod billing;
+mod teams;
+mod teamhooks;
+mod tokens;
+mod oidc;
+mod jira;
+mod ext;
+mod blobs;
 mod chat;
 mod compact;
 mod doc_actor;
+mod dockind;
 mod nonkicad_import;
 mod kicad_check;
+mod kicad_jobs;
+mod native3d;
+mod em_sim;
 mod error;
 mod fab_quote;
 mod fonts;
+mod git_remote;
+mod ideas;
+mod crash_reports;
+mod email_routing;
 mod github;
 mod github_app;
 mod http;
+mod itemdoc;
+mod itemmerge;
 mod lenient_json;
 mod merge;
 mod libs;
@@ -28,24 +50,41 @@ mod pages;
 mod pcm;
 mod parts;
 mod persist;
+mod prettify;
 mod presence_lane;
+mod project_peers;
 mod projectlibs;
 mod plugins;
 mod registry;
+mod shell;
+mod sheets;
 mod relay;
 mod templates;
 mod timetrack;
 mod exports;
+mod ipc_bridge;
+mod mcad_addins;
+mod fab_share;
+mod lifecycle;
+mod plm;
+mod secrets;
+mod dblib;
 mod proposals;
 mod versions;
 mod ws;
+mod wrl_convert;
+mod gerber_import;
+mod public_blocks;
+mod library;
+mod layout_reuse;
+mod traffic;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
@@ -146,8 +185,21 @@ fn mcp_routes() -> Router<AppState> {
         )
 }
 
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+/// jemalloc's settings: a background thread returns pages freed for a few seconds to the system, so the
+/// memory a large board export or tool call used goes back after it instead of staying with the process.
+#[cfg(not(target_env = "msvc"))]
+#[allow(non_upper_case_globals)]
+#[export_name = "_rjem_malloc_conf"]
+pub static malloc_conf: &[u8] = b"background_thread:true,dirty_decay_ms:5000,muzzy_decay_ms:5000\0";
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    traffic::started();
+    mcp::hosts().start_reaper();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -228,12 +280,13 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     sqlx::migrate!("./migrations").run(&pool).await?;
+    pcm::set_pool(pool.clone());
 
     let (relay, relay_outbox) = relay::Relay::new();
     let state = AppState {
         pool: pool.clone(),
         cfg: Arc::new(cfg),
-        registry: Arc::new(registry::Registry::new(relay.clone())),
+        registry: Arc::new(registry::Registry::new()),
         color_counter: Arc::new(AtomicUsize::new(0)),
         access_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         relay: relay.clone(),
@@ -250,6 +303,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     fonts::spawn_refresh();
+    teamhooks::start(state.clone());
 
     // Stored schematics written before 2026-11-15 can carry a quoted `private` keyword KiCad refuses.
     {
@@ -286,9 +340,19 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/autoroute.js", get(pages::autoroute_js))
         .route("/static/dist/autoroute.js.map", get(pages::autoroute_js_map))
         .route("/static/dist/viewer3d.js", get(pages::viewer3d_js))
+        .route("/static/dist/mechanical.js", get(pages::mechanical_js))
+        .route("/static/dist/assembly.js", get(pages::assembly_js))
+        .route("/static/dist/cad-worker.js", get(pages::cad_worker_js))
+        .route("/static/dist/engine-worker.js", get(pages::engine_worker_js))
+        .route("/static/dist/sch-engine-worker.js", get(pages::sch_engine_worker_js))
+        .route("/static/dist/system.js", get(pages::system_js))
+        .route("/static/dist/system.js.map", get(pages::system_js_map))
+        .route("/static/dist/cad-render.js", get(pages::cad_render_js))
         .route("/static/dist/sim-ngspice.js", get(pages::sim_ngspice_js))
+        .route("/static/dist/newstroke-ext.js", get(pages::newstroke_ext_js))
         .route("/static/dist/fab.js", get(pages::fab_js))
         .route("/static/dist/fab.js.map", get(pages::fab_js_map))
+        .route("/static/dist/freetype.wasm", get(pages::freetype_wasm))
         .route("/static/dist/kicad-icons.json", get(pages::kicad_icons_json))
         .route("/static/kicad-canvas.js", get(pages::canvas_js))
         .route("/static/sch-tools.js", get(pages::sch_tools_js))
@@ -300,11 +364,22 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/ui.css", get(pages::ui_css))
         .route("/static/theme.css", get(pages::theme_css))
         .route("/styleguide", get(pages::styleguide_page))
+        .route("/docs", get(pages::docs_page))
+        .route("/docs/", get(pages::docs_page))
+        .route("/docs/pages.json", get(pages::docs_pages_json))
+        .route("/docs/img/{name}", get(pages::docs_image))
+        .route("/docs/{*page}", get(pages::docs_page))
+        .route("/static/dist/docs.js", get(pages::docs_js))
         .route("/static/dist/styleguide.js", get(pages::styleguide_js))
         .route("/welcome", get(pages::landing_page))
         .route("/download", get(downloads::releases))
         .route("/download/{os}", get(downloads::download))
+        .route("/download/mcad/{kind}", get(mcad_addins::download))
+        .route("/download/kicad-plugin", get(ipc_bridge::download_plugin))
+        .route("/api/ipc/convert", post(ipc_bridge::convert).layer(DefaultBodyLimit::max(ipc_bridge::MAX_BODY_BYTES)))
         .route("/api/desktop/latest", get(downloads::latest))
+        .route("/api/desktop/engine", get(engine_bundle::manifest))
+        .route("/api/desktop/engine/files/{name}", get(engine_bundle::file))
         .route("/favicon.svg", get(pages::favicon))
         .route("/brand/{v}/{name}", get(pages::brand_file))
         .route("/favicon.ico", get(pages::favicon_ico))
@@ -317,21 +392,51 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/landing.js", get(pages::landing_js))
         .route("/static/dist/landing.js.map", get(pages::landing_js_map))
         .route("/static/landing/{name}", get(pages::landing_image))
+        .route("/static/landing/model/{lib}/{name}", get(kicadlib::landing_model))
         .route("/api/projects/{id}/info", get(http::project_info))
         .route("/api/projects/{id}/first-doc", get(http::first_doc_content))
+        .route("/api/projects/{id}/peers", get(project_peers::project_peers))
         .route("/healthz", get(http::healthz))
         .route("/j/{token}", get(pages::join_page))
         .route("/auth/github/login", get(auth::github_login))
         .route("/auth/github/callback", get(auth::github_callback))
+        .route("/signin", get(oidc::signin))
+        .route("/auth/{provider}/login", get(oidc::login))
+        .route("/auth/{provider}/callback", get(oidc::callback))
         .route("/auth/desktop/authorize", get(auth::desktop_authorize))
         .route("/auth/desktop/token", post(auth::desktop_token))
         .route("/auth/desktop/confirm", post(auth::desktop_confirm))
         .route("/api/me", get(auth::me))
+        .route("/api/me/cad", axum::routing::put(auth::put_cad))
         .route("/api/me/wakatime", get(timetrack::get_settings).put(timetrack::put_settings).delete(timetrack::delete_settings))
         .route("/api/me/wakatime/test", post(timetrack::test_settings))
         .route("/api/me/time", get(timetrack::my_time))
         .route("/api/projects/{id}/time", get(timetrack::project_time))
         .route("/time", get(pages::app_page))
+        .route("/ideas", get(pages::app_page))
+        .route("/library", get(pages::app_page))
+        .route("/ideas/{id}", get(pages::app_page))
+        .route("/teams", get(pages::app_page))
+        .route("/teams/{id}", get(pages::app_page))
+        .route("/teams/join/{token}", get(pages::app_page))
+        .route("/api/teams", get(teams::list).post(teams::create))
+        .route("/api/teams/join/{token}", post(teams::join))
+        .route("/api/teams/{id}", get(teams::get_one).patch(teams::edit).delete(teams::remove))
+        .route("/api/teams/{id}/invites", post(teams::invite))
+        .route("/api/teams/{id}/invites/{token}", delete(teams::revoke_invite))
+        .route("/api/teams/{id}/members/{user}", patch(teams::set_member).delete(teams::remove_member))
+        .route("/api/teams/{id}/audit", get(teams::audit_log))
+        .route("/api/teams/{id}/billing/checkout", post(billing::checkout))
+        .route("/api/teams/{id}/billing/portal", post(billing::portal))
+        .route("/api/teams/{id}/billing/credits", post(billing::buy_credits))
+        .route("/api/projects/{id}/team", put(teams::move_project))
+        .route("/api/billing/me", get(billing::me))
+        .route("/api/billing/stripe/webhook", post(billing::webhook))
+        .route("/api/ideas", get(ideas::list).post(ideas::create))
+        .route("/api/ideas/{id}", get(ideas::get_one).patch(ideas::edit).delete(ideas::remove))
+        .route("/api/ideas/{id}/vote", post(ideas::vote))
+        .route("/api/ideas/{id}/comments", post(ideas::comment))
+        .route("/api/ideas/{id}/comments/{comment}", delete(ideas::remove_comment))
         .route("/api/ws-ticket", get(auth::ws_ticket))
         .route("/auth/adopt", get(auth::adopt))
         .route("/auth/dev", get(auth::dev_login))
@@ -359,9 +464,28 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/docs/{id}/preview.svg", get(http::doc_preview_svg))
         .route("/api/docs/{id}/items", get(http::doc_items))
         .route("/api/projects/{id}/docs", post(http::create_doc))
+        .route("/api/projects/{id}/models/wrl-to-step", post(wrl_convert::wrl_to_step))
+        .route("/api/public/design-blocks", get(public_blocks::list).post(public_blocks::publish).layer(DefaultBodyLimit::max(public_blocks::MAX_BODY_BYTES)))
+        .route("/api/public/design-blocks/{id}", get(public_blocks::get_one).delete(public_blocks::remove).patch(public_blocks::patch))
+        .route("/api/public/design-blocks/{id}/copy", post(public_blocks::copy))
+        .route("/api/library", get(library::search))
+        .route("/api/layout-reuse/search", get(layout_reuse::search))
+        .route("/api/public/design-blocks/{id}/use", post(public_blocks::used))
+        .route("/api/projects/{id}/import/gerbers", post(gerber_import::import_gerbers).layer(DefaultBodyLimit::max(gerber_import::MAX_BODY_BYTES)))
+        .route("/api/projects/{id}/shell", post(shell::ensure_shell))
+        .route("/api/projects/{id}/pcbs", post(shell::create_pcb))
+        .route("/api/projects/{id}/folders/move", post(shell::move_folder))
+        .route("/api/projects/{id}/folders/delete", post(shell::delete_folder))
+        .route("/api/projects/{id}/docs/remove", post(doc_trash::remove))
+        .route("/api/projects/{id}/doc-trash", get(doc_trash::list))
+        .route("/api/projects/{id}/doc-trash/restore", post(doc_trash::restore))
+        .route("/api/projects/{id}/doc-trash/purge", post(doc_trash::purge))
+        .route("/api/projects/{id}/duplicate", post(shell::duplicate))
+        .route("/api/projects/{id}/files", get(shell::files))
         .route("/api/projects/{id}/renamed", post(http::renamed_files))
         .route("/api/docs/{id}/content", get(http::doc_content))
         .route("/api/docs/{id}", delete(http::delete_doc).patch(http::move_doc))
+        .route("/api/docs/{id}/remove-unused-sheet", post(sheets::remove_unused_sheet))
         .route("/api/projects/{id}/clone", post(http::clone_project))
         .route(
             "/api/docs/{id}/comments",
@@ -408,14 +532,30 @@ async fn main() -> anyhow::Result<()> {
         // Version history and branches (versions.rs); the checkpoint routes are the old names
         .merge(versions::routes())
         .merge(exports::routes())
+        .merge(fab_share::routes())
+        .merge(lifecycle::routes())
+        .merge(secrets::routes())
+        .merge(plm::routes())
+        .merge(jira::routes())
+        .merge(teamhooks::routes())
+        .merge(tokens::routes())
+        .merge(ext::routes())
+        .merge(dblib::routes())
         .merge(kicad_check::routes())
+        .merge(kicad_jobs::routes())
+        .merge(em_sim::routes())
         .merge(proposals::routes())
+        .merge(crash_reports::routes())
+        .merge(email_routing::routes())
         // GitHub repository sync (github.rs)
         .route("/auth/github/connect", get(auth::github_connect))
         .route("/auth/github/install", get(github_app::install))
         .route("/auth/github/installed", get(github_app::installed))
         .route("/admin", get(admin::page))
         .route("/api/admin/stats", get(admin::stats))
+        .route("/api/admin/storage", get(admin::storage_status))
+        .route("/api/admin/storage/compact", post(admin::storage_compact))
+        .route("/api/admin/storage/expand", post(admin::storage_expand))
         .route("/static/dist/admin.js", get(admin::js))
         .route("/admin/github-app", get(github_app::admin_page))
         .route("/admin/github-app/created", get(github_app::admin_created))
@@ -425,6 +565,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/github", get(github::connection).delete(github::disconnect))
         .route("/api/github/repos", get(github::list_repos))
         .route("/api/github/scan", get(github::scan_repo))
+        .route("/api/github/design-files", get(github::design_files))
         .route("/api/github/import", post(github::import_project))
         .route(
             "/api/projects/{id}/github",
@@ -436,10 +577,15 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/projects/{id}/github/push", post(github::push))
         .route("/api/projects/{id}/github/settings", post(github::settings))
         .route("/api/projects/{id}/github/pull", post(github::pull))
+        .route("/api/projects/{id}/git-remote", get(git_remote::get_link).put(git_remote::put_link).delete(git_remote::delete_link))
+        .route("/api/projects/{id}/git-remote/status", post(git_remote::status))
+        .route("/api/projects/{id}/git-remote/push", post(git_remote::push))
+        .route("/api/projects/{id}/git-remote/pull", post(git_remote::pull))
         .route("/api/projects/{id}/github/relocate", post(github::relocate))
         .route("/api/projects/{id}/github/restore-file", post(github::restore_file))
         // The design assistant (ai.rs)
         .route("/api/ai/datasheet", post(datasheet::read))
+        .route("/api/datasheet/pdf", post(datasheet::pdf))
         .route("/api/fonts/catalog", get(fonts::catalog_json))
         .route("/api/fonts/preview", get(fonts::preview))
         .route("/api/projects/{id}/fonts", get(fonts::project_fonts))
@@ -447,6 +593,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/docs/{id}/ops", get(ai::doc_ops))
         .route("/api/kicad-lib/list", get(kicadlib::list))
         .route("/api/kicad-lib/item", get(kicadlib::item))
+        .route("/api/kicad-lib/index", get(kicadlib::all_items))
         .route("/api/kicad-lib/search", get(kicadlib::search))
         .route("/api/kicad-lib/model", get(kicadlib::model))
         .route("/api/kicad-lib/model-match", get(kicadlib::model_match))
@@ -459,16 +606,24 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/parts/vendors", get(parts::list_vendors))
         .route("/api/parts/keys/{vendor}", axum::routing::put(parts::put_key).delete(parts::delete_key))
         .route("/api/parts/search", get(parts::search))
+        .route("/api/parts/recent", get(parts::recent::list).post(parts::recent::add).delete(parts::recent::forget))
         .route("/api/parts/part", get(parts::get_part))
+        .route("/api/parts/status", post(parts::part_status))
+        .route("/api/parts/quote", post(parts::quote))
         .route("/api/parts/cad", axum::routing::put(parts::link_cad))
         .route("/api/parts/model.step", get(parts::get_model))
         .route("/api/parts/image", get(parts::get_image))
         .route("/api/parts/model-file", get(parts::get_model_file))
+        .route("/api/models3d/providers", get(models3d::list_providers))
+        .route("/api/models3d/search", get(models3d::search))
+        .route("/api/models3d/model", get(models3d::get_model))
+        .route("/api/models3d/image", get(models3d::get_image))
         .route("/api/libraries", get(parts::list_libraries).post(parts::create_library))
         .route("/api/libraries/{id}", get(parts::get_library).patch(parts::update_library).delete(parts::delete_library))
         .route("/api/libraries/{id}/items", post(parts::add_item))
         .route("/api/libraries/{id}/items/{item}", axum::routing::patch(parts::update_item).delete(parts::remove_item))
         .route("/api/libraries/{id}/refresh", post(parts::refresh_library))
+        .route("/api/libraries/{id}/copy", post(parts::copy_library))
         .route("/api/libraries/{id}/export.zip", get(parts::export_library))
         // web editor plugins (the per-account store, KiCad's repository and repositories a person added)
         .route("/api/plugins", get(plugins::list))
@@ -510,6 +665,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(tower_http::trace::TraceLayer::new_for_http())
         // SVG previews are ~10x smaller compressed; pages benefit too.
         .layer(tower_http::compression::CompressionLayer::new())
+        // outside compression: counts the bytes that actually leave
+        .layer(axum::middleware::from_fn(traffic::count))
         .with_state(state);
 
     // KC_BIND_ADDR narrows where the server listens (a test server on one machine uses 127.0.0.1).

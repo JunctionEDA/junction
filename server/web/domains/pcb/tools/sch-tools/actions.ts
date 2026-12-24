@@ -1,4 +1,4 @@
-import type { SchCtx } from "./types";
+import type { Pt, SchCtx } from "./types";
 import { annotate, clearAnnotation, cycleBodyStyle, editFieldPrompt, placeNextUnit, showDatasheet, stepUnit, toggleSymbolFlag } from "./annotate";
 import { autoplaceSelection } from "./autoplace";
 import { copyAsText, copySelection, cutSelection, duplicateSelection, pasteSelection, pasteSpecial } from "./clipboard";
@@ -9,13 +9,14 @@ import { openFieldsTable } from "./fields-table";
 import { clearHighlight, highlightNetNow } from "./highlight";
 import { selectConnection, selectNode, stepNetItem, unselectAll } from "./netwalk";
 import { incrementSelection, repeatLast } from "./repeat";
+import { addCorner, cycleArcEditMode, removeCorner } from "./point-edit";
 import { orientSelected } from "./selection-edits";
 import { S } from "./state";
 import { ARC_MODE_ACTIONS } from "../arc-geom";
 import { schArcDrawMode, schArcPosture, setSchArcDrawMode, showSchArcMode, switchSchArcMode } from "./arcs";
 /** SCH_ACTIONS::drawArcCenter … FriendlyName. */
 const ARC_MODE_LABELS = ["Draw Arc: Center, Start, End", "Draw Arc: Start, End, Midpoint", "Draw Arc: Start, End, Center", "Draw Arc: Tangent", "Draw Arc: Start, Direction, End"];
-import { alignEdges, alignToGrid, breakWire, moveExactly, swapSelection } from "./transforms";
+import { alignEdges, alignToGrid, distributeItems, breakWire, moveExactly, swapSelection } from "./transforms";
 import { unfoldAction } from "./unfold";
 import { modifyLock } from "./lock";
 
@@ -40,6 +41,11 @@ export const ACTION_LIST = [
   act("repeatLast", "Repeat Last Item", "Insert", (ctx: SchCtx) => repeatLast(ctx)),
   act("increment", "Increment", "", (ctx: SchCtx) => incrementSelection(ctx, 1)),
   act("decrement", "Decrement", "", (ctx: SchCtx) => incrementSelection(ctx, -1)),
+  // ACTIONS::incrementPrimary … decrementSecondary (common/tool/actions.cpp:462-488): INCREMENT{ delta, index }
+  act("incrementPrimary", "Increment Primary", "", (ctx: SchCtx) => incrementSelection(ctx, 1, 0)),
+  act("decrementPrimary", "Decrement Primary", "", (ctx: SchCtx) => incrementSelection(ctx, -1, 0)),
+  act("incrementSecondary", "Increment Secondary", "", (ctx: SchCtx) => incrementSelection(ctx, 1, 1)),
+  act("decrementSecondary", "Decrement Secondary", "", (ctx: SchCtx) => incrementSelection(ctx, -1, 1)),
   act("toLabel", "Change to Label", "", (ctx: SchCtx) => convertSelection(ctx, "label")),
   act("toGLabel", "Change to Global Label", "", (ctx: SchCtx) => convertSelection(ctx, "global_label")),
   act("toHLabel", "Change to Hierarchical Label", "", (ctx: SchCtx) => convertSelection(ctx, "hierarchical_label")),
@@ -60,6 +66,10 @@ export const ACTION_LIST = [
   act("placeNextSymbolUnit", "Place Next Symbol Unit", "", (ctx: SchCtx) => placeNextUnit(ctx)),
   act("cycleBodyStyle", "Cycle Body Style", "", (ctx: SchCtx) => cycleBodyStyle(ctx)),
   act("showDatasheet", "Show Datasheet", "D", (ctx: SchCtx) => showDatasheet(ctx)),
+  // SCH_POINT_EDITOR: the corner entries act at the cursor (the menu's position), Ctrl+Space walks the arc editing modes
+  act("pointEditorAddCorner", "Create Corner", "", (ctx: SchCtx) => addCorner(ctx, ctx.cursor as Pt | null)),
+  act("pointEditorRemoveCorner", "Remove Corner", "", (ctx: SchCtx) => removeCorner(ctx, ctx.cursor as Pt | null)),
+  act("cycleArcEditMode", "Cycle Arc Editing Mode", "Ctrl+Space", (ctx: SchCtx) => cycleArcEditMode(ctx)),
   act("annotate", "Annotate Schematic...", "", (ctx: SchCtx, opts?: Parameters<typeof annotate>[1]) => annotate(ctx, opts)),
   act("clearAnnotation", "Clear Annotation", "", (ctx: SchCtx, opts?: Parameters<typeof clearAnnotation>[1]) => clearAnnotation(ctx, opts)),
   act("toggleAnnotateAuto", "Annotate Automatically", "", (ctx: SchCtx) => { S.annotateAuto = !S.annotateAuto; if (ctx && ctx.toast) ctx.toast("Automatic annotation " + (S.annotateAuto ? "on" : "off")); return true; }),
@@ -73,6 +83,20 @@ export const ACTION_LIST = [
   act("alignRight", "Align to Right", "", (ctx: SchCtx) => alignEdges(ctx, "right")),
   act("alignCenterX", "Align to Horizontal Center", "", (ctx: SchCtx) => alignEdges(ctx, "centerX")),
   act("alignCenterY", "Align to Vertical Center", "", (ctx: SchCtx) => alignEdges(ctx, "centerY")),
+  act("distributeH", "Distribute Horizontally with Even Gaps", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_x")),
+  act("distributeV", "Distribute Vertically with Even Gaps", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_y")),
+  act("distributeHCenters", "Distribute Horizontally by Centers", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_center_x")),
+  act("distributeVCenters", "Distribute Vertically by Centers", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_center_y")),
+  act("distributeLeft", "Distribute Left Edges", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_left")),
+  act("distributeRight", "Distribute Right Edges", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_right")),
+  act("distributeTop", "Distribute Top Edges", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_top")),
+  act("distributeBottom", "Distribute Bottom Edges", "", (ctx: SchCtx) => distributeItems(ctx, "distribute_bottom")),
+  act("alignGroupLeft", "Align Selection to Page Left", "", (ctx: SchCtx) => distributeItems(ctx, "group_left")),
+  act("alignGroupRight", "Align Selection to Page Right", "", (ctx: SchCtx) => distributeItems(ctx, "group_right")),
+  act("alignGroupTop", "Align Selection to Page Top", "", (ctx: SchCtx) => distributeItems(ctx, "group_top")),
+  act("alignGroupBottom", "Align Selection to Page Bottom", "", (ctx: SchCtx) => distributeItems(ctx, "group_bottom")),
+  act("alignGroupCenterX", "Align Selection to Page Middle", "", (ctx: SchCtx) => distributeItems(ctx, "group_center_x")),
+  act("alignGroupCenterY", "Align Selection to Page Center", "", (ctx: SchCtx) => distributeItems(ctx, "group_center_y")),
   act("moveExactly", "Move Exactly...", "", (ctx: SchCtx, opts?: Parameters<typeof moveExactly>[1]) => moveExactly(ctx, opts)),
   act("rotateSelection", "Rotate Counterclockwise", "R", (ctx: SchCtx) => orientSelected(ctx, "ccw")),
   act("rotateSelectionCW", "Rotate Clockwise", "Shift+R", (ctx: SchCtx) => orientSelected(ctx, "cw")),

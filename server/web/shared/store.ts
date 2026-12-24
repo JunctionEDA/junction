@@ -14,7 +14,11 @@ export type DocType = "kicad_pcb" | "kicad_sch" | "footprint";
 export type Units = "mm" | "in" | "mil";
 export type ConnStatus = "offline" | "connecting" | "live" | "error" | "idle";
 
-export interface User { id: number; login: string; name?: string | null; avatarUrl?: string | null; admin?: boolean }
+export interface User {
+  id: number; login: string; name?: string | null; avatarUrl?: string | null; admin?: boolean;
+  /** Mechanical CAD (part studios, assemblies, the board link) is turned on for this person; read it with cadEnabled() (shared/cad.ts) */
+  cad?: boolean;
+}
 
 export interface DocEntry { docId: string; path: string; docType: string; hasPreview?: boolean }
 
@@ -22,7 +26,15 @@ export interface DocEntry { docId: string; path: string; docType: string; hasPre
 export interface ProjectCan { edit: boolean; comment: boolean; copy: boolean; share: boolean; manage: boolean; join?: string | null }
 export interface ProjectInfo {
   projectId: string; name: string; ownerLogin: string; ownerId?: number;
-  role?: string | null; docs: DocEntry[]; isPublic?: boolean;
+  /**
+   * `docs` is what the schematic and board editor may see: the documents of the PCB it works on, with paths
+   * relative to that PCB's folder (web/platform/doctabs/pcbs.ts).  `allDocs` is every document of the project
+   * with its real path: what the tabs, the Home tab and the other domains' editors read.  In a project that is
+   * one PCB at its root they are the same list.
+   */
+  role?: string | null; docs: DocEntry[]; allDocs?: DocEntry[]; isPublic?: boolean;
+  /** the PCB the schematic and board editor is working on, if any */
+  pcb?: { key: string; dir: string; name: string } | null;
   can?: ProjectCan; isOwner?: boolean; isMember?: boolean;
 }
 
@@ -35,13 +47,17 @@ export interface SheetSummary { id: string; name?: string; file: string; x: numb
 
 export interface LayerRow { key: string; name: string; color: string; count: number }
 
-export interface Peer { cid: string; name: string; color: string; presenting?: boolean }
+export interface Peer { cid: string; name: string; color: string; presenting?: boolean; /** "Routing", "away", … (editor/presence-activity.ts) */ activity?: string; /** "<item>|<property row>" they are typing in */ editing?: string }
+/** Somebody in another document of the project (the Collaborators list is the project's): where they are. */
+export interface ElsewherePeer { cid: string; name: string; color: string; docId: string; path: string }
 
 /** What a comment thread is pinned to: a part or other item (by uuid) or a net (by name). */
 export interface CommentAnchor { kind: "item" | "net"; id: string; label: string; item?: string | null }
 export interface Comment {
   id: number; docId?: string; parentId?: number | null; body: string; authorId?: number; authorLogin: string; createdAt: string; editedAt?: string | null;
   resolved?: boolean; x: number; y: number; anchor?: CommentAnchor | null;
+  /** a task (Altium's Tasks): its state, assignee and due date */
+  task?: { state: "todo" | "in_progress" | "done"; assigneeId?: number | null; assignee?: string | null; due?: string | null } | null;
 }
 /** Where a chat message points: a part or other item, a net, or a spot, on one of the project's documents (nm). */
 export interface ChatLink {
@@ -151,6 +167,8 @@ export interface RoutingState {
   /** "Track: use netclass width", then one entry per pre-defined width — index = BOARD_DESIGN_SETTINGS::m_trackWidthIndex */
   trackLabels: string[]; trackIndex: number;
   viaLabels: string[]; viaIndex: number;
+  /** BOARD_DESIGN_SETTINGS::UseCustomTrackViaSize(): both choices show no entry */
+  custom?: boolean;
   /** BOARD_DESIGN_SETTINGS::m_ViaStackPresets' names (.kicad_pro board.design_settings.via_stack_presets) and the one in use */
   viaStacks: string[]; viaStackIndex: number;
   layers: RoutingLayer[]; layerPair: [string, string];
@@ -180,8 +198,10 @@ export interface CtxItem {
   why?: string;
   /** dispatch({ type: "contextMenu", run }) runs the row */
   run?: number;
-  /** document item the row stands for: hovering the row brightens it (Clarify Selection) */
+  /** document item the row stands for: hovering the row brightens it (Clarify Selection); several ids joined by "\n" */
   hover?: string;
+  /** the label's &-mnemonic: typing it picks the row (Clarify Selection's "&1", "Select &All", "Show &More Choices...") */
+  mnemonic?: string;
   sub?: CtxItem[];
 }
 export interface ContextMenuState { id: number; x: number; y: number; title?: string; items: CtxItem[] }
@@ -194,10 +214,25 @@ export interface FpLibRow {
   /** kept at the top of the tree (Pin Library) */
   pinned?: boolean;
 }
+/** Help > Make an LED Board: what the open project has so far, worked out by the editor (editor/tutorial.ts). */
+export interface TutorialFacts {
+  /** a resistor, an LED and a connector are on the schematic */
+  r: boolean; led: boolean; conn: boolean;
+  /** how many of those three have every pin wired to another part (each pin on its own net) */
+  wired: number;
+  /** all three annotated (no "?") and with a footprint */
+  named: boolean; footprints: boolean;
+  /** how many of them the board has; the schematic holds changes the board lacks */
+  onBoard: number; stale: boolean;
+  /** an outline on Edge.Cuts; how many of the three footprints sit inside it; connections left to route */
+  outline: boolean; inside: number; open: number | null;
+}
+
 export interface AppState {
-  view: "home" | "editor";
+  /** "editor" is KiCad's frame (schematic, board); "cad" is a document a domain's own editor draws (web/platform/documents/host.ts) */
+  view: "home" | "editor" | "cad";
   /** which page of the home view is showing, and a counter bumped on every visit (web/platform/home) */
-  homeTab?: "projects" | "explore" | "trash" | "time";
+  homeTab?: "projects" | "explore" | "trash" | "time" | "ideas" | "teams" | "library";
   homeTick?: number;
   me: User | null;
   project: ProjectInfo | null;
@@ -210,7 +245,8 @@ export interface AppState {
   guest: boolean;
   /** What the server says this person may do on the open project (server/src/access.rs). */
   can: ProjectCan | null;
-  connection: { status: ConnStatus; text: string; edits: number };
+  /** save: whether this person's edits are on the server yet (editor/save-status.ts) */
+  connection: { status: ConnStatus; text: string; edits: number; save?: { state: "saving" | "saved" | "waiting" | ""; unsent: number; savedAt: number } };
   viewport: {
     zoom: number; cursor: [number, number]; origin: [number, number]; polar: boolean; units: Units;
     /** the imperial unit last used (COMMON_TOOLS::m_imperialUnit): Ctrl+U goes back to it, and metric lists show it second */
@@ -220,7 +256,7 @@ export interface AppState {
     /** PCB_BASE_FRAME::GetOriginTransforms: the user origin the board's status bar counts from and its axis senses
         (Preferences > PCB Editor > Origins & Axes); absent: the page origin, X right, Y down */
     userOrigin?: [number, number]; invertX?: boolean; invertY?: boolean;
-    gridOn: boolean; gridPitch: number;
+    gridOn: boolean; gridPitch: number; /** the current grid's Y (GRID::y; gridPitch is its X) */ gridPitchY?: number; /** grid.last_size_idx (-1: not a list entry) */ gridIdx?: number;
     /** the grids of Preferences > Grids in their order (GRID_SETTINGS::grids), shown with gridChoiceText in the user units */
     gridChoices: GridDef[];
     snapOn: boolean;
@@ -237,7 +273,7 @@ export interface AppState {
     version: number;
   };
   selection: { ids: string[]; primary: ItemSummary | null; field: { id: string; name: string } | null; version: number };
-  peers: { list: Peer[]; follow: string | null; followCursor?: boolean; presenting?: boolean };
+  peers: { list: Peer[]; follow: string | null; followCursor?: boolean; presenting?: boolean; elsewhere?: ElsewherePeer[] };
   comments: Comment[];
   /** the comments on the project's other documents, and the thread whose card is open on the canvas */
   otherComments?: DocComments[];
@@ -253,6 +289,8 @@ export interface AppState {
   groupCurrent: Record<string, string>;
   /** selection-filter categories that are enabled (missing = enabled) */
   filter: Record<string, boolean>;
+  /** the Selection Filter boxes that just turned a click away (they flash); n counts the flashes */
+  filterFlash?: { keys: string[]; n: number } | null;
   panes: Record<string, boolean>;
   undo: { undo: number; redo: number };
   /** the Footprint Editor (web/domains/pcb/editor/fpedit.ts): the project's footprint libraries and the open footprint's title */
@@ -262,12 +300,17 @@ export interface AppState {
   status: { message: string; mode: string; constraint: string };
   /** EDA_MSG_PANEL: the columns (title over value) of the selection's GetMsgPanelInfo, the board summary or the router */
   msgPanel: { items: { title: string; value: string }[] };
-  toast: { id: number; text: string; ms: number; link?: { text: string; run: () => void } } | null;
+  /** the infobar: `ms` 0 stays until closed (WX_INFOBAR::ShowMessage), otherwise it goes after `ms` (ShowMessageFor); `severity` picks the icon */
+  toast: { id: number; text: string; ms: number; link?: { text: string; run: () => void }; severity?: "info" | "warning" | "error" } | null;
   popover: PopoverState | null;
   contextMenu: ContextMenuState | null;
   routing: RoutingState;
   /** the toolbar's "Current variant": this client's session choice ("" = default) and GetVariantNamesForUI */
   variant?: { current: string; names: string[]; sch: boolean };
+  /** things waiting on the person, action id -> why (editor/attention.ts): a red dot on that toolbar button and a pill in the menu bar */
+  attention?: Record<string, string>;
+  /** what the LED board tutorial watches for in the open project (editor/tutorial.ts), while it runs */
+  tutorial?: TutorialFacts;
 }
 
 // ---------------------------------------------------------------- actions (chrome → app.js)
@@ -277,17 +320,21 @@ export type AppAction =
   | { type: "setGroupCurrent"; group: string; id: string }
   | { type: "showPane"; pane: string; show?: boolean }
   | { type: "openDoc"; docId: string }
+  /** the project's documents changed (a tab was added, renamed or deleted): the new list, and the one to open, if any */
+  | { type: "projectDocs"; docs: DocEntry[]; open?: string }
   | { type: "enterSheet"; file: string }
   | { type: "setLayerVisible"; key: string; visible: boolean }
   | { type: "setActiveLayer"; layer: string }
   | { type: "setTrackWidth"; index: number | "edit" }
   | { type: "setViaSize"; index: number | "edit" }
   | { type: "setViaStack"; index: number | "edit" }
-  | { type: "setGrid"; pitch: number }
+  | { type: "setGrid"; pitch: number; index?: number }
   /** the aux toolbar's zoom choice: "auto" fits the screen, a number is a KiCad zoom factor (zoom_defines.h) */
   | { type: "setZoom"; zoom: number | "auto" }
   | { type: "setFilter"; key: string; on: boolean }
   | { type: "follow"; cid: string | null; cursor?: boolean }
+  /** a collaborator on another sheet or board: open it and follow them there */
+  | { type: "goToPeer"; docId: string; cid: string }
   | { type: "present" }
   | { type: "openThread"; id: number; docId?: string }
   /** start a comment thread on an item of the open document, or at a place (mm) */
@@ -306,6 +353,8 @@ export type AppAction =
   | { type: "restore"; name: string }
   | ({ type: "versions" } & VersionsCmd)
   | { type: "popover"; popover: PopoverState | null }
+  /** turn Mechanical CAD on or off for the signed-in person (PUT /api/me/cad); the store's `me` follows (shared/cad.ts) */
+  | { type: "setCad"; on: boolean }
   /** the right-click menu: run a row (then it closes), brighten a row's item, or just close */
   | { type: "contextMenu"; run?: number; hover?: string | null }
   | { type: "toastDone"; id: number }
@@ -321,6 +370,8 @@ export interface CollabAppApi {
   renderProps(el: HTMLElement): void;
   /** How many items are selected right now (the app's selection plus the tool module's own): menus grey out on 0. */
   selectionCount?(): number;
+  /** What the actions' enable and check conditions read (domains/pcb/tables.ts conditionWhy). */
+  actionState?(): import("../domains/pcb/tables").ActionState;
 }
 
 declare global {

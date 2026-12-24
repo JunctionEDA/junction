@@ -59,25 +59,51 @@ export function rot(x: number, y: number, deg: number): Pt {
 /** Angle folded into [0, 360). */
 export const norm360 = (a: number): number => { const r = a % 360; return r < 0 ? r + 360 : r; };
 
-/** Points along an arc (canvas convention), the ends included; `maxErr` is the chord error in mm. */
+/**
+ * Points along an arc (canvas convention), the ends included: SHAPE_ARC::ConvertToPolyline( maxErr ) of a zero-width arc.
+ * GetArcToSegmentCount segments; the inner points sit at the odd half steps, on a radius grown by half the effective
+ * error (CircleToEndSegmentDeltaRadius), so the polyline straddles the arc and the ends stay on it.
+ */
 export function arcPoints(cx: number, cy: number, r: number, a0: number, a1: number, acw: boolean, maxErr = 0.005): Pt[] {
   const TAU = 2 * Math.PI;
   let sweep = acw ? a0 - a1 : a1 - a0;
   sweep = ((sweep % TAU) + TAU) % TAU;
   if (sweep < 1e-12 && Math.abs(a1 - a0) > 1e-9) sweep = TAU;
-  const step = r > maxErr ? 2 * Math.acos(1 - maxErr / r) : Math.PI / 2;
-  const n = Math.max(2, Math.ceil(sweep / step));
-  const out: Pt[] = [];
-  for (let i = 0; i <= n; i++) { const a = a0 + (acw ? -1 : 1) * sweep * i / n; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+  const dir = acw ? -1 : 1;
+  const start: Pt = [cx + r * Math.cos(a0), cy + r * Math.sin(a0)], end: Pt = [cx + r * Math.cos(a0 + dir * sweep), cy + r * Math.sin(a0 + dir * sweep)];
+  const half = Math.max(1e-6, maxErr / 2);
+  const mid: Pt = [cx + r * Math.cos(a0 + dir * sweep / 2), cy + r * Math.sin(a0 + dir * sweep / 2)];
+  // the distance of the arc's middle from its chord
+  const ex = end[0] - start[0], ey = end[1] - start[1], L = Math.hypot(ex, ey);
+  const sag = L > 0 ? Math.abs((mid[0] - start[0]) * ey - (mid[1] - start[1]) * ex) / L : Math.hypot(mid[0] - start[0], mid[1] - start[1]);
+  if (r < half || sweep === 0 || sag < half) return [start, end];
+  const deg = sweep * 180 / Math.PI;
+  const n = arcSegmentCount(r, maxErr, deg);
+  const seg360 = Math.trunc(n * 360 / deg);
+  const R = Math.max(1, Math.round(r * 1e6)), S = seg360 <= 2 ? 3 : seg360;
+  const eff = Math.round(Math.abs(R * (1 - 1 / Math.cos(Math.PI / S)))) / 1e6;
+  const rr = r + eff / 2;
+  const out: Pt[] = [start];
+  for (let i = 1; i < 2 * n; i += 2) { const a = a0 + dir * sweep * i / (2 * n); out.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)]); }
+  out.push(end);
   return out;
 }
 
-/** A circle as a polygon (counted so the chord error stays under `maxErr`). */
+/** GetArcToSegmentCount (libs/kimath geometry_utils.cpp) on nanometre radius and error: at least two segments. */
+export function arcSegmentCount(r: number, maxErr: number, degrees: number): number {
+  const R = Math.max(1, Math.round(r * 1e6)), E = Math.max(1, Math.round(maxErr * 1e6));
+  // std::min( 360.0 / MIN_SEGCOUNT_FOR_CIRCLE, inc ): an error larger than twice the radius gives acos a NaN, and std::min keeps the 45
+  const raw = (180 / Math.PI) * Math.acos(1 - E / R) * 2, inc = raw < 360 / 8 ? raw : 360 / 8;
+  return Math.max(Math.round(Math.abs(degrees) / inc), 2);
+}
+
+/** TransformCircleToPolygon(…, ERROR_INSIDE): GetArcToSegmentCount rounded up to a multiple of 8, the corners on the
+ *  circle from half a step on (convert_basic_shapes_to_polygon.cpp). */
 export function circlePoints(cx: number, cy: number, r: number, maxErr = 0.005): Pt[] {
-  const step = r > maxErr ? 2 * Math.acos(1 - maxErr / r) : Math.PI / 2;
-  const n = Math.max(8, Math.ceil(2 * Math.PI / step));
+  const n = Math.ceil(arcSegmentCount(r, maxErr, 360) / 8) * 8;
   const out: Pt[] = [];
-  for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+  // RotatePoint by a positive angle turns counter-clockwise on screen (Y down): x cos a, -x sin a
+  for (let i = 0; i < n; i++) { const a = 2 * Math.PI * (i + 0.5) / n; out.push([cx + r * Math.cos(a), cy - r * Math.sin(a)]); }
   return out;
 }
 

@@ -121,6 +121,61 @@ TOOL_ACTION ACTIONS::revert( TOOL_ACTION_ARGS()
         .Icon( BITMAPS::restore_from_file )
         );
 
+TOOL_ACTION ACTIONS::checkInTeamLibrary( TOOL_ACTION_ARGS()
+        .Name( "common.Control.checkInTeamLibrary" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Check In Team Library Changes..." ) )
+        .Tooltip( _( "Check in the selected local changes to this team library" ) ) );
+
+TOOL_ACTION ACTIONS::updateTeamLibrary( TOOL_ACTION_ARGS()
+        .Name( "common.Control.updateTeamLibrary" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Get Library Updates" ) )
+        .Tooltip( _( "Bring the team library's local copy up to date with its source" ) ) );
+
+TOOL_ACTION ACTIONS::teamPartCheckIn( TOOL_ACTION_ARGS()
+        .Name( "common.Control.teamPartCheckIn" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Check In..." ) )
+        .Tooltip( _( "Check in the local changes of the part's team library" ) ) );
+
+TOOL_ACTION ACTIONS::teamPartRevise( TOOL_ACTION_ARGS()
+        .Name( "common.Control.teamPartRevise" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Revise" ) )
+        .Tooltip( _( "Open the released part and claim it for edits" ) ) );
+
+TOOL_ACTION ACTIONS::teamPartCancelRevision( TOOL_ACTION_ARGS()
+        .Name( "common.Control.teamPartCancelRevision" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Cancel Revision" ) )
+        .Tooltip( _( "Give up the claim on a revised part, discarding any change since its release" ) ) );
+
+TOOL_ACTION ACTIONS::teamPartReleaseClaim( TOOL_ACTION_ARGS()
+        .Name( "common.Control.teamPartReleaseClaim" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Release Editing Claim..." ) )
+        .Tooltip( _( "Remove a teammate's editing claim on the part, telling them why" ) ) );
+
+TOOL_ACTION ACTIONS::teamPartRelease( TOOL_ACTION_ARGS()
+        .Name( "common.Control.teamPartRelease" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Release..." ) )
+        .Tooltip( _( "Save the selected parts and release each as its next revision" ) ) );
+
+TOOL_ACTION ACTIONS::teamPartTransition( TOOL_ACTION_ARGS()
+        .Name( "common.Control.teamPartTransition" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Change State..." ) )
+        .Tooltip( _( "Move the part's latest revision to another lifecycle state" ) )
+        .Parameter<wxString>( wxString() ) );
+
+TOOL_ACTION ACTIONS::teamPartHistory( TOOL_ACTION_ARGS()
+        .Name( "common.Control.teamPartHistory" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "History..." ) )
+        .Tooltip( _( "List the part's versions and compare two of them" ) ) );
+
 TOOL_ACTION ACTIONS::pageSettings( TOOL_ACTION_ARGS()
         .Name( "common.Control.pageSettings" )
         .Scope( AS_GLOBAL )
@@ -1417,8 +1472,8 @@ TOOL_ACTION ACTIONS::showDesignBlockLibTable( TOOL_ACTION_ARGS()
 TOOL_ACTION ACTIONS::gettingStarted( TOOL_ACTION_ARGS()
         .Name( "common.SuiteControl.gettingStarted" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Getting Started with KiCad" ) )
-        .Tooltip( _( "Open \"Getting Started in KiCad\" guide for beginners" ) )
+        .FriendlyName( _( "Getting Started with Junction" ) )
+        .Tooltip( _( "Open the Junction guide for beginners" ) )
         .Icon( BITMAPS::help ) );
 
 TOOL_ACTION ACTIONS::help( TOOL_ACTION_ARGS()
@@ -1431,7 +1486,7 @@ TOOL_ACTION ACTIONS::help( TOOL_ACTION_ARGS()
 TOOL_ACTION ACTIONS::about( TOOL_ACTION_ARGS()
         .Name( "common.SuiteControl.about" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "About KiCad" ) )
+        .FriendlyName( _( "About Junction" ) )
         .UIId( wxID_ABOUT )
         .Icon( BITMAPS::about ) );
 
@@ -1447,8 +1502,8 @@ TOOL_ACTION ACTIONS::listHotKeys( TOOL_ACTION_ARGS()
 TOOL_ACTION ACTIONS::getInvolved( TOOL_ACTION_ARGS()
         .Name( "common.SuiteControl.getInvolved" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Get Involved" ) )
-        .Tooltip( _( "Open \"Contribute to KiCad\" in a web browser" ) )
+        .FriendlyName( _( "Source Code on GitHub" ) )
+        .Tooltip( _( "Open Junction's source code and contribution guide in a web browser" ) )
         .Icon( BITMAPS::info ) );
 
 TOOL_ACTION ACTIONS::donate( TOOL_ACTION_ARGS()
@@ -1461,7 +1516,7 @@ TOOL_ACTION ACTIONS::reportBug( TOOL_ACTION_ARGS()
         .Name( "common.SuiteControl.reportBug" )
         .Scope( AS_GLOBAL )
         .FriendlyName( _( "Report Bug" ) )
-        .Tooltip( _( "Report a problem with KiCad" ) )
+        .Tooltip( _( "Report a problem with Junction" ) )
         .Icon( BITMAPS::bug ) );
 
 TOOL_ACTION ACTIONS::ddAddLibrary( TOOL_ACTION_ARGS()

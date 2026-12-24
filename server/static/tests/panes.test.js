@@ -77,7 +77,9 @@ test("Symbol Editor selection filter: KiCad's rows and itemPassesFilter classes"
 });
 test("Symbol Editor selection filter: Only <kind>, All items", () => {
   let f = SF.symSetFilter(SF.defaultSymFilter(), "only:graphics", true);
-  assert.deepStrictEqual(f, { lockedItems: true, pins: false, text: false, graphics: true, otherItems: false });
+  assert.deepStrictEqual(f, { lockedItems: true, pins: false, text: false, graphics: true, otherItems: false, symbols: false, wires: false, labels: false, images: false, ruleAreas: false });
+  // the hidden kinds stay off, so checking the shown ones back one by one leaves All items unchecked (All() reads them)
+  let g = f; for (const k of ["pins", "text", "otherItems"]) g = SF.symSetFilter(g, k, true); assert.ok(!SF.symAllChecked(g));
   assert.ok(!SF.symAllChecked(f) && SF.symPasses(f, "arc") && !SF.symPasses(f, "pin"));
   f = SF.symSetFilter(f, "all", true); assert.ok(SF.symAllChecked(f));
   f = SF.symSetFilter(f, "text", false); assert.ok(!SF.symPasses(f, "property") && !SF.symAllChecked(f));
@@ -139,6 +141,8 @@ test("vertex editor: zone rows cover every outline, an edit unfills the zone", (
   const rows = VX.vertexRows(zone);
   assert.deepStrictEqual(rows.map((r) => [r.x, r.y]), [[0, 0], [10, 0], [10, 5], [2, 1], [3, 1], [3, 2]]);
   assert.ok(!VX.setVertex(zone, 1, 0, 10), "an unchanged value is no edit");
+  assert.ok(!VX.setVertex(zone, 1, 0, 2147.5), "a value past int's range in nm is refused (parseCellValue)");
+  assert.ok(VX.paneShowsItem("zone") && VX.paneShowsItem("gr_poly") && !VX.paneShowsItem("gr_rect"), "the open pane follows any zone, a teardrop too (OnSelectionChanged)");
   assert.ok(VX.setVertex(zone, 4, 1, 1.25));
   assert.deepStrictEqual(VX.vertexRows(zone)[4], { list: 1, at: 1, x: 3, y: 1.25 });
   assert.ok(!zone.some((c) => Array.isArray(c) && c[0] === "filled_polygon"), "filled areas dropped");

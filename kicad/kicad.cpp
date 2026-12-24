@@ -24,6 +24,7 @@
  */
 
 
+#include <crash_log.h>
 #include <collab/collab_product.h>
 #include <wx/filename.h>
 #include <wx/log.h>
@@ -71,6 +72,8 @@
 
 // a dummy to quiet linking with EDA_BASE_FRAME::config();
 #include <kiface_base.h>
+#include <tools/kicad_manager_actions.h>
+#include <tool/tool_manager.h>
 
 #include <libraries/library_manager.h>
 
@@ -284,6 +287,10 @@ bool PGM_KICAD::OnPgmInit()
         m_api_libraries_handler = std::make_unique<API_HANDLER_LIBRARIES>(
                 LIBRARY_TABLE_TYPE::DESIGN_BLOCK );
         m_api_server->RegisterHandler( m_api_libraries_handler.get() );
+
+        // The workspace framework owns backend processes, so it lives at the
+        // application level to survive editor frame recreation
+        HostMdwFramework();
     }
 
     if( appType == FRAME_MERGETOOL )
@@ -302,7 +309,7 @@ bool PGM_KICAD::OnPgmInit()
     }
     else if( appType == KICAD_MAIN_FRAME_T )
     {
-        managerFrame = new KICAD_MANAGER_FRAME( nullptr, wxT( "KiCad" ), wxDefaultPosition,
+        managerFrame = new KICAD_MANAGER_FRAME( nullptr, KICAD_COLLAB_PRODUCT_NAME, wxDefaultPosition,
                                                 wxWindow::FromDIP( wxSize( 775, -1 ), NULL ) );
         frame = managerFrame;
 
@@ -340,6 +347,8 @@ bool PGM_KICAD::OnPgmInit()
     wxString projToLoad;
 
     HideSplash();
+
+    bool loaded = false;   // a project was opened (the smoke test below needs one)
 
     if( playerFrame && parser.GetParamCount() )
     {
@@ -419,7 +428,7 @@ bool PGM_KICAD::OnPgmInit()
             }
         }
 
-        bool loaded = false;
+        loaded = false;
 
         // Do not attempt to load a non-existent project file.
         if( !projToLoad.empty() )
@@ -475,6 +484,17 @@ bool PGM_KICAD::OnPgmInit()
         frame->Show( true );
         frame->Raise();
 
+        // The launch tests' smoke test (pcbnew/smoke_test.cpp) where pcbnew has no app of its own (macOS):
+        // open the project's board, which runs the test.
+        if( managerFrame && loaded && wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) )
+        {
+            managerFrame->CallAfter(
+                    [managerFrame]()
+                    {
+                        managerFrame->GetToolManager()->RunAction( KICAD_MANAGER_ACTIONS::editPCB );
+                    } );
+        }
+
 #if defined( KICAD_NATIVE_MODEL_PREVIEW ) && defined( __WINDOWS__ )
         frame->CallAfter( [frame] { MaybeShowModelPreviewSetupPrompt( frame ); } );
 #endif
@@ -509,6 +529,9 @@ void PGM_KICAD::OnPgmExit()
 
     Kiway.OnKiwayEnd();
 
+    // Tear the backends down before the API server so their event channels close
+    // against a live host
+    DestroyMdwFramework();
     m_api_server.reset();
 
     if( m_settings_manager && m_settings_manager->IsOK() )
@@ -725,6 +748,7 @@ struct APP_KICAD : public wxApp
 
     void OnUnhandledException() override
     {
+        CRASH_LOG::RecordException( std::current_exception(), wxS( "unhandled" ) );
         Pgm().HandleException( std::current_exception(), true );
     }
 
@@ -772,6 +796,15 @@ struct APP_KICAD : public wxApp
         }
 
         return false;   // continue on. Return false to abort program
+    }
+#else
+    /**
+     * Release builds: an error that escapes an event handler is recorded as a crash report and the editor keeps
+     * running, so the person can save their work (common/crash_log.cpp).  wx's default would end the program.
+     */
+    bool OnExceptionInMainLoop() override
+    {
+        return CRASH_LOG::HandleMainLoopException();
     }
 #endif
 

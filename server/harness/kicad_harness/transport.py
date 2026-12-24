@@ -107,7 +107,7 @@ class McpTransport(Transport):
     """An online project on a Junction server, through its MCP endpoint."""
     kind = "mcp"
     live = True
-    _NAMES = {"apply": "apply_changes", "overview": "get_design_overview"}
+    _NAMES = {"apply": "apply_changes", "overview": "get_design_overview", "timing": "get_constraints"}
 
     def __init__(self, url: str, token: str, project: str, live: bool = True):
         self.live_edits = live   # draw each batch step by step with a cursor, for the people watching

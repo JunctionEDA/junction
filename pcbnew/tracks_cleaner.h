@@ -110,6 +110,7 @@ private:
     bool testTrackEndpointIsNode( PCB_TRACK* aTrack, bool aTstStart, bool aTstEnd );
 
     void removeItems( std::set<BOARD_ITEM*>& aItems );
+    void removeItem( BOARD_ITEM* aItem );
 
     const std::vector<BOARD_CONNECTED_ITEM*>& getConnectedItems( PCB_TRACK* aTrack );
 

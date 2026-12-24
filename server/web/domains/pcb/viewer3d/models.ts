@@ -15,7 +15,7 @@
 //
 // footprintModels / placeMesh are pure (no DOM), for the node tests; ModelStore is the browser half.
 
-import { decodeEmbedded, embeddedFileData } from "../library/embedded-file";
+import { decodeEmbedded, embeddedFileData, embeddedFileNode, fileData } from "../library/embedded-file";
 
 export type V3 = [number, number, number];
 
@@ -90,12 +90,18 @@ function projectModel(path: string): string | null {
 /**
  * kicad-embed://<name>.step|stp: the footprint's embedded copy as an object URL, one per file content.
  * `boardFiles` is the board's own (embedded_files …), where a board KiCad saved keeps the data of its footprints' files
- * (BOARD::FixupEmbeddedData reads it from there).
+ * (BOARD::FixupEmbeddedData reads it from there).  An embedded <name>.wrl|wrz is shown from the STEP file embedded
+ * beside it (Collect And Embed 3D Models stores the first of stp, step, STP, STEP, Stp, Step with it), as this viewer
+ * reads STEP: the same model KiCad's STEP exporter takes.
  */
 const embedUrls = new Map<string, string | null>();
 function embeddedModel(node: SNode, path: string, boardFiles: SNode | null): string | null {
+  const w = /^kicad-embed:\/\/([^/\\]+)\.(?:wrl|wrz)$/i.exec(path);
+  if (w) { for (const e of ["stp", "step", "STP", "STEP", "Stp", "Step"]) { const u = embeddedModel(node, "kicad-embed://" + w[1] + "." + e, boardFiles); if (u) return u; } return null; }
   const m = /^kicad-embed:\/\/([^/\\]+\.(?:step|stp))$/i.exec(path); if (!m) return null;
-  const b64 = embeddedFileData(node, m[1], boardFiles); if (!b64) return null;
+  // FILENAME_RESOLVER over the footprint's files, then the board's (create_scene.cpp embeddedFilesStack): Collect And
+  // Embed 3D Models puts the files in the board's own (embedded_files …)
+  const b64 = embeddedFileData(node, m[1], boardFiles) ?? fileData(embeddedFileNode(boardFiles, m[1])); if (!b64) return null;
   const key = m[1] + "\n" + b64.length + b64.slice(0, 48) + b64.slice(-48) + b64.slice(b64.length >> 1, (b64.length >> 1) + 48);
   if (embedUrls.has(key)) return embedUrls.get(key)!;
   let url: string | null = null;
@@ -104,8 +110,12 @@ function embeddedModel(node: SNode, path: string, boardFiles: SNode | null): str
   embedUrls.set(key, url); return url;
 }
 
-/** Where KiCad's library model `lib`/`name` is read from; the server answers a missing one with its closest replacement. */
-export const kicadModelUrl = (lib: string, name: string): string => `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+/** Where KiCad's library model `lib`/`name` is read from; the server answers a missing one with its closest replacement.
+ *  A page with no signed-in person (the home page) says where instead, through globalThis.KiCadLibModel(lib, name). */
+export const kicadModelUrl = (lib: string, name: string): string => {
+  const own = (globalThis as { KiCadLibModel?: (lib: string, name: string) => string | null }).KiCadLibModel?.(lib, name);
+  return own ?? `/api/kicad-lib/model?lib=${encodeURIComponent(lib)}&name=${encodeURIComponent(name)}&fallback=1`;
+};
 
 /**
  * The models a footprint names, in file order; hidden ones and paths that name no library file are left out.
@@ -132,7 +142,7 @@ export function footprintModels(node: SNode, guess = true, boardFiles: SNode | n
       const hit = VENDOR_FIELDS.map(([f, v]) => [v, fieldOf(node, f)]).find(([, id]) => id); if (!hit) continue;
       // the server lines the vendor's file up for the entry Junction wrote (parts/step_fit.rs), so the entry is read
       // as KiCad reads it, here as on the desktop and in a downloaded library
-      out.push({ ...ref, source: "vendor", url: `/api/parts/model.step?vendor=${hit[0]}&id=${encodeURIComponent(hit[1])}&fit=4` });
+      out.push({ ...ref, source: "vendor", url: `/api/parts/model.step?vendor=${hit[0]}&id=${encodeURIComponent(hit[1])}&fit=6` });
     } else out.push({ ...ref, source: "kicad", url: kicadModelUrl(m[1], m[2]) });
   }
   if (!named && guess) { const g = guessedModel(node); if (g) out.push(g); }
@@ -171,8 +181,8 @@ function foreignModel(node: SNode, path: string, ref: Omit<ModelRef, "url" | "so
   // easyeda2kicad's .step is the vendor's file as it is, placed by the entry's own numbers (KiCad does the same with
   // the author's copy, and the desktop app with the server's: /api/parts/model-file?as=raw)
   if (/\.(?:step|stp)$/i.test(path)) return { ...ref, source: "vendor", url };
-  // the file lined up for the vendor's entry (fit=4) and that entry's offset and turn applied by the store (placed=1)
-  return { ...ref, offset: [0, 0, 0], rotate: [0, 0, 0], source: "vendor", url: url + "&fit=4&placed=1" };
+  // the file lined up for the vendor's entry (fit=6) and that entry's offset and turn applied by the store (placed=1)
+  return { ...ref, offset: [0, 0, 0], rotate: [0, 0, 0], source: "vendor", url: url + "&fit=6&placed=1" };
 }
 
 /** The model to try for a footprint that names none: its own "Library:Name" in KiCad's 3D library (or the closest to it). */
@@ -287,7 +297,7 @@ function headerXyz(v: string | null): V3 | null {
 }
 
 /**
- * A vendor model the server lined up for its footprint entry (/api/parts/model.step?fit=4, parts/step_fit.rs) with
+ * A vendor model the server lined up for its footprint entry (/api/parts/model.step?fit=6, parts/step_fit.rs) with
  * that entry's offset and turn (X-Model-Offset / X-Model-Rotate) applied, for a footprint whose own entry has none
  * (models.ts foreignModel).  Without the headers the model is left as it is.
  */
@@ -305,11 +315,13 @@ export function vendorPlaced(mesh: ModelMesh, headers: { get(name: string): stri
 
 const RUNTIME = "/static/pyodide/";
 const WORKER = `
-let occt = null;
+let ready = null;
 self.onmessage = async (e) => {
   const { id, bytes, base } = e.data;
   try {
-    if (!occt) { importScripts(base + "occt-import-js.js"); occt = await occtimportjs({ locateFile: (f) => base + f }); }
+    // one runtime for every file: a board asks for all its models at once, and each message used to start its own
+    if (!ready) { importScripts(base + "occt-import-js.js"); ready = occtimportjs({ locateFile: (f) => base + f }); }
+    const occt = await ready;
     const r = occt.ReadStepFile(new Uint8Array(bytes), { linearUnit: "millimeter", linearDeflectionType: "absolute_value", linearDeflection: 0.02, angularDeflection: 0.5 });
     self.postMessage({ id, result: r });
   } catch (err) { self.postMessage({ id, error: String(err && err.message || err) }); }
@@ -317,14 +329,17 @@ self.onmessage = async (e) => {
 
 export type ModelState = ModelMesh | "missing";
 
-/** Fetches and tessellates models, one at a time, and keeps them for the life of the page. */
+/** Workers that tessellate side by side (each its own OpenCascade): a board's models are independent files. */
+const POOL = Math.max(1, Math.min(4, (typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2) - 1));
+
+/** Fetches and tessellates models, a few at a time, and keeps them for the life of the page. */
 export class ModelStore {
   private have = new Map<string, ModelState>();
   private swapped = new Map<string, string>();
   private generated = new Map<string, string>();
   private bodies = new Map<string, string>();
   private asked = new Map<string, Promise<void>>();
-  private worker: Worker | null = null;
+  private pool: { w: Worker; busy: number }[] = [];
   private waiting = new Map<number, (r: { result?: any; error?: string }) => void>();
   private seq = 0;
   private dead = false;
@@ -370,20 +385,28 @@ export class ModelStore {
     for (const fn of Array.from(this.listeners)) fn();
   }
 
-  private tessellate(bytes: ArrayBuffer): Promise<any> {
-    if (this.dead) return Promise.resolve(null);
-    if (!this.worker) {
+  /** A worker of the pool: the idle one, a new one while the pool has room, else the one with the least to do. */
+  private pickWorker(): { w: Worker; busy: number } | null {
+    const idle = this.pool.find((x) => !x.busy); if (idle) return idle;
+    if (this.pool.length < POOL) {
       try {
         const blob = new Blob([WORKER], { type: "application/javascript" });
-        this.worker = new Worker(URL.createObjectURL(blob));
-        this.worker.onmessage = (e: MessageEvent) => { const done = this.waiting.get(e.data.id); if (done) { this.waiting.delete(e.data.id); done(e.data); } };
-        this.worker.onerror = () => { this.dead = true; for (const done of this.waiting.values()) done({ error: "worker" }); this.waiting.clear(); };
-      } catch { this.dead = true; return Promise.resolve(null); }
+        const w = new Worker(URL.createObjectURL(blob)); const slot = { w, busy: 0 };
+        w.onmessage = (e: MessageEvent) => { const done = this.waiting.get(e.data.id); if (done) { this.waiting.delete(e.data.id); slot.busy--; done(e.data); } };
+        w.onerror = () => { this.dead = true; for (const done of this.waiting.values()) done({ error: "worker" }); this.waiting.clear(); };
+        this.pool.push(slot); return slot;
+      } catch { if (!this.pool.length) { this.dead = true; return null; } }
     }
+    return this.pool.reduce((a, c) => (c.busy < a.busy ? c : a));
+  }
+
+  private tessellate(bytes: ArrayBuffer): Promise<any> {
+    if (this.dead) return Promise.resolve(null);
+    const slot = this.pickWorker(); if (!slot) return Promise.resolve(null);
     const id = ++this.seq; const base = new URL(RUNTIME, location.href).href;
     return new Promise((resolve) => {
       this.waiting.set(id, (r) => resolve(r.error ? null : r.result));
-      this.worker!.postMessage({ id, bytes, base }, [bytes]);
+      slot.busy++; slot.w.postMessage({ id, bytes, base }, [bytes]);
     });
   }
 }

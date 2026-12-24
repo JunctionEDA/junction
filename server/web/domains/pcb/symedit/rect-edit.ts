@@ -6,8 +6,12 @@
 // File coordinates (Y up) throughout.
 import * as M from "./model";
 
-/** RECT_TOPLEFT, RECT_TOPRIGHT, RECT_BOTLEFT, RECT_BOTRIGHT, RECT_CENTER, then RECT_TOP, RECT_RIGHT, RECT_BOT, RECT_LEFT. */
-export const RECT_HANDLES = 9;
+/** RECT_TOPLEFT, RECT_TOPRIGHT, RECT_BOTLEFT, RECT_BOTRIGHT, RECT_CENTER, then RECT_TOP, RECT_RIGHT, RECT_BOT, RECT_LEFT
+ *  (the EDIT_LINE midpoints), then RECT_RADIUS (the corner radius point, drawn as a circle). */
+export const RECT_HANDLES = 10;
+export const RECT_RADIUS_HANDLE = 9;
+/** SCH_SHAPE::GetCornerRadius: the rectangle's (radius r), 0 for none. */
+export function rectRadius(n: M.Node): number { const r = M.kidOf(n, "radius"); return r ? Math.max(0, Number(r[1]) || 0) : 0; }
 export type FileBox = [number, number, number, number];   // minX, minY, maxX, maxY
 
 export function rectBox(n: M.Node): FileBox | null {
@@ -16,10 +20,11 @@ export function rectBox(n: M.Node): FileBox | null {
   return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
 }
 
-/** The handles of a rectangle, in the order of RECT_HANDLES (file coordinates; "top" is the larger Y). */
-export function rectHandles(b: FileBox): [number, number][] {
+/** The handles of a rectangle, in the order of RECT_HANDLES (file coordinates; "top" is the larger Y).  The radius point
+ *  sits on the top edge, the radius in from the right (VECTOR2I( botRight.x - GetCornerRadius(), topLeft.y )). */
+export function rectHandles(b: FileBox, radius = 0): [number, number][] {
   const [x0, y0, x1, y1] = b, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  return [[x0, y1], [x1, y1], [x0, y0], [x1, y0], [cx, cy], [cx, y1], [x1, cy], [cx, y0], [x0, cy]];
+  return [[x0, y1], [x1, y1], [x0, y0], [x1, y0], [cx, cy], [cx, y1], [x1, cy], [cx, y0], [x0, cy], [x1 - radius, y1]];
 }
 
 /** Where a pin meets the body (SCH_PIN::GetPinRoot): its position plus its length along its orientation. */
@@ -57,6 +62,16 @@ export function dragRectHandle(sym: M.Node, rect: M.Node, unit: number, h: numbe
     case 6: edge = [[b[2], b[1]], [b[2], b[3]]]; mv = [dx, 0]; x1 += dx; break;
     case 7: edge = [[b[0], b[1]], [b[2], b[1]]]; mv = [0, dy]; y0 += dy; break;
     case 8: edge = [[b[0], b[1]], [b[0], b[3]]]; mv = [dx, 0]; x0 += dx; break;
+    case RECT_RADIUS_HANDLE: {
+      // RECT_RADIUS: the point slides along the top edge, held between the right edge and half the smaller side in
+      // (maxRadius = min( width, height ) / 2); the radius is its distance from the right edge
+      const maxRadius = Math.min(x1 - x0, y1 - y0) / 2;
+      const x = Math.min(x1, Math.max(x1 - maxRadius, x1 - rectRadius(rect) + dx));
+      const r = +M.fmt(x1 - x), at = rect.findIndex((c) => Array.isArray(c) && c[0] === "radius");
+      if (r > 0) { if (at >= 0) (rect[at] as M.Node)[1] = r; else { const e = rect.findIndex((c) => Array.isArray(c) && c[0] === "end"); rect.splice(e + 1, 0, ["radius", r] as unknown as M.Node); } }
+      else if (at >= 0) rect.splice(at, 1);
+      return [];
+    }
     default: return [];
   }
   // PinEditedCorner: the corners keep at least a mil between them

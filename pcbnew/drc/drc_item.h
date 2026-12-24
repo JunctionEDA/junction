@@ -142,7 +142,10 @@ enum PCB_DRC_CODE
 
     DRCE_COPPER_OUTSIDE_BOARD, // copper item lies entirely outside the board outline
 
-    DRCE_LAST = DRCE_COPPER_OUTSIDE_BOARD
+    DRCE_TRACK_SELF_CROSSING,  // Junction: two tracks of one net cross away from their ends (a
+                               // tuning pattern laid over its own track or over another pattern)
+
+    DRCE_LAST = DRCE_TRACK_SELF_CROSSING
 };
 
 
@@ -227,6 +230,7 @@ private:
     static DRC_ITEM clearance;
     static DRC_ITEM creepage;
     static DRC_ITEM tracksCrossing;
+    static DRC_ITEM trackSelfCrossing;
     static DRC_ITEM edgeClearance;
     static DRC_ITEM copperOutsideBoard;
     static DRC_ITEM zonesIntersect;

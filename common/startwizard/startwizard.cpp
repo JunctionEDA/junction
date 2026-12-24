@@ -18,6 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <collab/collab_product.h>
 #include <build_version.h>
 #include <confirm.h>
@@ -36,6 +37,7 @@
 #include <startwizard/startwizard_provider_settings.h>
 #include <ui_events.h>
 #include <wx/hyperlink.h>
+#include <wx/utils.h>
 
 
 class STARTWIZARD_PAGE : public wxWizardPageSimple
@@ -116,8 +118,8 @@ public:
 
         wxBoxSizer* helpSizer = new wxBoxSizer( wxHORIZONTAL );
         wxStaticText* helpLabel = new wxStaticText( this, -1, _( "For help, please visit " ) );
-        wxString docsUrl = wxString::Format( "https://go.kicad.org/docs/%s", GetMajorMinorVersion() );
-        wxHyperlinkCtrl* helpLink = new wxHyperlinkCtrl( this, -1, wxT( "docs.kicad.org" ), docsUrl );
+        wxHyperlinkCtrl* helpLink = new wxHyperlinkCtrl( this, -1, KICAD_COLLAB_PRODUCT_DOCS_LABEL,
+                                                         KICAD_COLLAB_PRODUCT_DOCS );
         helpSizer->Add( helpLabel, 0, wxLEFT | wxTOP | wxBOTTOM | wxALIGN_CENTER_VERTICAL, 5 );
         helpSizer->Add( helpLink, 0, wxRIGHT | wxTOP | wxBOTTOM | wxALIGN_CENTER_VERTICAL, 5 );
         m_mainSizer->Add( helpSizer, 0, wxEXPAND, 5 );
@@ -125,9 +127,14 @@ public:
         SetSizerAndFit( m_mainSizer );
     }
 
-    void SetWrap( int aWidth ) const
+    void SetWrap( int aWidth )
     {
-        m_welcomeText->Wrap( aWidth );
+        // The text sits inside a 5 px border on each side.  Wrapping at the full page width
+        // lets the native control break the lines once more than the height allowed for,
+        // which cut the last line off.
+        m_welcomeText->Wrap( std::max( 100, aWidth - 30 ) );
+        m_welcomeText->InvalidateBestSize();
+        Layout();
     }
 
 private:
@@ -182,6 +189,15 @@ void STARTWIZARD::CheckAndRun( wxWindow* aParent )
 
     if( !wizardRequired )
         return;
+
+    // The unattended smoke test (launch tests, pcbnew/smoke_test.cpp) takes the defaults, as Cancel would.
+    if( wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) )
+    {
+        for( std::unique_ptr<STARTWIZARD_PROVIDER>& provider : m_providers )
+            provider->ApplyDefaults();
+
+        return;
+    }
 
     Pgm().HideSplash();
 
@@ -277,6 +293,22 @@ void STARTWIZARD::CheckAndRun( wxWindow* aParent )
                 continue;
 
             provider->Finish();
+        }
+
+        // Settings imported from another version bring its library tables, written for that
+        // version's standard libraries (KiCad 9 lists "${KICAD9_SYMBOL_DIR}/Device.kicad_sym",
+        // a file per library, where KiCad 10's set has a folder per library) or chained to that
+        // install's own table.  The Libraries page points them at the standard libraries used
+        // here, but it is skipped when the default tables could be set up by themselves: do it
+        // then too.
+        auto settings = dynamic_cast<STARTWIZARD_PROVIDER_SETTINGS*>( GetProvider( "settings" ) );
+        STARTWIZARD_PROVIDER* libraries = GetProvider( "libraries" );
+
+        if( settings && settings->WasShown()
+            && settings->GetModel().mode != STARTWIZARD_SETTINGS_MODE::USE_DEFAULTS
+            && libraries && !libraries->WasShown() )
+        {
+            STARTWIZARD_PROVIDER_LIBRARIES::MigrateGlobalTables();
         }
     }
 

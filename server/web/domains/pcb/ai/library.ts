@@ -2,6 +2,7 @@
 // symbol and footprint libraries (through the server's /api/kicad-lib), and vendor parts with their
 // own drawings (through /api/parts).  Everything here is read-only and cached for the session; the
 // proposal builder turns what it returns into ordinary changes.
+import { listingPrice } from "../parts/price-chip";
 import { K, ToolError } from "./design";
 
 const W = window as any;
@@ -105,7 +106,7 @@ export async function kicadFootprint(fpid: string): Promise<string> {
 
 // ---------------------------------------------------------------- vendor parts
 
-export interface VendorPart { vendor: string; vendor_id: string; mpn: string; manufacturer: string; description: string; package: string; datasheet: string; value?: string; fields: Record<string, string>; cad: any }
+export interface VendorPart { vendor: string; vendor_id: string; mpn: string; manufacturer: string; description: string; package: string; datasheet: string; value?: string; fields: Record<string, string>; cad: any; prices?: unknown; stock?: number | null; url?: string }
 export const vendorPart = (vendor: string, id: string): Promise<VendorPart> =>
   once(`part:${vendor}:${id}`, () => getJson(`/api/parts/part?vendor=${encodeURIComponent(vendor)}&id=${encodeURIComponent(id)}`, `${vendor} part ${id}`));
 
@@ -163,7 +164,7 @@ export function footprintFacts(fpid: string, sexpr: string): unknown {
  * `nets` names for its number.  The caller rotates, flips and moves it into place.
  */
 export function footprintNode(fpid: string, sexpr: string, ref: string, value: string, fields: Record<string, string>, nets?: (pad: string) => any[] | null): any {
-  const k = K(); const src = k.parse(sexpr);
+  const k = K(); const src = k.footprintDoc ? k.footprintDoc.unwrapFootprintLib(k.parse(sexpr)) : k.parse(sexpr);   // a 10.99 file: (kicad_footprint_lib … (footprint …))
   if (!src || (src[0] !== "footprint" && src[0] !== "module")) throw new ToolError(`footprint ${fpid}: the library file could not be read.`);
   const out: any[] = ["footprint", fpid]; const uuid = () => ["uuid", k.newUuid()]; let placed = false;
   const place = () => { if (!placed) { out.push(uuid(), ["at", 0, 0]); placed = true; } };
@@ -196,9 +197,24 @@ export function footprintNode(fpid: string, sexpr: string, ref: string, value: s
 const words = (q: string) => q.toLowerCase().split(/[\s,]+/).filter(Boolean);
 const matches = (name: string, ws: string[]) => { const n = name.toLowerCase(); return ws.every((w) => n.includes(w)); };
 
+/** A vendor listing's price and stock for the AI (the choosers show the same, VENDOR_BOM::ListingPrice): the unit price of
+ *  the smallest break with its currency, every break, the stock, and the one-line text the chooser row shows. */
+function priceFacts(prices: unknown, stock: unknown): Record<string, unknown> {
+  const p = listingPrice(prices, stock);
+  return { stock: p.stock, unit_price: p.unit ?? undefined, currency: p.currency ?? undefined, min_qty: p.min_qty !== null && p.min_qty > 1 ? p.min_qty : undefined,
+    price_breaks: p.breaks.length ? p.breaks.map((b) => ({ qty: b.qty, price: b.price })) : undefined, price_text: p.text };
+}
+
 /** find_parts: KiCad libraries and their items by name, and vendor parts by what they are. */
-export async function findParts(input: { query?: string; kind?: string; library?: string; vendor?: string }): Promise<unknown> {
+export async function findParts(input: { query?: string; kind?: string; library?: string; vendor?: string; recent?: boolean }): Promise<unknown> {
   const kind = input.kind === "footprint" ? "footprint" : "symbol"; const ws = words(String(input.query || "")); const out: any = { kind };
+  if (input.recent) {
+    // the vendor parts this person placed lately (web or desktop), newest first
+    const r = await getJson(`/api/parts/recent?limit=50`, "recent vendor parts");
+    out.recent_parts = (r.results || []).map((p: any) => ({ vendor: p.vendor, id: p.vendor_id, mpn: p.mpn, manufacturer: p.manufacturer, description: (p.description || "").slice(0, 140), package: p.package, stock: p.stock, used_at: p.used_at }));
+    if (!out.recent_parts.length) out.note = "No vendor parts placed yet. Parts placed from the Vendor Parts dialog or a chooser's Vendors group are listed here.";
+    return out;
+  }
   if (input.library) {
     const l = await libList(kind, String(input.library)); const hit = (l.items as string[]).filter((n) => matches(n, ws));
     out.library = l.library; out.count = hit.length; out.items = hit.slice(0, 150).map((n) => `${l.library}:${n}`);
@@ -216,8 +232,7 @@ export async function findParts(input: { query?: string; kind?: string; library?
   if (kind === "symbol" && input.vendor !== "none") {
     try {
       const v = await getJson(`/api/parts/search?q=${encodeURIComponent(String(input.query))}${input.vendor ? `&vendor=${encodeURIComponent(input.vendor)}` : ""}`, "vendor search");
-      out.vendor_parts = (v.results || []).slice(0, 15).map((p: any) => ({ vendor: p.vendor, id: p.vendor_id, mpn: p.mpn, manufacturer: p.manufacturer, description: (p.description || "").slice(0, 140), package: p.package, stock: p.stock,
-        unit_price: p.prices && p.prices[0] ? `${p.prices[0].price} ${p.prices[0].currency}` : undefined, assembly: p.assembly || undefined, datasheet: p.datasheet || undefined }));
+      out.vendor_parts = (v.results || []).slice(0, 15).map((p: any) => ({ vendor: p.vendor, id: p.vendor_id, mpn: p.mpn, manufacturer: p.manufacturer, description: (p.description || "").slice(0, 140), package: p.package, ...priceFacts(p.prices, p.stock), assembly: p.assembly || undefined, datasheet: p.datasheet || undefined }));
       if (v.errors && v.errors.length) out.vendor_errors = v.errors.map((e: any) => e.message);
     } catch (e) { out.vendor_errors = [e instanceof Error ? e.message : String(e)]; }
   }
@@ -246,10 +261,14 @@ function briefPart(full: any): unknown {
 }
 
 /** get_library_part: pins of a symbol or pads of a footprint, before it is on the design. */
-export async function getLibraryPart(input: { id?: string; kind?: string; vendor?: string; brief?: boolean }): Promise<unknown> {
+export async function getLibraryPart(input: { id?: string; kind?: string; vendor?: string; brief?: boolean; where_used?: boolean }): Promise<unknown> {
+  if (input.where_used && !input.vendor) {
+    const rest = Object.assign({}, input, { where_used: false }); const facts: any = await getLibraryPart(rest).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    return Object.assign({}, facts && typeof facts === "object" ? facts : { part: facts }, { where_used: await whereUsed(String(input.id || ""), input.kind === "footprint" ? "footprint" : "symbol") });
+  }
   if (input.brief) return briefPart(await getLibraryPart(Object.assign({}, input, { brief: false })));
   if (input.vendor) {
-    const id = String(input.id || ""); const part = await vendorPart(input.vendor, id); const out: any = { vendor: part.vendor, id: part.vendor_id, mpn: part.mpn, manufacturer: part.manufacturer, description: part.description, package: part.package, datasheet: part.datasheet || undefined, fields: part.fields };
+    const id = String(input.id || ""); const part = await vendorPart(input.vendor, id); const out: any = { vendor: part.vendor, id: part.vendor_id, mpn: part.mpn, manufacturer: part.manufacturer, description: part.description, package: part.package, datasheet: part.datasheet || undefined, ...priceFacts(part.prices, part.stock), url: part.url || undefined, fields: part.fields };
     if (part.cad && part.cad.symbol) { const s = await vendorSymbol(input.vendor, id); out.symbol = symbolFacts(s.libId, s.node); }
     if (part.cad && part.cad.footprint) out.footprint = footprintFacts(part.cad.footprint.fpid, part.cad.footprint.sexpr);
     return out;
@@ -257,4 +276,14 @@ export async function getLibraryPart(input: { id?: string; kind?: string; vendor
   const id = String(input.id || "");
   if (input.kind === "footprint") return footprintFacts(id, await kicadFootprint(id));
   return symbolFacts(id, await kicadSymbol(id));
+}
+
+/** Where a library part is placed: the caller's projects whose stored schematics (a symbol) or boards (a footprint)
+ *  use it, with the references (lifecycle.rs reads each file's latest stored copy). */
+export async function whereUsed(id: string, kind: "symbol" | "footprint"): Promise<{ projects: { project: string; projectId: string; documents: { document: string; refs: string[] }[] }[]; count: number; note: string }> {
+  splitId(id, kind);
+  const r: any = await getJson(`/api/where-used?item=${encodeURIComponent(id)}&kind=${kind}`, `where ${id} is used`);
+  const projects = (r.projects || []).map((p: any) => ({ project: p.project, projectId: p.projectId, owner: p.owner, documents: p.documents }));
+  const count = projects.reduce((n: number, p: any) => n + p.documents.reduce((m: number, d: any) => m + d.refs.length, 0), 0);
+  return { projects, count, note: `${count} placement${count === 1 ? "" : "s"} in ${projects.length} project${projects.length === 1 ? "" : "s"} (${r.filesRead} ${kind === "footprint" ? "boards" : "sheets"} read; edits from the last few minutes may not be counted yet).` };
 }

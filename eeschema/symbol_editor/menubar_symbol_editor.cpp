@@ -48,6 +48,7 @@ void SYMBOL_EDIT_FRAME::doReCreateMenuBar()
     fileMenu->Add( ACTIONS::addLibrary );
     fileMenu->Add( SCH_ACTIONS::saveLibraryAs );
     fileMenu->Add( SCH_ACTIONS::newSymbol );
+    fileMenu->Add( SCH_ACTIONS::newSymbolFromDatasheet );
     fileMenu->Add( SCH_ACTIONS::editLibSymbolWithLibEdit );
 
     fileMenu->AppendSeparator();
@@ -55,8 +56,7 @@ void SYMBOL_EDIT_FRAME::doReCreateMenuBar()
     fileMenu->Add( SCH_ACTIONS::saveSymbolAs );
     fileMenu->Add( SCH_ACTIONS::saveSymbolCopyAs );
 
-    if( !IsSymbolFromSchematic() )
-        fileMenu->Add( ACTIONS::saveAll );
+    fileMenu->Add( ACTIONS::saveAll );
 
     fileMenu->Add( ACTIONS::revert );
 

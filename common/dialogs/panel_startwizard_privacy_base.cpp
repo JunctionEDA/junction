@@ -35,7 +35,7 @@ PANEL_STARTWIZARD_PRIVACY_BASE::PANEL_STARTWIZARD_PRIVACY_BASE( wxWindow* parent
 
 	m_sizerDataCollection = new wxStaticBoxSizer( new wxStaticBox( this, wxID_ANY, _("Data Collection") ), wxVERTICAL );
 
-	m_stIntroDataCollection = new wxStaticText( m_sizerDataCollection->GetStaticBox(), wxID_ANY, _("KiCad can anonymously report crashes and other event data to the development team in order to help identify and fix bugs and improve performance.\n\nWhen data collection is enabled, KiCad will automatically send reports when crashes or other notable events occur. These reports contain technical details about the state of the KiCad software at the time of the report. No personally identifiable information (PII) is collected, and your design files such as schematics, PCBs, and libraries are never shared as part of this process."), wxDefaultPosition, wxDefaultSize, 0 );
+	m_stIntroDataCollection = new wxStaticText( m_sizerDataCollection->GetStaticBox(), wxID_ANY, _("Junction can anonymously report crashes and other event data to the development team in order to help identify and fix bugs and improve performance.\n\nWhen data collection is enabled, KiCad will automatically send reports when crashes or other notable events occur. These reports contain technical details about the state of the KiCad software at the time of the report. No personally identifiable information (PII) is collected, and your design files such as schematics, PCBs, and libraries are never shared as part of this process."), wxDefaultPosition, wxDefaultSize, 0 );
 	m_stIntroDataCollection->Wrap( 550 );
 	m_sizerDataCollection->Add( m_stIntroDataCollection, 0, wxALL|wxEXPAND, 5 );
 
@@ -48,7 +48,7 @@ PANEL_STARTWIZARD_PRIVACY_BASE::PANEL_STARTWIZARD_PRIVACY_BASE( wxWindow* parent
 	wxStaticBoxSizer* sbSizer3;
 	sbSizer3 = new wxStaticBoxSizer( new wxStaticBox( this, wxID_ANY, _("API") ), wxVERTICAL );
 
-	m_stApiIntro = new wxStaticText( sbSizer3->GetStaticBox(), wxID_ANY, _("The KiCad API allows plugins and third-party software on your computer to access KiCad."), wxDefaultPosition, wxDefaultSize, 0 );
+	m_stApiIntro = new wxStaticText( sbSizer3->GetStaticBox(), wxID_ANY, _("The KiCad API allows plugins and third-party software on your computer to access Junction."), wxDefaultPosition, wxDefaultSize, 0 );
 	m_stApiIntro->Wrap( -1 );
 	sbSizer3->Add( m_stApiIntro, 0, wxALL, 5 );
 

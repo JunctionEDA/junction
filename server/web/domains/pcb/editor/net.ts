@@ -1,10 +1,13 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { refreshProjectPeers } from "./project-peers";
 import { state, store } from "./appstore";
 import { noteCommentMsg } from "./comments";
 import { noteChatMsg } from "./chat";
 import { applyChanges, applyRemoteChanges, refreshDocs, renderObjects, setDocFromText } from "./doc";
+import { loadSheets as loadNetSheets } from "./schnets";
 import { loadSheets as loadHierarchySheets } from "./panels/hierarchy";
 import { applyFollowWeb, followAction, peerName, renderPeers, startPresenceKeepalive } from "./peers";
+import { forgetSession, isOwnSession, noteAway, noteMoved, resetAway } from "./peer-groups";
 import { clearPeerCursors, noteRtt, onlyPointerMoved } from "./peercursors";
 import type { PeerEntry } from "./types";
 import { drawSelection, renderProps } from "./selection";
@@ -16,8 +19,13 @@ import { historyActive, holdViewOnly, noteEdit, onVersionsNotice } from "./versi
 import type { ItemSummary, PendingOp, ServerError } from "./types";
 import { dragG, drawPeers, movePeerCursors, peersG, scheduleRenderRefresh } from "./view";
 import { updateTitle } from "./title";
+import { noteSaved, refreshSaveStatus } from "./save-status";
+import { journalAck, journalPut, recoverOrphans } from "./offline-journal";
+import { peerActivityText } from "./presence-activity";
+import { takeOpenCleanup } from "./open-cleanup";
+import { tellDocsChanged } from "../../../platform/doctabs/roomapi";
 // ---- websocket / presence / ops ----
-export function setConn(cls: string, text?: string) { store.slice("connection", { status: cls === "live" ? "live" : cls === "err" ? "error" : "offline", text: text || (cls === "live" ? "live" : "offline") }); }
+export function setConn(cls: string, text?: string) { store.slice("connection", { status: cls === "live" ? "live" : cls === "err" ? "error" : "offline", text: text || (cls === "live" ? "live" : "offline") }); refreshSaveStatus(); }
 
 export function setViewOnly(v: boolean) { if (holdViewOnly(v)) return; E.viewOnly = !!v; store.set({ viewOnly: E.viewOnly }); }
 /** The role the server says we hold on the open document: what the tools and the comment box follow. */
@@ -102,7 +110,13 @@ export async function connect() {
       // Adopt the id the server assigned (it namespaces ours by user id); sending our own
       // back on the next reconnect is what makes the takeover work.
       if (msg.clientId) E.myClientId = msg.clientId;
-      sock.send(JSON.stringify({ type: "join_doc", docId: state.docId }));
+      // A reconnect to the document already on screen asks only for what it missed (an `ops` tail from the
+      // last seq applied here) instead of the whole file again: a blip then costs a handful of ops, not a
+      // reparse and redraw of the board.  The server falls back to a snapshot when it no longer keeps those
+      // ops or the document was restored meanwhile.  The first join (nothing applied yet) takes the snapshot.
+      const since = rejoinSince();
+      E.rejoinTail = since !== null;
+      sock.send(JSON.stringify(since !== null ? { type: "join_doc", docId: state.docId, sinceSeq: since } : { type: "join_doc", docId: state.docId }));
       // How far away the server is: peers' pointers are drawn ahead by the time they took to get here.
       let pinger: ReturnType<typeof setInterval> | undefined;
       const ping = () => { if (E.ws !== sock || sock.readyState !== 1) { clearInterval(pinger); return; } sock.send(JSON.stringify({ type: "ping", t: performance.now() })); };
@@ -117,12 +131,15 @@ export async function connect() {
       setConn("err", "sign-in expired — reload to reconnect");
     }
     if (msg.type === "doc_info") {
-      E.peerState = {}; E.joinedDocId = msg.docId || state.docId;
+      E.peerState = {}; resetAway(); E.joinedDocId = msg.docId || state.docId;
       // doc_info's role is the server's answer, and it is re-sent on every rejoin — so a
       // demotion mid-session takes effect, and a session that was flipped read-only by a
       // refused op recovers on the next join instead of staying read-only for good.
       if (typeof msg.role === "string") setRole(msg.role);
-      setConn("live", liveLabel()); renderPeers(); startPresenceKeepalive();
+      setConn("live", liveLabel()); renderPeers(); startPresenceKeepalive(); refreshProjectPeers(300);
+      // edits a closed tab left unsent in this document: offered once the document is live (offline-journal.ts)
+      const joined = E.joinedDocId as string;
+      setTimeout(() => { if (state.docId === joined && E.ws === sock) void recoverOrphans(joined); }, 600);
     }
     if (msg.type === "presence") {
       // Most of these are a pointer that moved: that moves the pointer layer and nothing else.  The rest of the peer
@@ -130,11 +147,15 @@ export async function connect() {
       let full = false, roster = false;
       for (const [cid, e] of Object.entries(msg.peers || {}) as [string, PeerEntry | null][]) {
         if (cid === E.myClientId || cid.endsWith(":" + E.myClientId)) continue;
+        // our own other tabs and apps are nobody to us (peer-groups.ts): no pointer, no selection, no row
+        if (e && isOwnSession(e.user)) continue;
         const old = E.peerState[cid];
+        noteAway(cid, e); if (noteMoved(cid, old, e, E.peerState)) full = roster = true;
         if (e === null) { if (old) { delete E.peerState[cid]; full = roster = true; } continue; }
         if (!old || peerName(old) !== peerName(e) || (old.user && old.user.color) !== (e.user && e.user.color)) roster = full = true;
         else if (!onlyPointerMoved(old.state as Record<string, unknown> | null, e.state as Record<string, unknown> | null)) full = true;
         E.peerState[cid] = e;
+        if (peerActivityText(old?.state) !== peerActivityText(e.state) || JSON.stringify(old?.state?.editing || null) !== JSON.stringify(e.state?.editing || null)) roster = true;   // Collaborators shows what each is doing
         const presenting = e.state?.presenting === true;
         if ((old?.state?.presenting === true) !== presenting) {
           roster = true;
@@ -150,10 +171,16 @@ export async function connect() {
       if (E.followPeer) applyFollowWeb(E.peerState);
       if (roster) renderPeers();
     }
-    if (msg.type === "peer_left" && msg.clientId) { delete E.peerState[msg.clientId]; drawPeers(E.peerState); applyFollowWeb(E.peerState); renderPeers(); }
+    if (msg.type === "peer_left" && msg.clientId) { forgetSession(msg.clientId); delete E.peerState[msg.clientId]; drawPeers(E.peerState); applyFollowWeb(E.peerState); renderPeers(); }
+    // somebody opened this document: they are in the list at once, before their first move brings a cursor
+    if (msg.type === "peer_joined" && msg.peer && typeof msg.peer.clientId === "string" && msg.peer.clientId !== E.myClientId && !/^room-/.test(msg.peer.clientId) && !isOwnSession(msg.peer) && !E.peerState[msg.peer.clientId]) {
+      E.peerState[msg.peer.clientId] = { user: msg.peer, state: {} } as PeerEntry; renderPeers();
+    }
+    // somebody opened or left a document of the project (or this one): the Collaborators list is the project's
+    if (msg.type === "project_peers" || msg.type === "peer_joined" || msg.type === "peer_left") refreshProjectPeers();
     // Our own ops are acked, never broadcast back to us, so the ack is how their seq enters our
     // count — without it the next remote op would read as a gap and trigger a needless resync.
-    if (msg.type === "ack" && msg.clientOpId) { E.pendingOps.delete(msg.clientOpId); E.lastSeq = Math.max(E.lastSeq, Number(msg.seq) || 0); updateTitle(); }
+    if (msg.type === "ack" && msg.clientOpId) { if (E.pendingOps.delete(msg.clientOpId)) { journalAck(msg.clientOpId); noteSaved(); } E.lastSeq = Math.max(E.lastSeq, Number(msg.seq) || 0); updateTitle(); }
     if (msg.type === "error" && (msg.code === "permission_denied" || msg.code === "bad_op" || msg.code === "internal" || msg.code === "not_found")) onOpRejected(sock, msg);
     if (msg.type === "error" && msg.code === "desynced") requestResync(sock, true);
     if (msg.type === "error" && msg.code === "no_desktop") toast("Nobody has this board open in the desktop app, so zones keep their last fill. They refill as soon as someone opens it there.", 5000);
@@ -170,10 +197,15 @@ export async function connect() {
     if (msg.type === "chat") noteChatMsg(msg);              // the project chat (chat.ts)
     if (msg.type === "proposal") noteProposalMsg(msg);       // an assistant proposed a change, or somebody decided one (proposals.ts)
     if (msg.type === "versions") onVersionsNotice(msg);       // somebody saved, restored, branched or merged
+    if (msg.type === "docs") tellDocsChanged(msg);            // a document of the project was added, renamed or deleted: the tabs follow
     // a document of the project was saved explicitly (the Footprint Editor's Save): fpedit.ts clears its '*', library caches drop the file
     if (msg.type === "saved") window.dispatchEvent(new CustomEvent("kc-doc-saved", { detail: msg }));
     // a file joined the project (a sheet somebody drew), or its first content arrived: read the file list and the sheets again
     if (msg.type === "docs") void refreshDocs().then((added) => { if (!added) void loadHierarchySheets(typeof msg.addedDocId === "string" ? msg.addedDocId : null); });
+    if (msg.type === "hierarchy" && typeof msg.parentDocId === "string") {
+      const parent = msg.parentDocId;
+      void refreshDocs().then(() => Promise.all([loadHierarchySheets(parent, true), loadNetSheets(true)]));
+    }
     // An earlier version is on screen (editor/versions.ts): the live stream is not laid over it.  Leaving the
     // timeline asks for the document again, so nothing that arrives meanwhile is lost.
     if (historyActive() && (msg.type === "snapshot" || msg.type === "op" || msg.type === "ops" || msg.type === "reset")) {
@@ -204,6 +236,8 @@ export async function connect() {
     }
     if (msg.type === "op") { if (noteSeq(msg.seq, sock) !== "apply") return; E.editsSeen++; if (E.kdoc) { applyRemoteChanges(msg.changes); reapplyPending(msg.changes); } else noteRemoteOp(msg); bumpEditsSoon(); if (!E.kdoc) scheduleRenderRefresh(); }
     if (msg.type === "ops") {
+      const tail = E.rejoinTail && (!msg.docId || msg.docId === state.docId);
+      if (tail) E.rejoinTail = false;
       for (const op of msg.ops || []) {
         const step = noteSeq(op.seq, sock);
         if (step === "gap") break;                     // a resync is on its way; the rest is moot
@@ -211,7 +245,10 @@ export async function connect() {
         E.editsSeen++; if (E.kdoc) { applyRemoteChanges(op.changes); reapplyPending(op.changes); } else noteRemoteOp(op);
       }
       bumpEditsSoon(); if (!E.kdoc) scheduleRenderRefresh();
+      // the rejoin's catch-up is in: what we made while away goes out on top, oldest first (the snapshot path does the same)
+      if (tail) { E.rejoins = (E.rejoins || 0) + 1; replayPending(sock); }
     }
+    if (msg.type === "snapshot") E.rejoinTail = false;
     if (msg.type === "reset" && msg.docId === state.docId) requestResync(sock, true);
   };
 }
@@ -231,6 +268,12 @@ export function noteSeq(seq: unknown, sock?: WebSocket) {
   return "apply";
 }
 
+/** The seq to rejoin from: the last one applied here, when the document on screen is the live one it was applied to. */
+export function rejoinSince(): number | null {
+  if (!E.kdoc || !(E.lastSeq > 0) || E.applyFailed || historyActive()) return null;
+  return E.lastSeq;
+}
+
 export function requestResync(sock?: WebSocket | null, force?: boolean) {
   const ws = sock || E.ws;
   if (!ws || ws.readyState !== 1 || !state.docId) return;
@@ -246,7 +289,7 @@ export function requestResync(sock?: WebSocket | null, force?: boolean) {
  */
 export function onOpRejected(sock: WebSocket, msg: ServerError) {
   if (msg.clientOpId) {
-    E.pendingOps.delete(msg.clientOpId);
+    E.pendingOps.delete(msg.clientOpId); journalAck(msg.clientOpId); refreshSaveStatus();
     if (msg.code === "permission_denied" && typeof msg.role === "string") { setRole(msg.role); setConn("live", liveLabel()); renderProps(); }
     toast(msg.code === "permission_denied" ? (E.canComment ? "That edit was not saved: you can comment here, but not edit" : "That edit was not saved: you have view-only access") : "The server refused an edit; reloading it");
     requestResync(sock);
@@ -276,7 +319,8 @@ export function replayPending(sock?: WebSocket | null) {
   if (!ws || ws.readyState !== 1) return;
   for (const [clientOpId, op] of E.pendingOps as Map<string, PendingOp>) {
     if (op.docId !== state.docId) continue;   // kept: switching back to that sheet replays it
-    ws.send(JSON.stringify({ type: "op", docId: op.docId, clientOpId, baseSeq: null, changes: op.changes }));
+    if (op.also && op.also.length) ws.send(JSON.stringify({ type: "op_multi", docId: op.docId, clientOpId, changes: op.changes, also: op.also }));   // all of it again, or none: the server knows a commit it has
+    else ws.send(JSON.stringify({ type: "op", docId: op.docId, clientOpId, baseSeq: null, changes: op.changes }));
   }
 }
 
@@ -325,16 +369,31 @@ export function noteRemoteOp(msg: { changes?: KChange[] }) {
  * @param transient true for the previews streamed while a drag is in flight — the drop sends the
  *                  authoritative change, so these must not pile up in the journal or be replayed.
  */
-export function sendOp(changes: KChange[], transient?: boolean) {
+export function sendOp(changes: KChange[], transient?: boolean, also?: { docId: string; changes: KChange[] }[]) {
   if (historyActive()) { if (!transient) toast("This is an earlier version. Leave the timeline to edit."); return; }
   if (state.docId && (state.docId.startsWith("board:") || state.docId.startsWith("lib:"))) { E.editsSeen++; bumpEdits(); return; }   // a board footprint's private copy (editor/fpedit.ts)
-  const clientOpId = `web:${++E.opN}`;
+  // `also`: the same commit's changes to other documents of the project (a paste or a move that writes a sub-sheet's
+  // file too): one op_multi, which the server journals on every document in one transaction or not at all
+  // the open's cleanup still pending (open-cleanup.ts) goes with the first change committed: this sheet's ahead of the
+  // change, the other sheets' in the same op_multi
+  if (!transient && state.docId && E.kdoc && E.kdoc.type === "sch") {
+    const oc = takeOpenCleanup(state.docId);
+    if (oc.mine.length) changes = oc.mine.concat(changes);
+    if (oc.others.length) also = (also || []).concat(oc.others);
+  }
+  const multi = !transient && !!also && also.some((a) => a.changes.length);
+  const parts = multi ? also!.filter((a) => a.changes.length) : undefined;
+  const clientOpId = multi ? `multi:web:${++E.opN}` : `web:${++E.opN}`;
   // Journal first, send second.  Anything still here when the socket comes back is replayed,
   // so an edit made during a blip (or before the join lands) survives instead of being wiped
   // by the reconnect snapshot.
-  if (!transient) { E.pendingOps.set(clientOpId, { docId: state.docId, changes }); updateTitle(); }
+  if (!transient) {
+    const op: PendingOp = parts ? { docId: state.docId, changes, also: parts } : { docId: state.docId, changes };
+    E.pendingOps.set(clientOpId, op); journalPut(clientOpId, op); updateTitle(); refreshSaveStatus();
+  }
   if (E.ws && E.ws.readyState === 1 && E.joinedDocId === state.docId) {
-    E.ws.send(JSON.stringify({ type: "op", docId: state.docId, clientOpId, baseSeq: null, changes }));
+    if (parts) E.ws.send(JSON.stringify({ type: "op_multi", docId: state.docId, clientOpId, changes, also: parts }));
+    else E.ws.send(JSON.stringify({ type: "op", docId: state.docId, clientOpId, baseSeq: null, changes }));
   } else if (!transient && (!E.ws || E.ws.readyState !== 1)) {
     toast("Not connected — the change is kept and sent when the connection is back");
   }

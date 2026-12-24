@@ -1,6 +1,7 @@
 import type { SchCtx, Pt, Mods, PtrEvent } from "./types";
 import { lineEndAt, selectThreshold, setSelEnd } from "./line-ends";
 import { root } from "../root";
+import { isPastDragThreshold } from "../drag-threshold";
 import { hasModifier, modifiersState } from "../../editor/selmodes";
 import { cancelCarry, placeText, startCarry } from "./carry";
 import { cancelPinPlace } from "./sheets";
@@ -141,18 +142,37 @@ export function onDownCapture(ev: PointerEvent) {
   // SCH_SELECTION_TOOL runs autostartEvent only for IsClick( BUT_LEFT ): remember the press, and start the line on
   // the release if the pointer has not travelled (a press-drag from the same place box-selects or moves instead)
   S.autoPress = autostartAt(ctx, mm, ev, true) ? { mm, client: [ev.clientX, ev.clientY], mods: ev } : null;
-  const hit = ctx.viewOnly ? null : pickNonSymbol(ctx, mm);
+  // view-only (a viewer, a guest, a spectator) still selects: KiCad's selection tool works on a read-only document,
+  // only the move and the edits are refused (a drag from the press draws a selection box instead)
+  const hit = pickNonSymbol(ctx, mm);
   if (!hit) { if (S.sel) { S.sel = null; setSelEnd(null, null); ctx.requestRender(); } return; }
   ev.stopImmediatePropagation(); ev.preventDefault();
   // selectPoint: a line clicked near one end is selected by that end (STARTPOINT / ENDPOINT).  A press on the item
   // already selected keeps the selection as it is, so a drag moves what was selected (SCH_SELECTION_TOOL::Main only
   // re-selects on a click, which onUpCapture does)
   const already = S.sel === hit.id;
+  // MOUSE_DRAG_ACTION::DRAG_SELECTED (KiCad's default left drag): with nothing selected a drag draws a selection box,
+  // even one that starts on a wire or a label; only what is already selected moves.  The press still selects, as the
+  // click would (the editor does the same for symbols)
+  // (SCH_SELECTION_TOOL, IsDrag: with a selection the drag moves it only when it starts on the selection, so a press on
+  // an item that is not selected boxes whatever else is selected).  input.mouse_left: SELECT always draws a box,
+  // DRAG_ANY always drags what is under the cursor.
+  const ed = (globalThis as unknown as { CollabEditor?: { leftDrag?: string } }).CollabEditor;
+  const leftDrag = (ed && ed.leftDrag) || "dragSelected";
+  const wasSelected = already || !!(ctx.selection && ctx.selection.has(hit.id));
+  const nothingSelected = ctx.viewOnly || leftDrag === "select" ? true : leftDrag === "dragAny" ? false : !wasSelected;
+  // a press on an anchor that auto-starts a line (a dangling wire end) selects nothing: the click starts the line and
+  // a drag boxes (SCH_SELECTION_TOOL::Main runs autostartEvent ahead of selectPoint), so the item does not flash
+  if (S.autoPress && nothingSelected) {
+    S.hover = null; S.pending = { item: hit, mm, box: true, client: [ev.clientX, ev.clientY], t: ev.timeStamp };
+    try { ctx.stage.setPointerCapture(ev.pointerId); } catch (e) { /* not a real pointer */ }
+    ctx.requestRender(); return;
+  }
   S.sel = hit.id; S.hover = null;
   // selectPoint without a modifier: ClearSelection() first, so symbols (or other items) selected with it go
   if (ctx.selection && ctx.selection.size && ctx.setSelection) { const keepEnds = S.selEnds; ctx.setSelection([]); S.selEnds = keepEnds; } else ctx.setSelected(null);
   if (!already) setSelEnd(hit.id, lineEndAt(hit, mm, selectThreshold(ctx)));
-  S.pending = { item: hit, mm };
+  S.pending = { item: hit, mm, box: nothingSelected, client: [ev.clientX, ev.clientY], t: ev.timeStamp };
   try { ctx.stage.setPointerCapture(ev.pointerId); } catch (e) { /* not a real pointer */ }
   ctx.requestRender();
 }
@@ -195,6 +215,7 @@ export function cursorPos(): Pt | null {
   return null;
 }
 export function cursorNow(): string | null {
+  if (S.drag && S.drag.hoverSheet) return "PLACE";              // KICURSOR::PLACE over the sheet a move would drop into
   if (S.drag && (S.drag as { moved?: boolean }).moved !== false) return "MOVING";
   if (S.carry) return PLACE_KINDS.has(S.carry.kind) ? "PLACE" : "MOVING";
   return null;
@@ -203,14 +224,26 @@ export function onMoveCapture(ev: PointerEvent) {
   const ctx = S.ctx; if (!ctx || !schActive()) return;
   const mm = ctx.worldMm(ev); S.cursor = mm; S.cursorClient = [ev.clientX, ev.clientY];
   if (S.pedit) { pointEditMove(ctx, mm, ev); return; }
-  if (S.drag) { moveDrag(ctx, mm); return; }
+  if (S.drag) { moveDrag(ctx, mm, ev); return; }
   if (S.pending) {
-    if (Math.hypot(mm[0] - S.pending.mm[0], mm[1] - S.pending.mm[1]) > 0.4) { const p = S.pending; S.pending = null; if (beginDrag(ctx, p.item, p.mm, true)) moveDrag(ctx, mm); }
+    const pc = S.pending.client;
+    if (pc ? isPastDragThreshold(ev.clientX - pc[0], ev.clientY - pc[1], S.pending.t === undefined ? undefined : ev.timeStamp - S.pending.t) : isPastDragThreshold((mm[0] - S.pending.mm[0]) * ctx.pxPerMm, (mm[1] - S.pending.mm[1]) * ctx.pxPerMm)) {
+      const p = S.pending; S.pending = null;
+      const ed = (globalThis as unknown as { CollabEditor?: { boxSel?: unknown; selMode?: string } }).CollabEditor;
+      if (p.box && ed) {
+        // the editor draws the box from here on (its own pointermove and pointerup); the press's pick is undone
+        S.sel = null; setSelEnd(null, null); S.autoPress = null;
+        ed.boxSel = { start: p.mm, cur: mm, pts: [p.mm, mm], lasso: ed.selMode === "lasso", add: false, startClient: p.client || [ev.clientX, ev.clientY] };
+        ctx.requestRender();
+        return;
+      }
+      if (beginDrag(ctx, p.item, p.mm, true)) moveDrag(ctx, mm);
+    }
     return;
   }
   const tool = curTool();
   if (tool !== "select") { S.autoCursor = null; if (S.hover && tool !== "delete") { S.hover = null; ctx.requestRender(); } return; }   // the delete tool keeps its own hover
-  const hit = ctx.viewOnly ? null : pickNonSymbol(ctx, mm), id = hit ? hit.id : null;
+  const hit = pickNonSymbol(ctx, mm), id = hit ? hit.id : null;
   if (id !== S.hover) { S.hover = id; ctx.requestRender(); }
   if (!ev.buttons) autostartCursor(ctx, mm);
 }
@@ -222,12 +255,11 @@ export function onUpCapture(ev?: PtrEvent) {
   if (pend && S.sel === pend.item.id && !S.drag) setSelEnd(pend.item.id, lineEndAt(pend.item, pend.mm, selectThreshold(ctx)));   // the click's selectPoint
   if (S.pedit) pointEditEnd(ctx, true);
   if (S.drag && S.drag.byPointer) { endDrag(ctx, true); return; }
-  if (press && ev && Math.hypot(ev.clientX! - press.client[0], ev.clientY! - press.client[1]) < CLICK_PX && curTool() === "select" && !S.drag && !S.wire) {
+  if (press && ev && !isPastDragThreshold(ev.clientX! - press.client[0], ev.clientY! - press.client[1]) && curTool() === "select" && !S.drag && !S.wire) {
     // after the release has run its course (the press may have selected the symbol under the pin): start the line
     setTimeout(() => { if (curTool() === "select" && !S.drag && !S.wire && !S.carry) { autostartAt(ctx, press.mm, press.mods); ctx.requestRender(); } }, 0);
   }
 }
-export const CLICK_PX = 4;                                          // a press that travels less than this is a click (the box-select threshold)
 export function onKeyCapture(ev: KeyboardEvent) {
   const ctx = S.ctx; if (!ctx || !schActive()) return;
   const tgt = ev.target as (Partial<HTMLInputElement> & { closest?: Element["closest"] }) | null;

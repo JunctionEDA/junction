@@ -4,6 +4,7 @@
 // shape properties and the import / export commands.
 import { bitmapButton, setExpander, treeExpander } from "../../../shared/components/kicon-dom";
 import * as M from "./model";
+import * as PP from "../canvas/pin-planning";
 import { KD, h, checkbox, select, textInput, form, promptText, confirmBox, download, popupMenu, type GridColumn, type GridApi, type NotebookApi } from "../dialogs/dom";
 import { messageBox, fieldsGrid, openFieldDialog, openTextDialog, swatch } from "../dialogs/sch-items";
 import * as L from "../dialogs/sch-items-logic";
@@ -21,8 +22,11 @@ import * as FF from "./fpfilters";
 import { openSimModel } from "../dialogs/sim-model";
 import { embeddedModelFiles, projectModelFiles, refPrefix, simPinsOfLib } from "../dialogs/sim-files";
 import { libDocFor } from "./libdoc";
+import { libraryFiles, saveAsPath, uniqueNickname, SAVEAS_TYPE_LABELS, type SymbolSaveAsType } from "./symdir";
 import type { Units } from "../../../shared/store";
 import { choiceBox, firstSnapshot, manageLibraries } from "../dialogs/lib-tables";
+import { datasheetPartDialog } from "../editor/datasheet";
+import { projectFpLibNames, saveBuiltFootprint } from "../editor/fpedit";
 import { chooserPins, netlistFilters, netlistOf, symbolFpFilters, type FpChooserFilters } from "../library/fpchoice";
 
 const K = (): KiCadCanvasApi => window.KiCadCanvas;
@@ -48,7 +52,7 @@ const lenOf = (i: HTMLInputElement, fallback: number): number => { const v = par
 /** s_alternatesTurndownOpen: the alternates pane stays open for the next dialog once opened. */
 let altPaneOpen = false;
 /** DIALOG_PIN_PROPERTIES for a new pin (pin = null) or an existing one; resolves with the edited pin, or null. */
-export function pinDialog(se: SymbolEditor, p: M.PinInfo, existing: M.Node | null): Promise<M.PinInfo | null> {
+export function pinDialog(se: SymbolEditor, p: M.PinInfo, existing: M.Node | null, focusNumber = false): Promise<M.PinInfo | null> {
   return new Promise((resolve) => {
     const sym = se.symbol()!; const root = se.rootSym(sym);
     const multiUnit = M.unitCount(root) > 1, multiBody = M.bodyStyles(root).count > 1;
@@ -118,14 +122,15 @@ export function pinDialog(se: SymbolEditor, p: M.PinInfo, existing: M.Node | nul
             { key: "shape", label: "Graphic Style", type: "choice", options: M.PIN_SHAPES.map(([a, l]) => [a, l] as [string, string]), width: 160 },
           ], alts, { height: 120, buttons: { add: () => ({ name: "", type: type.value, shape: shape.value }), remove: true } });
         }
-        requestAnimationFrame(() => { preview(); name.focus(); name.select(); });
+        requestAnimationFrame(() => { preview(); const f = focusNumber ? number : name; f.focus(); f.select(); });   // DIALOG_PIN_PROPERTIES( aFocusPinNumber )
       },
       ok() {
         void altGrid;
         if (alts.some((a) => !a.name)) { void messageBox("Alternate pin definitions must have a name."); return false; }
         const r = read();
         const moved = Math.abs(r.x - p.x) > 1e-9 || Math.abs(r.y - p.y) > 1e-9;
-        const offGrid = (v: number) => Math.round(v / M.MIL) % 50 !== 0 || Math.abs(v / M.MIL - Math.round(v / M.MIL)) > 1e-6;
+        // ( m_posX.GetValue() % standard_grid ) || ( m_posY.GetValue() % standard_grid ): the value in internal units (100 nm)
+        const offGrid = (v: number) => M.pinOffStandardGrid(v);
         if (moved && (offGrid(r.x) || offGrid(r.y))) {
           void confirmBox("Confirmation", "This pin is not on a 50 mils grid which will make it difficult to connect to in the schematic.\nDo you wish to continue?", "Yes").then((yes) => { if (yes) { KD().close(); resolve(r); } });
           return false;
@@ -137,11 +142,11 @@ export function pinDialog(se: SymbolEditor, p: M.PinInfo, existing: M.Node | nul
   });
 }
 /** Edit an existing pin (EditPinProperties + SynchronizeOtherUnits). */
-export async function editPin(se: SymbolEditor, id: string): Promise<void> {
+export async function editPin(se: SymbolEditor, id: string, focusNumber = false): Promise<void> {
   const t = se.tab; const sym = se.symbol(); if (!t || !sym) return;
   const n = nodeOf(sym, id); if (!n) return; const ref = M.findRef(sym, n)!;
   const before = M.pinInfo(n, ref.unit, ref.body);
-  const res = await pinDialog(se, before, n); if (!res || se.readOnly()) return;
+  const res = await pinDialog(se, before, n, focusNumber); if (!res || se.readOnly()) return;
   M.rememberPin(se.lastPin, res);
   se.edit("Edit Pin Properties", (s) => {
     let pin = nodeOf(s, id); if (!pin) return false;
@@ -358,7 +363,7 @@ function fpFiltersPage(pg: HTMLElement, get: () => string[], set: (f: string[]) 
       if (my !== token) return;
       const idx = FF.footprintIndex();
       if (pats.length && !idx) { label.textContent = "Matching footprints:"; matches.replaceChildren(h("div", { style: "padding:1px 6px;color:var(--ink-3)" }, `Loading footprint libraries (${Math.floor(FF.footprintIndexProgress() * 100)}%)...`)); setTimeout(show, 250); return; }
-      const r = FF.matchFootprints(pats, idx || []);
+      const r = FF.matchFootprints(pats, FF.withProjectLibraries((appState as unknown as { docs?: { path: string }[] }).docs || [], idx || []));
       label.textContent = `Matching footprints (${r.names.length}${r.limited ? "+" : ""}):`;
       matches.replaceChildren(...r.names.map((n) => h("div", { class: "kd-lbrow", style: "padding:1px 6px;white-space:nowrap" }, n)));
     };
@@ -846,17 +851,106 @@ async function addToLibTable(nick: string, path: string): Promise<void> {
     }
   } catch (e) { /* the library still works by its file name */ }
 }
+/** The whole library as its buffer holds it: a project library's (file or directory), or an official one fetched symbol by symbol. */
+async function librarySymbols(lib: Lib): Promise<M.SymLib | null> {
+  if (lib.doc) return lib.doc.lib;
+  const r = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}`, { credentials: "same-origin" }); if (!r.ok) { await messageBox(`Could not read library '${lib.nick}'.`); return null; }
+  const j = await r.json() as { symbols: { n: string }[] }; const out = M.emptyLibrary();
+  for (const s of j.symbols) { const q2 = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}/${encodeURIComponent(s.n)}`, { credentials: "same-origin" }); if (!q2.ok) continue; const jj = await q2.json() as { symbol: string; parents?: string[] }; const n = M.node(jj.symbol); out.symbols.set(M.symName(n), n); }
+  return out;
+}
 /** Save Library As: the whole library (official or project) into a new project library. */
 export async function saveLibraryAs(se: SymbolEditor, lib: Lib): Promise<void> {
-  let text = M.NEW_LIBRARY_TEXT;
-  if (lib.doc) text = lib.doc.fileText();
-  else {
-    const r = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}`, { credentials: "same-origin" }); if (!r.ok) { await messageBox(`Could not read library '${lib.nick}'.`); return; }
-    const j = await r.json() as { symbols: { n: string }[] }; const out = M.emptyLibrary();
-    for (const s of j.symbols) { const q2 = await fetch(`/api/libs/symbols/${encodeURIComponent(lib.nick)}/${encodeURIComponent(s.n)}`, { credentials: "same-origin" }); if (!q2.ok) continue; const jj = await q2.json() as { symbol: string }; const n = M.node(jj.symbol); out.symbols.set(M.symName(n), n); }
-    text = M.serializeLibrary(out);
-  }
+  const whole = await librarySymbols(lib); if (!whole) return;
+  const text = lib.doc ? lib.doc.fileText() : M.serializeLibrary(whole);
   const nl = await newLibrary(se, text); if (nl) nl.open = true;
+}
+
+// ---------------------------------------------------------------- packed / unpacked Save As (SAVE_LIBRARY_AS)
+/**
+ * SYMBOL_EDIT_FRAME::saveLibrary's dialogs for SAVE_LIBRARY_AS::PACKED (the file dialog "Save Library '%s' As Packed
+ * Library..." with the SYMBOL_LIBRARY_SAVE_AS_FILEDLG_HOOK table choice, NORMAL_SAVE_AS first) and ::UNPACKED (the
+ * directory dialog "Save Library '%s' As Unpacked Library...", no choice: the type stays NORMAL_SAVE_AS), as one
+ * themed dialog over the project's files.  The global table is the library set this server provides (read-only,
+ * dialogs/lib-tables.ts), so "Add new global library table entry" is shown disabled, as is "Update existing library
+ * table entry" for a library whose row is that table's.
+ */
+export function saveAsFormatDialog(nick: string, format: "packed" | "unpacked", rowIsProject: boolean): Promise<{ path: string; type: SymbolSaveAsType } | null> {
+  return new Promise((resolve) => {
+    let done = false; const finish = (v: { path: string; type: SymbolSaveAsType } | null) => { if (done) return; done = true; resolve(v); };
+    const name = textInput(format === "packed" ? `${nick}.kicad_sym` : `${nick}.kicad_symdir`) as HTMLInputElement;
+    name.setAttribute("data-f", "saveas-path");
+    let type: SymbolSaveAsType = "NORMAL_SAVE_AS";
+    const radios = h("div", { style: "display:flex;flex-direction:column;gap:3px;margin-top:8px" });
+    if (format === "packed") for (const [v, label] of SAVEAS_TYPE_LABELS) {
+      const off = v === "ADD_GLOBAL_TABLE_ENTRY" || (v === "REPLACE_TABLE_ENTRY" && !rowIsProject);
+      const i = h("input", { type: "radio", name: "saveas-type", value: v, style: "width:auto;margin:0", "data-f": "saveas-" + v }) as HTMLInputElement;
+      i.checked = v === type; i.disabled = off; i.addEventListener("change", () => { if (i.checked) type = v; });
+      radios.append(h("label", { style: "display:flex;gap:6px;align-items:center" + (off ? ";color:var(--ink-3)" : ""), title: off ? "The global library table is the KiCad library set this server provides (read-only)." : "" }, i, label));
+    }
+    const ok = () => { const p = name.value.trim(); if (!p) return; KD().close(); finish({ path: saveAsPath(p, format), type }); };
+    KD().open({
+      title: format === "packed" ? `Save Library '${nick}' As Packed Library...` : `Save Library '${nick}' As Unpacked Library...`, width: 460,
+      build(body) { body.append(form([[format === "packed" ? "File name:" : "Folder:", name, ""]], 1)); if (format === "packed") body.append(radios); name.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); ok(); } }); },
+      buttons: [{ label: "Cancel", close: true }, { label: "Save", primary: true, isDefault: true, fn: ok }],
+      cancel() { finish(null); },
+    });
+  });
+}
+/** The project's sym-lib-table rows, changed by `edit` and written back (LIBRARY_TABLE::Save); null when it could not be written. */
+async function editLibTable(edit: (rows: M.LibTableRow[]) => void): Promise<M.LibTableRow[] | null> {
+  const proj = appState.project; if (!proj) return null;
+  const table = proj.docs.find((d) => d.path === "sym-lib-table");
+  try {
+    let rows: M.LibTableRow[] = [];
+    if (table) { const r = await fetch(`/api/docs/${table.docId}/content?v=${Date.now()}`, { credentials: "same-origin" }); rows = r.ok ? M.parseLibTable(await r.text()) : []; }
+    edit(rows);
+    const text = M.formatLibTable(rows, "sym_lib_table");
+    if (table) { if (!(await saveTextDocument(table.docId, text, { id: "table", kind: "MODIFIED", typeName: "LIB_TABLE", properties: [] } as unknown as KChange))) return null; }
+    else {
+      const d = await api(`/api/projects/${proj.projectId}/docs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "sym-lib-table" }) }) as { docId: string; path: string; docType: string };
+      if (!(await firstSnapshot(d.docId, text))) return null;
+      proj.docs.push({ docId: d.docId, path: d.path, docType: d.docType || "lib_table" });
+    }
+    return rows;
+  } catch (e) { return null; }
+}
+/**
+ * SYMBOL_EDIT_FRAME::SaveLibraryAs( SAVE_LIBRARY_AS::PACKED / UNPACKED ) → saveLibrary: the target library's buffer is
+ * written to the new file or directory (an existing file is replaced after asking, wxFD_OVERWRITE_PROMPT), then the
+ * chosen SYMBOL_SAVEAS_TYPE updates the table: REPLACE_TABLE_ENTRY points the library's row at the new path
+ * (replaceLibTableEntry, type "KiCad"), ADD_PROJECT_TABLE_ENTRY adds a project row (addLibTableEntry), NORMAL_SAVE_AS
+ * leaves the tables alone.  This converts a packed library to an unpacked one and back.
+ */
+export async function saveLibraryAsFormat(se: SymbolEditor, lib: Lib, format: "packed" | "unpacked"): Promise<boolean> {
+  const proj = appState.project; if (!proj || E.viewOnly) { await messageBox("You need edit access to the project to save a library."); return false; }
+  const choice = await saveAsFormatDialog(lib.nick, format, lib.kind === "project"); if (!choice) return false;
+  const whole = await librarySymbols(lib); if (!whole) return false;
+  const files = libraryFiles(whole, format, choice.path);
+  if (format === "packed" && proj.docs.some((d) => d.path === choice.path) && !(await confirmBox("Confirm Save As", `${choice.path} already exists.\nDo you want to replace it?`, "Yes"))) return false;
+  for (const f of files) {
+    const have = proj.docs.find((d) => d.path === f.path);
+    let ok = false;
+    try {
+      if (have) ok = await saveTextDocument(have.docId, f.text, { id: "lib", kind: "MODIFIED", typeName: "LIB_SAVED", properties: [] } as unknown as KChange);
+      else {
+        const d = await api(`/api/projects/${proj.projectId}/docs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: f.path, docType: "symbol_lib" }) }) as { docId: string; path: string; docType: string };
+        ok = await firstSnapshot(d.docId, f.text);
+        if (ok && !proj.docs.some((x) => x.docId === d.docId)) proj.docs.push({ docId: d.docId, path: d.path, docType: d.docType || "symbol_lib" });
+      }
+    } catch (e) { ok = false; }
+    if (!ok) { await messageBox(`Failed to save changes to symbol library file '${choice.path}'.`, "Error Saving Library"); return false; }
+  }
+  const uri = "${KIPRJMOD}/" + choice.path;
+  let rows: M.LibTableRow[] | null = null;
+  if (choice.type === "REPLACE_TABLE_ENTRY") rows = await editLibTable((r) => { const row = r.find((x) => x.nickname === lib.nick); if (row) { row.uri = uri; row.type = "KiCad"; } });
+  else if (choice.type === "ADD_PROJECT_TABLE_ENTRY") {
+    const base = (choice.path.split("/").pop() || choice.path).replace(/\.[^.]+$/, "");
+    rows = await editLibTable((r) => { const nick = uniqueNickname(base, (n) => se.libs.has(n) || r.some((x) => x.nickname === n)); r.push({ nickname: nick, type: "KiCad", uri, options: "", descr: "", enabled: true, visible: true }); });
+  }
+  if (choice.type !== "NORMAL_SAVE_AS" && !rows) { await messageBox("Error saving library table.", "File Save Error"); return false; }
+  if (rows) se.reloadLibTable(rows);
+  return true;
 }
 /** The read-only library's "Create an editable copy": the symbol or the whole library. */
 export async function editableCopy(se: SymbolEditor): Promise<void> {
@@ -1213,4 +1307,99 @@ export async function addToSchematic(se: SymbolEditor): Promise<void> {
 export function hotkeys(): void {
   const rows = hotkeyRows("sch").filter((r) => r.key);
   KD().open({ title: "Hotkey List", width: 560, okLabel: "Close", build(body) { const tb = h("table", { class: "kd-grid" }); for (const r of rows) tb.append(h("tr", null, h("td", null, r.label), h("td", null, keyName(r.key)))); body.append(h("div", { style: "max-height:60vh;overflow:auto" }, tb)); } });
+}
+
+// ---------------------------------------------------------------- File > Import > Symbol from Pinout CSV... (ours)
+/**
+ * A symbol from a device's pinout table (canvas/pin-planning.ts): an FPGA package file, an STM32CubeMX pinout export or
+ * any table with a pin number column.  Options: one unit or a unit per bank plus power, only the pins in use, pins
+ * named by their signal.  The new symbol goes into the library and opens.
+ */
+export async function importPinout(se: SymbolEditor, lib: Lib): Promise<void> {
+  if (!lib.doc || !lib.doc.canEdit) return;
+  const f = await pickFile(".csv,.tsv,.txt"); if (!f) return;
+  const table = PP.readTable(await f.text());
+  if (!table) { await messageBox(`'${f.name}' has no pin column: the table needs a header with Pin, Ball, Pin Number or Position.`); return; }
+  const pins = PP.pinoutPins(table); if (!pins.length) { await messageBox(`'${f.name}' lists no pins.`); return; }
+  const banks = new Set(pins.filter((p) => p.bank && p.type !== "power_in" && p.type !== "no_connect").map((p) => p.bank));
+  const hasSignals = pins.some((p) => p.signal);
+  const o: PP.SymbolOptions = { name: f.name.replace(/\.(csv|tsv|txt)$/i, "").replace(/[^\w.+-]+/g, "_") || "Device", splitByBank: banks.size > 1, onlyUsed: false, signalNames: hasSignals, reference: "U" };
+  const dest = lib.doc.lib;
+  await new Promise<void>((resolve) => {
+    const cv = h("canvas", { id: "pinout-preview", style: "width:100%;height:300px;display:block;border:1px solid var(--line);border-radius:3px" }) as HTMLCanvasElement;
+    const status = h("div", { id: "pinout-status", style: "margin-top:6px;color:var(--ink-2)" });
+    const unitSel = select([], "", undefined, { id: "pinout-unit", style: "min-width:120px" });
+    let built = PP.symbolFromPinout(pins, o);
+    const rebuild = () => {
+      built = PP.symbolFromPinout(pins, o);
+      const prev = unitSel.value || "1"; unitSel.innerHTML = "";
+      const names = Array.from(built.text.matchAll(/\(symbol "[^"]*_(\d+)_1"(?: \(unit_name "([^"]*)"\))?/g)).map((m) => [m[1], m[2] || `Unit ${m[1]}`]);
+      for (const [v, n] of names) unitSel.append(h("option", { value: v }, n));
+      unitSel.value = names.some(([v]) => v === prev) ? prev : "1"; unitSel.disabled = names.length < 2;
+      status.textContent = `${built.pins} pin${built.pins === 1 ? "" : "s"} in ${built.units} unit${built.units === 1 ? "" : "s"}` + (built.omitted ? `, ${built.omitted} unused I/O left off` : "") + (dest.symbols.has(o.name) ? `. '${o.name}' is in the library already and will be replaced.` : ".");
+      preview();
+    };
+    const preview = () => {
+      const dpr = window.devicePixelRatio || 1; const W = cv.clientWidth || 420, H = cv.clientHeight || 300; cv.width = W * dpr; cv.height = H * dpr;
+      const ctx = cv.getContext("2d"); if (!ctx) return; ctx.fillStyle = K().SCH.bg; ctx.fillRect(0, 0, cv.width, cv.height);
+      let node: M.Node; try { node = M.parseLibrary(`(kicad_symbol_lib (version 20241209) (generator "junction")\n${built.text}\n)`).symbols.get(o.name) as M.Node; } catch (e) { return; }
+      if (!node) return;
+      const doc = K().parseLibSymbol(node as unknown as SNode, { unit: Number(unitSel.value) || 1, showHiddenPins: false, showHiddenFields: false, showElectricalTypes: false });
+      const bb = doc.bbox; if (!bb) return;
+      const sc = Math.min(W / ((bb[2] - bb[0]) * 1.1 || 1), H / ((bb[3] - bb[1]) * 1.1 || 1), 60);
+      K().render(doc, ctx, { ppm: 1, zoom: sc, panX: W / 2 - (bb[0] + bb[2]) / 2 * sc, panY: H / 2 - (bb[1] + bb[3]) / 2 * sc, x0: 0, y0: 0, dpr }, { frame: false } as KRenderOpts);
+    };
+    unitSel.addEventListener("change", preview);
+    let done = false; const fin = () => { if (!done) { done = true; resolve(); } };
+    KD().open({
+      title: `Symbol from Pinout ${f.name}`, geomKey: "Symbol from Pinout", width: 780, cls: "kd-wide", okLabel: "Create Symbol",
+      build(body) {
+        const name = textInput(o.name, (v) => { o.name = v.trim(); rebuild(); }, { id: "pinout-name", style: "width:100%" });
+        const ref = textInput(o.reference || "U", (v) => { o.reference = v.trim() || "U"; }, { id: "pinout-ref", style: "width:80px" });
+        const left = h("div", { style: "flex:2;display:flex;flex-direction:column;gap:8px;min-width:0" },
+          h("label", null, "Symbol name", name), h("label", null, "Reference ", ref),
+          checkbox("A unit per I/O bank, power in its own unit", !!o.splitByBank, (v) => { o.splitByBank = v; rebuild(); }, { id: "pinout-banks", disabled: banks.size < 2, title: banks.size < 2 ? "The table has no bank column, or one bank" : "" }),
+          checkbox("Only pins in use (unused I/O left off)", !!o.onlyUsed, (v) => { o.onlyUsed = v; rebuild(); }, { id: "pinout-used", disabled: !hasSignals, title: hasSignals ? "" : "The table has no signal or label column" }),
+          checkbox("Name pins by their signal", !!o.signalNames, (v) => { o.signalNames = v; rebuild(); }, { id: "pinout-signals", disabled: !hasSignals }),
+          h("div", { style: "color:var(--ink-3);font-size:12px" }, `${pins.length} pins read from ${table.rows.length} rows${banks.size ? `, ${banks.size} I/O bank${banks.size === 1 ? "" : "s"}` : ""}${hasSignals ? ", with signals" : ""}.`));
+        const right = h("div", { style: "flex:3;display:flex;flex-direction:column;gap:5px;min-width:0" }, h("div", { style: "display:flex;align-items:center;gap:5px" }, h("span", null, "Unit:"), unitSel), cv);
+        body.append(h("div", { style: "display:flex;gap:12px" }, left, right), status);
+        requestAnimationFrame(rebuild);
+      },
+      ok() {
+        if (!o.name) { void messageBox("Give the symbol a name."); return false; }
+        void (async () => {
+          const node = M.parseLibrary(`(kicad_symbol_lib (version 20241209) (generator "junction")\n${built.text}\n)`).symbols.get(o.name);
+          if (node && lib.doc) { await lib.doc.commit([[o.name, M.text(node)]]).catch(() => 0); lib.rows = null; await se.loadSymbol(lib.nick, o.name); }
+          fin();
+        })();
+        return true;
+      },
+      cancel() { fin(); },
+    });
+  });
+}
+
+/**
+ * SYMBOL_EDIT_FRAME::CreateSymbolFromDatasheet: DIALOG_DATASHEET_PART (editor/datasheet.ts) reads a datasheet's pins
+ * and package; its symbol goes into the target library (getTargetLib) as New Symbol's does, or opens in an unsaved
+ * tab when there is none, and its footprint is written into the footprint library the person chose.
+ */
+export async function newSymbolFromDatasheet(se: SymbolEditor): Promise<void> {
+  if (E.viewOnly) { void messageBox("You have view-only access to this project."); return; }
+  const cand = se.currentLib();
+  const target = cand && cand.kind === "project" && cand.doc && cand.doc.canEdit ? cand : null;
+  const part = await datasheetPartDialog("symbol", await projectFpLibNames());
+  if (!part || !part.symbolLib) return;
+  if (part.footprintLibrary && part.footprint) {
+    const id = await saveBuiltFootprint(part.footprintLibrary, part.footprint);
+    if (!id) void messageBox(`The footprint could not be saved in library '${part.footprintLibrary}'.`);
+  }
+  const lib = M.parseLibrary(part.symbolLib);
+  const [nm, s] = [...lib.symbols.entries()][0] || [];
+  if (!nm || !s) return;
+  if (!target) { se.openUnsaved(s); return; }
+  if (target.doc!.lib.symbols.has(nm) && !(await confirmBox("Confirmation", `Symbol '${M.unescapeLibId(nm)}' already exists in library '${target.nick}'.`, "Overwrite"))) return;
+  await target.doc!.commit([[nm, M.text(s)]]);
+  target.rows = null; void se.loadSymbol(target.nick, nm);
 }

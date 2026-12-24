@@ -1,7 +1,7 @@
 // gestures.ts — KiCad's mouse model on the stage, and the one place that knows every piece of
 // selection / drag state the editor keeps.
 //
-//  · right button: a click opens the context menu (contextmenu.ts), a drag past DRAG_THRESHOLD_PX pans;
+//  · right button: a click opens the context menu (contextmenu.ts), a drag past the drag threshold pans;
 //    middle button drag pans at once (KiCad's default, MOUSE_DRAG_ACTION::PAN on the middle button)
 //  · wheel: zoom about the cursor; Shift+wheel pans up/down, Ctrl+wheel pans left/right
 //    (common/settings/common_settings.cpp: scroll_modifier_zoom 0, _pan_v WXK_SHIFT, _pan_h WXK_CONTROL;
@@ -21,13 +21,16 @@ import { placeCrosshair } from "./crosshair";
 import { renderObjects, snapMm, syncItemsFromDoc } from "./doc";
 import { sendOp } from "./net";
 import { breakFollow, sendPresence } from "./peers";
-import { HIT_PX, clearSelection, drawSelection, filterAllows, nearestFootprint, renderProps, selFilter } from "./selection";
+import { HIT_PX, clearSelection, drawSelection, fieldDragMore, filterAllows, itemLocked, nearestFootprint, renderProps, schWinner, selFilter } from "./selection";
 import { E } from "./state";
 import { activeModule, moveOp as moveOpRaw, runModuleAction, setTool, toolCtx as toolCtxRaw, unlockedForEdit } from "./tools";
-import { applyView, canvas as canvasRaw, dragG as dragGRaw, isSch, pxPerMm, requestRender, requestRepaint, requestZoomEnd, stage as stageRaw, worldMm as worldMmRaw, zoomBy as zoomByRaw, zoomLimits } from "./view";
+import { applyView, canvas as canvasRaw, dragG as dragGRaw, isSch, noteWheelZoom, pxPerMm, requestRender, requestRepaint, requestZoomEnd, stage as stageRaw, worldMm as worldMmRaw, zoomBy as zoomByRaw, zoomLimits } from "./view";
 import { toast } from "./util";
+import { markerWinsAt } from "./contextmenu";
 import { DEFAULT_WHEEL, makeZoomController, wheelAction, type WheelSettings } from "./wheel-model";
 import { IS_MAC } from "../../../shared/keys";
+import { isPastDragThreshold } from "../tools/drag-threshold";
+import { installTouch } from "./touch";
 
 // typed faces of the untyped editor modules this file leans on
 type Mm = [number, number];
@@ -39,8 +42,8 @@ export const stage = stageRaw as HTMLElement;
 const moveOp = moveOpRaw as unknown as (fp: Fp, nx: number, ny: number) => KChange;
 const canvas = canvasRaw as HTMLCanvasElement, dragG = dragGRaw as SVGGElement;
 
-/** Right-button travel (CSS px) before a press becomes a pan instead of a context-menu click. */
-export const DRAG_THRESHOLD_PX = 5;
+// a press becomes a drag (a right-button pan instead of a context-menu click) past TOOL_DISPATCHER::IsPastDragThreshold
+// (tools/drag-threshold.ts), the one test every button and tool shares
 
 interface PcbState { sel: Set<string>; move?: { sticky?: boolean } | null; drag?: { bySelect?: boolean } | null; pending?: unknown; route?: unknown; draw?: { shape: string; pts?: unknown[] } | null }
 interface SchState { sel: string | null; hover?: string | null; drag?: { byPointer?: boolean; moved?: boolean } | null; pending?: unknown; wire?: unknown; draw?: { shape: string; pts: unknown[]; await?: boolean } | null; carry?: unknown; highlight?: unknown; selEnds?: Map<string, number> | null }
@@ -70,7 +73,12 @@ export const selectionHooks: (() => void)[] = [];
 
 /** The ERC marker drawn under a point (the markers the View options show), or null. */
 export function markerUnder(mm: Mm): Marker | null {
-  if (!isSch()) return null;
+  // the board's DRC markers as the canvas draws them (PcbTools.state.markers: the DRC dialog's shown severities)
+  if (!isSch()) {
+    const t = pcbTools() as unknown as { state?: { markers?: Marker[] } } | null; const list = t && t.state && t.state.markers ? t.state.markers.filter(Boolean) : [];
+    if (!list.length) return null;
+    return (KiCadCanvas.markerAt as (l: Marker[], x: number, y: number, tol: number, s: number) => Marker | null)(list, mm[0], mm[1], 0, (KiCadCanvas.MARKER_SCALE as { pcb: number }).pcb);
+  }
   const ro = (E.renderOpts || {}) as { showErcExclusions?: boolean; showErcWarnings?: boolean; showErcErrors?: boolean };
   const list = ((E.markers || []) as Marker[]).filter((m) => m && (m.severity === "exclusion" ? ro.showErcExclusions === true : m.severity === "warning" ? ro.showErcWarnings !== false : ro.showErcErrors !== false));
   const scale = (KiCadCanvas.MARKER_SCALE as { sch: number }).sch;
@@ -81,6 +89,7 @@ type Marker = { x: number; y: number; severity?: string; selected?: boolean };
 export function clearAllSelection(publish = true): void {
   clearSelection();
   if (isSch() && ((E.markers || []) as Marker[]).some((m) => m && m.selected)) { for (const m of E.markers as Marker[]) if (m) delete m.selected; requestRender(); }
+  if (!isSch()) { const hk = E.hooks as { drcSelectMarker?: (m: unknown) => void }; const t = pcbTools() as unknown as { state?: { markers?: Marker[] } } | null; if (hk.drcSelectMarker && t && t.state && (t.state.markers || []).some((m) => m && m.selected)) hk.drcSelectMarker(null); }
   const p = pcbState(); if (p && p.sel && p.sel.size) p.sel.clear();
   const s = schState(); if (s) { s.sel = null; s.hover = null; s.selEnds = null; }
   E.hoverId = null;
@@ -95,14 +104,53 @@ function pcbPick(mm: Mm): KItem | null {
   return it && filterAllows(it.kind, it) ? it : null;
 }
 /**
- * A footprint was hit on its silkscreen, courtyard or text — not on a pad — while the cursor is inside a track,
- * via or graphic: KiCad's GuessSelectionCandidates drops the (much larger) footprint and takes the item.
+ * GetCoverageArea of a track, arc or via, mm²: a via counts as r² of its drill (GuessSelectionCandidates: vias rarely
+ * hide anything and should not defer to short tracks under them), a track or arc as its length times its width plus
+ * the round ends, anything else by its bounding box.
+ */
+function coverageArea(it: KItem): number {
+  const n = it.node, num = (k: string, i = 1): number => { const c = KiCadCanvas.kid(n, k); return c ? Number(c[i]) : NaN; };
+  if (it.kind === "via") { const dr = num("drill"); return isFinite(dr) ? (dr / 2) * (dr / 2) : 0.01; }
+  const w = num("width");
+  if ((it.kind === "segment" || it.kind === "arc") && isFinite(w)) {
+    const s = KiCadCanvas.kid(n, "start"), e = KiCadCanvas.kid(n, "end"), m = KiCadCanvas.kid(n, "mid");
+    if (s && e) {
+      const P = (c: SNode): [number, number] => [Number(c[1]), Number(c[2])];
+      const len = m ? Math.hypot(P(s)[0] - P(m)[0], P(s)[1] - P(m)[1]) + Math.hypot(P(m)[0] - P(e)[0], P(m)[1] - P(e)[1]) : Math.hypot(P(s)[0] - P(e)[0], P(s)[1] - P(e)[1]);
+      return len * w + Math.PI * (w / 2) * (w / 2);
+    }
+  }
+  const b = it.bbox; return b ? Math.max(1e-4, (b[2] - b[0]) * (b[3] - b[1])) : Infinity;
+}
+/** The track, via or graphic exactly under the cursor (no slop), as the selection filter allows it. */
+function itemUnder(mm: Mm): KItem | null {
+  const d = doc(), t = pcbTools(); if (!d || !t || isSch()) return null;
+  const it = t.hitTestItem(d, mm[0], mm[1], 0);
+  return it && filterAllows(it.kind, it) ? it : null;
+}
+/**
+ * GuessSelectionCandidates' size rule: of the items under the cursor, one more than 1.5 times the area of a smaller one
+ * is dropped ("if the user clicked on a small item within a much larger one then it's pretty clear they're trying to
+ * select the smaller one").  The footprint the click reached (its silkscreen, courtyard, text, body or pad) against
+ * the track, via or graphic under the cursor: true when that item is the smaller one and so wins.
  */
 export function copperUnderBeatsFootprint(mm: Mm): boolean {
-  const d = doc(), t = pcbTools(), h = E.lastFpHit as { onGeom?: boolean; cls?: number } | null;
-  if (!d || !t || isSch() || !h || !h.onGeom || !(Number(h.cls) > 0)) return false;
-  const it = t.hitTestItem(d, mm[0], mm[1], 0);
-  return !!it && filterAllows(it.kind, it);
+  const d = doc(), h = E.lastFpHit as { id?: string; onGeom?: boolean; cls?: number } | null;
+  if (!d || isSch() || !h) return false;
+  const it = itemUnder(mm); if (!it) return false;
+  if (h.onGeom && Number(h.cls) > 0) return true;   // silkscreen, courtyard or text: always the larger
+  const fp = h.id ? d.items.get(h.id) : null, b = fp && fp.bbox;
+  let theirs = b ? (b[2] - b[0]) * (b[3] - b[1]) : Infinity;
+  try { const pad = KiCadCanvas.padAt ? KiCadCanvas.padAt(d, mm[0], mm[1]) as { area?: number } | null : null; if (pad && pad.area) theirs = Math.min(theirs, pad.area); } catch { /* no pad */ }
+  return coverageArea(it) * 1.5 < theirs;
+}
+/** A pad under the cursor and a track (or via) much smaller than it: the track is what the click picks, not the pad. */
+export function copperUnderBeatsPad(mm: Mm): boolean {
+  const d = doc(); if (!d || isSch()) return false;
+  let pad: { area?: number } | null = null;
+  try { pad = KiCadCanvas.padAt ? KiCadCanvas.padAt(d, mm[0], mm[1]) as { area?: number } | null : null; } catch { pad = null; }
+  if (!pad || !pad.area) return false;
+  const it = itemUnder(mm); return !!it && coverageArea(it) * 1.5 < pad.area;
 }
 function schPick(mm: Mm): KItem | null {
   const m = CollabTools.sch; if (!m || E.viewOnly) return null;
@@ -122,7 +170,7 @@ export function pinUnder(mm: Mm, exact?: boolean): { id: string; number: string 
   if (!pinAt) return null;
   try {
     const h = pinAt(d, mm, exact ? 0 : 5 / Math.max(1e-6, pxPerMm()), !!(E.renderOpts && E.renderOpts.showHiddenPins));
-    if (!h || (f.lockedItems === false && h.item.node && KiCadCanvas.kid(h.item.node, "locked"))) return null;
+    if (!h || (f.lockedItems === false && itemLocked(h.item))) return null;
     return { id: h.item.id, number: h.pin.number };
   } catch { return null; }
 }
@@ -139,17 +187,32 @@ function symbolBodyHit(d: KDoc, id: string, mm: Mm): boolean {
  * within the pixel threshold loses to an exact hit on a symbol's body.
  */
 export function pinForClick(mm: Mm): { id: string; number: string } | null {
+  // schematic: the pin is what the click's collector leaves first (SCH_SELECTION_TOOL::narrowSelection)
+  if (isSch() && CollabTools.sch && CollabTools.sch._ && (CollabTools.sch._ as { clickCandidates?: unknown }).clickCandidates) { const c = schWinner(mm); return c && c.kind === "pin" ? { id: c.item.id, number: c.pin!.number } : null; }
   const exact = pinUnder(mm, true); if (exact) return exact;
   const pin = pinUnder(mm); if (!pin) return null;
   const d = doc(); if (!d) return pin;
   const best = nearestFootprint(mm[0], mm[1], clickSlop()) as { id: string } | null;
   return best && symbolBodyHit(d, best.id, mm) ? null : pin;
 }
+/** The field a plain click at `mm` picks: on a schematic the collector's first candidate when it is a field (the Selection Filter's Text off: none). */
+export function fieldForClick(mm: Mm): { item: KItem; name: string } | null {
+  const d = doc(); if (!d) return null;
+  if (isSch() && CollabTools.sch && CollabTools.sch._ && (CollabTools.sch._ as { clickCandidates?: unknown }).clickCandidates) { const c = schWinner(mm); return c && c.kind === "field" ? { item: c.item, name: c.field! } : null; }
+  return (KiCadCanvas.fieldAt as (d: KDoc, x: number, y: number, hidden: Set<string>) => { item: KItem; name: string } | null)(d, mm[0], mm[1], E.hiddenLayers);
+}
 /** What a plain left click at `mm` selects, without touching the selection: the field, movable item or module item. */
 export function pickAt(mm: Mm): { field?: { id: string; name: string }; pin?: { id: string; number: string }; movable?: { id: string }; item?: KItem } | null {
   const d = doc(); if (!d) return null;
   const [x, y] = mm;
-  // schematic: the tool module's capture handler sees a click first, so a wire, label or junction under the cursor wins
+  // schematic: CollectHits + narrowSelection, one candidate list for items, pins and fields; the closest is the pick
+  if (isSch() && CollabTools.sch && CollabTools.sch._ && (CollabTools.sch._ as { clickCandidates?: unknown }).clickCandidates) {
+    const c = schWinner(mm); if (!c) return null;
+    if (c.kind === "field") return { field: { id: c.item.id, name: c.field! } };
+    if (c.kind === "pin") return { pin: { id: c.item.id, number: c.pin!.number } };
+    const mv = (E.items as { id: string }[]).find((f) => f.id === c.item.id) || (E.sheets as { id: string }[]).find((f) => f.id === c.item.id);
+    return mv ? { movable: mv } : { item: c.item };
+  }
   if (isSch()) { const it = schPick(mm); if (it) return { item: it }; }
   if (window.KDialogs) {
     const f = (KiCadCanvas.fieldAt as (d: KDoc, x: number, y: number, hidden: Set<string>) => { item: KItem; name: string } | null)(d, x, y, E.hiddenLayers);
@@ -244,6 +307,21 @@ export function selectedAnywhere(): Set<string> {
   return out;
 }
 
+/**
+ * SCH_SELECTION_TOOL::selectionContains: the point lies in the bounding box of a selected item grown by the 20 px
+ * grip margin.  A drag that starts there moves the selection (DRAG_SELECTED) and the cursor shows MOVING.
+ */
+export function schSelectionContains(mm: Mm): boolean {
+  const d = doc(); if (!isSch() || !d) return false;
+  const m = 20 / Math.max(1e-9, pxPerMm());
+  const sm = CollabTools.sch as unknown as { _?: { candBox?: (d: KDoc, c: unknown) => number[] } } | undefined;
+  for (const it of selectionItems()) {
+    let b: number[] | null | undefined = it.bbox;
+    try { if (sm && sm._ && sm._.candBox) b = sm._.candBox(d, { key: it.id, kind: "item", item: it }); } catch { b = it.bbox; }   // GetBoundingBox: a symbol without its fields
+    if (b && mm[0] >= b[0] - m && mm[0] <= b[2] + m && mm[1] >= b[1] - m && mm[1] <= b[3] + m) return true;
+  }
+  return false;
+}
 /** Union bbox (mm) of the selection, or null. */
 export function selectionBox(): [number, number, number, number] | null {
   let b: [number, number, number, number] | null = null;
@@ -255,20 +333,22 @@ export function selectionBox(): [number, number, number, number] | null {
  * Every item whose own geometry is under `mm` — the candidates KiCad's Clarify Selection menu lists.
  * A symbol counts by its body box (SCH_SYMBOL::HitTest); a footprint only by geometry that is drawn there.
  */
-export function hitsAt(mm: Mm): KItem[] {
+export function hitsAt(mm: Mm, raw = false): KItem[] {
   const d = doc(); if (!d) return [];
   const [x, y] = mm, tol = isSch() ? Math.max(0.1, 3 / Math.max(1, pxPerMm())) : HIT_PX / Math.max(1, pxPerMm()), hidden = E.hiddenLayers as Set<string>;
   const geomHit = KiCadCanvas.geomHit as (g: KGeom, x: number, y: number, tol: number) => boolean;
   const out: KItem[] = [];
   for (const it of d.items.values()) {
     const b = it.bbox; if (!b || x < b[0] - tol || x > b[2] + tol || y < b[1] - tol || y > b[3] + tol) continue;
-    if (!filterAllows(it.kind, it)) continue;
+    // raw: everything PCB_SELECTION_TOOL::Selectable takes, whatever the Selection Filter says (the caller filters)
+    if (raw ? !!(E.objectHidden && E.objectHidden(it)) : !filterAllows(it.kind, it)) continue;
     let hit = false;
     if (it.kind === "symbol" || it.kind === "sheet") hit = true;
     else for (const g of it.geom) {
       if (g.layer && hidden.has(g.layer)) continue;
       if (g.padText || g.padNum || g.noBox) continue;
-      if (it.kind === "zone" && g.fill) continue;
+      // GENERAL_COLLECTOR: a zone is hit on its filled area while zones are displayed filled, else by its outline only
+      if (it.kind === "zone" && g.fill && !(g.zoneFill && !isSch() && !(E.renderOpts && E.renderOpts.zoneOutline))) continue;
       // a footprint's texts are its fields (PCB_FIELD, collected on their own): only a point on the text itself counts
       // for the footprint, never the click tolerance around it (that ring is the footprint hull's business: FOOTPRINT::HitTestAccurate)
       const t = it.kind === "footprint" && g.t === "text" ? 0 : tol;
@@ -325,7 +405,7 @@ export function startFieldMove(mm: Mm): boolean {
   // a schematic field's (at) is in sheet coordinates: the text's own position
   const g = isSch() ? null : (it.geom as { t: string; field?: string; textPos?: number[] }[]).find((q) => q.t === "text" && q.field === sf.name && q.textPos);
   const pos = isSch() ? [KiCadCanvas.num(at[1]), KiCadCanvas.num(at[2])] : g && g.textPos ? [g.textPos[0], g.textPos[1]] : [mm[0], mm[1]];
-  E.fdrag = { id: it.id, name: sf.name, startMm: [mm[0], mm[1]], orig: [KiCadCanvas.num(at[1]), KiCadCanvas.num(at[2])], origAt: at.slice(), moved: false, sticky: true, origin: pos };
+  E.fdrag = { id: it.id, name: sf.name, startMm: [mm[0], mm[1]], orig: [KiCadCanvas.num(at[1]), KiCadCanvas.num(at[2])], origAt: at.slice(), moved: false, sticky: true, origin: pos, more: isSch() ? fieldDragMore(sf) : [] };
   return true;
 }
 
@@ -354,6 +434,10 @@ function revertFieldDrag(): void {
   const K = window.KDialogs as (KDialogsApi & { _: { fieldNode?(node: SNode, name: string): SNode | null } }) | undefined;
   const pn = it && K && K._.fieldNode ? K._.fieldNode(it.node, fd.name) : null, at = pn && KiCadCanvas.kid(pn, "at");
   if (d && it && at && fd.moved) { if (fd.origAt) at.splice(0, at.length, ...fd.origAt); else { at[1] = fd.orig[0]; at[2] = fd.orig[1]; } KiCadCanvas.replaceChange(d, it); }
+  if (d && fd.moved) for (const m of (fd.more || []) as { id: string; name: string; origAt: SNode }[]) {
+    const it2 = d.items.get(m.id), p2 = it2 && K && K._.fieldNode ? K._.fieldNode(it2.node, m.name) : null, a2 = p2 && KiCadCanvas.kid(p2, "at");
+    if (it2 && a2) { a2.splice(0, a2.length, ...m.origAt); KiCadCanvas.replaceChange(d, it2); }
+  }
 }
 
 /**
@@ -368,6 +452,7 @@ export function cancelInteraction(): boolean {
   if (E.boxSel) { E.boxSel = null; took = true; }
   if (E.measure && E.measure.set) { E.measure = null; took = true; }   // MeasureTool: Esc drops a ruler that follows the cursor; the tool stays
   if (E.fdrag) { revertFieldDrag(); took = true; }
+  if (E.hooks.cancelPadDrag && E.hooks.cancelPadDrag()) took = true;   // a free pad drag (index.ts): the pads go back
   if (E.drag) { revertAppDrag(); took = true; }
   const s = schState();
   if (s && isSch() && (s.drag || s.pending)) { s.pending = null; if (s.drag && CollabTools.sch && CollabTools.sch.cancelDrag) { try { CollabTools.sch.cancelDrag(toolCtx()); } catch (e) { console.warn(e); } } took = true; }
@@ -403,10 +488,24 @@ export function startMove(mode: "move" | "drag"): boolean {
   if (isSch()) {
     const m = CollabTools.sch; if (!m) return false;
     const items = selectionItems(); if (!items.length) return false;
-    try { m.setDragMode(toolCtx(), mode); return !!m.beginDrag(toolCtx(), items.length === 1 ? items[0] : items, mm, false); } catch (e) { console.warn(e); return false; }
+    // the mode is this drag's only (SCH_ACTIONS::move / ::drag): the mouse-drag preference comes back when it ends
+    const back = String((m.state as { mouseDragMode?: string }).mouseDragMode || "drag");
+    try {
+      m.setDragMode(toolCtx(), mode, true);
+      const dr = m.beginDrag(toolCtx(), items.length === 1 ? items[0] : items, mm, false) as { restoreMode?: string } | null;
+      if (dr) dr.restoreMode = back; else m.setDragMode(toolCtx(), back);
+      return !!dr;
+    } catch (e) { console.warn(e); m.setDragMode(toolCtx(), back); return false; }
   }
   // board: a footprint field selected on its own moves alone (EDIT_TOOL::Move on a PCB_FIELD), its umbilical line showing
   if (E.selField && !selectionIds().length && mode === "move") return startFieldMove(mm);
+  // board: pads picked on their own move by themselves when "Allow free pads" is on (m_AllowFreePads)
+  const ps = CollabTools.pcb && (CollabTools.pcb.state as unknown as { padSel?: string | null; padAlso?: { anchor: string; keys: string[] } | null; allowFreePads?: boolean });
+  const startPadMove = (E.hooks as { startPadMove?: (keys: string[], mm: number[]) => boolean }).startPadMove;
+  if (mode === "move" && ps && ps.padSel && ps.allowFreePads && !selectionIds().length && startPadMove) {
+    const keys = [ps.padSel, ...(ps.padAlso && ps.padAlso.anchor === ps.padSel ? ps.padAlso.keys.filter((k) => k !== ps.padSel) : [])];
+    if (startPadMove(keys, mm)) return true;
+  }
   // board: EDIT_TOOL::Move in the module for everything (footprints too), so Rotate / Flip / Mirror act on the move in
   // flight, the reference point and snapping are KiCad's, and with nothing selected the item under the cursor moves
   if (CollabTools.pcb) return runModuleAction("move");
@@ -457,6 +556,8 @@ function computeHover(): void {
     if (hit && hit.movable) id = hit.movable.id; else if (hit && hit.item && !isSch()) id = hit.item.id;
     const under = hit && (hit.movable ? hit.movable.id : hit.item ? hit.item.id : null);
     over = !!under && !E.viewOnly && selectionIds().includes(under);
+    // SCH_SELECTION_TOOL: the move / drag prediction is selectionContains( pos ) under DRAG_SELECTED, grip margin included
+    if (isSch()) over = !E.viewOnly && (E.leftDrag || "dragSelected") === "dragSelected" && schSelectionContains(at);
   }
   if (id !== E.hoverId) { E.hoverId = id; requestRepaint(); }
   if (setRollover(roll, heldModifiers(), at, rollField)) requestRender();
@@ -478,14 +579,87 @@ export function drawHover(ctx: CanvasRenderingContext2D, view: KView): void {
   ctx.save();
   try {
     KiCadCanvas.setViewTransform(ctx, view);
-    drawHalo(ctx, d, new Set([id]), s, dpr, E.hiddenLayers, { color: (KiCadCanvas.SCH as Record<string, string>).selection, alpha: 1, extraPx: 2, extraMm: 2 * 0.0254, strokesOnly: true });
+    drawHalo(ctx, d, new Set([id, ...((E.hoverExtra || []) as string[]).filter((x) => d.items.has(x))]), s, dpr, E.hiddenLayers, { color: (KiCadCanvas.SCH as Record<string, string>).selection, alpha: 1, extraPx: 2, extraMm: 2 * 0.0254, strokesOnly: true });
   } catch (e) { console.warn(e); } finally { ctx.restore(); }
+}
+
+// ---------------------------------------------------------------- refreshMouse
+/** The pointer is over the stage (or captured by it), and the mouse buttons the last real pointer event held. */
+let pointerOver = false, lastButtons = 0;
+/**
+ * WX_VIEW_CONTROLS::refreshMouse( true ) (wx_view_controls.cpp:1249-1267): after the view moved under a pointer that
+ * did not (a wheel or key pan, a wheel zoom, an auto-pan tick, a touchpad gesture), the cursor position is taken again
+ * from the mouse and a motion event goes to the tools: the crosshair, the X / Y status fields, a moved item, a wire or
+ * a track being drawn follow the pointer's new design position.  The browser has no such event, so a pointer move at
+ * the pointer's last position is dispatched with the keys and buttons now held.
+ */
+export function refreshMouse(evenOutside = false): void {
+  const c = E.lastClient as number[] | null; if (!c || !(pointerOver || evenOutside) || !E.kdoc) return;
+  const m = heldModifiers();
+  stage.dispatchEvent(new PointerEvent("pointermove", { clientX: c[0], clientY: c[1], button: -1, buttons: lastButtons, bubbles: true, cancelable: true,
+    pointerType: "mouse", isPrimary: true, pointerId: 1, shiftKey: m.shift, altKey: m.alt, ctrlKey: !IS_MAC && m.ctrl, metaKey: IS_MAC && m.ctrl }));
+}
+
+// ---------------------------------------------------------------- auto-pan
+/**
+ * Whether the running tool asked for auto-panning (VIEW_CONTROLS::SetAutoPan( true )): the move, drag and every
+ * selection box or area, the measure and zoom-window tools while they draw, the drawing tools once a shape or a
+ * placement is under way, the router while it routes, a point being edited (interactionBusy()).  A tool module may
+ * answer for itself through autoPan().
+ */
+function autoPanWanted(): boolean {
+  if (interactionBusy()) return true;
+  const m = activeModule() as { autoPan?: () => boolean } | null;
+  if (m && typeof m.autoPan === "function") { try { return !!m.autoPan(); } catch (e) { return false; } }
+  if (isSch()) { const s = schState() as (SchState & { carry?: unknown }) | null; return !!(s && (s.wire || s.draw || s.carry)); }
+  const p = pcbState(); return !!(p && (p.route || p.draw));
+}
+/** AUTO_PANNING: the timer runs; `apClient` is the pointer the last motion reported. */
+let apRaf = 0, apT = 0, apClient: [number, number] | null = null, apWanted: () => boolean = autoPanWanted;
+function stopAutoPanning(): void { if (apRaf) cancelAnimationFrame(apRaf); apRaf = 0; apT = 0; }
+/**
+ * WX_VIEW_CONTROLS::handleAutoPanning (wx_view_controls.cpp:1125-1193), run on every motion while auto-pan is on
+ * (Preferences > Mouse and Touchpad "Automatically pan while moving object") and the tool asked for it: a pointer in
+ * the border (2 % of the shorter side, at least 2 px) or past it starts the timer, one outside stops it.  A motion
+ * that came from a keyboard cursor step leaves the state alone.  `wanted` is the tool's SetAutoPan; tablecells.ts
+ * passes its own (its drag sees the motion before the stage does).  True while auto-panning.
+ */
+export function handleAutoPanning(ev: { clientX: number; clientY: number }, wanted: () => boolean = autoPanWanted): boolean {
+  if ((window as unknown as { KiCadKeyboardCursor?: string | null }).KiCadKeyboardCursor) return !!apRaf;
+  if (!E.autoPan || E.pan || !wanted()) { stopAutoPanning(); return false; }   // DRAG_PANNING / DRAG_ZOOMING: false
+  const r = stage.getBoundingClientRect();
+  const [dx, dy] = KiCadCanvas.autoPanDirection(ev.clientX - r.left, ev.clientY - r.top, r.width, r.height);
+  apClient = [ev.clientX, ev.clientY]; apWanted = wanted;
+  if (!dx && !dy) { stopAutoPanning(); return false; }
+  if (!apRaf) apRaf = requestAnimationFrame(autoPanTick);
+  return true;
+}
+/**
+ * WX_VIEW_CONTROLS::onTimer in AUTO_PANNING (725-787): auto-pan switched off, the tool done with it, a drag pan
+ * started or the window without focus ends it; otherwise the view moves by autoPanStep for each elapsed tick
+ * (250 / 60 ms) and the mouse is refreshed, so the item under the cursor follows.
+ */
+function autoPanTick(t: number): void {
+  apRaf = 0;
+  const c = apClient;
+  if (!c || !E.autoPan || E.pan || !E.kdoc || !apWanted() || (typeof document.hasFocus === "function" && !document.hasFocus())) { apT = 0; return; }
+  const r = stage.getBoundingClientRect();
+  const [dx, dy] = KiCadCanvas.autoPanStep(c[0] - r.left, c[1] - r.top, r.width, r.height, E.autoPanSpeed || 5);
+  if (!dx && !dy) { apT = 0; return; }
+  const ticks = apT ? Math.min(12, Math.max(0, t - apT) / (KiCadCanvas.AUTOPAN_TICK_MS as number)) : 1; apT = t;
+  apRaf = requestAnimationFrame(autoPanTick);   // m_panTimer.Start(): the next tick (a motion below may stop it)
+  E.viewTouched = true; E.panX -= dx * ticks; E.panY -= dy * ticks; breakFollow(); applyView();
+  // the pointer may have left the canvas past the border: KiCad's onLeave hands that position to onMotion, and the
+  // pan goes on toward it
+  E.lastClient = [c[0], c[1]];
+  refreshMouse(true);
 }
 
 // ---------------------------------------------------------------- wheel
 let ctrlHeld = false;
 function panBy(dx: number, dy: number, mm: Mm): void {
   E.viewTouched = true; E.panX += dx; E.panY += dy; breakFollow(); applyView(); sendPresence(mm, undefined);
+  refreshMouse();
 }
 function onWheel(ev: WheelEvent): void {
   ev.preventDefault();
@@ -493,15 +667,32 @@ function onWheel(ev: WheelEvent): void {
   const dx = ev.deltaX * unit, dy = ev.deltaY * unit, mm = worldMm(ev);
   const s: WheelSettings = Object.assign({}, DEFAULT_WHEEL, E.wheel || {});
   // a pinch arrives as ctrl+wheel with no Ctrl key held: a native zoom gesture (WX_VIEW_CONTROLS::onMagnify)
-  if (ev.ctrlKey && !ctrlHeld) { zoomAtPointer(Math.pow(1.01, -dy), ev, r, s); return; }
+  // onMagnify zooms about the pointer and never centres, whatever "Center and warp cursor on zoom" says
+  if (ev.ctrlKey && !ctrlHeld) { const f = Math.pow(1.01, -dy); zoomBy(f, ev.clientX - r.left, ev.clientY - r.top); noteWheelZoom(f, ev.clientX - r.left, ev.clientY - r.top); requestZoomEnd(); refreshMouse(); return; }
   // wx ControlDown() is Cmd on macOS (the physical Control key is RawControlDown, not a scroll modifier)
   const ctrl = IS_MAC ? ev.metaKey : ev.ctrlKey;
   // "Native gestures": two-finger movement on a touchpad pans (a pixel-precise delta on both axes, or a fraction)
   if (s.touchpadMode === "native" && ev.deltaMode === 0 && !ev.shiftKey && !ctrl && !ev.altKey && (dx !== 0 && dy !== 0 || dy % 1 !== 0 || dx % 1 !== 0)) { panBy(-dx, -dy, mm); return; }
-  const act = wheelAction({ deltaX: dx, deltaY: dy, shiftKey: ev.shiftKey, ctrlKey: ctrl, altKey: ev.altKey }, s, r.width, r.height);
-  if (!act) return;                                                          // KiCad forwards multi-modifier scrolls to the tools
+  // wx delivers the vertical and the horizontal wheel axes as separate events (onWheel pans X for one, Y for the
+  // other), so a diagonal two-finger scroll pans on both axes
+  let vdx = dx;
+  if (dx !== 0 && dy !== 0 && !ev.shiftKey) {
+    const ah = wheelAction({ deltaX: dx, deltaY: 0, shiftKey: false, ctrlKey: ctrl, altKey: ev.altKey }, s, r.width, r.height);
+    if (ah && ah.kind === "pan") panBy(ah.dx, ah.dy, mm);
+    vdx = 0;
+  }
+  const act = wheelAction({ deltaX: vdx, deltaY: dy, shiftKey: ev.shiftKey, ctrlKey: ctrl, altKey: ev.altKey }, s, r.width, r.height);
+  if (!act) {                                                                // KiCad forwards multi-modifier scrolls to the tools
+    // SCH_SELECTION_TOOL: Shift+Alt+wheel runs ACTIONS::increment on the primary part (field 0), Ctrl+Alt+wheel on the secondary
+    const field = ev.shiftKey && ev.altKey && !ctrl ? 0 : ctrl && ev.altKey && !ev.shiftKey ? 1 : -1;
+    const inc = CollabTools.sch && CollabTools.sch._ && (CollabTools.sch._ as unknown as { incrementSelection?: (c: unknown, delta: number, field?: number) => unknown }).incrementSelection;
+    if (field >= 0 && isSch() && E.tool === "select" && !E.viewOnly && inc && dy !== 0) { try { inc(toolCtx(), dy < 0 ? 1 : -1, field); requestRender(); } catch (e) { console.warn(e); } }
+    // PCB_SELECTION_TOOL does the same (EDIT_TOOL::Increment)
+    else if (field >= 0 && !isSch() && CollabTools.pcb && E.tool === "select" && !E.viewOnly && dy !== 0) { runModuleAction(dy < 0 ? (field ? "incrementSecondary" : "incrementPrimary") : (field ? "decrementSecondary" : "decrementPrimary")); requestRender(); }
+    return;
+  }
   if (act.kind === "pan") { panBy(act.dx, act.dy, mm); return; }
-  if (!E.zoomController || E.zoomControllerFor !== E.wheel) { E.zoomController = makeZoomController(s, IS_MAC ? "mac" : /Win/.test(navigator.platform || navigator.userAgent || "") ? "win" : "linux"); E.zoomControllerFor = E.wheel; }
+  if (!E.zoomController || E.zoomControllerFor !== E.wheel) { E.zoomController = makeZoomController(s, IS_MAC ? "mac" : /Win/.test(navigator.platform || navigator.userAgent || "") ? "win" : "linux", typeof E.zoomControllerSince === "number" ? E.zoomControllerSince : performance.now()); E.zoomControllerFor = E.wheel; }
   // macOS reports a scroll distance rather than notches (wheelDelta 0); elsewhere a notch is 120
   const factor = (E.zoomController as (r: number, d: number, t: number) => number)(act.rotation, IS_MAC ? 0 : 120, performance.now());
   zoomAtPointer(factor, ev, r, s);
@@ -516,11 +707,11 @@ function onWheel(ev: WheelEvent): void {
  * until the pointer moves.
  */
 function zoomAtPointer(factor: number, ev: { clientX: number; clientY: number }, r: DOMRect, s: WheelSettings): void {
-  if (!s.centerOnZoom) { zoomBy(factor, ev.clientX - r.left, ev.clientY - r.top); requestZoomEnd(); return; }
+  if (!s.centerOnZoom) { zoomBy(factor, ev.clientX - r.left, ev.clientY - r.top); noteWheelZoom(factor, ev.clientX - r.left, ev.clientY - r.top); requestZoomEnd(); refreshMouse(); return; }
   const cx = r.width / 2, cy = r.height / 2;
   const warped = E.wheelWarp && E.wheelWarp[0] === ev.clientX && E.wheelWarp[1] === ev.clientY;
   if (!warped) { E.viewTouched = true; E.panX += cx - (ev.clientX - r.left); E.panY += cy - (ev.clientY - r.top); breakFollow(); applyView(); }
-  zoomBy(factor, cx, cy); requestZoomEnd();
+  zoomBy(factor, cx, cy); noteWheelZoom(factor, cx, cy); requestZoomEnd();
   E.wheelWarp = [ev.clientX, ev.clientY];
   const at = worldMm({ clientX: r.left + cx, clientY: r.top + cy } as PointerEvent);
   E.lastCursorMm = at; const c = placeCrosshair(at); if (c) store.slice("viewport", { cursor: [c[0]!, c[1]!] });
@@ -547,7 +738,7 @@ function onDownCapture(ev: PointerEvent): void {
     // PCB_SELECTION_TOOL / SCH_SELECTION_TOOL: a middle double click is Zoom to Fit, with Ctrl Zoom to Objects.  Only
     // the selection tools' loops take IsDblClick( BUT_MIDDLE ): in the router, a drawing tool or a move it only pans
     const now = performance.now(), m = midDown; midDown = { t: now, x: ev.clientX, y: ev.clientY };
-    if (m && E.tool === "select" && !interactionBusy() && now - m.t < DBL_CLICK_MS && Math.hypot(ev.clientX - m.x, ev.clientY - m.y) < DRAG_THRESHOLD_PX) {
+    if (m && E.tool === "select" && !interactionBusy() && now - m.t < DBL_CLICK_MS && !isPastDragThreshold(ev.clientX - m.x, ev.clientY - m.y)) {
       midDown = null; const hk = E.hotkeys as { runKicadAction?: (id: string) => boolean } | undefined;
       if (hk && hk.runKicadAction) hk.runKicadAction(ev.ctrlKey || ev.metaKey ? "zoomFitObjects" : "zoomFitScreen");
       return;
@@ -557,7 +748,7 @@ function onDownCapture(ev: PointerEvent): void {
   }
   if (ev.button === 2) {
     ev.preventDefault(); ev.stopImmediatePropagation();
-    E.rdown = { x: ev.clientX, y: ev.clientY, id: ev.pointerId };
+    E.rdown = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp, id: ev.pointerId };
     try { stage.setPointerCapture(ev.pointerId); } catch { /* synthetic pointer */ }
     return;
   }
@@ -571,6 +762,16 @@ function onDownCapture(ev: PointerEvent): void {
       selectionChanged(); return;
     }
   }
+  // PCB_SELECTION_TOOL: a DRC marker (PCB_MARKER_T) is selected alone and the DRC dialog, when open, picks its row
+  // (DIALOG_DRC::SelectMarker)
+  if (ev.button === 0 && !isSch() && E.tool === "select" && !interactionBusy() && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    const m = markerUnder(worldMm(ev)); const hk = E.hooks as { drcSelectMarker?: (m: unknown) => void };
+    if (m && hk.drcSelectMarker && markerWinsAt(worldMm(ev), m as Marker & { layer?: string })) {
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      clearAllSelection(false); hk.drcSelectMarker(m);
+      selectionChanged(); return;
+    }
+  }
   // a click drops an item that is following the cursor after Move / M
   if (ev.button === 0 && E.drag && E.drag.sticky && finishDrag) {
     ev.preventDefault(); ev.stopImmediatePropagation();
@@ -578,9 +779,59 @@ function onDownCapture(ev: PointerEvent): void {
     if (E.drag === g) revertAppDrag();
   }
 }
+/**
+ * A second button pressed or released while another is held is no pointerdown / pointerup in the browser (Pointer
+ * Events "chorded buttons"): it arrives as a pointermove whose `button` names the button that changed.  KiCad's
+ * WX_VIEW_CONTROLS sees every button on its own, so a middle (or right) drag pans while the left button drags an item,
+ * and letting go of the left button there drops the item.
+ */
+function chordedButton(ev: PointerEvent): boolean {
+  if (ev.pointerType !== "mouse" || ev.button < 0) return false;
+  const down = (bit: number) => (ev.buttons & bit) !== 0;
+  if (ev.button === 1) {
+    if (down(4) && !E.pan && E.middleDragPan !== false) startPan(ev, ev.clientX, ev.clientY, E.middleDrag === "zoom");
+    else if (!down(4) && E.pan) { E.pan = null; stage.classList.remove("panning"); }
+    return true;
+  }
+  if (ev.button === 2) {
+    if (down(2) && !E.pan && !E.rdown) E.rdown = { x: ev.clientX, y: ev.clientY, id: ev.pointerId };
+    else if (!down(2)) { if (E.rdown) E.rdown = null; else if (E.pan) { E.pan = null; stage.classList.remove("panning"); } }
+    return true;
+  }
+  if (ev.button === 0 && !down(1) && (E.pan || E.rdown)) {
+    // the left button let go while the view pans or drag-zooms: every tool gets its release (the item drops where it
+    // is, a box selects), and the pan ends (WX_VIEW_CONTROLS::onButton in DRAG_PANNING / DRAG_ZOOMING: any button up
+    // goes back to IDLE; a new middle press is needed to pan again)
+    E.pan = null; E.rdown = null; stage.classList.remove("panning");
+    if (interactionBusy()) {
+      stage.dispatchEvent(new PointerEvent("pointerup", { clientX: ev.clientX, clientY: ev.clientY, button: 0, buttons: ev.buttons, pointerId: ev.pointerId,
+        pointerType: "mouse", isPrimary: true, bubbles: true, cancelable: true, shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey, altKey: ev.altKey }));
+    }
+    return true;
+  }
+  return false;
+}
+/**
+ * The pan is applied here, in the capture phase ahead of every tool's own pointermove, so a move, a drag, a route
+ * or a box that is under way sees the view where it now is and keeps its item under the cursor while the view
+ * slides (KiCad moves the view under a moving item the same way).
+ */
+function panMove(ev: PointerEvent): void {
+  if (!E.pan || E.pan.zoom) return;
+  E.viewTouched = true; E.panX = ev.clientX - E.pan.x; E.panY = ev.clientY - E.pan.y; breakFollow(); applyView();
+}
 function onMoveCapture(ev: PointerEvent): void {
+  if (ev.isTrusted) { pointerOver = true; lastButtons = ev.buttons; }
   if (buttonLost(ev)) { cancelInteraction(); }
-  if (E.rdown && !E.pan && E.rightDragPan !== false && Math.hypot(ev.clientX - E.rdown.x, ev.clientY - E.rdown.y) > DRAG_THRESHOLD_PX) { const r = E.rdown; E.rdown = null; startPan(ev, r.x, r.y, E.rightDrag === "zoom"); }
+  chordedButton(ev);
+  // ZOOM_TOOL::Main: in the zoom tool a right drag draws the area too, and zooms out on the release
+  if (E.rdown && !E.pan && E.tool === "zoomtool" && !E.zoomRect && isPastDragThreshold(ev.clientX - E.rdown.x, ev.clientY - E.rdown.y, E.rdown.t === undefined ? undefined : ev.timeStamp - E.rdown.t)) {
+    const r = E.rdown; E.rdown = null; E.zoomRect = { start: [r.x, r.y], out: true };
+  }
+  if (E.rdown && !E.pan && E.rightDragPan !== false && isPastDragThreshold(ev.clientX - E.rdown.x, ev.clientY - E.rdown.y, E.rdown.t === undefined ? undefined : ev.timeStamp - E.rdown.t)) { const r = E.rdown; E.rdown = null; startPan(ev, r.x, r.y, E.rightDrag === "zoom"); }
+  panMove(ev);
+  // m_autoPanEnabled && m_autoPanSettingEnabled: every motion goes through handleAutoPanning
+  if (E.autoPan || apRaf) handleAutoPanning(ev);
   queueHover(ev);
 }
 function onUpCapture(ev: PointerEvent): void {
@@ -595,6 +846,7 @@ function onUpCapture(ev: PointerEvent): void {
 /** Wire the stage.  Capture phase and registered first, so these see every event before the tool modules do. */
 export function installGestures(open: OpenMenu): void {
   openMenu = open;
+  installTouch();   // fingers first: a drag pans, a pinch zooms, a tap is a click (touch.ts)
   stage.addEventListener("wheel", onWheel, { passive: false });
   // A press on the canvas takes the keyboard back from whatever chrome control had it — a toolbar selector or
   // checkbox, or a panel's text box such as the search panel Ctrl+G focuses — as clicking pcbnew's canvas does
@@ -605,13 +857,16 @@ export function installGestures(open: OpenMenu): void {
     if (/^(SELECT|K-SELECT|BUTTON|INPUT|TEXTAREA)$/.test(ae.tagName) || ae.isContentEditable) ae.blur();
   }, true);
   stage.addEventListener("pointerdown", onDownCapture, true);
+  // the buttons held, for the pointer moves refreshMouse dispatches
+  stage.addEventListener("pointerdown", (ev) => { if (ev.isTrusted) { pointerOver = true; lastButtons = ev.buttons; } }, true);
+  window.addEventListener("pointerup", (ev) => { if (ev.isTrusted) lastButtons = ev.buttons; }, true);
   stage.addEventListener("pointermove", onMoveCapture, true);
   stage.addEventListener("pointerup", onUpCapture, true);
   stage.addEventListener("pointercancel", () => { cancelInteraction(); }, true);
-  stage.addEventListener("pointerleave", () => { placeCrosshair(null); if (setRollover(null, heldModifiers())) requestRender(); if (E.hoverId) { E.hoverId = null; requestRepaint(); } stage.classList.remove("over-sel"); });
+  stage.addEventListener("pointerleave", (ev) => { pointerOver = false; if (apRaf) handleAutoPanning(ev); placeCrosshair(null); if (setRollover(null, heldModifiers())) requestRender(); if (E.hoverId) { E.hoverId = null; requestRepaint(); } stage.classList.remove("over-sel"); });
   stage.addEventListener("auxclick", (ev) => ev.preventDefault());           // no autoscroll / paste on a middle click
   stage.addEventListener("mousedown", (ev) => { if (ev.button === 1) ev.preventDefault(); });
-  window.addEventListener("blur", () => { ctrlHeld = false; cancelInteraction(); });
+  window.addEventListener("blur", () => { ctrlHeld = false; stopAutoPanning(); cancelInteraction(); });
   window.addEventListener("keydown", (ev) => { if (ev.key === "Control") ctrlHeld = true; }, true);
   window.addEventListener("keyup", (ev) => { if (ev.key === "Control") ctrlHeld = false; }, true);
   // Esc while something is being dragged puts it back and nothing else: registered ahead of the tool
@@ -620,7 +875,10 @@ export function installGestures(open: OpenMenu): void {
     if (ev.key !== "Escape" || state.view !== "editor" || E.contextMenuOpen || !interactionBusy()) return;
     const t = ev.target as Element | null; if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
     if (window.KDialogs && window.KDialogs.isOpen()) return;
+    // ZOOM_TOOL::selectRegion: cancelInteractive during the drag cancels it and leaves the tool
+    const zooming = !!E.zoomRect && E.tool === "zoomtool";
     ev.preventDefault(); ev.stopImmediatePropagation(); cancelInteraction();
+    if (zooming) setTool("select");
   }, true);
   watchPixels();
 }

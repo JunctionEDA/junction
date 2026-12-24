@@ -8,7 +8,8 @@
 // (KiCadLibrary.fetch), embedded in the sheet's lib_symbols, and each matching symbol rebuilt from it with the
 // options (change-symbols-logic.ts updateSymbolNode).  The sheet on screen is one commit; the other sheets are
 // edited through their own documents, each step on that sheet's undo list, as Annotate does.
-import { reportPanel, type ReportLine } from "../editor/pcbdialogs/ui";
+import { messageBox, reportPanel, type ReportLine } from "../editor/pcbdialogs/ui";
+import * as VM from "../canvas/variant-model";
 import { bitmapButton } from "../../../shared/components/kicon-dom";
 import { E, appState, pushUndoFor, toolCtx } from "./editor";
 import { KD, checkbox, h, textInput, type DlgApi } from "./dom";
@@ -16,9 +17,10 @@ import { projectDocs, readDoc, submitDocOp } from "./project";
 import * as L from "./change-symbols-logic";
 import * as core from "../library/core";
 import { fetchItem } from "../library/sources";
+import { readPinMaps, writePinMaps } from "./sym-props-logic";
 
 type Mode = "update" | "change";
-interface LibApi { fetch(kind: "symbol", id: string): Promise<{ symbol?: string; libId?: string }>; openChooser(kind: "symbol", opts?: { title?: string; filter?: string; browser?: boolean }): Promise<{ libId?: string } | null> }
+interface LibApi { fetch(kind: "symbol", id: string): Promise<{ symbol?: string; libId?: string }>; openChooser(kind: "symbol", opts?: { title?: string; filter?: string; browser?: boolean; picker?: boolean; preselect?: string; compat?: ((libId: string) => Promise<boolean> | boolean) | null }): Promise<{ libId?: string } | null> }
 const libApi = (): LibApi | null => (window as unknown as { KiCadLibrary?: LibApi }).KiCadLibrary || null;
 interface SchHelpers { autoplaceNode(doc: KDoc, item: KItem, opts?: unknown): SNode | null }
 const schH = (): SchHelpers | null => { const m = CollabTools.sch; return m && m._ ? m._ as unknown as SchHelpers : null; };
@@ -83,10 +85,13 @@ export function openChangeSymbols(mode: Mode): void {
   /** updateFieldsList: the mandatory fields, then every other field name of the matching symbols and their library symbols. */
   const refreshFields = async (): Promise<void> => {
     if (!fieldsHost) return;
-    const here = matching([{ doc, current: true }]);
+    // frame->Schematic().Hierarchy(): the matching symbols of every sheet; in update mode the fields of their current
+    // library symbols (GetLibSymbol( symbol->GetLibId() ), flattened), so a field new in the library is listed
+    const here = matching(await allSheets());
     const libs: SNode[] = [];
     if (C) { if (/^[^:]+:.+$/.test(newId)) { const l = await libSymbol(newId); if (l) libs.push(l); } }
-    else for (const it of here) { const l = doc.lib.get(L.libIdOf(it.node)); if (l) libs.push(l); }
+    else for (const id of new Set(here.map((it) => L.libIdOf(it.node)))) { const l = await libSymbol(id); if (l) libs.push(l); }
+    if (!fieldsHost) return;
     const names = L.MANDATORY.concat(L.fieldNames(here.map((it) => it.node), libs));
     const before = new Map<string, boolean>(); for (const [k, cb] of checks) before.set(k, cb.checked);
     const allChecked = Array.from(checks).every(([k, cb]) => cb.checked || k === "Reference" || k === "Value");
@@ -99,12 +104,13 @@ export function openChangeSymbols(mode: Mode): void {
   };
   const radio = (value: L.Scope, label: string, input?: HTMLElement) => {
     const r = h("input", { type: "radio", name: "kd-chs-scope", value, checked: scope === value, id: "kd-chs-" + value });
-    r.addEventListener("change", () => { if (r.checked) { scope = value; void refreshFields(); } });
+    // onMatchByReference / onMatchByValue / onMatchById: the row's text box takes the focus
+    r.addEventListener("change", () => { if (r.checked) { scope = value; void refreshFields(); const box = input ? (input.matches("input") ? input : input.querySelector("input")) as HTMLInputElement | null : null; if (box) box.focus(); } });
     return [h("label", { class: "kd-chk", style: "display:flex;gap:6px;align-items:center;white-space:nowrap" }, r, label), input || h("span")];
   };
   // m_matchIdBrowserButton / m_newIdBrowserButton: STD_BITMAP_BUTTONs with BITMAPS::small_library (dialog_change_symbols.cpp:83-84)
   const browse = (set: (id: string) => void, input: () => HTMLInputElement) => bitmapButton("small_library", "Browse library", async () => {
-    const lib = libApi(); if (!lib) return; const got = await lib.openChooser("symbol", { title: "Choose Symbol", filter: input().value.split(":").pop() || "" }); if (got && got.libId) { input().value = got.libId; set(got.libId); void refreshFields(); }
+    const lib = libApi(); if (!lib) return; const got = await lib.openChooser("symbol", { picker: true, preselect: input().value.trim() }); if (got && got.libId) { input().value = got.libId; set(got.libId); void refreshFields(); }
   });
   const opt = (key: keyof L.UpdateOptions, label: string, tip?: string) => {
     const row = checkbox(label, !!o[key], (on) => { (o as unknown as Record<string, boolean>)[key] = on; }, { id: "kd-chs-o-" + key, title: tip });
@@ -130,10 +136,15 @@ export function openChangeSymbols(mode: Mode): void {
     for (const [it, sheet] of items) {
       const oldId = L.libIdOf(it.node), target = C ? newId.trim() : oldId, refList = L.symbolRefs(it.node);
       if (!/^[^:]+:.+$/.test(target)) { say(L.reportLine(mode, refList, oldId, target) + ": *** symbol lib id not valid ***", "error"); continue; }
-      const lib = await libSymbol(target);
+      let lib = await libSymbol(target);
       if (!lib) { say(L.reportLine(mode, refList, oldId, target) + ": *** symbol not found ***", "error"); continue; }
       const unitN = KiCadCanvas.kid(it.node, "unit") as SNode | null; const unit = unitN ? KiCadCanvas.num(unitN[1], 1) : 1;
       if (L.libUnits(lib) < unit) { say(L.reportLine(mode, refList, oldId, target) + ": *** new symbol has too few units ***", "error"); continue; }
+      // keepPinMaps: the library copy's pin maps and associated footprints survive SetLibSymbol unless they are reset
+      if (!o.resetPinMaps) {
+        const ln = KiCadCanvas.kid(it.node, "lib_name") as SNode | null, was = (ln && sheet.doc.lib.get(String(ln[1]))) || sheet.doc.lib.get(oldId) || null;
+        if (was) { lib = (KiCadCanvas.cloneNode as (n: SNode) => SNode)(lib); writePinMaps(lib, readPinMaps(was)); }
+      }
       let node = L.updateSymbolNode((KiCadCanvas.cloneNode as (n: SNode) => SNode)(it.node), lib, target, o, refs, () => KiCadCanvas.newUuid());
       // AutoplaceFields when positions were reset and the symbol's fields are autoplaced
       if (o.resetPositions && KiCadCanvas.kid(node, "fields_autoplaced")) {
@@ -211,4 +222,64 @@ export function openChangeSymbols(mode: Mode): void {
     ],
   });
   void api;
+}
+
+// ---------------------------------------------------------------- SCH_EDIT_TOOL::SetVariantSymbol / ClearVariantSymbol
+/** The one selected symbol (RequestSelection( { SCH_SYMBOL_T } ).Front()), the current variant and sheet path. */
+/** Another sheet's symbol (the Symbol Fields Table's row): its document and sheet instance path. */
+export interface VariantSymbolSheet { docId: string; doc: KDoc; path: string | null }
+function variantTarget(id?: string, sheet?: VariantSymbolSheet): { it: KItem; variant: string; path: string | null; doc: KDoc; sheet?: VariantSymbolSheet } | null {
+  const doc = sheet ? sheet.doc : E.kdoc as KDoc | null; if (!doc || doc.type !== "sch") return null;
+  const variant = String((E as { currentVariant?: string }).currentVariant || ""); if (!variant) return null;
+  let it: KItem | null = null;
+  for (const sid of id ? [id] : selectedIds()) { const x = doc.items.get(sid); if (x && x.kind === "symbol") { it = x; break; } }
+  if (!it) return null;
+  const path = sheet ? sheet.path : (E as { currentSheetPathOf?: () => string | null }).currentSheetPathOf?.() || null;
+  return { it, variant, path, doc, sheet };
+}
+/** SCH_COMMIT::Push: the sheet on screen through the tools, another sheet through its own document and undo list. */
+async function commitVariantSymbol(t: { it: KItem; doc: KDoc; sheet?: VariantSymbolSheet }, change: KChange, label: string): Promise<void> {
+  if (!t.sheet || t.sheet.doc === E.kdoc) { toolCtx().commit([change], label); return; }
+  const inverse = [KiCadCanvas.replaceChange(t.doc, t.it)];
+  await submitDocOp(t.sheet.docId, [change]); pushUndoFor(t.sheet.docId, { label, changes: [change], inverse });
+}
+/** The message SetVariantSymbol shows for a candidate that is not pin-compatible with the base symbol. */
+export function variantCompatMessage(picked: string, base: string, issues: VM.VariantCompatResult[]): string {
+  let msg = `The selected symbol '${picked}' is not pin-compatible with the base symbol '${base}'.\n\n`;
+  for (const issue of issues) msg += "\u2022 " + issue.detail + "\n";
+  return msg + "\n" + "Choose a symbol with equivalent pins and pin positions.";
+}
+/**
+ * SCH_EDIT_TOOL::SetVariantSymbol: pick an alternate library symbol for the selected symbol under the current design
+ * variant (the symbol chooser on the symbol's own lib id, pin-incompatible symbols drawn in orange), check it against
+ * the base symbol (ValidateVariantSymbolCompatibility) and record it as the variant's symbol override, the alternate
+ * embedded in the sheet's library symbols (IncludeVariantSymbols).
+ */
+export async function setVariantSymbol(id?: string, sheet?: VariantSymbolSheet): Promise<void> {
+  const t = variantTarget(id, sheet); if (!t) return;
+  const api = libApi(); if (!api) return;
+  const doc = t.doc, n = t.it.node;
+  const libIdOf = (k: string): string => { const x = KiCadCanvas.kid(n, k) as SNode | null; return x ? String(x[1]) : ""; };
+  const baseId = libIdOf("lib_id");
+  const baseFlat = (KiCadCanvas.resolveLib(doc, libIdOf("lib_name") || baseId) || KiCadCanvas.resolveLib(doc, baseId)) as SNode | null;
+  // compatFunc: a candidate that cannot be loaded counts as compatible
+  const compat = baseFlat ? async (id: string): Promise<boolean> => { const c = await libSymbol(id); return !!c && VM.variantSymbolCompatibility(baseFlat, c).length > 0; } : null;
+  const got = await api.openChooser("symbol", { preselect: baseId, compat });
+  const picked = got && got.libId ? got.libId : ""; if (!picked || !core.parseLibId(picked).name) return;
+  const cand = await libSymbol(picked);
+  if (!cand) { messageBox("Error", `Could not load symbol '${picked}' from library.`); return; }
+  if (baseFlat) {
+    const issues = VM.variantSymbolCompatibility(baseFlat, cand);
+    if (issues.length) { messageBox("Variant Symbol Compatibility", variantCompatMessage(picked, baseId, issues)); return; }
+  }
+  const cur = doc.items.get(t.it.id); if (!cur) return;
+  const node = VM.setSymbolVariantOverride(cur.node, t.variant, picked, t.path, doc.version);
+  await commitVariantSymbol({ ...t, it: cur }, { id: cur.id, kind: "MODIFIED", typeName: "SCH_SYMBOL", sexpr: "(lib_symbols " + KiCadCanvas.serialize(cand) + ") " + KiCadCanvas.serialize(node) } as KChange, "Set Variant Symbol");
+}
+/** SCH_EDIT_TOOL::ClearVariantSymbol: the variant's symbol override on the current sheet dropped. */
+export async function clearVariantSymbol(id?: string, sheet?: VariantSymbolSheet): Promise<void> {
+  const t = variantTarget(id, sheet); if (!t) return;
+  if (!VM.symbolVariantOverride(t.it.node, t.variant, t.path)) return;
+  const node = VM.clearSymbolVariantOverride(t.it.node, t.variant, t.path, t.doc.version);
+  await commitVariantSymbol(t, KiCadCanvas.replaceChange(t.doc, { ...t.it, node, geom: [], bbox: null }), "Clear Variant Symbol");
 }

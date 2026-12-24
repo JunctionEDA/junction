@@ -24,6 +24,12 @@
 #include <settings/kicad_settings.h>
 #include <settings/settings_manager.h>
 #include <widgets/ui_common.h>
+#include <engine_host/engine_host.h>
+#include <crash_log.h>
+
+#include <wx/checkbox.h>
+#include <wx/sizer.h>
+#include <wx/stattext.h>
 
 PANEL_PACKAGES_AND_UPDATES::PANEL_PACKAGES_AND_UPDATES( wxWindow* parent ) :
         PANEL_PACKAGES_AND_UPDATES_BASE( parent )
@@ -33,10 +39,41 @@ PANEL_PACKAGES_AND_UPDATES::PANEL_PACKAGES_AND_UPDATES( wxWindow* parent ) :
 
     m_libPrefix->SetMinSize( wxSize( minWidth, minSize.GetHeight() ) );
 
+    // The engine: a newer build of the checks, fills and exports than the one installed, fetched at start-up
+    // (common/engine_host).
+    wxSizer* sizer = m_cbKicadUpdate->GetContainingSizer();
+    size_t   at = 0;
+
+    for( ; at < sizer->GetItemCount(); ++at )
+    {
+        if( sizer->GetItem( at )->GetWindow() == m_cbKicadUpdate )
+            break;
+    }
+
+    m_cbNewerEngines = new wxCheckBox( m_cbKicadUpdate->GetParent(), wxID_ANY,
+                                       _( "Use newer engines from junctioneda.com (checks and zone fills get fixes "
+                                          "without a reinstall)" ) );
+    m_engineInUse = new wxStaticText( m_cbKicadUpdate->GetParent(), wxID_ANY, wxEmptyString );
+    m_engineInUse->SetFont( KIUI::GetInfoFont( this ) );
+
+    sizer->Insert( at + 1, m_cbNewerEngines, 0, wxTOP | wxBOTTOM | wxLEFT, 5 );
+    sizer->Insert( at + 2, m_engineInUse, 0, wxBOTTOM | wxLEFT, 5 );
+
+    m_cbSendCrashReports = new wxCheckBox( m_cbKicadUpdate->GetParent(), wxID_ANY,
+                                           _( "Send crash reports to junctioneda.com (the error, the last actions, "
+                                              "the version and system; never your designs)" ) );
+    sizer->Insert( at + 3, m_cbSendCrashReports, 0, wxTOP | wxBOTTOM | wxLEFT, 5 );
+
+    if( ENGINE_BUNDLES::HostExecutable().IsEmpty() )
+    {
+        m_cbNewerEngines->Hide();
+        m_engineInUse->Hide();
+    }
+
 #ifndef KICAD_UPDATE_CHECK
-    m_generalLabel->Hide();
-    m_staticline3->Hide();
     m_cbKicadUpdate->Hide();
+
+    // the crash reports checkbox keeps the General section
 #endif
 }
 
@@ -52,6 +89,18 @@ bool PANEL_PACKAGES_AND_UPDATES::TransferDataToWindow()
         m_libPrefix->SetValue( cfg->m_PcmLibPrefix );
     }
 
+    m_cbNewerEngines->SetValue( ENGINE_BUNDLES::UseNewerEngines() );
+    m_cbSendCrashReports->SetValue( CRASH_LOG::SendReports() );
+
+    wxString inUse = wxString::Format( _( "In use: %s" ), ENGINE_BUNDLES::Describe() );
+    wxString failure = ENGINE_BUNDLES::LastFailure();
+
+    if( !failure.IsEmpty() )
+        inUse += wxS( "\n" ) + wxString::Format( _( "A newer engine was set aside: %s" ), failure );
+
+    m_engineInUse->SetLabel( inUse );
+    Layout();
+
     return true;
 }
 
@@ -65,6 +114,17 @@ bool PANEL_PACKAGES_AND_UPDATES::TransferDataFromWindow()
         cfg->m_PcmLibAutoAdd = m_libAutoAdd->GetValue();
         cfg->m_PcmLibAutoRemove = m_libAutoRemove->GetValue();
         cfg->m_PcmLibPrefix = m_libPrefix->GetValue();
+    }
+
+    if( m_cbSendCrashReports->GetValue() != CRASH_LOG::SendReports() )
+        CRASH_LOG::SetSendReports( m_cbSendCrashReports->GetValue() );
+
+    if( m_cbNewerEngines->GetValue() != ENGINE_BUNDLES::UseNewerEngines() )
+    {
+        ENGINE_BUNDLES::SetUseNewerEngines( m_cbNewerEngines->GetValue() );
+
+        if( m_cbNewerEngines->GetValue() )
+            ENGINE_UPDATER::CheckInBackground();
     }
 
     return true;

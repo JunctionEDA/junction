@@ -704,10 +704,20 @@ XNODE* NETLIST_EXPORTER_XML::makeSymbols( unsigned aCtl )
             auto     range = extra_units.equal_range( symbol );
             wxString uuid;
 
+            // The other units, in the order of their UUIDs: the order they sit in the sheet's item tree is not
+            // the same from one build of the program to the next, and the netlist must be
+            std::vector<SCH_SYMBOL*> units( range.first, range.second );
+
+            std::sort( units.begin(), units.end(),
+                       []( const SCH_SYMBOL* a, const SCH_SYMBOL* b )
+                       {
+                           return a->m_Uuid < b->m_Uuid;
+                       } );
+
             // Output a series of children with all UUIDs associated with the REFDES
-            for( auto it = range.first; it != range.second; ++it )
+            for( SCH_SYMBOL* unit : units )
             {
-                uuid = ( *it )->m_Uuid.AsString();
+                uuid = unit->m_Uuid.AsString();
 
                 // Add a space between UUIDs, if not in KICAD mode (i.e.
                 // using wxXmlDocument::Save()).  KICAD MODE has its own XNODE::Format function.

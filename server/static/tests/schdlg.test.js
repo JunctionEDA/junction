@@ -49,7 +49,7 @@ test("sheetPinAt: a left-edge pin reads rightwards into the sheet, a right-edge 
 // ---------------------------------------------------------------- simulator logic
 const SL = load(["sim", "sim-logic.ts"]);
 test("SPICE_VALUE: parse with SPICE prefixes, ToSpiceString normalised", () => {
-  assert.equal(SL.parseSpiceValue("10u"), 10e-6); assert.equal(SL.parseSpiceValue("1Meg"), 1e6); assert.equal(SL.parseSpiceValue("2.2k"), 2200);
+  assert.equal(SL.parseSpiceValue("10u"), 10 * Math.pow(10, -6), "ToDouble is m_base × pow( 10, prefix )"); assert.equal(SL.parseSpiceValue("1Meg"), 1e6); assert.equal(SL.parseSpiceValue("2.2k"), 2200);
   assert.equal(SL.parseSpiceValue("5m"), 5e-3); assert.ok(Number.isNaN(SL.parseSpiceValue("abc")));
   assert.equal(SL.toSpiceString(1e-6), "1u"); assert.equal(SL.toSpiceString(4700), "4.7k"); assert.equal(SL.toSpiceString(1e7), "10Meg"); assert.equal(SL.toSpiceString(0.25), "250m");
   assert.equal(SL.spiceText("1000"), "1k");
@@ -62,16 +62,17 @@ test("SPICE_VALUE::ToString with a format: auto range, fixed range, degrees", ()
   assert.equal(SL.formatToString(SL.updateUnits({ precision: 4, range: "~V" }, "s")), "4~s");
 });
 test("DIALOG_SIM_COMMAND: .tran with optional fields, uic defaulting the max step", () => {
-  assert.equal(SL.tranCommand({ step: "1u", final: "1m", initial: "", maxStep: "", uic: false }), ".tran 1u 1m");
+  assert.equal(SL.tranCommand({ step: "1u", final: "1m", initial: "", maxStep: "", uic: false }), ".tran 1u 1m ", "\".tran %s %s %s\" with no optionals ends in a space");
   assert.equal(SL.tranCommand({ step: "1u", final: "1m", initial: "", maxStep: "", uic: true }), ".tran 1u 1m 0 1u uic");
-  assert.equal(SL.tranCommand({ step: "10u", final: "1m", initial: "0.1m", maxStep: "5u", uic: false }), ".tran 10u 1m 100u 5u");
+  assert.equal(SL.tranCommand({ step: "10u", final: "1m", initial: "0.1m", maxStep: "5u", uic: false }), ".tran 10u 1m 100u 5u ");
 });
 test("DIALOG_SIM_COMMAND: .ac / .dc / .noise / .pz / fft and their errors", () => {
   assert.equal(SL.acCommand({ scale: "dec", points: "10", fStart: "1", fStop: "1Meg" }), ".ac dec 10 1 1Meg");
   assert.equal(SL.dcCommand({ src1: { type: "V", source: "V1", start: "0", stop: "5", incr: "0.1" }, src2: null }), ".dc V1 0 5 100m");
   assert.deepEqual(SL.dcCommand({ src1: { type: "V", source: "V1", start: "0", stop: "5", incr: "1" }, src2: { type: "V", source: "V1", start: "0", stop: "1", incr: "1" } }), { error: "Source 1 and Source 2 must be different." });
   assert.deepEqual(SL.dcCommand({ src1: { type: "V", source: "", start: "0", stop: "5", incr: "1" }, src2: null }), { error: "A DC source must be specified." });
-  assert.equal(SL.noiseCommand({ meas: "/out", ref: "", src: "V1", scale: "dec", points: "10", fStart: "1", fStop: "1k", saveAll: false }), ".noise v(/out) V1 dec 10 1 1k");
+  assert.equal(SL.noiseCommand({ meas: "/out", ref: "", src: "V1", scale: "dec", points: "10", fStart: "1", fStop: "1k", saveAll: false }), ".noise v(/out) V1 dec 10 1 1k ");
+  assert.equal(SL.spCommand({ scale: "dec", points: "10", fStart: "1", fStop: "1k", noise: false }), ".sp dec 10 1 1k 1", "m_spDoNoise ? \"1\" : \"\" tests the pointer");
   assert.deepEqual(SL.noiseCommand({ meas: "/out", ref: "", src: "V1", scale: "dec", points: "10", fStart: "", fStop: "1k", saveAll: false }), { error: "A frequency range must be specified." });
   assert.equal(SL.pzCommand({ input: "in", inputRef: "0", output: "out", outputRef: "0", func: "vol", find: "pz" }), ".pz in 0 out 0 vol pz");
   assert.equal(SL.fftCommand({ signals: ["V(a)", "V(b)"], linearize: true }), "linearize V(a) V(b)\nfft V(a) V(b)");
@@ -132,7 +133,11 @@ test("signals list: no duplicate power rows from .probe p() directives", () => {
 });
 
 const BA = load(["dialogs", "update-from-pcb-logic.ts"]);
-const sym = (o) => Object.assign({ key: "/a", keys: ["/a"], ref: "R1", power: false, value: "1k", footprint: "R:R_0603", dnp: false, inBom: true, inPos: true, onBoard: true, fields: new Map(), pins: new Map([["1", "/IN"]]) }, o);
+// each pin on a net driven by a local label it touches (what buildNetlist's pinDrivers gives)
+const lbl = (id) => ({ kind: "label", inst: 0, id, prio: 4, x: 0, y: 0 });
+const drivers = (pins) => new Map([...pins].map(([n, net]) => [n, { net, physical: lbl("L" + n), resolved: lbl("L" + n) }]));
+const sym = (o) => { const s = Object.assign({ key: "/a", keys: ["/a"], ref: "R1", power: false, value: "1k", footprint: "R:R_0603", dnp: false, inBom: true, inPos: true, onBoard: true, fields: new Map(), pins: new Map([["1", "/IN"]]) }, o);
+  if (!s.pinDrivers) s.pinDrivers = drivers(s.pins); return s; };
 const ALL = { relink: false, references: true, footprints: true, values: true, netNames: true, attributes: true, otherFields: true };
 test("back-annotation: value, footprint, reference, attributes, fields, net label; report lines", () => {
   const fp = BA.fpData(K.parse('(footprint "R:R_0805" (path "/a") (property "Reference" "R5") (property "Value" "2k2") (property "MPN" "X1") (property "ki_fp_filters" "R_*") (attr smd dnp exclude_from_bom) (pad "1" smd rect (net 3 "/VIN")))'));
@@ -145,13 +150,44 @@ test("back-annotation: value, footprint, reference, attributes, fields, net labe
   assert.ok(t.includes("Change R1 'Do not populate' from 'false' to 'true'."));
   assert.ok(t.includes("Change R1 'Exclude from bill of materials' from 'false' to 'true'."));
   assert.ok(t.includes("Add R1 field 'MPN' with value 'X1'.")); assert.ok(t.includes("Delete R1 field 'Old.'"));
-  assert.ok(t.includes("Change R1 pin 1 net label from '/IN' to '/VIN'."));
-  assert.equal(r.edits[0].ref, "R5"); assert.equal(r.labels[0].to, "/VIN");
+  // processNetNameChange compares and prints the short names (the net name past its sheet path)
+  assert.ok(t.includes("Change R1 pin 1 net label from 'IN' to 'VIN'."), t.join("\n"));
+  assert.equal(r.edits[0].ref, "R5"); assert.deepStrictEqual(r.labels[0], { op: "text", inst: 0, id: "L1", kind: "label", sheetPin: undefined, text: "VIN", ref: "R1", pin: "1" });
+});
+test("back-annotation: processNetNameChange by the pin's physically connected driver and its net's resolved driver", () => {
+  const fp = { ref: "R1", path: "/a", fpid: "R:R_0603", value: "1k", dnp: false, excludeFromBom: false, excludeFromPos: false, fields: new Map(), pads: new Map([["1", "/VIN"], ["3", "/X"]]) };
+  const o = Object.assign({}, ALL, { footprints: false, values: false, references: false, attributes: false, otherFields: false });
+  const pin = (prio, power) => ({ kind: "pin", inst: 1, id: "S", prio, x: 2.54, y: 5.08, pin: "1", power });
+  const run = (pc, spinOf) => BA.backAnnotate([sym({ pinNumbers: new Set(["1", "2"]), pinDrivers: new Map([["1", pc]]) })], [fp], Object.assign({ spinOf }, o));
+  // a pad the library symbol does not have
+  assert.ok(run({ net: "/IN", physical: lbl("L1"), resolved: lbl("L1") }).lines.some((l) => l.severity === "error" && l.text === "Cannot find R1 pin '3'."));
+  // a power pin drives the net
+  const pw = run({ net: "/IN", physical: pin(6, true), resolved: pin(6, true) });
+  assert.ok(pw.lines.some((l) => l.severity === "error" && l.text === "Net IN cannot be changed to VIN because it is driven by a power pin."));
+  assert.equal(pw.labels.length, 0);
+  // only pins here, the net named by a power symbol elsewhere: its value changes
+  const v = run({ net: "/IN", physical: pin(1), resolved: { kind: "pin", inst: 2, id: "P", prio: 5, x: 0, y: 0, power: true } });
+  assert.deepStrictEqual(v.labels, [{ op: "value", inst: 2, id: "P", text: "VIN", ref: "R1", pin: "1" }]);
+  // only pins: a label is added at the pin, turned by orientLabel
+  const a = run({ net: "Net-(R1-Pad1)", physical: pin(1), resolved: pin(1) }, () => 2);
+  assert.deepStrictEqual(a.labels, [{ op: "add", inst: 1, x: 2.54, y: 5.08, text: "VIN", spin: 2, ref: "R1", pin: "1" }]);
+  assert.ok(a.lines.some((l) => l.text === "Add label 'VIN' to R1 pin 1 net."));
+});
+test("orientLabel: a pin's SPIN_STYLE turned with the symbol, mirror x at 180 read as mirror y", () => {
+  // pin pointing right (angle 0) on an unrotated symbol: label spin LEFT; pin up: BOTTOM; left: RIGHT; down: UP
+  assert.deepStrictEqual([0, 90, 180, 270].map((a) => BA.orientLabel(a, 0, "")), [0, 3, 2, 1]);
+  // one turn counter-clockwise: LEFT -> BOTTOM
+  assert.equal(BA.orientLabel(0, 90, ""), 3);
+  // mirror y swaps left and right, mirror x swaps up and bottom
+  assert.equal(BA.orientLabel(0, 0, "y"), 2); assert.equal(BA.orientLabel(90, 0, "x"), 1);
+  // mirror x at 180 degrees is mirror y at 0
+  assert.equal(BA.orientLabel(0, 180, "x"), BA.orientLabel(0, 0, "y"));
 });
 test("back-annotation: unmatched footprints and symbols, nothing selected, re-link by reference", () => {
   const fp = { ref: "R9", path: "/zz", fpid: "R:R", value: "1k", dnp: false, excludeFromBom: false, excludeFromPos: false, fields: new Map(), pads: new Map() };
   const r = BA.backAnnotate([sym()], [fp], ALL);
-  assert.deepEqual(r.lines.map((l) => l.severity + ":" + l.text), ["error:Cannot find symbol for footprint 'R9'.", "warning:Footprint 'R1' is not present on PCB. Corresponding symbols in schematic must be manually deleted (if desired)."]);
+  // checkForUnusedSymbols warns only for symbols excluded from the board, passed over before a linked one
+  assert.deepEqual(r.lines.map((l) => l.severity + ":" + l.text), ["error:Cannot find symbol for footprint 'R9'."]);
   assert.equal(BA.backAnnotate([sym()], [fp], { relink: false, references: false, footprints: false, values: false, netNames: false, attributes: false, otherFields: false }).lines[0].text, "Select at least one property to back annotate.");
   const rl = BA.backAnnotate([sym({ ref: "R9" })], [fp], Object.assign({}, ALL, { relink: true, references: false }));
   assert.deepEqual(rl.relinks, [{ fpRef: "R9", path: "/a" }]);
@@ -160,17 +196,19 @@ test("back-annotation: unmatched footprints and symbols, nothing selected, re-li
 const quadUnits = () => { const unitPins = new Map([[1, ["1", "2"]], [2, ["3", "4"]]]), pinTypes = new Map([["1", "input"], ["2", "output"], ["3", "input"], ["4", "output"]]);
   return [{ key: "/u1", unit: 1, unitPins, pinTypes }, { key: "/u2", unit: 2, unitPins, pinTypes }]; };
 test("back-annotation: a gate swap on the board is a unit swap with 'Prefer symbol unit swaps', labels otherwise", () => {
-  const s = sym({ ref: "U1", keys: ["/u1", "/u2"], key: "/u1", pins: new Map([["1", "/A"], ["2", "/B"], ["3", "/C"], ["4", "/D"]]), units: quadUnits() });
+  const units = quadUnits(), pins = new Map([["1", "/A"], ["2", "/B"], ["3", "/C"], ["4", "/D"]]);
+  const s = [0, 1].map((i) => sym({ ref: "U1", keys: ["/u1", "/u2"], key: units[i].key, multi: true, sheetPath: ["r"], uuid: units[i].key, pins, units, self: units[i],
+    pinDrivers: drivers([...pins].filter(([n]) => units[i].unitPins.get(units[i].unit).includes(n))) }));
   const fp = { ref: "U1", path: "/u1", fpid: "P:SO8", value: "1k", dnp: false, excludeFromBom: false, excludeFromPos: false, fields: new Map(), pads: new Map([["1", "/C"], ["2", "/D"], ["3", "/A"], ["4", "/B"]]) };
   const o = Object.assign({}, ALL, { footprints: false, values: false, references: false, attributes: false, otherFields: false });
-  const r = BA.backAnnotate([s], [fp], Object.assign({}, o, { unitSwaps: true }));
+  const r = BA.backAnnotate(s, [fp], Object.assign({}, o, { unitSwaps: true }));
   assert.deepStrictEqual(r.lines.map((l) => l.text), ["Swap U1 unit A with unit B."]);
   assert.deepStrictEqual(r.unitEdits, [{ key: "/u1", unit: 2 }, { key: "/u2", unit: 1 }]); assert.equal(r.labels.length, 0);
-  const off = BA.backAnnotate([s], [fp], Object.assign({}, o, { unitSwaps: false }));
+  const off = BA.backAnnotate(s, [fp], Object.assign({}, o, { unitSwaps: false }));
   assert.equal(off.unitEdits.length, 0); assert.equal(off.labels.length, 4);
 });
 test("back-annotation: two pads trading nets are a pin swap, only reported without unconstrained pin swaps", () => {
-  const s = sym({ ref: "U1", keys: ["/u1"], key: "/u1", pins: new Map([["1", "/A"], ["2", "/B"]]), units: [{ key: "/u1", unit: 1, unitPins: new Map([[1, ["1", "2"]]]), pinTypes: new Map([["1", "input"], ["2", "input"]]) }] });
+  const s = sym({ ref: "U1", keys: ["/u1"], key: "/u1", pins: new Map([["1", "/A"], ["2", "/B"]]), self: { key: "/u1", unit: 1, unitPins: new Map([[1, ["1", "2"]]]), pinTypes: new Map([["1", "input"], ["2", "input"]]) } });
   const fp = { ref: "U1", path: "/u1", fpid: "P:X", value: "1k", dnp: false, excludeFromBom: false, excludeFromPos: false, fields: new Map(), pads: new Map([["1", "/B"], ["2", "/A"]]) };
   const o = Object.assign({}, ALL, { footprints: false, values: false, references: false, attributes: false, otherFields: false, pinSwaps: true });
   const no = BA.backAnnotate([s], [fp], o);
@@ -242,12 +280,22 @@ test("embedded files: the root sheet's list and font flag", () => {
 
 // ---------------------------------------------------------------- Symbol Library Browser
 const SV = load(["symview", "logic.ts"]);
-test("symbol viewer: filters need every token, stepping stops at the ends", () => {
-  assert.equal(SV.tokensMatch("op dual", "LM358 dual opamp"), true); assert.equal(SV.tokensMatch("op quad", "LM358 dual opamp"), false);
-  assert.equal(SV.tokensMatch("  ", "x"), true);
-  assert.equal(SV.symbolSearchText({ name: "R", keywords: "res", description: "Resistor", source: "official" }), "R res Resistor");
+test("symbol viewer: filters need every token (ReCreateLibList / ReCreateSymbolList), stepping stops at the ends", () => {
+  const it = { name: "LM358", keywords: "dual opamp", description: "Dual operational amplifier", units: 3, source: "official" };
+  assert.equal(SV.symbolPassesFilter("op dual", it, "Amplifier_Operational"), true); assert.equal(SV.symbolPassesFilter("op quad", it, "Amplifier_Operational"), false);
+  assert.equal(SV.symbolPassesFilter("  ", it), true);
+  // LIB_SYMBOL::GetSearchTerms holds the library nickname and the relational units term
+  assert.equal(SV.symbolPassesFilter("amplifier_op", it, "Amplifier_Operational"), true); assert.equal(SV.symbolPassesFilter("units>2", it, "X"), true);
+  assert.equal(SV.symbolPassesFilter("units>3", it, "X"), false);
+  // a numeric term also matches the pin count
+  assert.equal(SV.symbolPassesFilter("8", { ...it, pins: 8 }, "X"), true); assert.equal(SV.symbolPassesFilter("9", { ...it, pins: 8 }, "X"), false);
+  // the library filter: every term's combined matcher (substring, wildcard, regex) on the lower-cased nickname
+  assert.equal(SV.libPassesFilter("dev", "Device"), true); assert.equal(SV.libPassesFilter("d*ce", "Device"), true);
+  assert.equal(SV.libPassesFilter("dev conn", "Device"), false); assert.equal(SV.libPassesFilter("", "Device"), true);
+  // StrNumCmp( IGNORE_CASE ) order
+  assert.deepEqual(SV.sortSymbols([{ name: "R10" }, { name: "r2" }, { name: "C1" }]).map((x) => x.name), ["C1", "r2", "R10"]);
   assert.equal(SV.stepSymbol(["a", "b", "c"], "b", 1), "c"); assert.equal(SV.stepSymbol(["a", "b", "c"], "c", 1), "c");
-  assert.equal(SV.stepSymbol(["a", "b", "c"], "a", -1), "a"); assert.equal(SV.stepSymbol(["a", "b"], "zz", 1), "a");
+  assert.equal(SV.stepSymbol(["a", "b", "c"], "a", -1), "a"); assert.equal(SV.stepSymbol(["a", "b"], "zz", 1), "zz");
 });
 
 module.exports = { test, load, K };
@@ -384,6 +432,10 @@ test("compareSymbols: LIB_SYMBOL::Compare's report with the parity settings", ()
   const flags = K.parse(LIB.replace("(on_board yes)", "(on_board no)").replace('"R res resistor"', '"R"'));
   assert.deepStrictEqual(D.compareSymbols(flags, lib, parity, inst("R")), ["Symbol keywords differ.", "Exclude from board settings differ."]);
   assert.deepStrictEqual(D.compareSymbols(flags, lib, { exclude_from_board_flags: false }, inst("R")), ["Symbol keywords differ."]);
+  // a pin's hidden flag counts only under compare_symbols.pin_name_number_visibilities (PIN_COMPARISON_VIEW::Compare)
+  const hid = K.parse(LIB.replace("(at 0 -3.81 90) (length 1.27)", "(at 0 -3.81 90) (length 1.27) (hide yes)"));
+  assert.deepStrictEqual(D.compareSymbols(hid, lib, parity, inst("R")), []);
+  assert.deepStrictEqual(D.compareSymbols(hid, lib, { pin_name_number_visibilities: true }, inst("R")), ["Pin 2 differs: Hidden pin 2 [Passive, Line]; Pin 2 [Passive, Line]"]);
   // the diff's schematic side: unrotated at the origin, fields moved with it
   const o = D.instanceAtOrigin(K.parse(`(symbol (lib_id "Device:R") (at 100 50 90) (mirror x) (property "Value" "R" (at 103 50 0)))`));
   assert.strictEqual(K.serialize(o).replace(/\s+/g, " "), '(symbol (lib_id "Device:R") (at 0 0 0) (property "Value" "R" (at 3 0 0)))');

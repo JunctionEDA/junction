@@ -34,6 +34,9 @@
 #include "excellon_image.h"
 #include <wx/log.h>
 #include <convert_basic_shapes_to_polygon.h>
+#include <gerber_to_polyset.h>
+#include <numeric>
+#include <functional>
 
 
 GBR_TO_PCB_EXPORTER::GBR_TO_PCB_EXPORTER( GERBER_FILE_IMAGE_LIST* aImages, wxWindow* aParent,
@@ -66,8 +69,6 @@ bool GBR_TO_PCB_EXPORTER::ExportPcb( const int* aLayerLookUpTable, int aCopperLa
 
     m_pcbCopperLayersCount = aCopperLayers;
 
-    writePcbHeader( aLayerLookUpTable );
-
     GERBER_FILE_IMAGE_LIST* images = m_images;
 
     // First collect all the holes.  We'll use these to generate pads, vias, etc.
@@ -93,6 +94,10 @@ bool GBR_TO_PCB_EXPORTER::ExportPcb( const int* aLayerLookUpTable, int aCopperLa
             continue;
         }
     }
+
+    // Nets (from an IPC-D-356 netlist, when one was given) need the holes and come before the header
+    buildNets( aLayerLookUpTable );
+    writePcbHeader( aLayerLookUpTable );
 
     // Next: non copper layers:
     for( unsigned layer = 0; layer < images->ImagesMaxCount(); ++layer )
@@ -133,7 +138,12 @@ bool GBR_TO_PCB_EXPORTER::ExportPcb( const int* aLayerLookUpTable, int aCopperLa
         const GERBER_DRAW_ITEMS& items = gerber->GetItems();
 
         for( size_t ii = 0; ii < items.size(); ++ii )
+        {
+            m_currentNet = netOfItem( items[ii], pcb_layer_number );
             export_copper_item( items[ii], ii, pcb_layer_number );
+        }
+
+        m_currentNet = 0;
     }
 
     // Now write out the holes we collected earlier as vias
@@ -326,9 +336,18 @@ void GBR_TO_PCB_EXPORTER::export_via( const EXPORT_VIA& aVia )
              FormatDouble2Str( MapToPcbUnits( aVia.m_Size ) ).c_str(),
              FormatDouble2Str( MapToPcbUnits( aVia.m_Drill ) ).c_str() );
 
-    fprintf( m_fp, " (layers %s %s))\n",
+    int net = 0;
+
+    for( const auto& [layer, set] : m_islands )
+    {
+        if( ( net = netAt( layer, aVia.m_Pos ) ) > 0 )
+            break;
+    }
+
+    fprintf( m_fp, " (layers %s %s)%s)\n",
              LSET::Name( F_Cu ).ToStdString().c_str(),
-             LSET::Name( B_Cu ).ToStdString().c_str() );
+             LSET::Name( B_Cu ).ToStdString().c_str(),
+             net > 0 ? ( " (net " + std::to_string( net ) + ")" ).c_str() : "" );
 }
 
 
@@ -433,13 +452,14 @@ void GBR_TO_PCB_EXPORTER::export_segline_copper_item( const GERBER_DRAW_ITEM* aG
 void GBR_TO_PCB_EXPORTER::writeCopperLineItem( const VECTOR2I& aStart, const VECTOR2I& aEnd,
                                                int aWidth, int aLayer )
 {
-  fprintf( m_fp, "\t(segment (start %s %s) (end %s %s) (width %s) (layer %s) (net 0))\n",
+  fprintf( m_fp, "\t(segment (start %s %s) (end %s %s) (width %s) (layer %s) (net %d))\n",
            FormatDouble2Str( MapToPcbUnits(aStart.x) ).c_str(),
            FormatDouble2Str( MapToPcbUnits(aStart.y) ).c_str(),
            FormatDouble2Str( MapToPcbUnits(aEnd.x) ).c_str(),
            FormatDouble2Str( MapToPcbUnits(aEnd.y) ).c_str(),
            FormatDouble2Str( MapToPcbUnits( aWidth ) ).c_str(),
-           LSET::Name( PCB_LAYER_ID( aLayer ) ).ToStdString().c_str() );
+           LSET::Name( PCB_LAYER_ID( aLayer ) ).ToStdString().c_str(),
+           m_currentNet );
 }
 
 
@@ -481,8 +501,8 @@ void GBR_TO_PCB_EXPORTER::export_segarc_copper_item( const GERBER_DRAW_ITEM* aGb
              FormatDouble2Str( MapToPcbUnits( seg_end.y ) ).c_str(),
              LSET::Name( PCB_LAYER_ID( aLayer ) ).ToStdString().c_str() );
 
-    fprintf( m_fp, "\t\t(width %s) (net 0 )\n",
-             FormatDouble2Str( MapToPcbUnits( aGbrItem->m_Size.x ) ).c_str() );
+    fprintf( m_fp, "\t\t(width %s) (net %d)\n",
+             FormatDouble2Str( MapToPcbUnits( aGbrItem->m_Size.x ) ).c_str(), m_currentNet );
     fprintf( m_fp, "\t)\n" );
 }
 
@@ -555,8 +575,8 @@ void GBR_TO_PCB_EXPORTER::writePcbFilledCircle( const VECTOR2I& aCenterPosition,
              FormatDouble2Str( MapToPcbUnits( aCenterPosition.y ) ).c_str() );
 
     export_stroke_info( 0 );
-    fprintf( m_fp, "\t\t(fill yes) (layer %s)",
-             LSET::Name( PCB_LAYER_ID( aLayer ) ).ToStdString().c_str() );
+    fprintf( m_fp, "\t\t(fill yes) (layer %s)%s",
+             LSET::Name( PCB_LAYER_ID( aLayer ) ).ToStdString().c_str(), netToken( aLayer ).c_str() );
     fprintf( m_fp, "\n\t)\n" );
 }
 
@@ -586,6 +606,18 @@ void GBR_TO_PCB_EXPORTER::writePcbHeader( const int* aLayerLookUpTable )
     }
 
     fprintf( m_fp, "\t)\n\n" );
+
+    // the nets an IPC-D-356 netlist gave the copper
+    for( size_t ii = 1; ii < m_netNames.size(); ++ii )
+    {
+        wxString name = m_netNames[ii];
+        name.Replace( wxS( "\\" ), wxS( "\\\\" ) );
+        name.Replace( wxS( "\"" ), wxS( "\\\"" ) );
+        fprintf( m_fp, "\t(net %d \"%s\")\n", (int) ii, (const char*) name.utf8_str() );
+    }
+
+    if( m_netNames.size() > 1 )
+        fprintf( m_fp, "\n" );
 }
 
 
@@ -735,8 +767,8 @@ void GBR_TO_PCB_EXPORTER::writePcbPolygon( const SHAPE_POLY_SET& aPolys, int aLa
 
     fprintf( m_fp, "\n" );
     export_stroke_info( 0 );
-    fprintf( m_fp, "\t\t(fill yes) (layer %s)",
-             LSET::Name( PCB_LAYER_ID( aLayer ) ).ToStdString().c_str() );
+    fprintf( m_fp, "\t\t(fill yes) (layer %s)%s",
+             LSET::Name( PCB_LAYER_ID( aLayer ) ).ToStdString().c_str(), netToken( aLayer ).c_str() );
     fprintf( m_fp, "\n\t)\n" );
 }
 
@@ -790,4 +822,217 @@ void GBR_TO_PCB_EXPORTER::writePcbZoneItem( const GERBER_DRAW_ITEM* aGbrItem, in
     fprintf( m_fp, ")\n" );
 
     fprintf( m_fp, "  )\n)\n" );
+}
+
+
+// ---------------------------------------------------------------- nets from an IPC-D-356 netlist
+
+void GBR_TO_PCB_EXPORTER::buildNets( const int* aLayerLookUpTable )
+{
+    m_netNames.assign( 1, wxEmptyString );
+    m_islands.clear();
+    m_islandNets.clear();
+    m_netConflicts = 0;
+    m_unplacedPoints = 0;
+
+    if( m_netPoints.empty() )
+        return;
+
+    // The copper of each copper layer, merged: every outline is one island of connected copper
+    for( unsigned layer = 0; layer < m_images->ImagesMaxCount(); ++layer )
+    {
+        GERBER_FILE_IMAGE* gerber = m_images->GetGbrImage( layer );
+
+        if( !gerber || dynamic_cast<EXCELLON_IMAGE*>( gerber ) )
+            continue;
+
+        int pcbLayer = aLayerLookUpTable[layer];
+
+        if( !IsCopperLayer( pcbLayer ) )
+            continue;
+
+        m_islands[pcbLayer].Append( ConvertGerberToPolySet( gerber ) );
+    }
+
+    std::vector<std::pair<int, int>> islands;   // ( layer, outline )
+    std::map<int, int>               firstIsland;
+
+    for( auto& [layer, set] : m_islands )
+    {
+        set.Simplify();
+        set.BuildBBoxCaches();
+        firstIsland[layer] = (int) islands.size();
+
+        for( int ii = 0; ii < set.OutlineCount(); ++ii )
+            islands.emplace_back( layer, ii );
+    }
+
+    std::vector<int> parent( islands.size() );
+    std::iota( parent.begin(), parent.end(), 0 );
+
+    std::function<int( int )> find = [&]( int a ) -> int
+    {
+        while( parent[a] != a )
+            a = parent[a] = parent[parent[a]];
+
+        return a;
+    };
+
+    auto join = [&]( const VECTOR2I& aPos )
+    {
+        int first = -1;
+
+        for( const auto& [layer, set] : m_islands )
+        {
+            int island = islandAt( layer, aPos );
+
+            if( island < 0 )
+                continue;
+
+            int idx = firstIsland[layer] + island;
+
+            if( first < 0 )
+                first = idx;
+            else
+                parent[find( idx )] = find( first );
+        }
+    };
+
+    // A plated hole (a via or a through-hole pad) joins the copper of every layer it passes through
+    for( const EXPORT_VIA& via : m_vias )
+        join( via.m_Pos );
+
+    for( const EXPORT_SLOT& slot : m_slots )
+        join( slot.m_Start );
+
+    // The test points name the joined islands
+    std::vector<wxString> names( islands.size() );
+
+    for( const IPC356_POINT& pt : m_netPoints )
+    {
+        bool placed = false;
+
+        for( const auto& [layer, set] : m_islands )
+        {
+            if( pt.m_Side == 1 && layer != F_Cu )
+                continue;
+
+            if( pt.m_Side == 2 && layer != B_Cu )
+                continue;
+
+            int island = islandAt( layer, pt.m_Pos );
+
+            if( island < 0 )
+                continue;
+
+            placed = true;
+            int root = find( firstIsland[layer] + island );
+
+            if( names[root].IsEmpty() )
+                names[root] = pt.m_Net;
+            else if( names[root] != pt.m_Net )
+                m_netConflicts++;
+        }
+
+        if( !placed )
+            m_unplacedPoints++;
+    }
+
+    std::map<wxString, int> codes;
+
+    for( const auto& [layer, set] : m_islands )
+    {
+        std::vector<int>& nets = m_islandNets[layer];
+        nets.assign( set.OutlineCount(), 0 );
+
+        for( int ii = 0; ii < set.OutlineCount(); ++ii )
+        {
+            const wxString& name = names[find( firstIsland[layer] + ii )];
+
+            if( name.IsEmpty() )
+                continue;
+
+            auto it = codes.find( name );
+
+            if( it == codes.end() )
+            {
+                it = codes.emplace( name, (int) m_netNames.size() ).first;
+                m_netNames.push_back( name );
+            }
+
+            nets[ii] = it->second;
+        }
+    }
+}
+
+
+int GBR_TO_PCB_EXPORTER::islandAt( int aLayer, const VECTOR2I& aPos ) const
+{
+    auto it = m_islands.find( aLayer );
+
+    if( it == m_islands.end() )
+        return -1;
+
+    const SHAPE_POLY_SET& set = it->second;
+    const int             accuracy = gerbIUScale.mmToIU( 0.002 );
+
+    for( int ii = 0; ii < set.OutlineCount(); ++ii )
+    {
+        BOX2I bbox = set.COutline( ii ).BBox();
+        bbox.Inflate( accuracy );
+
+        if( bbox.Contains( aPos ) && set.Contains( aPos, ii, accuracy, true ) )
+            return ii;
+    }
+
+    return -1;
+}
+
+
+int GBR_TO_PCB_EXPORTER::netAt( int aLayer, const VECTOR2I& aPos ) const
+{
+    auto it = m_islandNets.find( aLayer );
+
+    if( it == m_islandNets.end() )
+        return 0;
+
+    int island = islandAt( aLayer, aPos );
+    return island >= 0 && island < (int) it->second.size() ? it->second[island] : 0;
+}
+
+
+int GBR_TO_PCB_EXPORTER::netOfItem( const GERBER_DRAW_ITEM* aGbrItem, int aLayer ) const
+{
+    if( m_islandNets.empty() || aGbrItem->GetLayerPolarity() )
+        return 0;
+
+    if( aGbrItem->m_ShapeType == GBR_POLYGON )
+    {
+        const SHAPE_POLY_SET& poly = aGbrItem->m_ShapeAsPolygon;
+
+        if( poly.OutlineCount() && poly.COutline( 0 ).PointCount() )
+        {
+            const SHAPE_LINE_CHAIN& outline = poly.COutline( 0 );
+
+            // a region's corners lie on its island's edge; try a few until one is found
+            for( int ii = 0; ii < std::min( 8, outline.PointCount() ); ++ii )
+            {
+                if( int net = netAt( aLayer, aGbrItem->GetABPosition( outline.CPoint( ii ) ) ) )
+                    return net;
+            }
+        }
+
+        return 0;
+    }
+
+    return netAt( aLayer, aGbrItem->GetABPosition( aGbrItem->m_Start ) );
+}
+
+
+std::string GBR_TO_PCB_EXPORTER::netToken( int aLayer ) const
+{
+    if( !IsCopperLayer( aLayer ) || m_currentNet <= 0 )
+        return std::string();
+
+    return " (net " + std::to_string( m_currentNet ) + ")";
 }

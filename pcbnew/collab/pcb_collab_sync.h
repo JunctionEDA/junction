@@ -46,6 +46,9 @@ class PCB_VIEW;
 }
 
 
+class PAGE_INFO;
+class TITLE_BLOCK;
+
 namespace PCB_COLLAB
 {
 
@@ -56,6 +59,13 @@ namespace PCB_COLLAB
  * fill: the fill is document content and every client shows the same one.
  */
 std::string FormatItemSexpr( const BOARD_ITEM* aItem );
+
+/**
+ * One item as a whole-item wire change of kind @p aKind ("ADDED", "MODIFIED" or "REMOVED"):
+ * its id and class, and for the first two its fragment, net name, pad nets (a footprint) and
+ * members (a group).  The shape PCB_COLLAB_SYNC sends when it has no property-level delta.
+ */
+nlohmann::json WholeItemChange( const BOARD_ITEM* aItem, const char* aKind );
 
 /**
  * Apply one wire-format change object to a board.
@@ -87,6 +97,27 @@ std::string FormatItemSexpr( const BOARD_ITEM* aItem );
 bool ApplyItemChange( BOARD* aBoard, const nlohmann::json& aChange, BOARD_COMMIT* aCommit,
                       KIGFX::PCB_VIEW* aView = nullptr );
 
+/// The reserved id of a document-settings change (the web's DOC_PROPS_ID).
+extern const char* const DOC_PROPS_ID;
+
+/// Whether @p aChange is a document-settings change: { docProps: { paper, titleBlock } }.
+bool IsDocPropsChange( const nlohmann::json& aChange );
+
+/// The board's page settings and title block as a docProps object, formatted the way the
+/// file holds them ("(paper …)", "(title_block …)"; an empty title block is "").
+nlohmann::json DocPropsOf( const PAGE_INFO& aPage, const TITLE_BLOCK& aTitleBlock );
+
+/// The change that sets a document's settings to @p aDocProps.
+nlohmann::json DocPropsChange( const nlohmann::json& aDocProps );
+
+/**
+ * Read the paper and title block of a docProps object into @p aPage and @p aTitleBlock
+ * (what it does not carry is left as it was; an empty titleBlock clears it).
+ *
+ * @return true when it carried either.
+ */
+bool ReadDocProps( const nlohmann::json& aDocProps, PAGE_INFO& aPage, TITLE_BLOCK& aTitleBlock );
+
 /**
  * Apply one remote op to the board in a single commit and free what it removed.
  *
@@ -108,12 +139,17 @@ bool ApplyItemChange( BOARD* aBoard, const nlohmann::json& aChange, BOARD_COMMIT
  * ordinary, undoable push (so the undo list owns what it removes and nothing is freed
  * here), which the capture hooks send to the others like anything the person drew.  That
  * is how an accepted proposal lands -- see PCB_COLLAB_SYNC::ApplyLocalChanges().
+ *
+ * A host without a frame (the wasm engine) passes its own @p aCommit (one made as a board
+ * editor's, so the push keeps connectivity and the ratsnest in step item by item), extra
+ * @p aPushFlags, and @p aFailedIds to learn which changes could not be applied.
  */
 void ApplyRemoteOp( BOARD* aBoard, const nlohmann::json& aChanges,
                     const std::vector<const nlohmann::json*>& aNewerOwnChanges,
                     TOOL_MANAGER* aToolMgr, KIGFX::PCB_VIEW* aView = nullptr,
                     const std::function<void( BOARD_ITEM* )>& aBeforeFree = {},
-                    const wxString& aLocalMessage = wxEmptyString );
+                    const wxString& aLocalMessage = wxEmptyString, BOARD_COMMIT* aCommit = nullptr,
+                    int aPushFlags = 0, std::vector<std::string>* aFailedIds = nullptr );
 
 } // namespace PCB_COLLAB
 
@@ -168,6 +204,9 @@ public:
      * data and the picker link holds the pre-undo image.
      */
     void CaptureUndoRedo( PICKED_ITEMS_LIST* aList );
+
+    /// Send the board's page settings and title block (Page Settings dialog, undo of it).
+    void SendDocProps();
 
     // COLLAB_DOC_ADAPTER forwards from PCB_COLLAB_TOOL; all arrive on the UI thread.
     void OnRemoteOp( const nlohmann::json& aOpMsg );
@@ -283,6 +322,9 @@ private:
     ///< KIIDs already staged in m_batch, to dedupe child edits promoted to their
     ///< parent footprint.
     std::set<KIID>  m_batchIds;
+
+    /// The page settings and title block as last sent or received.
+    nlohmann::json  m_docProps;
 
     ///< The commit being captured is a zone fill: its zones ship whole, fill included.
     bool            m_capturingFill = false;

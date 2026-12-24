@@ -7,6 +7,9 @@ require(path.join(__dirname, "..", "kicad-canvas.js"));
 require(path.join(__dirname, "..", "sch-tools.js"));
 const K = globalThis.KiCadCanvas, sch = globalThis.CollabTools.sch, _ = sch._, IU = 1e4;
 const { kid, kids, str, num, atOf, ptsOf } = K;
+// GetMajorMinorVersion(): what every writer puts in (generator_version …) (canvas/format-version.ts GENERATOR_VERSION)
+const GENERATOR_VERSION = /KICAD_BASE_VERSION = "(\d+\.\d+)/.exec(fs.readFileSync(require("./web-path").webPath("canvas/version.ts"), "utf8"))[1];
+const SCH_VERSION = /SEXPR_SCHEMATIC_FILE_VERSION = (\d+)/.exec(fs.readFileSync(require("./web-path").webPath("canvas/format-version.ts"), "utf8"))[1];
 
 const SHEET = `(kicad_sch (version 20250114) (generator "eeschema") (generator_version "9.0") (uuid "root-uuid") (paper "A4")
   (lib_symbols
@@ -92,7 +95,7 @@ test("module registers tools with KiCad-style hotkeys", () => {
   assert.strictEqual(sch.id, "sch");
   assert.deepStrictEqual(Object.fromEntries(sch.tools.map((t) => [t.id, t.key])), { wire: "W", bus: "B", busentry: "Z", junction: "J", noconnect: "Q", label: "L", glabel: "Ctrl+L", hlabel: "H", text: "T", place: "A",
     power: "P", classlabel: "", lines: "I", rect: "", circle: "", arc: "", ellipse: "", ellipse_arc: "", textbox: "", delete: "",
-    sheet: "", sheetpin: "", table: "", bezier: "", polygon: "", rulearea: "", image: "", highlight: "" });
+    sheet: "", sheetpin: "", table: "", bezier: "", polygon: "", rulearea: "", image: "", pickmember: "", highlight: "" });
   for (const t of sch.tools) assert.ok(t.icon.includes("<") && t.label && t.id && t.cursor);
   assert.equal(sch.tools.find((t) => t.id === "delete").cursor, "REMOVE", "the delete tool carries KiCad's delete cursor (KICURSOR::REMOVE)");
   assert.equal(sch.tools.find((t) => t.id === "wire").cursor, "LINE_WIRE"); assert.equal(sch.tools.find((t) => t.id === "place").cursor, "COMPONENT");
@@ -132,7 +135,7 @@ test("wire ending on the middle of another wire gets a junction (T)", () => {
   ctx.tWire = wires[0].id; ctx.tJunction = js[0].id;
 });
 
-test("90-degree routing: two segments per leg, '/' flips the posture, Enter finishes", () => {
+test("90-degree routing: two segments per leg, '/' flips the posture, End finishes", () => {
   sch.onActivate("wire", ctx);
   sch.onPointerDown(ev(), [152.4, 88.9], ctx);
   sch.onPointerMove(ev(), [165.1, 101.6], ctx);
@@ -150,7 +153,7 @@ test("90-degree routing: two segments per leg, '/' flips the posture, Enter fini
   assert.strictEqual(_.wireKey(ctx, "Ctrl+Z"), false, "Ctrl+Z falls through to the document's undo"); assert.strictEqual(_.wireKey(ctx, "Ctrl+Y"), true, "redo is swallowed");
   assert.strictEqual(ctx.log.length, n0);
   sch.onPointerMove(ev(), [177.8, 114.3], ctx);
-  assert.ok(sch.onKey("Enter", {}, ctx)); assert.strictEqual(sch.state.wire, null);
+  assert.ok(sch.onKey("End", {}, ctx)); assert.strictEqual(sch.state.wire, null);
   const c = lastCommit(ctx);
   const segsMade = c.changes.filter((x) => x.typeName === "SCH_LINE").map((x) => ptsOf(fragItem(x)));
   assert.deepStrictEqual(segsMade, [[[152.4, 88.9], [177.8, 88.9]], [[177.8, 88.9], [177.8, 114.3]]], "with the corner taken back the first leg stretches again");
@@ -184,7 +187,7 @@ test("labels: prompt text lands as KiCad's (label …) shape; global/hierarchica
   sch.setPrompt((title, initial, client, done) => { assert.strictEqual(title, "Net label"); done("NET_X"); });
   sch.onActivate("label", ctx);
   assert.ok(sch.onPointerDown(ev(10, 10), [88.95, 76.1], ctx));
-  const c = lastCommit(ctx); assert.strictEqual(c.label, "label");
+  const c = lastCommit(ctx); assert.strictEqual(c.label, "Add Label");
   const n = fragItem(c.changes[0]);
   assert.deepStrictEqual(n.slice(0, 4), ["label", "NET_X", ["at", 88.9, 76.2, 0], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "left", "bottom"]]]);
   assert.strictEqual(n[4][0], "uuid");
@@ -226,7 +229,7 @@ test("junction / no-connect / bus entry tools place KiCad-shaped items", () => {
   sch.onPointerDown(Object.assign(ev(), { detail: 2 }), [63.5, 63.5], ctx);
   assert.strictEqual(sch.state.tool, "select", "a double click ends the tool");
   sch.onActivate("bus", ctx);
-  sch.onPointerDown(ev(), [203.2, 25.4], ctx); sch.onPointerDown(ev(), [215.9, 25.4], ctx); sch.onKey("Enter", {}, ctx);
+  sch.onPointerDown(ev(), [203.2, 25.4], ctx); sch.onPointerDown(ev(), [215.9, 25.4], ctx); sch.onKey("End", {}, ctx);
   n = fragItem(lastCommit(ctx).changes[0]); assert.strictEqual(n[0], "bus"); assert.strictEqual(lastCommit(ctx).changes[0].typeName, "SCH_LINE");
   ctx.notify = false;
 });
@@ -237,7 +240,7 @@ test("rotate (R) steps 0→90→180→270 and carries fields around the anchor; 
   const refAt = () => atOf(kids(doc.items.get("s1").node, "property")[0]).slice(0, 2);
   assert.deepStrictEqual(refAt(), [27.432, 99.06]);
   assert.ok(sch.onKey("r", {}, ctx));
-  let c = lastCommit(ctx); assert.strictEqual(c.label, "rotate"); assert.strictEqual(c.changes[0].kind, "MODIFIED"); assert.strictEqual(c.changes[0].typeName, "SCH_SYMBOL");
+  let c = lastCommit(ctx); assert.strictEqual(c.label, "Rotate"); assert.strictEqual(c.changes[0].kind, "MODIFIED"); assert.strictEqual(c.changes[0].typeName, "SCH_SYMBOL");
   assert.ok(/\(at 25\.4 100\.33 0\)/.test(c.before[0]), "commit still sees the unrotated original for its undo record");
   const n = fragItem(c.changes[0]); assert.deepStrictEqual(atOf(n), [25.4, 100.33, 90]); assert.strictEqual(kid(n, "mirror"), null);
   assert.deepStrictEqual(refAt(), [24.13, 98.298], "reference offset (2.032,-1.27) rotated CCW on screen -> (-1.27,-2.032)");
@@ -274,7 +277,7 @@ test("mirror: KiCad's Y (Mirror Vertically) writes (mirror x), X (Mirror Horizon
 });
 
 test("labels rotate through 0/90/180/270 with matching justify", () => {
-  const id = ctx.log.find((c) => c.label === "label").changes[0].id;
+  const id = ctx.log.find((c) => c.label === "Add Label").changes[0].id;
   ctx.selected = null; sch.select(id);
   const seen = [];
   for (let i = 0; i < 4; i++) { assert.ok(sch.onKey("r", {}, ctx)); const n = fragItem(lastCommit(ctx).changes[0]); seen.push([atOf(n)[2], kid(kid(n, "effects"), "justify").slice(1).join(" ")]); }
@@ -284,7 +287,8 @@ test("labels rotate through 0/90/180/270 with matching justify", () => {
 test("place symbol (A): node from the library with R?/Value/pins, junctions at pins, selection follows", () => {
   const n = _.symbolNode(doc, "Device:R", [50.8, 25.4], 0, "");
   const props = kids(n, "property").map((p) => [p[1], p[2]]);
-  assert.deepStrictEqual(props, [["Reference", "R?"], ["Value", "R"], ["Footprint", ""], ["Datasheet", "~"], ["Description", "Resistor"]], "ki_* fields are not copied");
+  // the sheet is a 20250114 file: its library copy's Datasheet "~" reads as empty (the parser's "~" rule before 20250318)
+  assert.deepStrictEqual(props, [["Reference", "R?"], ["Value", "R"], ["Footprint", ""], ["Datasheet", ""], ["Description", "Resistor"]], "ki_* fields are not copied");
   assert.deepStrictEqual(atOf(kids(n, "property")[0]), [52.832, 25.4, 90], "field offsets come through the orientation transform");
   assert.deepStrictEqual(kid(kids(n, "property")[2], "hide"), ["hide", "yes"]);
   assert.deepStrictEqual(kids(n, "pin").map((p) => p[1]), ["1", "2"]); assert.ok(kids(n, "pin").every((p) => K.uuidOf(p).length > 10));
@@ -311,11 +315,11 @@ test("place symbol (A): node from the library with R?/Value/pins, junctions at p
   assert.strictEqual(lastCommit(ctx).changes.filter((x) => x.typeName === "SCH_JUNCTION").length, 1);
 });
 
-test("duplicate (D): fresh uuids, no instance data, offset 2.54 and carried until the click", () => {
+test("duplicate: fresh uuids, no instance data, offset 2.54 and carried until the click", () => {
   sch.onActivate("select", ctx);
   ctx.selected = { id: "s1" };
   const s1 = doc.items.get("s1"), refOff = atOf(kids(s1.node, "property")[0]).slice(0, 2).map((v, i) => v - atOf(s1.node)[i]);
-  assert.ok(sch.onKey("d", {}, ctx));
+  assert.ok((sch.duplicateSelected || _.duplicateSelected)(ctx));   // D is Show Datasheet; this is the carried duplicate
   const cr = sch.state.carry; assert.ok(cr && cr.kind === "symbol"); assert.strictEqual(sch.state.tool, "place");
   assert.notStrictEqual(K.uuidOf(cr.node), "s1"); assert.ok(kids(cr.node, "pin").every((p) => !["p1", "p2"].includes(K.uuidOf(p))));
   assert.strictEqual(kid(cr.node, "instances"), null);
@@ -341,8 +345,10 @@ test("hit testing picks wires, labels and junctions; symbols stay with app.js", 
 test("delete removes the selected wire and the junction it alone justified", () => {
   ctx.selected = null; sch.select(ctx.tWire);
   assert.ok(sch.onKey("Delete", {}, ctx));
-  const c = lastCommit(ctx); assert.strictEqual(c.label, "delete");
-  assert.deepStrictEqual(c.changes.map((x) => [x.kind, x.id]).sort(), [["REMOVED", ctx.tJunction], ["REMOVED", ctx.tWire]].sort());
+  const c = lastCommit(ctx); assert.strictEqual(c.label, "Delete");
+  assert.deepStrictEqual(c.changes.slice(0, 2).map((x) => [x.kind, x.id]).sort(), [["REMOVED", ctx.tJunction], ["REMOVED", ctx.tWire]].sort());
+  // SCH_EDIT_FRAME::DeleteJunction: the two halves of the bar that ended on the junction merge into one wire
+  assert.deepStrictEqual(c.changes.slice(2).map((x) => x.kind).sort(), ["MODIFIED", "REMOVED"]);
   assert.ok(!doc.items.has(ctx.tWire) && !doc.items.has(ctx.tJunction));
   assert.strictEqual(sch.state.sel, null);
   assert.strictEqual(sch.onKey("Delete", {}, ctx), false, "nothing selected -> app.js keeps the key");
@@ -379,7 +385,7 @@ test("power (P): the picker offers power symbols only; with none in the sheet th
   _.pickSymbol(ctx, "power:GND");
   assert.ok(sch.state.carry && sch.state.carry.kind === "symbol", "picked symbol rides on the cursor");
   sch.onPointerMove(ev(), [88.95, 114.25], ctx); sch.onPointerDown(ev(), [88.95, 114.25], ctx);
-  const c = lastCommit(ctx); assert.strictEqual(c.label, "place #PWR?"); assert.strictEqual(c.changes[0].typeName, "SCH_SYMBOL");
+  const c = lastCommit(ctx); assert.strictEqual(c.label, "Place Symbol"); assert.strictEqual(c.changes[0].typeName, "SCH_SYMBOL");
   const n = fragItem(c.changes[0]); assert.deepStrictEqual(atOf(n), [88.9, 114.3, 0]);
   assert.deepStrictEqual(kids(n, "property").slice(0, 2).map((p) => [p[1], p[2]]), [["Reference", "#PWR?"], ["Value", "GND"]]);
   assert.ok(c.changes[0].sexpr.includes("(lib_symbols (symbol \"power:GND"), "fragment embeds the power symbol");
@@ -453,7 +459,7 @@ test("arc: KiCad 10's five drawing modes (EE_GRAPHIC_TOOL::DrawArc with ARC_MODE
   // Cycle Arc Drawing Mode (Alt+/) walks the modes and is remembered
   sch.onKey("/", { altKey: true }, ctx); assert.deepStrictEqual(groups[groups.length - 1], ["Arc", "drawArcStartEndMid"]);
   assert.strictEqual(sch.state.draw.arc.mode, 1);
-  // Tangent: a click on a graphic line's end leaves along it; Enter keeps the arc and ends the tool
+  // Tangent: a click on a graphic line's end leaves along it; End keeps the arc and ends the tool
   // Tangent: a click on the end of a graphic seeds the arc from it; the next click ends it, on the same circle here
   sch.actions.drawArcTangent.run(ctx); assert.strictEqual(sch.state.draw.arc.mode, 3);
   const n1 = ctx.log.length;
@@ -462,12 +468,12 @@ test("arc: KiCad 10's five drawing modes (EE_GRAPHIC_TOOL::DrawArc with ARC_MODE
   const t = fragItem(lastCommit(ctx).changes[0]), gt = K.arcFrom3(t[1].slice(1), t[2].slice(1), t[3].slice(1));
   assert.ok(near(gt.x, 50.8, 1e-3) && near(gt.y, 15.24, 1e-3) && near(gt.r, 10.16, 1e-3), JSON.stringify([t.slice(1, 4), gt]));
   assert.ok(sch.state.draw && sch.state.draw.chainSeeded, "the next arc leaves from where this one ended");
-  // Enter (finishInteractive) with no arc yet commits nothing and ends the tool
-  const n2 = ctx.log.length; assert.ok(sch.onKey("Enter", {}, ctx)); assert.strictEqual(ctx.log.length, n2); assert.strictEqual(sch.state.tool, "select");
+  // End (finishInteractive) with no arc yet commits nothing and ends the tool
+  const n2 = ctx.log.length; assert.ok(sch.onKey("End", {}, ctx)); assert.strictEqual(ctx.log.length, n2); assert.strictEqual(sch.state.tool, "select");
   sch.actions.drawArcCenter.run(ctx); sch.onActivate("select", ctx);   // leave the remembered mode at its default
 });
 
-test("lines (I): KiCad's drawLines — one SCH_LINE per segment on the notes layer, a double click finishes, Enter too, a lone point is dropped", () => {
+test("lines (I): KiCad's drawLines — one SCH_LINE per segment on the notes layer, a double click finishes, End too, a lone point is dropped", () => {
   sch.setLineMode(ctx, "90");
   assert.ok(sch.onKey("i", {}, ctx)); assert.strictEqual(sch.state.tool, "lines"); _.cancelWire(ctx);
   for (const p of [[25.4, 25.4], [38.1, 25.4], [38.1, 38.1], [50.8, 38.1]]) sch.onPointerDown(ev(), p, ctx);
@@ -479,11 +485,11 @@ test("lines (I): KiCad's drawLines — one SCH_LINE per segment on the notes lay
   assert.deepStrictEqual(c.changes.map((x) => ptsOf(fragItem(x))), [[[25.4, 25.4], [38.1, 25.4]], [[38.1, 25.4], [38.1, 38.1]], [[38.1, 38.1], [50.8, 38.1]]]);
   let n = fragItem(c.changes[0]); assert.deepStrictEqual(n.slice(0, 3), ["polyline", ["pts", ["xy", 25.4, 25.4], ["xy", 38.1, 25.4]], STROKE0]);
   assert.strictEqual(sch.state.wire, null); assert.strictEqual(sch.state.tool, "lines");
-  sch.onPointerDown(ev(), [63.5, 25.4], ctx); sch.onPointerDown(ev(), [76.2, 25.4], ctx); assert.ok(sch.onKey("Enter", {}, ctx));
-  c = lastCommit(ctx); n = fragItem(c.changes[0]); assert.deepStrictEqual(ptsOf(n), [[63.5, 25.4], [76.2, 25.4]], "Enter finishes a two-point line");
+  sch.onPointerDown(ev(), [63.5, 25.4], ctx); sch.onPointerDown(ev(), [76.2, 25.4], ctx); assert.ok(sch.onKey("End", {}, ctx));
+  c = lastCommit(ctx); n = fragItem(c.changes[0]); assert.deepStrictEqual(ptsOf(n), [[63.5, 25.4], [76.2, 25.4]], "End finishes a two-point line");
   sch.onPointerDown(ev(), [88.9, 25.4], ctx); sch.onPointerDown(ev(), [88.9, 30], ctx); sch.onPointerDown(ev(), [76.2, 25.4], ctx);
   assert.strictEqual(sch.state.wire, null, "a line ends by itself on another graphic line (IsTerminalPoint, LAYER_NOTES)");
-  const before = ctx.log.length; sch.onPointerDown(ev(), [101.6, 25.4], ctx); assert.ok(sch.onKey("Enter", {}, ctx));
+  const before = ctx.log.length; sch.onPointerDown(ev(), [101.6, 25.4], ctx); assert.ok(sch.onKey("End", {}, ctx));
   assert.strictEqual(ctx.log.length, before); assert.strictEqual(sch.state.wire, null);
 });
 
@@ -511,7 +517,8 @@ test("directive label: the netclass name from the prompt lands as (netclass_flag
   const n = fragItem(c.changes[0]);
   assert.deepStrictEqual(n.slice(0, 7), ["netclass_flag", "", ["length", 2.54], ["shape", "round"], ["at", 152.4, 139.7, 0], ["fields_autoplaced", "yes"], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "left", "bottom"]]]);
   assert.strictEqual(n[7][0], "uuid");
-  assert.deepStrictEqual(n[8], ["property", "Netclass", "Power", ["at", 153.0985, 137.16, 0], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "left", "bottom"]]]);
+  // saveField: (show_name …) and (do_not_autoplace …) always, before the effects
+  assert.deepStrictEqual(n[8], ["property", "Netclass", "Power", ["at", 153.0985, 137.16, 0], ["show_name", "no"], ["do_not_autoplace", "no"], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "left", "bottom"]]]);
   assert.strictEqual(n.length, 9);
   const it = doc.items.get(c.changes[0].id); assert.ok(it.geom.some((g) => g.t === "text" && g.text === "Power")); assert.ok(it.geom.some((g) => g.t === "circle"));
   assert.strictEqual(sch.state.sel, it.id);
@@ -526,7 +533,7 @@ test("delete tool: clicks remove wires (with the junction they alone justified),
   sch.onActivate("delete", ctx); assert.strictEqual(sch.state.tool, "delete");
   sch.onPointerMove(ev(), [70, 63.55], ctx); assert.strictEqual(sch.state.hover, "w2", "hover shows what the click removes");
   assert.ok(sch.onPointerDown(ev(), [70, 63.55], ctx));
-  let c = lastCommit(ctx); assert.strictEqual(c.label, "delete");
+  let c = lastCommit(ctx); assert.strictEqual(c.label, "Delete");
   assert.deepStrictEqual(c.changes.map((x) => [x.kind, x.id]).sort(), [["REMOVED", "j1"], ["REMOVED", "w2"]], "j1 only joined w1/w2/w3 at a T");
   assert.ok(/\(wire \(pts \(xy 63\.5 63\.5\) \(xy 76\.2 63\.5\)\)/.test(c.before[c.changes.findIndex((x) => x.id === "w2")]), "commit saw the untouched original for its undo record");
   assert.ok(!doc.items.has("w2") && !doc.items.has("j1"));
@@ -552,15 +559,15 @@ function dragItem(c, item, from, to) { assert.ok(_.beginDrag(c, item, from, true
 const ofType = (c, t) => c.changes.filter((x) => x.typeName === t);
 const linesOf = (c, kind) => ofType(c, "SCH_LINE").filter((x) => x.kind === kind).map((x) => ptsOf(fragItem(x)));
 
-test("bendPath: 90° keeps the wire on its axis and adds the perpendicular bend; free stretches", () => {
-  assert.deepStrictEqual(_.bendPath([0, 0], [10, 0], [10, 5], "90"), [[0, 0], [10, 0], [10, 5]]);
-  assert.deepStrictEqual(_.bendPath([0, 0], [10, 0], [15, 5], "90"), [[0, 0], [15, 0], [15, 5]]);
-  assert.deepStrictEqual(_.bendPath([0, 0], [10, 0], [0, 5], "90"), [[0, 0], [0, 5]], "collapsed run leaves just the bend");
-  assert.deepStrictEqual(_.bendPath([0, 0], [10, 0], [12, 0], "90"), [[0, 0], [12, 0]], "on-axis drag just stretches");
-  assert.deepStrictEqual(_.bendPath([0, 0], [0, 10], [5, 15], "90"), [[0, 0], [0, 15], [5, 15]]);
-  assert.deepStrictEqual(_.bendPath([0, 0], [10, 0], [15, 5], "free"), [[0, 0], [15, 5]]);
-  assert.deepStrictEqual(_.bendPath([0, 0], [10, 10], [15, 5], "90"), [[0, 0], [15, 5]], "a diagonal wire stretches");
-  assert.deepStrictEqual(_.bendPath([0, 0], [10, 0], [15, 5], "45"), [[0, 0], [10, 0], [15, 5]], "45°: the jog leaves at 45°");
+test("dragging a no-connect from a pin leaves a wire to the pin", () => {
+  const { d, c } = fresh(), from = [25.4, 104.14], to = [30.48, 104.14];
+  const flag = K.createItem(d, K.parse('(no_connect (at 25.4 104.14) (uuid "nc-drag"))'));
+  sch.state.cursor = from;
+  assert.ok(sch.onKey("g", {}, c));
+  _.moveDrag(c, to); _.endDrag(c, true);
+  const edit = lastCommit(c);
+  assert.deepStrictEqual(linesOf(edit, "ADDED"), [[from, to]]);
+  assert.deepStrictEqual(atOf(d.items.get(flag.id).node).slice(0, 2), to);
 });
 
 test("pin on pin (the GND case): dragging the symbol away spawns a wire between the two pins", () => {
@@ -572,7 +579,7 @@ test("pin on pin (the GND case): dragging the symbol away spawns a wire between 
   assert.deepStrictEqual(sch.state.drag.preview, [{ kind: "wire", pts: [[25.4, 104.14], [25.4, 111.76]] }], "the stub is previewed while dragging");
   assert.deepStrictEqual(atOf(r2.node).slice(0, 2), [25.4, 115.57], "live preview moves the symbol");
   _.endDrag(c, true);
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "drag");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Drag");
   assert.ok(/\(at 25\.4 107\.95 0\)/.test(cm.before[cm.changes.findIndex((x) => x.id === r2.id)]), "original restored before commit (undo)");
   assert.deepStrictEqual(atOf(fragItem(cm.changes.find((x) => x.id === r2.id))).slice(0, 2), [25.4, 115.57]);
   assert.deepStrictEqual(linesOf(cm, "ADDED"), [[[25.4, 104.14], [25.4, 111.76]]]);
@@ -601,26 +608,27 @@ test("move (M) is KiCad's plain move: the symbol goes, the connection is left be
   assert.ok(_.beginDrag(c, r2, [25.4, 107.95], true)); _.moveDrag(c, [25.4, 115.57]);
   assert.deepStrictEqual(sch.state.drag.preview, []);
   _.endDrag(c, true);
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "move");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Move");
   assert.deepStrictEqual(cm.changes.map((x) => [x.kind, x.id]), [["MODIFIED", r2.id]]);
   assert.strictEqual(sch.state.dragMode, "move");
 });
 
-test("attached wire: 90° bends (wire stays on its axis + new bend segment), 45° jogs, free stretches diagonally", () => {
-  let { d, c } = fresh();
-  let w = addWire(d, [12.7, 96.52], [25.4, 96.52]);               // horizontal wire into R1 pin 1
-  let cm = dragItem(c, d.items.get("s1"), [25.4, 100.33], [38.1, 113.03]);
-  assert.deepStrictEqual(ptsOf(fragItem(cm.changes.find((x) => x.id === w.id))), [[12.7, 96.52], [38.1, 96.52]]);
-  assert.deepStrictEqual(linesOf(cm, "ADDED"), [[[38.1, 96.52], [38.1, 109.22]]]);
-  assert.strictEqual(ofType(cm, "SCH_JUNCTION").length, 0, "a corner needs no junction");
-  ({ d, c } = fresh()); w = addWire(d, [12.7, 96.52], [25.4, 96.52]);
-  sch.setLineMode(c, "45");
-  cm = dragItem(c, d.items.get("s1"), [25.4, 100.33], [38.1, 113.03]);
-  assert.deepStrictEqual(ptsOf(fragItem(cm.changes.find((x) => x.id === w.id))), [[12.7, 96.52], [25.4, 96.52]]);
-  assert.deepStrictEqual(linesOf(cm, "ADDED"), [[[25.4, 96.52], [38.1, 109.22]]]);
-  ({ d, c } = fresh()); w = addWire(d, [12.7, 96.52], [25.4, 96.52]);
+test("attached wire: 90° and 45° bend one grid before the moved pin (orthoLineDrag), free stretches diagonally", () => {
+  // SCH_MOVE_TOOL::orthoLineDrag: `a` runs from the far end along the old axis to one grid short of the moved end,
+  // `b` goes across by the move and the original wire is what is left at the pin
+  for (const mode of ["90", "45"]) {
+    const { d, c } = fresh();
+    const w = addWire(d, [12.7, 96.52], [25.4, 96.52]);             // horizontal wire into R1 pin 1
+    sch.setLineMode(c, mode);
+    const cm = dragItem(c, d.items.get("s1"), [25.4, 100.33], [38.1, 113.03]);
+    assert.deepStrictEqual(ptsOf(fragItem(cm.changes.find((x) => x.id === w.id))), [[36.83, 109.22], [38.1, 109.22]], mode);
+    assert.deepStrictEqual(linesOf(cm, "ADDED").map((l) => JSON.stringify(l)).sort(), [[[36.83, 96.52], [12.7, 96.52]], [[36.83, 109.22], [36.83, 96.52]]].map((l) => JSON.stringify(l)).sort(), mode);
+    assert.strictEqual(ofType(cm, "SCH_JUNCTION").length, 0, "a corner needs no junction");
+    sch.setLineMode(c, "90");
+  }
+  const { d, c } = fresh(), w = addWire(d, [12.7, 96.52], [25.4, 96.52]);
   sch.setLineMode(c, "free");
-  cm = dragItem(c, d.items.get("s1"), [25.4, 100.33], [38.1, 113.03]);
+  const cm = dragItem(c, d.items.get("s1"), [25.4, 100.33], [38.1, 113.03]);
   assert.deepStrictEqual(ptsOf(fragItem(cm.changes.find((x) => x.id === w.id))), [[12.7, 96.52], [38.1, 109.22]]);
   assert.strictEqual(linesOf(cm, "ADDED").length, 0);
   assert.strictEqual(sch.cycleLineMode(c), "90");
@@ -680,7 +688,7 @@ test("drag (G) of a wire segment: attached ends stretch, riders come along, Esca
   assert.deepStrictEqual(ptsOf(d2.items.get("w6").node), [[139.7, 50.8], [139.7, 63.5]], "…and the attached end springs back");
   assert.ok(sch.onKey("g", {}, c2));
   _.endDrag(c2, true);
-  const c = lastCommit(c2); assert.strictEqual(c.label, "drag");
+  const c = lastCommit(c2); assert.strictEqual(c.label, "Drag");
   assert.ok(/\(xy 127 50\.8\)/.test(c.before[c.changes.findIndex((x) => x.id === "w5")]), "originals restored before commit, so undo is right");
   const w5 = fragItem(c.changes.find((x) => x.id === "w5")), w6 = fragItem(c.changes.find((x) => x.id === "w6"));
   assert.deepStrictEqual(ptsOf(w5), [[127, 53.34], [139.7, 53.34]]); assert.deepStrictEqual(ptsOf(w6), [[139.7, 53.34], [139.7, 63.5]]);
@@ -780,10 +788,30 @@ test("table: SCH_DRAWING_TOOLS::DrawTable sizes rows and columns from the drag; 
   assert.deepStrictEqual(_.drawTableSize([10, 10], [0, 0], 1.27), { rows: 1, cols: 1, cw: 6.35, ch: 2.54 });
   assert.deepStrictEqual(_.drawTableSize([0, 0], [60, 8], 1.27), { rows: 3, cols: 3, cw: 20.32, ch: 2.54 });
   assert.deepStrictEqual(kid(_.drawTableNode([0, 0], [60, 8], 1.27), "column_widths"), ["column_widths", 20.32, 20.32, 20.32]);
+  // a non-square grid: columns round to gridSize.x, rows to gridSize.y (at least 2 Y steps)
+  assert.deepStrictEqual(_.drawTableSize([0, 0], [60, 8], 1.27, 1.27, 2.54), { rows: 3, cols: 3, cw: 20.32, ch: 5.08 });
+  assert.deepStrictEqual(kid(_.drawTableNode([0, 0], [60, 8], 1.27, 1.27, 2.54), "row_heights"), ["row_heights", 5.08, 5.08, 5.08]);
   // the dialog decides when the editor provides it: Cancel adds nothing
   const before = c.log.length; globalThis.CollabTableCells = { newSchTableDialog(ctx, node, done) { assert.strictEqual(node[0], "table"); done(null); return true; } };
   try { sch.onPointerDown(ev(), [10.16, 10.16], c); sch.onPointerDown(ev(), [20.32, 20.32], c); } finally { delete globalThis.CollabTableCells; }
   assert.strictEqual(c.log.length, before, "Cancel places nothing"); assert.strictEqual(sch.state.draw, null);
+});
+
+test("sizeSheet on a non-square grid, and a new sheet's border width from default_line_thickness", () => {
+  // GetNearestGridPosition and the minimum-size bump step each axis by its own grid size
+  assert.deepStrictEqual(_.sheetCorner([0, 0], [20, 5.8], 1.27), [20.32, 6.35]);
+  assert.deepStrictEqual(_.sheetCorner([0, 0], [20, 5.8], 1.27, 2.54), [20.32, 5.08]);
+  assert.deepStrictEqual(_.sheetCorner([0, 0], [1, 1], 1.27, 2.54), [12.7, 5.08], "the minimum height rounds up by one Y step");
+  const width = (n) => kid(kid(n, "stroke"), "width")[1], fieldY = (n, f) => atOf(kids(n, "property").find((p) => str(p[1]) === f))[1];
+  let n = _.sheetNode([0, 0], [25.4, 12.7], "S", "s.kicad_sch");
+  assert.strictEqual(width(n), 0.1524, "6 mil by default"); assert.strictEqual(fieldY(n, "Sheetname"), -_.SHEET_NAME_OFF);
+  sch.state.defaultLineThickness = 20;
+  try {
+    n = _.sheetNode([0, 0], [25.4, 12.7], "S", "s.kicad_sch");
+    assert.strictEqual(width(n), 0.508, "SetBorderWidth( MilsToIU( 20 ) )");
+    assert.strictEqual(fieldY(n, "Sheetname"), -0.8894, "KiROUND( pen / 2 ) + 4 IU + 0.5 text size above");
+    assert.strictEqual(fieldY(n, "Sheetfile"), 13.4624, "and 0.4 text size below");
+  } finally { sch.state.defaultLineThickness = undefined; }
 });
 
 test("table rotate: SCH_TABLE::Rotate turns every cell about the pivot, swaps the text angle, then Normalize; mirror leaves it alone", () => {
@@ -819,7 +847,7 @@ test("bezier: start, control 1, end, then the far handle (BEZIER_GEOM_MANAGER); 
   const dm = dragItem(c, it, [25.4, 50.8], [38.1, 50.8]); assert.deepStrictEqual(ptsOf(fragItem(dm.changes[0]))[0], [38.1, 50.8], "drags by its points");
 });
 
-test("polygon: points close back onto the first one (the file repeats it); Enter closes too; fewer than three points is nothing", () => {
+test("polygon: points close back onto the first one (the file repeats it); End closes too; fewer than three points is nothing", () => {
   const { d, c } = fresh();
   sch.onActivate("polygon", c);
   for (const p of [[25.4, 25.4], [38.1, 25.4], [38.1, 38.1]]) sch.onPointerDown(ev(), p, c);
@@ -829,8 +857,8 @@ test("polygon: points close back onto the first one (the file repeats it); Enter
   assert.deepStrictEqual(n.slice(0, 4), ["polyline", ["pts", ["xy", 25.4, 25.4], ["xy", 38.1, 25.4], ["xy", 38.1, 38.1], ["xy", 25.4, 25.4]], STROKE0, FILL_NONE]); assert.strictEqual(n[4][0], "uuid");
   assert.strictEqual(d.items.get(cm.changes[0].id).kind, "polyline"); assert.strictEqual(sch.state.draw, null); assert.strictEqual(sch.state.tool, "polygon");
   for (const p of [[50.8, 25.4], [63.5, 25.4], [63.5, 38.1], [50.8, 38.1]]) sch.onPointerDown(ev(), p, c);
-  assert.ok(sch.onKey("Enter", {}, c)); n = fragItem(lastCommit(c).changes[0]); assert.strictEqual(ptsOf(n).length, 5); assert.deepStrictEqual(ptsOf(n)[4], [50.8, 25.4]);
-  const before = c.log.length; sch.onPointerDown(ev(), [76.2, 25.4], c); sch.onPointerDown(ev(), [88.9, 25.4], c); assert.ok(sch.onKey("Enter", {}, c));
+  assert.ok(sch.onKey("End", {}, c)); n = fragItem(lastCommit(c).changes[0]); assert.strictEqual(ptsOf(n).length, 5); assert.deepStrictEqual(ptsOf(n)[4], [50.8, 25.4]);
+  const before = c.log.length; sch.onPointerDown(ev(), [76.2, 25.4], c); sch.onPointerDown(ev(), [88.9, 25.4], c); assert.ok(sch.onKey("End", {}, c));
   assert.strictEqual(c.log.length, before, "two points make no polygon"); assert.strictEqual(sch.state.draw, null);
 });
 
@@ -838,8 +866,8 @@ test("rule area: a closed polygon as (rule_area (polyline …)) — dashed, the 
   const { d, c } = fresh();
   sch.onActivate("rulearea", c);
   for (const p of [[152.4, 25.4], [165.1, 25.4], [165.1, 38.1], [152.4, 38.1]]) sch.onPointerDown(ev(), p, c);
-  sch.onPointerDown(ev(), [152.4, 38.1], c);                         // a click on the last point ends it
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "rule area"); assert.strictEqual(cm.changes[0].typeName, "SCH_RULE_AREA"); assert.strictEqual(cm.changes[0].kind, "ADDED");
+  sch.onPointerDown(ev(), [152.4, 25.4], c);                         // a click back on the first corner ends it (NewPointClosesOutline)
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Draw Rule Area"); assert.strictEqual(cm.changes[0].typeName, "SCH_RULE_AREA"); assert.strictEqual(cm.changes[0].kind, "ADDED");
   const n = fragItem(cm.changes[0]);
   assert.deepStrictEqual(n.slice(0, 5), ["rule_area", ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"], ["dnp", "no"]]);
   const pl = n[5]; assert.strictEqual(n.length, 6);
@@ -861,7 +889,7 @@ test("image: the picked file rides on the cursor and lands as (image (at) (uuid)
   assert.ok(sch.state.carry && sch.state.carry.kind === "image"); assert.deepStrictEqual(sch.state.carry.size.map((v) => +v.toFixed(4)), [0.0847, 0.0847], "1 px at 300 PPI");
   sch.onPointerMove(ev(), [50.9, 76.1], c); assert.deepStrictEqual(atOf(sch.state.carry.node).slice(0, 2), [50.8, 76.2]);
   assert.ok(sch.onPointerDown(ev(), [50.9, 76.1], c));
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "image"); assert.strictEqual(cm.changes[0].typeName, "SCH_BITMAP");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Place Image"); assert.strictEqual(cm.changes[0].typeName, "SCH_BITMAP");
   const n = fragItem(cm.changes[0]);
   assert.deepStrictEqual(n.slice(0, 2), ["image", ["at", 50.8, 76.2]]); assert.strictEqual(n[2][0], "uuid"); assert.strictEqual(n[3][0], "data"); assert.strictEqual(n.length, 4);
   assert.strictEqual(kid(n, "scale"), null, "scale 1 is not written (saveBitmap)");
@@ -922,7 +950,7 @@ test("multi-item drag: an array moves together — the wire between two moved pi
   assert.deepStrictEqual(ptsOf(between.node), [[165.1, 105.41], [165.1, 123.19]], "live preview moves the spanning wire whole");
   assert.deepStrictEqual(ptsOf(feed.node), [[139.7, 97.79], [165.1, 97.79]], "the feed stretches on its axis");
   _.endDrag(c, true);
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "drag");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Drag");
   assert.deepStrictEqual(Object.fromEntries(cm.changes.map((x) => [x.id, x.kind])), { [ra.id]: "MODIFIED", [rb.id]: "MODIFIED", [between.id]: "MODIFIED", [feed.id]: "MODIFIED" });
   assert.deepStrictEqual(atOf(fragItem(cm.changes.find((x) => x.id === rb.id))).slice(0, 2), [165.1, 127]);
   assert.deepStrictEqual(ptsOf(fragItem(cm.changes.find((x) => x.id === between.id))), [[165.1, 105.41], [165.1, 123.19]]);
@@ -978,7 +1006,7 @@ test("copy: the desktop's clipboard format — (lib_symbols …) then the items,
   const trees = K.parseAll(text); assert.deepStrictEqual(trees.map((t) => t[0]), ["lib_symbols", "symbol", "wire", "label"]);
   assert.strictEqual(K.uuidOf(trees[1]), "s1", "copied items keep their identity on the clipboard (paste renews it)");
   const wrapped = sch.clipboardText(d, [d.items.get("l1")], { wrap: true });
-  assert.ok(/^\(kicad_sch \(version 20250114\) \(generator "kicad-collab-web"\) \(generator_version "9\.0"\)\n\(label "NETA"/.test(wrapped), wrapped);
+  assert.ok(wrapped.startsWith(`(kicad_sch (version ${SCH_VERSION}) (generator "eeschema") (generator_version "${GENERATOR_VERSION}")\n(label "NETA"`), wrapped);
   assert.deepStrictEqual(K.parseDoc(wrapped).items.get("l1").kind, "label");
   const parsed = sch.parseClipboard(text); assert.strictEqual(parsed.nodes.length, 3); assert.strictEqual(parsed.libs.length, 1);
   assert.strictEqual(sch.parseClipboard("hello world"), null); assert.strictEqual(sch.parseClipboard(""), null);
@@ -991,10 +1019,10 @@ test("paste: fresh uuids, no instances, offset to the snapped cursor, junction c
   const { d, c } = fresh(); sch.state.annotateAuto = true;
   c.clip = cs.clip; c.cursor = [101.7, 127.1]; const before = d.items.size;
   assert.ok(sch.runAction("paste", c));
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "paste");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Paste");
   const added = cm.changes.filter((x) => x.kind === "ADDED"); assert.strictEqual(added.length, 3); assert.strictEqual(d.items.size, before + 3);
   const sym = added.find((x) => x.typeName === "SCH_SYMBOL"), sn = fragItem(sym);
-  assert.notStrictEqual(sym.id, "s1"); assert.ok(kids(sn, "pin").every((p) => !["p1", "p2"].includes(K.uuidOf(p))), "pins renewed"); assert.strictEqual(kid(sn, "instances"), null);
+  assert.notStrictEqual(sym.id, "s1"); assert.ok(kids(sn, "pin").every((p) => !["p1", "p2"].includes(K.uuidOf(p))), "pins renewed"); { const paths = kids(kid(kid(sn, "instances"), "project"), "path"); assert.strictEqual(paths.length, 1, "updatePastedSymbol: one instance for the paste path"); assert.strictEqual(paths[0][1], "/root-uuid", "this sheet's path"); }
   assert.deepStrictEqual(atOf(sn).slice(0, 2), [101.6, 127], "the symbol's anchor lands on the snapped cursor");
   assert.strictEqual(kids(sn, "property")[0][2], "R2", "R1 already lives on the sheet: automatic annotation (on by default) picks the next free number");
   assert.ok(sym.sexpr.includes("(lib_symbols (symbol \"Device:R"), "fragment embeds the library symbol");
@@ -1013,7 +1041,7 @@ test("paste: fresh uuids, no instances, offset to the snapped cursor, junction c
   // a (kicad_sch …) document pastes too; garbage does not
   const { d: d4, c: c4 } = fresh(); c4.clip = sch.clipboardText(src, [src.items.get("l1")], { wrap: true }); c4.cursor = [10, 10];
   assert.ok(sch.runAction("paste", c4)); assert.strictEqual(fragItem(lastCommit(c4).changes[0])[1], "NETA");
-  c4.clip = "not a schematic"; c4.toasts.length = 0; const n4 = c4.log.length; assert.strictEqual(sch.runAction("paste", c4), false); assert.strictEqual(c4.log.length, n4); assert.ok(c4.toasts.some((m) => /no schematic items/.test(m)));
+  c4.clip = "not a schematic"; assert.strictEqual(sch.runAction("paste", c4), true); { const t4 = lastCommit(c4).changes; assert.deepStrictEqual(t4.map((x) => [x.kind, x.typeName]), [["ADDED", "SCH_TEXT"]], "plain text is pasted as a text item"); assert.strictEqual(fragItem(t4[0])[1], "not a schematic"); }
   // pasteSpecial keeps annotations; automatic annotation numbers the copy instead of R?
   const { c: c5 } = fresh(); c5.clip = cs.clip; c5.cursor = [10, 10]; assert.ok(sch.runAction("pasteSpecial", c5));
   assert.strictEqual(kids(fragItem(lastCommit(c5).changes.find((x) => x.typeName === "SCH_SYMBOL")), "property")[0][2], "R1");
@@ -1028,32 +1056,43 @@ test("cut removes the selection (with junction cleanup) after copying it; duplic
   c.selection = new Set(["w1", "w2"]);
   assert.ok(sch.runAction("cut", c));
   assert.ok(c.clip.includes("(wire (pts (xy 50.8 63.5)"));
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "cut");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Delete");
   assert.deepStrictEqual(cm.changes.map((x) => [x.kind, x.id]).sort(), [["REMOVED", "j1"], ["REMOVED", "w1"], ["REMOVED", "w2"]].sort(), "j1 only marked the T");
   assert.ok(!d.items.has("w1") && !d.items.has("j1")); assert.deepStrictEqual(c.lastSelection, []);
   const { d: d2, c: c2 } = fresh();
   c2.selection = new Set(["s1", "l1"]); c2.cursor = [76.2, 127];
   assert.ok(sch.runAction("duplicate", c2));
-  const dm = lastCommit(c2); assert.strictEqual(dm.label, "duplicate"); assert.strictEqual(dm.changes.filter((x) => x.kind === "ADDED").length, 2);
-  assert.deepStrictEqual(atOf(fragItem(dm.changes.find((x) => x.typeName === "SCH_SYMBOL"))).slice(0, 2), [76.2, 127]); assert.strictEqual(d2.items.size, 11);
+  const dm = lastCommit(c2); assert.strictEqual(dm.label, "Paste"); assert.strictEqual(dm.changes.filter((x) => x.kind === "ADDED").length, 2);
+  assert.deepStrictEqual(atOf(fragItem(dm.changes.find((x) => x.typeName === "SCH_SYMBOL"))).slice(0, 2), [76.2, 123.19], "the connection point nearest the cursor (pin 2) lands on it"); assert.strictEqual(d2.items.size, 11);
   c2.selection.clear(); c2.selected = { id: "s1" }; assert.ok(sch.runAction("duplicate", c2));
   const one = fragItem(lastCommit(c2).changes.find((x) => x.typeName === "SCH_SYMBOL"));
   assert.notStrictEqual(kids(one, "property")[0][2], "R1", "a duplicated symbol never repeats its reference (Paste's UNIQUE_ANNOTATIONS)");
   assert.strictEqual(kids(one, "property")[0][2], "R3");
   sch.onActivate("select", c2);
-  c2.selected = null; c2.selection = new Set(["s1", "l1"]); assert.ok(sch.runAction("copyAsText", c2)); assert.strictEqual(c2.clip, "R1 10k\nNETA");
+  c2.selected = null; c2.selection = new Set(["s1", "l1"]); assert.ok(sch.runAction("copyAsText", c2)); assert.strictEqual(c2.clip, "NETA", "GetSchItemAsText: a symbol gives nothing");
 });
 
-test("select connection (Ctrl+4): the whole net of the selection, or of what is under the cursor; Tab walks it", () => {
+test("select connection (Ctrl+4) grows in stages (to the junctions, to the pins, the whole net) from the selection or the cursor; Tab walks the highlighted net", () => {
   const { c } = fresh();
   sch.select("w1");
+  // SCH_SELECTION_TOOL::SelectConnection: STOP_AT_JUNCTION adds nothing new to w1 (it ends on the junction), so STOP_AT_PIN runs
+  assert.ok(sch.runAction("selectConnection", c)); assert.deepStrictEqual(c.lastSelection.slice().sort(), ["j1", "w1", "w2", "w3"]);
+  // pressed again: the first two stages add nothing new, STOP_NEVER takes the whole net (the label on the wire too)
+  sch.select(null); c.selection = new Set(["j1", "w1", "w2", "w3"]);
   assert.ok(sch.runAction("selectConnection", c)); assert.deepStrictEqual(c.lastSelection.slice().sort(), ["j1", "l1", "w1", "w2", "w3"]);
   c.selection.clear(); c.selected = null; sch.select(null); c.cursor = [70, 63.55];
-  assert.ok(sch.runAction("selectConnection", c)); assert.deepStrictEqual(c.lastSelection.slice().sort(), ["j1", "l1", "w1", "w2", "w3"]);
+  assert.ok(sch.runAction("selectConnection", c)); assert.deepStrictEqual(c.lastSelection.slice().sort(), ["j1", "w1", "w2", "w3"], "the hover selection grows the same way");
   c.cursor = [200, 200]; c.selection.clear(); c.selected = null; assert.strictEqual(sch.runAction("selectConnection", c), false);
-  c.selection = new Set(["w1"]); assert.ok(sch.runAction("nextNetItem", c)); assert.deepStrictEqual(c.lastSelection, ["w2"]);
-  assert.ok(sch.runAction("previousNetItem", c)); assert.deepStrictEqual(c.lastSelection, ["w1"]);
+  // SelectNext / SelectPrevious: only while the selected item is on the highlighted net
+  c.selection = new Set(["w1"]); sch.state.highlight = null;
+  assert.strictEqual(sch.runAction("nextNetItem", c), false, "no net highlighted: nothing happens");
+  sch.state.highlight = new Set(["j1", "l1", "w1", "w2", "w3"]);
+  assert.ok(sch.runAction("nextNetItem", c)); const next = c.lastSelection[0]; assert.ok(next !== "w1" && sch.state.highlight.has(next));
+  c.selection = new Set([next]); assert.ok(sch.runAction("previousNetItem", c)); assert.deepStrictEqual(c.lastSelection, ["w1"]);
+  sch.state.highlight = null;
   c.cursor = [70, 63.55]; assert.ok(sch.runAction("selectNode", c)); assert.deepStrictEqual(c.lastSelection, ["w2"]);
+  c.cursor = [63.5, 63.5]; assert.ok(sch.runAction("selectNode", c)); assert.deepStrictEqual(c.lastSelection, ["j1"], "connectedTypes: a junction is picked too");
+  c.cursor = [57, 62.6]; assert.ok(sch.runAction("selectNode", c)); assert.deepStrictEqual(c.lastSelection, ["l1"], "and a label");
   assert.ok(sch.runAction("unselectAll", c)); assert.deepStrictEqual(c.lastSelection, []); assert.strictEqual(sch.state.sel, null);
 });
 
@@ -1068,7 +1107,7 @@ test("repeat last item (Insert): labels step their number and move by the repeat
   assert.deepStrictEqual([n[0], n[1], atOf(n)], ["label", "D1", [88.9, 91.44, 0]], "100 mil down, number + 1");
   assert.deepStrictEqual(c.lastSelection, [lastCommit(c).changes[0].id]);
   sch.runAction("repeatLast", c); n = fragItem(lastCommit(c).changes[0]); assert.deepStrictEqual([n[1], atOf(n)[1]], ["D2", 93.98], "repeats chain");
-  sch.onActivate("wire", c); sch.onPointerDown(ev(), [152.4, 25.4], c); sch.onPointerDown(ev(), [165.1, 25.4], c); sch.onPointerMove(ev(), [165.1, 38.1], c); sch.onKey("Enter", {}, c); sch.onActivate("select", c);
+  sch.onActivate("wire", c); sch.onPointerDown(ev(), [152.4, 25.4], c); sch.onPointerDown(ev(), [165.1, 25.4], c); sch.onPointerMove(ev(), [165.1, 38.1], c); sch.onKey("End", {}, c); sch.onActivate("select", c);
   assert.ok(sch.runAction("repeatLast", c), "the whole wire is repeated, every segment"); 
   assert.deepStrictEqual(lastCommit(c).changes.slice(0, 2).map((x) => [fragItem(x)[0], ptsOf(fragItem(x))]), [["wire", [[152.4, 27.94], [165.1, 27.94]]], ["wire", [[165.1, 27.94], [165.1, 40.64]]]]);
   // the copy lands across the original's vertical leg: AddJunctionsIfNeeded breaks it, CleanUp merges the overlap
@@ -1114,35 +1153,35 @@ test("type conversions: label ↔ global ↔ hierarchical ↔ text ↔ text box 
 
 test("autoplace fields (O): AUTOPLACER's side choice, 50 mil rounding and justification; (fields_autoplaced yes) lands before the uuid", () => {
   const { d, c } = fresh();
-  assert.deepStrictEqual(_.bodyBox(d, d.items.get("s1")), [24.384, 97.79, 26.416, 102.87], "the R body, pins excluded (their roots are inside it)");
+  assert.deepStrictEqual(_.bodyBox(d, d.items.get("s1")), [24.257, 97.663, 26.543, 102.997], "the R body with half its 10 mil outline (SCH_SHAPE::GetBoundingBox), pins excluded (their roots are inside it)");
   assert.deepStrictEqual(_.symbolPins(d, d.items.get("s1")).map((p) => [p.number, p.side, p.type, p.x, p.y]), [["1", "top", "passive", 25.4, 96.52], ["2", "bottom", "passive", 25.4, 104.14]]);
   const ext = _.fieldExtent(["property", "Reference", "R1", ["effects", ["font", ["size", 1.27, 1.27]]]]); assert.ok(ext.h > 1.27 && ext.h <= 2.54, "a 50 mil field takes one 100 mil row: " + ext.h);
   c.selected = { id: "s1" };
   assert.ok(sch.onKey("o", {}, c));
   const cm = lastCommit(c); assert.strictEqual(cm.label, "autoplace fields"); assert.strictEqual(cm.changes[0].kind, "MODIFIED");
   const n = fragItem(cm.changes[0]), props = kids(n, "property");
-  assert.deepStrictEqual(atOf(props[0]), [27.94, 99.06, 0], "Reference: right of the body (no pins there), rounded up to the 50 mil grid, top row");
-  assert.deepStrictEqual(atOf(props[1]), [27.94, 101.6, 0], "Value on the next row");
+  assert.deepStrictEqual(atOf(props[0]), [27.94, 99.0599, 0], "Reference: right of the body (no pins there), x rounded up to the 50 mil grid, top row (fieldVPlacement's integer halves of an odd field height lose 1 IU)");
+  assert.deepStrictEqual(atOf(props[1]), [27.94, 101.5999, 0], "Value on the next row");
   assert.deepStrictEqual(kid(kid(props[0], "effects"), "justify"), ["justify", "left"]); assert.deepStrictEqual(kid(kid(props[1], "effects"), "justify"), ["justify", "left"]);
   assert.deepStrictEqual(atOf(props[2]).slice(0, 2), [23.622, 100.33], "hidden fields stay put");
   const ui = n.findIndex((x) => Array.isArray(x) && x[0] === "uuid"); assert.deepStrictEqual(n[ui - 1], ["fields_autoplaced", "yes"]);
   assert.strictEqual(fragItem(cm.changes[0])[0], "symbol");
   // a symbol turned 90° stores vertical field angles (they display horizontally); a Y-mirrored one stores the flipped justify
-  const r90 = K.createItem(d, _.symbolNode(d, "Device:R", [76.2, 25.4], 90, "")), m = _.autoplaceNode(d, r90);
+  const r90 = K.createItem(d, _.symbolNode(d, "Device:R", [76.2, 25.4], 90, "")), m = _.autoplaceNode(d, r90, { manual: true });
   assert.strictEqual(atOf(kids(m, "property")[0])[2], 90); assert.ok(atOf(kids(m, "property")[0])[1] < 25.4 - 1.5, "fields above a horizontal resistor (top side has no pins)");
-  const my = K.createItem(d, _.symbolNode(d, "Device:R", [101.6, 25.4], 0, "y")), mn = _.autoplaceNode(d, my);
+  const my = K.createItem(d, _.symbolNode(d, "Device:R", [101.6, 25.4], 0, "y")), mn = _.autoplaceNode(d, my, { manual: true });
   assert.deepStrictEqual(kid(kid(kids(mn, "property")[0], "effects"), "justify"), ["justify", "right"], "stored right so the mirrored symbol renders it left-justified");
-  assert.deepStrictEqual(atOf(kids(mn, "property")[0]).slice(0, 2), [104.14, 24.13]);
+  assert.deepStrictEqual(atOf(kids(mn, "property")[0]).slice(0, 2), [104.14, 24.1299]);
   // power symbols: the hidden pin counts, so GND (pin above its bars) gets its value below and VCC (pin below its bar) above, centred; a wire in the way pushes fields to another side
   d.lib.set("power:GND", K.parse(LIB_SYM("power:GND", "#PWR", "(power)")));
   d.lib.set("power:VCC", K.parse(LIB_SYM("power:VCC", "#PWR", "(power)").replace("(xy 0 0) (xy 0 -1.27) (xy 1.27 -1.27) (xy 0 -2.54) (xy -1.27 -1.27) (xy 0 -1.27)", "(xy 0 0) (xy 0 1.27) (xy 1.27 1.27) (xy 0 2.54) (xy -1.27 1.27) (xy 0 1.27)").replace("(at 0 0 270)", "(at 0 0 90)")));
-  const g = K.createItem(d, _.symbolNode(d, "power:GND", [127, 50.8], 0, "")), gn = _.autoplaceNode(d, g);
+  const g = K.createItem(d, _.symbolNode(d, "power:GND", [127, 50.8], 0, "")), gn = _.autoplaceNode(d, g, { manual: true });
   assert.deepStrictEqual(atOf(kids(gn, "property")[1]), [127, 55.88, 0], "GND's value sits below the bars (body bottom 53.34 + 15 mil, first row, rounded up)");
   assert.deepStrictEqual(kid(kid(kids(gn, "property")[1], "effects"), "justify"), null, "centred (no justify token)");
-  const v = K.createItem(d, _.symbolNode(d, "power:VCC", [139.7, 50.8], 0, "")), vn = _.autoplaceNode(d, v);
+  const v = K.createItem(d, _.symbolNode(d, "power:VCC", [139.7, 50.8], 0, "")), vn = _.autoplaceNode(d, v, { manual: true });
   assert.deepStrictEqual(atOf(kids(vn, "property")[1]), [139.7, 45.72, 0], "VCC's value sits above its bar (body top 48.26 - 15 mil, rounded down)");
   K.createItem(d, _.lineNode("wire", [27.94, 96.52], [40.64, 96.52])); K.createItem(d, _.lineNode("wire", [27.94, 101.6], [40.64, 101.6]));
-  const blocked = _.autoplaceNode(d, d.items.get("s1"));
+  const blocked = _.autoplaceNode(d, d.items.get("s1"), { manual: true });
   assert.ok(atOf(kids(blocked, "property")[0])[0] < 24.384, "wires on the right: the fields go left, right-justified: " + atOf(kids(blocked, "property")[0]));
   assert.deepStrictEqual(kid(kid(kids(blocked, "property")[0], "effects"), "justify"), ["justify", "right"]);
   c.selected = null; c.selection = new Set(["w1"]); assert.strictEqual(sch.runAction("autoplace", c), false);
@@ -1153,14 +1192,14 @@ test("annotate: X-then-Y numbering per prefix, incremental keeps existing refere
   const a = symAt(c, 76.2, 25.4), b = symAt(c, 50.8, 25.4), e = symAt(c, 63.5, 50.8), f = symAt(c, 63.5, 25.4);
   d.lib.set("power:GND", K.parse(LIB_SYM("power:GND", "#PWR", "(power)"))); const g = K.createItem(d, _.symbolNode(d, "power:GND", [10, 10], 0, ""));
   assert.deepStrictEqual([a.ref, g.ref], ["R?", "#PWR?"]);
-  assert.deepStrictEqual(_.splitRef("R12"), { prefix: "R", num: 12, isNew: false }); assert.deepStrictEqual(_.splitRef("U?"), { prefix: "U", num: -1, isNew: true }); assert.deepStrictEqual(_.splitRef("XYZ"), { prefix: "XYZ", num: -1, isNew: true });
+  assert.deepStrictEqual(_.splitRef("R12"), { prefix: "R", num: 12, numStr: "12", isNew: false }); assert.deepStrictEqual(_.splitRef("U?"), { prefix: "U", num: -1, numStr: "", isNew: true }); assert.deepStrictEqual(_.splitRef("XYZ"), { prefix: "XYZ", num: -1, numStr: "", isNew: true });
   assert.ok(sch.runAction("annotate", c));
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "annotate");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Annotate");
   const refOf = (id) => kids(d.items.get(id).node, "property")[0][2];
-  assert.deepStrictEqual([refOf("s1"), refOf(b.id), refOf(f.id), refOf(e.id), refOf(a.id), refOf(g.id)], ["R1", "R2", "R3", "R4", "R5", "#PWR1"], "left to right, then top to bottom");
-  assert.ok(cm.changes.every((x) => x.kind === "MODIFIED" && x.typeName === "SCH_SYMBOL") && cm.changes.length === 5);
-  assert.ok(c.toasts.some((m) => /Annotated 5 symbols/.test(m)));
-  assert.strictEqual(sch.runAction("annotate", c), true); assert.ok(c.toasts.some((m) => /Nothing to annotate/.test(m)));
+  assert.deepStrictEqual([refOf("s1"), refOf(b.id), refOf(f.id), refOf(e.id), refOf(a.id), refOf(g.id)], ["R1", "R2", "R3", "R4", "R5", "#PWR?"], "left to right, then top to bottom; power symbols are left alone (SYMBOL_FILTER_NON_POWER)");
+  assert.ok(cm.changes.every((x) => x.kind === "MODIFIED" && x.typeName === "SCH_SYMBOL") && cm.changes.length === 4);
+  assert.ok(!c.toasts.some((m) => /Annotated|Nothing to annotate/.test(m)), "KiCad reports in the dialog, not in a toast");
+  { const n = c.log.length; sch.runAction("annotate", c); assert.strictEqual(c.log.length, n, "nothing left to annotate: no commit"); }
   assert.ok(sch.runAction("annotate", c, { keep: false, order: "y" })); assert.deepStrictEqual([refOf(b.id), refOf(f.id), refOf(a.id), refOf(e.id), refOf("s1")], ["R1", "R2", "R3", "R4", "R5"], "top to bottom, then left to right");
   assert.ok(sch.runAction("clearAnnotation", c));
   assert.deepStrictEqual([refOf("s1"), refOf(a.id), refOf(g.id)], ["R?", "R?", "#PWR?"]);
@@ -1172,7 +1211,7 @@ test("annotate: X-then-Y numbering per prefix, incremental keeps existing refere
   assert.deepStrictEqual(sch.clearAnnotationChanges(d, new Set(["s1"])).map((x) => x.id), ["s1"]);
   // references used on the project's other sheets are skipped (one reference list over the whole hierarchy)
   assert.ok(sch.runAction("clearAnnotation", c)); assert.ok(sch.runAction("annotate", c, { reserved: ["R1", "R2", "R4", "#PWR1", "C1"] }));
-  assert.deepStrictEqual([refOf("s1"), refOf(b.id), refOf(f.id), refOf(g.id)], ["R3", "R5", "R6", "#PWR2"], "R1, R2, R4 and #PWR1 belong to another sheet");
+  assert.deepStrictEqual([refOf("s1"), refOf(b.id), refOf(f.id), refOf(g.id)], ["R3", "R5", "R6", "#PWR?"], "R1, R2 and R4 belong to another sheet");
 });
 
 test("paste modes (DIALOG_PASTE_SPECIAL): keep, remove, unique", () => {
@@ -1208,11 +1247,35 @@ test("annotate reset: units keep their packages unless Regroup symbol units is o
     (symbol "DUAL_1_1" (pin input line (at 0 0 0) (length 2.54) (name "A" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27))))))
     (symbol "DUAL_2_1" (pin input line (at 0 0 0) (length 2.54) (name "B" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))`));
   const withUnit = (it, u) => { kid(it.node, "unit")[1] = u; return it; };
-  // U7 unit A at the left, U9 unit B next to it: kept apart on a reset, packed into one with Regroup
-  const a = withUnit(place(c, "T:DUAL", [20.32, 76.2], "U7"), 1), b = withUnit(place(c, "T:DUAL", [40.64, 76.2], "U9"), 2);
-  const refs = (o) => { const ch = sch.annotateChanges(d, o); const r = (it) => { const x = ch.find((y) => y.id === it.id); return x ? kids(fragItem(x), "property")[0][2] : null; }; return [r(a), r(b)]; };
-  assert.deepStrictEqual(refs({ keep: false }), ["U1", "U2"]);
-  assert.deepStrictEqual(refs({ keep: false, regroup: true }), ["U1", "U1"]);
+  // U7 unit A at the left, U9 unit B, then U7 unit B: a reset keeps U7's units together (the locked-unit map of
+  // AnnotateSymbols), Regroup lets each unit join the first package with room for it
+  const a = withUnit(place(c, "T:DUAL", [20.32, 76.2], "U7"), 1), e = withUnit(place(c, "T:DUAL", [30.48, 76.2], "U9"), 2), b = withUnit(place(c, "T:DUAL", [40.64, 76.2], "U7"), 2);
+  const refs = (o) => { const ch = sch.annotateChanges(d, o); const r = (it) => { const x = ch.find((y) => y.id === it.id); return x ? kids(fragItem(x), "property")[0][2] : null; }; return [r(a), r(e), r(b)]; };
+  assert.deepStrictEqual(refs({ keep: false }), ["U1", "U2", "U1"]);
+  assert.deepStrictEqual(refs({ keep: false, regroup: true }), ["U1", "U1", "U2"]);
+});
+
+test("paste (UNIQUE_ANNOTATIONS, ReannotateDuplicates): a cut unit comes back as itself, a copy takes the next package", () => {
+  const { d, c } = fresh();
+  d.lib.set("T:DUAL", K.parse(`(symbol "T:DUAL" (pin_names (offset 0)) (exclude_from_sim no) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27)))) (property "Value" "DUAL" (at 0 0 0) (effects (font (size 1.27 1.27))))
+    (symbol "DUAL_1_1" (pin input line (at 0 0 0) (length 2.54) (name "A" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27))))))
+    (symbol "DUAL_2_1" (pin input line (at 0 0 0) (length 2.54) (name "B" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))`));
+  const withUnit = (it, u) => { kid(it.node, "unit")[1] = u; return it; };
+  const refOf = (n) => str(kids(n, "property").find((p) => str(p[1]) === "Reference")[2]);
+  const a = withUnit(place(c, "T:DUAL", [20.32, 76.2], "U1"), 1), b = withUnit(place(c, "T:DUAL", [40.64, 76.2], "U1"), 2);
+  const text = sch.clipboardText(d, [b]);
+  const paste = () => { const { ids } = sch._.pasteChanges(d, sch.parseClipboard(text), [100, 100], { pasteMode: "unique" }); const n = d.items.get(ids[0]).node; return refOf(n) + ":" + kid(n, "unit")[1]; };
+  // copy: U1B is still there, so the copy is unit B of the next package
+  assert.strictEqual(paste(), "U2:2", "a copy of U1B is U2B");
+  // cut: U1B is gone; pasting it back keeps U1B (U1A holds only unit A of the same symbol and value)
+  for (const it of [...d.items.values()]) if (it.kind === "symbol" && it.id !== a.id) d.items.delete(it.id);
+  assert.strictEqual(paste(), "U1:2", "a cut and pasted U1B is U1B again");
+  // a one-unit symbol keeps its number when free, else the next free one after it
+  const r5 = place(c, "Device:R", [20.32, 120], "R5"); const rText = sch.clipboardText(d, [r5]);
+  const pasteR = () => { const { ids } = sch._.pasteChanges(d, sch.parseClipboard(rText), [100, 130], { pasteMode: "unique" }); return refOf(d.items.get(ids[0]).node); };
+  assert.strictEqual(pasteR(), "R6", "a copy of R5 is R6");
+  d.items.delete(r5.id); for (const it of [...d.items.values()]) if (it.ref === "R6") d.items.delete(it.id);
+  assert.strictEqual(pasteR(), "R5", "a cut R5 stays R5");
 });
 
 test("ERC on the embedded sheet: unconnected pins, dangling wires, then the fixes and the other findings", () => {
@@ -1220,32 +1283,38 @@ test("ERC on the embedded sheet: unconnected pins, dangling wires, then the fixe
   assert.ok(sch.runAction("runERC", c));
   let ms = sch.markers(); const texts = () => ms.map((m) => m.text);
   assert.strictEqual(ms, sch.state.markers);
-  assert.ok(texts().includes("Pin not connected: R1 pin 1") && texts().includes("Pin not connected: R1 pin 2"));
-  assert.ok(ms.some((m) => m.code === "wire_dangling" && m.severity === "error" && m.ids.includes("w4") && m.x === 101.6 && m.y === 63.5), "w4 touches nothing at either end");
-  assert.strictEqual(ms.filter((m) => m.code === "unconnected_wire_endpoint").length, 5, "w1, w2, w3, w5 and w6 each have a loose end");
-  assert.ok(!ms.some((m) => /Label not connected/.test(m.text)), "NETA sits on w1");
+  // KiCad's messages: the rule title alone, the pin in the item line
+  const pnc = ms.filter((m) => m.code === "pin_not_connected");
+  assert.deepStrictEqual(pnc.map((m) => m.text + " @ " + m.items[0].desc), ["Pin not connected @ Symbol R1 Pin 1 [Passive, Line]", "Pin not connected @ Symbol R1 Pin 2 [Passive, Line]"]);
+  // ercCheckFloatingWires: one marker per driverless group of wires, at its first wire's start point
+  assert.deepStrictEqual(ms.filter((m) => m.code === "wire_dangling").map((m) => [m.severity, m.x, m.y, m.text, m.ids.join(",")]), [["error", 101.6, 50.8, "Wires not connected to anything", "w4"], ["error", 127, 50.8, "Wires not connected to anything", "w5,w6"]]);
+  assert.strictEqual(ms.filter((m) => m.code === "unconnected_wire_endpoint").length, 7, "every loose wire end: w1, w2, w3, both of w4, w5 and w6");
+  assert.ok(ms.some((m) => m.code === "label_dangling" && m.text === "Label not connected" && m.ids.includes("l1")), "NETA's net has no pin at all");
   assert.ok(ms.every((m) => typeof m.x === "number" && typeof m.y === "number" && ["error", "warning"].includes(m.severity) && Array.isArray(m.ids)));
-  assert.ok(c.toasts.some((m) => /^ERC: 3 errors, 5 warnings$/.test(m)), c.toasts.join("|"));
+  assert.ok(c.toasts.some((m) => /^ERC: 5 errors, 7 warnings$/.test(m)), c.toasts.join("|"));
   // fixes: a no-connect on pin 1, a wire on pin 2; a no-connect on a connected pin warns; an unannotated symbol and a duplicate reference are errors
   K.createItem(d, _.noConnectNode([25.4, 96.52])); K.createItem(d, _.lineNode("wire", [25.4, 104.14], [38.1, 104.14])); K.createItem(d, _.noConnectNode([25.4, 104.14]));
   const dup = symAt(c, 50.8, 127); _.setReference(dup.node, "R1"); K.buildGeom(d, dup); const q = symAt(c, 76.2, 127);
   ms = sch.ercCheck(d);
   assert.ok(!ms.some((m) => m.code === "pin_not_connected" && m.ids.includes("s1")), "R1's pins are covered (the duplicate R1 still has loose pins)");
   assert.strictEqual(ms.filter((m) => m.code === "pin_not_connected" && m.ids.includes(dup.id)).length, 2);
-  assert.ok(ms.some((m) => m.code === "no_connect_connected" && m.severity === "warning" && /R1 pin 2/.test(m.text)));
-  assert.ok(ms.some((m) => m.code === "duplicate_reference" && m.ids.includes(dup.id) && m.ids.includes("s1")));
-  assert.ok(ms.some((m) => m.code === "unannotated" && m.ids.includes(q.id) && m.text === "Symbol R? is not annotated"));
+  assert.ok(!ms.some((m) => m.code === "no_connect_connected"), "a flag on a pin with a wire stub: the net has one pin only");
+  { const dr = ms.find((m) => m.code === "duplicate_reference"); assert.ok(dr && dr.text === "Duplicate items R1\n" && dr.ids.length === 2 && dr.ids.includes(dup.id) && dr.ids.includes("s1"), JSON.stringify(dr)); }
+  assert.ok(ms.some((m) => m.code === "unannotated" && m.ids.includes(q.id) && m.text === "Item not annotated: R?"), texts().join("|"));
   assert.ok(ms.some((m) => m.code === "no_connect_dangling") === false);
   K.createItem(d, _.noConnectNode([150, 150])); ms = sch.ercCheck(d); assert.ok(ms.some((m) => m.code === "no_connect_dangling" && m.x === 150));
   // labels on nothing, only one pin, similar names, empty
   K.createItem(d, _.labelNode("label", "LONELY", [160, 160], 0)); K.createItem(d, _.labelNode("global_label", "lonely", [170, 170], 0)); K.createItem(d, _.labelNode("label", "", [180, 180], 0));
   const w = K.createItem(d, _.lineNode("wire", [76.2, 123.19], [88.9, 123.19])); K.createItem(d, _.labelNode("label", "ONEPIN", [88.9, 123.19], 0));   // q's pin 1
   ms = sch.ercCheck(d);
-  assert.ok(ms.some((m) => m.code === "label_dangling" && m.text === "Label not connected: LONELY"));
+  assert.ok(ms.some((m) => m.code === "label_dangling" && m.text === "Label not connected" && m.items[0].desc.includes("LONELY")));
   { const sl = ms.find((m) => m.code === "similar_labels"); assert.ok(sl && sl.text === "Labels are similar" && sl.items.length === 2 && sl.items.map((r) => r.desc).join(" ").includes("LONELY") && sl.items.map((r) => r.desc).join(" ").includes("lonely"), JSON.stringify(sl)); }
   assert.ok(ms.some((m) => m.code === "empty_label_name" && m.severity === "error"));
-  assert.ok(ms.some((m) => m.code === "isolated_pin_label" && /ONEPIN/.test(m.text) && m.severity === "warning"), texts().join("|"));
-  assert.ok(ms.some((m) => m.code === "label_multiple_wires") === false); K.createItem(d, _.lineNode("wire", [88.9, 123.19], [88.9, 110])); ms = sch.ercCheck(d); assert.ok(ms.some((m) => m.code === "label_multiple_wires" && /ONEPIN/.test(m.text)));
+  assert.ok(ms.some((m) => m.code === "isolated_pin_label" && m.text === "Label connected to only one pin" && /ONEPIN/.test(m.items[0].desc) && m.severity === "warning"), texts().join("|"));
+  // TestLabelMultipleWires: wires ending on the label do not count, two wires passing through its point do
+  K.createItem(d, _.lineNode("wire", [88.9, 123.19], [88.9, 110])); ms = sch.ercCheck(d); assert.ok(!ms.some((m) => m.code === "label_multiple_wires"), "a corner under the label");
+  K.createItem(d, _.labelNode("label", "CROSS", [200, 100], 0)); K.createItem(d, _.lineNode("wire", [190, 100], [210, 100])); K.createItem(d, _.lineNode("wire", [200, 90], [200, 110]));
+  ms = sch.ercCheck(d); assert.ok(ms.some((m) => m.code === "label_multiple_wires" && m.text === "Label connects more than one wire at 2000000, 1000000" && m.ids.length === 3), texts().join("|"));
   ms.sort((a, b) => a.y - b.y); assert.ok(w);
 });
 
@@ -1256,7 +1325,7 @@ test("ERC pin conflicts: KiCad's pin matrix (two outputs, output to power output
   // two outputs wired together
   const o1 = place(c, "T:OUT", [50.8, 152.4], "U1"), o2 = place(c, "T:OUT", [76.2, 152.4], "U2"); K.createItem(d, _.lineNode("wire", [50.8, 152.4], [76.2, 152.4]));
   let ms = sch.ercCheck(d), m = ms.find((x) => x.code === "pin_to_pin");
-  assert.ok(m && m.severity === "error" && /Pins of type Output and Output are connected: U1 pin 1 \(P\) and U2 pin 1 \(P\)/.test(m.text) && m.ids.includes(o1.id) && m.ids.includes(o2.id), JSON.stringify(m));
+  assert.ok(m && m.severity === "error" && m.text === "Pins of type Output and Output are connected" && m.items[0].desc.startsWith("Symbol U1 Pin 1") && m.items[1].desc.startsWith("Symbol U2 Pin 1") && m.ids.includes(o1.id) && m.ids.includes(o2.id), JSON.stringify(m));
   // an input driven by a bidirectional pin is fine; an output on a power output is an error; an unspecified pin warns
   const i1 = place(c, "T:IN", [50.8, 165.1], "U3"), b1 = place(c, "T:BIDI", [76.2, 165.1], "U4"); K.createItem(d, _.lineNode("wire", [50.8, 165.1], [76.2, 165.1]));
   ms = sch.ercCheck(d); assert.ok(!ms.some((x) => x.ids.includes(i1.id) && /pin_to_pin|not driven/.test(x.code)), "input + bidi is clean"); assert.ok(b1);
@@ -1265,17 +1334,17 @@ test("ERC pin conflicts: KiCad's pin matrix (two outputs, output to power output
   // a chip's power input fed by a passive pin: not driven until a PWR_FLAG (power output) joins the net
   const pi = place(c, "T:PWRI", [101.6, 152.4], "U7"); place(c, "T:PAS", [127, 152.4], "J1"); K.createItem(d, _.lineNode("wire", [101.6, 152.4], [127, 152.4]));
   ms = sch.ercCheck(d); m = ms.find((x) => x.code === "power_pin_not_driven");
-  assert.ok(m && m.severity === "error" && /Input Power pin not driven by any Output Power pins: U7 pin 1/.test(m.text) && m.ids.includes(pi.id), texts(ms));
+  assert.ok(m && m.severity === "error" && m.text === "Input Power pin not driven by any Output Power pins" && m.items[0].desc.startsWith("Symbol U7 Pin 1") && m.ids.includes(pi.id), texts(ms));
   // Show all errors (ERC_TESTER m_showAllErrors): a marker on every power input of the undriven net, not only the first
   const pi3 = place(c, "T:PWRI", [101.6, 139.7], "U9"); K.createItem(d, _.lineNode("wire", [101.6, 139.7], [101.6, 152.4]));
   assert.equal(sch.ercCheck(d).filter((x) => x.code === "power_pin_not_driven").length, 1);
   const all = sch.ercCheck(d, { showAllErrors: true }).filter((x) => x.code === "power_pin_not_driven");
   assert.ok(all.length === 2 && all.some((x) => x.ids.includes(pi.id)) && all.some((x) => x.ids.includes(pi3.id)), JSON.stringify(all.map((x) => x.text)));
   place(c, "power:PWR_FLAG", [114.3, 152.4], "#FLG1"); ms = sch.ercCheck(d); assert.ok(!ms.some((x) => x.code === "power_pin_not_driven"), "PWR_FLAG drives it");
-  // a power symbol's net without a power output: only a warning here, the flag may live on another sheet
+  // a power symbol's net without a power output is an error like any other (ERC_TESTER::TestPinToPin judges the whole net)
   // (erc.cpp marks powerInPinsNeedingDrivers.front(): pins sort by reference, so #PWR1's power input before U8's)
   const pi2 = place(c, "T:PWRI", [101.6, 165.1], "U8"), vcc = place(c, "power:VCC", [127, 165.1], "#PWR1"); K.createItem(d, _.lineNode("wire", [101.6, 165.1], [127, 165.1]));
-  ms = sch.ercCheck(d); m = ms.find((x) => x.code === "power_pin_not_driven"); assert.ok(m && m.severity === "warning" && /no driver on this sheet/.test(m.text) && m.ids.includes(vcc.id), JSON.stringify(m)); assert.ok(pi2);
+  ms = sch.ercCheck(d); m = ms.find((x) => x.code === "power_pin_not_driven"); assert.ok(m && m.severity === "error" && m.text === "Input Power pin not driven by any Output Power pins" && m.ids.includes(vcc.id), JSON.stringify(m)); assert.ok(pi2);
   // an input with nothing driving it, and a hierarchical label that hides the driver on another sheet
   const i2 = place(c, "T:IN", [101.6, 177.8], "U9"); place(c, "T:IN", [127, 177.8], "U10"); K.createItem(d, _.lineNode("wire", [101.6, 177.8], [127, 177.8]));
   ms = sch.ercCheck(d); assert.ok(ms.some((x) => x.code === "pin_not_driven" && x.severity === "error" && x.ids.includes(i2.id)));
@@ -1287,9 +1356,9 @@ test("ERC pin conflicts: KiCad's pin matrix (two outputs, output to power output
   ms = sch.ercCheck(d); assert.ok(!ms.some((x) => x.code === "hier_label_mismatch"), "without the sub-sheet nothing can be checked");
   ms = sch.ercCheck(d, { sheetDocs: new Map([["Sub.kicad_sch", sub]]) });
   const hm = ms.filter((x) => x.code === "hier_label_mismatch").map((x) => x.text).sort();
-  assert.deepStrictEqual(hm, ["Hierarchical label C in Sub.kicad_sch has no sheet pin", "Sheet pin B has no matching hierarchical label in Sub.kicad_sch"]);
+  assert.deepStrictEqual(hm, ["Hierarchical label C has no matching sheet pin in the parent sheet", "Sheet pin B has no matching hierarchical label inside the sheet"]);
   c.sheetDocs = { "Sub.kicad_sch": sub }; sch.runAction("runERC", c); assert.strictEqual(sch.markers().filter((x) => x.code === "hier_label_mismatch").length, 2);
-  c.parentSheetPins = ["OTHER"]; sch.runAction("runERC", c); assert.ok(sch.markers().some((x) => /FROM_PARENT has no sheet pin on the parent sheet/.test(x.text)));
+  c.parentSheetPins = ["OTHER"]; sch.runAction("runERC", c); assert.ok(sch.markers().some((x) => x.text === "Hierarchical label FROM_PARENT has no matching sheet pin in the parent sheet"));
   // sync / cleanup sheet pins against the sub-sheet
   c.selection = new Set([sheet.id]); assert.ok(sch.runAction("syncSheetPins", c)); assert.deepStrictEqual(kids(d.items.get(sheet.id).node, "pin").map((p) => p[1]), ["A", "B", "C"]);
   assert.ok(sch.runAction("cleanupSheetPins", c)); assert.deepStrictEqual(kids(d.items.get(sheet.id).node, "pin").map((p) => p[1]), ["A", "C"]);
@@ -1303,7 +1372,7 @@ test("swap (Alt+S): positions swap pairwise in selection order; same-lib symbols
   const la = K.createItem(d, _.labelNode("label", "A", [10.16, 10.16], 0)), lb = K.createItem(d, _.labelNode("label", "B", [30.48, 20.32], 180));
   c.selection = new Set([la.id, lb.id]);
   assert.ok(sch.runAction("swap", c));
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "swap");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Swap");
   const na = fragItem(cm.changes.find((x) => x.id === la.id)), nb = fragItem(cm.changes.find((x) => x.id === lb.id));
   assert.deepStrictEqual([atOf(na), atOf(nb)], [[30.48, 20.32, 180], [10.16, 10.16, 0]]);
   assert.deepStrictEqual(kid(kid(na, "effects"), "justify"), ["justify", "right", "bottom"]);
@@ -1311,7 +1380,7 @@ test("swap (Alt+S): positions swap pairwise in selection order; same-lib symbols
   const nodes = _.swapNodes([ra, rb]);
   assert.deepStrictEqual([atOf(nodes[0]), atOf(nodes[1])], [[76.2, 63.5, 90], [50.8, 50.8, 0]], "positions and orientations swapped");
   assert.deepStrictEqual(atOf(kids(nodes[0], "property")[0]).slice(0, 2), [76.2 + 2.032, 63.5], "fields moved with their symbol");
-  c.selection = new Set([la.id]); c.toasts.length = 0; assert.strictEqual(sch.runAction("swap", c), false); assert.ok(c.toasts.some((m) => /two or more/.test(m)));
+  c.selection = new Set([la.id]); c.toasts.length = 0; assert.strictEqual(sch.runAction("swap", c), false); assert.deepStrictEqual(c.toasts, [], "SCH_EDIT_TOOL::Swap returns silently with fewer than two items");
   // three items rotate through the list like KiCad's sequential swaps
   const l3 = K.createItem(d, _.labelNode("label", "C", [40.64, 40.64], 0)); const three = _.swapNodes([d.items.get(la.id), d.items.get(lb.id), l3]);
   assert.deepStrictEqual(three.map((n) => atOf(n).slice(0, 2)), [[10.16, 10.16], [40.64, 40.64], [30.48, 20.32]]);
@@ -1322,11 +1391,12 @@ test("align to grid and edge alignment: pins, ends and anchors land on the grid 
   const off = K.createItem(d, _.symbolNode(d, "Device:R", [50.9, 50.7], 0, "")), lw = K.createItem(d, _.lineNode("wire", [60.1, 50.7], [70.2, 50.8])), lab = K.createItem(d, _.labelNode("label", "OFF", [80.1, 80.1], 0));
   c.selection = new Set([off.id, lw.id, lab.id]);
   assert.ok(sch.runAction("alignToGrid", c));
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "align to grid");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Align Items to Grid");
   assert.deepStrictEqual(atOf(fragItem(cm.changes.find((x) => x.id === off.id))).slice(0, 2), [50.8, 50.8]);
   assert.deepStrictEqual(ptsOf(fragItem(cm.changes.find((x) => x.id === lw.id))), [[59.69, 50.8], [69.85, 50.8]]);
   assert.deepStrictEqual(atOf(fragItem(cm.changes.find((x) => x.id === lab.id))).slice(0, 2), [80.01, 80.01]);
-  assert.strictEqual(sch.runAction("alignToGrid", c), true); assert.ok(c.toasts.some((m) => /Already on the grid/.test(m)));
+  const nLog = c.log.length;
+  assert.strictEqual(sch.runAction("alignToGrid", c), true); assert.strictEqual(c.log.length, nLog, "nothing to do: no commit"); assert.ok(!c.toasts.some((m) => /Already on the grid/.test(m)), "KiCad shows no message");
   const s2 = K.createItem(d, _.sheetNode([100.1, 100.1], [120.3, 110.2], "S", "S.kicad_sch")); c.selection = new Set([s2.id]); assert.ok(sch.runAction("alignToGrid", c));
   const sn = fragItem(lastCommit(c).changes[0]); assert.deepStrictEqual([atOf(sn).slice(0, 2), kid(sn, "size").slice(1)], [[100.33, 100.33], [20.32, 10.16]]);
   const t1 = K.createItem(d, _.labelNode("label", "T1", [10.16, 30.48], 0)), t2 = K.createItem(d, _.labelNode("label", "T2", [40.64, 20.32], 0)), t3 = K.createItem(d, _.labelNode("label", "T3", [25.4, 40.64], 0));
@@ -1357,27 +1427,31 @@ test("group rotate / mirror: a multi-selection turns about its half-grid centre 
   c.selection = new Set(["s1", lab.id, wire.id]);
   const items = [d.items.get("s1"), lab, wire], C = _.selectionCentre(items); assert.strictEqual(C[0] % 0.635 < 1e-9 || Math.abs(C[0] % 0.635 - 0.635) < 1e-9, true, "half-grid centre");
   assert.ok(sch.onKey("r", {}, c));
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "rotate");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Rotate");
   const sn = fragItem(cm.changes.find((x) => x.id === "s1")), ln = fragItem(cm.changes.find((x) => x.id === lab.id)), wn = fragItem(cm.changes.find((x) => x.id === wire.id));
   const rot = (p) => [+(C[0] + (p[1] - C[1])).toFixed(4), +(C[1] - (p[0] - C[0])).toFixed(4)];   // counterclockwise on screen
   assert.deepStrictEqual(atOf(sn), [...rot([25.4, 100.33]), 90]); assert.deepStrictEqual(atOf(ln), [...rot([38.1, 100.33]), 90]);
   assert.deepStrictEqual(ptsOf(wn), [rot([25.4, 96.52]), rot([38.1, 96.52])]);
   assert.deepStrictEqual(K.pinPoints(d, d.items.get("s1")).map((p) => [+p.x.toFixed(4), +p.y.toFixed(4)])[0], rot([25.4, 96.52]), "the wire still ends on the pin");
-  assert.ok(sch.onKey("x", {}, c)); const mm = lastCommit(c); assert.strictEqual(mm.label, "mirror");
+  assert.ok(sch.onKey("x", {}, c)); const mm = lastCommit(c); assert.strictEqual(mm.label, "Mirror");
   const s2 = fragItem(mm.changes.find((x) => x.id === "s1")); assert.deepStrictEqual(kid(s2, "mirror") || null, kid(s2, "mirror"), "mirror written like the transform search says");
   assert.strictEqual(+(2 * C[0] - atOf(sn)[0]).toFixed(4), atOf(s2)[0], "X flips x about the centre");
   assert.ok(sch.runAction("mirrorSelectionY", c)); assert.strictEqual(+(2 * C[1] - atOf(s2)[1]).toFixed(4), atOf(fragItem(lastCommit(c).changes.find((x) => x.id === "s1")))[1], "Y flips y about the centre");
-  assert.ok(sch.runAction("rotateSelectionCW", c)); assert.strictEqual(lastCommit(c).label, "rotate");
+  assert.ok(sch.runAction("rotateSelectionCW", c)); assert.strictEqual(lastCommit(c).label, "Rotate");
   // a single rectangle (no orientation of its own) turns about its half-grid box centre; a bus entry, a text box and a directive label turn too
   const r = K.createItem(d, _.rectangleNode([101.6, 101.6], [114.3, 106.68])); c.selection = new Set(); c.selected = null; sch.select(r.id);
   assert.ok(sch.onKey("r", {}, c)); const rn = fragItem(lastCommit(c).changes[0]); assert.deepStrictEqual([kid(rn, "start").slice(1), kid(rn, "end").slice(1)], [[105.41, 97.79], [110.49, 110.49]]);
   const tb = K.createItem(d, _.textBoxNode("box", [120, 120], [140, 130])); sch.select(tb.id); assert.ok(sch.onKey("r", {}, c)); const tn = fragItem(lastCommit(c).changes[0]); assert.deepStrictEqual([atOf(tn)[2], kid(tn, "size").slice(1)], [90, [10, 20]]);
   const fl = K.createItem(d, _.classLabelNode("Power", [150, 150], 0)); sch.select(fl.id); assert.ok(sch.onKey("r", {}, c)); const fn = fragItem(lastCommit(c).changes[0]); assert.deepStrictEqual(atOf(fn), [150, 150, 90]); assert.deepStrictEqual(atOf(kids(fn, "property")[0]), [147.46, 149.3015, 90], "the Netclass field is re-autoplaced for the new spin");
-  assert.ok(sch.onKey("y", {}, c)); assert.deepStrictEqual(atOf(fragItem(lastCommit(c).changes[0]))[2], 270, "Mirror Vertically flips a vertical flag");
+  // SCH_DIRECTIVE_LABEL::MirrorSpinStyle: "the text is in fact a graphic shape" — a flag at angle 90 lies along x, so
+  // Mirror Vertically leaves its angle and Mirror Horizontally swaps 90 and 270 (SPIN_STYLE::MirrorX)
+  assert.ok(sch.onKey("y", {}, c)); assert.deepStrictEqual(atOf(fragItem(lastCommit(c).changes[0]))[2], 90, "Mirror Vertically leaves a flag at 90");
+  assert.ok(sch.onKey("x", {}, c)); assert.deepStrictEqual(atOf(fragItem(lastCommit(c).changes[0]))[2], 270, "Mirror Horizontally flips a flag at 90");
   const sh = K.createItem(d, _.sheetNode([160, 160], [180, 170], "S", "S.kicad_sch")); _.placeSheetPin(c, sh, "P", [160, 165.1], "left"); c.selected = { id: sh.id }; sch.select(null);
   assert.ok(sch.onKey("r", {}, c)); const shn = fragItem(lastCommit(c).changes[0]); assert.deepStrictEqual(kid(shn, "size").slice(1), [10, 20]);
   const pin = kids(shn, "pin")[0]; assert.strictEqual(atOf(pin)[2], 270, "the left pin is now on the bottom edge"); assert.strictEqual(atOf(pin)[1], atOf(shn)[1] + 20);
-  assert.deepStrictEqual(atOf(kids(shn, "property")[0]).slice(0, 2), [atOf(shn)[0], +(atOf(shn)[1] - _.SHEET_NAME_OFF).toFixed(4)], "Sheetname re-autoplaced above the new top-left");
+  assert.deepStrictEqual(atOf(kids(shn, "property")[0]), [+(atOf(shn)[0] - 0.7116).toFixed(4), atOf(shn)[1] + 20, 90], "pins on the bottom edge only: SCH_SHEET::AutoplaceFields puts the name beside the left edge, reading upwards");
+  assert.deepStrictEqual(atOf(kids(shn, "property")[1]), [+(atOf(shn)[0] + 10 + 0.5846).toFixed(4), atOf(shn)[1] + 20, 90], "and the file name beside the right edge");
 });
 
 test("symbol fields table: every symbol's fields as rows; edits (including a new custom field and the reference) commit as one change set", () => {
@@ -1385,11 +1459,11 @@ test("symbol fields table: every symbol's fields as rows; edits (including a new
   const r2 = symAt(c, 50.8, 50.8); _.setReference(r2.node, "R2"); r2.node.push(["property", "MPN", "ERJ-1", ["at", 50.8, 50.8, 0], ["hide", "yes"], ["effects", ["font", ["size", 1.27, 1.27]]]]); K.buildGeom(d, r2);
   const t = sch.fieldsTableRows(d);
   assert.deepStrictEqual(t.fields, ["Reference", "Value", "Footprint", "Datasheet", "Description", "MPN"]);
-  assert.deepStrictEqual(t.rows.map((r) => r.ref), ["R1", "R2"]); assert.deepStrictEqual(t.rows[1].values, { Reference: "R2", Value: "R", Footprint: "", Datasheet: "~", Description: "Resistor", MPN: "ERJ-1" });
+  assert.deepStrictEqual(t.rows.map((r) => r.ref), ["R1", "R2"]); assert.deepStrictEqual(t.rows[1].values, { Reference: "R2", Value: "R", Footprint: "", Datasheet: "", Description: "Resistor", MPN: "ERJ-1" });
   const changes = sch.fieldsTableChanges(d, [{ id: "s1", values: { Value: "4k7", MPN: "ERJ-2", Reference: "R7" } }, { id: r2.id, values: { Value: "R" } }]);
   assert.strictEqual(changes.length, 1, "only the symbol that changed"); assert.strictEqual(changes[0].kind, "MODIFIED"); assert.strictEqual(changes[0].id, "s1");
   const n = fragItem(changes[0]), props = kids(n, "property");
-  assert.deepStrictEqual(props.map((p) => [p[1], p[2]]), [["Reference", "R7"], ["Value", "4k7"], ["Footprint", ""], ["Datasheet", "~"], ["Description", "Resistor"], ["MPN", "ERJ-2"]]);
+  assert.deepStrictEqual(props.map((p) => [p[1], p[2]]), [["Reference", "R7"], ["Value", "4k7"], ["Footprint", ""], ["Datasheet", ""], ["Description", "Resistor"], ["MPN", "ERJ-2"]]);
   assert.deepStrictEqual(kid(props[5], "hide"), ["hide", "yes"]); assert.ok(n.findIndex((x) => Array.isArray(x) && x[0] === "property") < n.findIndex((x) => Array.isArray(x) && x[0] === "pin"), "fields stay ahead of the pins");
   assert.strictEqual(str(kid(kid(kid(kid(n, "instances"), "project"), "path"), "reference")[1]), "R7", "instance reference follows");
   c.commit(changes, "symbol fields"); assert.strictEqual(d.items.get("s1").ref, "R7");
@@ -1410,9 +1484,17 @@ test("bus unfolding: member names from bus vectors and groups; an entry and the 
   assert.ok(sch.runAction("unfoldBus", c, { member: "DATA1" }));
   assert.strictEqual(c.log.length, commits, "nothing is committed while the unfold is in flight (IS_NEW)");
   const u = sch.state.unfold, en = d.items.get(u.entryId).node, ln = d.items.get(u.labelId).node;
-  assert.deepStrictEqual(en.slice(1, 3), [["at", 127, 127], ["size", 2.54, -2.54]], "the entry leaves the bus toward the cursor's side");
-  assert.deepStrictEqual([ln[1], atOf(ln)], ["DATA1", [129.54, 124.46, 90]], "member label at the entry's end, standing away from a horizontal bus");
-  assert.strictEqual(sch.state.tool, "wire"); assert.deepStrictEqual(sch.state.wire && sch.state.wire.segs[0][0], [129.54, 124.46], "the wire starts at the entry end");
+  // SCH_BUS_WIRE_ENTRY( pos ) is (+100 mil, +100 mil) until the first motion flips it; the label has
+  // busUnfoldPersistentSettings' spin style (RIGHT at first) whatever the bus direction; the crosshair is on the entry's end
+  assert.deepStrictEqual(en.slice(1, 3), [["at", 127, 127], ["size", 2.54, 2.54]], "the entry starts unflipped");
+  assert.deepStrictEqual([ln[1], atOf(ln)], ["DATA1", [129.54, 129.54, 0]], "member label at the entry's end, spin style RIGHT");
+  assert.strictEqual(sch.state.tool, "wire"); assert.deepStrictEqual(sch.state.wire && sch.state.wire.segs[0][0], [129.54, 129.54], "the wire starts at the entry end");
+  assert.deepStrictEqual(sch.state.cursor, [129.54, 129.54], "SetCrossHairCursorPosition( entry->GetEnd() )");
+  // R during the unfold turns the label 90° counterclockwise and the next unfold starts with that spin style
+  assert.strictEqual(sch.onKey("r", {}, c), true); assert.strictEqual(atOf(d.items.get(u.labelId).node)[2], 90);
+  assert.strictEqual(sch.state.unfoldSpin, 90);
+  assert.strictEqual(sch.onKey("R", { shiftKey: true }, c), true); assert.strictEqual(atOf(d.items.get(u.labelId).node)[2], 0, "Shift+R turns it back clockwise");
+  assert.strictEqual(sch.state.unfoldSpin, 0);
   // Esc: doDrawSegments' cleanup() takes the entry and the label away again
   _.cancelWire(c);
   assert.strictEqual(sch.state.unfold, null); assert.strictEqual(d.items.size, before, "Esc leaves nothing behind"); assert.strictEqual(c.log.length, commits);
@@ -1436,7 +1518,7 @@ test("bus unfolding: member names from bus vectors and groups; an entry and the 
   // a vertical bus, a group bus label, no member option -> the first member; nothing to unfold without a bus label
   const vb = K.createItem(d, _.lineNode("bus", [190.5, 25.4], [190.5, 76.2])); K.createItem(d, _.labelNode("global_label", "CTRL{EN RST}", [190.5, 30], 90));
   sch.onActivate("select", c); c.selection = new Set([vb.id]); c.cursor = [180, 50.8]; assert.ok(sch.runAction("unfoldBus", c));
-  const vn = d.items.get(sch.state.unfold.labelId).node; assert.deepStrictEqual([vn[1], atOf(vn)], ["CTRL.EN", [187.96, 53.34, 180]], "reads away from a vertical bus");
+  const vn = d.items.get(sch.state.unfold.labelId).node; assert.deepStrictEqual([vn[1], atOf(vn)], ["CTRL.EN", [193.04, 53.34, 0]], "the same start for a vertical bus: entry (+100, +100) mil, the persistent spin style");
   _.cancelWire(c); sch.onActivate("select", c);
   const nb = K.createItem(d, _.lineNode("bus", [10, 10], [30, 10])); c.selection = new Set([nb.id]); c.toasts.length = 0; assert.strictEqual(sch.runAction("unfoldBus", c), false, "BUS_UNFOLD_MENU: \"Bus has no members\"");
   c.selection = new Set(); c.selected = null; sch.select(null); c.cursor = [200, 200]; assert.strictEqual(sch.runAction("unfoldBus", c), false);
@@ -1468,7 +1550,7 @@ test("duplicate / paste in flight (SCH_MOVE_TOOL on IS_NEW items): nothing reach
     key("y", { ctrlKey: true }); key("d", { ctrlKey: true }); assert.ok(sch.state.drag && sch.state.drag.local, "still in flight"); assert.strictEqual(c.log.length, n0);
     // the click: one "duplicate" step, the copy where it landed with a fresh reference, junctions only where it landed
     sch.moveDrag(c, [50.8, 100.33]); sch.endDrag(c, true);
-    assert.strictEqual(c.log.length, n0 + 1); const cm = lastCommit(c); assert.strictEqual(cm.label, "duplicate");
+    assert.strictEqual(c.log.length, n0 + 1); const cm = lastCommit(c); assert.strictEqual(cm.label, "Paste");
     assert.deepStrictEqual(cm.changes.map((x) => [x.kind, x.typeName]), [["ADDED", "SCH_SYMBOL"]], "no junction at the original pin");
     const sy = fragItem(cm.changes[0]); assert.deepStrictEqual(atOf(sy).slice(0, 2), [50.8, 100.33]);
     assert.strictEqual(str(kids(sy, "property")[0][2]), "R2");
@@ -1510,6 +1592,7 @@ test("break / slice in flight: Esc before a click restores with no commit; each 
 test("with an item on the cursor Ctrl+Y beeps and Del cancels it (TwoClickPlace / PlaceSymbol)", () => {
   const { d, c } = fresh();
   const key = (k, mods) => { let eaten = false; _.onKeyCapture(Object.assign({ key: k, target: null, stopImmediatePropagation() { eaten = true; }, preventDefault() {} }, mods || {})); return eaten; };
+  sch.setPrompt((t, i, cl, done) => done(null));                    // the tool chosen without a hotkey opens its dialog at once (immediate actions)
   sch.onActivate("label", c); sch.state.carry = { kind: "label", node: _.labelNode("label", "FOO", [10, 10], 0), item: null, pos: [10, 10] };
   assert.ok(key("y", { ctrlKey: true }), "redo is swallowed"); assert.ok(sch.state.carry, "the label stays on the cursor");
   assert.ok(key("Delete")); assert.strictEqual(sch.state.carry, null, "Del drops it"); void d;
@@ -1519,12 +1602,12 @@ test("with an item on the cursor Ctrl+Y beeps and Del cancels it (TwoClickPlace 
 test("a new wire, bus or graphic line inherits the stroke of the line it starts on (startSegments duplicates GetLine) and merges with it", () => {
   const { d, c } = fresh();
   const w = K.createItem(d, ["wire", ["pts", ["xy", 50.8, 30.48], ["xy", 63.5, 30.48]], ["stroke", ["width", 0], ["type", "solid"]], ["uuid", "ws"]]);
-  sch.onActivate("wire", c); sch.onPointerDown(ev(), [50.8, 30.48], c); sch.onPointerDown(ev(), [45.72, 30.48], c); sch.onKey("Enter", {}, c);
+  sch.onActivate("wire", c); sch.onPointerDown(ev(), [50.8, 30.48], c); sch.onPointerDown(ev(), [45.72, 30.48], c); sch.onKey("End", {}, c);
   const cm = lastCommit(c); assert.strictEqual(cm.label, "Draw Wires");
   assert.strictEqual(cm.changes.filter((x) => x.kind === "ADDED").length, 0, "the continuation merged into the solid wire");
   assert.deepStrictEqual(ptsOf(d.items.get("ws").node).map((p) => p[0]).sort((a, b) => a - b), [45.72, 63.5]); void w;
   const g = K.createItem(d, ["polyline", ["pts", ["xy", 50.8, 20.32], ["xy", 63.5, 20.32]], ["stroke", ["width", 0.254], ["type", "dash"], ["color", 255, 0, 0, 1]], ["uuid", "gl"]]);
-  sch.onActivate("lines", c); sch.onPointerDown(ev(), [63.5, 20.32], c); sch.onPointerDown(ev(), [63.5, 12.7], c); sch.onKey("Enter", {}, c);
+  sch.onActivate("lines", c); sch.onPointerDown(ev(), [63.5, 20.32], c); sch.onPointerDown(ev(), [63.5, 12.7], c); sch.onKey("End", {}, c);
   const add = lastCommit(c).changes.find((x) => x.kind === "ADDED"); assert.ok(add);
   assert.deepStrictEqual(kid(fragItem(add), "stroke"), ["stroke", ["width", 0.254], ["type", "dash"], ["color", 255, 0, 0, 1]], "dashed red line continued as such"); void g;
   assert.strictEqual(_.sourceLine(d, "wire", [10, 10]), null);
@@ -1592,7 +1675,8 @@ test("smaller commands: break wire, symbol flags, units and body styles, referen
   assert.ok(sch.runAction("previousUnit", c)); assert.deepStrictEqual(kid(d.items.get(u.id).node, "unit"), ["unit", 2]);
   assert.ok(sch.runAction("cycleBodyStyle", c)); assert.deepStrictEqual(kid(fragItem(lastCommit(c).changes[0]), "body_style"), ["body_style", 2]);
   assert.ok(sch.runAction("placeNextSymbolUnit", c)); assert.ok(sch.state.carry && kid(sch.state.carry.node, "unit")[1] === 1 && kids(sch.state.carry.node, "property")[0][2] === "U1", "the free unit rides on the cursor with the same reference");
-  sch.onActivate("select", c);
+  // the unit on the cursor dropped (Esc): with a symbol being placed, Edit Reference edits that symbol (PlaceSymbol passes it on)
+  sch.state.carry = null; sch.onActivate("select", c);
   sch.setPrompt((title, initial, client, done) => { assert.strictEqual(title, "Reference"); assert.strictEqual(initial, "U1"); done("U9"); });
   c.selection = new Set([u.id]); assert.ok(sch.onKey("u", {}, c)); assert.strictEqual(d.items.get(u.id).ref, "U9"); assert.strictEqual(lastCommit(c).label, "reference");
   sch.setPrompt((title, initial, client, done) => { assert.strictEqual(title, "Value"); done("Quad"); }); assert.ok(sch.onKey("v", {}, c)); assert.strictEqual(d.items.get(u.id).value, "Quad");
@@ -1656,16 +1740,17 @@ await testAsync("sheet: two corners, name and file prompts, the file created on 
   assert.deepStrictEqual(JSON.parse(c.apiCalls[0].opts.body), { path: "Power.kicad_sch", docType: "kicad_sch" });
   assert.strictEqual(c.apiCalls[1].path, "/api/docs/doc-2/snapshots?seq=0"); assert.strictEqual(c.apiCalls[1].opts.method, "POST"); assert.strictEqual(c.apiCalls[1].opts.headers["content-type"], "text/plain");
   const snap = K.parse(c.apiCalls[1].opts.body); assert.strictEqual(snap[0], "kicad_sch");
-  assert.deepStrictEqual(kid(snap, "version"), ["version", 20250114]); assert.deepStrictEqual(kid(snap, "generator"), ["generator", "kicad-collab-web"]); assert.deepStrictEqual(kid(snap, "generator_version"), ["generator_version", "9.0"]);
+  // a sheet never loaded takes the project's version (preservableVersion: the root's), KiCad's generator and this build's version
+  assert.deepStrictEqual(kid(snap, "version"), ["version", 20250114]); assert.deepStrictEqual(kid(snap, "generator"), ["generator", "eeschema"]); assert.deepStrictEqual(kid(snap, "generator_version"), ["generator_version", GENERATOR_VERSION]);
   assert.ok(K.uuidOf(snap).length > 10); assert.deepStrictEqual(kid(snap, "paper"), ["paper", "A4"]); assert.deepStrictEqual(kid(snap, "lib_symbols"), ["lib_symbols"]);
   assert.deepStrictEqual(kid(snap, "sheet_instances"), ["sheet_instances", ["path", "/", ["page", "1"]]]); assert.strictEqual(K.parseDoc(c.apiCalls[1].opts.body).items.size, 0);
   assert.ok(c.docs.some((x) => x.docId === "doc-2" && x.path === "Power.kicad_sch"), "the new doc joined ctx.docs");
-  const cm = lastCommit(c); assert.strictEqual(cm.label, "sheet"); assert.strictEqual(cm.changes[0].typeName, "SCH_SHEET"); assert.strictEqual(cm.changes[0].kind, "ADDED");
+  const cm = lastCommit(c); assert.strictEqual(cm.label, "Draw Sheet"); assert.strictEqual(cm.changes[0].typeName, "SCH_SHEET"); assert.strictEqual(cm.changes[0].kind, "ADDED");
   const n = fragItem(cm.changes[0]);
   assert.deepStrictEqual(n.slice(0, 10), ["sheet", ["at", 101.6, 88.9], ["size", 25.4, 12.7], ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"], ["dnp", "no"], ["fields_autoplaced", "yes"], ["stroke", ["width", 0.1524], ["type", "solid"]], ["fill", ["color", 0, 0, 0, 0]]]);
   assert.strictEqual(n[10][0], "uuid");
-  assert.deepStrictEqual(n[11], ["property", "Sheetname", "Power", ["at", 101.6, 88.1888, 0], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "left", "bottom"]]], "name sits border/2 + 4 IU + 0.5 × text size above");
-  assert.deepStrictEqual(n[12], ["property", "Sheetfile", "Power.kicad_sch", ["at", 101.6, 102.1842, 0], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "left", "top"]]], "file sits border/2 + 4 IU + 0.4 × text size below");
+  assert.deepStrictEqual(n[11], ["property", "Sheetname", "Power", ["at", 101.6, 88.1884, 0], ["show_name", "no"], ["do_not_autoplace", "no"], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "left", "bottom"]]], "name sits border/2 + 4 IU + 0.5 × text size above");
+  assert.deepStrictEqual(n[12], ["property", "Sheetfile", "Power.kicad_sch", ["at", 101.6, 102.1846, 0], ["show_name", "no"], ["do_not_autoplace", "no"], ["effects", ["font", ["size", 1.27, 1.27]], ["justify", "left", "top"]]], "file sits border/2 + 4 IU + 0.4 × text size below");
   assert.deepStrictEqual(n[13], ["instances", ["project", "t", ["path", "/root-uuid", ["page", "2"]]]], "the path and project name this sheet's symbols record; page 2 of a 2-sheet project (quoted: a string to KiCad)");
   assert.strictEqual(n.length, 14);
   assert.ok(/\(page "2"\)/.test(cm.changes[0].sexpr) && /\(color 0 0 0 0\)/.test(cm.changes[0].sexpr), cm.changes[0].sexpr);
@@ -1684,9 +1769,12 @@ await testAsync("sheet: an existing file is referenced (no request) relative to 
   sch.onActivate("sheet", c); sch.onPointerDown(ev(), [10.16, 10.16], c); sch.onPointerDown(ev(), [30.48, 20.32], c);
   const before = c.log.length; await sch.state.sheetJob.promise;
   assert.strictEqual(c.log.length, before, "nothing committed"); assert.ok(c.toasts.some((m) => /Could not create the sheet: boom/.test(m))); assert.strictEqual(sch.state.sheetJob, null);
-  assert.strictEqual(_.nextPage(c, d), 3);
-  const sn = _.sheetNode([50.8, 50.8], [63.5, 63.5], "X", "X.kicad_sch"); sn.push(["instances", ["project", "t", ["path", "/root-uuid", ["page", "3"]]]]); K.createItem(d, sn);
-  assert.strictEqual(_.nextPage(c, d), 4);
+  // SCH_SHEET_LIST::GetNextPageNumber: the smallest positive integer no sheet of the hierarchy uses
+  const np = _.nextPage(c, d);
+  const sn = _.sheetNode([50.8, 50.8], [63.5, 63.5], "X", "X.kicad_sch"); sn.push(["instances", ["project", "t", ["path", "/root-uuid", ["page", String(np)]]]]); K.createItem(d, sn);
+  assert.strictEqual(_.nextPage(c, d), np + 1);
+  const sn2 = _.sheetNode([70, 50.8], [90, 63.5], "Y", "Y.kicad_sch"); sn2.push(["instances", ["project", "t", ["path", "/root-uuid", ["page", String(np + 2)]]]]); K.createItem(d, sn2);
+  assert.strictEqual(_.nextPage(c, d), np + 1, "a gap is filled before the highest page is passed");
   assert.deepStrictEqual(_.sheetInstance(c, d, 4), ["instances", ["project", "t", ["path", "/root-uuid", ["page", "4"]]]]);
   assert.strictEqual(_.sheetInstance(c, K.parseDoc('(kicad_sch (version 20250114) (generator "eeschema") (paper "A4"))'), 2), null, "no instance data without a known sheet path");
   // a subdirectory in the file name goes to the server verbatim, relative to this sheet's directory; the extension is added
@@ -1797,7 +1885,7 @@ test("point editor: corners, edges and centre of a rectangle; circle radius; arc
   assert.deepStrictEqual(kid(n, "mid").slice(1), [63.5, 147.32], "the same side as before");
   const rr = K.createItem(d, _.rectangleNode([0, 0], [10.16, 6.35])); kid(rr.node, "end"); rr.node.splice(rr.node.indexOf(kid(rr.node, "end")) + 1, 0, ["radius", 1.27]); K.replaceChange(d, rr);
   assert.deepStrictEqual(_.editPoints(d, rr).pts[5], [8.89, 0], "RECT_RADIUS sits at ( right - radius, top )");
-  ch = pe(rr.id, [8.89, 0], [2.54, 2.54]); n = fragItem(ch[0]);
+  c.pxPerMm = 40; ch = pe(rr.id, [8.89, 0], [2.54, 2.54]); c.pxPerMm = 4; n = fragItem(ch[0]);   // zoomed in: at 4 px/mm the corner 1.27 mm away is found first (EDIT_POINTS::FindPoint)
   assert.strictEqual(kid(n, "radius")[1], 3.175, "clamped to half the shorter side");
   assert.ok(n.indexOf(kid(n, "radius")) === n.indexOf(kid(n, "end")) + 1, "(radius) right after (end), as the writer puts it");
   ch = pe(rr.id, [10.16 - 3.175, 0], [12.7, 0]); n = fragItem(ch[0]); assert.ok(!kid(n, "radius"), "radius 0: no (radius) token");
@@ -1805,11 +1893,13 @@ test("point editor: corners, edges and centre of a rectangle; circle radius; arc
   _.pointEditStart(c, kid(n, "start").slice(1), {}); _.pointEditEnd(c, true); assert.strictEqual(c.log.length, before, "a click without a move commits nothing");
 });
 
-test("point editor: wire ends, joined graphic lines follow, a sheet's pins stay on their edges with their wires", () => {
+test("point editor: no handles on wires, joined graphic lines follow, a sheet's pins stay on their edges with their wires", () => {
   const { d, c } = fresh(); sch.onActivate("select", c);
   const pe = (id, at, to) => { sch.state.sel = id; c.selected = null; assert.ok(_.pointEditStart(c, at, {}), "a handle at " + at); _.pointEditMove(c, to, {}); return _.pointEditEnd(c, true); };
-  let ch = pe("w4", [101.6, 76.2], [109.22, 76.2]);
-  assert.deepStrictEqual(ch.map((x) => [x.id, ptsOf(fragItem(x))]), [["w4", [[101.6, 50.8], [109.22, 76.2]]]], "only the wire: KiCad's line editor drags notes-layer lines alone");
+  sch.state.sel = "w4"; c.selected = null;
+  assert.strictEqual(_.editPoints(d, d.items.get("w4")), null, "pointEditorTypes: a wire has no edit points");
+  assert.ok(!_.pointEditStart(c, [101.6, 76.2], {}), "a wire end is not a handle");
+  let ch;
   const l1 = K.createItem(d, _.lineNode("polyline", [10.16, 170.18], [20.32, 170.18])), l2 = K.createItem(d, _.lineNode("polyline", [20.32, 170.18], [20.32, 180.34]));
   ch = pe(l1.id, [20.32, 170.18], [22.86, 167.64]);
   assert.deepStrictEqual(ch.map((x) => ptsOf(fragItem(x))).sort(), [[[10.16, 170.18], [22.86, 167.64]], [[22.86, 167.64], [20.32, 180.34]]].sort(), "the joined graphic line keeps the joint");
@@ -1822,7 +1912,7 @@ test("point editor: wire ends, joined graphic lines follow, a sheet's pins stay 
   const wire = ch.find((x) => x.typeName === "SCH_LINE"); assert.ok(wire, "the wire on the pin follows"); assert.deepStrictEqual(ptsOf(fragItem(wire))[0], [160.02, 160.02]);
   c.selected = { id: sheet.id };
   assert.ok(_.pointEditStart(c, [127, 172.72], {})); _.pointEditMove(c, [127, 165.1], {}); ch = _.pointEditEnd(c, true);
-  assert.strictEqual(kid(fragItem(ch[0]), "size")[2], 17.78, "the bottom stops where the left pin still fits");
+  assert.strictEqual(kid(fragItem(ch[0]), "size")[2], 19.05, "the bottom stops at SCH_SHEET::GetMinHeight: the left pin's text box bumped to the next 50 mil");
 });
 
 test("ghostSegs: the in-flight wire is offered to peers as mm segments", () => {

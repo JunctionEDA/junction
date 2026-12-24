@@ -9,7 +9,7 @@ import { E } from "../state";
 import { toolCtx } from "../tools";
 import { fabContext, loadFab } from "../fab-outputs";
 import * as VM from "../../canvas/variant-model";
-import { loadPrefs, saveBlob, savePrefs } from "./plot-out";
+import { loadPrefs, saveBlob, savePrefs, engineOutput } from "./plot-out";
 import { bitmapButton, checkField, grid, h, openDialog, reportPanel, selectField, spinField, subDialog, textField, type CellValue, type ReportLine } from "./ui";
 
 /** PANEL_FAB_EXPORT_CONTENT sectionRows: the label of each section and its IPC-2581 elements */
@@ -120,6 +120,15 @@ export async function openIpc2581(): Promise<void> {
     if (!name) { report.set([{ severity: "error", text: "The board must be saved before generating IPC-2581 file." }]); return; }
     const fctx = await fabContext(); if (!fctx) return;
     if (variant.get()) fctx.variant = variant.get();
+    // KiCad Engine on: the desktop's own IPC-2581 writer (JOB_EXPORT_PCB_IPC2581), with this dialog's settings
+    {
+      const base = name.replace(/\.(zip|xml)$/i, ""), file = p.compress ? base + ".zip" : /\.xml$/i.test(name) ? name : name + ".xml";
+      const done = await engineOutput(fab, "ipc2581", { version: p.rev, units: p.inch ? "in" : "mm", precision: p.precision, compress: p.compress, data_set: p.mode.toLowerCase(), net_names: p.anonymize ? "anonymize" : "include",
+        ref_des: p.omitRefDes ? "omit" : "include", "field_bom_map.internal_id": p.id, "field_bom_map.mfg_pn": p.mpn, "field_bom_map.mfg": p.mfg, "field_bom_map.dist_pn": p.distPn, "field_bom_map.dist": p.dist, bom_rev: p.bomRev,
+        variant_names: variant.get() ? [variant.get()] : [], ...(p.sections !== null ? { sections: p.sections, custom_sections: p.sections === "" } : {}) }, file, file,
+        (sev, text) => { lines.push({ severity: (sev === "error" || sev === "warning" || sev === "action" ? sev : "info") as ReportLine["severity"], text }); });
+      if (done !== null) { if (done) lines.push({ severity: "action", text: "IPC-2581 file generated successfully." }); report.set(lines); return; }
+    }
     let r: ReturnType<KiCadFabApi["ipc2581"]>;
     try {
       r = fab.ipc2581(fctx, { rev: p.rev, inch: p.inch, precision: p.precision, mode: p.mode, sections: requested(), anonymizeNets: p.anonymize, omitRefDes: p.omitRefDes,

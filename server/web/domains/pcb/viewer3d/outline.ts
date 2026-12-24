@@ -5,6 +5,8 @@
 // Pure geometry on millimetre coordinates with Y down, exactly as the document stores them; no DOM
 // and no three.js, so the node test suite (static/tests/viewer3d.test.js) exercises it directly.
 
+import { arcPoints as kiArc } from "../fab/prims";
+
 export type Pt = [number, number];
 
 /** One closed board outline with the cut-outs that lie inside it (neither repeats its first point). */
@@ -95,6 +97,8 @@ export function distToPolygon(pts: Pt[], x: number, y: number): number {
 }
 
 /** Drop consecutive duplicates (and a repeated closing point) from a loop. */
+const MAX_ERROR = 0.005, CHAINING_EPSILON = 0.01;
+
 function cleanLoop(pts: Pt[], eps = 1e-6): Pt[] {
   const out: Pt[] = [];
   for (const p of pts) { const q = out[out.length - 1]; if (!q || Math.abs(q[0] - p[0]) > eps || Math.abs(q[1] - p[1]) > eps) out.push(p); }
@@ -165,13 +169,23 @@ export function nestLoops(loops: Pt[][]): Outline[] {
   return out;
 }
 
+/** An Edge.Cuts arc or circle whose polyline points went into an outline: the SHAPE_ARC a chain built with
+ *  aAllowUseArcsInPolygons keeps (the ODB++ rout layer writes it as an arc). */
+export interface EdgeArc { cx: number; cy: number; r: number; pts: Pt[]; full: boolean }
+const arcOfPt = new WeakMap<Pt, { arc: EdgeArc; i: number }>();
+/** The arc an outline point was sampled from, and its index among the arc's points. */
+export function edgeArcOf(p: Pt): { arc: EdgeArc; i: number } | undefined { return arcOfPt.get(p); }
+const keepArc = (pts: Pt[], cx: number, cy: number, r: number, full: boolean): Pt[] => { const arc: EdgeArc = { cx, cy, r, pts, full }; pts.forEach((q, i) => arcOfPt.set(q, { arc, i })); return pts; };
+
 /** The Edge.Cuts primitives of a geometry list as paths: closed ones come back in `loops`, the rest in `paths`. */
 function edgePaths(geoms: KGeom[], loops: Pt[][], paths: Pt[][]): void {
   for (const g of geoms) {
     if (g.layer !== "Edge.Cuts") continue;
     if (g.t === "line") paths.push([[num(g.x1), num(g.y1)], [num(g.x2), num(g.y2)]]);
-    else if (g.t === "arc") paths.push(arcPoints(num(g.x), num(g.y), num(g.r), num(g.a0), num(g.a1), !!g.anticlockwise));
-    else if (g.t === "circle") loops.push(circlePoints(num(g.x), num(g.y), num(g.r)));
+    // doConvertOutlineToPolygon: arcs, and circles as a 360 degree SHAPE_ARC, by ConvertToPolyline at the board's
+    // m_MaxError (ARC_HIGH_DEF, 0.005 mm)
+    else if (g.t === "arc") paths.push(keepArc(kiArc(num(g.x), num(g.y), num(g.r), num(g.a0), num(g.a1), !!g.anticlockwise, MAX_ERROR), num(g.x), num(g.y), num(g.r), false));
+    else if (g.t === "circle") { const c = cleanLoop(kiArc(num(g.x), num(g.y), num(g.r), 0, 2 * Math.PI, false, MAX_ERROR)); if (c.length >= 3) loops.push(keepArc(c, num(g.x), num(g.y), num(g.r), true)); }
     else if (g.t === "poly") {
       const pts = (g.pts as Pt[] | undefined) || []; if (pts.length < 2) continue;
       const p = pts.map((q): Pt => [q[0], q[1]]);
@@ -180,20 +194,33 @@ function edgePaths(geoms: KGeom[], loops: Pt[][], paths: Pt[][]): void {
   }
 }
 
-/** The board outline of a document: Edge.Cuts loops, or the bounding box of the board when there are none. */
+/** The board outline of a document: BUILD_BOARD_POLYGON_OUTLINES as BOARD_ADAPTER::createBoardPolygon asks for it
+ *  (GetBoardPolygonOutlines with aInferOutlineIfNecessary): the Edge.Cuts shapes chained within the board's
+ *  chaining epsilon (DEFAULT_CHAINING_EPSILON_MM, 0.01 mm).  A shape left unclosed fails the whole outline, which is
+ *  then the bounding box of the Edge.Cuts items (GetBoardEdgesBoundingBox, strokes included), or of the board. */
 export function boardShape(doc: KDoc): BoardShape {
   const loops: Pt[][] = [], paths: Pt[][] = [];
-  for (const it of doc.items.values()) edgePaths(it.geom, loops, paths);
-  let chained = chainLoops(paths, 0.01);
-  // a sloppy outline (ends that miss by a few hundredths) still closes for KiCad's 3D viewer, which retries
-  // with a larger chaining epsilon; do the same before giving up on the loose ends
-  if (chained.open.length) { const retry = chainLoops(paths, 0.1); if (retry.open.length < chained.open.length) chained = retry; }
-  let outlines = nestLoops(loops.concat(chained.loops));
+  let e0 = Infinity, f0 = Infinity, e1 = -Infinity, f1 = -Infinity;
+  for (const it of doc.items.values()) {
+    edgePaths(it.geom, loops, paths);
+    for (const g of it.geom) {
+      if (g.layer !== "Edge.Cuts") continue;
+      const hw = num(g.w) / 2;
+      const add = (x: number, y: number, r = 0): void => { e0 = Math.min(e0, x - r - hw); f0 = Math.min(f0, y - r - hw); e1 = Math.max(e1, x + r + hw); f1 = Math.max(f1, y + r + hw); };
+      if (g.t === "line") { add(num(g.x1), num(g.y1)); add(num(g.x2), num(g.y2)); }
+      else if (g.t === "circle") add(num(g.x), num(g.y), num(g.r));
+      else if (g.t === "arc") for (const p of kiArc(num(g.x), num(g.y), num(g.r), num(g.a0), num(g.a1), !!g.anticlockwise, MAX_ERROR)) add(p[0], p[1]);
+      else if (g.t === "poly") for (const p of (g.pts as Pt[] | undefined) || []) add(p[0], p[1]);
+    }
+  }
+  const chained = chainLoops(paths, CHAINING_EPSILON);
+  let outlines = chained.open.length ? [] : nestLoops(loops.concat(chained.loops));
   let fallback = false;
   if (!outlines.length) {
     fallback = true;
-    const b = doc.bbox || [0, 0, 100, 80];
-    outlines = [{ contour: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], cutouts: [] }];
+    let b: number[] = e1 - e0 > 0 && f1 - f0 > 0 ? [e0, f0, e1, f1] : doc.bbox || [0, 0, 100, 80];
+    if (!(b[2] - b[0] > 0 && b[3] - b[1] > 0)) b = [b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1];   // Inflate( 1 mm )
+    outlines = [{ contour: [[b[0], b[1]], [b[0], b[3]], [b[2], b[3]], [b[2], b[1]]], cutouts: [] }];
   }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const o of outlines) for (const p of o.contour) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }

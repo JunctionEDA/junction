@@ -45,6 +45,49 @@ export function itemLayers(node: Node, copper: string[]): Set<string> {
   return out;
 }
 
+/** A geometry record as itemDamage reads it: which footprint child drew it (its pad index, fp_* uuid or field name). */
+export interface DamageGeom { padIndex?: number; fpChild?: string; field?: string; noBox?: boolean }
+
+/**
+ * BOARD_COMMIT::propagateDamage for one changed item: its own bounding box and GetLayerSet, then (RunOnChildren,
+ * NO_RECURSE, each child propagating in turn) every child's own box and layers.  A footprint's own layer set is its
+ * (layer …) alone (BOARD_ITEM::GetLayerSet), so a footprint damages its side over its whole box and its pads, graphics,
+ * fields and zones each damage their layers over their own boxes, which are read from the geometry each one drew
+ * (`box` gives a record's box).  A child that drew nothing (a hidden field, a rule area) damages over the footprint's box.
+ */
+export function itemDamage<G extends DamageGeom>(node: Node, bbox: Box, geoms: G[], copper: string[], box: (g: G) => Box | null): Damage[] {
+  if (nameOf(node[0]) !== "footprint") return [{ box: bbox, layers: itemLayers(node, copper) }];
+  const own = new Set<string>();
+  const lay = node.find((c) => isList(c) && c[0] === "layer") as Node | undefined;
+  if (lay && lay.length > 1) expand([nameOf(lay[1])], copper, own);
+  const out: Damage[] = [{ box: bbox, layers: own }];
+  const boxes = new Map<string, Box>();
+  const grow = (key: string, b: Box): void => {
+    const o = boxes.get(key);
+    boxes.set(key, o ? [Math.min(o[0], b[0]), Math.min(o[1], b[1]), Math.max(o[2], b[2]), Math.max(o[3], b[3])] : b);
+  };
+  for (const g of geoms) {
+    if (g.noBox) continue;
+    const key = g.padIndex !== undefined ? "pad:" + g.padIndex : g.fpChild ? "uuid:" + g.fpChild : g.field ? "field:" + g.field : null;
+    if (!key) continue;
+    const b = box(g); if (b) grow(key, b);
+  }
+  const uuidOf = (c: Node): string => { const u = c.find((x) => isList(x) && x[0] === "uuid") as Node | undefined; return u ? nameOf(u[1]) : ""; };
+  let pad = 0;
+  for (const c of node) {
+    if (!isList(c)) continue;
+    const k = nameOf(c[0]);
+    let key: string | null = null;
+    if (k === "pad") key = "pad:" + pad++;
+    else if (k === "property") key = "field:" + nameOf(c[1]);
+    else if (k === "zone" || k === "group" || k === "point" || k.startsWith("fp_") || k === "barcode" || k === "dimension" || k === "table") key = "uuid:" + uuidOf(c);
+    if (!key) continue;
+    const layers = itemLayers(["child", c], copper);
+    out.push({ box: boxes.get(key) || bbox, layers });
+  }
+  return out;
+}
+
 /** propagateDamage's layer test: Edge.Cuts / Margin damage every physical layer, anything else only copper. */
 export function damageLayers(layers: Set<string>, copper: string[]): Set<string> {
   const out = new Set<string>();

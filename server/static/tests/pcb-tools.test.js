@@ -254,9 +254,10 @@ test("module: route from a pad, add a via with V, Enter clicks, End finishes: on
   pcb.onPointerMove(ev(), [125, 60], ctx);
   assert.equal(pcb.onKey("End", ev(), ctx), true);
   assert.equal(P.state.route, null);
-  assert.equal(log.commits.length, 1, "the whole route is one undo step"); assert.equal(log.commits[0].label, "Route Track");
+  assert.equal(log.commits.length, 1, "the whole route is one undo step"); assert.equal(log.commits[0].label, "Routing");
   const kinds = log.commits[0].changes.map((c) => c.typeName).sort();
-  assert.deepEqual(kinds, ["PCB_TRACK", "PCB_TRACK", "PCB_TRACK", "PCB_TRACK", "PCB_TRACK", "PCB_VIA"]);
+  // simplifyNewLine: the horizontal leg to (110, 52) and the one on to the via at (120, 52) are colinear and merge into one track
+  assert.deepEqual(kinds, ["PCB_TRACK", "PCB_TRACK", "PCB_TRACK", "PCB_TRACK", "PCB_VIA"]);
   const back = log.commits[0].changes.filter((c) => c.typeName === "PCB_TRACK").map((c) => K.kid(doc.items.get(c.id).node, "layer")[1]);
   assert.equal(back.filter((l) => l === "B.Cu").length, 2);
   assert.equal(pcb.onKey("PageUp", ev(), ctx), true); assert.equal(P.state.layer, "F.Cu");
@@ -271,7 +272,8 @@ test("module: selection keys — U expands the run, W changes width, Delete remo
   const doc = fixture(); const { ctx, log } = fakeCtx(doc);
   pcb.onDocChanged(ctx); pcb.onActivate("select", ctx);   // W edits the selection only with the select tool (ToolStackIsEmpty)
   P.state.sel = new Set(["s-1"]);
-  assert.equal(pcb.onKey("u", ev(), ctx), true); assert.equal(P.state.sel.size, 4);
+  assert.equal(pcb.onKey("u", ev(), ctx), true); assert.equal(P.state.sel.size, 2, "PCB_SELECTION_TOOL::expandConnection: first to the next junction (the via)");
+  assert.equal(pcb.onKey("u", ev(), ctx), true); assert.equal(P.state.sel.size, 4, "pressed again: on to the pads");
   P.state.sel = new Set(["s-1"]);
   assert.equal(pcb.onKey("w", ev(), ctx), true);
   assert.equal(K.kid(doc.items.get("s-1").node, "width")[1], 0.3); assert.equal(log.commits.at(-1).changes[0].typeName, "PCB_TRACK");
@@ -285,7 +287,7 @@ test("module: selection keys — U expands the run, W changes width, Delete remo
   assert.equal(pcb.onKey("Flip", ev(), ctx), true); assert.equal(doc.items.get("fp-1").layer, "B.Cu");
   assert.equal(pcb.onKey("R", ev({ shiftKey: true }), ctx), true); assert.equal(log.tool, "grect");
   pcb.onPointerDown(ev(), [10, 10], ctx); pcb.onPointerDown(ev(), [20, 15], ctx);
-  assert.equal(log.commits.at(-1).label, "rectangle"); assert.equal(doc.items.get(log.commits.at(-1).changes[0].id).kind, "gr_rect");
+  assert.equal(log.commits.at(-1).label, "Draw Rectangle"); assert.equal(doc.items.get(log.commits.at(-1).changes[0].id).kind, "gr_rect");
 });
 
 test("module: D drags the selected segment with the router, a click commits the rebuilt line", () => {
@@ -298,7 +300,7 @@ test("module: D drags the selected segment with the router, a click commits the 
   assert.deepEqual([...pcb.hiddenIds()].sort(), ["s-1", "s-2"]);
   pcb.onPointerDown(ev(), [112, 52], ctx);
   assert.equal(log.tool, "select"); assert.equal(P.state.drag, null);
-  const c = log.commits.at(-1); assert.equal(c.label, "drag track");
+  const c = log.commits.at(-1); assert.equal(c.label, "Routing");
   assert.deepEqual(c.changes.map((x) => x.kind).sort(), ["ADDED", "ADDED", "ADDED", "REMOVED", "REMOVED"]);
   const segs = [...doc.items.values()].filter((it) => it.kind === "segment" && K.kid(it.node, "layer")[1] === "F.Cu").map((it) => [P.pt(it.node, "start"), P.pt(it.node, "end")]);
   for (const want of [[[110, 50], [112, 52]], [[112, 52], [117, 52]], [[117, 52], [118, 53]]]) assert.ok(segs.some((g) => JSON.stringify(g) === JSON.stringify(want)), JSON.stringify(want) + " in " + JSON.stringify(segs));
@@ -320,7 +322,7 @@ test("module: D on a footprint re-routes its attached tracks at 45° (COMPONENT_
   P.selectMoveTo(ctx, [100, 48]);
   assert.deepEqual([...pcb.hiddenIds()].includes("t-1"), true);
   P.finishSelectMove(ctx, true, false);
-  const c = log.commits.at(-1); assert.equal(c.label, "drag");
+  const c = log.commits.at(-1); assert.equal(c.label, "Routing");
   const segs = [...doc.items.values()].filter((it) => it.kind === "segment" && K.str(K.kid(it.node, "net")[1]) === "GND" && K.kid(it.node, "layer")[1] === "F.Cu").map((it) => JSON.stringify([P.pt(it.node, "start"), P.pt(it.node, "end")]));
   assert.ok(segs.includes(JSON.stringify([[100, 47.1], [102, 49.1]])) && segs.includes(JSON.stringify([[102, 49.1], [105, 49.1]])), segs.join(" "));
   ctx.selected = null; ctx.selection = new Set();
@@ -334,30 +336,31 @@ test("module: a press on an unselected track draws a box (DRAG_SELECTED); on the
   assert.equal(P.startPendingDrag(ctx, P.state.pending), true); P.state.pending = null;
   assert.equal(P.state.drag.bySelect, true); assert.equal(P.state.drag.subs[0].mode, "segment");
   P.dragMove(ctx, [112, 52]); P.finishDrag(ctx, true, false);
-  assert.equal(log.commits.at(-1).label, "drag track"); assert.equal(log.tool, "select");
+  assert.equal(log.commits.at(-1).label, "Routing"); assert.equal(log.tool, "select");
 });
 
-test("drag collisions: walk around keeps the last valid step, a first step in violation needs Ctrl, free angle never commits a short", () => {
-  const doc = K.parseDoc(FIXTURE.replace(/\)\s*$/, `  (segment (start 108 54) (end 121 54) (width 0.25) (layer "F.Cu") (net "/SIG") (uuid "o-1"))\n)`), "kicad_pcb");
+test("drag collisions: walk around walks the dragged line round what it meets, a first step that cannot be walked needs Ctrl, free angle never commits a short", () => {
+  const doc = K.parseDoc(FIXTURE.replace(/\)\s*$/, `  (segment (start 108 54) (end 121 54) (width 0.25) (layer "F.Cu") (net "/SIG") (uuid "o-1"))\n  (segment (start 128 54) (end 140 54) (width 0.25) (layer "F.Cu") (net "/SIG") (uuid "o-2"))\n)`), "kicad_pcb");
   const { ctx, log } = fakeCtx(doc); pcb.onDocChanged(ctx);
-  // a valid step, then one onto the other net's track: the line stays at the last valid place and that is what commits
+  // a valid step, then one onto the other net's track: DRAGGER::tryWalkaround (WP_SHORTEST) walks the dragged line round
+  // the track's hull, hugging it at the clearance, and that is what commits
   P.state.sel = new Set(["s-1"]); ctx.cursor = [112, 50]; pcb.onKey("d", ev(), ctx);
   pcb.onPointerMove(ev(), [112, 51], ctx); const d = P.state.drag.subs[0]; assert.equal(d.status, true);
-  const valid = JSON.stringify(d.sol.lines[0].pts);
-  pcb.onPointerMove(ev(), [112, 54], ctx); assert.equal(d.forceMark, false); assert.equal(JSON.stringify(d.sol.lines[0].pts), valid, "the refused step keeps the last valid line");
+  pcb.onPointerMove(ev(), [112, 54], ctx); assert.equal(d.forceMark, false); assert.equal(d.status, true);
+  assert.equal(JSON.stringify(d.sol.lines[0].pts), "[[110,50],[113.55,53.55],[117.45,53.55],[118,53]]", "walked round the other net's track");
   pcb.onPointerDown(ev(), [112, 54], ctx);
-  assert.equal(log.commits.at(-1).label, "drag track");
+  assert.equal(log.commits.at(-1).label, "Routing");
   const ids = new Set(log.commits.at(-1).changes.filter((c) => c.kind === "ADDED").map((c) => c.id));
   assert.ok(minGapTo(doc, ids, "GND") >= 0.2 - 1e-4, "no short: " + minGapTo(doc, ids, "GND"));
-  // the very first step collides: forced mark-obstacles mode, the obstacle shown, no commit without Ctrl
-  const n = log.commits.length; const seg = [...doc.items.values()].find((it) => it.kind === "segment" && P.pt(it.node, "start")[1] === 51 && P.pt(it.node, "end")[1] === 51);
-  assert.ok(seg, "the dragged run's straight part");
-  P.state.sel = new Set([seg.id]); ctx.cursor = [114, 51]; pcb.onKey("d", ev(), ctx);
-  pcb.onPointerMove(ev(), [114, 54], ctx); let dd = P.state.drag.subs[0];
-  assert.equal(dd.forceMark, true); assert.equal(dd.status, false); assert.ok(dd.hits.some((o) => o.id === "o-1"));
-  pcb.onPointerDown(ev(), [114, 54], ctx); assert.equal(log.commits.length, n, "refused without Ctrl");
-  P.state.sel = new Set([seg.id]); pcb.onKey("d", ev(), ctx); pcb.onPointerMove(ev(), [114, 54], ctx);
-  pcb.onPointerDown(ev({ ctrlKey: true }), [114, 54], ctx); assert.equal(log.commits.length, n + 1, "Ctrl+click commits anyway");
+  // the very first step collides and cannot be walked (the dragged free end lands inside the other track's hull: the
+  // walk does not complete): forced mark-obstacles mode, the obstacle shown, no commit without Ctrl
+  const n = log.commits.length;
+  P.state.sel = new Set(["s-4"]); ctx.cursor = [135, 50]; pcb.onKey("d", ev(), ctx);
+  pcb.onPointerMove(ev(), [135, 54], ctx); let dd = P.state.drag.subs[0]; assert.equal(dd.mode, "corner");
+  assert.equal(dd.forceMark, true); assert.equal(dd.status, false); assert.ok(dd.hits.some((o) => o.id === "o-2"));
+  pcb.onPointerDown(ev(), [135, 54], ctx); assert.equal(log.commits.length, n, "refused without Ctrl");
+  P.state.sel = new Set(["s-4"]); ctx.cursor = [135, 50]; pcb.onKey("d", ev(), ctx); pcb.onPointerMove(ev(), [135, 54], ctx);
+  pcb.onPointerDown(ev({ ctrlKey: true }), [135, 54], ctx); assert.equal(log.commits.length, n + 1, "Ctrl+click commits anyway");
   // free angle in violation: nothing is committed
   const doc2 = K.parseDoc(FIXTURE.replace(/\)\s*$/, `  (segment (start 108 54) (end 121 54) (width 0.25) (layer "F.Cu") (net "/SIG") (uuid "o-1"))\n)`), "kicad_pcb");
   const f2 = fakeCtx(doc2); pcb.onDocChanged(f2.ctx);
@@ -433,9 +436,9 @@ test("module: arc modes: Start, End, Midpoint / Start, End, Center (/ = major ar
   // Cycle Arc Drawing Mode (Alt+/): Tangent -> Start, Direction, End -> Center, Start, End
   assert.equal(pcb.onKey("/", ev({ altKey: true }), ctx), true); assert.equal(P.arcDrawMode(), 4);
   pcb.actions.cycleArcDrawMode.run(ctx); assert.equal(P.arcDrawMode(), 0);
-  // Enter keeps the arc drawn so far and ends the tool
+  // End (finishInteractive) keeps the arc drawn so far and ends the tool
   pcb.actions.drawArcStartEndMid.run(ctx); clickAt(ctx, [10, 90]); clickAt(ctx, [20, 90]); pcb.onPointerMove(ev(), [15, 95], ctx);
-  const n = log.commits.length; pcb.onKey("Enter", ev(), ctx); assert.equal(log.commits.length, n + 1); assert.equal(log.tool, "select");
+  const n = log.commits.length; pcb.onKey("End", ev(), ctx); assert.equal(log.commits.length, n + 1); assert.equal(log.tool, "select");
 });
 
 test("arc construction (KIGEOM::ArcFrom…) and tangent seeds (ArcTangentSeedAt) in internal units", () => {
@@ -455,25 +458,25 @@ test("arc construction (KIGEOM::ArcFrom…) and tangent seeds (ArcTangentSeedAt)
   const s = P.arcTangentSeedNear(arc, [-9e6, 0]); assert.deepEqual(s.start, [-10e6, 0]); assert.ok(near(s.dir[1], -1) && near(s.dir[0], 0), JSON.stringify(s.dir));
 });
 
-test("module: graphic polygon (Ctrl+Shift+P) closes on the first corner or Enter; fewer than three corners is refused", () => {
+test("module: graphic polygon (Ctrl+Shift+P) closes on the first corner or End; fewer than three corners is refused", () => {
   const doc = fixture(); const { ctx, log } = fakeCtx(doc); pcb.onDocChanged(ctx);
   assert.equal(pcb.onKey("Polygon", ev(), ctx), true); assert.equal(log.tool, "gpoly");
   for (const p of [[10, 10], [20, 10], [20, 20], [10, 20]]) pcb.onPointerDown(ev(), p, ctx);
   assert.equal(pcb.onKey("Backspace", ev(), ctx), true); assert.equal(P.state.draw.pts.length, 3, "Backspace drops the last corner");
   pcb.onPointerDown(ev(), [10, 20], ctx);
   pcb.onPointerDown(ev(), [10, 10], ctx);                                   // back on the first corner: closed
-  let c = log.commits.at(-1); assert.equal(c.label, "polygon"); assert.equal(c.changes[0].typeName, "PCB_SHAPE");
+  let c = log.commits.at(-1); assert.equal(c.label, "Draw Polygon"); assert.equal(c.changes[0].typeName, "PCB_SHAPE");
   const node = K.kid(K.parse(c.changes[0].sexpr), "gr_poly");
-  assert.deepEqual(node.slice(0, 5), ["gr_poly", ["pts", ["xy", 10, 10], ["xy", 20, 10], ["xy", 20, 20], ["xy", 10, 20]], ["stroke", ["width", 0.1], ["type", "default"]], ["fill", "no"], ["layer", "F.SilkS"]]);
+  assert.deepEqual(node.slice(0, 5), ["gr_poly", ["pts", ["xy", 10, 10], ["xy", 20, 10], ["xy", 20, 20], ["xy", 10, 20]], ["stroke", ["width", 0.1], ["type", "solid"]], ["fill", "yes"], ["layer", "F.SilkS"]]);   // ZONE_CREATE_HELPER::createNewZone: a solid stroke, filled off Edge.Cuts and the courtyards
   assert.equal(node[5][0], "uuid"); assert.equal(node.length, 6);
-  const it = doc.items.get(c.changes[0].id); assert.equal(it.kind, "gr_poly"); assert.equal(it.geom[0].t, "poly"); assert.equal(it.geom[0].close, true); assert.equal(it.geom[0].fill, null);
+  const it = doc.items.get(c.changes[0].id); assert.equal(it.kind, "gr_poly"); assert.equal(it.geom[0].t, "poly"); assert.equal(it.geom[0].close, true); assert.ok(it.geom[0].fill, "filled");
   assert.equal(P.state.draw, null);
   pcb.onPointerDown(ev(), [30, 30], ctx); pcb.onPointerDown(ev(), [40, 30], ctx); pcb.onPointerDown(ev(), [40, 40], ctx);
-  assert.equal(pcb.onKey("Enter", ev(), ctx), true);
-  c = log.commits.at(-1); assert.equal(K.ptsOf(K.kid(K.parse(c.changes[0].sexpr), "gr_poly")).length, 3, "Enter closes too");
+  assert.equal(pcb.onKey("End", ev(), ctx), true);
+  c = log.commits.at(-1); assert.equal(K.ptsOf(K.kid(K.parse(c.changes[0].sexpr), "gr_poly")).length, 3, "End closes too");
   const n = log.commits.length;
-  pcb.onPointerDown(ev(), [50, 50], ctx); pcb.onPointerDown(ev(), [60, 50], ctx); assert.equal(pcb.onKey("Enter", ev(), ctx), true);
-  assert.equal(log.commits.length, n); assert.ok(log.toasts.at(-1).includes("three corners")); assert.equal(P.state.draw, null);
+  pcb.onPointerDown(ev(), [50, 50], ctx); pcb.onPointerDown(ev(), [60, 50], ctx); assert.equal(pcb.onKey("End", ev(), ctx), true);
+  assert.equal(log.commits.length, n); assert.ok(!log.toasts.some((m) => /three corners/.test(m)), "scrapped without a message (ZONE_CREATE_HELPER::OnComplete)"); assert.equal(P.state.draw, null);
 });
 
 test("module: the delete tool removes tracks, graphics and footprints under the click and stays armed", () => {
@@ -531,13 +534,14 @@ test("render options: outlinePads / outlineTracks / outlineVias stroke instead o
   const pads = renderWith(doc, { outlinePads: true });
   assert.equal(plain.calls.fill - pads.calls.fill, 6, "six pad shapes no longer filled"); assert.equal(pads.calls.stroke - plain.calls.stroke, 6, "…but stroked");
   const vias = renderWith(doc, { outlineVias: true });
-  assert.equal(plain.calls.fill - vias.calls.fill, 3, "two copper rings and the hole become outlines"); assert.equal(vias.calls.stroke - plain.calls.stroke, 3);
+  // PCB_PAINTER: LAYER_VIA_HOLES is always filled, the via outline mode strokes the rings alone
+  assert.equal(plain.calls.fill - vias.calls.fill, 2, "the two copper rings become outlines, the hole stays filled"); assert.equal(vias.calls.stroke - plain.calls.stroke, 2);
   const tracks = renderWith(doc, { outlineTracks: true });
   assert.equal(tracks.calls.stroke, plain.calls.stroke, "every track still one stroke");
   assert.ok(tracks.calls.arc - plain.calls.arc >= 2 * 4 + 3, "stadium end caps and arc band caps are traced");
   assert.equal(tracks.calls.fill, plain.calls.fill, "tracks were never filled");
   const all = renderWith(doc, { outlinePads: true, outlineTracks: true, outlineVias: true });
-  assert.equal(plain.calls.fill - all.calls.fill, 9);
+  assert.equal(plain.calls.fill - all.calls.fill, 8);
   const sch = K.parseDoc('(kicad_sch (version 20250114) (generator "t") (paper "A4") (junction (at 2 2) (diameter 0) (color 0 0 0 0) (uuid "j")))');
   const sview = { ppm: 2, zoom: 1, panX: 0, panY: 0, x0: 0, y0: 0, dpr: 1 };
   const a = stubCtx(600, 400); K.render(sch, a, sview, {}); const b = stubCtx(600, 400); K.render(sch, b, sview, { outlinePads: true, outlineVias: true, outlineTracks: true, zoneOutline: true, highContrast: true, activeLayer: "F.Cu" });
@@ -617,17 +621,22 @@ test("new items take BOARD_DESIGN_SETTINGS' layer-class defaults: line widths, t
 test("module: Bezier (Ctrl+Shift+B) takes the start, two control points and the end; the node is a gr_curve", () => {
   const doc = fixture(); const { ctx, log } = fakeCtx(doc); pcb.onDocChanged(ctx);
   assert.equal(pcb.onKey("Bezier", ev(), ctx), true); assert.equal(log.tool, "gcurve");
-  pcb.onPointerDown(ev(), [10, 10], ctx); pcb.onPointerDown(ev(), [12, 4], ctx); pcb.onPointerDown(ev(), [18, 4], ctx);
+  // BEZIER_GEOM_MANAGER: start, control 1, end, then control 2 as the cursor mirrored through the end
+  pcb.onPointerDown(ev(), [10, 10], ctx); pcb.onPointerDown(ev(), [12, 4], ctx); pcb.onPointerDown(ev(), [20, 10], ctx);
   assert.equal(pcb.onKey("Backspace", ev(), ctx), true); assert.equal(P.state.draw.pts.length, 2, "Backspace drops the last point");
-  pcb.onPointerDown(ev(), [18, 4], ctx);
-  const n = log.commits.length; pcb.onPointerDown(ev(), [18, 4], ctx); assert.equal(log.commits.length, n, "a repeated point is refused");
-  pcb.onPointerMove(ev(), [20, 10], ctx); assert.deepEqual(P.state.draw.cur, [20, 10]);
-  pcb.onPointerDown(ev(), [20, 10], ctx);
-  const c = log.commits.at(-1); assert.equal(c.label, "curve"); assert.equal(c.changes[0].typeName, "PCB_SHAPE");
+  const n = log.commits.length; pcb.onPointerDown(ev(), [10, 10], ctx); assert.equal(P.state.draw.pts.length, 2, "an end on the start is refused"); assert.equal(log.toasts.length, 0, "silently");
+  pcb.onPointerDown(ev(), [20, 10], ctx); assert.equal(log.commits.length, n);
+  pcb.onPointerMove(ev(), [22, 16], ctx); assert.deepEqual(P.state.draw.cur, [22, 16]);
+  pcb.onPointerDown(ev(), [22, 16], ctx);
+  const c = log.commits.at(-1); assert.equal(c.label, "Draw Bezier"); assert.equal(c.changes[0].typeName, "PCB_SHAPE");
   const node = lastNode(log, "gr_curve");
   assert.deepEqual(node.slice(0, 4), ["gr_curve", ["pts", ["xy", 10, 10], ["xy", 12, 4], ["xy", 18, 4], ["xy", 20, 10]], ["stroke", ["width", 0.1], ["type", "default"]], ["layer", "F.SilkS"]]);
   assert.equal(node[4][0], "uuid"); assert.equal(node.length, 5);
   const it = doc.items.get(c.changes[0].id); assert.equal(it.kind, "gr_curve"); assert.equal(it.geom[0].t, "poly"); assert.equal(it.geom[0].close, false); assert.ok(it.geom[0].pts.length > 4, "flattened curve");
+  assert.deepEqual([...P.selectionIds(ctx)], [c.changes[0].id], "the new curve is selected");
+  // DrawBezier chains: the next curve starts at the end, its control 1 the last arm mirrored
+  assert.deepEqual(P.state.draw.pts, [[20, 10], [22, 16]]); assert.equal(log.tool, "gcurve");
+  pcb.cancel();
   assert.equal(P.state.draw, null); assert.equal(log.tool, "gcurve");
 });
 
@@ -731,25 +740,25 @@ test("module: zone (Alt+Z) closes on the first corner, asks for the net and writ
   for (const p of [[112, 50], [130, 45], [130, 70], [95, 70]]) pcb.onPointerDown(ev(), p, ctx);
   pcb.onPointerDown(ev(), [112, 50], ctx);
   assert.equal(asked.t, "Zone net"); assert.equal(asked.initial, "GND", "the copper under the first corner"); assert.deepEqual(asked.options, ["/SIG", "GND"]);
-  const c = log.commits.at(-1); assert.equal(c.label, "zone"); assert.equal(c.changes[0].typeName, "ZONE"); assert.equal(c.changes[0].netName, "GND");
+  const c = log.commits.at(-1); assert.equal(c.label, "Draw Zone"); assert.equal(c.changes[0].typeName, "ZONE"); assert.equal(c.changes[0].netName, "GND");
   const node = lastNode(log, "zone");
   assert.deepEqual(node.slice(0, 3), ["zone", ["net", "GND"], ["layer", "F.Cu"]]); assert.deepEqual(node[3], ["uuid", c.changes[0].id]);
   assert.deepEqual(node.slice(4), [["hatch", "edge", 0.5], ["connect_pads", ["clearance", 0.5]], ["min_thickness", 0.25],
     ["fill", ["thermal_gap", 0.5], ["thermal_bridge_width", 0.5], ["island_removal_mode", 0]],
     ["polygon", ["pts", ["xy", 112, 50], ["xy", 130, 45], ["xy", 130, 70], ["xy", 95, 70]]]]);
   const it = doc.items.get(c.changes[0].id); assert.equal(it.kind, "zone"); assert.ok(it.geom.some((g) => g.t === "poly" && !g.fill) && !it.geom.some((g) => g.zoneFill), "outline and hatch, no fill");
-  // the next copper zone takes the next free priority; an empty net means no (net); Enter closes too; B.Cu when active
+  // the next copper zone takes the next free priority; an empty net means no (net); End closes too; B.Cu when active
   pcb.setPrompt((t, i, cl, done) => done(""));
   assert.equal(pcb.onKey("PageDown", ev(), ctx), true);
   for (const p of [[10, 10], [20, 10], [20, 20]]) pcb.onPointerDown(ev(), p, ctx);
-  assert.equal(pcb.onKey("Enter", ev(), ctx), true);
+  assert.equal(pcb.onKey("End", ev(), ctx), true);
   const z2 = lastNode(log, "zone");
   assert.deepEqual(z2[1], ["layer", "B.Cu"]); assert.deepEqual(z2[4], ["priority", 1]); assert.equal(log.commits.at(-1).changes[0].netName, undefined);
   // a cancelled prompt drops the outline; fewer than three corners is refused
   const n = log.commits.length; pcb.setPrompt((t, i, cl, done) => done(null));
   for (const p of [[30, 30], [40, 30], [40, 40]]) pcb.onPointerDown(ev(), p, ctx); pcb.onPointerDown(ev(), [30, 30], ctx);
   assert.equal(log.commits.length, n); assert.equal(P.state.draw, null);
-  pcb.onPointerDown(ev(), [50, 50], ctx); pcb.onPointerDown(ev(), [60, 50], ctx); assert.equal(pcb.onKey("Enter", ev(), ctx), true); assert.equal(log.commits.length, n);
+  pcb.onPointerDown(ev(), [50, 50], ctx); pcb.onPointerDown(ev(), [60, 50], ctx); assert.equal(pcb.onKey("End", ev(), ctx), true); assert.equal(log.commits.length, n);
   // the legacy net style writes the code
   const legacy = K.parseDoc(CODE_STYLE, "kicad_pcb");
   assert.deepEqual(P.zoneNode(legacy, [[0, 0], [1, 0], [1, 1]], "B.Cu", { code: 2, name: "GND" })[1], ["net", 2]);
@@ -761,8 +770,9 @@ test("module: rule area (Ctrl+Shift+K) is a keepout on both outer copper layers 
   const doc = fixture(); const { ctx, log } = fakeCtx(doc); pcb.onDocChanged(ctx);
   assert.equal(pcb.onKey("RuleArea", ev(), ctx), true); assert.equal(log.tool, "rulearea");
   for (const p of [[10, 10], [20, 10], [20, 20], [10, 20]]) pcb.onPointerDown(ev(), p, ctx);
-  pcb.onPointerDown(ev(), [10, 20], ctx);   // the last corner again closes
-  const c = log.commits.at(-1); assert.equal(c.label, "rule area"); assert.equal(c.changes[0].typeName, "ZONE"); assert.equal(c.changes[0].netName, undefined);
+  const n0 = log.commits.length; pcb.onPointerDown(ev(), [10, 20], ctx); assert.equal(log.commits.length, n0, "the last corner again neither closes nor adds (POLYGON_GEOM_MANAGER::AddPoint)"); assert.equal(P.state.draw.pts.length, 4);
+  pcb.onPointerDown(ev(), [10, 10], ctx);   // the first corner closes
+  const c = log.commits.at(-1); assert.equal(c.label, "Draw Zone"); assert.equal(c.changes[0].typeName, "ZONE"); assert.equal(c.changes[0].netName, undefined);
   const node = lastNode(log, "zone");
   assert.deepEqual(node[1], ["layers", "F.Cu", "B.Cu"]); assert.deepEqual(node[2], ["uuid", c.changes[0].id]);
   assert.deepEqual(node.slice(3), [["hatch", "edge", 0.5], ["connect_pads", ["clearance", 0.5]], ["min_thickness", 0.25],
@@ -857,9 +867,9 @@ test("module: centre, radial and leader dimensions — a 45° cross, an R-prefix
     ["gr_text", "Leader", ["at", 32.7, 15, 0], ["layer", "F.SilkS"], ["uuid", id], ["effects", ["font", ["size", 1, 1], ["thickness", 0.1]]]]]);
   assert.deepEqual(opened, [id], "the leader's properties open at once"); delete globalThis.KDialogs;
   const n = log.commits.length;
-  // Enter drops a dimension in progress; a back layer mirrors the value text
+  // End drops a dimension in progress; a back layer mirrors the value text
   ctx.setTool("dimaligned"); pcb.onPointerDown(ev(), [1, 1], ctx); pcb.onPointerDown(ev(), [5, 1], ctx);
-  assert.equal(pcb.onKey("Enter", ev(), ctx), true); assert.equal(P.state.draw, null); assert.equal(log.commits.length, n);
+  assert.equal(pcb.onKey("End", ev(), ctx), true); assert.equal(P.state.draw, null); assert.equal(log.commits.length, n);
   assert.deepEqual(K.kid(K.kid(P.dimensionNode("aligned", { start: [0, 0], end: [4, 0], height: 2 }, "B.SilkS"), "gr_text"), "effects")[2], ["justify", "mirror"]);
 });
 
@@ -954,7 +964,7 @@ test("DRC: clearance, board edge, missing connections, dangling and zero-length 
   const doc = K.parseDoc(DRC_BOARD, "kicad_pcb"); const m = P.drc(doc);
   const by = (code) => m.filter((x) => x.code === code);
   const clr = by("clearance"); assert.equal(clr.length, 1); assert.equal(clr[0].text, "Clearance violation (netclass 'Default' clearance 0.2000 mm; actual 0.1000 mm)");
-  assert.deepEqual(clr[0].ids.sort(), ["s-1", "s-2"]); assert.equal(clr[0].severity, "error"); assert.ok(clr[0].x > 110 && clr[0].x < 115 && near(clr[0].y, 50.175, 1e-3));
+  assert.deepEqual(clr[0].ids.sort(), ["s-1", "s-2"]); assert.equal(clr[0].severity, "error"); assert.deepEqual([clr[0].x, clr[0].y], [110, 50], "SHAPE_SEGMENT::Collide: SEG::NearestPoint( SEG ) on the tested track (its start first among equals)");
   const edge = by("copper_edge_clearance"); assert.equal(edge.length, 1); assert.deepEqual(edge[0].ids, ["edge", "s-3"], "SetItems( edge, item )"); assert.ok(/edge clearance 0\.5000 mm; actual 0\.1750 mm/.test(edge[0].text), "Edge.Cuts lines are measured at zero width");
   assert.equal(by("unconnected_items").length, P.ratsnest(doc).length); assert.ok(by("unconnected_items").every((x) => x.severity === "error" && /Missing connection/.test(x.text)));
   assert.equal(by("zero_length").length, 0, "KiCad has no zero-length track check");
@@ -987,9 +997,9 @@ test("DRC: clearance, board edge, missing connections, dangling and zero-length 
 
 test("clipboard: copy writes KiCad's kicad_pcb clipboard document; paste lands at the cursor with fresh uuids, kept nets and unique references", () => {
   const doc = fixture(); const text = P.clipboardText(doc, ["fp-1", "s-1"], [100, 50]);
-  const tree = K.parse(text); assert.equal(tree[0], "kicad_pcb"); assert.equal(K.kid(tree, "generator")[1], "kicad-collab-web"); assert.equal(K.kid(tree, "version")[1], P.BOARD_VERSION);
+  const tree = K.parse(text); assert.equal(tree[0], "kicad_pcb"); assert.equal(K.kid(tree, "generator")[1], "pcbnew"); assert.equal(K.kid(tree, "version")[1], P.BOARD_VERSION);
   assert.deepEqual(K.kid(tree, "layers").slice(1, 3), [[0, "F.Cu", "signal"], [2, "B.Cu", "signal"]], "copper first, in stack order");
-  assert.deepEqual(K.kids(tree, "net"), [["net", 0, ""], ["net", 1, "GND"], ["net", 2, "/SIG"]]);
+  assert.deepEqual(K.kids(tree, "net"), [], "KiCad writes no net declarations: the items carry their net names");
   const fp = K.kid(tree, "footprint"), seg = K.kid(tree, "segment"); assert.deepEqual(K.atOf(fp).slice(0, 2), [0, 0], "the reference point sits at the origin"); assert.deepEqual(K.kid(seg, "start").slice(1), [10, 0]);
   assert.equal(K.uuidOf(fp), "fp-1", "copies keep their ids; paste mints new ones");
   const r = P.pasteChanges(doc, text, [200, 100]);
@@ -1058,7 +1068,7 @@ test("move exactly, position relative, rotate / flip / mirror about the selectio
   const mv = node(P.mirrorChanges(doc, ["s-4"], 132.5, 50, "v")[0]); assert.deepEqual(pt(mv, "start"), [130, 50]); const mh = node(P.mirrorChanges(doc, [rt], 10, 10, "h")[0]); assert.ok(K.kid(K.kid(mh, "effects"), "justify").includes("mirror"));
   const sw = P.swapChanges(doc, ["s-1", "s-4"]); assert.deepEqual(pt(node(sw.find((c) => c.id === "s-1")), "start"), [130, 50]); assert.deepEqual(pt(node(sw.find((c) => c.id === "s-4")), "start"), [110, 50]);
   const doc2 = K.parseDoc(DRC_BOARD, "kicad_pcb"); const pk = P.packChanges(doc2, ["fp-1", "fp-2", "fp-3", "fp-4"]); assert.ok(pk.length >= 3);
-  const boxes = pk.map((c) => { K.applyChange(doc2, c, IU); return doc2.items.get(c.id).bbox; }); for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.ok(boxes[i][2] <= boxes[j][0] + 1e-6 || boxes[j][2] <= boxes[i][0] + 1e-6 || boxes[i][3] <= boxes[j][1] + 1e-6 || boxes[j][3] <= boxes[i][1] + 1e-6, "packed footprints do not overlap");
+  const boxes = pk.map((c) => { K.applyChange(doc2, c, IU); return P.alignBox(doc2.items.get(c.id)); }); for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.ok(boxes[i][2] <= boxes[j][0] + 1e-6 || boxes[j][2] <= boxes[i][0] + 1e-6 || boxes[i][3] <= boxes[j][1] + 1e-6 || boxes[j][3] <= boxes[i][1] + 1e-6, "packed footprints do not overlap");
 });
 
 test("cleanup tracks & vias plans KiCad's options: null, duplicate, contained and collinear segments, tracks in pads, shorts, dangling ends", () => {
@@ -1133,7 +1143,8 @@ test("conversions, selection helpers, statistics and the small edits", () => {
   assert.deepEqual(K.kid(K.kid(node(P.justifyChanges(doc2, [t], "center")[0]), "effects"), "justify"), ["justify", "bottom", "mirror"]);
   const z1 = P.addedChange(doc2, P.zoneNode(doc2, [[0, 0], [1, 0], [1, 1]], "F.Cu", { code: -1, name: "GND" })).id;
   assert.deepEqual(K.kid(doc2.items.get(z1).node, "priority"), ["priority", 1], "the zone from the rectangle took 0, so the new one gets the next free priority");
-  assert.deepEqual(K.kid(node(P.zonePriorityChanges(doc2, [z1], "raise")[0]), "priority"), ["priority", 2]); assert.equal(K.kid(node(P.zonePriorityChanges(doc2, [z1], "bottom")[0]), "priority"), null); assert.equal(P.zonePriorityChanges(doc2, [zn[0].id], "lower").length, 0);
+  // ZonePriorityRaise / MoveToBottom / Lower: nothing happens without an overlapping zone above / below
+  for (const how of ["raise", "bottom", "lower", "top"]) assert.equal(P.zonePriorityChanges(doc2, [z1], how).length, 0, how);
   assert.deepEqual(K.kid(node(P.footprintAttrChanges(doc2, ["fp-1"], "dnp")[0]), "attr"), ["attr", "dnp"]);
 });
 
@@ -1165,25 +1176,26 @@ test("actions: the map carries KiCad's ids and hotkeys; copy / paste / cut / dup
   ctx.selection = new Set(["s-1"]); ctx.cursor = [110, 50];
   assert.equal(pcb.onKey("Copy", ev(), ctx), true); assert.ok(/^\(kicad_pcb \(version/.test(log.clip) && /\(segment \(start 0 0\) \(end 5 0\)/.test(log.clip));
   ctx.cursor = [200, 100]; assert.equal(pcb.onKey("Paste", ev(), ctx), true);
-  let c = log.commits.at(-1); assert.equal(c.label, "paste"); assert.equal(c.changes[0].kind, "ADDED"); assert.deepEqual(log.selection, [c.changes[0].id]); assert.deepEqual(pt(doc.items.get(c.changes[0].id).node, "start"), [200, 100]);
+  let c = log.commits.at(-1); assert.equal(c.label, "Paste"); assert.equal(c.changes[0].kind, "ADDED"); assert.deepEqual(log.selection, [c.changes[0].id]); assert.deepEqual(pt(doc.items.get(c.changes[0].id).node, "start"), [200, 100]);
   // the paste hangs on the cursor until a click places it (dropped where it is here)
   assert.deepEqual(P.state.move && P.state.move.placing, [c.changes[0].id]); P.state.move = null;
-  ctx.selection = new Set(["s-4"]); assert.equal(pcb.runAction("duplicate", ctx), true); c = log.commits.at(-1); assert.equal(c.label, "duplicate"); assert.notEqual(c.changes[0].id, "s-4"); assert.deepEqual(pt(doc.items.get(c.changes[0].id).node, "start"), [130, 50]);
+  ctx.selection = new Set(["s-4"]); assert.equal(pcb.runAction("duplicate", ctx), true); c = log.commits.at(-1); assert.equal(c.label, "Duplicate"); assert.notEqual(c.changes[0].id, "s-4"); assert.deepEqual(pt(doc.items.get(c.changes[0].id).node, "start"), [130, 50]);
   assert.deepEqual(P.state.move && P.state.move.placing, [c.changes[0].id]); P.state.move = null;
   ctx.selection = new Set(["a-1"]); assert.equal(pcb.onKey("Cut", ev(), ctx), true); c = log.commits.at(-1); assert.deepEqual(c.changes.map((x) => [x.kind, x.id]), [["REMOVED", "a-1"]]); assert.ok(/\(arc /.test(log.clip)); assert.deepEqual(log.selection, []);
   ctx.selection = new Set(["s-1", "s-2"]); assert.equal(pcb.runAction("group", ctx), true); c = log.commits.at(-1); assert.equal(c.changes[0].typeName, "PCB_GROUP"); const gid = c.changes[0].id;
-  ctx.selection = new Set(["s-1"]); assert.equal(pcb.runAction("ungroup", ctx), true); assert.deepEqual(log.commits.at(-1).changes.map((x) => [x.kind, x.id]), [["REMOVED", gid]]);
+  assert.equal(log.commits.at(-1).label, "Group Items"); assert.deepEqual([...log.selection].sort(), [gid, "s-1", "s-2"].sort(), "the new group is the selection");
+  assert.equal(pcb.runAction("ungroup", ctx), true); assert.deepEqual(log.commits.at(-1).changes.map((x) => [x.kind, x.id]), [["REMOVED", gid]]); assert.equal(log.commits.at(-1).label, "Ungroup Items");
   // R turns a multi-selection about its centre, F flips it; Shift+M moves exactly through the (stubbed) dialog
-  ctx.selection = new Set(["s-1", "s-4"]); assert.equal(pcb.onKey("r", ev(), ctx), true); assert.equal(log.commits.at(-1).label, "rotate"); assert.equal(log.commits.at(-1).changes.length, 2); assert.deepEqual(pt(doc.items.get("s-1").node, "start"), [122.5, 62.5]);
+  ctx.selection = new Set(["s-1", "s-4"]); assert.equal(pcb.onKey("r", ev(), ctx), true); assert.equal(log.commits.at(-1).label, "Rotate"); assert.equal(log.commits.at(-1).changes.length, 2); assert.deepEqual(pt(doc.items.get("s-1").node, "start"), [122.5, 62.5]);
   assert.equal(pcb.onKey("Flip", ev(), ctx), true); assert.equal(K.kid(doc.items.get("s-4").node, "layer")[1], "B.Cu");
   pcb.setForm((spec) => { assert.equal(spec.title, "Move Item"); spec.apply({ dx: 1, dy: 0, rotation: 0, about: "center" }); return true; });
   ctx.selection = new Set(["s-3"]); assert.equal(pcb.onKey("M", ev({ shiftKey: true }), ctx), true); assert.equal(log.commits.at(-1).label, "Move Exactly"); assert.deepEqual(pt(doc.items.get("s-3").node, "start"), [119, 53]);
   pcb.setForm((spec) => { spec.apply({ ref: "origin", px: 0, py: 0, dx: 5, dy: 6 }); return true; }); assert.equal(pcb.onKey("P", ev({ shiftKey: true }), ctx), true); assert.deepEqual(pt(doc.items.get("s-3").node, "start"), [5, 6]);
-  pcb.setForm((spec) => { spec.apply({ netclass: false, width: 0.4, viaSize: 0.9, viaDrill: 0.45, viaType: "through", l0: "F.Cu", l1: "B.Cu" }); return true; });
-  ctx.selection = new Set(["s-3", "v-1"]); assert.equal(pcb.runAction("changeTrackWidth", ctx), true); assert.equal(K.kid(doc.items.get("s-3").node, "width")[1], 0.4); assert.equal(K.kid(doc.items.get("v-1").node, "size")[1], 0.9);
+  // EDIT_TOOL::ChangeTrackWidth: no dialog, the board's current track width and via size at once
+  ctx.selection = new Set(["s-3", "v-1"]); assert.equal(pcb.runAction("changeTrackWidth", ctx), true); assert.equal(log.commits.at(-1).label, "Edit Track Width/Via Size"); assert.equal(K.kid(doc.items.get("s-3").node, "width")[1], K.pcbSizes.state.currentTrackWidth()); assert.equal(K.kid(doc.items.get("v-1").node, "size")[1], K.pcbSizes.state.currentVia().diameter);
   // alignment needs two items; locks toggle; select net and connection grow the selection
   const rects = [P.addedChange(doc, P.rectNode([0, 0], [2, 2], "F.SilkS")).id, P.addedChange(doc, P.rectNode([3, 5], [5, 7], "F.SilkS")).id]; ctx.selection = new Set(rects);
-  assert.equal(pcb.runAction("alignLeft", ctx), true); assert.equal(log.commits.at(-1).label, "align to left"); assert.deepEqual(pt(doc.items.get(rects[1]).node, "start"), [0, 5]);
+  assert.equal(pcb.runAction("alignLeft", ctx), true); assert.equal(log.commits.at(-1).label, "Align to Left"); assert.deepEqual(pt(doc.items.get(rects[1]).node, "start"), [0, 5]);
   ctx.selection = new Set(["s-4"]); assert.equal(pcb.onKey("l", ev(), ctx), true); assert.ok(P.isLocked(doc.items.get("s-4").node)); assert.equal(pcb.onKey("l", ev(), ctx), true); assert.ok(!P.isLocked(doc.items.get("s-4").node));
   ctx.selection = new Set(["v-1"]); assert.equal(pcb.runAction("selectNet", ctx), true); assert.ok(log.selection.includes("s-4") && log.selection.includes("v-1") && !log.selection.includes("fp-1"), "the net's copper, not its footprints");
   ctx.selection = new Set(["v-1"]); assert.equal(pcb.runAction("selectConnection", ctx), true); assert.deepEqual(log.selection.sort(), ["s-2", "v-1"], "s-1 was turned and s-3 moved away above");
@@ -1357,17 +1369,15 @@ test("router: walkaround keeps every obstacle's clearance and stops at the neare
   const end = blocked.pts.at(-1); assert.ok(Math.hypot(end[0] - 20, end[1] - 10) < 1.4 + 0.1, "near pad C's clearance edge: " + end);
 });
 
-test("router: V attaches a via that follows the head; a click cannot place it inside another net's clearance", () => {
+test("router: V attaches a via that follows the head; in another net's clearance it is pushed out (VIA::PushoutForce)", () => {
   const doc = routerDoc(); const { ctx, log } = routerCtx(doc); pcb.onDocChanged(ctx);
   pcb.onKey("x", ev(), ctx); pcb.onPointerDown(ev(), [10, 10], ctx);
   pcb.onPointerMove(ev(), [70, 10.75], ctx);   // 0.4 mm from net B's track centre: room for a 0.2 mm track, not for a 0.6 mm via
   assert.equal(P.state.route.reached, true);
   pcb.onKey("v", ev(), ctx);
-  assert.ok(P.state.route.placingVia); assert.deepEqual(P.state.route.viaBad.map((o) => o.id), ["sb1"], "the via's collision is marked");
+  assert.ok(P.state.route.placingVia); assert.equal(P.state.route.viaBad, null, "the via slid clear of net B");
+  assert.notDeepEqual(P.state.route.target, [70, 10.75], "the head ends at cursor + force");
   pcb.onPointerDown(ev(), [70, 10.75], ctx);
-  assert.equal(P.state.route.stages.length, 0, "no via, no segments"); assert.equal(P.state.route.layer, "F.Cu");
-  pcb.onPointerMove(ev(), [70, 12], ctx); assert.equal(P.state.route.viaBad, null);
-  pcb.onPointerDown(ev(), [70, 12], ctx);
   assert.equal(P.state.route.stages.length, 1); assert.equal(P.state.route.layer, "B.Cu");
   pcb.onKey("End", ev(), ctx);
   assert.equal(log.commits.length, 1); assert.ok(log.commits[0].changes.some((c) => c.typeName === "PCB_VIA"));
@@ -1378,18 +1388,19 @@ test("message panel: the board summary, a track, a via, a pad and a footprint as
   const doc = fixture(); const s = P.designSettings(null);
   const cols = (ids, opts) => P.msgPanelInfo(doc, ids, Object.assign({ settings: s }, opts));
   const val = (list, title) => { const c = list.find((x) => x.title === title); return c ? c.value : undefined; };
-  // BOARD::GetMsgPanelInfo: Pads / Vias / Track Segments / Nets / Unrouted, also for a multi-selection
+  // BOARD::GetMsgPanelInfo: Pads / Vias / Track Segments / Nets / Unrouted with nothing selected
   const board = cols([]);
   assert.deepEqual(board.map((c) => c.title), ["Pads", "Vias", "Track Segments", "Nets", "Unrouted"]);
   assert.equal(val(board, "Pads"), "2"); assert.equal(val(board, "Vias"), "1"); assert.equal(val(board, "Track Segments"), "5"); assert.equal(val(board, "Nets"), "2");
   assert.equal(val(board, "Unrouted"), String(P.ratsnest(doc).length));
-  assert.deepEqual(cols(["s-1", "s-2"]).map((c) => c.title), board.map((c) => c.title));
+  // a multi-selection is PCB_CONTROL::UpdateMessagePanel's pair rows, never the board summary
+  assert.deepEqual(cols(["s-1", "s-2"]).map((c) => c.title).slice(1), ["Actual Clearance", "Selected 2D Length", "Selected 2D Copper Area"]);
   // PCB_TRACK: Type, Net, Resolved Netclass, Layer, Width, Segment Length, Routed Length, Copper Area, Min Clearance
   const tr = cols(["s-2"]);
   assert.deepEqual(tr.slice(0, 7).map((c) => c.title), ["Type", "Net", "Resolved Netclass", "Layer", "Width", "Segment Length", "Routed Length"]);
   assert.equal(val(tr, "Type"), "Track"); assert.equal(val(tr, "Net"), "GND"); assert.equal(val(tr, "Resolved Netclass"), "Default");
   assert.equal(val(tr, "Width"), "0.2500 mm"); assert.equal(val(tr, "Segment Length"), (3 * Math.SQRT2).toFixed(4) + " mm");
-  assert.equal(val(tr, "Routed Length"), (5 + 3 * Math.SQRT2 + 7).toFixed(4) + " mm", "the run through the via");
+  assert.equal(val(tr, "Routed Length"), (5 + 3 * Math.SQRT2 + 7 + 1.58).toFixed(4) + " mm", "the run through the via, with the via's stackup height (BuildDefaultStackupList: 1.6 mm board)");
   const clr = tr.find((c) => /^Min Clearance: /.test(c.title)); assert.equal(clr.title, "Min Clearance: 0.2000 mm"); assert.equal(clr.value, "(from netclass 'Default')");
   assert.equal(val(cols(["s-2"], { units: "mil" }), "Width"), "9.84 mils");
   // PCB_VIA
@@ -1473,7 +1484,7 @@ const PE_FIXTURE = FIXTURE.replace(/\)\s*$/, `
 test("point editor: KiCad's edit points per shape, and dragging one reshapes only that coordinate", () => {
   const doc = K.parseDoc(PE_FIXTURE, "kicad_pcb"); const keys = (id) => P.editPoints(doc.items.get(id)).map((h) => h.key);
   assert.deepEqual(keys("g-1"), ["start", "end"]);
-  assert.deepEqual(keys("r-1"), ["r0", "r1", "r2", "r3", "e0", "e1", "e2", "e3"], "rectangle: corners, then edge midpoints");
+  assert.deepEqual(keys("r-1"), ["r0", "r1", "r2", "r3", "rc", "rr", "e0", "e1", "e2", "e3"], "rectangle: corners, centre, corner radius, then the edges (RECTANGLE_POINT_EDIT_BEHAVIOR)");
   assert.deepEqual(keys("c-1"), ["center", "end"]);
   assert.deepEqual(keys("ar-1"), ["start", "mid", "end", "center"], "an arc: ends, mid and the centre handle");
   assert.deepEqual(P.editPoints(doc.items.get("ar-1")).at(-1).p, [41, 40]);
@@ -1527,7 +1538,7 @@ test("point editor: Create Corner and Remove Corner (PCB_POINT_EDITOR::addCorner
   const zpts = () => K.kids(K.kid(K.kid(doc.items.get("z-1").node, "polygon"), "pts"), "xy").map((x) => [K.num(x[1]), K.num(x[2])]);
   ctx.selection = new Set(["z-1"]); ctx.cursor = [55, 49.9];
   assert.equal(P.canAddCorner(doc.items.get("z-1")), true); assert.equal(P.canAddCorner(doc.items.get("c-1")), false);
-  assert.equal(pcb.runAction("pointEditorAddCorner", ctx), true); assert.equal(log.commits.at(-1).label, "add corner");
+  assert.equal(pcb.runAction("pointEditorAddCorner", ctx), true); assert.equal(log.commits.at(-1).label, "Add Zone Corner");
   assert.deepEqual(zpts(), [[50, 50], [55, 50], [60, 50], [60, 60], [50, 60]], "the corner lands on the nearest edge, after its first corner");
   assert.equal(P.canRemoveCorner(doc, "z-1", [55, 50]), true); assert.equal(P.canRemoveCorner(doc, "z-1", [57, 55]), false, "nothing under the cursor");
   ctx.cursor = [60, 60]; assert.equal(pcb.runAction("pointEditorRemoveCorner", ctx), true);
@@ -1588,7 +1599,7 @@ test("component drag: clearance is checked where the footprint was dropped — i
   assert.deepEqual(P.padsOf(doc.items.get("fp-1")).map((p) => [p.x, p.y]), [[104, 50], [106, 50]]);
   // pad 2 (net B) dropped onto net C's track is refused
   ({ doc, log } = componentDrag(CD_SRC(`  (segment (start 99 65) (end 120 65) (width 0.25) (layer "F.Cu") (net "C") (uuid "t2"))`), [98, 65]));
-  assert.equal(log.commits.length, 0); assert.deepEqual(log.toasts, ["Track violates DRC."]);
+  assert.equal(log.commits.length, 0); assert.deepEqual(log.toasts, [], "refused silently: KiCad shows the status note only for a forced mark-obstacles track drag");
   assert.deepEqual(P.padsOf(doc.items.get("fp-1")).map((p) => [p.x, p.y]), [[100, 50], [102, 50]]);
   // a footprint with no attached tracks is checked too (COMPONENT_DRAGGER's dragged items are its pads)
   const bare = RV_HDR + `  (footprint "Test:R" (layer "F.Cu") (uuid "fp-1") (at 100 50)
@@ -1596,7 +1607,7 @@ test("component drag: clearance is checked where the footprint was dropped — i
   (segment (start 95 60) (end 105 60) (width 0.25) (layer "F.Cu") (net "C") (uuid "t2"))
 )`;
   ({ log } = componentDrag(bare, [100, 60]));
-  assert.equal(log.commits.length, 0); assert.deepEqual(log.toasts, ["Track violates DRC."]);
+  assert.equal(log.commits.length, 0); assert.deepEqual(log.toasts, [], "refused silently: KiCad shows the status note only for a forced mark-obstacles track drag");
 });
 
 test("via drag: an arc ending on the via stays and a 45° stub joins it to the via's new place (ARC_T links of the joint)", () => {
@@ -1702,7 +1713,7 @@ test("multi-drag: followers of another net meet the lines already moved, not the
   for (const d of P.state.drag.subs) assert.equal(d.status, true);
   assert.deepEqual(P.state.drag.subs.map((d) => d.sol.lines[0].pts[1][1]), [52, 53], "both lines move up together, 1 mm apart");
   assert.ok(pcb.ghostSegs().length >= 2, "the drag in progress is offered to peers");
-  pcb.onPointerDown(ev(), [105, 52], ctx); assert.equal(log.commits.at(-1).label, "drag track");
+  pcb.onPointerDown(ev(), [105, 52], ctx); assert.equal(log.commits.at(-1).label, "Routing");
   assert.deepEqual(pcb.ghostSegs(), []);
 });
 
@@ -1711,14 +1722,14 @@ const LOCKED_MSG = "Selection contains locked items. Enable 'Override locks' to 
 test("hover selection: R / F / L / Ctrl+C / Del act on the item under the cursor and leave nothing selected; an empty spot does nothing silently", () => {
   const doc = fixture(); const { ctx, log } = fullCtx(doc);
   ctx.cursor = [132, 50]; log.selection = null;
-  assert.equal(pcb.runAction("rotateSelection", ctx), true); assert.equal(log.commits.at(-1).label, "rotate");
+  assert.equal(pcb.runAction("rotateSelection", ctx), true); assert.equal(log.commits.at(-1).label, "Rotate");
   assert.deepEqual([pt(doc.items.get("s-4").node, "start"), pt(doc.items.get("s-4").node, "end")], [[130, 50], [130, 45]], "a lone segment turns about its start (GetPosition)");
   assert.deepEqual(log.selection, [], "the hover selection is cleared afterwards");
   ctx.cursor = [130, 47]; assert.equal(pcb.runAction("flipSelection", ctx), true); assert.equal(K.kid(doc.items.get("s-4").node, "layer")[1], "B.Cu");
-  ctx.cursor = [130, 47]; assert.equal(pcb.runAction("toggleLock", ctx), true); assert.ok(P.isLocked(doc.items.get("s-4").node));
-  ctx.cursor = [130, 47]; assert.equal(pcb.runAction("copy", ctx), true); assert.ok(/\(segment /.test(log.clip) && !/locked/.test(log.clip), "a clipboard copy drops the lock (CLIPBOARD_IO)");
+  ctx.cursor = [130, 53]; assert.equal(pcb.runAction("toggleLock", ctx), true); assert.ok(P.isLocked(doc.items.get("s-4").node));
+  ctx.cursor = [130, 53]; assert.equal(pcb.runAction("copy", ctx), true); assert.ok(/\(segment /.test(log.clip) && !/locked/.test(log.clip), "a clipboard copy drops the lock (CLIPBOARD_IO)");
   // the locked segment: KiCad's warning, nothing turns
-  const n = log.commits.length; ctx.cursor = [130, 47];
+  const n = log.commits.length; ctx.cursor = [130, 53];
   assert.equal(pcb.runAction("rotateSelection", ctx), true); assert.equal(log.commits.length, n); assert.equal(log.toasts.at(-1), LOCKED_MSG);
   assert.equal(pcb.onKey("Delete", ev(), ctx), true); assert.equal(log.commits.length, n); assert.ok(doc.items.has("s-4"));
   // nothing there: nothing happens and nothing is said
@@ -1734,7 +1745,7 @@ test("hover selection with several candidates asks Clarify Selection and runs th
   ctx.cursor = [118, 53]; ctx.candidatesAt = () => ["v-1", "s-2", "s-3"];
   ctx.clarify = (ids, then) => { asked = ids; ctx.selection = new Set(["v-1"]); then(ctx); };
   assert.equal(pcb.runAction("rotateSelection", ctx), true); assert.deepEqual(asked, ["v-1", "s-2", "s-3"]);
-  assert.equal(log.commits.at(-1).label, "rotate"); assert.deepEqual(log.commits.at(-1).changes.map((c) => c.id), ["v-1"]); assert.deepEqual(log.selection, [], "the pick was a hover selection");
+  assert.equal(log.commits.at(-1).label, "Rotate"); assert.deepEqual(log.commits.at(-1).changes.map((c) => c.id), ["v-1"]); assert.deepEqual(log.selection, [], "the pick was a hover selection");
   // a pad stands for its footprint, a group member for its group
   ctx.candidatesAt = () => ["fp-1#0", "fp-1"]; ctx.selection = new Set(); ctx.cursor = [100, 49];
   assert.equal(pcb.runAction("flipSelection", ctx), true); assert.equal(doc.items.get("fp-1").layer, "B.Cu");
@@ -1760,7 +1771,7 @@ test("Rotate / Flip / Mirror during a Move turn the move about the cursor; the c
   assert.deepEqual([pt(doc.items.get("s-4").node, "start"), pt(doc.items.get("s-4").node, "end")], [[140, 60], [140, 55]], "turned about the cursor");
   P.selectMoveTo(ctx, [150, 60]); assert.deepEqual(pt(doc.items.get("s-4").node, "end"), [150, 55], "the turn moves on with the cursor");
   P.finishSelectMove(ctx, true, false);
-  assert.equal(log.commits.length, n + 1); assert.equal(log.commits.at(-1).label, "move");
+  assert.equal(log.commits.length, n + 1); assert.equal(log.commits.at(-1).label, "Move");
   assert.deepEqual([pt(doc.items.get("s-4").node, "start"), pt(doc.items.get("s-4").node, "end")], [[150, 60], [150, 55]]);
   // Escape after a turn and a flip: the true originals come back
   const before = K.serialize(doc.items.get("s-4").node); ctx.cursor = [150, 60];
@@ -1776,7 +1787,7 @@ test("Rotate / Flip / Mirror during a Move turn the move about the cursor; the c
 
 test("Mirror: graphics and tracks in place about the modification point; footprints are skipped with KiCad's message", () => {
   const doc = fixture(); const { ctx, log } = fullCtx(doc);
-  ctx.selection = new Set(["s-2"]); assert.equal(pcb.runAction("mirrorH", ctx), true); assert.equal(log.commits.at(-1).label, "mirror");
+  ctx.selection = new Set(["s-2"]); assert.equal(pcb.runAction("mirrorH", ctx), true); assert.equal(log.commits.at(-1).label, "Mirror");
   assert.deepEqual([pt(doc.items.get("s-2").node, "start"), pt(doc.items.get("s-2").node, "end")], [[115, 50], [112, 53]], "about the segment's start");
   ctx.selection = new Set(["fp-1"]); const n = log.commits.length; assert.equal(pcb.runAction("mirrorV", ctx), true); assert.equal(log.commits.length, n);
   assert.equal(log.toasts.at(-1), "Footprints cannot be mirrored. Use Flip to move them to the other side of the board.");
@@ -1789,7 +1800,7 @@ test("Duplicate keeps references, locks and nets, and a copy joins its original'
   ctx.selection = new Set(["fp-1"]); pcb.runAction("toggleLock", ctx);
   const g = P.groupChanges(doc, ["s-4", "a-1"], "pair"); ctx.commit(g, "group"); const gid = g[0].id;
   ctx.selection = new Set(["fp-1"]); P.state.sel.clear(); assert.equal(pcb.runAction("duplicate", ctx), true);
-  const c = log.commits.at(-1); assert.equal(c.label, "duplicate"); const nfp = doc.items.get(c.changes[0].id);
+  const c = log.commits.at(-1); assert.equal(c.label, "Duplicate"); const nfp = doc.items.get(c.changes[0].id);
   assert.equal(nfp.ref, "R1", "BOARD_ITEM::Duplicate keeps the reference"); assert.ok(P.isLocked(nfp.node), "and the lock"); assert.notEqual(nfp.id, "fp-1");
   P.finishSelectMove(ctx, true, false);
   // a member of a group whose group is not duplicated: the copy joins the group in the same commit
@@ -1916,8 +1927,10 @@ test("Line Modes: lines, polygons and zones follow the angle snap mode (Ctrl fre
   // POLYGON_GEOM_MANAGER: the cursor is reached through a leader with one 45° bend, and a loop line of the same kind closes
   pcb.onPointerMove(ev(), [12, 9], ctx); assert.deepEqual(P.state.draw.cur, [12, 9]);
   assert.deepEqual(P.state.draw.leader, [[10, 0], [12, 2], [12, 9]]); assert.deepEqual(P.state.draw.loop, [[12, 9], [9, 9], [0, 0]]);
-  pcb.onKey("Enter", ev(), ctx);
-  const poly = log.commits.at(-1).changes[0].id; assert.equal(log.commits.at(-1).label, "polygon");
+  { const n0 = log.commits.length; pcb.onKey("End", ev(), ctx); assert.equal(log.commits.length, n0, "fewer than three locked corners: the outline is scrapped (ZONE_CREATE_HELPER::OnComplete)"); assert.equal(P.state.draw, null); }
+  pcb.onPointerDown(ev(), [0, 0], ctx); pcb.onPointerDown(ev(), [10, 1], ctx); pcb.onPointerDown(ev(), [12, 2], ctx); pcb.onPointerMove(ev(), [12, 9], ctx);
+  pcb.onKey("End", ev(), ctx);
+  const poly = log.commits.at(-1).changes[0].id; assert.equal(log.commits.at(-1).label, "Draw Polygon");
   assert.deepEqual(K.kid(doc.items.get(poly).node, "pts").slice(1).map((x) => x.slice(1)), [[0, 0], [10, 0], [12, 2], [12, 9], [9, 9]], "the leader's and the loop's bends are corners too");
   // H/V: one bend on the horizontal first
   A.lineMode90.run(ctx); pcb.onActivate("gpoly", ctx); pcb.onPointerDown(ev(), [0, 0], ctx); pcb.onPointerMove(ev(), [5, 3], ctx);
@@ -1943,7 +1956,7 @@ test("Draw Zone / Rule Area: the properties dialog opens on a template at the fi
   assert.equal(seen[0], "zone"); assert.equal(P.netOf(seen).name, "GND", "the highlighted net"); assert.ok(!K.kid(seen, "name"));
   for (const p of [[10, 0], [10, 10]]) pcb.onPointerDown(ev(), p, ctx);
   pcb.onPointerDown(ev(), [0, 0], ctx);   // the first corner again closes it
-  const z = doc.items.get(log.commits.at(-1).changes[0].id); assert.equal(log.commits.at(-1).label, "zone");
+  const z = doc.items.get(log.commits.at(-1).changes[0].id); assert.equal(log.commits.at(-1).label, "Draw Zone");
   assert.equal(K.kid(z.node, "min_thickness")[1], 0.3, "the dialog's settings"); assert.equal(P.netOf(z.node).name, "GND");
   assert.deepEqual(K.kid(K.kid(z.node, "polygon"), "pts").slice(1).map((x) => x.slice(1)), [[0, 0], [10, 0], [10, 10]]);
   // Cancel: nothing is drawn and the next click asks again
@@ -2073,7 +2086,7 @@ test("Text Box Properties: values round-trip; OK writes size, pen, flags, justif
   const node = K.parse('(gr_text_box "Line one\\nLine two" (start 10 10) (end 40 30) (margins 1.0025 1.0025 1.0025 1.0025) (layer "F.SilkS") (uuid "tb-1") (effects (font (size 1.5 1.2) (thickness 0.2)) (justify left top)) (border yes) (stroke (width 0.12) (type default)) (knockout no))');
   const v = T.textBoxValues(node);
   assert.deepEqual({ ...v }, { text: "Line one\nLine two", locked: false, layer: "F.SilkS", angle: 0, textW: 1.2, textH: 1.5, autoThickness: false, textThick: 0.2, bold: false, italic: false,
-    hJustify: "left", vJustify: "top", mirrored: false, border: true, borderWidth: 0.12, borderStyle: "solid", face: "" });
+    hJustify: "left", vJustify: "top", mirrored: false, border: true, borderWidth: 0.12, borderStyle: "solid", knockout: false, face: "" });
   let r = T.applyTextBox(node, { ...v, borderStyle: "dash" }, v);
   assert.equal(K.serialize(r.node).replace("(type dash)", "(type default)"), K.serialize(node), "only the border style changed");
   r = T.applyTextBox(node, { ...v, text: "A\nB", textW: 2, textH: 2, autoThickness: true, bold: true, hJustify: "center", vJustify: "bottom", mirrored: true, border: false, borderWidth: NaN, locked: true }, v);
@@ -2141,22 +2154,31 @@ test("Create Array: ARRAY_OPTIONS transforms, ARRAY_TOOL's copies, and DIALOG_CR
   assert.equal(P.arrayStacked({ ...g, dx: 0, dy: 0 }, [0, 0]), true); assert.equal(P.arrayStacked(g, [0, 0]), false);
   assert.equal(P.arrayStacked({ ...c, count: 5, rotateItems: false }, [10, 0]), true, "five quarter turns come round to the first");
   assert.equal(P.arrayStacked({ ...c, count: 5 }, [10, 0]), false, "unless the item turns: -360 is not 0 to EDA_ANGLE");
-  // the copies: footprints reannotated, the original stays the first cell and is selected with them
+  // the copies: ARRAY_TOOL runs the cells backwards, so a copy takes the first cell where the original was (keeping its
+  // reference) and the original itself moves to the last cell, reannotated last
   const doc = fixture();
   let r = P.arrayChanges(doc, ["fp-1", "s-4"], { ...g, nx: 2, ny: 1 });
-  assert.equal(r.label, "Create Array"); assert.equal(r.changes.length, 2); assert.deepEqual(r.ids.slice(-2), ["fp-1", "s-4"]);
-  const fpc = r.changes.find((x) => x.typeName === "FOOTPRINT" || /^\(kicad_pcb.*\(footprint/s.test(x.sexpr) && x.sexpr.includes("(footprint"));
-  assert.ok(fpc && fpc.sexpr.includes('"Reference" "R2"') && fpc.sexpr.includes("(translate 110 50)"), fpc && fpc.sexpr.slice(0, 300));
-  assert.ok(r.changes.some((x) => x.sexpr.includes("(segment (start 140 50) (end 145 50)")));
+  assert.equal(r.label, "Create Array"); assert.deepEqual(r.changes.map((x) => x.kind), ["ADDED", "ADDED", "MODIFIED", "MODIFIED"]); assert.deepEqual(r.ids.slice(-2), ["fp-1", "s-4"]);
+  const fpc = r.changes.find((x) => x.kind === "ADDED" && x.sexpr.includes("(footprint"));
+  assert.ok(fpc && fpc.sexpr.includes('"Reference" "R1"') && fpc.sexpr.includes("(translate 100 50)"), fpc && fpc.sexpr.slice(0, 300));
+  const fpo = r.changes.find((x) => x.id === "fp-1");
+  assert.ok(fpo.sexpr.includes('"Reference" "R2"') && fpo.sexpr.includes("(translate 110 50)"), fpo.sexpr.slice(0, 300));
+  assert.ok(r.changes.some((x) => x.kind === "ADDED" && x.sexpr.includes("(segment (start 130 50) (end 135 50)")), "the copy stays in the first cell");
+  assert.ok(r.changes.some((x) => x.id === "s-4" && x.sexpr.includes("(segment (start 140 50) (end 145 50)")), "the original goes to the last cell");
   r = P.arrayChanges(fixture(), ["fp-1"], { ...g, nx: 2, ny: 1, keepRefs: true });
-  assert.ok(r.changes[0].sexpr.includes('"Reference" "R1"'), "Keep existing reference designators");
-  // centred: the originals move too (MODIFIED), in the same commit
+  assert.ok(r.changes.every((x) => x.sexpr.includes('"Reference" "R1"')), "Keep existing reference designators");
+  // three cells: the copies keep R1 and take R2, the original (last cell) takes R3
+  r = P.arrayChanges(fixture(), ["fp-1"], { ...g, nx: 3, ny: 1 });
+  assert.deepEqual(r.changes.map((x) => [x.kind, /"Reference" "(\w+)"/.exec(x.sexpr)[1], /\(translate (\d+) /.exec(x.sexpr)[1]]), [["ADDED", "R1", "100"], ["ADDED", "R2", "110"], ["MODIFIED", "R3", "120"]]);
+  // centred: copies in the first two cells, the original in the last
   r = P.arrayChanges(fixture(), ["s-4"], { ...g, nx: 3, ny: 1, centred: true });
   assert.deepEqual(r.changes.map((x) => x.kind), ["ADDED", "ADDED", "MODIFIED"]);
-  assert.ok(r.changes[2].sexpr.includes("(start 120 50) (end 125 50)"), r.changes[2].sexpr);
-  // circular, clockwise on screen: (130, 50) a quarter turn about (130, 60) is (140, 60), and the track turns with it
+  assert.ok(r.changes[0].sexpr.includes("(start 120 50) (end 125 50)") && r.changes[2].sexpr.includes("(start 140 50) (end 145 50)"), r.changes[2].sexpr);
+  // circular, clockwise on screen: (130, 50) a quarter turn about (130, 60) is (140, 60), and the track turns with it:
+  // the original takes that last cell, its copy stays put
   r = P.arrayChanges(fixture(), ["s-4"], { ...c, centre: [130, 60], count: 2, angle: 90 });
-  assert.ok(r.changes[0].sexpr.includes("(start 140 60) (end 140 65)"), r.changes[0].sexpr);
+  assert.ok(r.changes[0].kind === "ADDED" && r.changes[0].sexpr.includes("(start 130 50) (end 135 50)"), r.changes[0].sexpr);
+  assert.ok(r.changes[1].id === "s-4" && r.changes[1].sexpr.includes("(start 140 60) (end 140 65)"), r.changes[1].sexpr);
   // arrange: the selection, in order, one item to a cell from the first one's position
   r = P.arrayChanges(fixture(), ["s-4", "s-1"], { ...g, nx: 2, ny: 1, arrange: true });
   assert.equal(r.label, "Arrange selection"); assert.equal(r.changes.length, 1); assert.ok(r.changes[0].sexpr.includes("(start 140 50) (end 145 50)") && r.changes[0].sexpr.includes('"s-1"'), r.changes[0].sexpr);
@@ -2286,16 +2308,17 @@ test("edit teardrops: pads and vias get the shape's defaults, specified values o
   const round = { ...PM.TD_DEFAULTS, lenRatio: 0.4 }, rect = { ...PM.TD_DEFAULTS, lenRatio: 0.3 };
   const base = { vias: true, pthPads: true, smdPads: true, trackToTrack: false, defaults: { round, rect } };
   const add = td(doc, { ...base, action: "default" });
-  assert.deepEqual(add.map((c) => c.id).sort(), ["fp-1", "v-1"]);
+  assert.deepEqual(add.map((c) => c.id).sort(), ["fp-1", "td-1", "v-1"], "an unfiltered edit ends with UpdateTeardrops( forceFullUpdate ): the trackless teardrop goes");
+  assert.equal(add.find((c) => c.id === "td-1").kind, "REMOVED");
   const pads = K.kids(node(add.find((c) => c.id === "fp-1")), "pad");
   assert.equal(PM.readTeardrops(pads[0]).lenRatio, 0.4, "a round pad takes TARGET_ROUND"); assert.equal(PM.readTeardrops(pads[1]).lenRatio, 0.3, "a rectangle TARGET_RECT");
   assert.ok(PM.readTeardrops(pads[0]).enabled);
   const via = node(add.find((c) => c.id === "v-1")); const vi = via.findIndex((c) => Array.isArray(c) && c[0] === "teardrops");
   assert.equal(via[vi + 1][0], "net", "(teardrops) goes before the via's net");
-  for (const c of add) assert.ok(K.applyChange(doc, c, IU));
+  for (const c of add) if (c.id !== "td-1") assert.ok(K.applyChange(doc, c, IU));
   const smdOnly = td(doc, { ...base, vias: false, pthPads: false, action: "specified", specified: { maxLen: 3 } });
   assert.equal(PM.readTeardrops(K.kids(node(smdOnly[0]), "pad")[1]).maxLen, 3); assert.equal(PM.readTeardrops(K.kids(node(smdOnly[0]), "pad")[0]).maxLen, 1, "PTH pads out of scope keep theirs");
-  const skipNet = td(doc, { ...base, action: "remove", skip: (i) => i.net === "A" });
+  const skipNet = td(doc, { ...base, action: "remove", filtered: true, skip: (i) => i.net === "A" });
   assert.equal(skipNet.length, 0, "the net filter keeps every item");
   const rm = td(doc, { ...base, pthPads: false, smdPads: false, action: "remove" });
   assert.deepEqual(rm.map((c) => c.id).sort(), ["td-1", "v-1"], "the via's teardrop zone goes with it");

@@ -15,6 +15,11 @@
 //! * `/api/libs/footprints`               → `{ ref, libraries: [{ name, description }] }`
 //! * `/api/libs/footprints/{lib}`         → `{ library, footprints: [{ n, d, k, p }] }` (`{lib}` may carry `.pretty`)
 //! * `/api/libs/footprints/{lib}/{name}`  → `{ library, name, fpid, footprint }` — the `.kicad_mod` text
+//! * `POST /api/libs/lookup` `{ symbols: ["Lib:Name"…], footprints: [...] }` → `{ symbols: { "Lib:Name": { library,
+//!   symbol?, parents? } }, footprints: { "Lib:Name": { library, footprint? } } }` — the library content the checks
+//!   that compare a design with its libraries need in one request (ERC_TESTER::TestLibSymbolIssues / TestPinMap /
+//!   TestFootprintLinkIssues, DRC_TEST_PROVIDER_LIBRARY_PARITY, Rescue Symbols): `library` says whether the global
+//!   table has that library, and the item is left out when the library does not hold it.
 //!
 //! The libraries come on demand from the official upstream repositories
 //! (gitlab.com/kicad/libraries/kicad-symbols and kicad-footprints) at one pinned ref: the first
@@ -76,6 +81,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/libs/footprints", get(footprint_libraries))
         .route("/api/libs/footprints/{lib}", get(footprint_index))
         .route("/api/libs/footprints/{lib}/{name}", get(footprint))
+        .route("/api/libs/lookup", axum::routing::post(lookup))
         .route("/api/libs/archive", get(archive_manifest))
         .route("/api/libs/archive/{kind}", get(archive_file))
 }
@@ -155,6 +161,22 @@ impl Sx {
             Sx::Atom(_) => (0, 0),
         }
     }
+}
+
+/// The footprint of a `.kicad_mod` file's top-level lists: `(footprint …)` (or the old `(module …)`), or the one
+/// inside the `(kicad_footprint_lib (version …) (generator …) (footprint …))` header that KiCad writes from
+/// SEXPR_FOOTPRINT_LIB_HEADER_VERSION on (PCB_IO_KICAD_SEXPR_PARSER::Parse, `case T_kicad_footprint_lib`).
+pub(crate) fn footprint_node(tops: &[Sx]) -> Option<&Sx> {
+    tops.iter().find_map(|t| match t.head() {
+        "footprint" | "module" => Some(t),
+        "kicad_footprint_lib" => t.children().iter().find(|c| matches!(c.head(), "footprint" | "module")),
+        _ => None,
+    })
+}
+
+/// Whether a file's text starts as a footprint file does: `(footprint`, `(module` or `(kicad_footprint_lib`.
+pub(crate) fn is_footprint_text(head: &str) -> bool {
+    head.starts_with("(footprint") || head.starts_with("(module") || head.starts_with("(kicad_footprint_lib")
 }
 
 /// Parse every top-level list of `src`.  Lenient: an unterminated list ends at the end of input.
@@ -248,6 +270,7 @@ struct SymbolMeta {
     keywords: String,
     reference: String,
     footprint: String,
+    datasheet: String,
     fp_filters: String,
     extends: Option<String>,
     power: bool,
@@ -277,6 +300,7 @@ fn index_symbols(src: &str, out: &mut Vec<SymbolMeta>, texts: &mut HashMap<Strin
                 keywords: String::new(),
                 reference: String::new(),
                 footprint: String::new(),
+                datasheet: String::new(),
                 fp_filters: String::new(),
                 extends: sym.list("extends").and_then(|e| e.arg(1)).map(str::to_string),
                 power: sym.list("power").is_some(),
@@ -289,6 +313,7 @@ fn index_symbols(src: &str, out: &mut Vec<SymbolMeta>, texts: &mut HashMap<Strin
                     "ki_keywords" => m.keywords = v.to_string(),
                     "Reference" => m.reference = v.to_string(),
                     "Footprint" => m.footprint = v.to_string(),
+                    "Datasheet" => m.datasheet = v.to_string(),
                     "ki_fp_filters" => m.fp_filters = v.to_string(),
                     _ => {}
                 }
@@ -399,6 +424,9 @@ fn build_symbol_lib(lib: &str, sources: Vec<String>) -> SymbolLib {
             if !m.footprint.is_empty() {
                 o["f"] = json!(m.footprint);
             }
+            if !m.datasheet.is_empty() && m.datasheet != "~" {
+                o["ds"] = json!(m.datasheet);
+            }
             if !m.fp_filters.is_empty() {
                 o["ff"] = json!(m.fp_filters);
             }
@@ -414,7 +442,7 @@ fn build_footprint_lib(lib: &str, files: Vec<(String, String)>) -> FootprintLib 
     let mut footprints = HashMap::new();
     for (file_name, src) in files {
         let tops = parse_sexpr(&src);
-        let Some(fp) = tops.iter().find(|t| matches!(t.head(), "footprint" | "module")) else { continue };
+        let Some(fp) = footprint_node(&tops) else { continue };
         // The file name is the footprint's identity in a .pretty library (FP_CACHE keys on it).
         let name = file_name.strip_suffix(".kicad_mod").unwrap_or(&file_name).to_string();
         let mut descr = fp.list("descr").and_then(|d| d.arg(1)).unwrap_or("").to_string();
@@ -884,6 +912,114 @@ impl Libs {
     }
 }
 
+impl Libs {
+    /// Whether the global table (the official libraries) names `lib`.
+    pub async fn has_library(&self, symbols: bool, lib: &str) -> LibResult<bool> {
+        let kind = if symbols { Kind::Symbols } else { Kind::Footprints };
+        Ok(valid_name(lib) && self.table(kind).await?.iter().any(|(n, _)| n == lib))
+    }
+
+    /// One item of `Lib:Name` for the lookup: the library's presence and the item's text (a symbol with the parents it
+    /// extends, nearest first).  A library the table lists but that cannot be read answers its error.
+    async fn lookup_one(&self, symbols: bool, id: &str) -> LibResult<Value> {
+        let Some((lib, name)) = id.split_once(':') else { return Ok(json!({ "library": false })) };
+        if !self.has_library(symbols, lib).await? {
+            return Ok(json!({ "library": false }));
+        }
+        if symbols {
+            let l = self.symbols(lib).await?;
+            let Some(entry) = l.symbols.get(name) else { return Ok(json!({ "library": true })) };
+            let mut parents: Vec<&str> = Vec::new();
+            let mut next = entry.extends.as_deref();
+            while let Some(p) = next {
+                let Some(e) = l.symbols.get(p) else { break };
+                parents.push(&e.text);
+                next = e.extends.as_deref();
+                if parents.len() > 16 {
+                    break;
+                }
+            }
+            Ok(json!({ "library": true, "symbol": entry.text, "parents": parents }))
+        } else {
+            let l = self.footprints(lib).await?;
+            Ok(match l.footprints.get(name) {
+                Some(text) => json!({ "library": true, "footprint": text }),
+                None => json!({ "library": true }),
+            })
+        }
+    }
+
+    /// The official libraries `symbols` / `footprints` (nicknames) name, written under `dir` as KiCad reads them from a
+    /// library table: `symbols/<lib>.kicad_sym` (one file, KiCad's own layout of the library) and
+    /// `footprints/<lib>.pretty/<name>.kicad_mod`.  Returns the (nickname, path) rows written; a nickname the global
+    /// table does not list is left out (KiCad then reports it as not in the configuration).
+    pub async fn write_libraries(&self, dir: &FsPath, symbols: &[String], footprints: &[String])
+        -> LibResult<(Vec<(String, PathBuf)>, Vec<(String, PathBuf)>)> {
+        let io = |e: std::io::Error| LibError::Upstream(format!("library folder: {e}"));
+        let (mut syms, mut fps) = (Vec::new(), Vec::new());
+        for lib in symbols {
+            if !self.has_library(true, lib).await? {
+                continue;
+            }
+            let sources: Vec<String> = self.library_files(Kind::Symbols, lib).await?.into_iter().map(|(_, t)| t).collect();
+            let text = tokio::task::spawn_blocking(move || symbol_library_text(&sources)).await.map_err(|e| LibError::Upstream(e.to_string()))?;
+            let to = dir.join("symbols").join(format!("{lib}.kicad_sym"));
+            tokio::fs::create_dir_all(dir.join("symbols")).await.map_err(io)?;
+            tokio::fs::write(&to, text).await.map_err(io)?;
+            syms.push((lib.clone(), to));
+        }
+        for lib in footprints {
+            if !self.has_library(false, lib).await? {
+                continue;
+            }
+            let folder = dir.join("footprints").join(format!("{lib}.pretty"));
+            tokio::fs::create_dir_all(&folder).await.map_err(io)?;
+            for (file, text) in self.library_files(Kind::Footprints, lib).await? {
+                let file = file.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+                if !file.ends_with(".kicad_mod") || !valid_name(file.trim_end_matches(".kicad_mod")) {
+                    continue;
+                }
+                tokio::fs::write(folder.join(&file), text).await.map_err(io)?;
+            }
+            fps.push((lib.clone(), folder));
+        }
+        Ok((syms, fps))
+    }
+}
+
+/// At most this many items in one lookup.
+const MAX_LOOKUP: usize = 4000;
+
+#[derive(serde::Deserialize, Default)]
+struct LookupReq {
+    #[serde(default)]
+    symbols: Vec<String>,
+    #[serde(default)]
+    footprints: Vec<String>,
+}
+
+async fn lookup(_user: AuthUser, Json(req): Json<LookupReq>) -> Response {
+    if req.symbols.len() + req.footprints.len() > MAX_LOOKUP {
+        return LibError::BadName.into_response();
+    }
+    let mut out = json!({ "symbols": {}, "footprints": {} });
+    for (symbols, ids) in [(true, &req.symbols), (false, &req.footprints)] {
+        let key = if symbols { "symbols" } else { "footprints" };
+        for id in ids {
+            if out[key].get(id).is_some() {
+                continue;
+            }
+            match libs().lookup_one(symbols, id).await {
+                Ok(v) => out[key][id] = v,
+                // a library that cannot be read just now: the caller cannot tell what it holds
+                Err(LibError::NotFound) | Err(LibError::BadName) => out[key][id] = json!({ "library": false }),
+                Err(e) => return e.into_response(),
+            }
+        }
+    }
+    ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")], out.to_string()).into_response()
+}
+
 fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -1099,6 +1235,7 @@ mod tests {
     (property "Reference" "R" (at 2.032 0 90))
     (property "Value" "R" (at 0 0 90))
     (property "Footprint" "" (at -1.778 0 90))
+    (property "Datasheet" "https://example.com/r.pdf" (at 0 0 0))
     (property "Description" "Resistor (\"fixed\")" (at 0 0 0))
     (property "ki_keywords" "R res resistor" (at 0 0 0))
     (property "ki_fp_filters" "R_*" (at 0 0 0))
@@ -1118,6 +1255,12 @@ mod tests {
   (descr "Resistor SMD 0603") (tags "resistor") (property "Reference" "REF**" (at 0 -1.43 0) (layer "F.SilkS"))
   (pad "1" smd roundrect (at -0.825 0) (size 0.8 0.95) (layers "F.Cu" "F.Mask" "F.Paste"))
   (pad "2" smd roundrect (at 0.825 0) (size 0.8 0.95) (layers "F.Cu" "F.Mask" "F.Paste")))"#;
+    // FP_CACHE::Save / FormatFootprintLibFile from SEXPR_FOOTPRINT_LIB_HEADER_VERSION on
+    const FP_HEADER: &str = r#"(kicad_footprint_lib (version 20261031) (generator "kicad_footprint_editor") (generator_version "10.99")
+  (footprint "R_0805_2012Metric" (layer "F.Cu") (descr "Resistor SMD 0805") (tags "resistor")
+    (pad "1" smd roundrect (at -0.9 0) (size 1 1.4) (layers "F.Cu" "F.Mask" "F.Paste"))
+    (pad "2" smd roundrect (at 0.9 0) (size 1 1.4) (layers "F.Cu" "F.Mask" "F.Paste"))
+    (pad "3" smd roundrect (at 0 1) (size 1 1.4) (layers "F.Cu" "F.Mask" "F.Paste"))))"#;
 
     fn fixture() -> (PathBuf, Libs) {
         let dir = std::env::temp_dir().join(format!("kc-libs-test-{}-{}", std::process::id(), rand::random::<u32>()));
@@ -1140,6 +1283,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(fp.join("Resistor_SMD.pretty/R_0603_1608Metric.kicad_mod"), FP).unwrap();
+        std::fs::write(fp.join("Resistor_SMD.pretty/R_0805_2012Metric.kicad_mod"), FP_HEADER).unwrap();
         let libs = Libs::new("test", sym.to_str().unwrap(), &format!("file://{}", fp.display()), &dir.join("cache"));
         (dir, libs)
     }
@@ -1169,6 +1313,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lookup_and_written_libraries() {
+        let (dir, libs) = fixture();
+        let v = libs.lookup_one(true, "Amplifier_Operational:LM358").await.unwrap();
+        assert_eq!(v["library"], true);
+        assert!(v["symbol"].as_str().unwrap().contains("LM358"));
+        assert!(v["parents"][0].as_str().unwrap().contains("LM2904"), "the parent it extends comes along");
+        assert_eq!(libs.lookup_one(true, "Device:NoSuch").await.unwrap(), json!({ "library": true }));
+        assert_eq!(libs.lookup_one(true, "NoLib:R").await.unwrap(), json!({ "library": false }));
+        let f = libs.lookup_one(false, "Resistor_SMD:R_0603_1608Metric").await.unwrap();
+        assert!(f["footprint"].as_str().unwrap().contains("R_0603_1608Metric"));
+        assert_eq!(libs.lookup_one(false, "Nope:X").await.unwrap(), json!({ "library": false }));
+
+        let out = dir.join("written");
+        let (s, f) = libs.write_libraries(&out, &["Device".into(), "Unknown".into()], &["Resistor_SMD".into()]).await.unwrap();
+        assert_eq!(s.len(), 1, "an unknown nickname is not written");
+        let text = std::fs::read_to_string(&s[0].1).unwrap();
+        assert!(text.starts_with("(kicad_symbol_lib") && text.contains("(symbol \"R\""));
+        assert_eq!(f[0].0, "Resistor_SMD");
+        assert!(f[0].1.join("R_0603_1608Metric.kicad_mod").is_file());
+        assert!(f[0].1.join("R_0805_2012Metric.kicad_mod").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn fixture_libraries() {
         let (dir, libs) = fixture();
         let list: Value = serde_json::from_str(&libs.libraries_json(true).await.unwrap()).unwrap();
@@ -1185,6 +1353,7 @@ mod tests {
         assert_eq!(r["r"], "R");
         assert_eq!(r["u"], 1);
         assert_eq!(r["ff"], "R_*");
+        assert_eq!(r["ds"], "https://example.com/r.pdf");
         assert!(r.get("p").is_none());
 
         // a derived symbol reports its parent's units and comes with the parent chain
@@ -1231,6 +1400,13 @@ mod tests {
         let fp: Value = serde_json::from_str(&libs.footprint_json("Resistor_SMD", "R_0603_1608Metric").await.unwrap()).unwrap();
         assert_eq!(fp["fpid"], "Resistor_SMD:R_0603_1608Metric");
         assert!(fp["footprint"].as_str().unwrap().contains("(pad \"2\""));
+        // the (kicad_footprint_lib …) header form is read like the bare one
+        assert_eq!(idx["footprints"][1]["n"], "R_0805_2012Metric");
+        assert_eq!(idx["footprints"][1]["d"], "Resistor SMD 0805");
+        assert_eq!(idx["footprints"][1]["p"], 3);
+        let fp: Value = serde_json::from_str(&libs.footprint_json("Resistor_SMD", "R_0805_2012Metric").await.unwrap()).unwrap();
+        assert!(fp["footprint"].as_str().unwrap().starts_with("(kicad_footprint_lib"));
+        assert!(is_footprint_text(FP_HEADER) && is_footprint_text(FP) && !is_footprint_text("<html>"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

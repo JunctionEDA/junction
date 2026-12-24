@@ -78,10 +78,19 @@ static void TestOlympus0x20( const BLOCK_BASE& aBlock )
 {
     BOOST_REQUIRE( aBlock.GetBlockType() == 0x20 );
 
-    const auto& blk = static_cast<const BLOCK<BLK_0x20_UNKNOWN>&>( aBlock ).GetData();
+    const auto& blk = static_cast<const BLOCK<BLK_0x20_HATCH>&>( aBlock ).GetData();
     BOOST_TEST( blk.m_R == 0x0507 );
     BOOST_TEST( blk.m_Key == 0x812AB498 );
     BOOST_TEST( blk.m_Next == 0x824DF8F0 );
+
+    // The 45 degree direction of this shape's hatch
+    BOOST_TEST( blk.m_FirstSegmentPtr == 0x81928C20 );
+    BOOST_TEST( blk.m_LineWidth == 500 );
+    BOOST_TEST( blk.m_Spacing == 500 );
+    BOOST_TEST( blk.m_Unknown1 == 0 );
+    BOOST_TEST( blk.m_Unknown2 == 0 );
+    BOOST_TEST( blk.m_Unknown3 == 1 );
+    BOOST_TEST( blk.m_Angle == 45000 );
 }
 
 
@@ -95,13 +104,14 @@ static void TestBeagleBoneBlack_0x0F_SlotG1( const BLOCK_BASE& aBlock )
     const auto& blk = static_cast<const BLOCK<BLK_0x0F_FUNCTION_SLOT>&>( aBlock ).GetData();
     BOOST_TEST( blk.m_Key == 0xbf0 );
 
-    BOOST_TEST( blk.m_Ptr0x06 == 0xb91 );
-    BOOST_TEST( blk.m_Next.value_or( 0 ) == 0xb91 ); // Last slot in component
+    BOOST_TEST( blk.m_Next == 0xb91 );
+    BOOST_TEST( blk.m_ParentComponentPtr.value_or( 0 ) == 0xb91 ); // Last slot, so both point at the 0x06
 
-    BOOST_TEST( blk.m_SlotName == 0x2ba );
-    BOOST_TEST( blk.m_Ptr0x11 == 0x060aa );
+    BOOST_TEST( blk.m_SlotNameStrId == 0x2ba );
+    BOOST_TEST( blk.m_PinNamePtr == 0x060aa );
 
-    BOOST_TEST( blk.GetCompDeviceTypeStr() == "RES_10K_1/16W_1%_0402_402_10K,1" );
+    BOOST_REQUIRE( blk.GetCompDeviceTypeStr().has_value() );
+    BOOST_TEST( *blk.GetCompDeviceTypeStr() == "RES_10K_1/16W_1%_0402_402_10K,1" );
 }
 
 
@@ -115,13 +125,14 @@ static void TestOpenBreath_0x0F_SlotAM4096_G1( const BLOCK_BASE& aBlock )
     const auto& blk = static_cast<const BLOCK<BLK_0x0F_FUNCTION_SLOT>&>( aBlock ).GetData();
     BOOST_TEST( blk.m_Key == 0x12d );
 
-    BOOST_TEST( blk.m_Ptr0x06 == 0x126 );
-    BOOST_TEST( blk.m_Next.value_or( 0 ) == 0x126 ); // Last slot in component
+    BOOST_TEST( blk.m_ParentComponentPtr.value_or( 0 ) == 0x126 );
+    BOOST_TEST( blk.m_Next == 0x126 ); // Last slot in component
 
-    BOOST_TEST( blk.m_SlotName == 0x87 );
-    BOOST_TEST( blk.m_Ptr0x11 == 0x264 ); // ptr to "ZERO"
+    BOOST_TEST( blk.m_SlotNameStrId == 0x87 );
+    BOOST_TEST( blk.m_PinNamePtr == 0x264 ); // ptr to "ZERO"
 
-    BOOST_TEST( blk.GetCompDeviceTypeStr() == "AM4096" );
+    BOOST_REQUIRE( blk.GetCompDeviceTypeStr().has_value() );
+    BOOST_TEST( *blk.GetCompDeviceTypeStr() == "AM4096" );
 }
 
 

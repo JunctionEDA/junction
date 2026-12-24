@@ -33,10 +33,11 @@ const host = (): WizardHost | null => (window as unknown as { KiCadPluginWizards
 const footprintWizards = (): WizardContribution[] => { const h = host(); return h ? h.list() : []; };
 const callWizard = (plugin: string, id: string, req: unknown): Promise<unknown> => { const h = host(); return h ? h.call(plugin, id, req) : Promise.reject(new Error("plugins are not available here")); };
 
-/** DIALOG_FOOTPRINT_WIZARD_LIST: Name / Description of every wizard; the first is selected. */
-function selectWizard(list: WizardContribution[], current: WizardContribution | null): Promise<WizardContribution | null> {
+/** DIALOG_FOOTPRINT_WIZARD_LIST: Name / Description of every wizard; the first is selected (initLists: SelectRow( 0 ),
+ *  whichever wizard the frame shows). */
+function selectWizard(list: WizardContribution[]): Promise<WizardContribution | null> {
   return new Promise((resolve) => {
-    let sel = current ? Math.max(0, list.findIndex((w) => w.plugin === current.plugin && w.id === current.id)) : 0; let done = false;
+    let sel = 0; let done = false;
     const finish = (w: WizardContribution | null) => { if (!done) { done = true; resolve(w); } };
     const rows: HTMLTableRowElement[] = [];
     const api = openDialog({ title: "Footprint Wizards", width: 620,
@@ -65,7 +66,7 @@ function selectWizard(list: WizardContribution[], current: WizardContribution | 
  */
 export async function footprintWizardDialog(): Promise<string | null> {
   const list = footprintWizards();
-  let wizard = await selectWizard(list, null);
+  let wizard = await selectWizard(list);
   return new Promise((resolve) => {
     let st: WizardState | null = null; let seq = 0; let done = false; let zoom = 1;
     let dlg: DialogApi | null = null;
@@ -152,7 +153,7 @@ export async function footprintWizardDialog(): Promise<string | null> {
     };
     // FOOTPRINT_WIZARD_FRAME::SelectFootprintWizard: a new wizard is built and zoomed to fit (Zoom_Automatique)
     const choose = async () => {
-      const w = await selectWizard(footprintWizards(), wizard); if (!w) return;
+      const w = await selectWizard(footprintWizards()); if (!w) return;
       wizard = w; st = null; zoom = 1; showParams(); draw(); showMsgPanel(); msgBox.value = ""; if (dlg) dlg.setTitle(title());
       await request({ op: "describe" });
     };

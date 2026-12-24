@@ -13,7 +13,7 @@ export function wakatimePage(pg: HTMLElement, box: (host: HTMLElement, title: st
   const sb = box(pg, "WakaTime");
   const status = h("div", { class: "kd-note", id: "kd-waka-status", style: "margin:8px 0 0", "aria-live": "polite" }, "Loading…");
   sb.append(status);
-  const about = box(pg, "How it works");
+  const about = box(pg, "How It Works");   // panel_wakatime.cpp's box title
   about.append(h("p", { class: "kd-note", style: "margin:0" },
     "While you move, draw or edit in a schematic or board, a heartbeat goes out at most every two minutes, like WakaTime's editor plugins. " +
     "The server sends it with your key, which is never shown again or put in the page. The desktop app sends its own through wakatime-cli and ~/.wakatime.cfg on your computer."),

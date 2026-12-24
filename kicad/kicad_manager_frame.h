@@ -23,6 +23,9 @@
 
 #include <kiway_player.h>
 #include <collab/collab_auth.h>
+#include "tree_file_type.h"
+
+#include <mdw/client/mdw_subscription.h>
 
 class ACTION_TOOLBAR;
 class BITMAP_BUTTON;
@@ -32,6 +35,8 @@ class PANEL_KICAD_LAUNCHER;
 class PLUGIN_CONTENT_MANAGER;
 class PROJECT_TREE;
 class PROJECT_TREE_PANE;
+class MDW_STATUS_PILL;
+struct MDW_EVENT;
 class LOCAL_HISTORY_PANE;
 class ONLINE_PROJECTS_PANE;
 class GIT_COMMIT_PANE;
@@ -94,6 +99,16 @@ public:
 
     void ToggleGitCommitPane();
     bool GitCommitPaneShown();
+
+    /// Show aItemId in the project's design workspace.
+    void ShowWorkspaceItem( const wxString& aItemId );
+
+    bool OpenProjectTreeFile( const wxString& aPath ) override;
+
+    bool OpenLibraryPart( FRAME_T aEditor, const LIB_ID& aId ) override;
+
+    /// Open aPath, of type aType, as activating its tree item does, for any type but a project or directory
+    void OpenProjectTreeFile( const wxString& aPath, TREE_FILE_TYPE aType );
 
     /// Open the advanced Git window on its History page, run through the docked panel.
     void ShowGitHistory();
@@ -271,6 +286,9 @@ public:
 
     void ReCreateTreePrj();
 
+    /// Point the Design Workspace status pill at the active project. Safe to call with no binding.
+    void UpdateWorkspacePill();
+
     /**
      * @param aIsExplicitUserSave is true to indicate the user ran a Save Project action explicitly
      *        Note that this parameter should currently *always* be false, because there is no
@@ -323,6 +341,12 @@ private:
     /// Reread the project and local settings files after a history restore rewrote them.
     void reloadProjectSettings();
 
+    /// Report other users' changes to the open project as notifications
+    void onBackendEvent( const MDW_EVENT& aEvent );
+
+    /// Report how a restart of the open project's backend ended
+    void onConnectionChanged( const wxString& aProjectPath );
+
 private:
     COLLAB_AUTH           m_collabAuth;
     bool                  m_collabPublishing = false;   ///< an upload is running in the background
@@ -341,6 +365,10 @@ private:
     ONLINE_PROJECTS_PANE* m_onlinePane;
     bool                  m_showOnlinePanel;
     GIT_COMMIT_PANE*      m_gitCommitPane;
+    MDW_STATUS_PILL*      m_workspacePill = nullptr;
+    MDW_SUBSCRIPTION      m_backendEvents;
+    MDW_SUBSCRIPTION      m_connections;
+    wxString              m_restartingProject;    ///< The project whose backend was last seen restarting
     wxAuiNotebook*        m_notebook;
     PANEL_KICAD_LAUNCHER* m_launcher;
     int                   m_lastToolbarIconSize;

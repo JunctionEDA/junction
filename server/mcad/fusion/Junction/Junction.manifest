@@ -1,0 +1,13 @@
+{
+	"autodeskProduct": "Fusion360",
+	"type": "addin",
+	"id": "6f1d2c9e-6b8e-4d4e-9f57-3a2c5b9e1a41",
+	"author": "Junction",
+	"description": {
+		"": "Junction MCAD exchange: pull a Junction board (outline, holes, parts, keep-outs) into the design and push mechanical changes back as proposals."
+	},
+	"version": "1.0.0",
+	"runOnStartup": true,
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}

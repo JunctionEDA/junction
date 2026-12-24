@@ -77,10 +77,11 @@ export function pinDesc(p: Pin): string {
 function findPin(pins: Pin[], number: string, unit: number, body: number): Pin | null {
   return pins.find((q) => q.number === number && (!unit || !q.unit || q.unit === unit) && (!body || !q.body || q.body === body)) || null;
 }
-/** PIN_COMPARISON_VIEW::Compare with the unit flag off: equal or not. */
-function pinsDiffer(a: Pin, b: Pin, alt: boolean): boolean {
+/** PIN_COMPARISON_VIEW::Compare with the unit flag off: equal or not.  The hidden flag counts only under
+ *  COMPARE_FLAGS::PIN_VISIBILITIES, the alternates only under PIN_ALT_DEFS. */
+function pinsDiffer(a: Pin, b: Pin, alt: boolean, vis: boolean): boolean {
   return a.number !== b.number || a.x !== b.x || a.y !== b.y || a.len !== b.len || a.rot !== b.rot || a.shape !== b.shape || a.type !== b.type
-    || a.hidden !== b.hidden || a.numSize !== b.numSize || a.nameSize !== b.nameSize || (alt && a.alts !== b.alts);
+    || (vis && a.hidden !== b.hidden) || a.numSize !== b.numSize || a.nameSize !== b.nameSize || (alt && a.alts !== b.alts);
 }
 
 // ---- graphics ----
@@ -139,7 +140,7 @@ export function compareSymbols(sch: SNode, lib: SNode, parity: Parity, inst: SNo
   for (const a of pa) {
     const b = findPin(pb, a.number, a.unit, a.body);
     if (!b) out.push(`Extra pin in schematic symbol: ${pinDesc(a)}.`);
-    else if (pinsDiffer(a, b, alt)) out.push(`Pin ${a.number} differs: ${pinDesc(a)}; ${pinDesc(b)}`);
+    else if (pinsDiffer(a, b, alt, on("pin_name_number_visibilities"))) out.push(`Pin ${a.number} differs: ${pinDesc(a)}; ${pinDesc(b)}`);
   }
   for (const b of pb) if (!findPin(pa, b.number, b.unit, b.body)) out.push(`Missing pin in schematic symbol: ${pinDesc(b)}.`);
   // fields: the placed symbol's, relative to its position; the library's have Y up in the file

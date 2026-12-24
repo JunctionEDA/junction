@@ -1,12 +1,15 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { presenceRulers } from "./pinned-rulers";
 import { state, store } from "./appstore";
 import { E } from "./state";
 import { toast } from "./util";
 import type { PeerEntry, PresenceState } from "./types";
 import { myRtt } from "./peercursors";
-import { applyView, canvasSelection, mmH, mmW, mmX0, mmY0, stage, visibleRectNm, world } from "./view";
+import { groupPeers, personColor, personKey } from "./peer-groups";
+import { amAway, awayMs, myActivity, peerActivityText, type EditingField } from "./presence-activity";
+import { applyView, canvasSelection, docToView, viewRotation, mmH, mmW, mmX0, mmY0, stage, visibleRectDocNm, world } from "./view";
 export function cycleFollow() {
-  const ids = Object.keys(E.peerState);
+  const ids = groupPeers(E.peerState).map((g) => g.cid);
   if (!ids.length) { toast("No one else is here to follow"); return; }
   const i = ids.indexOf(E.followPeer);
   const cid = ids[(i + 1) % ids.length];
@@ -27,15 +30,20 @@ export function applyFollowWeb(peers: Record<string, PeerEntry>) {
   if (E.followCursor) {
     if (!cursor || cursor.length < 2 || !cursor.every(Number.isFinite)) return;
     const scale = w * E.zoom / mmW();
-    E.panX = stage.clientWidth / 2 - (cursor[0] / E.IU - mmX0()) * scale;
-    E.panY = stage.clientHeight / 2 - (cursor[1] / E.IU - mmY0()) * scale;
+    // their pointer is in document coordinates: where this view draws it (mirrored while the board view is flipped)
+    const v = docToView(cursor[0] / E.IU, cursor[1] / E.IU);
+    E.panX = stage.clientWidth / 2 - (v[0] - mmX0()) * scale;
+    E.panY = stage.clientHeight / 2 - (v[1] - mmY0()) * scale;
     E.suppressBreakout = true; applyView(); E.suppressBreakout = false;
     return;
   }
   const vp = entry.state?.viewport;
   if (!vp || vp.length < 4 || !vp.every(Number.isFinite) || vp[2] <= 0) return;
-  const xMm = vp[0] / E.IU, yMm = vp[1] / E.IU, wMm = vp[2] / E.IU;
-  E.zoom = Math.min(40, Math.max(0.2, (stage.clientWidth / w) * (mmW() / wMm)));
+  // their viewport is in document coordinates: its centre where this (flipped or turned) view draws it, the same size
+  const wMm = vp[2] / E.IU, hMm = vp[3] / E.IU, c = docToView(vp[0] / E.IU + wMm / 2, vp[1] / E.IU + hMm / 2);
+  const quarter = Math.abs(Math.abs(viewRotation()) - 90) < 1e-6, vw = quarter ? hMm : wMm, vh = quarter ? wMm : hMm;
+  const xMm = c[0] - vw / 2, yMm = c[1] - vh / 2; void vh;
+  E.zoom = Math.min(40, Math.max(0.2, (stage.clientWidth / w) * (mmW() / vw)));
   E.panX = -((xMm - mmX0()) / mmW()) * w * E.zoom;
   E.panY = -((yMm - mmY0()) / mmH()) * (w * mmH() / mmW()) * E.zoom;
   E.suppressBreakout = true; applyView(); E.suppressBreakout = false;
@@ -47,8 +55,31 @@ export function breakFollow() {
 }
 
 export function renderPeers() {
-  store.set({ peers: { list: Object.keys(E.peerState).map((cid) => { const p = E.peerState[cid]; return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", presenting: p.state?.presenting === true }; }), follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting } });
+  // "Go to" on somebody on another sheet: once they are here, follow them
+  const want = E.pendingFollow;
+  if (want) { const key = Object.keys(E.peerState).find((k) => k === want || k.endsWith(":" + want)); if (key) { E.pendingFollow = null; followAction(key); return; } }
+  // one row per person (peer-groups.ts): the session in front speaks for them, "away" only when every one is
+  const list = groupPeers(E.peerState).map((g) => {
+    const p = E.peerState[g.cid];
+    const presenting = g.cids.some((c) => E.peerState[c]?.state?.presenting === true);
+    const editing = g.cids.map((c) => E.peerState[c]?.state?.editing).find((e) => !!e);
+    return { cid: g.cid, name: peerName(p), color: personColor(g.cid, E.peerState), presenting, activity: peerActivityText(p.state), editing: editing ? `${editing.id}|${editing.field}` : undefined };
+  });
+  // the panel follows whichever of a person's sessions is in front
+  if (E.followPeer && !list.some((r) => r.cid === E.followPeer)) {
+    const p = E.peerState[E.followPeer], key = p ? personKey(E.followPeer, p) : null;
+    const now = key ? list.find((r) => personKey(r.cid, E.peerState[r.cid]) === key) : undefined;
+    if (now) E.followPeer = now.cid;
+  }
+  const peers = { elsewhere: store.get().peers.elsewhere, list, follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting };
+  const sig = JSON.stringify(peers);
+  if (sig === lastPeersSig) return;
+  lastPeersSig = sig;
+  store.set({ peers });
 }
+let lastPeersSig = "";
+/** Who is shown changes with time too (a background tab drops out after a while): look again now and then. */
+if (typeof window !== "undefined") setInterval(() => { if (E.ws) renderPeers(); }, 30_000);
 
 export function followAction(cid: string | null, cursor = false, presentation = false) {
   E.followPeer = cid && E.peerState[cid] ? cid : null;
@@ -100,10 +131,15 @@ export function sendPresence(mmPos: number[] | null, ghostSegs?: number[][] | nu
   const st: PresenceState = { cursor: [Math.round(at[0] * E.IU), Math.round(at[1] * E.IU)] };
   const rtt = myRtt(); if (rtt > 0) st.rtt = Math.round(rtt);
   st.ts = Math.round(performance.now() * 10) / 10;
-  const vp = visibleRectNm(); if (vp) st.viewport = vp;
+  const vp = visibleRectDocNm(); if (vp) st.viewport = vp;
+  const turn = viewRotation(); if (turn) st.turn = turn;   // their view's turn: render_view view_of draws it turned too
   if (E.presenting) st.presenting = true;
   if (ghostSegs) st.ghost = ghostSegs;
   if (E.chatSay) st.say = E.chatSay as string;   // cursor chat (chat.ts)
+  // what this person is doing, whether they are looking, and the field they are typing in (presence-activity.ts)
+  const activity = myActivity(); if (activity) st.activity = activity;
+  if (amAway()) { st.away = true; const ms = awayMs(); if (ms > 0) st.awayMs = ms; }
+  const editing = E.editingField as EditingField | null; if (editing) st.editing = editing;
   // Keep sub-items separate from the UUIDs that desktop clients pair with boxes and anchors.
   const picked = E.kdoc ? canvasSelection() : null;
   if (picked) {
@@ -133,8 +169,11 @@ export function sendPresence(mmPos: number[] | null, ghostSegs?: number[][] | nu
   // skips any peer whose state.sheetFile differs from the sheet it is showing, and an absent field
   // reads as "" and never matches.  It is the document's project-relative path, which is exactly
   // what the server's doc list carries.
-  const doc = (state.docs || []).find((d) => d.docId === state.docId);
+  // (the path in the whole project: the editor's own list has it relative to the PCB's folder, pcbscope.ts)
+  const doc = ((state.project && state.project.allDocs) || state.docs || []).find((d) => d.docId === state.docId);
   if (doc && doc.path) st.sheetFile = doc.path;
+  const sp = (E.selPins || []) as { id: string; number: string }[]; if (sp.length) st.pins = sp.slice(0, 64).map((q) => [q.id, q.number]);   // ours: pins selected on their own, for get_selection
+  const pr = presenceRulers(); if (pr) st.rulers = pr;   // ours: the pinned rulers (nm), for get_selection
   E.ws.send(JSON.stringify({ type: "presence", docId: state.docId, state: fitPresence(st) }));
 }
 
@@ -238,6 +277,11 @@ export function startPresenceKeepalive() {
   }, 5000);
 }
 
-function viewCentreMm() { const v = visibleRectNm(); return v ? [(v[0] + v[2] / 2) / E.IU, (v[1] + v[3] / 2) / E.IU] : null; }
+/** Something this person shows besides the pointer changed (tool, tab in the background, field being typed in): say so at once. */
+export function presenceChanged(): void { E.lastPresence = 0; sendPresence(null); }
+E.onPresenceChange = presenceChanged;
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (E.ws && E.ws.readyState === 1) presenceChanged(); });
+
+function viewCentreMm() { const v = visibleRectDocNm(); return v ? [(v[0] + v[2] / 2) / E.IU, (v[1] + v[3] / 2) / E.IU] : null; }
 
 export function stopPresenceKeepalive() { if (E.presenceTimer) { clearInterval(E.presenceTimer); E.presenceTimer = 0; } }

@@ -14,7 +14,7 @@ import { footprintEditorDefaults, r6, samePt, vadd, vsub } from "./util";
 // any number of corners until the first corner is clicked again (or the last one twice, or Enter), a
 // text box or table two corners and then a prompt, a dimension two points and (aligned, orthogonal,
 // radial) a third for the offset or the text.
-export const POLY_TOOLS = new Set(["gpoly", "zone", "thievingzone", "rulearea"]);
+export const POLY_TOOLS = new Set(["gpoly", "zone", "thievingzone", "rulearea", "viastitch"]);
 export const gfxTool = (t: string | null | undefined) => /^g/.test(t || "") || t === "table" || t === "image" || !!DIM_TYPE[t!];   // draws on the chip's graphics layer
 export const RULE_AREA_LAYERS = ["F.Cu", "B.Cu"];
 // ---- PCB_TOOL_BASE::GetAngleSnapMode (PCBNEW_SETTINGS m_AngleSnapMode, DIRECT by default in the board editor):
@@ -26,7 +26,7 @@ export const ANGLE_SNAP_MSG: Record<string, string> = { free: "", "90": "Constra
 /** EDIT_TOOL::doMoveSelection displayConstraintsMessage: the constraint field while a move runs (it stays afterwards). */
 export const MOVE_SNAP_MSG: Record<string, string> = { free: "", "90": "Angle snap lines: 90\u00b0", "45": "Angle snap lines: 45\u00b0" };
 /** The DRAWING_TOOL actions: activating one runs DRAWING_TOOL::Reset( RUN ), which calls UpdateStatusBar. */
-export const DRAWING_TOOL_IDS = new Set(["via", "gline", "grect", "gcircle", "gtext", "barcode", "garc", "gpoly", "gcurve", "gtextbox", "table", "image", "zone", "thievingzone", "rulearea", "dimaligned", "dimortho", "dimcenter", "dimradial", "leader", "anchor"]);
+export const DRAWING_TOOL_IDS = new Set(["via", "gline", "grect", "gcircle", "gtext", "barcode", "garc", "gpoly", "gcurve", "gellipse", "gellipsearc", "gtextbox", "table", "image", "zone", "thievingzone", "viastitch", "rulearea", "dimaligned", "dimortho", "dimcenter", "dimradial", "leader", "anchor"]);
 /** EDA_DRAW_FRAME::DisplayConstraintsMsg: status field 7 (the app keeps the last text written, as wxStatusBar does). */
 export function displayConstraintsMsg(msg: string) {
   try { if (typeof root.dispatchEvent === "function" && typeof CustomEvent === "function") root.dispatchEvent(new CustomEvent("kc:constraint-msg", { detail: { msg: msg || "" } })); } catch (e) { /* no DOM */ }
@@ -61,7 +61,7 @@ export const LINE_LIKE = (shape: string) => shape === "gline" || POLY_TOOLS.has(
  */
 export function drawSnapMode(d: DrawState, ctrl: boolean) {
   const t = d.shape;
-  if (t === "grect" || t === "gcircle") return ctrl ? "45" : "free";
+  if (t === "grect" || t === "gcircle" || t === "gellipse") return ctrl ? "45" : "free";
   if (LINE_LIKE(t)) return ctrl ? "free" : angleSnapMode();
   if (DIM_TYPE[t] && !d.end) return DIM_TYPE[t] === "center" || (!ctrl && angleSnapMode() !== "free") ? "45" : "free";
   return "free";
@@ -69,7 +69,7 @@ export function drawSnapMode(d: DrawState, ctrl: boolean) {
 export function constrainDraw(d: DrawState, p: Pt, ctrl: boolean) {
   const mode = drawSnapMode(d, ctrl); if (mode === "free" || POLY_TOOLS.has(d.shape)) return p;   // polygons bend a leader instead
   const v = vsub(p, d.start);
-  return vadd(d.start, mode === "90" ? snap90(v) : snapVec45(v, d.shape === "grect"));
+  return vadd(d.start, mode === "90" ? snap90(v) : snapVec45(v, d.shape === "grect" || d.shape === "gellipse"));
 }
 // ---- POLYGON_GEOM_MANAGER: in the 45 and 90 modes a polygon, zone or rule area reaches the cursor through a leader
 // that bends once (build45DegLeader / build90DegLeader), and a loop line of the same kind runs back to the first corner.
@@ -116,19 +116,38 @@ export function drawTrack(d: DrawState, raw: Pt, ctrl: boolean) {
 /** DRAWING_TOOL::WIDTH_STEP (0.1 mm): Ctrl++ / Ctrl+- while a shape is being drawn (incWidth / decWidth). */
 export const WIDTH_STEP = 0.1;
 export function drawWidth(layer: string) { return S.strokeW != null ? S.strokeW : gfxWidth(layer); }
+/** The tools whose loop takes incWidth / decWidth before the first click too (drawShape, drawManagedShape: m_stroke). */
+export const WIDTH_TOOLS = new Set(["gline", "grect", "gcircle", "gellipse", "garc", "gcurve", "gellipsearc"]);
 export function stepDrawWidth(ctx: PcbCtx, dir: number) {
-  const d = S.draw; if (!d || d.shape === "gtextbox" || d.shape === "table") return false;
-  if (DIM_TYPE[d.shape] && d.pts.length < 2 && !d.end && d.pts.length === 0) return false;
+  const d = S.draw, t = d ? d.shape : S.modTool;
+  if (!t || t === "gtextbox" || t === "table") return false;
+  if (POLY_TOOLS.has(t)) return !!d;   // DrawZone has no incWidth / decWidth branch: the key does nothing there
+  if (!d && !WIDTH_TOOLS.has(t)) return false;
   const w = drawWidth(S.gfxLayer);
   if (dir > 0) S.strokeW = +(w + WIDTH_STEP).toFixed(6);
   else if (w > WIDTH_STEP) S.strokeW = +(w - WIDTH_STEP).toFixed(6);
   ctx.requestRender(); return true;
 }
-/** A new graphic as drawn: the session's stroke width (incWidth / decWidth) over the layer default. */
+/**
+ * DRAWING_TOOL::Reset( RUN ) (the tool starting) and layerChanged / drawShape's `if( m_layer != GetActiveLayer() )`:
+ * the stroke (m_stroke) goes back to the layer's default line thickness and LINE_STYLE::DEFAULT; on the same layer
+ * the stroke it has is kept (a width stepped with +/-, or the one SetStroke took from the Shape Properties dialog).
+ */
+export function strokeForLayer(layer: string) {
+  if (S.strokeLayer === layer) return;
+  S.strokeLayer = layer; S.strokeW = null; S.strokeStyle = null;
+}
+/** DRAWING_TOOL::SetStroke( stroke, layer ): the stroke the next shapes on `layer` are drawn with. */
+export function setDrawStroke(width: number | null, style: string | null, layer: string) {
+  S.strokeLayer = layer; S.strokeW = width != null && isFinite(width) ? width : null; S.strokeStyle = style && style !== "default" ? style : null;
+}
+/** A new graphic as drawn: the session's stroke (incWidth / decWidth, SetStroke) over the layer default. */
 export function withStroke(node: SNode) {
-  if (S.strokeW == null || !Array.isArray(node)) return node;
-  const w = r6(S.strokeW);
+  if (!Array.isArray(node)) return node;
   const st = node.find((c) => Array.isArray(c) && c[0] === "stroke") as SNode | undefined;
+  if (st && S.strokeStyle) { const ty = st.find((c) => Array.isArray(c) && c[0] === "type") as SNode | undefined; if (ty) ty[1] = S.strokeStyle; else st.push(["type", S.strokeStyle]); }
+  if (S.strokeW == null) return node;
+  const w = r6(S.strokeW);
   if (st) { const wi = st.find((c) => Array.isArray(c) && c[0] === "width"); if (wi) (wi as SNode)[1] = w; }
   const style = node.find((c) => Array.isArray(c) && c[0] === "style") as SNode | undefined;   // a dimension's line thickness
   if (style) { const th = style.find((c) => Array.isArray(c) && c[0] === "thickness") as SNode | undefined; if (th) th[1] = w; }
@@ -144,4 +163,51 @@ export function undoChainSegment(ctx: PcbCtx) {
   if (ctx.doc.items.has(last!.id)) ctx.commit(deleteChanges(ctx.doc, [last!.id]), "line", { amend: true, discard: true });
   d.start = last!.start; d.pts = [last!.start]; d.cur = last!.end.slice();
   ctx.requestRender(); return true;
+}
+/**
+ * BEZIER_GEOM_MANAGER: start, control 1, end, then control 2 as the cursor mirrored through the end (GetControlC2:
+ * m_end - ( m_controlC2 - m_end )).  The four points of the curve for the clicks locked so far and the cursor; each
+ * set point seeds the ones after it (setStart, setControlC1, setEnd), so an unfinished curve is still whole.
+ */
+export function curveGeom(pts: Pt[], cur: Pt): Pt[] {
+  const s = pts[0], n = pts.length;
+  if (n <= 1) return [s, cur, cur, cur];
+  if (n === 2) return [s, pts[1], cur, cur];
+  const e = pts[2], h = n > 3 ? pts[3] : cur;
+  return [s, pts[1], e, [r6(2 * e[0] - h[0]), r6(2 * e[1] - h[1])]];
+}
+/** TestSegmentHit( p, a, b, 1 nm ) as SHAPE_LINE_CHAIN::Simplify asks it. */
+const onSeg = (p: Pt, a: Pt, b: Pt) => {
+  const T = 1e-6, x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+  if (y0 - p[1] > T || p[1] - y1 > T || x0 - p[0] > T || p[0] - x1 > T) return false;
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  const k = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(p[0] - (a[0] + k * dx), p[1] - (a[1] + k * dy)) < 2 * T;
+};
+/**
+ * ZONE_CREATE_HELPER::OnComplete on the closed outline: SHAPE_LINE_CHAIN::Simplify( 1 ) drops duplicate and collinear
+ * corners, then the start point goes when it lies on the line between its neighbours (Simplify does not handle that).
+ */
+export function simplifyOutline(pts: Pt[]): Pt[] {
+  const n = pts.length; let out: Pt[] = [];
+  if (n < 3) out = pts.slice();
+  else {
+    for (let s = 0; s < n;) {
+      out.push(pts[s]);
+      let e = (s + 2) % n, can = true;
+      while (can && e !== s) {
+        for (let t = (s + 1) % n; t !== e; t = (t + 1) % n) if (!onSeg(pts[t], pts[s], pts[e])) { can = false; break; }
+        if (can) e = (e + 1) % n;
+      }
+      if (e === (s + 2) % n) s++;
+      else { const ns = (e + n - 1) % n; if (ns <= s) break; s = ns; }
+    }
+    if (out.length === 1) out.push(pts[n - 1]);
+  }
+  if (out.length >= 3) {   // SEG( last, pts[1] ).LineDistance( pts[0] ) <= 1
+    const a = out[out.length - 1], b = out[1], p = out[0], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
+    const dist = l ? Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / l : Math.hypot(p[0] - a[0], p[1] - a[1]);
+    if (dist <= 1e-6) out.shift();
+  }
+  return out;
 }

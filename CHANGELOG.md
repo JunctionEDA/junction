@@ -4,6 +4,288 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
+## 2.4.4 (2026-12-20)
+
+A fix for first-run library setup on computers that already have KiCad.
+
+### Desktop
+- Importing settings from an installed KiCad on first run no longer leaves the
+  symbol and footprint library tables pointing at that version's libraries.
+  A KiCad 9 table (one file per library) used to be looked up in the KiCad 10
+  library folders (one folder per library), so no standard library loaded.
+  Imported tables now point at the standard libraries in use; your own
+  libraries in them are kept.
+- An installed KiCad's libraries are used only when they are KiCad 10 or newer.
+  When only older ones are on the computer they are used meanwhile, and
+  Junction offers to download the KiCad 10 set; the tables follow it once it
+  is in place.
+- The price and stock chip beside a selected part is gone from the editors;
+  price, breaks and stock stay in Choose Symbol and Choose Footprint.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.4-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.4.4-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.4-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
+## 2.4.3 (2026-12-19)
+
+Crash fixes from the reports 2.4.2 sent in, and price and stock in the part
+choosers.
+
+### Crash fixes
+- Opening the schematic editor no longer crashes when a library table lists
+  another table that leads back to it.
+- A collaborator's edit to a symbol or footprint no longer crashes the app when
+  one of its fields or pads was selected here.
+- Export 3D Model in a jobset no longer reports an error when the output file
+  name is changed.
+- The schematic editor no longer crashes on a mouse event that arrives while
+  its view is closing.
+- Local history no longer runs out of stack on a folder link that loops back
+  on itself.
+
+### Desktop
+- Choose Symbol and Choose Footprint show each vendor part's price and stock.
+
+### Web
+- Switching between the boards of a project no longer reloads the page.
+- MCP: `create_pcb`, a trash for removed 3D documents, exact CAD bounding
+  boxes, and schematic net integrity checks.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.3-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.4.3-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.3-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
+## 2.4.2 (2026-12-13)
+
+Crash fixes from the reports 2.4.0 and 2.4.1 sent in, the web-only tools moved
+into the desktop app, and upstream KiCad merged through December.
+
+### Crash fixes
+- macOS: no more crash at start-up when junctioneda.com offers a newer board
+  engine. The server also stops offering engines to 2.4.0 and 2.4.1, which
+  crash on one.
+- macOS 26: New Project no longer crashes after the template is chosen. macOS
+  26 runs save panels out of process, and every file dialog (new project,
+  embed file, new library, import) now copes with that.
+- Pasting a copied symbol always gives it and its pins new ids, which fixes
+  "Duplicate connectivity source identity" errors.
+- Linux: the tarball brings fallback copies of the libraries it was built
+  with, and the launcher uses only the ones the system lacks, so newer
+  distributions such as Ubuntu 26.04 no longer abort loading the 3D viewer.
+- Windows: crash reports carry each module's build stamp, so they can be
+  matched to the exact build.
+- Opening a library with an unreadable footprint, exporting STEP with a
+  degenerate B-spline, and a zone fill deadlock on tied legacy zones no longer
+  crash or hang.
+
+### Desktop
+- Tools that were browser-only now have native dialogs: Inspect > Power
+  Integrity, Thermal Map, Signal Integrity (waveform, eye, DDR timing), AC
+  power impedance and EM Simulation; manufacturing checks, clearance matrix,
+  off-grid items and reliability; Constraint Manager and Requirements; design
+  rule sets, library drift, live DRC; Tune Match Group; Fanout BGA, Retrace and
+  Assign Net by Clicking; 3D Body Clearance; Part Libraries and the vendor BOM.
+- Route > Autoroute in the desktop app, on the same C++ router as the browser.
+- ActiveRoute and Route Multiple Tracks, Sketch Route, Route Bus and Sketch
+  Placement, Route Planner and Main Path View.
+- Symbol and footprint from a datasheet, Enclosure from Board, panels of
+  different boards, 3D thermal simulation, Reuse Past Layout.
+- Choose Symbol shows a vendor part's details next to the footprint preview,
+  streams each vendor's results as they arrive and lists recently used parts.
+- Stock KiCad 10 can join a Junction project live through a plugin.
+- Junction's own help links, names and title block where KiCad was left over;
+  the setup wizard's welcome text is no longer cut off.
+- About 30 bugs from KiCad's own tracker fixed, plus upstream KiCad's fixes
+  (Altium 3D bodies, Allegro and CADSTAR import, fields tables, router, DRC).
+
+### Web
+- The board is drawn with WebGL2: smoother pan and zoom on large boards, and
+  the 3D viewer opens at once.
+- Analysis inputs (part power, rail currents, DDR rates) are filled in from
+  the design and the parts' datasheets.
+- Layout Candidates, design assertions, the part price chip on the canvas, and
+  the design blocks Library with a Community browser.
+- Autorouter: supply tracks sized from their current, ground and power pours
+  designed for high-current boards, and live progress with stop and cancel.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.2-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.4.2-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.2-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
+## 2.4.1 (2026-12-02)
+
+Vendor parts in the desktop choosers, and a fix-up for 2.4.0 found by the new
+start-up tests that open demo boards on every platform.
+
+### Desktop
+- Place Symbols and Place Footprints list LCSC, Mouser, DigiKey and Farnell
+  parts as a "Vendors" group of the chooser itself, as the browser does,
+  instead of a separate table. Every row carries a colored tag saying where it
+  comes from (LCSC, Mouser, DigiKey, Farnell, KiCad, Project, Database). The
+  footprint preview draws a vendor part's footprint, and placing it keeps the
+  part in the project's vendor library.
+- No more "can't open file ... settings.json" error box at start-up: the
+  crash-report setting was read before it had ever been saved.
+
+Also in 2.4.0 but missing from its notes:
+- Crash reports: when Junction crashes or an error escapes an action, a short
+  report (the error, the recent actions, version and system; never your
+  designs) is kept and sent to junctioneda.com on the next start. Turn it off
+  in Preferences > Packages and Updates. An error inside an action no longer
+  ends the program; the editor tells you and keeps running so you can save.
+- Fixed a crash while a board opens on Linux (a background tick of the live
+  collaboration tool read the board being replaced) and a crash at start-up
+  on macOS when junctioneda.com offers a newer engine.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.1-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.4.1-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.1-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
+## 2.4.0 (2026-12-01)
+
+Comes after the desktop loads the same KiCad engine as the browser. 2.2.3 and
+2.3.0 were built but never published; their changes are part of this release.
+
+### Desktop
+- Engine fixes reach the desktop without a reinstall. At start-up the desktop
+  asks junctioneda.com for a newer build of KiCad's engine (the same build the
+  web editor runs); when there is one, it is downloaded, its signature and
+  files are checked, it is tried on a test board, and from then on the design
+  rules check and Fill All Zones run on it in `junction-engine-host`, a
+  sandboxed WebAssembly runner (wasmtime) that sees no disk and no network.
+  If a newer engine fails it is set aside and the built-in engine takes over
+  at once. Preferences > Packages and Updates shows the engine in use and can
+  turn this off; Help > About names it too.
+- KiCad's C++ is now one shared engine for the desktop and the browser. The
+  web editor's DRC, zone fill, push and shove router, exporters, importers,
+  netlisting and Update PCB from Schematic run the desktop's own code as
+  WebAssembly (preview, behind Preferences > PCB Editor > KiCad Engine), and
+  on the demo projects they give byte-identical output to this build and to
+  `kicad-cli`. The router is repeatable: the same board and commands give the
+  same tracks every time.
+- `kicad-cli gerber convert pcb FILES -o board.kicad_pcb` turns a set of
+  Gerber files into an editable board: layers from the X2 file function,
+  KiCad's or Protel's names, and nets from an IPC-D-356 netlist
+  (`--netlist`). The server uses it for Gerber import in the browser.
+- WRL 3D models with no STEP equivalent can be converted to STEP: the
+  board-load notice names them and Convert to STEP converts a same-named .wrl
+  in the project folder. `kicad-cli pcb convert-model IN.wrl -o OUT.step` does
+  the same from the command line, and the server uses it for the browser.
+- Hidden net labels: a local, global or hierarchical label marked hidden is
+  saved as hidden, drawn only under Show Hidden Fields and left out of plots.
+- Named differential pairs live in the project file and show in Board Setup.
+- GenCAD, PDF, DXF, schematic plot and netlist output no longer depends on the
+  compiler or memory layout, and matched-length and diff pair DRC items are
+  reported in board order.
+- Page settings and the title block sync with everyone in the project, like
+  the rest of the design. Change the paper size, title, revision, company or
+  comments in Page Settings (or undo it) and the other desktop and web editors
+  update live, and an edit from them reaches you the same way. A title changed
+  online or pulled from GitHub is no longer left stale in a schematic or board
+  that was closed at the time.
+- `kicad-cli sch erc` takes `--show-all-errors` (every pin that needs a driver,
+  as the ERC dialog's Show all errors) and `--progress` (each test phase as it
+  starts), and the JSON report lists every item a violation names.
+
+### Online and GitHub
+- The browser editor can run KiCad's engine (above), and the MCP tools and
+  Python harness reach it too: `run_checks` engine "kicad", `kicad_export`,
+  `project.kicad_export()`.
+- Import Gerber files as an editable board in the browser (File > Import >
+  Gerber Files, MCP `import_gerbers`), and Replace converts leftover WRL models to STEP
+  (with a server on this release's `kicad-cli`).
+- Many new web editor and server features since 2.2.2, among them smart
+  guides, rotate view, fabrication and assembly drawings, board thermal map,
+  signal integrity waveforms and eyes, multi-board systems, pin planning from
+  a pinout CSV, embedded components and cavities, every fab's stackups in
+  Board Setup, Git sync with any host, public design blocks, the ideas board
+  and docs at /docs with Cmd/Ctrl+K search.
+- Signal harnesses: named bundles of nets on KiCad bus aliases, nesting, a
+  Harness Connector that breaks a harness out on any sheet (Tools > Signal
+  Harnesses..., Place > Harness Connector).
+- Database libraries in the browser: the server connects to the parts database
+  a project's .kicad_dbl names (PostgreSQL, MySQL/MariaDB, SQL Server, SQLite,
+  ODBC on servers built with it) and its parts show in Add Symbol and Add
+  Footprint. Passwords live in encrypted Project Secrets. MCP tool
+  database_libraries.
+- PLM webhooks: each release and release state change is posted to the
+  project's webhooks, signed with HMAC-SHA256 (File > PLM Webhooks...; MCP
+  releases webhook actions).
+- AR Inspect: the board drawn over the live camera, with part and net search,
+  flip and freeze (Inspect > AR Inspect).
+- Printed electronics crossover check with dielectric patches, and Simulink
+  (.m) export from the simulator.
+- Plugin dialogs in the web editor draw their main button (Run, OK, and the
+  like) in the editor's own primary style in both light and dark themes. In
+  the dark theme it was a light grey block with white text, so the label was
+  nearly invisible. A disabled main button now looks like any other disabled
+  button.
+- The plugin catalog keeps showing KiCad's plugins when KiCad's repository is
+  down. The server keeps the last list it read in the database, so it survives
+  restarts, tries a failing download again before giving up, and refreshes in
+  the background with a growing pause. While the repository is not answering,
+  the catalog says so and shows when its list was last updated.
+- Pushing to GitHub writes `.kicad_sch` and `.kicad_pcb` files laid out the way
+  KiCad saves them. They were a single line before, so diffs and merges on
+  GitHub were useless. Projects already linked show those files as changed
+  once, until the next push.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.4.0-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.4.0-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.4.0-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
+## 2.2.2 (2026-11-22)
+
+### Desktop
+- Choose Symbol finds vendor parts. Type an LCSC number (C1550762), a
+  manufacturer part number or words, and the LCSC, Mouser and DigiKey parts
+  that match are listed under the libraries, as in the web editor. Pick one to
+  see its symbol; placing it keeps the symbol and its footprint in the
+  project (`collab-libs/LCSC.kicad_sym` and `LCSC.pretty`, added to the
+  project's library tables) with its LCSC, MPN and Manufacturer fields, so
+  Update PCB finds the footprint. Needs signing in to Junction.
+- The unconnected-pin circle goes away as soon as a wire reaches the pin, and
+  comes back as soon as the wire is removed or undone, on every symbol
+  including power symbols. Before, the old circle stayed until the symbol was
+  selected (the same bug upstream KiCad fixed on 2026-11-20), and edits from
+  collaborators never repainted it at all.
+- About and Help say Junction: Help, About Junction; the About tab describes
+  Junction, based on KiCad 10 (KiCad's credits are kept), with links to
+  junctioneda.com and the source on GitHub. Report Bug opens Junction's issue
+  tracker, and KiCad's Donate entries are gone.
+- File, Start Collaboration Session is now **Add Collaborators...**: on a
+  project that is not shared yet it puts it online, on a shared one it copies
+  an invite link. Copy Share Link is now Copy Invite Link. The web editor's
+  menus say the same.
+
+### Downloads
+
+| Platform | File | Notes |
+|---|---|---|
+| macOS (Apple Silicon, macOS 15+) | `Junction-2.2.2-macos.dmg` | Ad-hoc signed: first launch is right-click, Open. Replace the old app in Applications. |
+| Windows x64 | `Junction-2.2.2-windows-x64.exe` | Installer; upgrades earlier versions in place. |
+| Linux x64 (Ubuntu 24.04 LTS) | `Junction-2.2.2-linux-x64.tar.gz` | Extract anywhere, install the packages listed in `usr/share/junction/ubuntu-packages.txt` (`sudo apt install $(cat usr/share/junction/ubuntu-packages.txt)`), run `usr/bin/junction`. |
+
 ## 2.2.1 (2026-11-17)
 
 ### Import from another EDA

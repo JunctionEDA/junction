@@ -14,7 +14,9 @@ import type { DiffPairDim, LayerPairPreset, PcbSizes, SizeUnits, ViaDim } from "
 import type { RoutingState } from "../../../shared/store";
 import { setToggles, state, store } from "./appstore";
 import { E } from "./state";
-import { runModuleAction } from "./tools";
+import { scopeKey } from "./pcbscope";
+import { runModuleAction, toolCtx } from "./tools";
+import { openBoardSetup } from "./pcbdialogs/board-setup";
 import { saveProjectFile as writeProjectFile } from "./projectfile";
 import type { Plain } from "../canvas/project-file";
 import { api, esc, toast } from "./util";
@@ -29,17 +31,19 @@ let seenDoc: unknown = null;
 let seenProject: string | null = null;
 let published = "";
 let lastToggles = "";
-/** The origins as the open board's file has them: a difference is what this browser remembers. */
-let docOrigins: { grid: [number, number]; aux: [number, number] } = { grid: [0, 0], aux: [0, 0] };
 
 interface ProjectDoc { docId: string; docType: string; path: string }
 const projectDocs = (): ProjectDoc[] => (state.project && Array.isArray((state.project as { docs?: ProjectDoc[] }).docs) ? (state.project as { docs: ProjectDoc[] }).docs : []);
-const projectId = (): string | null => (state.project ? String((state.project as { projectId: string }).projectId) : null);
+// the project and its bound PCB (pcbscope.ts): opening another PCB of the project reads its project file afresh
+const projectId = (): string | null => (state.project ? scopeKey(String((state.project as { projectId: string }).projectId)) : null);
 const proDoc = (): ProjectDoc | null => projectDocs().find((d) => d.docType === "kicad_pro") || null;
 const isBoard = (): boolean => !!E.kdoc && !isSch() && state.view === "editor";
 const units = (): SizeUnits => (E.units === "in" || E.units === "mil" ? E.units : "mm");
 
-const layerColor = (l: string): string => (KiCadCanvas as unknown as { pcbColor(l: string): string }).pcbColor(l);
+// PCB_LAYER_BOX_SELECTOR::Resync draws the swatches from the active colour settings: the Appearance panel's colour
+// for the layer (its swatch, the user's theme; panels/appearance.ts puts them in renderOpts.layerColors), else the default
+const layerColor = (l: string): string => { const m = (E.renderOpts as { layerColors?: Map<string, string> }).layerColors; return (m && m.get(l)) || (KiCadCanvas as unknown as { pcbColor(l: string): string }).pcbColor(l); };
+let seenColors: unknown = null;
 
 // ---------------------------------------------------------------- store
 function publish(): void {
@@ -50,6 +54,7 @@ function publish(): void {
   const slice: RoutingState = {
     trackLabels: board ? PS().trackWidthLabels(st.sizes, u, lastImperial) : [], trackIndex: st.trackIndex,
     viaLabels: board ? PS().viaSizeLabels(st.sizes, u, lastImperial) : [], viaIndex: st.viaIndex,
+    custom: !!st.useCustomTrackVia,   // OnUpdateSelectTrackWidth / ViaSize: no entry while UseCustomTrackViaSize()
     viaStacks: board ? viaStackNames(E.proSettings) : [], viaStackIndex,
     layers: board ? PS().enabledLayers(E.kdoc, layerColor).map((l) => ({ name: l.name, label: l.label, color: l.color, copper: l.copper })) : [],
     layerPair: [st.layerPair[0], st.layerPair[1]],
@@ -65,16 +70,6 @@ function publish(): void {
   if (tsig !== lastToggles) { lastToggles = tsig; setToggles(toggles); }
 }
 
-const originKey = (): string | null => (state.docId ? "kc.pcbOrigins." + state.docId : null);
-function rememberOrigins(): void {
-  const key = originKey(); if (!key || !isBoard()) return;
-  const st = R(); const same = (a: [number, number], b: [number, number]) => a[0] === b[0] && a[1] === b[1];
-  try {
-    if (same(st.gridOrigin, docOrigins.grid) && same(st.auxOrigin, docOrigins.aux)) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify({ grid: st.gridOrigin, aux: st.auxOrigin }));
-  } catch (e) { /* private mode: the origins last for the session */ }
-}
-
 /** The sizes object changed (a hotkey, the router, a dialog): mirror the active layer and the grid origin, then republish. */
 function onSizesChanged(): void {
   const st = R();
@@ -82,7 +77,6 @@ function onSizesChanged(): void {
     if (st.activeLayer && st.activeLayer !== E.activeLayer) { E.activeLayer = st.activeLayer; E.renderOpts.activeLayer = st.activeLayer; store.slice("viewport", { activeLayer: st.activeLayer }); }
     const go = st.gridOrigin[0] || st.gridOrigin[1] ? [st.gridOrigin[0], st.gridOrigin[1]] : undefined;
     if (JSON.stringify(E.renderOpts.gridOrigin) !== JSON.stringify(go)) { E.renderOpts.gridOrigin = go; requestRender(); }
-    rememberOrigins();
     E.pcbOrigins = { grid: [st.gridOrigin[0], st.gridOrigin[1]], aux: [st.auxOrigin[0], st.auxOrigin[1]] }; publishUserOrigin();
   }
   publish();
@@ -105,9 +99,8 @@ function onDocument(): void {
   const st = R();
   if (!isBoard()) { publish(); return; }
   const doc = E.kdoc as { gridOrigin?: unknown; auxOrigin?: unknown; copper?: string[] };
-  docOrigins = { grid: pair(doc.gridOrigin) || [0, 0], aux: pair(doc.auxOrigin) || [0, 0] };
-  let grid = docOrigins.grid, aux = docOrigins.aux;
-  try { const key = originKey(); const saved = key ? JSON.parse(localStorage.getItem(key) || "null") : null; if (saved) { grid = pair(saved.grid) || grid; aux = pair(saved.aux) || aux; } } catch (e) { /* no storage */ }
+  // BOARD_DESIGN_SETTINGS' origins, as the board's (setup …) has them (Grid Origin / Drill Origin change it, with undo)
+  const grid = pair(doc.gridOrigin) || [0, 0], aux = pair(doc.auxOrigin) || [0, 0];
   st.gridOrigin = [grid[0], grid[1]]; st.auxOrigin = [aux[0], aux[1]];
   E.pcbOrigins = { grid: [grid[0], grid[1]], aux: [aux[0], aux[1]] }; publishUserOrigin();
   const cu = PS().copperStack(doc.copper && doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]);
@@ -161,7 +154,8 @@ function onStore(): void {
   if (pcb && pcb.state && isBoard()) { const on = !!(pcb.state as { showRatsnest?: boolean }).showRatsnest; if (store.get().toggles.showRatsnest !== on) setToggles({ showRatsnest: on }); }
   if (E.kdoc !== seenDoc) { seenDoc = E.kdoc; seenInputs = ""; onDocument(); }
   const inputs = `${E.units}|${state.view}|${E.DOC_TYPE}|${E.kdoc ? 1 : 0}`;
-  if (inputs !== seenInputs || E.proSettings !== seenPro) { seenInputs = inputs; seenPro = E.proSettings; publish(); }   // the labels follow the units, the stacks the project file
+  const colors = (E.renderOpts as { layerColors?: unknown }).layerColors;   // OnColorSwatchChanged → ReCreateLayerBox
+  if (inputs !== seenInputs || E.proSettings !== seenPro || colors !== seenColors) { seenInputs = inputs; seenPro = E.proSettings; seenColors = colors; publish(); }   // the labels follow the units, the stacks the project file
 }
 
 // ---------------------------------------------------------------- the chrome's intents
@@ -177,12 +171,12 @@ export function chooseViaSize(index: number | "edit"): void {
   R().setViaIndex(Number(index));
 }
 /**
- * PCB_EDIT_FRAME::SelectViaStack_Event: a preset becomes the one in use; "Edit Pre-defined Microvia Stacks..." is
- * Board Setup's Microvia Stacks page, which the web's Board Setup does not have yet.
+ * PCB_EDIT_FRAME::SelectViaStack_Event: a preset becomes the one in use; "Edit Pre-defined Microvia Stacks..." opens
+ * Board Setup on its Microvia Stacks page.
  */
 export function chooseViaStack(index: number | "edit"): void {
-  if (index === "edit") { toast("Microvia stacks are edited in Board Setup > Microvia Stacks in the KiCad desktop app", 4000); return; }
-  if (index >= 0 && index < viaStackNames(E.proSettings).length) { viaStackIndex = index; publish(); }
+  if (index === "edit") { void openBoardSetup(toolCtx() as never, "Microvia Stacks"); return; }
+  if (index >= 0 && index < viaStackNames(E.proSettings).length) { viaStackIndex = index; R().viaStackIndex = index; publish(); }
 }
 /** + / - in the board editor (PCB_ACTIONS::layerNext / layerPrev); anything else, or a schematic, is not ours. */
 export function pcbLayerKey(ev: KeyboardEvent): boolean {

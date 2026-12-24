@@ -6,7 +6,10 @@ import { dispatch, useApp, type Comment } from "../../store";
 import { runUiAction, useAvail } from "../../../domains/pcb/actions";
 import { ago, cx } from "../../util";
 
-type Tab = "open" | "resolved" | "all";
+type Tab = "open" | "resolved" | "all" | "tasks";
+const TASK_LABEL: Record<string, string> = { todo: "To do", in_progress: "In progress", done: "Done" };
+/** Whether a thread shows under a tab: Tasks lists the tasks that are not done. */
+const under = (tab: Tab, c: Comment): boolean => (tab === "all" ? true : tab === "tasks" ? !!c.task && c.task.state !== "done" : tab === "open" ? !c.resolved : !!c.resolved);
 
 function AnchorChip({ c }: { c: Comment }) {
   const a = c.anchor;
@@ -20,6 +23,7 @@ function Card({ c, all, docId, open }: { c: Comment; all: Comment[]; docId?: str
     <div className={cx("thread cmt-card", c.resolved && "resolved", open && "open")} data-thread={c.id} onClick={() => dispatch({ type: "openThread", id: c.id, docId })}>
       <div className="top"><AnchorChip c={c} /><span className="when">{ago((last || c).createdAt)}</span></div>
       <div className="text">{c.body}</div>
+      {c.task ? <div className="cmt-taskchip" data-task-state={c.task.state}>{TASK_LABEL[c.task.state] || c.task.state}{c.task.assignee ? ` · @${c.task.assignee}` : " · unassigned"}{c.task.due ? ` · due ${c.task.due}` : ""}</div> : null}
       <div className="foot"><span>{c.authorLogin}{replies.length ? ` · ${replies.length} ${replies.length === 1 ? "reply" : "replies"}` : ""}</span><span>{c.resolved ? "resolved" : ""}</span></div>
     </div>
   );
@@ -34,14 +38,16 @@ export function CommentsPane() {
   const [tab, setTab] = useState<Tab>("open");
   const roots = comments.filter((c) => !c.parentId);
   const nOpen = roots.filter((c) => !c.resolved).length, nResolved = roots.length - nOpen;
-  const shown = roots.filter((c) => (tab === "all" ? true : tab === "open" ? !c.resolved : !!c.resolved)).sort((x, y) => y.id - x.id);
-  const elsewhere = others.map((d) => ({ d, roots: d.comments.filter((c) => !c.parentId && (tab === "all" ? true : tab === "open" ? !c.resolved : !!c.resolved)) })).filter((x) => x.roots.length);
+  const shown = roots.filter((c) => under(tab, c)).sort((x, y) => y.id - x.id);
+  const nTasks = roots.filter((c) => under("tasks", c)).length + others.reduce((n, d) => n + d.comments.filter((c) => !c.parentId && under("tasks", c)).length, 0);
+  const elsewhere = others.map((d) => ({ d, roots: d.comments.filter((c) => !c.parentId && under(tab, c)) })).filter((x) => x.roots.length);
   return (
     <div className="kbody flex-auto min-h-0 overflow-auto px-2 py-1.5 bg-paper text-sm">
       <div className="cmt-tabs">
         <div className="seg" role="group" aria-label="Show">
           <button type="button" className={cx(tab === "open" && "on")} data-tab="open" onClick={() => setTab("open")}>Open<b>{nOpen}</b></button>
           <button type="button" className={cx(tab === "resolved" && "on")} data-tab="resolved" onClick={() => setTab("resolved")}>Resolved<b>{nResolved}</b></button>
+          <button type="button" className={cx(tab === "tasks" && "on")} data-tab="tasks" onClick={() => setTab("tasks")} title="Comments made into tasks that are not done yet">Tasks<b>{nTasks}</b></button>
           <button type="button" className={cx(tab === "all" && "on")} data-tab="all" onClick={() => setTab("all")}>All</button>
         </div>
         <span className="flex-1" />
@@ -50,7 +56,7 @@ export function CommentsPane() {
       <div id="threads">
         {shown.map((c) => <Card key={c.id} c={c} all={comments} open={openThread === c.id} />)}
         {!shown.length ? <p className="note">{roots.length
-          ? (tab === "open" ? "No open comments on this document." : "No resolved comments on this document.")
+          ? (tab === "open" ? "No open comments on this document." : tab === "tasks" ? "No open tasks on this document. Open a thread and use Make task to assign it." : "No resolved comments on this document.")
           : "No comments yet. Use the comment tool on a part, or right-click a part, a track or a wire to comment on it or its net."}</p> : null}
         {elsewhere.map(({ d, roots: r }) => (
           <div key={d.docId} data-doc-threads={d.docId}>

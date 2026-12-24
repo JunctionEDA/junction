@@ -23,7 +23,10 @@
 #ifndef PNS_ITEM_H
 #define PNS_ITEM_H
 
+#include <cstdint>
+#include <map>
 #include <memory>
+#include <unordered_map>
 #include <set>
 #include <unordered_set>
 #include <math/vector2d.h>
@@ -94,6 +97,18 @@ protected:
  * Implements the shared properties of all PCB items  net, spanned layers, geometric shape and
  * reference to owning model.
  */
+/// A number of its own for every item made, also for a copy; an assignment keeps the target's.
+struct ITEM_SERIAL
+{
+    ITEM_SERIAL() : m_value( next() ) {}
+    ITEM_SERIAL( const ITEM_SERIAL& ) : m_value( next() ) {}
+    ITEM_SERIAL& operator=( const ITEM_SERIAL& ) { return *this; }
+
+    static uint64_t next();
+
+    uint64_t m_value;
+};
+
 class ITEM : public OWNABLE_ITEM, public ITEM_OWNER
 {
 public:
@@ -147,6 +162,12 @@ public:
     }
 
     virtual ~ITEM();
+
+    /**
+     * The order the router's items were made in.  Sets of items are kept and walked in this
+     * order, never by address: the same input then routes the same on every run and machine.
+     */
+    uint64_t Serial() const { return m_serial.m_value; }
 
     /**
      * Return a deep copy of the item.
@@ -330,10 +351,101 @@ protected:
     NET_HANDLE      m_net;
     mutable int     m_marker;
     int             m_rank;
+    ITEM_SERIAL     m_serial;
     bool            m_routable;
     bool            m_isVirtual;
     bool            m_isFreePad;
     bool            m_isCompoundShapePrimitive;
+};
+
+/// Items in the order they were made (for sets of items that are all alive).
+struct ITEM_SERIAL_LESS
+{
+    bool operator()( const ITEM* aA, const ITEM* aB ) const { return aA->Serial() < aB->Serial(); }
+};
+
+typedef std::set<ITEM*, ITEM_SERIAL_LESS> ITEMS_IN_ORDER;
+
+/**
+ * A set of items walked in the order they were made (ITEM::Serial), not by address or hash.
+ * An item is only looked at when it goes in, so one that was freed since can still be taken
+ * out or asked for, as with a set of plain pointers.
+ */
+template<typename T>
+class ORDERED_ITEM_SET
+{
+public:
+    class const_iterator
+    {
+    public:
+        using inner = typename std::map<uint64_t, T*>::const_iterator;
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = T*;
+        using difference_type = std::ptrdiff_t;
+        using pointer = T* const*;
+        using reference = T* const&;
+
+        const_iterator() = default;
+        const_iterator( inner aIt ) : m_it( aIt ) {}
+
+        reference       operator*() const { return m_it->second; }
+        const_iterator& operator++() { ++m_it; return *this; }
+        const_iterator  operator++( int ) { const_iterator rv = *this; ++m_it; return rv; }
+        bool            operator==( const const_iterator& aOther ) const { return m_it == aOther.m_it; }
+        bool            operator!=( const const_iterator& aOther ) const { return m_it != aOther.m_it; }
+
+    private:
+        inner m_it;
+    };
+
+    using iterator = const_iterator;
+
+    std::pair<iterator, bool> insert( T* aItem )
+    {
+        auto found = m_serials.find( aItem );
+
+        if( found != m_serials.end() )
+            return { iterator( m_ordered.find( found->second ) ), false };
+
+        uint64_t serial = aItem->Serial();
+
+        m_serials.emplace( aItem, serial );
+        return { iterator( m_ordered.emplace( serial, aItem ).first ), true };
+    }
+
+    size_t erase( T* aItem )
+    {
+        auto found = m_serials.find( aItem );
+
+        if( found == m_serials.end() )
+            return 0;
+
+        m_ordered.erase( found->second );
+        m_serials.erase( found );
+        return 1;
+    }
+
+    iterator find( T* aItem ) const
+    {
+        auto found = m_serials.find( aItem );
+        return found == m_serials.end() ? end() : iterator( m_ordered.find( found->second ) );
+    }
+
+    size_t   count( T* aItem ) const { return m_serials.count( aItem ); }
+    size_t   size() const { return m_ordered.size(); }
+    bool     empty() const { return m_ordered.empty(); }
+    iterator begin() const { return iterator( m_ordered.begin() ); }
+    iterator end() const { return iterator( m_ordered.end() ); }
+
+    void clear()
+    {
+        m_ordered.clear();
+        m_serials.clear();
+    }
+
+private:
+    std::unordered_map<T*, uint64_t> m_serials;
+    std::map<uint64_t, T*>           m_ordered;
 };
 
 template<typename T, typename S>

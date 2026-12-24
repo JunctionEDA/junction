@@ -1,10 +1,12 @@
 // kicad-canvas — GENERATED SOURCE MODULE (split from the former static/kicad-canvas.js; static/kicad-canvas.js is now the esbuild output of web/domains/pcb/canvas/index.ts — edit these modules, not the bundle).
-import { PCB_BG, PCB_PAGE_LIMITS, PCB_SHEET, SCH, schTheme } from "./colors";
+import { PCB_BG, PCB_PAGE_LIMITS, PCB_SHEET, SCH, schTheme, withBoardColors } from "./colors";
+import { SEXPR_BOARD_FILE_VERSION } from "./format-version";
 import { buildGeom, inSchTheme } from "./geom";
+import { padLabelShown } from "./geom-pcb";
 import { bboxOf } from "./hit";
 import { FONT_EM, FONT_FAMILY, HIDDEN_TEXT_ALPHA, OUTLINE_OVERBAR, cssFamily, dashPattern, faceAvailable, makeCanvas, render, textMode, tracePath } from "./render";
 import { outlineLayout, type OutlineLayout } from "./outline-text";
-import { QUOTED, isList, kid, quotedMask, str, splitLines } from "./sexpr";
+import { QUOTED, isBareSlot, isList, isQuotedSlot, kid, quotedMask, str, splitLines } from "./sexpr";
 import { documentDrawingSheet } from "./sheet";
 import { TEXT_INTERLINE, lineOffsets, textWidth } from "./text";
 import { strokeLine, strokeOrigin } from "./stroke-font";
@@ -181,11 +183,13 @@ export function exportBox(doc: Doc, opts: ExportOpts): { ids: Set<string> | null
 export function svgDrawingSheet(doc: Doc, hairline: number): string[] {
   const isPcb = doc.type === "pcb";
   const ink = isPcb ? PCB_SHEET : SCH.frame;
-  const out: string[] = [];
+  const out: string[] = []; let images = 0;
   for (const it of documentDrawingSheet(doc)) {
     if (it.t === "line") out.push(`<line x1="${fmt(it.x1)}" y1="${fmt(it.y1)}" x2="${fmt(it.x2)}" y2="${fmt(it.y2)}" stroke="${ink}" stroke-width="${fmt(it.w)}"/>`);
     else if (it.t === "rect") out.push(`<rect x="${fmt(it.x)}" y="${fmt(it.y)}" width="${fmt(it.w)}" height="${fmt(it.h)}" fill="none" stroke="${ink}" stroke-width="${fmt(it.lw)}"/>`);
-    else if (it.t === "text") out.push(svgGeom({ t: "text", x: it.x, y: it.y, text: it.text, size: it.size, w: it.w, color: it.color || ink,
+    else if (it.t === "image") out.splice(images++, 0, `<image x="${fmt(it.x)}" y="${fmt(it.y)}" width="${fmt(it.w)}" height="${fmt(it.h)}" preserveAspectRatio="none" href="${it.url}"/>`);   // bitmaps first (DS_DRAW_ITEM_LIST::Print)
+    else if (it.t === "poly") { for (const pl of it.polys) if (pl.length >= 3) out.push(`<path d="M${pl.map((p) => fmt(p[0]) + " " + fmt(p[1])).join("L")}Z" fill="${ink}" stroke="none"/>`); }
+    else if (it.t === "text") out.push(svgGeom({ t: "text", x: it.x, y: it.y, text: it.text, size: it.size, sizeX: it.sizeX, w: it.w, color: it.color || ink,
       rot: it.rot, h: it.h, v: it.v, bold: it.bold, italic: it.italic, multiline: it.multiline }, hairline, isPcb, null));
   }
   out.push(`<rect x="0" y="0" width="${fmt(doc.page[0])}" height="${fmt(doc.page[1])}" fill="none" stroke="${isPcb ? PCB_PAGE_LIMITS : SCH.pageLimits}" stroke-width="${fmt(hairline)}"/>`);
@@ -222,7 +226,7 @@ export function renderSvg(doc: Doc, opts?: ExportOpts | null): string {
     if (ids && !ids.has(it.id)) continue;
     const b = it.bbox; if (b && (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1)) continue;
     for (const g of it.geom) {
-      if (hidden.has(g.layer) || (opts.zoneOutline && g.zoneFill) || (opts.padNumbers === false && g.padNum)) continue;
+      if (hidden.has(g.layer) || (g.hiddenLabel && !opts.showHiddenFields) || (opts.zoneOutline && g.zoneFill) || (g.padText && !padLabelShown(g, opts.padNumbers !== false, (opts as { netNames?: boolean }).netNames !== false))) continue;   // one of the pad label layouts, as on screen
       take(g);
     }
     if (it.hiddenGeom) for (const g of it.hiddenGeom) { if (hidden.has(g.layer) || (g.hiddenText ? !(isPcb ? opts.showHiddenText : opts.showHiddenFields) : !opts.showHiddenPins)) continue; take(g); }
@@ -258,7 +262,8 @@ export function renderPng(doc: Doc, opts?: ExportOpts | null): Promise<Blob> {
   const view = { ppm, zoom: 1, panX: 0, panY: 0, x0, y0, dpr: 1 };
   const isPcb = doc.type === "pcb";
   const ropts = Object.assign({}, opts, { grid: 0, selected: null, highlight: null, frame: opts.frame !== undefined ? opts.frame : (!isPcb && !opts.ids && !opts.bbox) });
-  render(doc, ctx, view, ropts);
+  // a board exports in KiCad Default unless the caller gives a theme's board colours (opts.boardColors), whatever the screen shows
+  if (isPcb) withBoardColors(opts.boardColors || null, () => render(doc, ctx, view, ropts)); else render(doc, ctx, view, ropts);
   const type = opts.type || "image/png";
   if (typeof canvas.convertToBlob === "function") return canvas.convertToBlob({ type, quality: opts.quality });
   if (typeof canvas.toBlob === "function") return new Promise((res, rej) => canvas.toBlob!((b) => b ? res(b) : rej(new Error("renderPng: toBlob failed")), type, opts.quality));
@@ -278,7 +283,7 @@ export function atomText(v: unknown, quoted: boolean): string {
   const s = String(v);
   if (quoted || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)   // KiCad always quotes uuids
       || !(/^[A-Za-z_][\w.:*-]*$/.test(s) || /^0x[0-9a-fA-F_]+$/.test(s)))   // a plot layer mask (layerselection 0x00000000_…) is a bare token too
-    return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';
+    return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r") + '"';
   return s;
 }
 
@@ -290,6 +295,8 @@ const STRING_SLOTS: Record<string, number> = {
   label: 1, global_label: 1, hierarchical_label: 1, netclass_flag: 1, directive_label: 1, text: 1, text_box: 1, table_cell: 1,
   property: 2, lib_id: 1, lib_name: 1, reference: 1, page: 1, path: 1, project: 1, name: 1, number: 1, face: 1, href: 1,
   title: 1, date: 1, rev: 1, company: 1, paper: 1, generator: 1, generator_version: 1, group: 1, bus_alias: 1, members: 99, comment: -2,
+  // a variant's (symbol_override "Lib:Name") and a pin map override's (map "M") / (edit "pin" "pad")
+  symbol_override: 1, map: 1, edit: 2,
 };
 function stringSlot(node: SNode, j: number): boolean {
   const head = node[0]; if (typeof head !== "string" || j === 0 || typeof node[j] !== "string") return false;
@@ -320,6 +327,9 @@ const PCB_STRING_SLOTS: Record<string, readonly number[] | 0> = {
   property: [1, 2], group: [1], gr_text: [1], gr_text_box: [1], fp_text_box: [1], fp_text: [2], footprint: [1], pad: [1],
   label: [1], global_label: [1], hierarchical_label: [1], text: [1], text_box: [1], component_class: 0, class: 0,
   custom_property: [1, 2],   // KICAD_FORMAT::FormatCustomProperties: Quotew( key ), Quotew( value )
+  link: [1], anchor: 0,      // a rule area's layout link: (placement … (link "set" … (anchor "uuid")))
+  key: 0,   // a generated table's (row_keys (key 1 "L:F.Cu")), a drill symbol (assignment (key "v1|…"))
+  member: [1],   // format( PCB_CONSTRAINT ): (member Quotew( uuid ) anchor [index])
 };
 /** Boards older than the quoted-names format (KiCad 5) keep bare layer names: see serializeItem. */
 let legacyBare = false;
@@ -328,6 +338,7 @@ function isStringSlot(node: SNode, j: number): boolean {
   const slots = PCB_STRING_SLOTS[node[0]];
   if (slots === undefined) return false;
   if (node[0] === "property" && (node[1] === "private" || typeof node[2] !== "string" || j > 2)) return false;   // not a pad's (property pad_prop_bga)
+  if (node[0] === "anchor" && (node[1] === "rect" || node[1] === "circle")) return false;   // a custom pad's (options … (anchor rect)): a bare keyword
   return slots === 0 || slots.indexOf(j) >= 0;
 }
 
@@ -344,8 +355,13 @@ export function serialize(node: SAtom): string {
   for (let j = 0; j < node.length; j++) {
     if (j) out += " ";
     const c = node[j];
-    if (bars && typeof c === "string" && !(j < 30 && ((q >> j) & 1) === 1) && /^\|?[A-Za-z0-9+/=]*\|?$/.test(c)) { out += c; continue; }
-    out += isList(c) ? serialize(c) : atomText(c, (j < 30 && ((q >> j) & 1) === 1) || stringSlot(node, j) || (!q && typeof c === "string" && isStringSlot(node, j)));
+    const wasQuoted = isQuotedSlot(node, j);
+    if (bars && typeof c === "string" && !wasQuoted && /^\|?[A-Za-z0-9+/=]*\|?$/.test(c)) { out += c; continue; }
+    // A bare number-shaped token the reader kept as text ("0603", a tstamp 5E123456) goes back bare.
+    if (!wasQuoted && typeof c === "string" && isBareSlot(node, j) && /^[^\s()"\\]+$/.test(c)) { out += c; continue; }
+    // KICAD_FORMAT::FormatStreamData writes every base64 row of an image's (data …) quoted.
+    const dataRow = node[0] === "data" && !bars && j > 0 && typeof c === "string";
+    out += isList(c) ? serialize(c) : atomText(c, wasQuoted || dataRow || stringSlot(node, j) || (!q && typeof c === "string" && isStringSlot(node, j)));
   }
   return out + ")";
 }
@@ -362,7 +378,7 @@ export function wrapFragment(doc: Pick<Doc, "type" | "version">, body: string): 
 }
 
 /** The board file version the desktop writes; only a fallback — a parsed document's own version wins. */
-export const BOARD_FILE_VERSION = 20260728;
+export const BOARD_FILE_VERSION = SEXPR_BOARD_FILE_VERSION;
 
 export function serializeItem(doc: Pick<Doc, "type" | "version" | "lib">, item: Pick<Item, "kind" | "node">): string {
   if (doc.type === "sch") {

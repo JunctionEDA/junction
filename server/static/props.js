@@ -344,21 +344,49 @@
     return [...names].filter((l) => !copperOnly || /\.Cu$/.test(l)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   }
 
+  // web/shared/units.ts
+  var UNITS = {
+    mm: { name: "mm", f: (v) => v, d: 4 },
+    in: { name: "in", f: (v) => v / 25.4, d: 4 },
+    mil: { name: "mils", f: (v) => v / 0.0254, d: 2 }
+  };
+  var UNIT_TEXT = { mm: " mm", mil: " mils", in: " in" };
+  function removeTrailingZeros(text) {
+    let len = text.length, removeLast = 0;
+    while (--len > 0 && text[len] === "0") removeLast++;
+    if (len >= 0 && (text[len] === "." || text[len] === ",")) removeLast++;
+    return text.slice(0, text.length - removeLast);
+  }
+  function stringFromValue(mm2, units, scale, label = true) {
+    const u = UNITS[units] ? units : "mm", iu = scale === "sch" ? 1e4 : 1e6;
+    const v = UNITS[u].f(Math.round(mm2 * iu) / iu);
+    const digits = u === "mil" ? scale === "sch" ? 3 : 5 : u === "in" ? scale === "sch" ? 6 : 8 : 10;
+    let text = removeTrailingZeros(v.toFixed(digits));
+    if (v !== 0 && (text === "0" || text === "-0")) text = removeTrailingZeros(v.toFixed(10));
+    return label ? text + UNIT_TEXT[u] : text;
+  }
+
   // web/domains/pcb/tools/props/numeric.ts
   var UNIT_MM = { mm: 1, cm: 10, um: 1e-3, "\xB5m": 1e-3, "in": 25.4, '"': 25.4, inch: 25.4, mil: 0.0254, mils: 0.0254, thou: 0.0254 };
-  function evalExpr(text, defUnit) {
+  function evalExpr(text, defUnit, vars = /* @__PURE__ */ new Map()) {
     const src = str(text).trim().replace(/,/g, ".");
     if (!src) return NaN;
     const scale = defUnit ? UNIT_MM[defUnit] || 1 : 1;
-    let i = 0;
+    let i = 0, bad = false;
+    let valid = true;
     const ws = () => {
       while (i < src.length && /\s/.test(src[i])) i++;
     };
+    const ident = () => {
+      const m = /^[A-Za-z][A-Za-z0-9]*/.exec(src.slice(i));
+      return m ? m[0] : null;
+    };
+    const UNIT_RE = /^(mm|cm|um|µm|inch|in|"|mils|mil|thou|°|deg)(?![A-Za-z0-9])/i;
     function primary() {
       ws();
       if (src[i] === "(") {
         i++;
-        const v2 = sum();
+        const v2 = expr();
         ws();
         if (src[i] !== ")") return NaN;
         i++;
@@ -372,10 +400,29 @@
         i++;
         return primary();
       }
+      const id = UNIT_RE.test(src.slice(i)) ? null : ident();
+      if (id) {
+        i += id.length;
+        valid = true;
+        const has2 = vars.has(id);
+        if (!has2) bad = true;
+        let v2 = has2 ? vars.get(id) : 0;
+        ws();
+        const u2 = UNIT_RE.exec(src.slice(i));
+        if (u2) {
+          i += u2[0].length;
+          const key = u2[0].toLowerCase();
+          if (key === "\xB0" || key === "deg") return defUnit ? NaN : v2;
+          if (!defUnit) return NaN;
+          v2 = v2 / scale * UNIT_MM[key];
+        }
+        return v2;
+      }
       const m = /^(\d+\.?\d*(?:e[-+]?\d+)?|\.\d+(?:e[-+]?\d+)?)/i.exec(src.slice(i));
       if (!m) return NaN;
       i += m[0].length;
       let v = parseFloat(m[0]);
+      valid = true;
       ws();
       const u = /^(mm|cm|um|µm|inch|in|"|mils|mil|thou|°|deg)/i.exec(src.slice(i));
       if (u) {
@@ -409,16 +456,44 @@
         v = op === "+" ? v + r : v - r;
       }
     }
-    const out = sum();
-    ws();
-    return i < src.length || !isFinite(out) ? NaN : r6(out);
+    function expr() {
+      ws();
+      const id = UNIT_RE.test(src.slice(i)) ? null : ident();
+      if (id) {
+        const save = i;
+        i += id.length;
+        ws();
+        if (src[i] === "=") {
+          i++;
+          const v = sum();
+          vars.set(id, v);
+          valid = false;
+          return v;
+        }
+        i = save;
+      }
+      return sum();
+    }
+    let out = NaN;
+    for (; ; ) {
+      const v = expr();
+      ws();
+      if (bad || !isFinite(v)) return NaN;
+      if (src[i] === ";") {
+        i++;
+        out = NaN;
+        ws();
+        if (i >= src.length) return NaN;
+        continue;
+      }
+      if (i < src.length) return NaN;
+      out = valid ? v : NaN;
+      break;
+    }
+    return isFinite(out) ? r6(out) : NaN;
   }
-  function formatLength(v, unit) {
-    const u = unit === "in" ? [25.4, 6, "in"] : unit === "mil" ? [0.0254, 3, "mils"] : [1, 4, "mm"];
-    let t = (v / u[0]).toFixed(u[1]);
-    if (t.includes(".")) t = t.replace(/0+$/, "").replace(/\.$/, "");
-    if (t === "-0") t = "0";
-    return t + " " + u[2];
+  function formatLength(v, unit, scale = "pcb") {
+    return stringFromValue(v, unit === "in" || unit === "mil" ? unit : "mm", scale, true);
   }
 
   // web/domains/pcb/tools/props/pads.ts
@@ -431,8 +506,48 @@
       return { number: str(p[1]), type: str(p[2]), shape: str(p[3]), net: netNameOf(doc, p), w, h, drill, layers: (kid(p, "layers") || []).slice(1).map(str) };
     });
   }
-  var PAD_TYPES = ["smd", "thru_hole", "np_thru_hole", "connect"];
-  var PAD_SHAPES = ["circle", "rect", "oval", "roundrect", "trapezoid", "custom"];
+  var PAD_TYPES = ["smd", "thru_hole", "np_thru_hole", "connect", "non_component"];
+  var PAD_SHAPES = ["circle", "rect", "oval", "roundrect", "chamfered_rect", "trapezoid", "custom"];
+  var padRoundable = (shape) => shape === "roundrect" || shape === "chamfered_rect";
+  function defaultIpcRoundingRatio(w, h) {
+    const m = Math.min(w, h);
+    return m > 0 ? Math.min(0.25, 0.25 * m) / m : 0.25;
+  }
+  function applyPadAttribute(pad, type) {
+    const ls = kid(pad, "layers");
+    const names = ls ? ls.slice(1).map(str) : [];
+    const isCu = (l) => /\.Cu$/.test(l);
+    if (type === "thru_hole") {
+      if (ls) {
+        const rest = names.filter((l) => !isCu(l));
+        ls.length = 1;
+        ls.push("*.Cu", ...rest);
+      }
+    } else if (type === "smd" || type === "connect" || type === "non_component") {
+      const cu = names.filter(isCu);
+      const many = cu.length > 1 || cu.some((l) => l === "*.Cu" || l === "F&B.Cu" || l === "*.In.Cu");
+      if (ls && many) {
+        const hasBack = cu.some((l) => l === "B.Cu" || l === "*.Cu" || l === "F&B.Cu");
+        const first = cu.includes("F.Cu") || cu.includes("*.Cu") || cu.includes("F&B.Cu") ? "F.Cu" : cu.filter((l) => /^In\d+\.Cu$/.test(l)).sort((a, b) => +a.slice(2, -3) - +b.slice(2, -3))[0] || "In1.Cu";
+        const keep = hasBack ? "B.Cu" : first;
+        const rest = names.filter((l) => !isCu(l));
+        ls.length = 1;
+        ls.push(keep, ...rest);
+      }
+      const dr = kid(pad, "drill");
+      const off = dr && kid(dr, "offset");
+      if (dr) {
+        if (off) {
+          dr.length = 1;
+          dr.push(off);
+        } else delKid(pad, "drill");
+      }
+      for (const k of ["backdrill", "tertiary_drill", "front_post_machining", "back_post_machining"]) delKid(pad, k);
+    } else if (type === "np_thru_hole") {
+      pad[1] = "";
+      delKid(pad, "net");
+    }
+  }
   var PAD_LAYER_PRESETS = ["F.Cu F.Paste F.Mask", "B.Cu B.Paste B.Mask", "*.Cu *.Mask", "F.Cu F.Mask", "B.Cu B.Mask", "*.Cu"];
   var PAD_AFTER_NET = ["pinfunction", "pintype", "die_length", "die_delay", "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "clearance", "zone_connect", "thermal_bridge_width", "thermal_bridge_angle", "thermal_gap", "options", "primitives", "tenting", "uuid", "tstamp"];
   function padNode(node, index) {
@@ -495,7 +610,11 @@
     const pad = padNode(node, index);
     if (!pad) return false;
     if (patch.number !== void 0) pad[1] = str(patch.number);
-    if (patch.type && PAD_TYPES.includes(patch.type)) pad[2] = patch.type;
+    if (patch.type && PAD_TYPES.includes(patch.type) && str(pad[2]) !== patch.type) {
+      pad[2] = patch.type;
+      applyPadAttribute(pad, patch.type);
+    }
+    const wasRoundable = padRoundable(str(pad[3]));
     if (patch.shape && PAD_SHAPES.includes(patch.shape)) pad[3] = patch.shape;
     if (patch.w !== void 0 || patch.h !== void 0) {
       const sz = kid(pad, "size") || setKid(pad, "size", [1, 1], ["rect_delta", "drill", "property", "layers"]);
@@ -518,7 +637,7 @@
       if (typeof d === "string") d = /x/i.test(d) ? d.split(/x/i).map((s) => num(s)) : d.trim() === "" ? 0 : num(d);
       const old = kid(pad, "drill");
       const off = old && kid(old, "offset");
-      const vals = isList(d) ? d.length > 1 && Math.abs(d[1] - d[0]) > 1e-9 ? ["oval", r6(d[0]), r6(d[1])] : [r6(d[0])] : d > 0 ? [r6(d)] : [];
+      const vals = isList(d) ? d.length > 1 && (patch.drillShape === "oval" || Math.abs(d[1] - d[0]) > 1e-9) ? ["oval", r6(d[0]), r6(d[1])] : [r6(d[0])] : d > 0 ? [r6(d)] : [];
       if (!vals.length && !off) delKid(pad, "drill");
       else {
         const n = setKid(pad, "drill", vals, ["backdrill", "property", "sim_electrical_type", "layers"]);
@@ -532,9 +651,13 @@
     if (patch.rratio !== void 0 || patch.shape) {
       const shape = str(pad[3]);
       const before = ["chamfer_ratio", "chamfer", "net"].concat(PAD_AFTER_NET);
-      if (shape === "roundrect") {
+      if (padRoundable(shape)) {
         if (patch.rratio !== void 0 && patch.rratio !== null && !isNaN(patch.rratio)) setKid(pad, "roundrect_rratio", [r6(Math.max(0, Math.min(0.5, num(patch.rratio))))], before);
-        else if (!kid(pad, "roundrect_rratio")) setKid(pad, "roundrect_rratio", [0.25], before);
+        else if (!wasRoundable || !kid(pad, "roundrect_rratio")) {
+          const sz = kid(pad, "size");
+          const w = sz ? num(sz[1]) : 0;
+          setKid(pad, "roundrect_rratio", [r6(defaultIpcRoundingRatio(w, sz ? num(sz[2], w) : w))], before);
+        }
       } else if (shape !== "custom") delKid(pad, "roundrect_rratio");
     }
     if (patch.net !== void 0) {
@@ -632,6 +755,39 @@
     return /Macintosh|Mac OS X|iPhone|iPad/.test(nav.userAgent || "");
   }
   var IS_MAC = detectMac();
+  var HOTKEY_NAMES = [
+    ...Array.from({ length: 24 }, (_, i) => `F${i + 1}`),
+    "Esc",
+    "Del",
+    "Tab",
+    "Back",
+    "Ins",
+    "Home",
+    "End",
+    "PgUp",
+    "PgDn",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Return",
+    "Space",
+    ...Array.from({ length: 10 }, (_, i) => `Num Pad ${i}`),
+    "Num Pad +",
+    "Num Pad -",
+    "Num Pad *",
+    "Num Pad /",
+    "Num Pad .",
+    "Num Pad Enter",
+    "Num Pad F1",
+    "Num Pad F2",
+    "Num Pad F3",
+    "Num Pad F4",
+    "",
+    "Click",
+    "DblClick",
+    "Wheel"
+  ];
 
   // web/shared/menufit.ts
   var ARROW = 16;
@@ -737,9 +893,11 @@
 .kic{flex:none;vertical-align:middle}
 .kic .dk{display:none}
 :root[data-theme="dark"] .kic .lt{display:none} :root[data-theme="dark"] .kic .dk{display:inline}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .kic .lt{display:none} :root:not([data-theme="light"]) .kic .dk{display:inline}}
+@media (prefers-color-scheme: dark){:root[data-theme="system"] .kic .lt{display:none} :root[data-theme="system"] .kic .dk{display:inline}}
 :root[data-theme="dark"]{--kic-lt:none;--kic-dk:inline}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--kic-lt:none;--kic-dk:inline}}
+@media (prefers-color-scheme: dark){:root[data-theme="system"]{--kic-lt:none;--kic-dk:inline}}
+:root.k-icons-light .kic .lt{display:inline} :root.k-icons-light .kic .dk{display:none} :root.k-icons-light{--kic-lt:inline;--kic-dk:none}
+:root.k-icons-dark .kic .lt{display:none} :root.k-icons-dark .kic .dk{display:inline} :root.k-icons-dark{--kic-lt:none;--kic-dk:inline}
 .kbmp{display:inline-flex;align-items:center;justify-content:center;flex:none;width:26px;height:24px;padding:0;border:1px solid var(--line);border-radius:var(--r-2,3px);background:var(--panel);color:var(--ink);cursor:pointer}
 .kbmp>.kic{display:block}
 .kbmp:hover:not(:disabled){border-color:var(--line-2);background:var(--paper)}
@@ -835,6 +993,14 @@
 `;
   var CARET = '<svg class="c" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6z" fill="currentColor"/></svg>';
   function optionIcon(o) {
+    const sw = o.getAttribute("data-swatch");
+    if (sw) {
+      const s = document.createElement("span");
+      s.className = "sw";
+      s.setAttribute("aria-hidden", "true");
+      s.style.cssText = `display:inline-block;flex:none;width:14px;height:14px;box-sizing:border-box;border:1px solid rgba(128,128,128,.7);background:linear-gradient(${sw},${sw}),repeating-conic-gradient(#bbb 0 25%,#fff 0 50%) 0 0/6px 6px`;
+      return s;
+    }
     const name = o.getAttribute("data-icon");
     if (!name) return null;
     return kicadIcon(name, 16);
@@ -1090,7 +1256,7 @@
           this.btn.setAttribute("aria-disabled", dis ? "true" : "false");
           const os = this.options, s = this.current();
           if (this.label) fillRow(this.label, s);
-          const icons = os.some((o) => o.hasAttribute("data-icon"));
+          const icons = os.some((o) => o.hasAttribute("data-icon") || o.hasAttribute("data-swatch"));
           const all = os.filter((o) => !this.isSep(o)).map((o) => o.label || o.text), key = (icons ? "" : "") + all.join("");
           if (this.sizer && key !== this.sizedFor) {
             this.sizedFor = key;
@@ -1392,9 +1558,9 @@
     customElements.define(KSELECT_TAG, KSelect);
     document.addEventListener("click", (ev) => {
       const l = ev.target instanceof Element ? ev.target.closest("label") : null;
-      if (!l || !l.htmlFor) return;
-      const t = l.getRootNode().getElementById?.(l.htmlFor) || document.getElementById(l.htmlFor);
-      if (t && t.tagName === "K-SELECT" && !t.disabled) {
+      if (!l) return;
+      const t = l.htmlFor ? l.getRootNode().getElementById?.(l.htmlFor) || document.getElementById(l.htmlFor) : !l.control ? l.querySelector(KSELECT_TAG) : null;
+      if (t && t.tagName === "K-SELECT" && !t.contains(ev.target) && !t.disabled) {
         ev.preventDefault();
         t.focus();
       }
@@ -1606,6 +1772,15 @@
     P.flush();
     return P;
   }
+  function setInstanceReference(n, ref) {
+    const ed = globalThis.CollabEditor;
+    const path = ed && ed.currentSheetPathOf ? ed.currentSheetPathOf() : null;
+    for (const inst of kids(n, "instances")) for (const pr of kids(inst, "project")) for (const pa of kids(pr, "path")) {
+      if (path && str(pa[1]) !== path) continue;
+      const r = kid(pa, "reference");
+      if (r) r[1] = ref;
+    }
+  }
   function renderFields(P, node) {
     for (const p of fieldList(node)) {
       const name = str(p[1]);
@@ -1613,7 +1788,10 @@
         name,
         str(p[2]),
         isHidden(p),
-        (v) => P.edit(name.toLowerCase(), (n) => setField(n, name, v)),
+        (v) => P.edit(name.toLowerCase(), (n) => {
+          setField(n, name, v);
+          if (name === "Reference" && n[0] === "symbol") setInstanceReference(n, str(v));
+        }),
         (shown) => P.edit((shown ? "show " : "hide ") + name, (n) => setFieldHidden(n, name, !shown))
       );
     }

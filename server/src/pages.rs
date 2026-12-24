@@ -24,9 +24,11 @@ pub(crate) const ICON_V: &str = "j2";
 pub(crate) const THEME_CSS: &str = include_str!("../static/theme.css");
 
 /// The head of the small server-rendered pages (join, authorize, about): fonts, the theme, and
-/// the layout of a single centred dialog.
+/// the layout of a single centred dialog.  The script is the theme before the first paint, as every page has it
+/// (web/shared/theme.ts): the person's choice, else light with Mechanical CAD on and the system's without.
 pub(crate) const STYLE: &str = concat!(r#"
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>try{var s=localStorage,t=s.getItem("kui.theme");if(t!=="light"&&t!=="dark"&&t!=="system")t=s.getItem("kui.cad")==="1"?"light":"system";document.documentElement.setAttribute("data-theme",t)}catch(e){document.documentElement.setAttribute("data-theme","system")}</script>
 <link rel="icon" type="image/svg+xml" href="/brand/j2/icon.svg"><link rel="icon" type="image/png" sizes="192x192" href="/brand/j2/icon-192.png"><link rel="alternate icon" href="/brand/j2/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/brand/j2/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
@@ -82,8 +84,10 @@ fn asset_version() -> &'static str {
         let all = [include_str!("../static/dist/editor.js"), include_str!("../static/kicad-canvas.js"), include_str!("../static/sch-tools.js"), include_str!("../static/pcb-tools.js"), include_str!("../static/props.js"),
                    include_str!("../static/kicad-dialogs.js"), include_str!("../static/dist/ui.js"), include_str!("../static/dist/ui.css"), include_str!("../static/app.html"), THEME_CSS,
                    include_str!("../static/dist/viewer3d.js"), include_str!("../static/dist/fab.js"), include_str!("../static/dist/kicad-icons.json"),
-                   include_str!("../static/dist/sim-ngspice.js"), include_str!("../static/dist/autoroute.js"), include_str!("../static/dist/parts.js"),
-                   include_str!("../static/dist/boot.js")];
+                   include_str!("../static/dist/sim-ngspice.js"), include_str!("../static/dist/newstroke-ext.js"), include_str!("../static/dist/autoroute.js"), include_str!("../static/dist/parts.js"),
+                   include_str!("../static/dist/boot.js"),
+                   include_str!("../static/dist/mechanical.js"), include_str!("../static/dist/assembly.js"), include_str!("../static/dist/cad-worker.js"),
+                   include_str!("../static/dist/cad-render.js"), include_str!("../static/dist/system.js")];
         for b in all.iter().flat_map(|s| s.bytes()) {
             h ^= b as u64;
             h = h.wrapping_mul(0x100000001b3);
@@ -207,6 +211,35 @@ pub async fn styleguide_page() -> Response {
     let page = PAGE.get_or_init(|| include_str!("../static/styleguide.html").replace("{{THEME}}", THEME_CSS).replace("{{MARK}}", MARK));
     ([(header::CACHE_CONTROL, "no-cache")], Html(page.clone())).into_response()
 }
+/// `/docs` and every page under it: the documentation site (static/docs.html, drawn by web/platform/docs from
+/// the Markdown pages in web/platform/docs/content, gathered by scripts/build-docs.mjs).
+pub async fn docs_page() -> Response {
+    static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let page = PAGE.get_or_init(|| {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in include_str!("../static/dist/docs.js").bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        include_str!("../static/docs.html")
+            .replace("{{THEME}}", THEME_CSS)
+            .replace("{{MARK}}", MARK)
+            .replace("/static/dist/docs.js\"", &format!("/static/dist/docs.js?v={h:x}\""))
+    });
+    ([(header::CACHE_CONTROL, "no-cache")], Html(page.clone())).into_response()
+}
+pub async fn docs_js() -> Response { js_response(include_str!("../static/dist/docs.js")) }
+/// The pages as data, for the editor's command search (shared/components/CommandPalette.tsx).
+pub async fn docs_pages_json() -> Response {
+    ([(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], include_str!("../web/platform/docs/generated/pages.json")).into_response()
+}
+/// A picture a documentation page shows (web/platform/docs/content/img).
+pub async fn docs_image(Path(name): Path<String>) -> Response {
+    match crate::docs_assets::image(&name) {
+        Some((bytes, kind)) => ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=3600")], bytes).into_response(),
+        None => axum::http::StatusCode::NOT_FOUND.into_response(),
+    }
+}
 pub async fn styleguide_js() -> Response { js_response(include_str!("../static/dist/styleguide.js")) }
 pub async fn sch_tools_js() -> Response { js_response(include_str!("../static/sch-tools.js")) }
 pub async fn pcb_tools_js() -> Response { js_response(include_str!("../static/pcb-tools.js")) }
@@ -237,12 +270,41 @@ pub async fn autoroute_js_map() -> Response {
 // The 3D viewer (server/web/domains/pcb/viewer3d, three.js bundled): fetched by the editor on first use of
 // View → 3D Viewer, with the same ?v= as the editor bundle (asset_version covers it).
 pub async fn viewer3d_js() -> Response { js_response(include_str!("../static/dist/viewer3d.js")) }
+// The mechanical and assembly editors (server/web/domains/mechanical, server/web/domains/assembly; three.js and
+// React bundled) and the modelling worker they share: fetched when a part studio or an assembly tab is first
+// opened, with the same ?v= as the editor bundle (asset_version covers them).
+pub async fn mechanical_js() -> Response { js_response(include_str!("../static/dist/mechanical.js")) }
+pub async fn assembly_js() -> Response { js_response(include_str!("../static/dist/assembly.js")) }
+pub async fn cad_worker_js() -> Response { js_response(include_str!("../static/dist/cad-worker.js")) }
+// The web worker that runs KiCad's wasm board engine (server/web/domains/pcb/engine/worker.ts); the engine itself is
+// served beside the other runtimes as /static/pyodide/junction-engine.* (src/pcm.rs).
+pub async fn engine_worker_js() -> Response { js_response(include_str!("../static/dist/engine-worker.js")) }
+// Its schematic half (server/web/domains/pcb/engine/sch-worker.ts, /static/pyodide/junction-sch-engine.*): fetched the
+// first time a netlist, a schematic export or Update PCB from Schematic is run on the engine.
+pub async fn sch_engine_worker_js() -> Response { js_response(include_str!("../static/dist/sch-engine-worker.js")) }
+// The System Editor and the Harness Editor (server/web/domains/pcb/system): fetched when a system (.jsys) or harness
+// (.jhar) tab is first opened, with the same ?v= as the editor bundle; they load fab.js for their drawings.
+pub async fn system_js() -> Response { js_response(include_str!("../static/dist/system.js")) }
+pub async fn system_js_map() -> Response {
+    ([(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], include_str!("../static/dist/system.js.map")).into_response()
+}
+// The render engine (server/web/shared/render/engine: three.js and a path tracer bundled): fetched the first time
+// Render mode is turned on in a part studio or an assembly, never before.
+pub async fn cad_render_js() -> Response { js_response(include_str!("../static/dist/cad-render.js")) }
 // Fabrication outputs (server/web/domains/pcb/fab: Gerber, drill, placement and BOM writers): fetched by the editor on
 // first use of File → Fabrication Outputs and by plugins that plot, with the same ?v= as the editor bundle.
 // The ngspice model parameter tables (web/domains/pcb/dialogs/sim-model-ngspice.ts): fetched by the Simulation Model
 // Editor the first time it opens, with the same ?v= as the editor bundle.
 pub async fn sim_ngspice_js() -> Response { js_response(include_str!("../static/dist/sim-ngspice.js")) }
+// The Newstroke glyphs past the stroke font's base ranges (web/domains/pcb/canvas/newstroke-ext.ts, KiCad's
+// common/newstroke_font.cpp up to U+FFEE): fetched by the canvas the first time a text needs one, with the page's ?v=.
+pub async fn newstroke_ext_js() -> Response { js_response(include_str!("../static/dist/newstroke-ext.js")) }
 pub async fn fab_js() -> Response { js_response(include_str!("../static/dist/fab.js")) }
+// FreeType 2.13.2 as WebAssembly (server/scripts/freetype-wasm, committed in vendor/freetype): fetched with fab.js so
+// that outline-font text is hinted as KiCad's FreeType hints it (web/domains/pcb/fab/freetype.ts).
+pub async fn freetype_wasm() -> Response {
+    ([(header::CONTENT_TYPE, "application/wasm"), (header::CACHE_CONTROL, "no-cache")], &include_bytes!("../vendor/freetype/freetype.wasm")[..]).into_response()
+}
 pub async fn fab_js_map() -> Response {
     ([(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], include_str!("../static/dist/fab.js.map")).into_response()
 }
@@ -432,7 +494,7 @@ pub async fn join_page(
         _ => ("Viewer", "You can look at everything. You cannot comment or change the design."),
     };
     let signin_btn = format!(
-        r#"<a class="btn secondary" href="/auth/github/login?next=/j/{}">Sign in with GitHub</a>"#,
+        r#"<a class="btn secondary" href="/signin?next=/j/{}">Sign in</a>"#,
         esc(&token)
     );
     let signin_html = if let Some(role) = already {
@@ -463,7 +525,7 @@ pub async fn join_page(
         "Right here in your browser, view only until you sign in."
     };
     let web_href = if !signed_in && require_signin {
-        format!("/auth/github/login?next=/j/{}", esc(&token))
+        format!("/signin?next=/j/{}", esc(&token))
     } else {
         format!("/p/{}/edit", link.project_id)
     };
@@ -610,12 +672,21 @@ pub async fn project_page(
                          esc(&d.path), esc(&d.doc_type)))
         .collect();
 
-    let preview = if docs.iter().any(|d| d.doc_type == "kicad_pcb") {
+    // the board's picture, or for a project without one, to a person with Mechanical CAD on (web/shared/cad.ts), the
+    // picture of a part studio or an assembly (dockind.rs)
+    let has_board = docs.iter().any(|d| d.doc_type == "kicad_pcb");
+    let cad = match &viewer {
+        Some(u) => persist::cad_enabled(&state.pool, u.id).await?,
+        None => false,
+    };
+    let preview = if has_board || (cad && docs.iter().any(|d| !d.doc_type.starts_with("kicad_") && crate::dockind::of(&d.doc_type).thumbnail)) {
+        let live = if has_board { format!(r#"<p><a class="btn secondary" href="/p/{id}/live">Watch live</a></p>"#) } else { String::new() };
         format!(
             r#"<p><img style="width:100%;background:var(--sheet);border:1px solid var(--line);border-radius:var(--r-2);padding:10px"
-                 alt="Board preview" onerror="this.parentNode.style.display='none'"
+                 alt="{alt}" onerror="this.parentNode.style.display='none'"
                  src="/api/projects/{id}/preview.svg"></p>
-<p><a class="btn secondary" href="/p/{id}/live">Watch live</a></p>"#
+{live}"#,
+            alt = if has_board { "Board preview" } else { "Project preview" },
         )
     } else {
         String::new()
@@ -734,7 +805,7 @@ pub async fn live_page(
         String::new()
     } else {
         format!(
-            r#"<p class="muted"><a href="/auth/github/login?next=/p/{id}/live">Sign in</a>
+            r#"<p class="muted"><a href="/signin?next=/p/{id}/live">Sign in</a>
                to see live cursors; without signing in this is a static preview.</p>"#
         )
     };

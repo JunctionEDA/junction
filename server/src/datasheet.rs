@@ -498,6 +498,26 @@ pub async fn read(State(state): State<AppState>, _user: AuthUser, Json(req): Jso
     Ok(Json(answer(&doc, req.url.split('#').next().unwrap_or(&req.url), cached, &req)))
 }
 
+#[derive(Deserialize)]
+pub struct PdfReq {
+    url: String,
+}
+
+/// `POST /api/datasheet/pdf` — a datasheet's PDF itself, fetched the same guarded way, for the Symbol and
+/// Footprint from Datasheet wizard: the browser cannot fetch most manufacturers' files itself (no CORS), and the
+/// wizard reads the PDF on the person's side (common/datasheet in the wasm engine).
+pub async fn pdf(_user: AuthUser, Json(req): Json<PdfReq>) -> AppResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    if req.url.len() > 2000 {
+        return Err(AppError::BadRequest("url is too long".into()));
+    }
+    let bytes = download(&req.url).await?;
+    if !bytes.starts_with(b"%PDF") && !bytes.windows(4).take(1024).any(|w| w == b"%PDF") {
+        return Err(fail("datasheet_not_pdf", "That address is not a PDF."));
+    }
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/pdf")], bytes).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

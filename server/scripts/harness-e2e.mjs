@@ -339,6 +339,46 @@ result = {"parts": len(board.refs()), "left": r["routed"]["left"], "refused": r.
     `${items} items the second time, ${first} the first; ${(await changes()) - mid} new changes; DRC ${drc.data && drc.data.errors}; ${again.text.slice(0, 300)}`);
 }
 
+// ------------------------------------------------------------------ hierarchical sub-sheets
+
+{
+  const N4 = 'harness-e2e-sheets';
+  const made4 = await call('create_project', { name: N4 });
+  const docs = async () => (await db.query(`SELECT path FROM documents WHERE project_id = $1 AND doc_type = 'kicad_sch' ORDER BY path`, [made4.data.project_id])).rows.map((r) => r.path);
+  const base = await docs();
+  const R = 'Resistor_SMD:R_0402_1005Metric';
+  const CODE = `
+power = project.new_sheet("Power", title="Power supply")
+logic = project.new_sheet("Logic")
+power.build({"R1": {"lib": "Device:R", "value": "10k", "footprint": "${R}"}, "R4": {"lib": "Device:R", "value": "1k", "footprint": "${R}"}},
+            {"VIN": ["R1.1"], "EN": ["R1.2", "R4.1"], "GND": ["R4.2"]}, ports=["EN"], hierarchical=HIER, review=False)
+logic.build({"R2": {"lib": "Device:R", "value": "1k", "footprint": "${R}"}, "R3": {"lib": "Device:R", "value": "2k", "footprint": "${R}"}},
+            {"EN": ["R2.1"], "MID": ["R2.2", "R3.1"], "GND": ["R3.2"]}, ports=["EN"], hierarchical=HIER, review=False)
+root = project.schematic()
+pins = root.sheet_pins("Power") + root.sheet_pins("Logic") if HIER else []
+board = project.board()
+synced = board.sync()
+en = [sorted(v["pads"]) for n, v in board.nets().items() if n.endswith("EN")]
+result = {"sheets": project.sheets(), "added": synced["added"], "en": en, "pins": [q["name"] for q in pins], "erc": [s.check()["errors"] for s in (root, power, logic)]}
+FAIL
+`;
+  const dry = await call('run_python', { project: N4, dry_run: true, code: CODE.replace(/HIER/g, 'True').replace('FAIL', '') });
+  check('a dry run draws on new sub-sheets and joins them on the board', !dry.isError && dry.data.ok === true && dry.data.result.added === 4 && JSON.stringify(dry.data.result.en) === '[["R1.2","R2.1","R4.1"]]' && dry.data.result.pins.join() === 'EN,EN', dry.text.slice(0, 600));
+  check('a dry run leaves no sheet file behind', (await docs()).join() === base.join(), `${(await docs()).join()} ${JSON.stringify(dry.data && dry.data.sheet_files_left)}`);
+  const bad = await call('run_python', { project: N4, code: CODE.replace(/HIER/g, 'False').replace('FAIL', 'raise ValueError("stop")') });
+  check('a failing script leaves no sheet file behind', bad.data && bad.data.ok === false && (await docs()).join() === base.join(), `${(await docs()).join()} ${JSON.stringify(bad.data && bad.data.sheet_files_left)} ${bad.text.slice(0, 300)}`);
+  const real = await call('run_python', { project: N4, code: CODE.replace(/HIER/g, 'False').replace('FAIL', '') });
+  check('sub-sheets with global ports: files made, one EN net over both sheets, ERC clean', !real.isError && real.data.ok === true && real.data.result.sheets.length === 3 && JSON.stringify(real.data.result.en) === '[["R1.2","R2.1","R4.1"]]' && real.data.result.erc.every((n) => n === 0), real.text.slice(0, 600));
+  check('the sheet files are documents of the project', (await docs()).length === base.length + 2 && (await docs()).includes('power.kicad_sch') && (await docs()).includes('logic.kicad_sch'), (await docs()).join());
+  const items = await call('get_items', { project: N4, document: real.data && real.data.result ? real.data.result.sheets[0] : 'schematic', kinds: ['sheet'] });
+  check('the root sheet holds both sheet symbols with their pages', !items.isError && (items.data.items || []).length === 2 && (items.data.items || []).every((it) => /\(page "[23]"\)/.test(it.sexpr) && /\(property "Sheetfile" "(power|logic)\.kicad_sch"/.test(it.sexpr)), items.text.slice(0, 400));
+  const one = await call('apply_changes', { project: N4, document: real.data.result.sheets[0], dry_run: true, edits: [{ op: 'add_sheet', name: 'Connectors' }] });
+  check('apply_changes add_sheet as a dry run makes no file', !one.isError && one.data.applied === false && /a new file/.test(one.text) && (await docs()).length === base.length + 2, one.text.slice(0, 300));
+  const two = await call('apply_changes', { project: N4, document: real.data.result.sheets[0], edits: [{ op: 'add_sheet', name: 'Connectors' }] });
+  const sub = await call('apply_changes', { project: N4, document: 'connectors.kicad_sch', edits: [{ op: 'add_symbol', lib_id: 'Device:R', x: 100, y: 100, value: '1k' }] });
+  check('apply_changes add_sheet makes the file, and a part drawn there is numbered after the other sheets', !two.isError && two.data.applied === true && (await docs()).includes('connectors.kicad_sch') && !sub.isError && /Add R5/.test(sub.text), `${two.text.slice(0, 200)} ${sub.text.slice(0, 200)}`);
+}
+
 schWatch.ws.close(); pcbWatch.ws.close();
 await db.end();
 console.log(`\n${pass} passed, ${fail} failed`);

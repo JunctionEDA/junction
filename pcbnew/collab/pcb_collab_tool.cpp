@@ -44,6 +44,8 @@
 #include <string_utils.h>
 #include <board_connected_item.h>
 #include <footprint.h>
+#include <pcb_field.h>
+#include "../analysis/vendor_bom_board.h"
 #include <tools/pcb_selection_tool.h>
 #include <router/pns_arc.h>
 #include <router/pns_drag_algo.h>
@@ -266,6 +268,10 @@ void PCB_COLLAB_TOOL::Reset( RESET_REASON aReason )
 
 int PCB_COLLAB_TOOL::StartSession( const TOOL_EVENT& aEvent )
 {
+    // File > Add Collaborators...: a project already live here only needs an invite link
+    if( sessionActive() )
+        return CopyShareLink( aEvent );
+
     withSignIn(
             [this]( const wxString& aToken )
             {
@@ -521,7 +527,7 @@ void PCB_COLLAB_TOOL::tryAutoJoin()
 {
     PCB_EDIT_FRAME* editFrame = frame<PCB_EDIT_FRAME>();
 
-    if( !editFrame || boardFile().IsEmpty() )
+    if( !editFrame || !boardIsCurrent() || boardFile().IsEmpty() )
         return;
 
     wxString projectPath = editFrame->Prj().GetProjectPath();
@@ -881,7 +887,7 @@ int PCB_COLLAB_TOOL::OpenCompare( const TOOL_EVENT& aEvent )
     if( m_projectId.IsEmpty() || m_docId.IsEmpty() )
     {
         frame<PCB_EDIT_FRAME>()->ShowInfoBarMsg(
-                _( "No collaboration session; start or join one first." ) );
+                _( "This project is not shared yet; use File > Add Collaborators... first." ) );
         return 0;
     }
 
@@ -909,7 +915,7 @@ int PCB_COLLAB_TOOL::OpenGithubSync( const TOOL_EVENT& aEvent )
     if( m_projectId.IsEmpty() )
     {
         frame<PCB_EDIT_FRAME>()->ShowInfoBarMsg(
-                _( "No collaboration session; start or join one first." ) );
+                _( "This project is not shared yet; use File > Add Collaborators... first." ) );
         return 0;
     }
 
@@ -938,7 +944,7 @@ int PCB_COLLAB_TOOL::CopyShareLink( const TOOL_EVENT& aEvent )
     if( m_projectId.IsEmpty() )
     {
         frame<PCB_EDIT_FRAME>()->ShowInfoBarMsg(
-                _( "No collaboration session; start or join one first." ) );
+                _( "This project is not shared yet; use File > Add Collaborators... first." ) );
         return 0;
     }
 
@@ -1680,8 +1686,21 @@ void PCB_COLLAB_TOOL::leaveDoc()
 }
 
 
+bool PCB_COLLAB_TOOL::boardIsCurrent() const
+{
+    PCB_EDIT_FRAME* editFrame = m_toolMgr ? frame<PCB_EDIT_FRAME>() : nullptr;
+
+    // compare the pointers only: the model may already be freed
+    return editFrame && editFrame->GetBoard()
+           && static_cast<const void*>( m_toolMgr->GetModel() ) == static_cast<const void*>( editFrame->GetBoard() );
+}
+
+
 wxString PCB_COLLAB_TOOL::boardFile() const
 {
+    if( !boardIsCurrent() )
+        return wxEmptyString;
+
     if( !board() || board()->GetFileName().IsEmpty() )
         return wxEmptyString;
 
@@ -1767,6 +1786,9 @@ wxString PCB_COLLAB_TOOL::peerCursorAt( const VECTOR2I& aPos ) const
 
     for( const auto& [clientId, peer] : COLLAB_SESSION::Get().Peers( m_docId ) )
     {
+        if( !COLLAB_SESSION::Get().DrawsPeer( m_docId, clientId ) )
+            continue;
+
         if( !peer.state.is_object() || !peer.state.contains( "cursor" )
             || !peer.state[ "cursor" ].is_array() || peer.state[ "cursor" ].size() < 2 )
         {
@@ -1868,6 +1890,10 @@ void PCB_COLLAB_TOOL::restoreStatusText()
 
 void PCB_COLLAB_TOOL::onTimer( wxTimerEvent& aEvent )
 {
+    // a board is loading (its progress dialog yields to us): come back on a later tick
+    if( !boardIsCurrent() )
+        return;
+
     // The cursor goes out on every display frame (the 16 ms tick); everything else here
     // keeps the old 100 ms pace.
     const wxLongLong now = wxGetLocalTimeMillis();
@@ -2170,7 +2196,7 @@ void PCB_COLLAB_TOOL::OnPresenceChanged()
     // Keep the status-bar collaborator count fresh (only when it changes).
     {
         static thread_local size_t lastCount = SIZE_MAX;
-        size_t count = COLLAB_SESSION::Get().Peers( m_docId ).size();
+        size_t count = COLLAB_SESSION::Get().PeopleCount( m_docId );
 
         if( count != lastCount )
         {
@@ -2370,7 +2396,7 @@ void PCB_COLLAB_TOOL::OnSessionStateChanged()
             refreshProjectFromServer();
         }
 
-        size_t peers = COLLAB_SESSION::Get().Peers( m_docId ).size();
+        size_t peers = COLLAB_SESSION::Get().PeopleCount( m_docId );
 
         msg = peers > 0 ? wxString::Format( _( "Collaboration: live \u00b7 %zu collaborator(s)" ),
                                             peers )
@@ -2450,6 +2476,11 @@ void PCB_COLLAB_TOOL::rebuildOverlay()
             if( !peer.state.is_object() )
                 continue;
 
+            // One person, one pointer: a stale background tab of somebody looking from
+            // another session is not drawn (COLLAB_SESSION::DrawsPeer).
+            if( !COLLAB_SESSION::Get().DrawsPeer( m_docId, clientId ) )
+                continue;
+
             // A peer only renders when they are looking at this board file.
             if( wxString::FromUTF8( peer.state.value( "sheetFile", "" ) ) != file )
                 continue;
@@ -2457,6 +2488,22 @@ void PCB_COLLAB_TOOL::rebuildOverlay()
             REMOTE_PEER_DRAW draw;
             draw.label = peer.name.IsEmpty() ? peer.login : peer.name;
             draw.color = COLLAB_CURSOR_ITEM::ParsePeerColor( peer.color );
+
+            // What they are doing ("Routing", "Running checks") beside the name, and whether their
+            // window is in the background (server/web/domains/pcb/editor/presence-activity.ts).
+            if( peer.state.contains( "activity" ) && peer.state[ "activity" ].is_string() )
+            {
+                wxString doing = wxString::FromUTF8( peer.state[ "activity" ].get<std::string>() ).Left( 40 );
+
+                if( !doing.IsEmpty() )
+                    draw.label += wxS( " \u00B7 " ) + doing;
+            }
+
+            if( peer.state.contains( "away" ) && peer.state[ "away" ].is_boolean()
+                && peer.state[ "away" ].get<bool>() )
+            {
+                draw.label += _( " (away)" );
+            }
 
             // An assistant's highlight carries a short note about what it points at.
             if( peer.state.contains( "ai" ) && peer.state[ "ai" ].is_object() )

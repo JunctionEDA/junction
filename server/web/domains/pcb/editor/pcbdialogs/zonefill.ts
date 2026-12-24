@@ -20,22 +20,35 @@ import { loadFab } from "../fab-outputs";
 import { selectionIds } from "../gestures";
 import { prefs } from "../../dialogs/prefs";
 import { E } from "../state";
-import { store } from "../appstore";
-import { loadBoardHeader } from "./board-setup";
-import { h, openDialog, type DialogApi } from "./ui";
-import { type Damage, type ZoneInfo, itemLayers, staleZones } from "./zone-damage";
+import { state, store } from "../appstore";
+import { loadBoardHeader, openBoardSetup } from "./board-setup";
+import { toast } from "../util";
+import { h, messageBox, openDialog, type DialogApi } from "./ui";
+import { type Box, type Damage, type DamageGeom, type ZoneInfo, itemDamage, staleZones } from "./zone-damage";
+import { skipTeardrops, teardropRebuild } from "./board-commit";
+import { regenerateAfterFill } from "./via-stitch";
+import { engineEnabled, engineFill } from "../../engine/bridge";
 
 interface Settings { clearance: number; minClearance?: number; holeClearance?: number; edgeClearance: number; netclasses: Record<string, { clearance?: number }> }
 interface PcbToolsApi {
+  parseDru?(text: string): { errors: string[]; messages: { fatal?: boolean }[] };
   designSettings(src: unknown): Settings;
   netclassOf(s: Settings, net: string): { clearance?: number };
   replacedChange(item: KItem, node: SNode): KChange;
+  zoneFillRules?(doc: KDoc, s: Settings, druText?: string | null): { table: Record<string, number | string>; max: number };
 }
 const PT = (): PcbToolsApi => (window as unknown as { PcbTools: PcbToolsApi }).PcbTools;
 const board = (): KDoc | null => (E.kdoc && (E.kdoc as KDoc).type === "pcb" ? (E.kdoc as KDoc) : null);
 
 /** Rules as plain data (a worker cannot be handed a function): each net's netclass clearance and the board minimums. */
-interface RuleData { nets: Record<string, number>; dflt: number; minClearance: number; holeClearance: number; edgeClearance: number }
+interface RuleData { nets: Record<string, number>; dflt: number; minClearance: number; holeClearance: number; edgeClearance: number; custom: Record<string, number | string>; customMax: number; prototype: boolean }
+/**
+ * PROJECT_LOCAL_SETTINGS::m_PrototypeZoneFill ("board.prototype_zone_fills" in the .kicad_prl): kept per project in
+ * this browser, as the editor keeps its other .kicad_prl settings.
+ */
+const prototypeKey = (): string => "kui.prl.prototype_zone_fills." + (((state.project as { projectId?: string } | null) || {}).projectId || "x");
+export function prototypeZoneFill(): boolean { try { return localStorage.getItem(prototypeKey()) === "1"; } catch (e) { return false; } }
+export function setPrototypeZoneFill(on: boolean): void { try { if (on) localStorage.setItem(prototypeKey(), "1"); else localStorage.removeItem(prototypeKey()); } catch (e) { /* no storage */ } }
 function ruleData(doc: KDoc): RuleData {
   const P = PT(); const s = P.designSettings(E.proSettings || null);
   const nets: Record<string, number> = {};
@@ -46,9 +59,11 @@ function ruleData(doc: KDoc): RuleData {
     visit(it.node);
   }
   for (const n of names) { const nc = P.netclassOf(s, n); nets[n] = nc && nc.clearance !== undefined ? nc.clearance : s.clearance; }
-  return { nets, dflt: s.clearance, minClearance: s.minClearance || 0, holeClearance: s.holeClearance || 0, edgeClearance: s.edgeClearance };
+  // the custom rules (.kicad_dru) EvalRules would give the filler, per zone, item and layer
+  const cr = P.zoneFillRules ? P.zoneFillRules(doc, s, E.druText) : { table: {}, max: 0 };
+  return { nets, dflt: s.clearance, minClearance: s.minClearance || 0, holeClearance: s.holeClearance || 0, edgeClearance: s.edgeClearance, custom: cr.table, customMax: cr.max, prototype: prototypeZoneFill() };
 }
-const rulesOf = (d: RuleData): FillRules => ({ netClearance: (n: string) => (n in d.nets ? d.nets[n] : d.dflt), minClearance: d.minClearance, holeClearance: d.holeClearance, edgeClearance: d.edgeClearance });
+const rulesOf = (d: RuleData): FillRules => ({ netClearance: (n: string) => (n in d.nets ? d.nets[n] : d.dflt), minClearance: d.minClearance, holeClearance: d.holeClearance, edgeClearance: d.edgeClearance, custom: d.custom, customMax: d.customMax, prototype: d.prototype });
 
 // ---------------------------------------------------------------- the progress reporter (WX_PROGRESS_REPORTER)
 export interface Reporter { phase(n: number, text: string): void; advance(done: number, total: number): void; cancelled(): boolean; close(): void; onCancel?: () => void }
@@ -90,8 +105,8 @@ function fillWorkerUrl(): Promise<string> {
     if (!/fillZones/.test(fab)) throw new Error("this fab bundle has no zone filler");
     const main = `;(function(){var F=self.KiCadFab;self.onmessage=function(e){var d=e.data;var R=d.rules;
 (d.fonts||[]).forEach(function(f){self.KiCadCanvas.setFontData(f[0],f[1],f[2],f[3])});
-var rules={netClearance:function(n){return Object.prototype.hasOwnProperty.call(R.nets,n)?R.nets[n]:R.dflt},minClearance:R.minClearance,holeClearance:R.holeClearance,edgeClearance:R.edgeClearance};
-var prog={phase:function(n,t){self.postMessage({t:"phase",n:n,text:t})},advance:function(a,b){self.postMessage({t:"adv",a:a,b:b})},cancelled:function(){return false},yield:function(){return Promise.resolve()}};
+var rules={netClearance:function(n){return Object.prototype.hasOwnProperty.call(R.nets,n)?R.nets[n]:R.dflt},minClearance:R.minClearance,holeClearance:R.holeClearance,edgeClearance:R.edgeClearance,custom:R.custom,customMax:R.customMax,prototype:R.prototype};
+var prog={phase:function(n,t){self.postMessage({t:"phase",n:n,text:t})},advance:function(a,b){self.postMessage({t:"adv",a:a,b:b})},cancelled:function(){return false},yield:function(){return Promise.resolve()},warning:function(t){self.postMessage({t:"warn",text:t})}};
 F.fillZones({doc:d.doc,setup:d.setup},rules,d.ids,prog).then(function(r){self.postMessage({t:"done",r:r})},function(err){self.postMessage({t:"error",m:String(err&&err.stack||err)})});};})();`;
     return URL.createObjectURL(new Blob([canvas, "\n;\n", fab, "\n", main], { type: "text/javascript" }));
   })();
@@ -119,6 +134,34 @@ function transferable(doc: KDoc): KDoc {
   return { ...(doc as unknown as Record<string, unknown>), items } as unknown as KDoc;
 }
 
+/** KIDIALOG( msg, "Warning", wxOK | wxICON_WARNING ) with DoNotShowCheckbox: the filler's warning (an iterative refill
+ *  that did not converge), unless "Do not show again" was ticked before. */
+const FILL_WARNING_KEY = "kc.dontshow.zone-filler-refill";
+function fillWarning(text: string): void {
+  try { if (localStorage.getItem(FILL_WARNING_KEY)) return; } catch (e) { /* no storage: always shown */ }
+  let cb: HTMLInputElement | null = null;
+  const ov = messageBox("Warning", text, [{ label: "OK", fn: () => { if (cb && cb.checked) { try { localStorage.setItem(FILL_WARNING_KEY, "1"); } catch (e) { /* no storage */ } } } }]);
+  const body = ov && ov.querySelector(".kd-body"); if (!body) return;
+  cb = h("input", { type: "checkbox", "data-k": "dont-show" }) as HTMLInputElement;
+  body.append(h("label", { style: "display:flex;gap:6px;align-items:center;margin-top:8px" }, cb, "Do not show again"));
+}
+
+/** ZONE_FILLER::Fill( aCheck ): KIDIALOG "Prototype zone fill enabled. Disable setting and refill?" (wxOK | wxCANCEL,
+ *  DoNotShowCheckbox: a ticked box keeps the answer).  True: "Disable and refill". */
+const PROTOTYPE_ASK_KEY = "kc.dontshow.zone-filler-prototype";
+function askDisablePrototype(): Promise<boolean> {
+  try { const v = localStorage.getItem(PROTOTYPE_ASK_KEY); if (v) return Promise.resolve(v === "ok"); } catch (e) { /* no storage: always asked */ }
+  return new Promise((resolve) => {
+    let cb: HTMLInputElement | null = null;
+    const keep = (v: string): void => { if (cb && cb.checked) { try { localStorage.setItem(PROTOTYPE_ASK_KEY, v); } catch (e) { /* no storage */ } } };
+    const ov = messageBox("Confirmation", "Prototype zone fill enabled. Disable setting and refill?",
+      [{ label: "Continue without Refill", fn: () => { keep("cancel"); resolve(false); } }, { label: "Disable and refill", fn: () => { keep("ok"); resolve(true); } }], 0);
+    const body = ov && ov.querySelector(".kd-body"); if (!body) { resolve(false); return; }
+    cb = h("input", { type: "checkbox", "data-k": "dont-show" }) as HTMLInputElement;
+    body.append(h("label", { style: "display:flex;gap:6px;align-items:center;margin-top:8px" }, cb, "Do not show again"));
+  });
+}
+
 /** The fill of `ids` (all zones when null); null when cancelled. */
 async function computeFill(doc: KDoc, ids: string[] | null, rep: Reporter | null, F: KiCadFabApi): Promise<ZoneFillResult[] | null> {
   const header = await loadBoardHeader().catch(() => null);
@@ -137,6 +180,7 @@ async function computeFill(doc: KDoc, ids: string[] | null, rep: Reporter | null
           const m = ev.data as { t: string; n?: number; text?: string; a?: number; b?: number; r?: ZoneFillResult[]; m?: string };
           if (m.t === "phase" && rep) rep.phase(m.n || 1, m.text || "");
           else if (m.t === "adv" && rep) rep.advance(m.a || 0, m.b || 0);
+          else if (m.t === "warn") fillWarning(m.text || "");
           else if (m.t === "done") { w.terminate(); resolve(m.r || null); }
           else if (m.t === "error") { w.terminate(); console.warn("zone fill worker:", m.m); resolve("fallback"); }
         };
@@ -148,7 +192,7 @@ async function computeFill(doc: KDoc, ids: string[] | null, rep: Reporter | null
   }
   // on the page, yielding between zones
   let cancelled = false; if (rep) rep.onCancel = () => { cancelled = true; };
-  const prog: FillProgress = { phase: (n, t) => rep && rep.phase(n, t), advance: (a, b) => rep && rep.advance(a, b), cancelled: () => cancelled, yield: () => new Promise((r) => setTimeout(r, 0)) };
+  const prog: FillProgress = { phase: (n, t) => rep && rep.phase(n, t), advance: (a, b) => rep && rep.advance(a, b), cancelled: () => cancelled, yield: () => new Promise((r) => setTimeout(r, 0)), warning: fillWarning };
   const out = await F.fillZones({ doc: doc as never, setup: setup as never }, rulesOf(rd), ids, prog);
   return cancelled ? null : out;
 }
@@ -203,10 +247,28 @@ export interface FillOptions {
   /** the progress reporter's title; none for a quiet refill */
   title?: string | null; phases?: number;
   label: string; amend?: boolean;
+  /**
+   * FillAllZones' teardrops: rebuilt first (UpdateTeardrops( forceFullUpdate )) in the fill's own commit, by the
+   * engine with the fill; the TypeScript fill commits the TypeScript rebuild first and amends it
+   */
+  teardrops?: boolean;
   /** a fill of every zone (FillAllZones / CheckAllZones): the board's fills are clean afterwards */
   all?: boolean;
   /** report into an existing status line instead of a dialog (the DRC dialog) */
   status?: HTMLElement | null;
+  /** warn in the infobar when the custom rules do not compile (FillAllZones, ZoneFillDirty) */
+  rulesCheck?: boolean;
+  /** CheckAllZones (ZONE_FILLER::Fill with aCheck): with prototype fills on, ask to turn them off; without that and
+   *  with fills up to date, nothing is filled */
+  check?: boolean;
+}
+
+/** DRC_ENGINE::RulesValid: the project's .kicad_dru compiles (no parse error, no fatal message). */
+export function rulesValid(): boolean {
+  const P = PT(); const text = E.druText;
+  if (!text || !P.parseDru) return true;
+  const r = P.parseDru(text);
+  return !r.errors.length && !r.messages.some((m) => m.fatal);
 }
 
 /** Fill, then commit the fills as one undo step.  True when it committed (or there was nothing to change). */
@@ -214,17 +276,52 @@ export async function runZoneFill(ctx: ToolCtx, o: FillOptions): Promise<boolean
   const doc = board(); if (!doc) return false;
   if (inProgress) return false;
   if (ctx.viewOnly) { ctx.toast("View only"); return false; }
+  if (o.check && prototypeZoneFill()) {
+    const dirty = zoneFillsDirty();
+    if (await askDisablePrototype()) setPrototypeZoneFill(false);
+    else if (!dirty) return false;
+  }
+  if (inProgress) return false;
   inProgress = true;
   const v0 = docVersion();
   let rep: Reporter | null = null;
   try {
     const F = await loadFab();
+    // DRC_ENGINE::RulesValid: custom rules that do not compile leave the filler without them (FillAllZones when
+    // not headless, ZoneFillDirty)
+    if (o.rulesCheck && !rulesValid()) toast("Zone fills may be inaccurate.  DRC rules contain errors.", 10000, { text: "Show DRC rules", run: () => { void openBoardSetup(ctx, "Custom Rules"); } }, "warning");
     if (o.status) { const st = o.status; rep = { phase(n, t) { if (t) st.textContent = t; }, advance() {}, cancelled: () => false, close() {} }; }
     else if (o.title) rep = progressDialog(o.title, o.phases || 5);
-    const results = await computeFill(doc, o.ids, rep, F);
-    if (!results || board() !== doc) return false;
-    const changes = fillChanges(doc, results, F);
-    if (changes.length) ctx.commit(changes, o.label, o.amend ? { amend: true } : undefined);
+    // KiCad's own filler (wasm, engine/bridge.ts) when it is switched on: it fills the board it keeps in step with
+    // this document and hands back the zones as the desktop sends them after a fill; the zones asked for are taken
+    let changes: KChange[] | null = null, amend = !!o.amend, undoTd: KChange[] = [];
+    if (engineEnabled()) {
+      if (rep) rep.phase(1, "Filling zones with KiCad's engine...");
+      const ef = await engineFill({ teardrops: !!o.teardrops });
+      if (board() !== doc) return false;
+      // the teardrops the engine made or took away come with the fills (ADDED / REMOVED)
+      if (ef) { const want = o.ids ? new Set(o.ids) : null; changes = (ef.changes as KChange[]).filter((c) => (o.teardrops && c.kind !== "MODIFIED") || (doc.items.has(c.id) && (!want || want.has(c.id)))); }
+    }
+    if (!changes && o.teardrops) {
+      const td = teardropRebuild();
+      for (const c of td) {
+        const it = doc.items.get(c.id);
+        if (c.kind === "ADDED") undoTd.push({ id: c.id, kind: "REMOVED", typeName: c.typeName, properties: [] });
+        else if (it) undoTd.push({ id: c.id, kind: c.kind === "REMOVED" ? "ADDED" : "MODIFIED", typeName: c.typeName, sexpr: KiCadCanvas.serializeItem(doc, it) });
+      }
+      if (td.length) { ctx.commit(skipTeardrops(td), o.label, amend ? { amend: true } : undefined); amend = true; }
+    }
+    if (!changes) {
+      const ids = o.teardrops && o.all ? allZoneIds(doc) : o.ids;   // with the teardrops just made
+      const results = await computeFill(doc, ids, rep, F);
+      if (!results || board() !== doc) {
+        // a cancelled fill takes the teardrops back (BOARD_COMMIT::Revert)
+        if (undoTd.length && board() === doc) ctx.commit(skipTeardrops(undoTd), o.label, { amend: true, discard: true } as { amend: boolean });
+        return false;
+      }
+      changes = fillChanges(doc, results, F);
+    }
+    if (changes.length) ctx.commit(o.teardrops ? skipTeardrops(changes) : changes, o.label, amend ? { amend: true } : undefined);
     // an edit that landed while the filler ran (another user's) leaves the fills dirty
     if (o.all && docVersion() === fillOnlyVersion(v0, changes.length > 0)) markZoneFillsClean();
     ctx.requestRender();
@@ -246,7 +343,11 @@ const allZoneIds = (doc: KDoc): string[] => [...doc.items.values()].filter((it) 
 export function zoneFillAll(ctx: ToolCtx): boolean {
   const doc = board(); if (!doc) return false;
   if (inProgress) return true;
-  void runZoneFill(ctx, { ids: allZoneIds(doc), title: "Fill All Zones", phases: 5, label: "Fill Zone(s)", all: true });
+  // FillAllZones: the teardrops are rebuilt first (UpdateTeardrops( forceFullUpdate )), in the fill's own commit, and the
+  // new ones are filled with the rest (runZoneFill's teardrops)
+  void runZoneFill(ctx, { ids: allZoneIds(doc), title: "Fill All Zones", phases: 5, label: "Fill Zone(s)", all: true, teardrops: true, rulesCheck: true }).then((ok) => {
+    if (ok && board() === doc) regenerateAfterFill(ctx, allZoneIds(doc));
+  });
   return true;
 }
 /** ZONE_FILLER_TOOL::ZoneFill: the selected zones (wxBell when there are none or a fill is running). */
@@ -254,7 +355,7 @@ export function zoneFillSelected(ctx: ToolCtx): boolean {
   const doc = board(); if (!doc) return false;
   const ids = zoneIds(doc, selectionIds());
   if (inProgress || !ids.length) { bell(); return true; }
-  void runZoneFill(ctx, { ids, title: "Fill Zone", phases: 5, label: "Fill Zone(s)" });
+  void runZoneFill(ctx, { ids, title: "Fill Zone", phases: 5, label: "Fill Zone(s)" }).then((ok) => { if (ok && board() === doc) regenerateAfterFill(ctx, ids); });
   return true;
 }
 function bell(): void {
@@ -264,29 +365,31 @@ function bell(): void {
 // ---------------------------------------------------------------- ZoneFillDirty
 const autoRefillOn = (): boolean => !!prefs().pcbEditing.autoRefillZones;
 const FILL_LABELS = new Set(["Fill Zone(s)", "Auto-fill Zone(s)", "Unfill Zone", "Unfill All Zones"]);
-const damageOf = (doc: KDoc, it: KItem | undefined): Damage | null => (it && it.bbox ? { box: it.bbox, layers: itemLayers(it.node, doc.copper) } : null);
+/** BOARD_COMMIT::propagateDamage's boxes and layers for one item and its children (zone-damage.ts itemDamage). */
+const damageOf = (doc: KDoc, it: KItem | undefined): Damage[] | null =>
+  (it && it.bbox ? itemDamage(it.node, it.bbox, it.geom as unknown as (DamageGeom & Record<string, unknown>)[], doc.copper, (g) => (KiCadCanvas.geomBox as (g: unknown) => Box | null)(g)) : null);
 
 /** The zones an edit dirtied (BOARD_COMMIT::propagateDamage → ZONE_FILLER_TOOL::ZoneFillDirty). */
-export function dirtyZones(doc: KDoc, before: Map<string, Damage | null>, changes: KChange[]): string[] {
+export function dirtyZones(doc: KDoc, before: Map<string, Damage[] | null>, changes: KChange[]): string[] {
   const damage: Damage[] = []; const changed = new Set<string>();
   for (const c of changes) {
     changed.add(c.id);
-    const d0 = before.get(c.id); if (d0) damage.push(d0);
-    const d1 = damageOf(doc, doc.items.get(c.id)); if (d1) damage.push(d1);
+    const d0 = before.get(c.id); if (d0) damage.push(...d0);
+    const d1 = damageOf(doc, doc.items.get(c.id)); if (d1) damage.push(...d1);
   }
   const zones: ZoneInfo[] = [];
   for (const it of doc.items.values()) if (it.kind === "zone") zones.push({ id: it.id, node: it.node, bbox: it.bbox });
   return staleZones(zones, damage, changed, doc.copper);
 }
 
-let pending: { before: Map<string, Damage | null>; changes: KChange[] } | null = null;
+let pending: { before: Map<string, Damage[] | null>; changes: KChange[] } | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Called by commitChanges before and after every local edit. */
 export function noteCommit(phase: "before" | "after", changes: KChange[], label: string | undefined, ctx: () => ToolCtx): void {
   const doc = board(); if (!doc || !autoRefillOn() || inProgress) return;
   if (label && FILL_LABELS.has(label)) return;
   if (phase === "before") {
-    const before = pending ? pending.before : new Map<string, Damage | null>();
+    const before = pending ? pending.before : new Map<string, Damage[] | null>();
     for (const c of changes) if (!before.has(c.id)) before.set(c.id, damageOf(doc, doc.items.get(c.id)));
     pending = { before, changes: pending ? pending.changes : [] };
     return;
@@ -306,6 +409,6 @@ export async function zoneFillDirty(ctx: ToolCtx): Promise<void> {
   // a reporter only when the fills are big (more than 1000 points)
   let pts = 0; for (const id of ids) { const it = doc.items.get(id); if (!it) continue; for (const c of it.node) if (Array.isArray(c) && c[0] === "filled_polygon") { const ptsN = KiCadCanvas.kid(c as SNode, "pts") as SNode | null; pts += ptsN ? ptsN.length - 1 : 0; } }
   const t0 = Date.now();
-  const ok = await runZoneFill(ctx, { ids, title: pts > 1000 ? `Refill ${ids.length} Zones` : null, phases: 5, label: "Auto-fill Zone(s)", amend: true });
-  if (ok && Date.now() - t0 > 3000) ctx.toast("Automatic refill of zones can be turned off in Preferences if it becomes too slow.", 10000);
+  const ok = await runZoneFill(ctx, { ids, title: pts > 1000 ? `Refill ${ids.length} Zones` : null, phases: 5, label: "Auto-fill Zone(s)", amend: true, rulesCheck: true });
+  if (ok && Date.now() - t0 > 3000) toast("Automatic refill of zones can be turned off in Preferences if it becomes too slow.", 10000, { text: "Open Preferences", run: () => { void import("../../dialogs/preferences").then((m) => m.openPreferences("PCB Editor/Editing Options")); } });   // loaded on use: a static import puts the preferences (and the actions) ahead of the tools module in the bundle
 }

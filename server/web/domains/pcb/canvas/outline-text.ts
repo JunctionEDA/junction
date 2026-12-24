@@ -62,6 +62,8 @@ export function faceAvailable(face: string): boolean {
   FACES.set(face, ok);
   return ok;
 }
+/** The stroke font's extension table arrived (stroke-font.ts): the items laid out without it are built again. */
+export function strokeFontArrived(): void { FONT_GEN++; }
 /** A font arrived on (or left) the page: look again whether the face can be drawn.  No face: every face. */
 export function fontChanged(face?: string): void {
   FONT_GEN++; METRICS.clear();
@@ -158,7 +160,14 @@ export interface FaceMetrics {
   css: string;
   /** a family without an italic: KiCad slants the regular 12 degrees */
   slant: boolean;
+  /** a family without a bold: KiCad's FT_Outline_Embolden( 1 << 6 ), every outline grown by half a FreeType pixel each side */
+  fakeBold?: boolean;
 }
+/**
+ * OUTLINE_FONT::LoadGlyphContours' fake bold, in ems: FT_Outline_Embolden( outline, 1 << 6 ) grows the glyph by 64
+ * 26.6 units (32 each side) at the face size (16 x 1.4 points at 1152 dpi = 1433 x 16 26.6 units per em).
+ */
+export const FAKE_BOLD_EM = 64 / (Math.trunc(16 * 64 * 1.4) * 1152 / 72);
 const METRICS = new Map<string, FaceMetrics | null>();
 /** The file held for a face in a style: the style asked, else whatever of the family is held (OUTLINE_FONT via fontconfig). */
 function heldFile(face: string, bold: boolean, italic: boolean): FontBytes | null {
@@ -178,8 +187,9 @@ export function faceMetrics(face: string | undefined, bold: boolean, italic: boo
   const onPage = faceAvailable(face);
   let m: FaceMetrics | null = null;
   if (info || onPage) {
-    // the file's own style: a bold asked of a regular-only family is KiCad's 1/64 px FT_Outline_Embolden (nothing to see),
-    // an italic asked of an upright-only family the 12 degree slant, never the browser's synthetic bold or oblique
+    // the file's own style: a bold asked of a regular-only family is KiCad's FT_Outline_Embolden( 1 << 6 ) (one FreeType
+    // pixel at 358 ppem, FAKE_BOLD_EM), an italic asked of an upright-only family the 12 degree slant, never the
+    // browser's synthetic bold or oblique
     const fileBold = file ? file.bold : bold, fileItalic = file ? file.italic : italic;
     const css = `${fileItalic ? "italic " : ""}${fileBold ? "bold " : ""}1px ${cssFamily(face)}`;
     const c = onPage ? ctx2d() : null;
@@ -197,7 +207,7 @@ export function faceMetrics(face: string | undefined, bold: boolean, italic: boo
       if (widths.size < 4096) widths.set(text, w);
       return w;
     };
-    m = { asc, desc, advance, css, slant: italic && !fileItalic };
+    m = { asc, desc, advance, css, slant: italic && !fileItalic, fakeBold: bold && !fileBold };
   }
   METRICS.set(key, m);
   return m;
@@ -226,7 +236,7 @@ export interface OutlineBlock {
   all?: string[];
 }
 /** What the layout needs of a text geometry. */
-export interface OutlineTextG { x: number; y: number; text: string; raw?: string; size: number; sizeX?: number; rot?: number; h: string; v: string; mirror?: boolean; bold?: boolean; italic?: boolean; face?: string; olBlock?: OutlineBlock }
+export interface OutlineTextG { x: number; y: number; text: string; raw?: string; size: number; sizeX?: number; lineSpacing?: number; rot?: number; h: string; v: string; mirror?: boolean; bold?: boolean; italic?: boolean; face?: string; olBlock?: OutlineBlock }
 /** One laid-out line in the text's own frame (origin at `ox, oy`, x along the reading direction, y down): its left end on the baseline, and its box. */
 export interface OutlineLayout {
   ox: number; oy: number; rot: number; mirror: boolean; size: number; sizeX: number; em: number; emX: number;
@@ -245,7 +255,7 @@ export function outlineLayout(g: OutlineTextG): OutlineLayout | null {
   const ox = blk ? blk.x : g.x, oy = blk ? blk.y : g.y, rot = g.rot || 0, mirror = !!g.mirror;
   const text = g.text || "", width = m.advance(text) * emX;
   const { asc, desc } = kicadAscDesc(m);
-  const interline = size * OUTLINE_INTERLINE;
+  const interline = size * OUTLINE_INTERLINE * (g.lineSpacing || 1);   // EDA_TEXT::GetInterline × GetLineSpacing
   // the text box (EDA_TEXT::GetTextBox): ascender + descender of the face tall (the first line a sixth more with an
   // overbar), the lines an interline apart, hung from / centred on / stood on the item's position (no 0.17 fudge
   // inside an outline box, but the top / bottom offset by it all the same)

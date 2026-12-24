@@ -144,7 +144,12 @@ wxString COLLAB_REST::DescribeError( const ERROR_INFO& aError )
     {
     case 401: return _( "Your sign-in is no longer valid.  Sign out and sign in again." );
     case 403: return _( "You do not have permission to do this." );
-    case 404: return _( "It no longer exists, or you no longer have access to it." );
+    case 404:
+        // The server's own words when it has some ("LCSC has no drawings for C1551932.")
+        if( !aError.message.IsEmpty() )
+            break;
+
+        return _( "It no longer exists, or you no longer have access to it." );
     default:  break;
     }
 
@@ -302,6 +307,32 @@ std::optional<std::string> COLLAB_REST::DownloadLibraryModel( const wxString& aS
 }
 
 
+std::optional<std::string> COLLAB_REST::DownloadBytes( const wxString& aServerUrl, const wxString& aToken,
+                                                       const wxString& aPath, ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl, aServerUrl + aPath, aToken );
+    curl.SetHeader( "Accept", "*/*" );
+    curl.SetTimeout( 120 );
+
+    int rc = curl.Perform();
+    int status = curl.GetResponseStatusCode();
+
+    if( rc != 0 || status < 200 || status >= 300 )
+    {
+        if( aError )
+        {
+            aError->status = rc != 0 ? 0 : status;
+            aError->message.clear();
+        }
+
+        return std::nullopt;
+    }
+
+    return curl.GetBuffer();
+}
+
+
 std::optional<std::string> COLLAB_REST::DownloadPartModel( const wxString& aServerUrl,
                                                            const wxString& aToken,
                                                            const wxString& aName,
@@ -327,6 +358,84 @@ std::optional<std::string> COLLAB_REST::DownloadPartModel( const wxString& aServ
         return std::nullopt;
 
     return curl.GetBuffer();
+}
+
+
+std::optional<nlohmann::json> COLLAB_REST::SearchParts( const wxString& aServerUrl, const wxString& aToken,
+                                                        const wxString& aQuery, int aLimit, ERROR_INFO* aError,
+                                                        const wxString& aVendor )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl,
+                  wxString::Format( wxS( "%s/api/parts/search?vendor=%s&drawn=1&limit=%d&q=%s" ), aServerUrl,
+                                    wxString::FromUTF8( curl.Escape( aVendor.ToStdString( wxConvUTF8 ) ) ), aLimit,
+                                    wxString::FromUTF8( curl.Escape( aQuery.ToStdString( wxConvUTF8 ) ) ) ),
+                  aToken );
+    curl.SetTimeout( 30 );
+
+    return performJson( curl, aError );
+}
+
+
+std::optional<nlohmann::json> COLLAB_REST::SearchLibrary( const wxString& aServerUrl, const wxString& aToken,
+                                                          const wxString& aScope, const wxString& aQuery, int aLimit,
+                                                          ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl,
+                  wxString::Format( wxS( "%s/api/library?kind=blocks&scope=%s&limit=%d&q=%s" ), aServerUrl,
+                                    wxString::FromUTF8( curl.Escape( aScope.ToStdString( wxConvUTF8 ) ) ), aLimit,
+                                    wxString::FromUTF8( curl.Escape( aQuery.ToStdString( wxConvUTF8 ) ) ) ),
+                  aToken );
+    curl.SetTimeout( 30 );
+
+    return performJson( curl, aError );
+}
+
+
+std::optional<nlohmann::json> COLLAB_REST::GetLibraryBlock( const wxString& aServerUrl, const wxString& aToken,
+                                                            const wxString& aId, ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl,
+                  wxString::Format( wxS( "%s/api/public/design-blocks/%s" ), aServerUrl,
+                                    wxString::FromUTF8( curl.Escape( aId.ToStdString( wxConvUTF8 ) ) ) ),
+                  aToken );
+    curl.SetTimeout( 45 );
+
+    return performJson( curl, aError );
+}
+
+
+void COLLAB_REST::UseLibraryBlock( const wxString& aServerUrl, const wxString& aToken, const wxString& aId )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl,
+                  wxString::Format( wxS( "%s/api/public/design-blocks/%s/use" ), aServerUrl,
+                                    wxString::FromUTF8( curl.Escape( aId.ToStdString( wxConvUTF8 ) ) ) ),
+                  aToken );
+    setEmptyPost( curl );
+    curl.SetTimeout( 15 );
+    performOk( curl );
+}
+
+
+std::optional<nlohmann::json> COLLAB_REST::GetPart( const wxString& aServerUrl, const wxString& aToken,
+                                                    const wxString& aVendor, const wxString& aId,
+                                                    const wxString& aLibrary, ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    wxString        url = wxString::Format( wxS( "%s/api/parts/part?vendor=%s&id=%s" ), aServerUrl,
+                                     wxString::FromUTF8( curl.Escape( aVendor.ToStdString( wxConvUTF8 ) ) ),
+                                     wxString::FromUTF8( curl.Escape( aId.ToStdString( wxConvUTF8 ) ) ) );
+
+    if( !aLibrary.IsEmpty() )
+        url << wxS( "&lib=" ) << wxString::FromUTF8( curl.Escape( aLibrary.ToStdString( wxConvUTF8 ) ) );
+
+    setupRequest( curl, url, aToken );
+    curl.SetTimeout( 45 );
+
+    return performJson( curl, aError );
 }
 
 
@@ -990,6 +1099,33 @@ std::optional<nlohmann::json> COLLAB_REST::Me( const wxString& aServerUrl, const
 {
     KICAD_CURL_EASY curl;
     setupRequest( curl, aServerUrl + wxS( "/api/me" ), aToken );
+
+    return performJson( curl, aError );
+}
+
+
+std::optional<nlohmann::json> COLLAB_REST::CallJson( const wxString& aServerUrl, const wxString& aToken,
+                                                     const wxString& aMethod, const wxString& aPath,
+                                                     const nlohmann::json* aBody, ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl, aServerUrl + aPath, aToken );
+
+    if( aMethod == wxS( "POST" ) )
+    {
+        if( aBody )
+            setJsonBody( curl, *aBody );
+        else
+            setEmptyPost( curl );
+    }
+    else if( aMethod != wxS( "GET" ) )
+    {
+        // PATCH and PUT carry their JSON body like a POST
+        if( aBody )
+            setJsonBody( curl, *aBody );
+
+        curl_easy_setopt( curl.GetCurl(), CURLOPT_CUSTOMREQUEST, aMethod.ToStdString().c_str() );
+    }
 
     return performJson( curl, aError );
 }

@@ -1,21 +1,25 @@
 // kicad-canvas — GENERATED SOURCE MODULE (split from the former static/kicad-canvas.js; static/kicad-canvas.js is now the esbuild output of web/domains/pcb/canvas/index.ts — edit these modules, not the bundle).
+import { orderedItems } from "./draw-order";
 import { root } from "./env";
-import { PCB_BG, PCB_GRID, PCB_GRID_AXES, PCB_PAGE_LIMITS, PCB_SHEET, SCH, SCH_DEFAULT, SCH_Z, parseColor, pcbColor, pcbZ, rgba } from "./colors";
-import { atOf, effectsOf, flipH, kid, kids, num, pointInPoly, ptsOf, splitLines, str } from "./sexpr";
+import { HOLE_WALL, NPTH, PAD_TEXT, PAD_TEXT_DARK, PCB_BG, SCH, SCH_DEFAULT, SCH_Z, VIA_HOLE, DARK_CACHE, boardColor, boardLayerOverrides, boardThemeStamp, colorBrightness, darkened, invertedColor, liveNetnameColor, livePcbColor, parseColor, pcbColor, pcbZ, rgba } from "./colors";
+import { POINT_COLOR } from "./geom-pcb";
+import { atOf, colorOf, effectsOf, flipH, kid, kids, num, pointInPoly, ptsOf, splitLines, str, strokeOf, yesNo } from "./sexpr";
 import { isBusLabel } from "./busname";
 import { ensureFontGeom, ensureSchTheme } from "./geom";
-import { FAKE_ITALIC_SLANT, OUTLINE_EM, cssFamily, faceAvailable, fontChanged as olFontChanged, outlineLayout, type OutlineLayout } from "./outline-text";
-import { displayNetName } from "./geom-pcb";
-import { geomBox } from "./hit";
+import { ensureHatchKnockouts } from "./geom-pcb";
+import { FAKE_BOLD_EM, FAKE_ITALIC_SLANT, OUTLINE_EM, cssFamily, faceAvailable, fontChanged as olFontChanged, outlineLayout, type OutlineLayout } from "./outline-text";
+import { displayNetName, padLabelShown, printableCharCount } from "./geom-pcb";
+import { geomBox, geomHit, hitPrefs } from "./hit";
 import { documentDrawingSheet } from "./sheet";
-import { TEXT_INTERLINE, lineOffsets, textWidth, urlRunBox } from "./text";
+import { imageEntry } from "./tables-images";
+import { SCH_PEN, TEXT_INTERLINE, lineOffsets, textWidth, urlRunBox } from "./text";
 import { drawStrokeText, setOverbarHeight, strokeLine, strokeOrigin } from "./stroke-font";
 import { hopShapes, strokeHopShape } from "./hop-over";
-import { schFormat } from "./geom-sch";
-import type { AnyCanvas, Box, CircleGeom, Ctx2D, Doc, DrawTextG, Geom, Item, Marker, Mat, ObjectsOpt, PadGeom, PathSink, Pt, RatsLine, RectGeom, RenderOpts, TextGeom, View, ViaRingGeom } from "./types";
+import { schFormat, TARGET_PIN_RADIUS } from "./geom-sch";
+import type { AnyCanvas, Box, CircleGeom, Ctx2D, Doc, DrawTextG, Geom, Item, Marker, Mat, ObjectsOpt, PadGeom, PathSink, Pt, RatsLine, RectGeom, RenderOpts, SchNetStyle, TextGeom, View, ViaRingGeom } from "./types";
 
 /** drawHalo's style: the halo colour (or a function of the geometry's colour), its alpha and the extra stroke width in device px. */
-export interface HaloStyle { color: string | ((c: string) => string); alpha: number; extraPx: number; extraMm?: number; strokesOnly?: boolean }
+export interface HaloStyle { color: string | ((c: string) => string); alpha: number; extraPx: number; extraMm?: number; strokesOnly?: boolean; /** selection.fill_shapes */ fillShapes?: boolean; /** selection.draw_selected_children off */ noChildren?: boolean }
 // ---------------------------------------------------------------- rendering
 export const HAS_PATH2D = typeof Path2D !== "undefined";
 
@@ -131,6 +135,9 @@ export function tracePad(ctx: PathSink, g: PadGeom): void {
  *                                side-specific layers (F.* / B.*) mirrors with the board (back text becomes
  *                                readable), text on the other layers keeps its box but is re-mirrored to stay
  *                                readable; pad labels and net names are always kept readable;
+ *   viewRot        (board)     — ours: the board view turned by viewRot degrees counter-clockwise about viewRotAt
+ *                                (document mm; the board bbox centre when absent), after the flip.  viewMatrix()
+ *                                is the whole document → view map; net names and pad labels stay upright;
  *   padNumbers     (board)     — default true; false hides the pad numbers (pad net names stay);
  *   gridAxes       (both)      — GAL's grid axes (window.grid.axes_enabled, off by default): the X and Y axes
  *                                through the document origin in the theme's grid_axes colour, grid shown or not;
@@ -171,13 +178,7 @@ export const HC_DIM = 0.2, HL_DIM = 0.25, HIDDEN_TEXT_ALPHA = 0.5;
 export const HL_FACTOR = 0.5, SELECT_FACTOR = 0.5, HC_EDGE_MIN = 0.3;
    // RENDER_SETTINGS m_highlightFactor / m_selectFactor; PCB_RENDER_SETTINGS::GetColor's Edge_Cuts floor (dim_factor_Edge_Cuts)
 
-/** COLOR4D::Darkened(f): every channel c → c·(1−f), alpha kept */
-export const DARK_CACHE = new Map<string, string>();
-export function darkened(c: string, f: number): string {
-  const key = f + c; let v = DARK_CACHE.get(key); if (v) return v;
-  const [r, g, b, a] = parseColor(c); v = rgba(Math.round(r * (1 - f)), Math.round(g * (1 - f)), Math.round(b * (1 - f)), a);
-  if (DARK_CACHE.size < 4096) DARK_CACHE.set(key, v); return v;
-}
+export { DARK_CACHE, darkened };
 /** COLOR4D::Mix: c.Mix(other, f) = other·(1−f) + c·f per channel, c's alpha kept. */
 export const MIX_CACHE = new Map<string, string>();
 export function mixColor(c: string, other: string, f: number): string {
@@ -249,8 +250,9 @@ export function highlightFill(g: Geom): string { return g.z !== undefined && g.z
 
 /** Track net-name colour for a copper colour: NETNAMES_LAYER_ID_START, inverted when the copper's brightness is above 0.5 (PCB_RENDER_SETTINGS::LoadColors). */
 export function trackNameColor(copper: string): string {
-  let v = NETNAME_COLOR_CACHE.get(copper);
-  if (!v) { const [r, g, b] = parseColor(copper); v = (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.5 ? TRACK_NETNAME_DARK : TRACK_NETNAME_LIGHT; NETNAME_COLOR_CACHE.set(copper, v); }
+  const light = boardColor("track_net_names"), key = light + "|" + copper;   // the live theme's NETNAMES_LAYER_ID_START
+  let v = NETNAME_COLOR_CACHE.get(key);
+  if (!v) { v = colorBrightness(copper) > 0.5 ? invertedColor(light) : light; if (NETNAME_COLOR_CACHE.size < 4096) NETNAME_COLOR_CACHE.set(key, v); }
   return v;
 }
 
@@ -277,6 +279,58 @@ export function flipCentre(doc: { bbox?: Box | null } | null | undefined): numbe
 export function flipX(doc: { bbox?: Box | null } | null | undefined, x: number): number { return 2 * flipCentre(doc) - x; }
 
 export function unflipX(doc: { bbox?: Box | null } | null | undefined, x: number): number { return 2 * flipCentre(doc) - x; }
+
+/** The board view's turn (ours, View > Rotate View): degrees counter-clockwise on screen, and the point it turns about. */
+export interface ViewTurn { flip?: boolean; viewRot?: number; viewRotAt?: number[] | null }
+/** m · n for canvas matrices [a, b, c, d, e, f] (x' = a x + c y + e, y' = b x + d y + f). */
+export function matMul(m: readonly number[], n: readonly number[]): Mat { return [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]]; }
+/** The inverse of a canvas matrix. */
+export function matInv(m: readonly number[]): Mat { const det = m[0] * m[3] - m[1] * m[2] || 1e-30; return [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det, (m[2] * m[5] - m[3] * m[4]) / det, (m[1] * m[4] - m[0] * m[5]) / det]; }
+/** A point through a canvas matrix. */
+export function matApply(m: readonly number[], x: number, y: number): [number, number] { return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; }
+/** The view's turn in degrees, wrapped to (-180, 180]; 0 for a schematic or no turn. */
+export function viewRotDeg(o: ViewTurn | null | undefined): number { let r = o && Number(o.viewRot) || 0; r = ((r % 360) + 360) % 360; if (r > 180) r -= 360; return Math.abs(r) < 1e-9 ? 0 : r; }
+/**
+ * Document mm → view mm (what the canvas scales and pans): KiCad's flip (X mirrored about the board centre), then
+ * ours, the view turned counter-clockwise on screen about viewRotAt.  The identity with neither.
+ */
+export function viewMatrix(doc: { bbox?: Box | null } | null | undefined, o: ViewTurn | null | undefined): Mat {
+  let m: Mat = o && o.flip ? [-1, 0, 0, 1, 2 * flipCentre(doc), 0] : [1, 0, 0, 1, 0, 0];
+  const deg = viewRotDeg(o); if (!deg) return m;
+  const b = doc && doc.bbox, at = o!.viewRotAt && o!.viewRotAt.length === 2 ? o!.viewRotAt : b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [0, 0];
+  const a = deg * Math.PI / 180; let c = Math.cos(a), sn = Math.sin(a);
+  if (Math.abs(c) < 1e-12) c = 0; if (Math.abs(sn) < 1e-12) sn = 0;   // quarter turns stay exact (pixel-aligned strokes)
+  // counter-clockwise on a y-down screen: x' = c x + s y, y' = -s x + c y, about `at`
+  const r: Mat = [c, -sn, sn, c, at[0] - c * at[0] - sn * at[1], at[1] + sn * at[0] - c * at[1]];
+  m = matMul(r, m); return m;
+}
+/**
+ * A text's own frame composed onto a view matrix: translate to (x, y), turn by rot degrees (KiCad: counter-clockwise),
+ * mirror X when mx is -1.  For a diagonal base this is the old base[0] * cos … form.
+ */
+export function localMat(base: readonly number[], x: number, y: number, rot: number, mx: number): Mat {
+  const a = -(rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+  return matMul(base, [c * mx, sn * mx, -sn, c, x, y]);
+}
+/** localMat from an angle's cosine and sine already worked out (the text painters' c, sn), as setTransform's arguments. */
+export function localMatC(base: readonly number[], c: number, sn: number, mx: number, x: number, y: number): [number, number, number, number, number, number] {
+  const m = matMul(base, [c * mx, sn * mx, -sn, c, x, y]); return [m[0], m[1], m[2], m[3], m[4], m[5]];
+}
+/** Device px per mm of a view matrix (its uniform scale). */
+export function matScale(m: readonly number[]): number { return Math.hypot(m[0], m[1]) || 1e-9; }
+/**
+ * A label centred both ways kept readable on screen (net names, pad labels): un-mirrored when the view mirrors it,
+ * and turned half round when it would read right to left or downwards.  Returns the rot and mirror to draw with.
+ */
+export function uprightLabel(base: readonly number[], rot: number, mirror: boolean): { rot: number; mirror: boolean } {
+  let mx = mirror ? -1 : 1;
+  const L0 = localMat(base, 0, 0, rot, mx);
+  if (L0[0] * L0[3] - L0[1] * L0[2] < 0) mx = -mx;   // the view mirrors it: draw it mirrored back
+  const L = localMat(base, 0, 0, rot, mx);
+  // the text's reading direction on screen; a right-to-left run, or one straight down, turns half round
+  if (L[0] < -1e-9 || (Math.abs(L[0]) <= 1e-9 && L[1] > 0)) rot += 180;
+  return { rot, mirror: mx < 0 };
+}
 
 /** Canvas factory for offscreen work (zone previews, renderPng); replace KiCadCanvas.createCanvas to inject one (tests). */
 export function defaultCreateCanvas(w: number, h: number): AnyCanvas | null {
@@ -305,21 +359,141 @@ export function viaSpans(pair: string[], cu: string) {
   if (isNaN(a) || isNaN(b) || isNaN(c)) return true;
   return c >= Math.min(a, b) && c <= Math.max(a, b);
 }
+/** Points on a copper shape's outline (and its centre), for the touch tests of unflashedGeoms. */
+function shapeSamples(g: Geom): number[][] {
+  const out: number[][] = [];
+  if (g.t === "circle") { out.push([g.x, g.y]); for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12; out.push([g.x + g.r * Math.cos(a), g.y + g.r * Math.sin(a)]); } }
+  else if (g.t === "pad") {
+    const R = (lx: number, ly: number) => { const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [g.x + lx * c - ly * s, g.y + lx * s + ly * c]; };
+    out.push([g.x, g.y]);
+    if (g.shape === "circle") { const r = Math.max(g.w, g.h) / 2; for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12; out.push([g.x + r * Math.cos(a), g.y + r * Math.sin(a)]); } }
+    else for (let i = 0; i <= 8; i++) { const t = i / 8 - 0.5; out.push(R(t * g.w, -g.h / 2), R(t * g.w, g.h / 2), R(-g.w / 2, t * g.h), R(g.w / 2, t * g.h)); }
+  } else if (g.t === "poly") { for (const p of g.pts) out.push(p as number[]); }
+  else if (g.t === "line") out.push([g.x1, g.y1], [g.x2, g.y2]);
+  return out;
+}
+const UNFLASHED = new WeakMap<object, { key: unknown[]; set: Set<Geom> | null }>();
+/**
+ * PCB_VIA::FlashLayer / PAD::FlashLayer for the layers a padstack drops where nothing connects (remove_unused_layers):
+ * the ring / pad copper geometry tagged unusedLayer that CONNECTIVITY_DATA::IsConnectedOnLayer finds nothing on — no
+ * track or arc of the net ending in it (or under its centre), no other via or pad of the net touching it on that layer
+ * (a pad of the same footprint, or two pads that both flash conditionally, do not count).  Cached while the copper is.
+ */
+export function unflashedGeoms(doc: Doc): Set<Geom> | null {
+  if (doc.type !== "pcb") return null;
+  const key: unknown[] = []; let any = false;
+  for (const it of doc.items.values()) { const k = it.kind; if (k === "segment" || k === "arc" || k === "via" || k === "footprint") { key.push(it.geom); if (it.unusedFlash) any = true; } }
+  if (!any) return null;
+  const hit = UNFLASHED.get(doc);
+  if (hit && hit.key.length === key.length && hit.key.every((k, i) => k === key[i])) return hit.set;
+  type Cu = { it: Item; g: Geom; pad?: number; cond?: boolean; b: Box | null; seen: number };
+  // candidates by layer and net in a coarse grid, so each unused-layer shape only looks at copper near it (the
+  // touch tests below can only pass where the boxes overlap; boards with tens of thousands of pads and vias were
+  // quadratic here)
+  const CELL = 2.5, grids = new Map<string, Map<number, Cu[]>>();
+  const cellKey = (cx: number, cy: number) => cx * 1048576 + cy;
+  const netOf = (g: Geom) => g.net === undefined ? 0 : g.net;
+  const add = (layer: string, c: Cu) => {
+    const gk = layer + "\u0000" + netOf(c.g); let grid = grids.get(gk); if (!grid) grids.set(gk, grid = new Map());
+    const b = c.b; if (!b) { let a = grid.get(NaN); if (!a) grid.set(NaN, a = []); a.push(c); return; }
+    const x0 = Math.floor(b[0] / CELL), x1 = Math.floor(b[2] / CELL), y0 = Math.floor(b[1] / CELL), y1 = Math.floor(b[3] / CELL);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) { let a = grid.get(NaN); if (!a) grid.set(NaN, a = []); a.push(c); return; }
+    for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) { const k = cellKey(cx, cy); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(c); }
+  };
+  const cu = (it: Item, g: Geom, pad?: number, cond?: boolean): Cu => ({ it, g, pad, cond, b: geomBox(g), seen: -1 });
+  for (const it of doc.items.values()) {
+    if (it.kind === "segment" || it.kind === "arc") { for (const g of it.geom) if (g.track) add(g.layer, cu(it, g)); }
+    else if (it.kind === "via") { for (const g of it.geom) if (g.via && !g.hole && !g.viaMask && !g.indicator && /\.Cu$/.test(g.layer)) add(g.layer, cu(it, g)); }
+    else if (it.kind === "footprint") {
+      const cond = new Set<number>(); for (const g of it.geom) if (g.pad && g.unusedLayer && g.padIndex !== undefined) cond.add(g.padIndex);
+      for (const g of it.geom) if (g.pad && !g.hole && !g.indicator && g.t !== "text" && /\.Cu$/.test(g.layer)) add(g.layer, cu(it, g, g.padIndex, g.padIndex !== undefined && cond.has(g.padIndex)));
+    }
+  }
+  let stamp = 0;
+  /** The candidates on `layer` of `net` whose boxes reach box b (each once), plus any without a box. */
+  const near = (layer: string, net: number, b: Box | null): Cu[] => {
+    const grid = grids.get(layer + "\u0000" + net); if (!grid) return [];
+    const out: Cu[] = [], s = ++stamp, E = 1e-3;
+    const push = (a: Cu[] | undefined) => { if (a) for (const c of a) if (c.seen !== s) { c.seen = s; if (!b || !c.b || (c.b[0] <= b[2] + E && c.b[2] >= b[0] - E && c.b[1] <= b[3] + E && c.b[3] >= b[1] - E)) out.push(c); } };
+    push(grid.get(NaN));
+    if (!b) { for (const [k, a] of grid) if (k === k) push(a); return out; }
+    const x0 = Math.floor((b[0] - E) / CELL), x1 = Math.floor((b[2] + E) / CELL), y0 = Math.floor((b[1] - E) / CELL), y1 = Math.floor((b[3] + E) / CELL);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) { for (const [k, a] of grid) if (k === k) push(a); return out; }
+    for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) push(grid.get(cellKey(cx, cy)));
+    return out;
+  };
+  const ends = (g: Geom): number[][] => g.t === "line" ? [[g.x1, g.y1], [g.x2, g.y2]] : g.t === "arc" ? [[g.x + g.r * Math.cos(g.a0), g.y + g.r * Math.sin(g.a0)], [g.x + g.r * Math.cos(g.a1), g.y + g.r * Math.sin(g.a1)]] : [];
+  const inShape = (g: Geom, p: number[]) => geomHit(g.fill || g.t === "pad" ? g : Object.assign({}, g, { fill: g.color || "#000" }) as Geom, p[0], p[1], 1e-6);
+  const set = new Set<Geom>();
+  for (const it of doc.items.values()) {
+    if (!it.unusedFlash) continue;
+    const isPad = it.kind === "footprint";
+    for (const g of it.geom) {
+      if (!g.unusedLayer || g.indicator || g.t === "text") continue;
+      const net = netOf(g);
+      // the pad's own shapes on this layer (a custom pad has several), or the via's ring
+      const own = isPad ? it.geom.filter((q) => q.pad && q.padIndex === g.padIndex && q.layer === g.layer && !q.hole && !q.indicator && q.t !== "text") : [g];
+      if (own.length && own[0] !== g) continue;   // the pad's first shape on the layer decides for all of them
+      const centre: number[] = g.t === "circle" || g.t === "pad" ? [g.x, g.y] : shapeSamples(g)[0] || [0, 0];
+      let ob: Box | null = [centre[0], centre[1], centre[0], centre[1]];
+      for (const q of own) { const qb = geomBox(q); if (!qb) { ob = null; break; } ob = [Math.min(ob[0], qb[0]), Math.min(ob[1], qb[1]), Math.max(ob[2], qb[2]), Math.max(ob[3], qb[3])]; }
+      const mine = (p: number[]) => own.some((q) => inShape(q, p));
+      let connected = false;
+      for (const c of near(g.layer, net, ob)) {
+        if (c.it === it) continue;
+        if (c.g.track) {
+          if (ends(c.g).some(mine) || geomHit(c.g, centre[0], centre[1], 0)) { connected = true; break; }
+          continue;
+        }
+        if (isPad && c.cond) continue;   // both pads flash conditionally
+        // a via or pad of the net touching this one on the layer (ItemsTouchOnLayer)
+        if (shapeSamples(c.g).some(mine) || own.some((q) => shapeSamples(q).some((p) => inShape(c.g, p)))) { connected = true; break; }
+      }
+      if (!connected) for (const q of own) set.add(q);
+    }
+  }
+  const out = set.size ? set : null;
+  UNFLASHED.set(doc, { key, set: out });
+  return out;
+}
+/** Whether a via item flashes copper on `layer` (PCB_VIA::FlashLayer), for the clearance outlines: false where it spans no copper there. */
+export function viaFlashesOn(doc: Doc, it: Item, layer: string): boolean {
+  const ring = it.geom.find((g) => g.via && !g.hole && !g.viaMask && !g.indicator && g.layer === layer);
+  if (!ring) return false;
+  const un = unflashedGeoms(doc); return !(un && un.has(ring));
+}
+/** Per frame: the unflashed pad shapes drawn as outlines (a selected pad), and whether a via label shows its net name. */
+const UNFLASHED_OUTLINE = new Set<Geom>(), VIA_NAME_NETS = new Map<Geom, boolean>();
 export const BUCKETS = new Map<number, Geom[]>(), NAME_BUCKETS = new Map<number, Geom[]>(), SEL_BUCKETS = new Map<number, Geom[]>();
    // z → geometry, reused frame to frame (cleared, never reallocated)
 export const ZS: number[] = [];
 
+/** While a traced pass buckets its items (opts.trace): the item each record came from. */
+let OWNER: Map<Geom, string> | null = null, curOwner = "";
+const TRACE_OWNERS = new Map<Geom, string>();
+function put(map: Map<number, Geom[]>, z: number, g: Geom): void { bucket(map, z).push(g); if (OWNER) OWNER.set(g, curOwner); }
 export function bucket(map: Map<number, Geom[]>, z: number): Geom[] { let arr = map.get(z); if (!arr) { arr = []; map.set(z, arr); } return arr; }
 
 /**
- * The board's object colours from the user's colour theme (Appearance > Objects swatches): ratsnest, drcWarnings,
- * drcErrors, drcExclusions, anchors, boardArea, drawingSheet, grid.  Set for each render; missing keys keep the defaults.
+ * The board's object colours from the live colour theme (Appearance > Objects swatches): ratsnest, drcWarnings,
+ * drcErrors, drcExclusions, anchors, boardArea, drawingSheet, grid; opts.objectColors wins.  Set for each render.
  */
 let OC: Record<string, string | undefined> = {};
+let ocStamp = -1, ocTheme: Record<string, string> = {};
+/** The Objects rows' colours of the live board theme (PCB_RENDER_SETTINGS::m_layerColors of their GAL layers). */
+function themeObjectColors(): Record<string, string> {
+  if (ocStamp !== boardThemeStamp()) {
+    ocStamp = boardThemeStamp();
+    ocTheme = { ratsnest: boardColor("ratsnest"), drcWarnings: boardColor("drc_warning"), drcErrors: boardColor("drc_error"), drcExclusions: boardColor("drc_exclusion"),
+      anchors: boardColor("anchor"), boardArea: boardColor("outline_area"), drawingSheet: boardColor("worksheet"), grid: boardColor("grid") };
+  }
+  return ocTheme;
+}
 export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | null): void {
-  OC = (opts && opts.objectColors) || {};
+  OC = doc && doc.type === "pcb" ? Object.assign({}, themeObjectColors(), (opts && opts.objectColors) || {}) : (opts && opts.objectColors) || {};
   ensureSchTheme(doc);   // geometry built under another schematic colour theme is rebuilt first
   ensureFontGeom(doc);   // and text set in a face that has arrived since is laid out with its metrics
+  ensureHatchKnockouts(doc);   // PCB_SHAPE::UpdateHatching on every draw: the knockouts of what else is on the layer
   opts = opts || {}; const hidden = opts.hidden || new Set();
   const isPcb = doc.type === "pcb";
   setOverbarHeight(isPcb ? 1.23 : schFormat.overbarHeight);   // the board's KIFONT::METRICS are the defaults
@@ -328,14 +502,30 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   // hidden fields: pcbnew's hidden texts (showHiddenText), eeschema's own appearance.show_hidden_fields (LAYER_HIDDEN,
   // showHiddenFields) — two separate settings, as in KiCad
   const showHiddenText = isPcb ? !!opts.showHiddenText : !!opts.showHiddenFields, padNumbers = opts.padNumbers !== false;
+  if (!isPcb) hitPrefs.hiddenLabels = showHiddenText;
+  const forceVis = !isPcb && opts.forceVisible instanceof Set && opts.forceVisible.size ? opts.forceVisible as Set<string> : null;
   // eeschema's View-menu options: mark_sim_exclusions and show_directive_labels (both on by default)
   const noSimMarks = !isPcb && opts.markSimExclusions === false, noDirectives = !isPcb && opts.showDirectiveLabels === false;
+  if (!isPcb) {   // EESCHEMA_SETTINGS m_Selection: what the shadow passes below (and the overlay's) read
+    SEL_STYLE.thickness = typeof opts.selThickness === "number" ? opts.selThickness : SCH_SELECTION_THICKNESS;
+    SEL_STYLE.hlThickness = typeof opts.hlThickness === "number" ? opts.hlThickness : SCH_HIGHLIGHT_THICKNESS;
+    SEL_STYLE.fill = !!opts.selFill; SEL_STYLE.children = opts.selChildren !== false;
+  }
+  const netStyle = !isPcb && opts.schNetStyle && opts.schNetStyle.size ? opts.schNetStyle : null;
+  const ncHl = netStyle && opts.netclassHighlight ? opts.netclassHighlight : null;
+  const chainHl = !isPcb && opts.schNetChain ? opts.schNetChain : null;
+  let chainTint: Map<Geom, string> | null = null;   // SCH_PAINTER::draw( SCH_LINE ): a wire of the highlighted chain in the chain's colour
+  // PCB_PAINTER::draw( PCB_TRACK / PCB_ARC / PCB_VIA ): the copper (and a via's hole) of the highlighted chain in the chain's colour
+  const pcbChain = isPcb && opts.pcbNetChain && opts.pcbNetChain.color && opts.pcbNetChain.nets.size ? opts.pcbNetChain : null;
+  const ncPass: Geom[] | null = ncHl ? [] : null;
   const sketchPads = isPcb && !!opts.outlinePads, sketchTracks = isPcb && !!opts.outlineTracks, sketchVias = isPcb && !!opts.outlineVias;
   // PCB_PAINTER with m_sketchGraphics / m_sketchText: board and footprint graphic shapes, and texts, drawn as outlines
   const sketchGfx = isPcb && !!opts.sketchGraphics, sketchTxt = isPcb && !!opts.sketchText;
   const sketched: Set<Geom> | null = sketchGfx || sketchTxt ? new Set() : null;
   const hcLayer = isPcb && opts.highContrast && opts.activeLayer ? String(opts.activeLayer) : null;
-  const hl = opts.highlight && opts.highlight.size ? opts.highlight : null;
+  // a schematic item brightened by a cross-probe (SCH_EDIT_FRAME::FocusOnItem's SetBrightened) is drawn as the highlight is
+  const hl0 = opts.highlight && opts.highlight.size ? opts.highlight : null, schBr = !isPcb && opts.schBrightened && opts.schBrightened.size ? opts.schBrightened : null;
+  const hl = schBr ? (hl0 ? new Set<string>([...hl0, ...schBr]) : schBr) : hl0;
   const hlGeoms = hl ? new Set<Geom>() : null;   // geometry of the highlighted items
   // a net highlight names single pads as "footprintId#padIndex" (PCB_PAINTER brightens by netcode, so the
   // footprint's other pads, its mask / paste openings of other pads and its silk stay dark)
@@ -360,6 +550,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
    padNetNames = netNames && (nnMode === 1 || nnMode === 3), trackNetNames = netNames && nnMode >= 2, viaNetNames = netNames && nnMode !== 0,
    zoneFill = isPcb && !!opts.zoneFill, flip = isPcb && !!opts.flip;
   const rats = isPcb && opts.ratsnest && opts.ratsnest.length ? opts.ratsnest : null, ratsNets = opts.ratsnestNets || null;
+  const liveRats = isPcb && opts.liveRatsnest && opts.liveRatsnest.batches.length ? opts.liveRatsnest : null;
   // eeschema's show_erc_errors / show_erc_warnings (on by default) and show_erc_exclusions (off) filter the markers
   let markers = opts.markers && opts.markers.length ? opts.markers : null;
   if (markers && !isPcb) {
@@ -369,6 +560,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   const layerColors = isPcb && opts.layerColors && opts.layerColors.size ? opts.layerColors : null;
   const obj = isPcb && opts.objects ? opts.objects : null, objHide = obj && obj.hide && obj.hide.size ? obj.hide : null, objAlpha = obj && obj.opacity ? obj.opacity : null;
   const hcHide = !!opts.inactiveHide;
+  const viaTH = isPcb && !!opts.viaColorForTHPads;
   const hcCu = hcLayer ? (/\.Cu$/.test(hcLayer) ? hcLayer : /^F\./.test(hcLayer) ? "F.Cu" : /^B\./.test(hcLayer) ? "B.Cu" : null) : null;
   // PCB_RENDER_SETTINGS::m_hiContrastFactor = 1 − hicontrast_dimming_factor: an inactive layer's colour is mixed with the
   // background at that factor (Edge.Cuts at 0.3 at least, and still drawn in the Hide mode)
@@ -379,7 +571,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   // PCB_RENDER_SETTINGS::GetColor in group edit mode: what is outside the entered group (and not selected) fades to
   // the Outside Group opacity
   const entered = isPcb && opts.enteredGroup && opts.enteredGroup.size ? opts.enteredGroup : null;
-  const outsideOp = entered ? (typeof opts.outsideGroupOpacity === "number" ? opts.outsideGroupOpacity : obj && obj.opacity && typeof obj.opacity.outsideGroup === "number" ? obj.opacity.outsideGroup : 0.2) : 1;
+  const outsideOp = entered ? (typeof opts.outsideGroupOpacity === "number" ? opts.outsideGroupOpacity : obj && obj.opacity && typeof obj.opacity.outsideGroup === "number" ? obj.opacity.outsideGroup : 1) : 1;
   const outsideGeoms = entered && outsideOp < 1 ? new Set<Geom>() : null;
   // PCB_RENDER_SETTINGS::GetColor: a zone's colour alpha times m_zoneOpacity ("board.opacity.zones", 0.6 by default);
   // the Appearance ▸ Objects ▸ Zones slider sets it outright
@@ -388,9 +580,13 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   const trackA = objAlpha && typeof objAlpha.tracks === "number" ? Math.max(0, Math.min(1, objAlpha.tracks)) : 1;
   // PCB_RENDER_SETTINGS::LoadColors: a board layer colour is drawn with an alpha of 0.2 at least ("if the alpha
   // channel is too small, the layer is not visible"); the stored colour keeps what the user set
-  const layerDraw = layerColors ? new Map<string, string>() : null;
+  // the live theme's board layer colours (PCB_RENDER_SETTINGS::LoadColors, already clamped), then the caller's
+  const themeLayers = isPcb ? boardLayerOverrides() : null;
+  const layerDraw = layerColors || themeLayers ? new Map<string, string>(themeLayers || []) : null;
   if (layerColors) for (const [k, c] of layerColors) layerDraw!.set(k, minLayerAlpha(c));
   const itemColors = isPcb && opts.itemColors && opts.itemColors.size ? opts.itemColors : null, tint = itemColors ? new Map<Geom, string>() : null;
+  // ours: a net's track pattern (stripes, dashes or dots over the track, Appearance > Nets), by item id
+  const netPatterns = isPcb && opts.netPatterns && opts.netPatterns.size ? opts.netPatterns : null, stripes = netPatterns ? new Map<Geom, string>() : null;
   const W = ctx.canvas.width, H = ctx.canvas.height, dpr = view.dpr || 1;
   const s = view.ppm * view.zoom * dpr;                 // device px per mm
   const sCss = view.ppm * view.zoom;                    // css px per mm (KiCad's LOD rules work in logical pixels)
@@ -399,23 +595,34 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   // pixels drawn there are the full render's, the rest of the canvas is left alone
   const region = opts.region || null;
   if (region) { ctx.save(); ctx.beginPath(); ctx.rect(region[0], region[1], region[2] - region[0], region[3] - region[1]); ctx.clip(); }
-  const bg = opts.background === undefined ? (doc.type === "sch" ? SCH.bg : PCB_BG) : opts.background;
+  const bg = opts.background === undefined ? (doc.type === "sch" ? SCH.bg : boardColor("background")) : opts.background;
+  const pcbBg = boardColor("background");   // LAYER_PCB_BACKGROUND of the live theme
+  // LAYER_VIA_HOLES, LAYER_NON_PLATEDHOLES and the plated holes' background (LAYER_PAD_PLATEDHOLES = LAYER_PCB_BACKGROUND;
+  // a pad's plating ring is painted in the via hole colour) of the live theme, by the KiCad Default colour they are built in
+  const holeMap = isPcb ? new Map<string, string>([[VIA_HOLE, boardColor("via_hole")], [NPTH, boardColor("plated_hole")], [PCB_BG, pcbBg]]) : null;
   if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); } else if (!opts.overlay && typeof ctx.clearRect === "function") ctx.clearRect(0, 0, W, H);
   const tx = view.panX * dpr - view.x0 * s, ty = view.panY * dpr - view.y0 * s;
-  // base transform (document mm → device px); the flipped view mirrors X about the board centre
-  const cx = flip ? flipCentre(doc) : 0;
-  const A = flip ? -s : s, E = flip ? tx + 2 * cx * s : tx;
-  ctx.setTransform(A, 0, 0, s, E, ty);
-  const dx0 = -E / A, dx1 = (W - E) / A;
-  const fx0 = Math.min(dx0, dx1), fx1 = Math.max(dx0, dx1), fy0 = -ty / s, fy1 = fy0 + H / s;   // visible mm rect
+  // base transform (document mm → device px): the view's own turn (the flipped view mirrors X about the board
+  // centre; ours turns it) and then the scale and pan
+  const turn = isPcb ? viewMatrix(doc, { flip, viewRot: opts.viewRot, viewRotAt: opts.viewRotAt }) : [1, 0, 0, 1, 0, 0];
+  const VM = matMul([s, 0, 0, s, tx, ty], turn), VI = matInv(VM);
+  ctx.setTransform(VM[0], VM[1], VM[2], VM[3], VM[4], VM[5]);
+  if (opts.trace) opts.trace(-1e9, 0, "", true);
+  // a device-px rectangle as the document box around it (the visible rect, a repainted region)
+  const docBox = (x0: number, y0: number, x1: number, y1: number): number[] => {
+    const c = [matApply(VI, x0, y0), matApply(VI, x1, y0), matApply(VI, x0, y1), matApply(VI, x1, y1)];
+    return [Math.min(c[0][0], c[1][0], c[2][0], c[3][0]), Math.min(c[0][1], c[1][1], c[2][1], c[3][1]), Math.max(c[0][0], c[1][0], c[2][0], c[3][0]), Math.max(c[0][1], c[1][1], c[2][1], c[3][1])];
+  };
+  const [fx0, fy0, fx1, fy1] = docBox(0, 0, W, H);   // visible mm rect
   // the rect geometry is culled against: the visible one, or the repainted region (plus a margin for strokes
   // and labels that reach into it from outside)
   let vx0 = fx0, vx1 = fx1, vy0 = fy0, vy1 = fy1;
   if (region) {
-    const m = 48, rx0 = (region[0] - m - E) / A, rx1 = (region[2] + m - E) / A;
-    vx0 = Math.max(fx0, Math.min(rx0, rx1)); vx1 = Math.min(fx1, Math.max(rx0, rx1));
-    vy0 = Math.max(fy0, (region[1] - m - ty) / s); vy1 = Math.min(fy1, (region[3] + m - ty) / s);
+    const m = 48, rb = docBox(region[0] - m, region[1] - m, region[2] + m, region[3] + m);
+    vx0 = Math.max(fx0, rb[0]); vx1 = Math.min(fx1, rb[2]);
+    vy0 = Math.max(fy0, rb[1]); vy1 = Math.min(fy1, rb[3]);
   }
+  const setVM = () => ctx.setTransform(VM[0], VM[1], VM[2], VM[3], VM[4], VM[5]);
   // grid: GAL::DrawGrid.  The pitch is multiplied by the coarse tick (10; 2 with Show major grid off) until grid
   // marks are more than grid.min_spacing (10 px; 20 for small crosses) apart; every 10th row / column of the drawn
   // grid is major (none with Show major grid off): twice the dot size, line width or cross size.  Styles: "dots" (KiCad's default), "lines", "crosses".
@@ -426,18 +633,20 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
     const style = opts.gridStyle === "lines" || opts.gridStyle === "crosses" ? opts.gridStyle : "dots";
     const minSpacing = (opts.gridMinSpacing! > 0 ? opts.gridMinSpacing! : GRID_MIN_SPACING) * (style === "crosses" ? 2 : 1) / sCss;
     // GAL::updatedGalDisplayOptions: m_gridTick is 10, or 0 with Show major grid off, and AutoSparsePitch then thins by 2
-    const tick = gridTick(opts), pitch = autoSparsePitch(opts.grid!, tick, minSpacing);
+    // GAL::gridLattice: X and Y thin out by the one factor the smaller pitch needs, which keeps the cells' shape
+    const tick = gridTick(opts), gpx = opts.grid!, gpy = opts.gridY! > 0 ? opts.gridY! : gpx, minPitch = Math.min(gpx, gpy);
+    const sparse = autoSparsePitch(minPitch, tick, minSpacing) / minPitch, pitch = gpx * sparse, pitchY = gpy * sparse;
     const go = opts.gridOrigin || [0, 0], gx = go[0], gy = go[1];   // BOARD_DESIGN_SETTINGS::m_GridOrigin: the grid is laid out from it
-    const i0 = Math.floor((vx0 - gx) / pitch), i1 = Math.ceil((vx1 - gx) / pitch), j0 = Math.floor((vy0 - gy) / pitch), j1 = Math.ceil((vy1 - gy) / pitch);
+    const i0 = Math.floor((vx0 - gx) / pitch), i1 = Math.ceil((vx1 - gx) / pitch), j0 = Math.floor((vy0 - gy) / pitchY), j1 = Math.ceil((vy1 - gy) / pitchY);
     const px1 = gridMinorPx(opts, dpr) / s;   // GAL::gridMinorLineWidth
     const isMajor = (n: number): boolean => tick > 0 && n % tick === 0;
-    const gridColor = opts.gridColor || (isPcb ? OC.grid || PCB_GRID : SCH.grid);
-    if ((Math.ceil((fx1 - gx) / pitch) - Math.floor((fx0 - gx) / pitch)) * (Math.ceil((fy1 - gy) / pitch) - Math.floor((fy0 - gy) / pitch)) < 400000) {   // the whole view's count, region or not
+    const gridColor = opts.gridColor || (isPcb ? OC.grid || boardColor("grid") : SCH.grid);
+    if ((Math.ceil((fx1 - gx) / pitch) - Math.floor((fx0 - gx) / pitch)) * (Math.ceil((fy1 - gy) / pitchY) - Math.floor((fy0 - gy) / pitchY)) < 400000) {   // the whole view's count, region or not
       if (style === "dots") {
         ctx.fillStyle = gridColor; ctx.beginPath();
         for (let i = i0; i <= i1; i++) {
           const wdt = isMajor(i) ? 2 * px1 : px1, x = (i * pitch + gx) - wdt / 2;
-          for (let j = j0; j <= j1; j++) { const hgt = isMajor(j) ? 2 * px1 : px1; ctx.rect(x, (j * pitch + gy) - hgt / 2, wdt, hgt); }
+          for (let j = j0; j <= j1; j++) { const hgt = isMajor(j) ? 2 * px1 : px1; ctx.rect(x, (j * pitchY + gy) - hgt / 2, wdt, hgt); }
         }
         ctx.fill();
       } else if (style === "lines") {
@@ -445,7 +654,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
         for (const major of [false, true]) {
           ctx.lineWidth = major ? 2 * px1 : px1; ctx.beginPath();
           for (let i = i0; i <= i1; i++) if ((isMajor(i)) === major) { ctx.moveTo((i * pitch + gx), vy0); ctx.lineTo((i * pitch + gx), vy1); }
-          for (let j = j0; j <= j1; j++) if ((isMajor(j)) === major) { ctx.moveTo(vx0, (j * pitch + gy)); ctx.lineTo(vx1, (j * pitch + gy)); }
+          for (let j = j0; j <= j1; j++) if ((isMajor(j)) === major) { ctx.moveTo(vx0, (j * pitchY + gy)); ctx.lineTo(vx1, (j * pitchY + gy)); }
           ctx.stroke();
         }
       } else {
@@ -454,7 +663,7 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
           const wdt = major ? 2 * px1 : px1, len = 2 * wdt; ctx.lineWidth = wdt; ctx.beginPath();
           for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
             if ((isMajor(i) && isMajor(j)) !== major) continue;
-            const x = (i * pitch + gx), y = (j * pitch + gy); ctx.moveTo(x - len, y); ctx.lineTo(x + len, y); ctx.moveTo(x, y - len); ctx.lineTo(x, y + len);
+            const x = (i * pitch + gx), y = (j * pitchY + gy); ctx.moveTo(x - len, y); ctx.lineTo(x + len, y); ctx.moveTo(x, y - len); ctx.lineTo(x, y + len);
           }
           ctx.stroke();
         }
@@ -462,23 +671,25 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
     }
   }
   if (gridClaims.length) ctx.restore();
-  // GAL::DrawGrid draws the axes before it looks at the grid's visibility: one grid line wide, through 0,0
+  // GAL::DrawGrid draws the axes before it looks at the grid's visibility: one minor grid line wide (gridMinorLineWidth,
+  // so Grid thickness widens them too), through 0,0
   if (opts.gridAxes) {
-    const px1 = Math.max(1, dpr) / s;
-    ctx.strokeStyle = opts.gridAxesColor || (isPcb ? PCB_GRID_AXES : SCH.gridAxes); ctx.lineWidth = px1; ctx.lineCap = "butt"; ctx.beginPath();
+    const px1 = gridMinorPx(opts, dpr) / s;
+    ctx.strokeStyle = opts.gridAxesColor || (isPcb ? boardColor("grid_axes") : SCH.gridAxes); ctx.lineWidth = px1; ctx.lineCap = "butt"; ctx.beginPath();
     if (vy0 <= 0 && vy1 >= 0) { ctx.moveTo(vx0, 0); ctx.lineTo(vx1, 0); }
     if (vx0 <= 0 && vx1 >= 0) { ctx.moveTo(0, vy0); ctx.lineTo(0, vy1); }
     ctx.stroke();
   }
   // PCB_GRID_ITEMs (LAYER_SUBGRIDS): the custom routing / placement grids, over the background grid and its axes
-  if (isPcb && opts.subgrids !== false) drawGridItems(ctx, doc, opts, s, dpr, sCss, [vx0, vy0, vx1, vy1], bg || PCB_BG);
+  if (isPcb && opts.subgrids !== false) drawGridItems(ctx, doc, opts, s, dpr, sCss, [vx0, vy0, vx1, vy1], bg || pcbBg);
   // the drawing sheet (frame, tick band, title block) and, above it, the page outline.  Under the
   // flipped board view KiCad mirrors the sheet back about the page — "Draw the title block normally
   // even if the view is flipped" (ds_proxy_view_item.cpp:114-128) — so it is drawn unflipped here.
   if (opts.frame !== false && !(doc as { fpEditor?: boolean }).fpEditor) {   // the Footprint Editor has no drawing sheet
-    if (flip) ctx.setTransform(s, 0, 0, s, tx, ty);
+    // (the turned view turns the sheet with the board)
+    if (flip) { const sm = matMul([s, 0, 0, s, tx, ty], viewMatrix(doc, { viewRot: opts.viewRot, viewRotAt: opts.viewRotAt })); ctx.setTransform(sm[0], sm[1], sm[2], sm[3], sm[4], sm[5]); }
     drawDrawingSheet(ctx, doc, s, Math.max(1, dpr) / s, opts.pageLimits !== false);
-    if (flip) ctx.setTransform(A, 0, 0, s, E, ty);
+    if (flip) setVM();
   }
   // LAYER_BOARD_OUTLINE_AREA (Board Area Shadow, off by default): the board outline filled, under the board items
   if (isPcb && opts.boardArea && opts.boardArea.length) {
@@ -505,8 +716,11 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
     if (v === undefined) { v = layer === "holes" ? TOP_Z : layer === act ? (actCu ? TOP_Z : 2 * TOP_Z) : actSide && layer && layer.indexOf(actSide) === 0 ? TOP_Z : 0; TOP_CACHE.set(layer, v); }
     return v;
   };
-  const zOf = (g: Geom) => { const z = g.z === undefined ? 0 : g.z; return isPcb ? z + topOf(z >= zHoles0 && z < zHoles0 + 10 ? "holes" : g.layer) : z; };
-  const zHoles = zHoles0 + topOf("holes"), zRats = zHoles + 2, zViaName = zHoles + 1.5;
+  // GAL_LAYER_ORDER: the pad and via net names over every board layer (Dwgs.User the highest), on top with the holes
+  const zNames0 = isPcb ? pcbZ("Dwgs.User") + 20 : Infinity;
+  const zOf = (g: Geom) => { const z = g.z === undefined ? 0 : g.z; return isPcb ? z + topOf((z >= zHoles0 && z < zHoles0 + 10) || z >= zNames0 ? "holes" : g.layer) : z; };
+  // the ratsnest, then the anchors, the via stitching and the locked-item shadow, just over the holes
+  const zHoles = zHoles0 + topOf("holes"), zRats = zHoles + 2, zObj = zHoles + 1.8, zViaName = zNames0 + topOf("holes");
   // the schematic selection: SCH_SELECTION_TOOL::highlight hides a selected item from its own layers and draws it
   // from the selection VIEW_GROUP (LAYER_SELECT_OVERLAY), over every unselected item; so its geometry is bucketed
   // apart and drawn after the rest, its selection shadow first.  "id#pin:N" / "id#field:Name" lift that part alone.
@@ -524,57 +738,153 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   for (const arr of SEL_BUCKETS.values()) arr.length = 0;
   // SCH_PAINTER::draw( SCH_TEXT ): a label with a bus connection (HasBusConnection) takes the bus colour
   const busLabels = isPcb ? null : busConnectedLabels(doc);
+  // CONNECTION_GRAPH: a junction on a bus is on LAYER_BUS_JUNCTION
+  const busJcts = isPcb ? null : busJunctions(doc);
+  const areaOnly = noDirectives ? directiveOnlyAreas(doc) : null;
   let schTint: Map<Geom, string> | null = null;
   const cullM = 4 * Math.max(1, dpr) / s + 0.1; const cx0 = vx0 - cullM, cx1 = vx1 + cullM, cy0 = vy0 - cullM, cy1 = vy1 + cullM;   // per-geometry cull rect: the view plus 4 px
-  for (const it of doc.items.values()) {
+  // the copper a padstack does not flash (remove_unused_layers); high contrast takes the hole layers along only for a
+  // copper active layer (PCB_DRAW_PANEL_GAL::SetHighContrastLayer)
+  const unflashed = isPcb ? unflashedGeoms(doc) : null, holesActive = !!hcLayer && /\.Cu$/.test(hcLayer);
+  UNFLASHED_OUTLINE.clear(); VIA_NAME_NETS.clear();
+  const fpEd = !!(doc as { fpEditor?: boolean }).fpEditor;
+  // PAD::ViewGetLOD for the hole layers: some physical layer (copper, F/B Adhes, Paste, SilkS, Mask) shown
+  let physVis = !isPcb;
+  if (isPcb) for (const l of doc.layers.keys()) if ((/\.Cu$/.test(l) || /^[FB]\.(Adhes|Paste|SilkS|Mask)$/.test(l)) && !hidden.has(l)) { physVis = true; break; }
+  // ours: draw order within a layer (canvas/draw-order.ts), items of a rank in file order
+  const drawOrder = isPcb && opts.drawOrder && opts.drawOrder.size ? opts.drawOrder : null;
+  const trace = opts.trace || null, noDark = !!trace && !!opts.highlightNoDark;
+  OWNER = trace ? TRACE_OWNERS : null; if (OWNER) OWNER.clear();
+  for (const it of drawOrder ? orderedItems(doc.items.values(), drawOrder) : doc.items.values()) {
     if ((ids && !ids.has(it.id)) || (skip && skip.has(it.id))) continue;
     const b = it.bbox; if (b && (b[2] < vx0 || b[0] > vx1 || b[3] < vy0 || b[1] > vy1)) continue;
+    curOwner = it.id;
     const isHl = hl ? hl.has(it.id) : false;
     const lift = selWhole ? selWhole.has(it.id) : false, liftParts = selParts ? selParts.get(it.id) || null : null;
-    if (noDirectives && it.kind === "directive_label" && !lift) continue;   // SCH_PAINTER: unless it is selected
+    // SCH_PAINTER: a directive label is not drawn with show_directive_labels off unless it is selected, nor is a
+    // rule area that only carries directive labels (IsDirectiveLabelOnlyArea)
+    if (noDirectives && !lift && (it.kind === "directive_label" || it.kind === "netclass_flag" || (it.kind === "rule_area" && areaOnly!.has(it.id)))) continue;
     const busTint = busLabels && busLabels.has(it.id);
+    const busJct = !!busJcts && busJcts.has(it.id);
+    const ns = netStyle && NET_STYLED_KINDS.has(it.kind) ? netStyle.get(it.id) : undefined;
     const padHl = !isHl && hlPadFps && hlPadFps.has(it.id) ? it.id + "#" : null;   // highlighted pads of this footprint
     const isSel = selPcb ? selPcb.has(it.id) : false;
     const padSel = !isSel && selPadFps && selPadFps.has(it.id) ? it.id + "#" : null;
     const itemTint = itemColors ? itemColors.get(it.id) : null;
-    const isFp = objHide && it.kind === "footprint";
-    if (isFp && objHide.has(it.layer && /^B\./.test(it.layer) ? "fpBack" : "fpFront")) continue;
+    const itemPattern = netPatterns ? netPatterns.get(it.id) : null;
+    const isFp = it.kind === "footprint";
+    // PCB_SHAPE / PCB_TEXT / PAD / ZONE::ViewGetLOD: each child of a footprint checks LAYER_FOOTPRINTS_FR / _BK for its own
+    // side (a pad on both sides stays while either is shown; a child on no side takes the footprint's)
+    const fpBackHid = !!objHide && isFp && objHide.has("fpBack"), fpFrontHid = !!objHide && isFp && objHide.has("fpFront");
+    const fpSideB = !!it.layer && /^B\./.test(it.layer);
+    // PCB_FIELD::ViewGetLOD: the fields of a selected footprint show whatever the text toggles say
+    const forceFields = isSel && isFp && opts.forceShowFields !== false;
+    // the pad layers a pad does not flash on (remove_unused_layers): "padIndex|layer"
+    let unPad: Set<string> | null = null;
+    if (unflashed && isFp && it.unusedFlash) for (const g of it.geom) if (unflashed.has(g)) (unPad || (unPad = new Set())).add(g.padIndex + "|" + g.layer);
     // an item that only partly shows (a long connector, a zone's hatch, a big footprint when zoomed in) is
     // culled geometry by geometry; the boxes are cached on the geometry records (rebuilt with the item)
     // PCB_VIA::ViewGetLOD: in high contrast a blind / buried / micro via whose drill does not span the active copper
     // layer (a front / back technical layer standing for F.Cu / B.Cu) is not drawn at all
     if (hcCu && it.kind === "via" && it.geom.length && it.geom[0].viaLayers && it.geom[0].viaType !== "through" && !viaSpans(it.geom[0].viaLayers, hcCu)) continue;
     const partial = !zoneFill && b && it.geom.length > 6 && (b[0] < cx0 || b[2] > cx1 || b[1] < cy0 || b[3] > cy1);
-    for (const g of it.geom) {
+    for (let g of it.geom) {
       if (partial && g.t !== "image") {
         const bb = g._bb === undefined ? (g._bb = geomBox(g)) : g._bb;
         if (bb && (bb[2] < cx0 || bb[0] > cx1 || bb[3] < cy0 || bb[1] > cy1)) continue;
       }
+      const isField = forceFields && g.field !== undefined && g.t === "text";
+      if ((fpFrontHid || fpBackHid) && !isField) {
+        if (g.padFront !== undefined || g.padBack !== undefined) {
+          const f = !!g.padFront, bk = !!g.padBack;
+          if ((f && !bk && fpFrontHid) || (bk && !f && fpBackHid) || (f && bk && fpFrontHid && fpBackHid)) continue;
+        } else {
+          const back = /^B\./.test(g.layer) ? true : /^F\./.test(g.layer) ? false : fpSideB;
+          if (back ? fpBackHid : fpFrontHid) continue;
+        }
+      }
+      if (g.viaLabel && netNames && g.net! > 0) {
+        // PCB_VIA::ViewGetLOD( LAYER_VIA_NETNAMES ): the via must flash on a visible layer (in high contrast, the active
+        // copper layer, or the mask layer it opens); the layer pair of a blind / buried / micro via shows with the net names off
+        const name = viaNetNames ? displayNetName(doc.nets.get(g.net!)) : "";
+        const showNets = !!name, showLayers = g.viaType !== "through";
+        if ((showNets || showLayers) && !(objHide && objHide.has("vias"))) {
+          let vis = false;
+          for (const q of it.geom) {
+            if (!q.via || q.hole || q.indicator) continue;
+            if (q.viaMask) { if (hcLayer ? q.layer === hcLayer : !hidden.has(q.layer)) { vis = true; break; } continue; }
+            if (unflashed && unflashed.has(q)) continue;
+            if (hcLayer ? q.layer === hcLayer : !hidden.has(q.layer)) { vis = true; break; }
+          }
+          if (vis) { VIA_NAME_NETS.set(g, showNets); put(NAME_BUCKETS, zViaName, g); if (isHl) hlGeoms!.add(g); }
+        }
+      }
       if (g.padText) {
         // PAD::ViewGetLOD (netname layer): the pad must be flashed on a visible layer (the high-contrast one in
-        // that mode) and its smaller side at least 0.5 mm at zoom 1; pad net names follow the net-names option
-        if (g.padNum ? !padNumbers : !padNetNames) continue;
+        // that mode) and its smaller side at least 0.5 mm at zoom 1; pad numbers and net names each follow their
+        // option, the "x" / "*" of a no-net / no-connect pad shows whatever the net-name mode, laid out on one or two
+        // lines by what shows (PCB_PAINTER::draw( PAD, netname layer ))
+        if (!padLabelShown(g, padNumbers, padNetNames)) continue;
         if ((g as TextGeom).padMin! * sCss < PAD_NETNAME_MM * PX_PER_MM_ZOOM1) continue;   // pad labels are text records with both set
         const pl = (g as TextGeom).padLayers!; let vis = false;
-        if (hcLayer) vis = pl.indexOf(hcLayer) >= 0; else for (let i = 0; i < pl.length; i++) if (!hidden.has(pl[i])) { vis = true; break; }
+        const pi = g.labelPad === undefined ? g.padIndex : g.labelPad;
+        for (let i = 0; i < pl.length; i++) {
+          if (unPad && unPad.has(pi + "|" + pl[i])) continue;
+          if (hcLayer ? pl[i] === hcLayer : !hidden.has(pl[i])) { vis = true; break; }
+        }
         if (!vis) continue;
       } else {
-        if (hidden.has(g.layer) || (zoneOutline && g.zoneFill)) continue;
-        if (hcHide && hcLayer && g.layer !== hcLayer && g.layer !== "holes" && g.layer !== "Edge.Cuts") continue;   // inactive layers: Hide (Edge.Cuts is mixed, not hidden)
+        if (hidden.has(g.layer) || (zoneOutline && g.zoneFill && !g.teardrop)) continue;
+        if (hcHide && hcLayer && g.layer !== hcLayer && !(g.layer === "holes" && holesActive) && g.layer !== "Edge.Cuts") continue;   // inactive layers: Hide (Edge.Cuts is mixed, not hidden)
+        if (g.layer === "holes" && !g.indicator) {
+          // PAD / PCB_VIA::ViewGetLOD for the hole layers: a pad's (and a through via's) hole needs a visible physical
+          // layer, a blind / buried / micro via's one of the layers it crosses; a via hole under 0.25 mm at zoom 1 is not drawn
+          if (g.via) {
+            if (g.viaType && g.viaType !== "through" && g.viaSpan) { if (g.viaSpan.every((l) => hidden.has(l))) continue; }
+            else if (!physVis) continue;
+            if (g.t === "circle" || g.t === "arc") { if (2 * (g as CircleGeom).r * sCss < 0.25 * PX_PER_MM_ZOOM1) continue; }
+          } else if (!physVis) continue;
+        }
+        if (g.viaMask && g.viaSize! * sCss < 0.6 * PX_PER_MM_ZOOM1) continue;   // PCB_VIA::ViewGetLOD: mask openings under 0.6 mm at zoom 1
+      }
+      if (unflashed && unflashed.has(g)) {
+        // PCB_PAINTER: no ring where the via does not flash; a pad's shape is drawn there only when the pad is
+        // net-highlighted, a selected one as an outline
+        if (!g.pad) continue;
+        const sel = isSel || (!!padSel && selPcb!.has(padSel + g.padIndex));
+        const lit = isHl || (!!padHl && subHl(it, g));
+        if (sel && !lit) UNFLASHED_OUTLINE.add(g); else if (!lit) continue;
+      }
+      if (g.indicator && g.via && unflashed && g.layer !== "holes") {   // a post-machining mark goes with its ring
+        const ring = it.geom.find((q) => q.via && !q.hole && !q.indicator && !q.viaMask && q.layer === g.layer);
+        if (ring && unflashed.has(ring)) continue;
       }
       if (noSimMarks && g.simMarker) continue;
+      if (g.hiddenLabel && !showHiddenText) continue;   // a hidden net label: only under show_hidden_fields
       if (sketched && !g.hole && !g.zoneFill && !g.track && !g.via && !g.pad && g.padIndex === undefined && !g.padText && g.t !== "image" && (it.kind === "footprint" || it.kind === "dimension" || /^gr_|^fp_/.test(it.kind))) {
         // a dimension's text follows m_DisplayGraphicsFill like its lines (PCB_PAINTER::draw( PCB_DIMENSION_BASE ))
         if (g.dim ? sketchGfx : g.t === "text" ? sketchTxt : sketchGfx && it.kind !== "gr_text" && it.kind !== "gr_text_box") sketched.add(g);
       }
+      if (ns) {
+        // the item's effective net class: its colour, wire / bus width and line style where the item has none of its own
+        const g0 = g; g = netStyled(it, g, ns, !!ncHl);
+        if (g !== g0 && hops && hops.has(g0)) hops.set(g, hops.get(g0)!);
+        if (ncPass && g.ncColor) ncPass.push(g);
+      }
+      if (chainHl && it.kind === "wire" && !g.hole) { const cc = chainHl.wires.get(it.id); if (cc) (chainTint || (chainTint = new Map())).set(g, cc); }
       if (busTint && busPinTint(it, g)) (schTint || (schTint = new Map())).set(g, SCH.bus);
+      else if (busJct && g.t === "circle" && g.color === SCH.junction && (schFormat.overrideItemColors || !colorOf(it.node))) (schTint || (schTint = new Map())).set(g, SCH.busJunction);
       if (objHide) {
         const oc = objectClass(g);
         if (oc && objHide.has(oc)) continue;
-        if (isFp && g.t === "text" && !g.pad && (objHide.has("fpText") || (g.field === "Reference" && objHide.has("references")) || (g.field === "Value" && objHide.has("values")))) continue;
+        // a footprint text, and a text showing ${REFERENCE} / ${VALUE}, follows the References / Values rows
+        // (PCB_TEXT::ViewGetLOD); the fields of a selected footprint show anyway
+        const role = g.field === "Reference" || g.varRole === "Reference" ? "references" : g.field === "Value" || g.varRole === "Value" ? "values" : null;
+        if (g.t === "text" && !g.pad && !g.padText && !isField && ((isFp && objHide.has("fpText")) || (role && objHide.has(role)))) continue;
       }
-      const z = zOf(g);
-      bucket(lift || (liftParts && liftParts.has(g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : "")) ? SEL_BUCKETS : BUCKETS, z).push(g);
+      const z = busJct ? SCH_Z.busJunction : zOf(g);
+      put(lift || (liftParts && liftParts.has(g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : "")) ? SEL_BUCKETS : BUCKETS, z, g);
+      if (itemPattern && !g.hole && g.track && (g.t === "line" || g.t === "arc")) stripes!.set(g, itemPattern);
       if (itemTint && !g.hole && (g.track || g.via || g.zoneFill || (g.pad && g.t !== "text"))) { const tc = typeof itemTint === "string" ? itemTint : itemTint[g.padIndex!]; if (tc) tint!.set(g, tc); }
       if (isHl || (padHl && (isPcb ? g.padIndex !== undefined : true) && subHl(it, g))) hlGeoms!.add(g);
       // a pad ("footprintId#padIndex") or a footprint field ("footprintId#field:Name") selected on its own: that part alone
@@ -582,26 +892,38 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
       if (brightIds && brightIds.has(it.id)) brightGeoms!.add(g);
       if (outsideGeoms && !isSel && !entered!.has(it.id)) outsideGeoms.add(g);
       if (rollId === it.id && g.t === "text" && (!opts.rolloverGeom || opts.rolloverGeom === g)) rollGeoms!.add(g);
-      if (netNames && g.net! > 0) {
-        if (g.track && !sketchTracks) { if (trackNetNames) bucket(NAME_BUCKETS, pcbZ(g.layer) + 3.5 + topOf(g.layer)).push(g); }
-        else if (g.viaLabel) { if (viaNetNames) bucket(NAME_BUCKETS, zViaName).push(g); }
-      }
+      // PCB_PAINTER::draw( PCB_TRACK ) and draw( PCB_SHAPE ) netname layer: a board copper segment shape carries its net name like a track
+      if (netNames && g.net! > 0 && ((g.track && !sketchTracks) || (g.netSeg && !fpEd)) && trackNetNames) put(NAME_BUCKETS, pcbZ(g.layer) + 3.5 + topOf(g.layer), g);
       if (zoneFill) {
-        if (g.zoneUnfilled) previews!.push(g);
-        else if (g.track || (g.via && !g.hole && (g.viaType !== "through" || g.viaLabel)) || g.npth || (g.pad && !g.hole && g.t !== "text")) obstacles!.push(g);   // a through via cuts every layer once (its label ring stands for it)
+        if (g.zoneUnfilled) { previews!.push(g); if (OWNER) OWNER.set(g, curOwner); }
+        else if (g.track || (g.via && !g.hole && !g.viaMask && !g.indicator && (g.viaType !== "through" || g.viaLabel)) || g.npth || (g.pad && !g.hole && !g.indicator && g.t !== "text")) obstacles!.push(g);   // a through via cuts every layer once (its label ring stands for it)
       }
+    }
+    // EDA_ITEM::IsForceVisible (SCH_FIND_REPLACE_TOOL::UpdateFind on a matching hidden field): drawn as if shown
+    if (it.hiddenGeom && forceVis && !showHiddenText) for (const g of it.hiddenGeom) {
+      if (!g.hiddenText || g.field === undefined || hidden.has(g.layer) || !forceVis.has(it.id + "#field:" + g.field)) continue;
+      const fg = g.shownColor ? Object.assign({}, g, { color: g.shownColor }) : g;
+      put(lift || (liftParts && liftParts.has("field:" + g.field)) ? SEL_BUCKETS : BUCKETS, zOf(g), fg);
+      if (isHl || (padHl && subHl(it, g))) hlGeoms!.add(fg);
     }
     if (it.hiddenGeom && (showHiddenPins || showHiddenText)) for (const g of it.hiddenGeom) {
       if (hidden.has(g.layer) || (g.hiddenText ? !showHiddenText : !showHiddenPins)) continue;
+      if (g.hiddenText && g.shownColor && forceVis && g.field !== undefined && forceVis.has(it.id + "#field:" + g.field)) {
+        const fg = Object.assign({}, g, { color: g.shownColor }); put(lift || (liftParts && liftParts.has("field:" + g.field)) ? SEL_BUCKETS : BUCKETS, zOf(g), fg);
+        if (isHl || (padHl && !isPcb && subHl(it, g))) hlGeoms!.add(fg);
+        continue;
+      }
       const z = zOf(g);
-      bucket(lift || (liftParts && liftParts.has(g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : "")) ? SEL_BUCKETS : BUCKETS, z).push(g);
+      put(lift || (liftParts && liftParts.has(g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : "")) ? SEL_BUCKETS : BUCKETS, z, g);
       if (isHl || (padHl && !isPcb && subHl(it, g))) hlGeoms!.add(g);
     }
   }
   ZS.length = 0;
   for (const [z, arr] of BUCKETS) if (arr.length) ZS.push(z);
   for (const [z, arr] of NAME_BUCKETS) if (arr.length && !BUCKETS.has(z)) ZS.push(z);
-  if (rats) ZS.push(zRats);
+  if (rats || liveRats) ZS.push(zRats);
+  const objPass = !!(obj && obj.show);
+  if (objPass && ZS.indexOf(zObj) < 0) ZS.push(zObj);
   if (previews && previews.length) { previews.sort((a, b) => zOf(a) - zOf(b)); for (const g of previews) { const z = zOf(g) - 1.5 - 0.01; if (ZS.indexOf(z) < 0) ZS.push(z); } }
   ZS.sort((a, b) => a - b);
   const minW = Math.max(1, dpr) / s;
@@ -616,14 +938,14 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   const rec = !!(ctx as unknown as { __plot?: boolean }).__plot;   // a plot recorder (plot-rec.ts) reads paths, not Path2D objects
   const strokeG = (g: Geom) => { const p = rec ? null : pathOf(g); if (p) ctx.stroke(p); else { ctx.beginPath(); tracePath(ctx, g); ctx.stroke(); } };
   const fillG = (g: Geom) => { const p = rec ? null : pathOf(g); if (p) ctx.fill(p); else { ctx.beginPath(); tracePath(ctx, g); ctx.fill(); } };
-  const base = [A, 0, 0, s, E, ty]; const viewRect = [fx0, fy0, fx1, fy1];
+  const base = VM.slice(); const viewRect = [fx0, fy0, fx1, fy1];
   const dirty = () => { curStroke = curFill = null; curWidth = -1; curCap = "round"; curAlpha = -1; };
-  let ratsDone = !rats, previewIdx = 0;
+  let ratsDone = !rats && !liveRats, previewIdx = 0, ncDone = false, objDone = !objPass;
   // an unfilled zone's preview takes the colour rules of the fills (net highlight darkening, high-contrast mix)
   const previewXf = (pg: Geom): ((c: string) => string) | null => {
-    const dark = !!hl && !hlGeoms!.has(pg), lit = !!hl && hlGeoms!.has(pg), dim = !!hcLayer && pg.layer !== hcLayer && !lit && !(selGeoms && selGeoms.has(pg));
+    const dark = !!hl && !hlGeoms!.has(pg) && !noDark, lit = !!hl && hlGeoms!.has(pg), dim = !!hcLayer && pg.layer !== hcLayer && !lit && !(selGeoms && selGeoms.has(pg));
     if (!dark && !lit && !dim) return null;
-    return (c: string) => { let v = lit ? hlColor(c) : dark ? darkened(c, 1 - HL_FACTOR) : c; if (dim) v = mixColor(v, bg || PCB_BG, hcF); return v; };
+    return (c: string) => { let v = lit ? hlColor(c) : dark ? darkened(c, 1 - HL_FACTOR) : c; if (dim) v = mixColor(v, bg || pcbBg, hcF); return v; };
   };
   // selection: eeschema draws a selected item's shadow (LAYER_SELECTION_SHADOWS) under it, so the strokes stay on
   // top and only a glow shows around them; pcbnew repaints the item in its selected colour instead (drawOne)
@@ -635,31 +957,61 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
     if (lifted && (g.z || 0) < 0 && ((g.noStroke && g.fill) || g.noShadow)) alpha *= 0.5;
     const gSel = !!selGeoms && selGeoms.has(g), gHl = !!hlGeoms && hlGeoms.has(g), gBright = !!brightGeoms && brightGeoms.has(g) && !g.hole;
     // PCB_RENDER_SETTINGS::GetColor: high contrast leaves selected and net-highlighted items alone; an image cannot be mixed, its alpha drops
-    const hcDim = !!hcLayer && g.layer !== hcLayer && g.layer !== "holes" && !g.padText && !gSel && !gHl && !gBright;
+    const hcDim = !!hcLayer && g.layer !== hcLayer && !(g.layer === "holes" && holesActive) && !g.padText && !gSel && !gHl && !gBright;
     if (hcDim && g.t === "image") alpha *= hcF;
     if (g.zoneFill) alpha *= g.teardrop ? trackA : zoneA;   // PCB_RENDER_SETTINGS::GetColor: color.a *= m_zoneOpacity (m_trackOpacity for a teardrop)
     if (g.hiddenText && isPcb) alpha *= HIDDEN_TEXT_ALPHA;
     if (outsideGeoms && outsideGeoms.has(g) && !gSel) alpha *= outsideOp;
-    let color = g.color, fill = g.fill;
-    if (objAlpha && !g.zoneFill) { const oc = g.teardrop ? "tracks" : objectClass(g) || (fill && g.t !== "text" && !g.hole ? "filledShapes" : null); const oa = oc ? objAlpha[oc] : undefined; if (oa !== undefined && oa < 1) alpha *= oa; }
+    let color = g.color, fill = g.fill, wallColor: string | null = null;
+    if (g.hiddenLabel) { color = SCH.hidden; if (fill) fill = SCH.hidden; }   // LAYER_HIDDEN, as SCH_PAINTER draws an invisible SCH_TEXT
+    // the live theme over the KiCad Default colours the geometry is built in (PCB_RENDER_SETTINGS::LoadColors): the hole
+    // layers, a knockout's background ink, LAYER_POINTS and the pad labels' netname layers
+    let wall0 = g.wallColor;
+    if (holeMap) {
+      if (g.hole) {
+        if (g.pie && g.holeLayer) { const lc = layerDraw && layerDraw.get(g.holeLayer); if (lc) { color = lc; fill = lc; } }
+        else { const m = holeMap.get(color!); if (m) color = m; if (fill) fill = holeMap.get(fill) || fill; }
+        if (wall0 === HOLE_WALL) wall0 = boardColor("via_hole_walls");
+      } else if (g.padText && (color === PAD_TEXT || color === PAD_TEXT_DARK)) color = liveNetnameColor(g.padPth ? null : g.layer);
+      else if (g.point && color === POINT_COLOR) color = boardColor("points");
+      else if (color === PCB_BG) { color = pcbBg; if (fill === PCB_BG) fill = pcbBg; }
+    }
+    // the zone opacity is for the fills alone (an outline, its hatch and a rule area stay opaque); a copper graphic
+    // takes the track opacity when it is not filled (PCB_RENDER_SETTINGS::GetColor)
+    if (objAlpha && !g.zoneFill && !g.zoneOutline && !g.zoneHatch && !g.ruleArea) { const oc = g.teardrop ? "tracks" : objectClass(g) || (fill && g.t !== "text" && !g.hole ? "filledShapes" : g.gfxShape && /\.Cu$/.test(g.layer) ? "tracks" : null); const oa = oc ? objAlpha[oc] : undefined; if (oa !== undefined && oa < 1) alpha *= oa; }
     if (layerDraw && !g.hole) { const lc = layerDraw.get(g.layer); if (lc) { const def = pcbColor(g.layer); if (color === def) color = lc; if (fill === def) fill = lc; } }
-    if (netColors && g.net! > 0 && (g.track || g.via || g.pad || g.zoneFill) && !g.hole && copperZ!.indexOf(g.layer) >= 0) { const nc = netColors.get(g.net!); if (nc) { color = nc; if (fill) fill = nc; } }
-    if (tint) { const tc = tint.get(g); if (tc && copperZ!.indexOf(g.layer) >= 0) { color = tc; if (fill) fill = tc; } }
-    if (schTint) { const tc = schTint.get(g); if (tc) color = tc; }   // a label on a bus: LAYER_BUS
+    // m_UseViaColorForNormalTHPadstacks: a plated through-hole pad's copper in the via-hole colour
+    if (viaTH && g.pad && g.padType === "thru_hole" && !g.hole && !g.indicator && g.t !== "text" && copperZ!.indexOf(g.layer) >= 0) { const vh = boardColor("via_hole"); color = vh; if (fill) fill = vh; }
+    let netCol = false;   // the colour is a net colour (PCB_PAINTER's net-colour branch brightens it when selected)
+    if (netColors && g.net! > 0 && (g.track || g.via || g.pad || g.zoneFill) && !g.hole && copperZ!.indexOf(g.layer) >= 0) { const nc = netColors.get(g.net!); if (nc) { color = nc; if (fill) fill = nc; netCol = true; } }
+    if (tint) { const tc = tint.get(g); if (tc && copperZ!.indexOf(g.layer) >= 0) { color = tc; if (fill) fill = tc; netCol = true; } }
+    if (schTint) { const tc = schTint.get(g); if (tc) { color = tc; if (fill && g.t === "circle") fill = tc; } }   // a label on a bus: LAYER_BUS; a junction on one: LAYER_BUS_JUNCTION
     if (gBright) {
       // a brightened item (Clarify Selection hover, the delete tool's target): Brightened(0.5) at alpha 0.8, nothing else applies
       color = brightenedItemColor(color!); if (fill) fill = brightenedItemColor(fill); alpha = 1;
     } else {
       // board selection: the item repainted in its layer's selected colour (PCB_PAINTER::getColor), holes untouched
-      if (gSel && !g.hole) { color = selectedColor(color!); if (fill) fill = selectedColor(fill); }
+      // (m_layerColorsSel keeps the netname layers; the hole layers do take it, but not a plated hole's background);
+      // a net colour is Brightened( m_selectFactor ) instead
+      if (gSel && !g.padText && !(g.hole && color === pcbBg)) {
+        const sc = (c: string) => netCol ? brightened(c, SELECT_FACTOR) : selectedColor(c);
+        color = sc(color!); if (fill) fill = sc(fill);
+        if (wall0) wallColor = selectedColor(wall0);
+      }
       if (hl) {
-        if (gHl) { color = hlColor(color!); if (fill) fill = isPcb ? hlColor(fill) : highlightFill(g); }
+        // a selected item is never highlight-brightened (PCB_RENDER_SETTINGS::GetColor)
+        if (gHl && !gSel) { color = hlColor(color!); if (fill) fill = isPcb ? hlColor(fill) : highlightFill(g); }
         // the board darkens what the highlight leaves out toward black (m_layerColorsDark, Darkened(1 − 0.5)), opaque;
         // a selected item keeps its selection colour; an image cannot be darkened, so it fades instead (the schematic
         // dims nothing)
-        else if (isPcb) { if (g.t === "image") alpha *= HL_FACTOR; else if (!gSel) { color = darkened(color!, 1 - HL_FACTOR); if (fill) fill = darkened(fill, 1 - HL_FACTOR); } }
+        else if (isPcb && !noDark) { if (g.t === "image") alpha *= HL_FACTOR; else if (!gSel) { color = darkened(color!, 1 - HL_FACTOR); if (fill) fill = darkened(fill, 1 - HL_FACTOR); } }
       }
-      if (hcDim && g.t !== "image") { const f = g.layer === "Edge.Cuts" ? hcEdgeF : hcF, bgc = bg || PCB_BG; color = mixColor(color!, bgc, f); if (fill) fill = mixColor(fill, bgc, f); }
+      if (hcDim && g.t !== "image") { const f = g.layer === "Edge.Cuts" ? hcEdgeF : hcF, bgc = bg || pcbBg; color = mixColor(color!, bgc, f); if (fill) fill = mixColor(fill, bgc, f); }
+    }
+    if (chainTint && color) { const cc = chainTint.get(g); if (cc) { const [r, gg, b] = parseColor(cc), a = parseColor(color)[3]; color = rgba(r, gg, b, a); } }   // GetColor().WithAlpha( color.a )
+    // chainColor.WithAlpha( color.a ) on a copper layer of a track or arc, and on a via's copper and LAYER_VIA_HOLES
+    else if (pcbChain && color && g.net! > 0 && pcbChain.nets.has(g.net!) && !g.viaMask && ((g.track && !g.hole) || g.via) && (g.via && g.hole ? true : copperZ!.indexOf(g.layer) >= 0)) {
+      const [r, gg, b] = parseColor(pcbChain.color!); color = rgba(r, gg, b, parseColor(color)[3]); if (fill) fill = rgba(r, gg, b, parseColor(fill)[3]);
     }
     setAlpha(alpha);
     const t = g.t;
@@ -667,17 +1019,21 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
       // SCH_PAINTER: a rolled-over text with a link definition is drawn whole in LAYER_HOVERED, underlined
       const roll = rollGeoms !== null && rollGeoms.has(g), run = roll && opts.rolloverRun ? opts.rolloverRun : null;
       if (roll && !run) color = SCH.hovered;
-      drawText(ctx, sketched && sketched.has(g) ? Object.assign({}, g, { w: minW }) : g, s, doc.type, minW, color, base, flip, bg || PCB_BG);   // sketch text: the strokes as hairlines
+      drawText(ctx, sketched && sketched.has(g) ? Object.assign({}, g, { w: minW }) : g, s, doc.type, minW, color, base, flip, bg || pcbBg);   // sketch text: the strokes as hairlines
       if (roll && !run) drawUnderline(ctx, g, color!, minW, base);
-      else if (run && base) drawRunHover(ctx, g, run, s, doc.type, minW, base, bg || PCB_BG);
+      else if (run && base) drawRunHover(ctx, g, run, s, doc.type, minW, base, bg || pcbBg);
       curStroke = curFill = null; curWidth = -1; curCap = "round"; return;
     }
     if (t === "image") {
       const e = g.entry;
       // PCB_PAINTER: translate to the centre, rotate by -orientation, the opacity as the alpha
-      const turned = !!g.rot, faded = g.opacity != null && g.opacity < 1;
+      // SCH_PAINTER::draw( SCH_BITMAP ): a selected or brightened image keeps an alpha of at least 0.1
+      // PCB_PAINTER::draw( PCB_REFERENCE_IMAGE ): a selected or brightened image the same, framed in LAYER_ANCHOR
+      const framed = isPcb && (gSel || gBright);
+      const op = g.opacity != null && ((!isPcb && (lifted || gHl)) || framed) ? Math.max(g.opacity, 0.1) : g.opacity;
+      const turned = !!g.rot, faded = op != null && op < 1;
       if (turned || faded) ctx.save();
-      if (faded) ctx.globalAlpha *= g.opacity!;
+      if (faded) ctx.globalAlpha *= op!;
       if (turned) { const cx = g.x + g.w / 2, cy = g.y + g.h / 2; ctx.translate(cx, cy); ctx.rotate(-g.rot! * Math.PI / 180); ctx.translate(-cx, -cy); }
       if (e && e.loaded && !e.failed && e.img && typeof ctx.drawImage === "function") {
         // the decoded pixel size wins over the header estimate, keeping the centre
@@ -690,13 +1046,17 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
         ctx.beginPath(); ctx.moveTo(g.x, g.y); ctx.lineTo(g.x + g.w, g.y + g.h); ctx.moveTo(g.x + g.w, g.y); ctx.lineTo(g.x, g.y + g.h); ctx.stroke();
         ctx.setLineDash([]);
       }
+      if (framed) { const a0 = ctx.globalAlpha; ctx.globalAlpha = 1; ctx.setLineDash([]); setStroke(OC.anchors || ANCHOR_COLOR); setWidth(2 * minW); setCap("butt"); const fw = e && e.w > 0 ? e.w * g.pxMm * g.scale : g.w, fh = e && e.h > 0 ? e.h * g.pxMm * g.scale : g.h; ctx.strokeRect(g.x + (g.w - fw) / 2, g.y + (g.h - fh) / 2, fw, fh); ctx.globalAlpha = a0; }
       if (turned || faded) ctx.restore();
       return;
     }
     // LAYER_VIA_HOLEWALLS under the hole; PCB_PAINTER underpaints it filled in the outline mode too
     // (only via holes, which are circles, carry wallR)
-    if (g.wallR && ((g.wallR - (g as CircleGeom).r) * s > 0.35)) { setFill(g.wallColor!); ctx.beginPath(); ctx.arc((g as CircleGeom).x, (g as CircleGeom).y, g.wallR, 0, Math.PI * 2); ctx.fill(); }
-    if ((sketchPads && g.pad) || (sketchVias && g.via)) {   // sketch mode: the shape's outline in a hairline, nothing filled
+    if (g.wallR && ((g.wallR - (g as CircleGeom).r) * s > 0.35)) { setFill(wallColor || wall0!); ctx.beginPath(); ctx.arc((g as CircleGeom).x, (g as CircleGeom).y, g.wallR, 0, Math.PI * 2); ctx.fill(); }
+    // sketch mode: the shape's outline in a hairline, nothing filled — a via hole stays filled, an NPTH hole is outlined
+    // with the pads (PCB_PAINTER: LAYER_VIA_HOLES always fills; pads outline all but LAYER_PAD_PLATEDHOLES); a selected
+    // pad that does not flash on the layer is drawn as its outline
+    if ((sketchVias && g.via && !g.hole && !g.viaMask && !g.indicator) || (sketchPads && ((g.pad && !g.hole && !g.indicator) || g.npth)) || UNFLASHED_OUTLINE.has(g)) {
       if (t === "poly" && g.pts.length < 2) return;
       setStroke(color); setWidth(minW); setCap("butt"); strokeG(g); return;
     }
@@ -720,9 +1080,13 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
       if (fill) { setFill(fill); ctx.fillRect(g.x, g.y, g.w, g.h); }
       if (!g.noStroke) {
         setStroke(color); const lw = Math.max(g.wd || 0, minW); setWidth(lw);
-        if (g.dash) ctx.setLineDash(dashPattern(g.dashType, lw));
-        ctx.strokeRect(g.x, g.y, g.w, g.h);
-        if (g.dash) ctx.setLineDash([]);
+        if (g.dash) {
+          // SH_RECT: one SHAPE_SEGMENT per side, each dashed from its own start with round ends (stroke_params.cpp:92-123)
+          setCap("round"); ctx.setLineDash(dashPattern(g.dashType, lw));
+          const x0 = g.x, y0 = g.y, x1 = g.x + g.w, y1 = g.y + g.h;
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); ctx.moveTo(x1, y0); ctx.lineTo(x1, y1); ctx.moveTo(x1, y1); ctx.lineTo(x0, y1); ctx.moveTo(x0, y1); ctx.lineTo(x0, y0); ctx.stroke();
+          ctx.setLineDash([]);
+        } else ctx.strokeRect(g.x, g.y, g.w, g.h);
       }
       return;
     }
@@ -730,36 +1094,69 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
     if (fill) { setFill(fill); fillG(g); }
     if (g.noStroke) return;
     if (t === "line" || t === "arc" || (t === "poly" && (g.w > 0 || !fill)) || (t === "circle" && (g.w > 0 || !fill)) || (t === "pad" && !fill)) {
-      setStroke(color); const lw = Math.max(g.w, minW); setWidth(lw); setCap(g.cap || (t === "poly" || t === "line" ? "round" : "butt"));
+      // a dashed stroke: every dash and dot is its own segment with round ends (STROKE_PARAMS::Stroke), whatever the primitive
+      setStroke(color); const lw = Math.max(g.w, minW); setWidth(lw); setCap(g.dash ? "round" : g.cap || (t === "poly" || t === "line" ? "round" : "butt"));
       const hop = hops && t === "poly" ? hops.get(g) : undefined;
       if (hop) { strokeHopShape(ctx, hop, g.dash ? dashPattern(g.dashType, lw) : null); return; }   // the runs dashed, the hop arcs solid
       if (g.dash) ctx.setLineDash(dashPattern(g.dashType, lw));
-      strokeG(g);
+      if (g.dash && t === "poly" && g.dashBreaks) {
+        // each run between two breaks is its own subpath, so the dash pattern starts again there
+        const P = g.pts, n = P.length, br = g.dashBreaks, ends = g.close ? n : n - 1; ctx.beginPath();
+        for (let i = 0; i < ends; i++) { const q = P[(i + 1) % n]; if (i === 0 || br.includes(i)) ctx.moveTo(P[i][0], P[i][1]); ctx.lineTo(q[0], q[1]); }
+        ctx.stroke();
+      } else strokeG(g);
       if (g.dash) ctx.setLineDash([]);
+      const pat = stripes && (t === "line" || t === "arc") ? stripes.get(g) : undefined;
+      if (pat) strokeNetPattern(g, pat, color!, lw);
     }
+  };
+  /** A net's pattern over its track (ours): stripes across it, a dashed centre line or dots, in a colour that stands off the track's. */
+  const strokeNetPattern = (g: Geom, pat: string, base: string, lw: number) => {
+    const [r, gg, b, a] = parseColor(base), lum = (0.299 * r + 0.587 * gg + 0.114 * b) / 255;
+    setStroke(lum > 0.5 ? rgba(r * 0.35, gg * 0.35, b * 0.35, a) : rgba(r + (255 - r) * 0.65, gg + (255 - gg) * 0.65, b + (255 - b) * 0.65, a));
+    if (pat === "dots") { setWidth(lw * 0.45); setCap("round"); ctx.setLineDash([0, lw * 1.1]); }
+    else if (pat === "dashes") { setWidth(lw * 0.34); setCap("butt"); ctx.setLineDash([lw * 1.6, lw * 1.1]); }
+    else { setWidth(lw); setCap("butt"); ctx.setLineDash([lw * 0.7, lw * 0.7]); }
+    strokeG(g); ctx.setLineDash([]);
   };
   for (const z of ZS) {
     // overlay passes that sit at this depth
-    if (!ratsDone && zRats <= z) { drawRatsnest(ctx, rats!, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); ratsDone = true; dirty(); }
-    if (previews) while (previewIdx < previews.length && zOf(previews[previewIdx]) - 1.5 - 0.01 <= z) { const pg = previews[previewIdx++]; drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); dirty(); }
+    if (!objDone && zObj <= z) { if (trace) trace(z, 0, "", true); ctx.globalAlpha = 1; drawObjectOverlays(ctx, doc, obj!, opts, s, dpr, hidden, [vx0, vy0, vx1, vy1], sCss); objDone = true; dirty(); }
+    if (!ratsDone && zRats <= z) { if (trace) trace(z, 1, "", true); if (rats) drawRatsnest(ctx, rats, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); if (liveRats) drawLiveRatsnest(ctx, liveRats, s, dpr); ratsDone = true; dirty(); }
+    if (previews) while (previewIdx < previews.length && zOf(previews[previewIdx]) - 1.5 - 0.01 <= z) { const pg = previews[previewIdx++]; if (trace) trace(z, 2, OWNER!.get(pg) || "", !hl || hlGeoms!.has(pg) || !!(selGeoms && selGeoms.has(pg))); drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); dirty(); }
+    if (ncPass && ncPass.length && !ncDone && z >= SCH_Z.bus) {
+      // LAYER_NET_COLOR_HIGHLIGHT: each coloured wire, bus and bus entry stroked highlight_netclass_colors_thickness
+      // mils wider in its colour, the alpha times highlight_netclass_colors_alpha, under the lines themselves
+      ncDone = true; ctx.setLineDash([]); setCap("round");
+      for (const g of ncPass) {
+        const [r, gg, b, a] = parseColor(g.ncColor!);
+        setAlpha(1); setStroke(rgba(r, gg, b, a * ncHl!.alpha)); setWidth(Math.max(g.w || 0, minW) + ncHl!.thickness * 0.0254);
+        const hop = hops && g.t === "poly" ? hops.get(g) : undefined;
+        if (hop) strokeHopShape(ctx, hop, null); else strokeG(g);
+      }
+      dirty();
+    }
     const arr = BUCKETS.get(z);
-    if (arr) for (const g of arr) drawOne(g, false);
+    if (arr) { if (trace) for (const g of arr) { trace(z, 4, OWNER!.get(g) || "", !hl || hlGeoms!.has(g) || !!(selGeoms && selGeoms.has(g)) || !!(brightGeoms && brightGeoms.has(g))); drawOne(g, false); } else for (const g of arr) drawOne(g, false); }
     const names = NAME_BUCKETS.get(z);
     if (names && names.length) {
       for (const g of names) {
-        if (hcLayer && g.layer !== hcLayer) continue;   // PCB_TRACK::ViewGetLOD: no names on dimmed tracks
+        if (!g.viaLabel && hcLayer && g.layer !== hcLayer) continue;   // PCB_TRACK::ViewGetLOD: no names on dimmed tracks (a via label was checked when queued)
         // the netname layers darken with the rest of a net highlight (GetColor's m_layerColorsDark)
-        const dark = !!hl && !hlGeoms!.has(g);
+        const dark = !!hl && !hlGeoms!.has(g) && !noDark;
+        if (trace) trace(z, 5, OWNER!.get(g) || "", !hl || hlGeoms!.has(g));
         setAlpha(1);
-        if (g.track) drawTrackName(ctx, g, doc, s, sCss, viewRect, base, flip, dark); else drawViaName(ctx, g as ViaRingGeom, doc, s, sCss, base, flip, dark);   // the via rings that carry the label
+        if (!g.viaLabel) drawTrackName(ctx, g, doc, s, sCss, viewRect, base, flip, dark); else drawViaName(ctx, g as ViaRingGeom, doc, s, sCss, base, flip, dark, VIA_NAME_NETS.get(g) !== false);   // the via rings that carry the label
       }
       dirty();
     }
   }
-  if (!ratsDone) { drawRatsnest(ctx, rats!, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); }
-  if (previews) while (previewIdx < previews.length) { const pg = previews[previewIdx++]; drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); }
+  if (trace) trace(1e9, 1, "", true);
+  if (!ratsDone) { if (rats) drawRatsnest(ctx, rats, ratsNets, netColors, s, dpr, viewRect, opts.ratsnestThickness); if (liveRats) drawLiveRatsnest(ctx, liveRats, s, dpr); }
+  if (previews) while (previewIdx < previews.length) { const pg = previews[previewIdx++]; if (trace) trace(1e9, 2, OWNER!.get(pg) || "", !hl || hlGeoms!.has(pg) || !!(selGeoms && selGeoms.has(pg))); drawZonePreview(ctx, pg, obstacles!, base, W, H, minW, netColors, (pg.teardrop ? trackA : zoneA) / ZONE_OPACITY, previewXf(pg)); }
   ctx.globalAlpha = 1;
-  if (obj && obj.show) drawObjectOverlays(ctx, doc, obj, opts, s, dpr, hidden, [vx0, vy0, vx1, vy1]);
+  if (trace) trace(1e9, 3, "", true);
+  if (!objDone) drawObjectOverlays(ctx, doc, obj!, opts, s, dpr, hidden, [vx0, vy0, vx1, vy1], sCss);
   if (selPcb) drawUmbilicals(ctx, doc, selPcb, s, dpr);
   // the Footprint Editor's footprint sits at the origin: its anchor is the LAYER_ANCHOR cross there
   if ((doc as { fpEditor?: boolean }).fpEditor && !(obj && obj.hide && obj.hide.has("anchors"))) {
@@ -769,26 +1166,39 @@ export function render(doc: Doc, ctx: Ctx2D, view: View, opts?: RenderOpts | nul
   }
   // highlight: the brightened items get a translucent halo of the highlight colour (the schematic's LAYER_SELECTION_SHADOWS pass for brightened items)
   // (pcbnew draws no halo: a highlighted board item is only brightened)
-  if (hl && !isPcb) drawHalo(ctx, doc, skip ? new Set([...hl].filter((id) => !skip.has(id))) : hl, s, dpr, hidden, { color: hlColor, alpha: 0.15, extraPx: SCH_HIGHLIGHT_THICKNESS, strokesOnly: true });   // skipped items (drawn elsewhere) get none
+  if (hl && !isPcb) drawHalo(ctx, doc, skip ? new Set([...hl].filter((id) => !skip.has(id))) : hl, s, dpr, hidden, { color: hlColor, alpha: 0.15, extraPx: SEL_STYLE.hlThickness, strokesOnly: true });   // skipped items (drawn elsewhere) get none
+  // SCH_PAINTER::drawPin: a brightened terminal pin of the highlighted chain gets a circle at its dangling indicator
+  if (chainHl && hl && chainHl.terminals.length) {
+    ctx.save(); setVM(); ctx.globalAlpha = 1; ctx.setLineDash([]);
+    ctx.lineWidth = SEL_STYLE.hlThickness * Math.max(1, dpr) / s + SEL_STYLE.hlThickness * MIL;   // getShadowWidth( true )
+    for (const t of chainHl.terminals) {
+      if (!hl.has(t.key)) continue;
+      ctx.strokeStyle = t.color || brightened(SCH.brightened, 0.5);
+      ctx.beginPath(); ctx.arc(t.x, t.y, TARGET_PIN_RADIUS, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (isPcb && hl && opts.pcbNetChain && opts.pcbNetChain.terminals.size) drawTerminalPads(ctx, doc, opts.pcbNetChain, hidden, layerDraw, hlColor, Math.max(1, dpr) / s, VM);
   if (schSel) {
     // the selection VIEW_GROUP, over everything else, its layers in SCH_LAYER_ORDER: the backgrounds (bitmaps,
     // shape / symbol / sheet / note fills), then LAYER_SELECTION_SHADOWS, then the items' strokes, then their anchors
     const sz: number[] = []; for (const [z, arr] of SEL_BUCKETS) if (arr.length) sz.push(z);
     sz.sort((a, b) => a - b);
-    const bgZ = (z: number) => z === SCH_Z.bitmap || z === SCH_Z.sheetBg || z === SCH_Z.notesBg || z === SCH_Z.deviceBg;
-    ctx.setTransform(A, 0, 0, s, E, ty); dirty();
+    const bgZ = (z: number) => z < 0;   // LAYER_NOTES_BACKGROUND … LAYER_DRAW_BITMAPS: every layer under LAYER_SELECTION_SHADOWS
+    setVM(); dirty();
     for (const z of sz) if (bgZ(z)) for (const g of SEL_BUCKETS.get(z)!) drawOne(g, true);
-    ctx.globalAlpha = 1; ctx.setTransform(A, 0, 0, s, E, ty);
+    ctx.globalAlpha = 1; setVM();
     drawSelectionHalo(ctx, doc, schSel, s, dpr, hidden);
     drawLineEndShadows(ctx, doc, schSel, s, dpr);
     if (anchors) drawFieldAnchors(ctx, anchors, s, dpr, true);
-    ctx.setTransform(A, 0, 0, s, E, ty); dirty();
+    setVM(); dirty();
     for (const z of sz) if (!bgZ(z)) for (const g of SEL_BUCKETS.get(z)!) drawOne(g, true);
-    ctx.globalAlpha = 1; ctx.setTransform(A, 0, 0, s, E, ty);
+    ctx.globalAlpha = 1; setVM();
     if (anchors) drawFieldAnchors(ctx, anchors, s, dpr, false);   // LAYER_SCHEMATIC_ANCHOR, over the items
   }
+  if (!isPcb) drawSchGroupBoxes(ctx, doc, selWhole, opts.schEnteredGroup || null, s, dpr, base as unknown as Mat);
   // DRC / ERC markers: above everything but the selection (GAL_LAYER_ORDER: LAYER_SELECT_OVERLAY, then LAYER_DRC_*)
-  if (markers) drawMarkers(ctx, markers, doc.type, markerScale(doc.type, view), bg || (isPcb ? PCB_BG : SCH.bg), isPcb ? 0 : SCH_SELECTION_THICKNESS * Math.max(1, dpr) / s + SCH_SELECTION_THICKNESS * MIL);
+  if (markers) drawMarkers(ctx, markers, doc.type, markerScale(doc.type, view), bg || (isPcb ? pcbBg : SCH.bg), isPcb ? 0 : SEL_STYLE.thickness * Math.max(1, dpr) / s + SEL_STYLE.thickness * MIL);
   if (region) ctx.restore();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
@@ -816,6 +1226,150 @@ export function busConnectedLabels(doc: Doc): Set<string> | null {
   BUS_LABELS.set(doc, { key, ids });
   return ids;
 }
+/**
+ * CONNECTION_GRAPH::updateItemConnectivity: a junction whose point is on a bus (an end or the inside of a segment) is
+ * on LAYER_BUS_JUNCTION, any other on LAYER_JUNCTION.  Cached while the junction and bus geometry is unchanged.
+ */
+const BUS_JCTS = new WeakMap<object, { key: unknown[]; ids: Set<string> | null }>();
+export function busJunctions(doc: Doc): Set<string> | null {
+  const buses: Item[] = [], jcts: Item[] = [];
+  for (const it of doc.items.values()) if (it.kind === "bus") buses.push(it); else if (it.kind === "junction") jcts.push(it);
+  if (!buses.length || !jcts.length) return null;
+  const key: unknown[] = []; for (const it of buses) key.push(it.geom); for (const it of jcts) key.push(it.geom);
+  const hit = BUS_JCTS.get(doc);
+  if (hit && hit.key.length === key.length && hit.key.every((k, i) => k === key[i])) return hit.ids;
+  const segs: number[][] = [];
+  for (const b of buses) { const p = ptsOf(b.node); for (let i = 0; i + 1 < p.length; i++) segs.push([p[i][0], p[i][1], p[i + 1][0], p[i + 1][1]]); }
+  const ids = new Set<string>();
+  for (const j of jcts) { const [x, y] = atOf(j.node); if (segs.some((q) => onSegment(x, y, q))) ids.add(j.id); }
+  const out = ids.size ? ids : null;
+  BUS_JCTS.set(doc, { key, ids: out });
+  return out;
+}
+/** Is (x, y) on the segment [x1, y1, x2, y2] (ends included), to a schematic unit's rounding. */
+function onSegment(x: number, y: number, q: number[]): boolean {
+  const dx = q[2] - q[0], dy = q[3] - q[1], l2 = dx * dx + dy * dy, eps = 1e-4;
+  if (l2 < eps * eps) return Math.hypot(x - q[0], y - q[1]) < eps;
+  const t = ((x - q[0]) * dx + (y - q[1]) * dy) / l2; if (t < -eps || t > 1 + eps) return false;
+  return Math.abs((x - q[0]) * dy - (y - q[1]) * dx) / Math.sqrt(l2) < eps;
+}
+/**
+ * SCH_RULE_AREA::IsDirectiveLabelOnlyArea: a rule area with at least one directive label attached to its border
+ * (the label's connection point on the outline) and no DNP / exclude-from-simulation / -BOM / -board flag of its own.
+ */
+export function directiveOnlyAreas(doc: Doc): Set<string> {
+  const out = new Set<string>(), labels: number[][] = [];
+  for (const it of doc.items.values()) if (it.kind === "directive_label" || it.kind === "netclass_flag") labels.push(atOf(it.node));
+  if (!labels.length) return out;
+  for (const it of doc.items.values()) {
+    if (it.kind !== "rule_area") continue; const n = it.node;
+    if (yesNo(n, "dnp") || yesNo(n, "exclude_from_sim") || yesNo(n, "exclude_from_bom") || yesNo(n, "exclude_from_board")) continue;
+    const ib = kid(n, "in_bom"), ob = kid(n, "on_board"); if ((ib && str(ib[1]) === "no") || (ob && str(ob[1]) === "no")) continue;
+    for (const pl of kids(n, "polyline")) {
+      const p = ptsOf(pl); let on = false;
+      for (let i = 0; i < p.length && !on; i++) { const a = p[i], b = p[(i + 1) % p.length]; on = labels.some((l) => onSegment(l[0], l[1], [a[0], a[1], b[0], b[1]])); }
+      if (on) { out.add(it.id); break; }
+    }
+  }
+  return out;
+}
+
+/** The kinds that draw in their net class's style: SCH_LINE (wire, bus), SCH_BUS_ENTRY_BASE, SCH_JUNCTION and the labels. */
+const NET_STYLED_KINDS = new Set(["wire", "bus", "bus_entry", "junction", "label", "global_label", "hierarchical_label", "directive_label", "netclass_flag"]);
+const NET_STYLED = new WeakMap<Geom, { key: string; g: Geom }>();
+/**
+ * An item's geometry as its effective net class draws it, where the item has no value of its own:
+ *  - SCH_LINE::GetLineColor / GetPenWidth / GetEffectiveLineStyle and SCH_BUS_ENTRY_BASE's: the class colour, wire or
+ *    bus width and line style;
+ *  - SCH_JUNCTION::GetJunctionColor and getEffectiveShape: the class colour, a diameter of at least 1.7 x the class
+ *    wire width;
+ *  - SCH_LABEL_BASE::GetLabelColor (the text; the flag shapes ignore nets) and SCH_FIELD::GetFieldColor.
+ * With selection.highlight_netclass_colors the wires, buses, bus entries and junctions keep the layer colour and the
+ * record carries `ncColor` for the wide translucent pass (LAYER_NET_COLOR_HIGHLIGHT).  The record itself is returned
+ * when nothing changes; a changed copy is cached on it.
+ */
+export function netStyled(it: Item, g: Geom, ns: SchNetStyle, highlight: boolean): Geom {
+  const k = it.kind, n = it.node, over = schFormat.overrideItemColors;
+  const line = k === "wire" || k === "bus" || k === "bus_entry";
+  let color: string | null = null, w: number | undefined, dashType: string | null = null, r: number | undefined, ncColor: string | null = null;
+  const cls = !over && ns.color && parseColor(ns.color)[3] > 0 ? ns.color : null;
+  if (line) {
+    const st = strokeOf(n, 0), own = over ? null : st.color;
+    // highlight_netclass_colors: the line itself in the layer colour, its own or its class's colour in the wide pass
+    if (highlight) { ncColor = own || cls; if (own) color = k === "bus" ? SCH.bus : k === "wire" ? SCH.wire : SCH.busEntry; if (ncColor === (k === "bus" ? SCH.bus : SCH.wire)) ncColor = null; }
+    else if (cls && !own) color = cls;
+    if (!(st.w > 0)) w = k === "bus" ? ns.busWidth : ns.wireWidth;
+    const tN = kid(kid(n, "stroke") || [], "type"), type = tN ? str(tN[1]) : "default";
+    if (type === "default" && ns.dashType) dashType = ns.dashType;
+  } else if (k === "junction") {
+    if (g.t !== "circle") return g;
+    if (highlight) { if (!over && colorOf(n)) color = SCH.junction; }   // the layer colour, whatever the junction's own
+    else if (cls && !colorOf(n)) color = cls;
+    const d = kid(n, "diameter");
+    if (ns.wireWidth && !(d && num(d[1]) === 0.0001) && g.r * 2 < ns.wireWidth * 1.7) r = ns.wireWidth * 1.7 / 2;
+  } else if (cls && g.t === "text") {
+    // the label's own text, and its fields: each takes the class colour when its own (font (color …)) is unset
+    if (g.field) { const p = kids(n, "property").find((q) => str(q[1]) === g.field); if (p && !effectsOf(p).color && !g.hiddenText) color = cls; }
+    else if (g.layer === "Labels" && !effectsOf(n).color) color = cls;
+  }
+  if (color === null && w === undefined && dashType === null && r === undefined && ncColor === null) return g;
+  const key = `${color}|${w}|${dashType}|${r}|${ncColor}`;
+  const hit = NET_STYLED.get(g); if (hit && hit.key === key) return hit.g;
+  const c = Object.assign({}, g) as Geom & { fill?: string | null; r?: number; dash?: boolean; dashType?: string; _bb?: unknown };
+  c._bb = undefined;
+  if (color !== null) { if (c.fill && c.fill === c.color) c.fill = color; c.color = color; }
+  if (w !== undefined && w > 0) c.w = w;
+  if (dashType) { c.dash = true; c.dashType = dashType; }
+  if (r !== undefined) c.r = r;
+  if (ncColor) c.ncColor = ncColor;
+  NET_STYLED.set(g, { key, g: c });
+  return c;
+}
+
+/**
+ * SCH_PAINTER::draw( SCH_GROUP ) on LAYER_SCHEMATIC_ANCHOR: a group selected on its own, or entered, draws its
+ * bounding box at twice the outline width, and, when the name fits (PrintableCharCount( name ) * textSize < box
+ * width), a title tab 2 x textSize high with the name in italic, centred, bottom-aligned half a text size above the
+ * box; textSize = ( |12 px in world units| + 2 x 12 mils ) / 3.
+ */
+export function drawSchGroupBoxes(ctx: Ctx2D, doc: Doc, selWhole: Set<string> | null, entered: string | null, s: number, dpr: number, base: Mat | null): void {
+  let any = false;
+  for (const it of doc.items.values()) {
+    if (it.kind !== "group") continue;
+    const members = groupMembersDeep(doc, it); if (!members.length) continue;
+    const own = !!selWhole && (selWhole.has(it.id) || members.every((m) => selWhole.has(m.id)));
+    if (!own && entered !== it.id) continue;
+    let b: number[] | null = null;
+    for (const m of members) { const mb = m.bbox; if (!mb) continue; b = b ? [Math.min(b[0], mb[0]), Math.min(b[1], mb[1]), Math.max(b[2], mb[2]), Math.max(b[3], mb[3])] : [mb[0], mb[1], mb[2], mb[3]]; }
+    if (!b) continue;
+    if (!any) { ctx.save(); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineCap = "round"; ctx.lineJoin = "round"; any = true; }
+    const px = Math.max(1, dpr) / s;
+    ctx.strokeStyle = SCH.anchor; ctx.lineWidth = 2 * px;   // GetOutlineWidth() (1 px) * 2
+    ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(b[2], b[1]); ctx.lineTo(b[2], b[3]); ctx.lineTo(b[0], b[3]); ctx.closePath(); ctx.stroke();
+    const name = str(it.node[1]); if (!name) continue;
+    const textSize = (12 * px + 2 * 12 * MIL) / 3;
+    if (name.length * textSize < b[2] - b[0]) {
+      const th = 2 * textSize;
+      ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(b[0], b[1] - th); ctx.lineTo(b[2], b[1] - th); ctx.lineTo(b[2], b[1]); ctx.stroke();
+      const tg = { t: "text", x: (b[0] + b[2]) / 2, y: b[1] - textSize * 0.5, text: name, size: textSize, sizeX: textSize, w: textSize / 8, rot: 0, h: "center", v: "bottom", italic: true, color: SCH.anchor, layer: "Notes" } as unknown as DrawTextG;
+      drawText(ctx, tg, s, "sch", px, SCH.anchor, base, false, SCH.bg);
+      if (base) ctx.setTransform(base[0], base[1], base[2], base[3], base[4], base[5]);
+      ctx.strokeStyle = SCH.anchor; ctx.lineWidth = 2 * px;
+    }
+  }
+  if (any) ctx.restore();
+}
+/** The items of a schematic group, the members of its nested groups included. */
+function groupMembersDeep(doc: Doc, group: Item, seen = new Set<string>()): Item[] {
+  const out: Item[] = [], m = kid(group.node, "members"); if (!m) return out;
+  for (const id of m.slice(1).map(str)) {
+    if (seen.has(id)) continue; seen.add(id);
+    const it = doc.items.get(id); if (!it) continue;
+    if (it.kind === "group") out.push(...groupMembersDeep(doc, it, seen)); else out.push(it);
+  }
+  return out;
+}
+
 /** Is this geometry of a bus-tinted item drawn in the bus colour: a label's own shape and text, or a bus-named sheet pin. */
 export function busPinTint(it: Item, g: Geom): boolean {
   // getRenderColor( LAYER_BUS ): a label's own text colour still wins over the bus colour
@@ -836,22 +1390,26 @@ export function minLayerAlpha(c: string): string {
 
 /** Which Appearance ▸ Objects row a geometry belongs to (null: governed by its layer alone). */
 export function objectClass(g: Geom): string | null {
-  return g.track ? "tracks" : g.via ? "vias" : g.pad ? "pads" : (g.zoneFill || g.zoneOutline || g.zoneUnfilled) ? "zones" : g.t === "image" ? "images" : (g as { point?: boolean }).point ? "points" : null;
+  return g.track || g.trackMask ? "tracks" : g.via ? "vias" : g.pad ? "pads" : (g.zoneFill || g.zoneOutline || g.zoneUnfilled || g.zoneHatch || g.ruleArea) ? "zones" : g.t === "image" ? "images" : (g as { point?: boolean }).point ? "points" : null;
 }
 
 export const ANCHOR_COLOR = "#FF26E2", LOCKED_SHADOW_COLOR = "rgba(255,38,226,0.5)", BOARD_AREA_COLOR = "rgba(100,100,100,0.35)";
    // LAYER_ANCHOR, LAYER_LOCKED_ITEM_SHADOW (builtin_color_themes.h)
 /** The overlay object layers: the locked-item shadow (under the anchors) and the footprint anchors — PCB_PAINTER::draw(FOOTPRINT, LAYER_ANCHOR): a 5 px cross, 1 px pen. */
-export function drawObjectOverlays(ctx: Ctx2D, doc: Doc, obj: ObjectsOpt, opts: RenderOpts, s: number, dpr: number, hidden: Set<string> | null, vr: number[]): void {
+export function drawObjectOverlays(ctx: Ctx2D, doc: Doc, obj: ObjectsOpt, opts: RenderOpts, s: number, dpr: number, hidden: Set<string> | null, vr: number[], sCss?: number): void {
   const show = obj.show!, hide = obj.hide || new Set<string>();   // called only when obj.show is set
+  if (show.has("constraintShadow") && opts.constrainedIds && opts.constrainedIds.size) drawConstraintShadow(ctx, doc, opts.constrainedIds, opts.constraintHighlightIds || null, opts, hidden, vr);
   if (show.has("lockedShadow") && opts.lockedIds && opts.lockedIds.size) drawLockedShadow(ctx, doc, opts.lockedIds, opts, hidden, vr);
   if (show.has("viaStitching")) drawViaStitching(ctx, doc, opts, s, dpr, vr);
-  if (show.has("anchors")) {
+  // FOOTPRINT::ViewGetLOD( LAYER_ANCHOR ): from a view scale of 1.5 (MINIMAL_ZOOM_LEVEL_FOR_VISIBILITY), and only with
+  // the footprint's layer shown
+  if (show.has("anchors") && !(sCss !== undefined && sCss / PX_PER_MM_ZOOM1 < 1.5)) {
     const a = 5 * Math.max(1, dpr) / s;
     ctx.save(); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineCap = "butt"; ctx.strokeStyle = OC.anchors || ANCHOR_COLOR; ctx.lineWidth = Math.max(1, dpr) / s; ctx.beginPath();
     for (const it of doc.items.values()) {
       if (it.kind !== "footprint" || it.x === undefined) continue;
       if (hide.has(it.layer && /^B\./.test(it.layer) ? "fpBack" : "fpFront")) continue;
+      if (hidden && it.layer && hidden.has(it.layer)) continue;
       // a footprint's anchor: x and y are set together by buildFootprintGeom
       if (it.x < vr[0] - a || it.x > vr[2] + a || it.y! < vr[1] - a || it.y! > vr[3] + a) continue;
       ctx.moveTo(it.x - a, it.y!); ctx.lineTo(it.x + a, it.y!); ctx.moveTo(it.x, it.y! - a); ctx.lineTo(it.x, it.y! + a);
@@ -933,7 +1491,7 @@ function drawGridItems(ctx: Ctx2D, doc: Doc, opts: RenderOpts, s: number, dpr: n
   const order = [...list.filter((g) => !isSel(g)), ...list.filter(isSel)];   // precedence order: the first drawn wins, selected ones last
   const style = opts.gridStyle === "lines" || opts.gridStyle === "crosses" ? opts.gridStyle : "dots";
   const threshold = (opts.gridMinSpacing! > 0 ? opts.gridMinSpacing! : GRID_MIN_SPACING) * (style === "crosses" ? 2 : 1) / sCss;
-  const px1 = gridMinorPx(opts, dpr) / s, base = opts.gridItemColor || SUBGRID_COLOR;
+  const px1 = gridMinorPx(opts, dpr) / s, base = opts.gridItemColor || boardColor("subgrids");
   ctx.save(); ctx.setLineDash([]); ctx.lineCap = "butt";
   for (const g of order) {
     const hi = isSel(g), color = hi ? brightened(base, GRID_SELECTED_BRIGHTEN) : base;
@@ -1048,7 +1606,7 @@ function drawViaStitching(ctx: Ctx2D, doc: Doc, opts: RenderOpts, s: number, dpr
     const pts = viaStitchOutline(it.node); if (!pts) continue;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
     if (x1 < vr[0] || x0 > vr[2] || y1 < vr[1] || y0 > vr[3]) continue;
-    const color = sel && sel.has(it.id) ? selectedColor(VIA_STITCHING_COLOR) : VIA_STITCHING_COLOR;
+    const vsc = boardColor("via_stitching"), color = sel && sel.has(it.id) ? selectedColor(vsc) : vsc;   // LAYER_VIA_STITCHING of the live theme
     ctx.save(); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.strokeStyle = color; ctx.lineCap = "round"; ctx.lineJoin = "round";
     ctx.lineWidth = Math.max(0.1, Math.max(1, dpr) / s); ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); ctx.stroke();
     ctx.lineWidth = Math.max(1, dpr) / s; ctx.beginPath(); for (const [a, b] of viaStitchTicks(pts)) { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); } ctx.stroke();
@@ -1057,6 +1615,33 @@ function drawViaStitching(ctx: Ctx2D, doc: Doc, opts: RenderOpts, s: number, dpr
 }
 
 export const LOCKED_SHADOW_ALPHA = 0.5, DEFAULT_SILK_LINE_WIDTH = 0.1;
+/**
+ * LAYER_CONSTRAINT_SHADOW (PCB_PAINTER::drawConstraintShadow): the locked-item shadow's shapes and margin in the
+ * constraint shadow colour (rgba(80,160,240,0.5)) on every constrained item; the selected constraint's members are
+ * drawn in that colour Brightened( 0.5 ) with twice the margin, over the rest.
+ */
+export function drawConstraintShadow(ctx: Ctx2D, doc: Doc, ids: Set<string>, highlighted: Set<string> | null, opts: RenderOpts, hidden: Set<string> | null, vr: number[]): void {
+  const oc = opts.objectColors && opts.objectColors.constraintShadow;
+  const [r, g, b] = oc ? parseColor(oc) : [80, 160, 240];
+  const plain = highlighted && highlighted.size ? new Set([...ids].filter((id) => !highlighted.has(id))) : ids;
+  if (plain.size) drawLockedShadow(ctx, doc, plain, opts, hidden, vr, rgba(r, g, b), 1, true);
+  // COLOR4D::Brightened( 0.5 ): each channel halfway to white
+  if (highlighted && highlighted.size) drawLockedShadow(ctx, doc, highlighted, opts, hidden, vr, rgba(Math.round(r + (255 - r) * 0.5), Math.round(g + (255 - g) * 0.5), Math.round(b + (255 - b) * 0.5)), 2, true);
+}
+/**
+ * The ids that are no board item but a footprint graphic's uuid (a PCB_SHAPE child is a view item of its own), as
+ * footprint id → those children, for the footprints whose drawn geometry holds one.
+ */
+export function footprintChildIds(doc: Doc, ids: Set<string>): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const want = [...ids].filter((id) => !doc.items.has(id)); if (!want.length) return out;
+  const left = new Set(want);
+  for (const it of doc.items.values()) {
+    if (it.kind !== "footprint" || !it.geom) continue;
+    for (const g of it.geom) if (g.fpChild && left.has(g.fpChild)) { let s = out.get(it.id); if (!s) out.set(it.id, (s = new Set())); s.add(g.fpChild); }
+  }
+  return out;
+}
 /** PCB_PAINTER m_lockedShadowMargin: four F.SilkS default line widths (mm). */
 export function lockedShadowMargin(silkLineWidth?: number | null): number { return 4 * (silkLineWidth && silkLineWidth > 0 ? silkLineWidth : DEFAULT_SILK_LINE_WIDTH); }
 
@@ -1079,8 +1664,10 @@ export function footprintBodyBox(it: { geom: Geom[]; bbox?: Box | null }): Box |
  * shapes are painted opaque on a scratch canvas and composited once at the layer colour's alpha (0.5), so
  * overlapping shadows (segment joints, pads inside a footprint) read as one.
  */
-export function drawLockedShadow(ctx: Ctx2D, doc: Doc, ids: Set<string>, opts: RenderOpts, hidden: Set<string> | null, vr: number[]): void {
-  const margin = lockedShadowMargin(opts.silkLineWidth);
+export function drawLockedShadow(ctx: Ctx2D, doc: Doc, ids: Set<string>, opts: RenderOpts, hidden: Set<string> | null, vr: number[], color?: string, marginScale = 1, children = false): void {
+  const margin = lockedShadowMargin(opts.silkLineWidth) * marginScale;
+  // `children`: an id may name a footprint's graphic, whose own primitives get the shadow (drawConstraintShadow)
+  const kids = children ? footprintChildIds(doc, ids) : null;
   const hc = opts.highContrast && opts.activeLayer ? String(opts.activeLayer) : null;
   const m = typeof (ctx as CanvasRenderingContext2D).getTransform === "function" ? (ctx as CanvasRenderingContext2D).getTransform() : null;
   const base: Mat | null = m ? [m.a, m.b, m.c, m.d, m.e, m.f] as unknown as Mat : null;
@@ -1089,30 +1676,43 @@ export function drawLockedShadow(ctx: Ctx2D, doc: Doc, ids: Set<string>, opts: R
   const t: Ctx2D = octx || ctx;
   t.save();
   if (octx) { octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, W, H); octx.setTransform(base![0], base![1], base![2], base![3], base![4], base![5]); octx.globalAlpha = 1; }
-  else t.globalAlpha = LOCKED_SHADOW_ALPHA;
-  const color = "#FF26E2";
+  // LAYER_LOCKED_ITEM_SHADOW of the live theme: its colour opaque, its alpha over the whole shadow (a caller's colour,
+  // LAYER_CONSTRAINT_SHADOW's, at the shadow alpha)
+  const [lr, lg, lb, la] = color ? [...parseColor(color).slice(0, 3), LOCKED_SHADOW_ALPHA] : parseColor(boardColor("locked_shadow")), shadowA = Math.max(0, Math.min(1, la));
+  if (!octx) t.globalAlpha = shadowA;
+  color = rgba(lr, lg, lb).toUpperCase();   // the colour opaque, "#RRGGBB" as the canvas constants write it
   t.fillStyle = color; t.strokeStyle = color; t.lineJoin = "round"; t.lineCap = "round"; t.setLineDash([]);
   const fpHide = opts.objects && opts.objects.hide;
+  if (kids) for (const [fpId, set] of kids) {
+    const it = doc.items.get(fpId)!; const b = it.bbox;
+    if (b && (b[2] < vr[0] - margin || b[0] > vr[2] + margin || b[3] < vr[1] - margin || b[1] > vr[3] + margin)) continue;
+    if (fpHide && fpHide.has(it.layer && /^B\./.test(it.layer) ? "fpBack" : "fpFront")) continue;
+    for (const g of it.geom) if (g.fpChild && set.has(g.fpChild) && !(hidden && hidden.has(g.layer))) shadowGeom(t, g, margin, base);
+  }
   for (const id of ids) {
     const it = doc.items.get(id); if (!it) continue;
     const b = it.bbox; if (b && (b[2] < vr[0] - margin || b[0] > vr[2] + margin || b[3] < vr[1] - margin || b[1] > vr[3] + margin)) continue;
     if (it.kind === "footprint") {
-      if (fpHide && fpHide.has(it.layer && /^B\./.test(it.layer) ? "fpBack" : "fpFront")) continue;
-      const fb = footprintBodyBox(it); if (!fb) continue;
+      // the footprint's own shadow goes with its side; each pad decides for itself (PAD::ViewGetLOD)
+      const fb = fpHide && fpHide.has(it.layer && /^B\./.test(it.layer) ? "fpBack" : "fpFront") ? null : footprintBodyBox(it);
       // DrawRectangle + four DrawSegments of width margin: the box grown by margin / 2 with round corners
-      t.lineWidth = margin; t.beginPath(); t.rect(fb[0], fb[1], fb[2] - fb[0], fb[3] - fb[1]); t.fill(); t.stroke();
+      if (fb) { t.lineWidth = margin; t.beginPath(); t.rect(fb[0], fb[1], fb[2] - fb[0], fb[3] - fb[1]); t.fill(); t.stroke(); }
       // its pads have their own shadow (PAD::ViewGetLayers: a pad of a locked footprint is locked)
-      for (const g of it.geom) if (g.pad && !g.hole && g.t !== "text" && !(hidden && hidden.has(g.layer))) shadowGeom(t, g, margin, base);
+      for (const g of it.geom) {
+        if (!g.pad || g.hole || g.indicator || g.t === "text" || (hidden && hidden.has(g.layer))) continue;
+        if (fpHide && (g.padFront || g.padBack) && ((g.padFront && !g.padBack && fpHide.has("fpFront")) || (g.padBack && !g.padFront && fpHide.has("fpBack")) || (g.padFront && g.padBack && fpHide.has("fpFront") && fpHide.has("fpBack")))) continue;
+        shadowGeom(t, g, margin, base);
+      }
       continue;
     }
     for (const g of it.geom) {
-      if (g.hole || (hidden && hidden.has(g.layer))) continue;
+      if (g.hole || g.viaMask || g.indicator || (hidden && hidden.has(g.layer))) continue;
       if (hc && g.layer !== hc && (g.track || g.t === "text")) continue;   // PCB_TRACK / PCB_TEXT::ViewGetLOD
       shadowGeom(t, g, margin, base);
     }
   }
   t.restore();
-  if (octx) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = LOCKED_SHADOW_ALPHA; ctx.drawImage(off as CanvasImageSource, 0, 0); ctx.restore(); }
+  if (octx) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = shadowA; ctx.drawImage(off as CanvasImageSource, 0, 0); ctx.restore(); }
 }
 
 /** One geometry's locked shadow, painted in the context's current colour. */
@@ -1151,6 +1751,28 @@ export function drawRatsnest(ctx: Ctx2D, lines: RatsLine[], nets: Set<number> | 
   flush(); ctx.restore();
 }
 
+/**
+ * The board editor's live ratsnest (RATSNEST_VIEW_ITEM::ViewDraw), in its LAYER_RATSNEST slot: each colour's lines
+ * `thickness` pixels wide, a curved line a Bezier whose two control points sit 10% off the midpoint, a zero-length
+ * connection a CROSS_SIZE cross.
+ */
+export function drawLiveRatsnest(ctx: Ctx2D, live: NonNullable<RenderOpts["liveRatsnest"]>, s: number, dpr: number): void {
+  ctx.save(); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = live.thickness * Math.max(1, dpr) / s;
+  const c = RATSNEST_CROSS;
+  for (const b of live.batches) {
+    ctx.strokeStyle = b.color; ctx.beginPath();
+    for (const l of b.lines) {
+      const a = l.a, e = l.b;
+      if (a[0] === e[0] && a[1] === e[1]) { ctx.moveTo(a[0] - c, a[1] - c); ctx.lineTo(a[0] + c, a[1] + c); ctx.moveTo(a[0] - c, a[1] + c); ctx.lineTo(a[0] + c, a[1] - c); continue; }
+      ctx.moveTo(a[0], a[1]);
+      if (live.curved) { const dx = e[0] - a[0], dy = e[1] - a[1], mx = a[0] + 0.5 * dx - 0.1 * dy, my = a[1] + 0.5 * dy + 0.1 * dx; ctx.bezierCurveTo(mx, my, mx, my, e[0], e[1]); }
+      else ctx.lineTo(e[0], e[1]);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** MARKER_BASE::ShapeToPolygon at a position: the corners × scale (mm), closed. */
 export function markerPolygon(m: { x: number; y: number }, scale: number): number[][] { return MARKER_CORNERS.map(([px, py]) => [m.x + px * scale, m.y + py * scale]); }
 
@@ -1159,7 +1781,7 @@ export function markerPolygon(m: { x: number; y: number }, scale: number): numbe
  * pass first, its polygon stroked in the selection colour at the shadow width (mm).
  */
 export function drawMarkers(ctx: Ctx2D, markers: (Marker | null)[], docType: string, scale: number, bg: string, selShadowW = 0): void {
-  const colors = docType === "sch" ? MARKER_COLORS.sch
+  const colors = docType === "sch" ? { error: SCH.ercErr, warning: SCH.ercWarn, exclusion: SCH.ercExcl } as Record<string, string>   // LAYER_ERC_ERR / WARN / EXCLUSION
     : { error: OC.drcErrors || MARKER_COLORS.pcb.error, warning: OC.drcWarnings || MARKER_COLORS.pcb.warning, exclusion: OC.drcExclusions || MARKER_COLORS.pcb.exclusion } as Record<string, string>;
   const [br, bgc, bb] = parseColor(bg); const shadow = rgba(br, bgc, bb, 0.5);   // LAYER_MARKER_SHADOWS = background @ 0.5
   ctx.save(); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineJoin = "round";
@@ -1171,8 +1793,51 @@ export function drawMarkers(ctx: Ctx2D, markers: (Marker | null)[], docType: str
     if (docType !== "sch") { ctx.strokeStyle = shadow; ctx.lineWidth = scale; ctx.stroke(); }
     else if (m.selected && selShadowW > 0) { ctx.strokeStyle = SCH.selection; ctx.lineWidth = selShadowW; ctx.stroke(); }
     // a selected or brightened board marker takes LAYER_DRC_HIGHLIGHTED (PCB_RENDER_SETTINGS::GetColor)
-    ctx.fillStyle = docType !== "sch" && (m.selected || m.brightened) ? DRC_HIGHLIGHTED : colors[m.severity as string] || colors.error; ctx.fill();
+    // (a brightened schematic marker takes LAYER_BRIGHTENED: SCH_PAINTER::getRenderColor)
+    ctx.fillStyle = docType !== "sch" && (m.selected || m.brightened) ? boardColor("drc_highlighted") : docType === "sch" && m.brightened ? SCH.brightened : colors[m.severity as string] || colors.error; ctx.fill();
+    if (docType !== "sch" && m.selected && Array.isArray(m.path)) drawErrorLegend(ctx, m.path as [number, number][], scale, br, bgc, bb, (m as { pathShapes?: LegendPiece[] }).pathShapes);
   }
+  ctx.restore();
+}
+/**
+ * PCB_MARKER::GetErrorLegendShapes as PCB_PAINTER draws them on LAYER_DRC_HIGHLIGHTED: a collision "X" (2.5 × the marker
+ * scale) when the path starts where it ends, otherwise the path as a hairline with perpendicular stops at both ends,
+ * in the background colour at a third of the marker scale; then the path as a band 10 × the marker scale wide in white
+ * (dark background) or black (light background) at 50 %.
+ */
+type LegendPiece = { t: "seg"; a: number[]; b: number[] } | { t: "arc"; c: number[]; a: number[]; b: number[] };
+/** A legend piece as a canvas path: a segment, or an arc from a to b counter-clockwise on screen (increasing EDA_ANGLE). */
+function legendPiece(ctx: Ctx2D, p: LegendPiece): void {
+  ctx.beginPath();
+  if (p.t === "seg") { ctx.moveTo(p.a[0], p.a[1]); ctx.lineTo(p.b[0], p.b[1]); return; }
+  const r = Math.hypot(p.a[0] - p.c[0], p.a[1] - p.c[1]);
+  ctx.arc(p.c[0], p.c[1], r, Math.atan2(p.a[1] - p.c[1], p.a[0] - p.c[0]), Math.atan2(p.b[1] - p.c[1], p.b[0] - p.c[0]), false);
+}
+function drawErrorLegend(ctx: Ctx2D, path: [number, number][], scale: number, br: number, bg: number, bb: number, pieces?: LegendPiece[]): void {
+  const [a, b] = path; if (!a || !b) return;
+  const l = (Math.max(br, bg, bb) + Math.min(br, bg, bb)) / 510, halo = l < 0.5 ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.5)";
+  const seg = (p: number[], q: number[]) => { ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); };
+  ctx.save(); ctx.strokeStyle = `rgb(${br},${bg},${bb})`; ctx.lineWidth = scale / 3; ctx.lineCap = "round";
+  if (pieces && pieces.length) {
+    // a marker with shapes (a creepage path): each piece as a hairline, stops across the path's first and last pieces,
+    // then every piece at 10 × the marker scale
+    for (const p of pieces) { legendPiece(ctx, p); ctx.stroke(); }
+    const stop = (at: number[], from: number[]) => { const vx = at[0] - from[0], vy = at[1] - from[1], L = Math.hypot(vx, vy); if (!L) return; const k = (2.5 * scale) / L, px = -vy * k, py = vx * k; seg([at[0] + px, at[1] + py], [at[0] - px, at[1] - py]); };
+    const f = pieces[0], z = pieces[pieces.length - 1];
+    if (f.t === "seg") stop(f.a, f.b); if (z.t === "seg") stop(z.b, z.a);
+    ctx.strokeStyle = halo; ctx.lineWidth = 10 * scale; for (const p of pieces) { legendPiece(ctx, p); ctx.stroke(); }
+    ctx.restore(); return;
+  }
+  if (a[0] === b[0] && a[1] === b[1]) {
+    const len = 2.5 * scale;
+    seg([a[0] - len, a[1] - len], [a[0] + len, a[1] + len]); seg([a[0] - len, a[1] + len], [a[0] + len, a[1] - len]);
+  } else {
+    seg(a, b);
+    const vx = a[0] - b[0], vy = a[1] - b[1], L = Math.hypot(vx, vy), k = (2.5 * scale) / L, px = -vy * k, py = vx * k;   // V.Perpendicular().Resize( 2.5 * scale )
+    seg([a[0] + px, a[1] + py], [a[0] - px, a[1] - py]); seg([b[0] + px, b[1] + py], [b[0] - px, b[1] - py]);
+  }
+  // the shaded area: the path shape at 10 × the marker scale
+  ctx.strokeStyle = halo; ctx.lineWidth = 10 * scale; seg(a, b);
   ctx.restore();
 }
 
@@ -1190,13 +1855,15 @@ export function markerAt(markers: (Marker | null)[] | null | undefined, x: numbe
 
 /** One net-name label: KiCad's glyph size is the cap height here too; the label is always kept readable (re-mirrored under flip). */
 export function drawLabel(ctx: Ctx2D, x: number, y: number, text: string, size: number, rot: number, color: string, pen: number, base: Mat, flip: boolean, sizeX?: number): void {
+  // kept readable on screen: un-mirrored under the flipped view, upright in a turned one (flip is implied by base)
+  void flip; const up = uprightLabel(base, rot || 0, false); rot = up.rot;
   if (textMode() === "stroke") {
-    // GAL::BitmapText falls back to the stroke font: centred both ways, un-mirrored under the flipped view
-    drawStrokeText(ctx, base, { x, y, text, size, sizeX, rot, mirror: !!flip, h: "center", v: "middle", pen }, color, 1 / Math.abs(base[0]));
+    // GAL::BitmapText falls back to the stroke font: centred both ways
+    drawStrokeText(ctx, base, { x, y, text, size, sizeX, rot, mirror: up.mirror, h: "center", v: "middle", pen }, color, 1 / matScale(base));
     return;
   }
-  const a = -(rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a); const mx = flip ? -1 : 1;
-  ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * x + base[4], base[3] * y + base[5]);
+  const L = localMat(base, x, y, rot, up.mirror ? -1 : 1);
+  ctx.setTransform(L[0], L[1], L[2], L[3], L[4], L[5]);
   let font = FONT_CACHE.get(size); if (!font) { font = `${size * FONT_EM}px ${FONT_FAMILY}`; if (FONT_CACHE.size < 512) FONT_CACHE.set(size, font); }
   ctx.font = font; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = color;
   ctx.fillText(text, 0, size / 2);
@@ -1207,7 +1874,7 @@ export function drawLabel(ctx: Ctx2D, x: number, y: number, text: string, size: 
 export function drawTrackName(ctx: Ctx2D, g: Geom, doc: Doc, s: number, sCss: number, vr: number[], base: Mat, flip: boolean, dark?: boolean): void {
   const name = displayNetName(doc.nets.get(g.net!)); if (!name) return;
   const width = g.w || 0; if (width * sCss < TRACK_NETNAME_MM * PX_PER_MM_ZOOM1) return;   // ViewGetLOD: 4 mm at zoom 1
-  const chars = name.length; const size = width * 0.55, pen = width / 12; let color = trackNameColor(g.color!); if (dark) color = darkened(color, 1 - HL_FACTOR);
+  const chars = name.length; const size = width * 0.55, pen = width / 12; let color = trackNameColor(livePcbColor(g.layer)); if (dark) color = darkened(color, 1 - HL_FACTOR);
   const vw = vr[2] - vr[0], vh = vr[3] - vr[1];
   if (g.t === "line") {
     const dx = g.x2 - g.x1, dy = g.y2 - g.y1; const len = Math.hypot(dx, dy); if (len < width * chars || len < 1e-9) return;
@@ -1231,19 +1898,21 @@ export function drawTrackName(ctx: Ctx2D, g: Geom, doc: Doc, s: number, sCss: nu
 }
 
 /** PCB_PAINTER::draw(PCB_VIA) netname layer: the net name (and the layer pair of blind / micro vias) centred on the via. */
-export function drawViaName(ctx: Ctx2D, g: ViaRingGeom, doc: Doc, s: number, sCss: number, base: Mat, flip: boolean, dark?: boolean): void {
-  const vc = dark ? darkened(VIA_NETNAME_COLOR, 1 - HL_FACTOR) : VIA_NETNAME_COLOR;
-  const name = displayNetName(doc.nets.get(g.net!)); const showLayers = g.viaType && g.viaType !== "through";
+export function drawViaName(ctx: Ctx2D, g: ViaRingGeom, doc: Doc, s: number, sCss: number, base: Mat, flip: boolean, dark?: boolean, showNets?: boolean): void {
+  const vn = boardColor("via_net_names"), vc = dark ? darkened(vn, 1 - HL_FACTOR) : vn;   // LAYER_VIA_NETNAMES of the live theme
+  const name = showNets === false ? "" : displayNetName(doc.nets.get(g.net!)); const showLayers = g.viaType && g.viaType !== "through";
   if (!name && !showLayers) return;
   if (g.viaSize * sCss < VIA_NETNAME_MM * PX_PER_MM_ZOOM1) return;   // ViewGetLOD: 10 mm at zoom 1
   const size = Math.min(g.viaSize, 10);
-  let tsize = Math.min(1.5 * size / Math.max(name.length, showLayers ? 6 : 3), size) * 0.75;
+  let tsize = Math.min(1.5 * size / Math.max(printableCharCount(name), showLayers ? 6 : 3), size) * 0.75;
   const both = showLayers && !!name; const dy = both ? tsize * 1.3 / 2 : 0;
   if (name) drawLabel(ctx, g.x, g.y + dy, name, tsize, 0, vc, tsize / 10, base, flip);
   if (showLayers) {
+    // the layer numbers as PCB_PAINTER counts them: F.Cu 1, In n.Cu n + 1, B.Cu the copper layer count; the pair at
+    // −0.65 of the text size under the name's +0.65
     const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"];
-    const idx = (l: string) => { const i = copper.indexOf(l); return i < 0 ? 1 : i + 1; };
-    drawLabel(ctx, g.x, g.y - (both ? dy + tsize * 0.15 : 0), idx(g.viaLayers[0]) + "-" + idx(g.viaLayers[1]), tsize, 0, vc, tsize / 10, base, flip);
+    const idx = (l: string) => { if (l === "F.Cu") return 1; if (l === "B.Cu") return copper.length; const m = /^In(\d+)\.Cu$/.exec(l); return m ? +m[1] + 1 : 1; };
+    drawLabel(ctx, g.x, g.y - (both ? dy : 0), idx(g.viaLayers[0]) + "-" + idx(g.viaLayers[1]), tsize, 0, vc, tsize / 10, base, flip);
   }
 }
 
@@ -1319,6 +1988,12 @@ export function traceTrackOutline(ctx: PathSink, g: Geom): void {
 export const SCH_SELECTION_SHADOW = SCH_DEFAULT.selection;   // KiCad Default's; the live theme's is SCH.selection
 /** eeschema's selection.thickness / highlight_thickness (EESCHEMA_SETTINGS: 3 and 2). */
 export const SCH_SELECTION_THICKNESS = 3, SCH_HIGHLIGHT_THICKNESS = 2;
+/**
+ * EESCHEMA_SETTINGS m_Selection as the painter reads it now: selection_thickness, highlight_thickness, fill_shapes and
+ * draw_selected_children.  render() sets it from its options (RenderOpts selThickness / hlThickness / selFill /
+ * selChildren); the shadow helpers the overlays call read the same values.
+ */
+export const SEL_STYLE = { thickness: SCH_SELECTION_THICKNESS, hlThickness: SCH_HIGHLIGHT_THICKNESS, fill: false, children: true };
 const MIL = 0.0254;
 /**
  * KiCad's selection shadow (SCH_PAINTER, aLayer == LAYER_SELECTION_SHADOWS): every stroke of the item, pins and
@@ -1326,8 +2001,8 @@ const MIL = 0.0254;
  * `thickness` pixels plus `thickness` mils to each stroke; shapes are not filled (selection.fill_shapes is off).
  * Canvas in document space; `under` is the caller's promise that the item is drawn over it afterwards.
  */
-export function drawSelectionHalo(ctx: Ctx2D, doc: Doc, ids: Iterable<string>, s: number, dpr: number, hidden?: Set<string> | null, thickness = SCH_SELECTION_THICKNESS): void {
-  drawHalo(ctx, doc, ids, s, dpr, hidden, { color: SCH.selection, alpha: 1, extraPx: thickness, extraMm: thickness * MIL, strokesOnly: true });
+export function drawSelectionHalo(ctx: Ctx2D, doc: Doc, ids: Iterable<string>, s: number, dpr: number, hidden?: Set<string> | null, thickness = SEL_STYLE.thickness): void {
+  drawHalo(ctx, doc, ids, s, dpr, hidden, { color: SCH.selection, alpha: 1, extraPx: thickness, extraMm: thickness * MIL, strokesOnly: true, fillShapes: SEL_STYLE.fill, noChildren: !SEL_STYLE.children });
 }
 
 /**
@@ -1337,7 +2012,7 @@ export function drawSelectionHalo(ctx: Ctx2D, doc: Doc, ids: Iterable<string>, s
  * Invert()ed and Brightened( 0.3 ).  The selection names a partly selected line "id#end:0" (start) / "id#end:1" (end);
  * a line selected whole has both ends selected and no squares.
  */
-export function drawLineEndShadows(ctx: Ctx2D, doc: Doc, keys: Iterable<string>, s: number, dpr: number, thickness = SCH_SELECTION_THICKNESS): void {
+export function drawLineEndShadows(ctx: Ctx2D, doc: Doc, keys: Iterable<string>, s: number, dpr: number, thickness = SEL_STYLE.thickness): void {
   const ends = new Map<string, Set<number>>();
   for (const k of keys) { const m = typeof k === "string" ? /^(.*)#end:([01])$/.exec(k) : null; if (m) { let e = ends.get(m[1]); if (!e) ends.set(m[1], e = new Set()); e.add(+m[2]); } }
   if (!ends.size) return;
@@ -1399,7 +2074,8 @@ export function fieldAnchors(doc: Doc, keys: Iterable<string>, hidden?: Set<stri
       const a = (it.node as unknown[]).find((c) => Array.isArray(c) && c[0] === "at") as unknown[] | undefined;
       if (a) out.push([+(a[1] as number), +(a[2] as number)]);
     }
-    if (!only && it.kind !== "symbol" && it.kind !== "label") continue;
+    // any selected field draws its anchor, and selecting an item selects its fields: a symbol's, a sheet's, any label's
+    if (!only && it.kind !== "symbol" && it.kind !== "label" && it.kind !== "sheet" && it.kind !== "global_label" && it.kind !== "hierarchical_label" && it.kind !== "directive_label" && it.kind !== "netclass_flag") continue;
     const seen = new Set<string>();
     for (const g of it.geom) {
       if (g.t !== "text" || !g.field || seen.has(g.field) || (only && g.field !== only)) continue;
@@ -1417,13 +2093,15 @@ export function fieldAnchors(doc: Doc, keys: Iterable<string>, hidden?: Set<stri
 export function drawFieldAnchors(ctx: Ctx2D, pts: number[][], s: number, dpr: number, shadow: boolean): void {
   const px = dpr / s, r = 8 * MIL + (8 / 25) * px;
   ctx.save(); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineCap = "round";
-  ctx.strokeStyle = shadow ? SCH.selection : SCH_ANCHOR_COLOR;
-  ctx.lineWidth = shadow ? SCH_SELECTION_THICKNESS * px + SCH_SELECTION_THICKNESS * MIL : Math.max(0.1524 / 3, px);
+  ctx.strokeStyle = shadow ? SCH.selection : SCH.anchor;   // LAYER_SCHEMATIC_ANCHOR of the theme
+  // GetDanglingIndicatorThickness(): the schematic's default line width / 3
+  ctx.lineWidth = shadow ? SEL_STYLE.thickness * px + SEL_STYLE.thickness * MIL : Math.max(SCH_PEN / 3, px);
   ctx.beginPath();
   for (const [x, y] of pts) { ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); }
   ctx.stroke(); ctx.restore();
 }
-export const SCH_ANCHOR_COLOR = "#0000FF";   // LAYER_SCHEMATIC_ANCHOR
+export const SCH_ANCHOR_COLOR = "#0000FF";   // LAYER_SCHEMATIC_ANCHOR in KiCad Default (the live theme's is SCH.anchor)
+const SHAPE_KINDS = new Set(["rectangle", "circle", "arc", "bezier", "ellipse", "ellipse_arc", "polyline", "rule_area"]);
 
 /**
  * A translucent halo around every geom of the given item ids: style = { color: css colour or (geomColour) → css colour,
@@ -1450,6 +2128,9 @@ export function drawHalo(ctx: Ctx2D, doc: Doc, ids: Iterable<string>, s: number,
       if (hidden && hidden.has(g.layer)) continue;
       if (sub !== null && (sub !== (g.pinNo !== undefined ? "pin:" + g.pinNo : g.field ? "field:" + g.field : ""))) continue;
       if (strokesOnly && ((g as { noStroke?: boolean }).noStroke || g.noShadow)) continue;   // a sheet / body background fill, hatch lines: no stroke to shadow
+      // draw_selected_children off: a selected symbol / sheet / label draws no shadow for its fields, pin names and
+      // numbers, sheet pins
+      if (style.noChildren && sub === null && (g.field || g.layer === "Pin names" || g.layer === "Pin numbers" || (it.kind === "sheet" && g.pinNo !== undefined))) continue;
       const halo = colorFn(g.color as string); ctx.strokeStyle = halo; ctx.fillStyle = halo;
       if (g.t === "text") {
         // an outline face: the shadow follows the glyphs as they are drawn (same face, size, place and lines)
@@ -1476,7 +2157,10 @@ export function drawHalo(ctx: Ctx2D, doc: Doc, ids: Iterable<string>, s: number,
       if (hop) { strokeHopShape(ctx, hop, null); continue; }
       const p = (ctx as unknown as { __plot?: boolean }).__plot ? null : pathOf(g);
       // strokes only: a shape filled in its own outline colour (a junction dot, a FILLED_SHAPE) keeps its fill
-      const fillIt = strokesOnly ? !!g.fill && g.fill === g.color : (g.fill || g.t === "pad" || g.t === "circle");
+      // fill_shapes: a selected shape is filled in the shadow colour (an arc only when it is solid filled), and a
+      // global label's flag
+      const shapeFill = !!style.fillShapes && ((SHAPE_KINDS.has(it.kind) && (g.t === "arc" ? !!g.fill : g.t === "circle" || (g.t === "poly" && (g.close || it.kind === "bezier")))) || (it.kind === "global_label" && g.t === "poly" && !!g.close));
+      const fillIt = strokesOnly ? shapeFill || (!!g.fill && g.fill === g.color) : (g.fill || g.t === "pad" || g.t === "circle");
       if (fillIt) { if (p) ctx.fill(p); else { ctx.beginPath(); tracePath(ctx, g); ctx.fill(); } }
       if (p) ctx.stroke(p); else { ctx.beginPath(); tracePath(ctx, g); ctx.stroke(); }
     }
@@ -1525,17 +2209,19 @@ export function textMode(): "stroke" | "native" {
  * re-mirrored with its justification swapped so it stays readable inside the same (mirrored) box.
  */
 export function drawTextStroke(ctx: Ctx2D, g: DrawTextG, minW: number, color: string, base: Mat, flip: boolean, bgColor?: string | null): void {
-  let mirror = !!g.mirror, h = g.h;
-  if (flip && (g.padText || !SIDE_SPECIFIC.test(g.layer || ""))) { mirror = !mirror; h = flipH(h); }
+  let mirror = !!g.mirror, h = g.h, rot = g.rot || 0;
+  // a pad label (centred) stays readable in a flipped or turned view; other text keeps its box, re-mirrored under flip
+  if (g.padText) { const up = uprightLabel(base, rot, mirror); rot = up.rot; mirror = up.mirror; }
+  else if (flip && !SIDE_SPECIFIC.test(g.layer || "")) { mirror = !mirror; h = flipH(h); }
   const pen = g.w > 0 ? g.w : g.size / 8;
   const text = g.raw || g.text || "";
-  const spec = { x: g.x, y: g.y, text, size: g.size, sizeX: g.sizeX, rot: g.rot || 0, mirror, h, v: g.v, pen, italic: !!g.italic, dy: 0 };
+  const spec = { x: g.x, y: g.y, text, size: g.size, sizeX: g.sizeX, rot, mirror, h, v: g.v, pen, italic: !!g.italic, dy: 0 };
   if (g.knockout) {
     // PCB_TEXT knockout: the text box, inflated by GetKnockoutTextMargin, in the layer colour; the glyphs cut out in the background colour
     const sx = g.sizeX! > 0 ? g.sizeX! : g.size, line = strokeLine(text, !!g.italic);
     const lay = g.layoutW !== undefined ? g.layoutW : pen; const [ox, oy] = strokeOrigin(line.advance, h, g.v, lay / sx, lay / g.size); const m = Math.max(pen / 2, g.size / 9);
-    const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = mirror ? -1 : 1;
-    ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * g.x + base[4], base[3] * g.y + base[5]);
+    const a = -rot * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = mirror ? -1 : 1;
+    ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
     // the glyph cell: capitals span 20/21 above the layout baseline and 1/21 below it (FONT_OFFSET)
     ctx.fillStyle = color; ctx.fillRect(ox * sx - m, (oy - 20 / 21) * g.size - m, line.width * sx + 2 * m, g.size + 2 * m);
     drawStrokeText(ctx, base, Object.assign(spec, { layoutPen: lay }), bgColor || PCB_BG, minW);
@@ -1559,7 +2245,7 @@ export function drawTextStroke(ctx: Ctx2D, g: DrawTextG, minW: number, color: st
 export function drawRunHover(ctx: Ctx2D, g: DrawTextG, run: { start: number; end: number }, s: number, docType: string, minW: number, base: Mat, bg: string): void {
   const b = urlRunBox(g, run.start, run.end); if (!(b.x1 > b.x0)) return;
   const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = g.mirror ? -1 : 1;
-  const local = () => ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * g.x + base[4], base[3] * g.y + base[5]);
+  const local = () => ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
   ctx.save(); local();
   ctx.beginPath(); ctx.rect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ctx.clip();
   ctx.setTransform(base[0], base[1], base[2], base[3], base[4], base[5]);
@@ -1579,7 +2265,7 @@ export function drawRunHover(ctx: Ctx2D, g: DrawTextG, run: { start: number; end
 export function drawUnderline(ctx: Ctx2D, g: DrawTextG, color: string, minW: number, base: Mat): void {
   const lines = g.multiline && g.text.indexOf("\n") >= 0 ? splitLines(g.text) : [g.text];
   const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = g.mirror ? -1 : 1;
-  ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * g.x + base[4], base[3] * g.y + base[5]);
+  ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
   const base0 = g.v === "top" ? g.size : g.v === "bottom" ? 0 : g.size / 2;
   const step = g.size * TEXT_INTERLINE, offs = lineOffsets(lines.length, g.v);
   ctx.strokeStyle = color; ctx.lineWidth = Math.max(g.w || g.size / 8, minW); ctx.lineCap = "round"; ctx.beginPath();
@@ -1599,8 +2285,19 @@ export function drawUnderline(ctx: Ctx2D, g: DrawTextG, color: string, minW: num
  * re-mirrored with its justification swapped so it stays readable inside the same (mirrored) box.
  */
 export function drawText(ctx: Ctx2D, g: DrawTextG, s: number, docType: string, minW: number, colorOverride: string | null | undefined, base: Mat | null, flip: boolean, bgColor?: string | null): void {
-  const px = g.size * s; if (px < (g.minPx || MIN_TEXT_PX)) return;
-  const color = (colorOverride || g.color) as string;
+  const px = g.size * s; const color = (colorOverride || g.color) as string;
+  if (px < (g.minPx || MIN_TEXT_PX)) {
+    // eeschema has no level-of-detail cut-off for text (SCH_PAINTER only switches small text to the bitmap font), so a
+    // zoomed-out sheet still shows its text as small marks: below the legible size, one stroke of the text's width
+    if (docType !== "sch" || g.minPx || g.knockout || !base || !(g.text || g.raw)) return;
+    const pen = g.w > 0 ? g.w : g.size / 8, w = textWidth(g.text || g.raw || "", g.sizeX! > 0 ? g.sizeX! : g.size, pen);
+    const x0 = g.h === "left" ? 0 : g.h === "right" ? -w : -w / 2, y0 = g.v === "top" ? g.size / 2 : g.v === "bottom" ? -g.size / 2 : 0;
+    const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = g.mirror ? -1 : 1;
+    ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
+    ctx.setLineDash([]); ctx.strokeStyle = color; ctx.lineWidth = Math.max(pen, minW); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0); ctx.stroke();
+    ctx.setTransform(base[0], base[1], base[2], base[3], base[4], base[5]);
+    return;
+  }
   if (g.face) wantFace(g.face, !!g.bold, !!g.italic);
   const outline = !!g.face && faceAvailable(g.face);
   if (outline && !g.knockout && !g.padText) {
@@ -1614,10 +2311,12 @@ export function drawText(ctx: Ctx2D, g: DrawTextG, s: number, docType: string, m
     if (!b && typeof ctx.getTransform === "function") { const m = ctx.getTransform(); b = [m.a, m.b, m.c, m.d, m.e, m.f]; }
     if (b) { drawTextStroke(ctx, g, minW, color, b, flip, bgColor); return; }
   }
-  const a = -(g.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
-  let mx = g.mirror ? -1 : 1, h = g.h;
-  if (flip && (g.padText || !SIDE_SPECIFIC.test(g.layer || ""))) { mx = -mx; h = flipH(h); }
-  if (base) ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * g.x + base[4], base[3] * g.y + base[5]);
+  let mx = g.mirror ? -1 : 1, h = g.h, rotD = g.rot || 0;
+  // a pad label (centred) stays readable in a flipped or turned view; other text keeps its box, re-mirrored under flip
+  if (g.padText && base) { const up = uprightLabel(base, rotD, mx < 0); rotD = up.rot; mx = up.mirror ? -1 : 1; }
+  else if (flip && (g.padText || !SIDE_SPECIFIC.test(g.layer || ""))) { mx = -mx; h = flipH(h); }
+  const a = -rotD * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+  if (base) ctx.setTransform(...localMatC(base, c, sn, mx, g.x, g.y));
   else { ctx.save(); ctx.translate(g.x, g.y); if (a) ctx.rotate(a); if (mx < 0) ctx.scale(-1, 1); }
   // KiCad's bold/italic are a thicker and a sheared stroke font; with a real face the equivalent is
   // the face's own weight and slant.  Only geometry that asks for them (the drawing sheet) is affected.
@@ -1673,7 +2372,7 @@ export function drawText(ctx: Ctx2D, g: DrawTextG, s: number, docType: string, m
  */
 export function drawOutlineText(ctx: Ctx2D, g: DrawTextG, L: OutlineLayout, color: string, base: Mat | null, halo: number): void {
   const a = -L.rot * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = L.mirror ? -1 : 1;
-  if (base) ctx.setTransform(base[0] * c * mx, base[3] * sn * mx, -base[0] * sn, base[3] * c, base[0] * L.ox + base[4], base[3] * L.oy + base[5]);
+  if (base) ctx.setTransform(...localMatC(base, c, sn, mx, L.ox, L.oy));
   else { ctx.save(); ctx.translate(L.ox, L.oy); if (a) ctx.rotate(a); if (mx < 0) ctx.scale(-1, 1); }
   ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineJoin = "round"; ctx.lineCap = "round";
   if (g.bars && g.bars.length) {
@@ -1692,6 +2391,12 @@ export function drawOutlineText(ctx: Ctx2D, g: DrawTextG, L: OutlineLayout, colo
   ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
   if (halo > 0) { ctx.lineWidth = halo * 100 / L.em; ctx.strokeText(L.text, 0, 0); }
   ctx.fillText(L.text, 0, 0);
+  if (L.metrics.fakeBold) {
+    // OUTLINE_FONT::LoadGlyphContours: FT_Outline_Embolden( 1 << 6 ) moves every edge out by half of FAKE_BOLD_EM
+    // along the corner bisectors (a corner moves strength / cos( turn / 2 ): a miter), no further than a turn of
+    // acos( -0xF000 / 0x10000 ) (its "d > -0xF000"), so a stroke that wide on the glyph outlines, mitred to that turn
+    ctx.lineJoin = "miter"; ctx.miterLimit = 1 / Math.cos(Math.acos(-0xF000 / 0x10000) / 2); ctx.lineWidth = FAKE_BOLD_EM * 100; ctx.strokeText(L.text, 0, 0);
+  }
   if (base) ctx.setTransform(base[0], base[1], base[2], base[3], base[4], base[5]); else ctx.restore();
 }
 /** METRICS::m_OverbarHeight: an outline font's overbar sits this many text heights above the baseline. */
@@ -1711,9 +2416,20 @@ export const OUTLINE_OVERBAR = 1.23;
  */
 export function drawDrawingSheet(ctx: Ctx2D, doc: Doc, s: number, minW: number, pageLimits = true): void {
   const isPcb = doc.type === "pcb";
-  const ink = isPcb ? OC.drawingSheet || PCB_SHEET : SCH.frame;
+  const ink = isPcb ? OC.drawingSheet || boardColor("worksheet") : SCH.frame;
   const items = documentDrawingSheet(doc);
   ctx.strokeStyle = ink; ctx.fillStyle = ink; ctx.lineCap = "butt"; ctx.lineJoin = "miter";
+  // DS_DRAW_ITEM_LIST::Print: the bitmaps first, then everything else in the description's order
+  for (const it of items) {
+    if (it.t !== "image") continue;
+    const e = imageEntry("drawing-sheet", it.b64);
+    if (e.loaded && !e.failed && e.img && typeof ctx.drawImage === "function") ctx.drawImage(e.img, it.x, it.y, it.w, it.h);
+  }
+  // DS_PAINTER::draw( DS_DRAW_ITEM_POLYPOLYGONS ): each outline filled in the sheet colour, no stroke
+  for (const it of items) {
+    if (it.t !== "poly") continue;
+    for (const pl of it.polys) { if (pl.length < 3) continue; ctx.beginPath(); ctx.moveTo(pl[0][0], pl[0][1]); for (let i = 1; i < pl.length; i++) ctx.lineTo(pl[i][0], pl[i][1]); ctx.closePath(); ctx.fill(); }
+  }
   let width = -1;
   const setWidth = (w: number) => { const lw = Math.max(w, minW); if (lw !== width) { width = lw; ctx.lineWidth = lw; } };
   ctx.beginPath();
@@ -1731,22 +2447,63 @@ export function drawDrawingSheet(ctx: Ctx2D, doc: Doc, s: number, minW: number, 
   if (open) ctx.stroke();
   for (const it of items) {
     if (it.t !== "text") continue;
-    drawText(ctx, { t: "text", x: it.x, y: it.y, text: it.text, size: it.size, w: it.w, color: it.color || ink,
+    drawText(ctx, { t: "text", x: it.x, y: it.y, text: it.text, size: it.size, sizeX: it.sizeX, w: it.w, color: it.color || ink,
       rot: it.rot, h: it.h, v: it.v, bold: it.bold, italic: it.italic, multiline: it.multiline, minPx: 3 }, s, doc.type, minW, null, null, false, null);
   }
   // DS_PAINTER::DrawBorder (ds_painter.cpp:383-396): the paper outline, last, in the page-limits colour (not plotted)
   if ((ctx as unknown as { __plot?: boolean }).__plot || !pageLimits) return;   // DS_PROXY_VIEW_ITEM::ViewDraw: settings->GetShowPageLimits()
-  ctx.strokeStyle = isPcb ? PCB_PAGE_LIMITS : SCH.pageLimits;
+  ctx.strokeStyle = isPcb ? boardColor("page_limits") : SCH.pageLimits;
   ctx.lineWidth = minW;
   ctx.strokeRect(0, 0, doc.page[0], doc.page[1]);
 }
 
 
 /** Put the canvas into document space (mm) for a given view — for tool overlays; pass the document as `flipDoc` to match the flipped board view. */
-export function setViewTransform(ctx: Ctx2D, view: View, flipDoc?: { bbox?: Box | null } | null): number {
+/** A footprint's pad uuids by pad index (the (pad …) children in file order). */
+const PAD_UUIDS = new WeakMap<object, string[]>();
+function padUuids(node: unknown[]): string[] {
+  let v = PAD_UUIDS.get(node); if (v) return v;
+  v = kids(node as never, "pad").map((p) => { const u = kid(p, "uuid") || kid(p, "tstamp"); return u ? str(u[1]) : ""; });
+  PAD_UUIDS.set(node, v); return v;
+}
+/**
+ * The end of PCB_PAINTER::draw( PAD ): a terminal pad (NETINFO_ITEM::GetTerminalPad) of a highlighted net is framed at
+ * its bounding box in its colour Brightened( 0.2 ) at 2 x m_outlineWidth; on the highlighted chain in the chain's colour
+ * (Brightened( 0.25 ) more without one) at 3 x, with a second frame inset by twice that width at m_outlineWidth (1 IU:
+ * every width is the thinnest line).  The pad's colour is that of its top copper layer on show, highlighted.
+ */
+function drawTerminalPads(ctx: Ctx2D, doc: Doc, chain: NonNullable<RenderOpts["pcbNetChain"]>, hidden: Set<string>, layerDraw: Map<string, string> | null, hlColor: (c: string) => string, hair: number, VM: readonly number[]): void {
+  const IU = 1e-6;
+  ctx.save(); ctx.setTransform(VM[0], VM[1], VM[2], VM[3], VM[4], VM[5]); ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineWidth = hair;
+  for (const it of doc.items.values()) {
+    if (it.kind !== "footprint" || !it.geom) continue;
+    const uuids = padUuids(it.node as unknown as unknown[]);
+    uuids.forEach((u, i) => {
+      const onChain = u ? chain.terminals.get(u) : undefined; if (onChain === undefined) return;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, top: Geom | null = null;
+      for (const g of it.geom) {
+        if (!g.pad || g.padIndex !== i || g.hole || g.padText || !/\.Cu$/.test(g.layer)) continue;
+        const b = geomBox(g); if (!b) continue;
+        x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]);
+        if (!hidden.has(g.layer) && (!top || (g.z || 0) > (top.z || 0))) top = g;
+      }
+      if (!top || !(x1 >= x0)) return;
+      const base = hlColor((layerDraw && layerDraw.get(top.layer)) || livePcbColor(top.layer));
+      let term = brightened(base, 0.2), baseWidth = 2 * IU;
+      if (onChain) { term = chain.color || brightened(term, 0.25); baseWidth = 3 * IU; }
+      ctx.strokeStyle = term; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      const inset = baseWidth * 2;
+      if (onChain && x1 - x0 - 2 * inset > 0 && y1 - y0 - 2 * inset > 0) ctx.strokeRect(x0 + inset, y0 + inset, x1 - x0 - 2 * inset, y1 - y0 - 2 * inset);
+    });
+  }
+  ctx.restore();
+}
+export function setViewTransform(ctx: Ctx2D, view: View, flipDoc?: { bbox?: Box | null } | null, turn?: ViewTurn | null): number {
   const dpr = view.dpr || 1, s = view.ppm * view.zoom * dpr;
   const tx = view.panX * dpr - view.x0 * s, ty = view.panY * dpr - view.y0 * s;
-  if (flipDoc) ctx.setTransform(-s, 0, 0, s, tx + 2 * flipCentre(flipDoc) * s, ty); else ctx.setTransform(s, 0, 0, s, tx, ty);
+  // the board view's flip (flipDoc given) and turn (ours): the same document → view map the painter uses
+  const m = matMul([s, 0, 0, s, tx, ty], viewMatrix(flipDoc || (turn as { doc?: { bbox?: Box | null } } | null)?.doc, { flip: !!flipDoc, viewRot: turn ? turn.viewRot : 0, viewRotAt: turn ? turn.viewRotAt : null }));
+  ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
   return s;
 }
 

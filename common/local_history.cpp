@@ -753,6 +753,33 @@ LOCAL_HISTORY::FindStaleAutosaveFiles( const wxString& aProjectPath, const std::
 }
 
 
+std::vector<std::pair<wxString, wxString>>
+LOCAL_HISTORY::ResolveAutosavesForLoad( const wxString& aProjectPath, const std::vector<wxString>& aExtensions,
+                                        bool aReverting ) const
+{
+    if( !aReverting )
+        return FindStaleAutosaveFiles( aProjectPath, aExtensions );
+
+    std::vector<wxString> sources;
+
+    for( const auto& [autosavePath, srcPath] : findAutosaveFilePairs( aProjectPath ) )
+    {
+        wxString ext = wxFileName( srcPath ).GetExt();
+
+        auto matches = [&]( const wxString& aExt )
+        {
+            return ext.IsSameAs( aExt, false );
+        };
+
+        if( std::any_of( aExtensions.begin(), aExtensions.end(), matches ) )
+            sources.push_back( srcPath );
+    }
+
+    RemoveAutosaveFiles( aProjectPath, sources );
+    return {};
+}
+
+
 void LOCAL_HISTORY::RemoveAutosaveFiles( const wxString& aProjectPath ) const
 {
     // After a successful manual save the source typically has a newer mtime than its
@@ -1026,7 +1053,7 @@ SNAPSHOT_COMMIT_RESULT LOCAL_HISTORY::commitInBackground( const wxString& aProje
     }
 
     git_signature* rawSig = nullptr;
-    git_signature_now( &rawSig, "KiCad", "noreply@kicad.org" );
+    git_signature_now( &rawSig, "Junction", "noreply@junctioneda.com" );
     std::unique_ptr<git_signature, decltype( &git_signature_free )> sig( rawSig, &git_signature_free );
 
     git_commit* parent = nullptr;
@@ -1132,12 +1159,12 @@ bool LOCAL_HISTORY::Init( const wxString& aProjectPath )
 
             if( f.IsOpened() )
             {
-                f.Write( wxS( "KiCad Local History Directory\n"
-                              "=============================\n\n"
+                f.Write( wxS( "Junction Local History Directory\n"
+                              "================================\n\n"
                               "This directory contains automatic snapshots of your project files.\n"
-                              "KiCad periodically saves copies of your work here, allowing you to\n"
+                              "Junction periodically saves copies of your work here, allowing you to\n"
                               "recover from accidental changes or data loss.\n\n"
-                              "You can browse and restore previous versions through KiCad's\n"
+                              "You can browse and restore previous versions through Junction's\n"
                               "File > Local History menu.\n\n"
                               "To disable this feature:\n"
                               "  Preferences > Common > Project Backup > Enable automatic backups\n\n"
@@ -1222,7 +1249,7 @@ static SNAPSHOT_COMMIT_RESULT commitSnapshotWithLock( git_repository* repo, git_
     std::unique_ptr<git_tree, decltype( &git_tree_free )> tree( rawTree, &git_tree_free );
 
     git_signature* rawSig = nullptr;
-    git_signature_now( &rawSig, "KiCad", "noreply@kicad.org" );
+    git_signature_now( &rawSig, "Junction", "noreply@junctioneda.com" );
     std::unique_ptr<git_signature, decltype( &git_signature_free )> sig( rawSig,
                                                                          &git_signature_free );
 
@@ -1603,7 +1630,7 @@ bool LOCAL_HISTORY::CommitDuplicateOfLastSave( const wxString& aProjectPath, con
     }
 
     git_signature* sigRaw = nullptr;
-    git_signature_now( &sigRaw, "KiCad", "noreply@kicad.org" );
+    git_signature_now( &sigRaw, "Junction", "noreply@junctioneda.com" );
     std::unique_ptr<git_signature, decltype( &git_signature_free )> sig( sigRaw, &git_signature_free );
 
     wxString msg = aMessage.IsEmpty() ? wxS("Discard unsaved ") + aFileType : aMessage;
@@ -1630,8 +1657,21 @@ bool LOCAL_HISTORY::CommitDuplicateOfLastSave( const wxString& aProjectPath, con
     return true;
 }
 
-static size_t dirSizeRecursive( const wxString& path )
+static size_t dirSizeRecursive( const wxString& path, DIR_LOOP_GUARD* aGuard = nullptr )
 {
+    // A symbolic link back up the tree would otherwise recurse until the stack runs out.
+    std::unique_ptr<DIR_LOOP_GUARD> ownGuard;
+
+    if( !aGuard )
+    {
+        ownGuard = std::make_unique<DIR_LOOP_GUARD>( path );
+
+        if( !ownGuard->IsRooted() )
+            return 0;
+
+        aGuard = ownGuard.get();
+    }
+
     size_t total = 0;
     wxDir dir( path );
     if( !dir.IsOpened() )
@@ -1644,7 +1684,10 @@ static size_t dirSizeRecursive( const wxString& path )
         wxString   fullPath = fn.GetFullPath();
 
         if( wxFileName::DirExists( fullPath ) )
-            total += dirSizeRecursive( fullPath );
+        {
+            if( aGuard->ShouldDescend( fullPath ) )
+                total += dirSizeRecursive( fullPath, aGuard );
+        }
         else if( fn.FileExists() )
             total += (size_t) fn.GetSize().GetValue();
         cont = dir.GetNext( &name );
@@ -2701,8 +2744,21 @@ bool extractCommitToTemp( git_repository* aRepo, git_tree* aTree, const wxString
  * wxFileName::IsDir (purely structural, never true for a real entry, so the previous
  * recursive collector silently skipped every subdirectory).
  */
-void collectRelativeFiles( const wxString& aRoot, const wxString& aDir, std::vector<wxString>& aOut )
+void collectRelativeFiles( const wxString& aRoot, const wxString& aDir, std::vector<wxString>& aOut,
+                           DIR_LOOP_GUARD* aGuard = nullptr )
 {
+    std::unique_ptr<DIR_LOOP_GUARD> ownGuard;
+
+    if( !aGuard )
+    {
+        ownGuard = std::make_unique<DIR_LOOP_GUARD>( aDir );
+
+        if( !ownGuard->IsRooted() )
+            return;
+
+        aGuard = ownGuard.get();
+    }
+
     wxDir dir( aDir );
 
     if( !dir.IsOpened() )
@@ -2716,7 +2772,8 @@ void collectRelativeFiles( const wxString& aRoot, const wxString& aDir, std::vec
 
         if( wxDirExists( full ) )
         {
-            collectRelativeFiles( aRoot, full, aOut );
+            if( aGuard->ShouldDescend( full ) )
+                collectRelativeFiles( aRoot, full, aOut, aGuard );
         }
         else if( wxFileExists( full ) )
         {

@@ -73,6 +73,16 @@ public:
     static KICOMMON_API bool MigrateBuiltInLibraries( LIBRARY_TABLE& aTable, LIBRARY_TABLE_TYPE aType,
                                                       const wxString& aStockPath, bool aStockPathValid );
 
+    /**
+     * Run MigrateBuiltInLibraries() on the global symbol and footprint tables on disk, against
+     * the stock table this program uses now.  Used after another version's tables were copied
+     * in (importing its settings) and after the standard libraries moved (downloaded), so no
+     * table keeps pointing at another version's libraries.
+     *
+     * @return true if a table was changed
+     */
+    static KICOMMON_API bool MigrateGlobalTables();
+
 private:
     std::shared_ptr<STARTWIZARD_PROVIDER_LIBRARIES_MODEL> m_model;
 };

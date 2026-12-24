@@ -4,7 +4,8 @@
 //!
 //! EasyEDA in every version: Standard Edition source files (.json, one sheet, a multi-sheet project or a board,
 //! from the 2015 format without `editorVersion` to 6.5), the Standard Edition backup (.zip of those), Pro projects
-//! (.epro and its .zip export, Pro 2.x's .eprj database, Pro 3's .epro2) and Pro libraries (.elibz, .elibz2).
+//! (.epro and its .zip export, the .eprj / .eprj2 project databases, Pro 3's .epro2, and .eprj3 project folders uploaded as a
+//! folder or a .zip of one) and Pro libraries (.elibz, .elibz2).
 //! And every other format KiCad reads: Altium Designer / CircuitStudio / CircuitMaker / Solidworks PCB, Cadence
 //! Allegro and OrCAD Capture, Autodesk Eagle, Zuken CADSTAR, Siemens PADS, P-CAD, DipTrace, Easy-PC / DesignSpark,
 //! TARGET 3001!, Sprint Layout, Protel Autotrax, Fabmaster, gEDA / Lepton, LTspice, IPC-2581 (what Flux exports) and
@@ -38,7 +39,9 @@ pub fn is_source_ext(name: &str) -> bool {
     matches!(
         ext.as_str(),
         // EasyEDA / JLCEDA
-        "epro" | "epro2" | "eprj" | "elibz" | "elibz2" | "esch" | "epcb" | "esym" | "efoo" | "eblob" | "ecop"
+        "epro" | "epro2" | "eprj" | "eprj2" | "eprj3" | "elibz" | "elibz2" | "esch" | "epcb" | "esym" | "efoo" | "eblob" | "ecop"
+        // the files of an EasyEDA Pro .eprj3 project folder
+        | "esch2" | "epcb2" | "epan2" | "ecfg" | "esym2" | "efoo2" | "edev2"
         // Altium Designer, CircuitStudio, CircuitMaker, Solidworks PCB
         | "pcbdoc" | "schdoc" | "cmpcbdoc" | "cspcbdoc" | "swpcbdoc" | "cmschdoc" | "csschdoc" | "prjpcb"
         // Cadence Allegro / OrCAD (Eagle 6+ XML boards are .brd as well)
@@ -56,6 +59,12 @@ pub fn is_source_ext(name: &str) -> bool {
         // IPC-2581 (Flux, Altium, Allegro, Xpedition exports)
         | "cvg"
     )
+}
+
+/// A file of an EasyEDA Pro .eprj3 project folder other than its index (sheets, boards, panels, schematic settings).
+pub fn is_eprj3_part(name: &str) -> bool {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(ext.as_str(), "esch2" | "epcb2" | "epan2" | "ecfg" | "esym2" | "efoo2" | "edev2")
 }
 
 /// A file whose extension other tools share with unrelated files (.txt, .xml, .json): decided by its start.
@@ -165,7 +174,8 @@ pub fn format_name(inputs: &[(String, PathBuf)]) -> String {
     let ext = |n: &str| n.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     for (n, _) in inputs {
         let name = match ext(n).as_str() {
-            "epro" | "epro2" | "eprj" | "elibz" | "elibz2" | "esch" | "epcb" | "json" => "EasyEDA",
+            "epro" | "epro2" | "eprj" | "eprj2" | "eprj3" | "elibz" | "elibz2" | "esch" | "epcb" | "json" => "EasyEDA",
+            e if is_eprj3_part(e) => "EasyEDA",
             "pcbdoc" | "schdoc" | "cmpcbdoc" | "cspcbdoc" | "cmschdoc" | "csschdoc" | "prjpcb" => "Altium",
             "swpcbdoc" => "Solidworks PCB",
             "mdd" | "dsn" => "Cadence OrCAD / Allegro",
@@ -262,7 +272,8 @@ fn zip_needs_unpacking(at: &Path) -> bool {
         if name == "project.json" || name.ends_with("matrix/matrix") {
             return false;
         }
-        let easyeda_part = ["esch", "epcb", "esym", "efoo", "eblob", "ecop", "json"].iter().any(|e| base.ends_with(&format!(".{e}")));
+        let easyeda_part = ["esch", "epcb", "esym", "efoo", "eblob", "ecop", "json"].iter().any(|e| base.ends_with(&format!(".{e}")))
+            || is_eprj3_part(base);
         if (base == "project.json" && name.contains('/')) || (is_source_ext(base) && !easyeda_part) {
             foreign = true;
         }
@@ -349,6 +360,54 @@ fn pack_unpacked_pro(inputs: &[(String, PathBuf)], work: &Path) -> Result<Option
     Ok(Some(rest))
 }
 
+/// When `inputs` hold an EasyEDA Pro .eprj3 project folder (the index plus its sch/, pcb/ and panel/ files, uploaded
+/// as a folder or unpacked from a zip), that folder laid out again under `work`, and the inputs with its files
+/// replaced by the index.  The importer reads the sheets and boards beside the index, by their paths.
+fn layout_eprj3(inputs: &[(String, PathBuf)], work: &Path) -> Result<Option<(Vec<(String, PathBuf)>, PathBuf)>, String> {
+    let Some((index, index_at)) = inputs.iter().find(|(n, _)| n.to_ascii_lowercase().ends_with(".eprj3")) else {
+        return Ok(None);
+    };
+    let root = match index.rfind('/') { Some(i) => &index[..=i], None => "" };
+    let base = &index[root.len()..];
+    let folder = work.join("eprj3");
+    let place = |rel: &str, at: &Path| -> Result<PathBuf, String> {
+        if rel.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..") {
+            return Err(format!("unsafe file path: {rel}"));
+        }
+        let to = folder.join(rel);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("lay out project: {e}"))?;
+        }
+        if std::fs::hard_link(at, &to).is_err() {
+            std::fs::copy(at, &to).map_err(|e| format!("lay out project: {e}"))?;
+        }
+        Ok(to)
+    };
+    let index_to = place(base, index_at)?;
+    let mut rest = Vec::new();
+    let mut parts = 0usize;
+    for (n, at) in inputs {
+        if n == index {
+            continue;
+        }
+        match n.strip_prefix(root) {
+            Some(rel) if is_eprj3_part(rel) => {
+                place(rel, at)?;
+                parts += 1;
+            }
+            _ => rest.push((n.clone(), at.clone())),
+        }
+    }
+    if parts == 0 {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err("This .eprj3 file is only the index of an EasyEDA Pro project folder. Upload the whole project \
+            folder (with its sch/ and pcb/ folders), or a .zip of it."
+            .into());
+    }
+    rest.insert(0, (index.clone(), index_to.clone()));
+    Ok(Some((rest, index_to)))
+}
+
 pub struct Converted {
     /// The KiCad project's files, project-relative, each in its own file under the work folder.
     pub files: Vec<(String, PathBuf)>,
@@ -398,9 +457,22 @@ pub async fn convert(inputs: &[(String, PathBuf)], stem: &str) -> Result<Convert
         Ok(None) => inputs,
         Err(e) => return Err(fail(&work, e)),
     };
-    if inputs.iter().all(|(n, _)| { let l = n.to_ascii_lowercase(); l.ends_with(".esch") || l.ends_with(".epcb") || l.ends_with(".esym") || l.ends_with(".efoo") }) {
+    // An .eprj3 project folder: kept as a folder, the importer reads the files beside its index
+    let laid_out;
+    let mut folder_index: Option<PathBuf> = None;
+    let inputs: &[(String, PathBuf)] = match layout_eprj3(inputs, &work) {
+        Ok(Some((l, index))) => {
+            laid_out = l;
+            folder_index = Some(index);
+            &laid_out
+        }
+        Ok(None) => inputs,
+        Err(e) => return Err(fail(&work, e)),
+    };
+    if inputs.iter().all(|(n, _)| { let l = n.to_ascii_lowercase(); l.ends_with(".esch") || l.ends_with(".epcb") || l.ends_with(".esym") || l.ends_with(".efoo") || is_eprj3_part(&l) }) {
         return Err(fail(&work, "These are documents from inside an EasyEDA Pro project, without the project's parts. \
-            Upload the whole project instead: the .epro (or .eprj / .epro2) file, or the folder that holds project.json.".into()));
+            Upload the whole project instead: the .epro (or .eprj / .eprj2 / .epro2) file, the folder that holds project.json, \
+            or the .eprj3 project folder.".into()));
     }
 
     // Board files first: `kicad-cli import` tries each input as a board, then as a schematic.
@@ -412,6 +484,10 @@ pub async fn convert(inputs: &[(String, PathBuf)], stem: &str) -> Result<Convert
     let mut args: Vec<PathBuf> = Vec::new();
     let mut used = std::collections::HashSet::new();
     for (n, (name, at)) in ordered.iter().enumerate() {
+        if folder_index.as_deref() == Some(at.as_path()) {
+            args.push(at.clone());
+            continue;
+        }
         let mut file_name = safe_file_name(name, n);
         while !used.insert(file_name.to_ascii_lowercase()) {
             file_name = format!("{n}-{file_name}");
@@ -447,7 +523,10 @@ pub async fn convert(inputs: &[(String, PathBuf)], stem: &str) -> Result<Convert
     let mut cmd = tokio::process::Command::new(&cli);
     cmd.arg("import").arg("-o").arg(out_dir.join(&stem)).args(&args);
     // settings and caches of the importer stay in the work folder
+    // UTF-8 file names (Chinese sheet and project names are common in EasyEDA projects) need a UTF-8 locale
     cmd.env("HOME", &home)
+        .env("LC_ALL", "C.UTF-8")
+        .env("LANG", "C.UTF-8")
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("XDG_CACHE_HOME", home.join(".cache"))
         .env("XDG_DATA_HOME", home.join(".local/share"))
@@ -527,7 +606,8 @@ mod tests {
 
     #[test]
     fn source_extensions() {
-        for n in ["a.epro", "b.EPRJ", "c.epro2", "d.elibz", "e.elibz2", "x.PcbDoc", "y.SchDoc", "z.brd", "w.cpa", "v.T3001"] {
+        for n in ["a.epro", "b.EPRJ", "c.epro2", "h.eprj2", "f.eprj3", "g/sch/S1/P1.esch2", "g/pcb/PCB1.epcb2", "d.elibz", "e.elibz2",
+                  "x.PcbDoc", "y.SchDoc", "z.brd", "w.cpa", "v.T3001"] {
             assert!(is_source_ext(n), "{n}");
         }
         assert!(!is_source_ext("board.kicad_pcb"));
@@ -557,8 +637,37 @@ mod tests {
         assert!(!zip_needs_unpacking(&make("pro.zip", &["project.json", "SHEET/1/1.esch"])));
         assert!(!zip_needs_unpacking(&make("odb.zip", &["job/matrix/matrix", "job/steps/pcb/profile"])));
         assert!(!zip_needs_unpacking(&make("std.zip", &["PCB_x.json", "SCH_x.json"])));
+        assert!(zip_needs_unpacking(&make("eprj3.zip", &["X86.eprj3", "sch/S1/P1.esch2", "sch/S1/S1.ecfg", "pcb/PCB.epcb2"])));
         let files = unpack_zip(&dir.join("altium.zip"), &dir).unwrap();
         assert_eq!(files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["proj/board.PcbDoc", "proj/a.SchDoc", "proj/readme.pdf"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lays_out_eprj3_folders() {
+        let dir = std::env::temp_dir().join(format!("nk-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let spool = |k: usize| {
+            let at = dir.join(format!("spool-{k}"));
+            std::fs::write(&at, b"x").unwrap();
+            at
+        };
+        let inputs = vec![
+            ("Board/sch/Schematic1/P1.esch2".to_string(), spool(0)),
+            ("Board/Board.eprj3".to_string(), spool(1)),
+            ("Board/pcb/PCB1.epcb2".to_string(), spool(2)),
+            ("Board/sch/Schematic1/Schematic1.ecfg".to_string(), spool(3)),
+            ("Board/notes.PcbDoc".to_string(), spool(4)),
+        ];
+        let (rest, index) = layout_eprj3(&inputs, &dir).unwrap().unwrap();
+        assert_eq!(index, dir.join("eprj3/Board.eprj3"));
+        assert!(dir.join("eprj3/sch/Schematic1/P1.esch2").exists());
+        assert!(dir.join("eprj3/sch/Schematic1/Schematic1.ecfg").exists());
+        assert!(dir.join("eprj3/pcb/PCB1.epcb2").exists());
+        assert_eq!(rest.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Board/Board.eprj3", "Board/notes.PcbDoc"]);
+        // the index alone cannot be imported
+        let lone = vec![("Lone.eprj3".to_string(), spool(5))];
+        assert!(layout_eprj3(&lone, &dir.join("lone")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

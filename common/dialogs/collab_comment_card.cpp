@@ -230,7 +230,7 @@ void COLLAB_COMMENT_CARD::rebuild( const nlohmann::json& aComments )
     m_resolved = root->value( "resolved", false );
 
     const int pad = 12;
-    wxFont    small = m_panel->GetFont().Smaller();
+    wxFont    small_ = m_panel->GetFont().Smaller();
 
     auto addComment = [&]( const nlohmann::json& c, bool aFirst )
     {
@@ -251,7 +251,7 @@ void COLLAB_COMMENT_CARD::rebuild( const nlohmann::json& aComments )
 
         wxStaticText* when = new wxStaticText( m_thread, wxID_ANY,
                                                relativeTime( c.value( "createdAt", "" ) ) );
-        when->SetFont( small );
+        when->SetFont( small_ );
         when->SetForegroundColour( theme.muted );
 
         head->Add( avatar, 0, wxALIGN_CENTER_VERTICAL );
@@ -295,7 +295,7 @@ void COLLAB_COMMENT_CARD::rebuild( const nlohmann::json& aComments )
     if( m_resolved )
     {
         wxStaticText* tag = new wxStaticText( m_thread, wxID_ANY, _( "\u2713 Resolved" ) );
-        tag->SetFont( small );
+        tag->SetFont( small_ );
         tag->SetForegroundColour( wxColour( 0x3D, 0xBE, 0x3D ) );
         m_threadSizer->Add( tag, 0, wxLEFT | wxRIGHT | wxTOP, pad );
     }

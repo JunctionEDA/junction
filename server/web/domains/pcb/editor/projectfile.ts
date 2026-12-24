@@ -15,14 +15,18 @@
 //   saveProjectFile(text, edits)   store a new .kicad_pro; edits name what changed ("board.design_settings.rules.min_clearance")
 //   saveTextDocument(...)          the same for another whole-file document (.kicad_dru)
 //   adoptProjectFile(text)         make the running editor use it (design rules, text variables, size lists)
+//   synchronizeBoardProperties()   BOARD::SynchronizeProperties on the open board: its (property …) entries become the project's text variables
 //
 // The op's shape is shared with the track / via size selectors, which store their lists the same way:
 // { id: "project", kind: "MODIFIED", typeName: "PROJECT_FILE", properties: [{ name: <dotted path>, after: { type: "json", v } }] }.
-import { state } from "./appstore";
+import { state, store } from "./appstore";
+import { applyChanges } from "./doc";
+import { sendOp } from "./net";
 import { E } from "./state";
 import { api } from "./util";
 import { requestRender } from "./view";
 import { editProject, type Plain, type ProjectEdit } from "../canvas/project-file";
+import { synchronizeOpenBoard, type OpenBoard } from "./board-textvars";
 
 export interface ProjectDocInfo { docId: string; docType: string; path: string }
 export interface JournalOp { seq: number; changes: KChange[] }
@@ -62,7 +66,7 @@ function withDocument<T>(docId: string, onJoined: (live: LiveDocument, sendOp: (
       if (settled) return;
       sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
       const s = sock;
-      s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token: ticket.token || "", clientId: "web-file-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web" }));
+      s.onopen = () => s.send(JSON.stringify({ type: "hello", proto: 1, token: ticket.token || "", clientId: "web-file-" + Math.random().toString(36).slice(2, 10), linkToken: null, client: "web", quiet: true }));
       s.onerror = () => done(() => reject(new Error("connection failed")));
       s.onclose = () => done(() => reject(new Error("connection closed")));
       s.onmessage = (ev) => {
@@ -145,4 +149,32 @@ export function adoptProjectFile(text: string): void {
     (E.renderOpts as { silkLineWidth?: number }).silkLineWidth = typeof w === "number" && w > 0 ? w : undefined; } catch (e) { /* keep what we had */ }
   if (E.kdoc) { try { const j = JSON.parse(text) as { text_variables?: Record<string, string> }; (E.kdoc as { projectVars?: unknown }).projectVars = j.text_variables && Object.keys(j.text_variables).length ? j.text_variables : null; } catch (e) { /* keep what we had */ } }
   requestRender();
+}
+
+/**
+ * BOARD::SynchronizeProperties (`if( m_project && !m_project->IsNullProject() ) SetProperties( m_project->GetTextVars() )`)
+ * on the open board: its (property …) entries become exactly the project's text variables.  KiCad runs it outside the
+ * undo list, after Board Setup's OK (PCB_EDIT_FRAME::RefreshProjectSettings) and on every save of the board
+ * (PCB_EDIT_FRAME::SavePcbFile, only when the .kicad_pro exists: `projectFile`).  Sent as one BOARD_SETUP change with no
+ * undo step; true when one was sent.  An open project always has a (possibly unsaved) PROJECT, as SETTINGS_MANAGER::
+ * LoadProject makes one for a board without a .kicad_pro, so only `projectFile` asks for the file itself.
+ */
+export function synchronizeBoardProperties(opts: { projectFile?: boolean } = {}): boolean {
+  return synchronizeOpenBoard(openBoard(), opts);
+}
+/** The open board as board-textvars.ts's hooks take it. */
+export function openBoard(): OpenBoard {
+  const pro = state.project ? projectDoc("kicad_pro") : null;
+  return {
+    doc: E.kdoc as (KDoc & { boardProperties?: Record<string, string> }) | null,
+    footprintEditor: E.DOC_TYPE === "footprint", inProject: !!state.project,
+    editor: (store.get() as unknown as { role?: string }).role === "editor",
+    projectFile: !!pro, proText: typeof E.proSettings === "string" ? E.proSettings : null,
+    send(changes) { sendOp(changes as KChange[], false); applyChanges(changes as KChange[]); },
+  };
+}
+/** The open editor's own edits all acknowledged by the server (or `ms` passed): what a save of the head then holds. */
+export async function settlePendingOps(ms = 4000): Promise<void> {
+  const t0 = Date.now();
+  while (E.pendingOps.size && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 50));
 }

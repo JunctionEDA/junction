@@ -36,6 +36,17 @@ use crate::{persist, AppState};
 const ASSISTANT_TOOLS: &str = include_str!("../web/domains/pcb/ai/tools.json");
 const MCP_TOOLS: &str = include_str!("../web/domains/pcb/mcp/tools.json");
 const GUIDE: &str = include_str!("../web/domains/pcb/mcp/guide.md");
+/// The tools of the other domains, each from its own folder (web/domains/<id>/mcp/tools.json, the same
+/// shape as the electronics list).  They all run in the headless editor, which has the same folders'
+/// code (web/domains/pcb/mcp/host.ts takes each domain's tool table).
+const DOMAIN_TOOLS: &[(&str, &str)] = &[
+    ("mechanical", include_str!("../web/domains/mechanical/mcp/tools.json")),
+    // custom features: the cad_script_* tools (web/domains/mechanical/mcp/script-host.ts)
+    ("mechanical", include_str!("../web/domains/mechanical/mcp/script-tools.json")),
+    ("assembly", include_str!("../web/domains/assembly/mcp/tools.json")),
+];
+/// The domains whose tools are Mechanical CAD's (`cad_*`): shown only to a person who has it turned on.
+const CAD_DOMAINS: &[&str] = &["mechanical", "assembly"];
 
 const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
@@ -50,11 +61,23 @@ Read the design with the tools instead of guessing: coordinates are millimetres 
 render_view shows a sheet or the board as a picture; scope it (area, refs, nets, layers, view_of a person) to keep it small. \
 The people in the project see you as a collaborator: when you talk about a place in the design, call highlight so it is outlined on their canvas with a short note, and when they say \"this\" or \"here\", call get_selection to see what they have selected and where they are looking. When the person wants to review a change first, or you offer something they did not ask for, pass propose: true to apply_changes: they see it drawn over the design and Accept or Reject it (list_proposals gives the outcome; propose_fixes offers fixes for rule violations the same way). apply_changes edits the design at once and everyone in the project sees it live, so change only what the person asked for, use dry_run when unsure, check the result with run_checks and render_view, and take a wrong change back with undo_changes. \
 Before drawing or rearranging a schematic, laying out or routing a board, or reviewing a design, read get_design_guide once (topic \"quick\" when the job is to lay out or route a whole board: one harness call, board.design(), does it and holds the rules); its schematic drawing rules are the owner's and are not optional. Plan first, draw once: try a run_python script with dry_run: true until its result is clean, then run it once for real; never clear a sheet or board to start again, and never type coordinates for small parts.";
+/// Added to the instructions for a person who has Mechanical CAD turned on (`users.cad_enabled`), who is also
+/// the only one shown the `cad_*` tools.
+const CAD_INSTRUCTIONS: &str = " \
+A project can also hold mechanical designs, worked on with the cad_ tools (lengths are millimetres, angles degrees, Z is up; they run on the server, so nothing has to be open in a browser). \
+A part studio (a .jpart document, listed by get_project) is a list of features (sketch, extrude, fillet, hole and about 170 more) that the modelling kernel builds in order into solid bodies; an assembly (.jasm) places those bodies as instances and ties them with mates. \
+Read cad_reference topic \"guide\" once before modelling (it has a whole part in one call), and topic \"mates\" before the first mate. \
+Look cheaply first: cad_describe says what is there in a few lines, cad_get_features gives the tree and one feature in full, cad_feature_types searches the feature types and gives one type's parameters with an example. \
+Change a part studio with cad_edit_features (several edits in one call; dry_run to try, atomic to refuse a call that would break a feature; every result says what each feature reports) and an assembly with cad_edit_assembly (insert parts, standard hardware from cad_search_models, mates; every result has the solve report). \
+Refer to a face or an edge by a pick instead of guessing its name ({ kind: \"face\", body, pick: \"top\" }); cad_find_geometry lists the candidates. \
+Check your work: cad_measure, cad_check (interference, clearance, thin walls), and cad_render_view to see it (views puts several in one picture, highlight shows a face, section cuts it open). cad_export writes STEP, STL, 3MF or DXF. undo_changes takes back a cad_ change by its change_id.";
 
 // ------------------------------------------------------------------ the catalog
 
 struct Tool {
     def: Value,
+    /// One of the Mechanical CAD tools: listed only to a person who has CAD turned on.
+    cad: bool,
     write: bool,
     /// Runs in the headless editor (false: answered here).
     host: bool,
@@ -82,18 +105,51 @@ const REUSED: &[(&str, bool, &str, Option<&str>)] = &[
     ("get_library_part", false, "Get library part", None),
 ];
 
-const APPLY_HEAD: &str = "Change a schematic sheet or the board. The edits are validated against the live document and applied together as one change, through the same collaboration pipeline as a person's own edits: everyone who has the project open sees them at once, marked as made by the person through this app. If any edit is invalid nothing is applied and each problem is reported with its reason, so correct it and call again. With dry_run nothing is applied and the result says what the edits would do. Returns what each edit did, for a schematic how pin connections changed (a tidy-up must leave them unchanged), the engines' reports for placement and routing, and a change_id that undo_changes takes to revert the whole call. Only make changes the person asked for. Before drawing on a schematic read get_design_guide (topic schematic): the site's owner has firm drawing rules (wires inside a block and labels only between blocks, horizontal labels, supplies up and ground down, decoupling capacitors in a row on shared rails). ";
+const APPLY_HEAD: &str = "Change a schematic sheet or the board. The edits are validated against the live document and applied together as one change, through the same collaboration pipeline as a person's own edits: everyone who has the project open sees them at once, marked as made by the person through this app. If any edit is invalid nothing is applied and each problem is reported with its reason, so correct it and call again. With dry_run nothing is applied and the result says what the edits would do. Returns what each edit did, for a schematic how pin connections changed (a tidy-up must leave them unchanged), the engines' reports for placement and routing, and a change_id that undo_changes takes to revert the whole call. Only make changes the person asked for. Before drawing on a schematic read get_design_guide (topic schematic): the site's owner has firm drawing rules (a hierarchy of sub-sheets with one function each and the block diagram on the root sheet, wires inside a block and labels only between blocks, horizontal labels, supplies up and ground down, decoupling capacitors in a row on shared rails). ";
 
 fn project_prop() -> Value {
     json!({ "type": "string", "description": "Project id or exact name, as listed by list_projects." })
 }
 
+/// What the `document` argument is, as everybody is told it.
+const DOCUMENT_DESC: &str = "Which document: its path as listed by get_project or get_design_overview (for example \"power.kicad_sch\"), or \"board\" for the board.";
+/// Added for a person who has Mechanical CAD on, whose projects may hold several PCBs (the project shell comes
+/// with CAD: web/shared/cad.ts).  A project of somebody else's that has several still works for anybody: each
+/// call's answer says which PCB it worked on (web/domains/pcb/mcp/host.ts scopeToPcb).
+const DOCUMENT_DESC_PCBS: &str = " In a project with several PCBs (each a folder, as get_project lists them) say which PCB: \"Motor driver/board\", \"Motor driver/schematic\" or the full path \"Motor driver/power.kicad_sch\"; a call that names none works on the PCB used last.";
+
 fn document_prop() -> Value {
-    json!({ "type": "string", "description": "Which document: its path as listed by get_project or get_design_overview (for example \"power.kicad_sch\"), or \"board\" for the board." })
+    json!({ "type": "string", "description": format!("{DOCUMENT_DESC}{DOCUMENT_DESC_PCBS}") })
+}
+
+/// A tool as tools/list shows it to a person with Mechanical CAD on or off: off, the `document` argument is
+/// described as the PCB editor alone has it (one PCB per project).
+fn def_for(t: &Tool, cad: bool) -> Value {
+    let mut def = t.def.clone();
+    if !cad {
+        if let Some(doc) = def.pointer_mut("/inputSchema/properties/document") {
+            doc["description"] = json!(DOCUMENT_DESC);
+        }
+    }
+    def
 }
 
 fn annotations(title: &str, write: bool, destructive: bool) -> Value {
     json!({ "title": title, "readOnlyHint": !write, "destructiveHint": write && destructive, "idempotentHint": !write, "openWorldHint": false })
+}
+
+/// The annotations of a domain's tool: its tools.json may say `idempotent` (a write that is safe to repeat, a
+/// read that leaves a file behind) and `open_world` (it asks services outside this server).
+fn domain_annotations(title: &str, t: &Value) -> Value {
+    let write = t["write"].as_bool().unwrap_or(false);
+    let mut a = annotations(title, write, t["destructive"].as_bool().unwrap_or(false));
+    if let Some(v) = t["idempotent"].as_bool() {
+        a["idempotentHint"] = json!(v);
+    }
+    if let Some(v) = t["open_world"].as_bool() {
+        a["openWorldHint"] = json!(v);
+    }
+    a
 }
 
 fn build_catalog() -> Vec<Tool> {
@@ -139,6 +195,7 @@ fn build_catalog() -> Vec<Tool> {
             write: false,
             host: true,
             project: takes_project,
+            cad: false,
         });
     }
 
@@ -173,6 +230,7 @@ fn build_catalog() -> Vec<Tool> {
             write: true,
             host: true,
             project: true,
+            cad: false,
         });
     }
 
@@ -182,26 +240,61 @@ fn build_catalog() -> Vec<Tool> {
         let title = t["title"].as_str().unwrap_or(&name).to_string();
         let write = t["write"].as_bool().unwrap_or(false);
         let project = t["input_schema"]["properties"].get("project").is_some();
-        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "view_datasheet");
+        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "cancel_run" | "view_datasheet");
         out.push(Tool {
             def: json!({ "name": name, "title": title, "description": t["description"], "inputSchema": t["input_schema"],
                          "annotations": annotations(&title, write, name == "undo_changes" || name == "redo_changes") }),
             write,
             host,
             project,
+            cad: false,
         });
+    }
+
+    for (domain, list) in DOMAIN_TOOLS {
+        let tools: Vec<Value> = serde_json::from_str(list).unwrap_or_else(|e| panic!("web/domains/{domain}/mcp/tools.json is not valid JSON: {e}"));
+        for t in tools {
+            let name = t["name"].as_str().expect("tool name").to_string();
+            let title = t["title"].as_str().unwrap_or(&name).to_string();
+            let write = t["write"].as_bool().unwrap_or(false);
+            let project = t["input_schema"]["properties"].get("project").is_some();
+            out.push(Tool {
+                def: json!({ "name": name, "title": title, "description": t["description"], "inputSchema": t["input_schema"],
+                             "annotations": domain_annotations(&title, &t) }),
+                write,
+                host: true,
+                project,
+                cad: CAD_DOMAINS.contains(domain),
+            });
+        }
     }
 
     // The order a model reads them in: find the project, read, look, change, then the rest.
     let order = [
         "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets",
-        "get_items", "run_checks", "review_design", "check_layout", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "simulate", "export_fab", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "apply_changes", "propose_fixes", "list_proposals",
+        "get_items", "run_checks", "review_design", "check_layout", "hand_route", "layout_reuse", "layout_candidates", "design_assertions", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "plan_routes", "main_paths", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "cancel_run", "apply_changes", "propose_fixes", "list_proposals",
         "undo_changes", "redo_changes", "list_changes", "read_document", "list_comments", "add_comment", "resolve_comment", "list_checkpoints",
-        "create_checkpoint", "create_project", "get_geometry",
+        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "create_pcb", "get_geometry",
     ];
     out.sort_by_key(|t| order.iter().position(|n| t.def["name"] == *n).unwrap_or(order.len()));
     out
 }
+
+/// What tools/list shows: an app that was allowed to read only is not shown the tools that change things, and a
+/// person who has Mechanical CAD turned off is not shown the `cad_*` tools.
+fn listed(can_write: bool, cad: bool) -> impl Iterator<Item = &'static Tool> {
+    catalog().iter().filter(move |t| (can_write || !t.write) && (cad || !t.cad))
+}
+
+/// Whether the caller has Mechanical CAD turned on (users.cad_enabled).  A failed read counts as off.
+async fn cad_on(state: &AppState, caller: &Caller) -> bool {
+    crate::persist::cad_enabled(&state.pool, caller.user.id).await.unwrap_or_else(|e| {
+        tracing::error!("mcp: reading the CAD setting: {e}");
+        false
+    })
+}
+
+const CAD_OFF: &str = "Mechanical CAD is turned off for this account. The person can turn it on in Junction (the account menu on the projects page, or the Junction menu in the editor: Mechanical CAD); the cad_ tools are listed once it is on.";
 
 fn catalog() -> &'static [Tool] {
     static CATALOG: OnceLock<Vec<Tool>> = OnceLock::new();
@@ -217,26 +310,40 @@ pub(crate) fn hosts() -> &'static HostPool {
 
 const PROMPTS: &[(&str, &str, &str, &str)] = &[
     ("review_design", "Review a design", "Review a project's schematic and board and report the problems, ranked.",
-     "Review the KiCad project {project} on Junction. Read get_design_guide (topic review) first, then the design itself: the overview, the components and nets of every sheet, the ERC and the DRC, a picture of each sheet and of the board, and the datasheets of the ICs. Report what would stop it from working first, then what is risky, then polish, naming the references and nets. Do not change anything unless I ask."),
+     "Review the KiCad project {project} on Junction. Read get_design_guide (topic review) first and follow it: no evidence, no finding. Read the design itself (the overview, the components and nets of every sheet, a picture of each sheet and of the board), run the ERC, the DRC and review_design on every sheet and on the board, then hold each IC against its datasheet using the datasheets list review_design returns. Report each finding with the references, pins and nets it concerns, the evidence you read for it (a tool result or a datasheet page), its severity (critical: will not work or damages a part; warning: may not work reliably; note: polish) and the fix, critical first. End with what you checked and what you could not check. Do not change anything unless I ask."),
     ("tidy_schematic", "Tidy a schematic", "Rearrange a schematic sheet so it reads cleanly, without changing any connection.",
      "Tidy the schematic of the KiCad project {project} on Junction so it reads like a careful engineer drew it. Read get_design_guide (topic schematic) first. Work one functional block per change, look at the sheet with render_view before and after, and make sure every change reports connectivity unchanged; undo any that does not."),
     ("design_board", "Design a board from a description", "Take a design from a description to a placed and routed board, in stages.",
      "Design this on Junction, in the project {project} (create it if it does not exist): {description}. Read get_design_guide first and work in its stages: requirements, parts with their datasheets, the schematic block by block, the board (update from schematic, outline, placement), rules and routing, then the checks and a short report of what to look at before ordering."),
 ];
 
-fn prompts_list() -> Value {
-    json!({ "prompts": PROMPTS.iter().map(|(name, title, description, text)| {
-        let mut args = vec![json!({ "name": "project", "description": "The project's name", "required": true })];
-        if text.contains("{description}") {
-            args.push(json!({ "name": "description", "description": "What to build", "required": true }));
-        }
-        json!({ "name": name, "title": title, "description": description, "arguments": args })
-    }).collect::<Vec<_>>() })
+/// The prompts of Mechanical CAD: listed to a person who has it turned on.
+const CAD_PROMPTS: &[(&str, &str, &str, &str)] = &[
+    ("design_part", "Design a mechanical part", "Model a part (a bracket, an enclosure, a knob) in a part studio from a description, and check it.",
+     "Design this mechanical part on Junction, in the project {project} (create it if it does not exist): {description}. Read cad_reference topic \"guide\" first. Make a part studio with cad_create_part_studio, then build the part with cad_edit_features in a few calls: the base solid first, then cuts and holes, then fillets and chamfers last. Use variables for the dimensions that matter and refer to faces by a pick, not by a guessed name. After each call read the result: fix a failed feature before adding more. When it is built, give the part a name and a material (set_part), check it with cad_check (thickness too if it is to be printed or moulded), look at it with cad_render_view (views: iso, top, front, right in one picture), and tell me its size, mass and anything I should decide."),
+    ("design_bracket", "Design a bracket", "An L-bracket or mounting plate with holes, from the loads and fasteners you describe.",
+     "Design a bracket on Junction, in the project {project} (create it if it does not exist): {description}. Read cad_reference topic \"guide\" first. Sketch the profile on the front plane and extrude it to the width (or sketch the plate on top and add the upright), drill the mounting holes with the hole feature at sketch points (clearance holes for the screws named, counterbored when the heads must sit flush), then fillet the inside corner and break the outer edges. Keep the wall at least 3 mm unless told otherwise, and holes at least one and a half diameters from an edge. Give it a material, then report its size and mass with a four-view picture."),
+    ("make_assembly", "Make an assembly from parts", "Put the parts of a project together with mates and standard fasteners, and check that nothing collides.",
+     "Make an assembly on Junction in the project {project}: {description}. Read cad_reference topic \"mates\" first, and cad_describe each part studio so you know the parts. Create the assembly with cad_create_assembly, insert the base part fixed, then each other part with one mate per joint (fastened for what is bolted down, revolute for a hinge, slider for a slide), picking connectors by description (the hole of a given diameter, the top face). Add the screws, nuts and washers as standard parts (cad_search_models, then insert with standard). After each call read the solve report: fix a conflicting mate before adding more. Finish with cad_check (interference), cad_get_bom, a picture (and an exploded one), and tell me the freedoms that are left and whether they are the ones intended."),
+];
+
+fn prompt_json(p: &(&str, &str, &str, &str)) -> Value {
+    let (name, title, description, text) = p;
+    let mut args = vec![json!({ "name": "project", "description": "The project's name", "required": true })];
+    if text.contains("{description}") {
+        args.push(json!({ "name": "description", "description": "What to build", "required": true }));
+    }
+    json!({ "name": name, "title": title, "description": description, "arguments": args })
+}
+
+/// `cad`: the caller has Mechanical CAD on, and is offered its prompts too.
+fn prompts_list(cad: bool) -> Value {
+    json!({ "prompts": PROMPTS.iter().chain(CAD_PROMPTS.iter().filter(|_| cad)).map(prompt_json).collect::<Vec<_>>() })
 }
 
 fn prompt_get(params: &Value) -> Result<Value, (i64, String)> {
     let name = params["name"].as_str().unwrap_or("");
-    let Some((_, _, description, text)) = PROMPTS.iter().find(|p| p.0 == name) else {
+    let Some((_, _, description, text)) = PROMPTS.iter().chain(CAD_PROMPTS.iter()).find(|p| p.0 == name) else {
         return Err((-32602, format!("unknown prompt {name}")));
     };
     let arg = |k: &str| params["arguments"][k].as_str().unwrap_or("").trim().to_string();
@@ -245,6 +352,93 @@ fn prompt_get(params: &Value) -> Result<Value, (i64, String)> {
         .replace("{project}", if project.is_empty() { "(ask me which project)" } else { &project })
         .replace("{description}", &arg("description"));
     Ok(json!({ "description": description, "messages": [{ "role": "user", "content": { "type": "text", "text": text } }] }))
+}
+
+// ------------------------------------------------------------------ resources
+
+/// The pages of the Mechanical CAD reference (web/domains/mechanical/mcp/reference.ts): uri, topic, title, description.
+const CAD_RESOURCES: &[(&str, &str, &str, &str)] = &[
+    ("junction://cad/guide", "guide", "How to model in Junction", "The workflow of the cad_ tools, a whole part in one call, and the rules that save time. Read it before modelling."),
+    ("junction://cad/sketch", "sketch", "Sketch shapes and constraints", "The shapes a sketch is drawn with, entity ids, constraints and dimensions."),
+    ("junction://cad/references", "references", "Naming and picking geometry", "How faces, edges and vertices are named, and picking them by description."),
+    ("junction://cad/variables", "variables", "Variables, parts and materials", "Variables and expressions, part names, materials and their densities."),
+    ("junction://cad/mates", "mates", "Assemblies and mates", "Inserting parts, connectors, every mate type with its parameters, and a hinge in one call."),
+    ("junction://cad/features", "features", "The feature catalogue", "Every feature type of a part studio, one line each, by family."),
+];
+
+/// What resources/list shows: the electronics design guide for everybody, the CAD pages with Mechanical CAD on.
+fn resources(cad: bool) -> Vec<Value> {
+    let mut out = vec![json!({ "uri": "junction://guide/electronics", "name": "electronics-guide", "title": "Designing electronics in Junction",
+        "description": "How to draw a schematic, lay out and route a board, and review a design (what get_design_guide returns, whole).", "mimeType": "text/markdown" })];
+    if cad {
+        out.extend(CAD_RESOURCES.iter().map(|(uri, topic, title, description)| json!({ "uri": uri, "name": format!("cad-{topic}"), "title": title, "description": description, "mimeType": "text/markdown" })));
+    }
+    out
+}
+
+fn export_mime(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "step" | "stp" => "model/step",
+        "stl" => "model/stl",
+        "3mf" => "model/3mf",
+        "obj" => "model/obj",
+        "glb" => "model/gltf-binary",
+        "dxf" => "image/vnd.dxf",
+        "svg" => "image/svg+xml",
+        "zip" => "application/zip",
+        "csv" => "text/csv",
+        _ => "application/octet-stream",
+    }
+}
+
+/// The largest export handed over inside a resources/read answer; a larger one is fetched by its link.
+const MAX_RESOURCE_BYTES: usize = 12 * 1024 * 1024;
+
+async fn resource_read(state: &AppState, caller: &Caller, uri: &str) -> Result<Value, (i64, String)> {
+    let text = |body: String| Ok(json!({ "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": body }] }));
+    if uri == "junction://guide/electronics" {
+        return text(GUIDE.to_string());
+    }
+    if let Some((_, topic, _, _)) = CAD_RESOURCES.iter().find(|r| r.0 == uri) {
+        if !cad_on(state, caller).await {
+            return Err((-32002, CAD_OFF.to_string()));
+        }
+        // the pages are the tool host's own (one text for the tool and the resource)
+        let request = json!({
+            "base": own_address(), "token": internal_token(state, caller), "agent": if caller.client.is_empty() { "AI assistant" } else { caller.client.as_str() },
+            "canWrite": false, "user": { "id": caller.user.id, "login": caller.user.login, "name": caller.user.login },
+            "tool": "cad_reference", "project": Value::Null, "args": { "topic": topic },
+        });
+        let reply = hosts().call(caller.user.id, request, Duration::from_secs(60)).await.map_err(|e| (-32603, e.to_string()))?;
+        return match reply["result"].as_str() {
+            Some(body) if reply["ok"] == true => text(body.to_string()),
+            _ => Err((-32603, reply["error"].as_str().unwrap_or("The page could not be read.").to_string())),
+        };
+    }
+    if let Some(id) = uri.strip_prefix("junction://exports/").and_then(|s| Uuid::parse_str(s).ok()) {
+        let gone = || (-32002, "There is no such export: exports are kept for two weeks, and only the newest few of a project. Run the export again.".to_string());
+        let row = sqlx::query("SELECT project_id, name, bytes FROM project_exports WHERE id = $1").bind(id).fetch_optional(&state.pool).await
+            .map_err(|e| { tracing::error!("mcp: reading an export: {e}"); (-32603, "The export could not be read.".to_string()) })?
+            .ok_or_else(gone)?;
+        // a member of the export's project, as the download link asks
+        let role = persist::effective_role(&state.pool, caller.user.id, row.get("project_id")).await.map_err(|_| gone())?;
+        if role.is_none() {
+            return Err(gone());
+        }
+        let name: String = row.get("name");
+        let bytes: Vec<u8> = row.get("bytes");
+        if bytes.len() > MAX_RESOURCE_BYTES {
+            return Err((-32603, format!("{name} is {} MB, too large to hand over here. Give the person the download link from the tool's result.", bytes.len() / 1024 / 1024)));
+        }
+        let mime = export_mime(&name);
+        let textual = matches!(mime, "model/step" | "image/vnd.dxf" | "image/svg+xml" | "model/obj" | "text/csv");
+        return Ok(match (textual, String::from_utf8(bytes)) {
+            (true, Ok(body)) => json!({ "contents": [{ "uri": uri, "name": name, "mimeType": mime, "text": body }] }),
+            (_, Ok(body)) => json!({ "contents": [{ "uri": uri, "name": name, "mimeType": mime, "blob": base64::engine::general_purpose::STANDARD.encode(body.as_bytes()) }] }),
+            (_, Err(e)) => json!({ "contents": [{ "uri": uri, "name": name, "mimeType": mime, "blob": base64::engine::general_purpose::STANDARD.encode(e.as_bytes()) }] }),
+        });
+    }
+    Err((-32002, format!("There is no resource {uri}. resources/list shows them.")))
 }
 
 // ------------------------------------------------------------------ HTTP
@@ -367,7 +561,7 @@ async fn handle(state: &AppState, caller: &Arc<Caller>, site: &str, message: Val
             let version = if PROTOCOL_VERSIONS.contains(&asked) { asked } else { DEFAULT_PROTOCOL };
             Ok(json!({
                 "protocolVersion": version,
-                "capabilities": { "tools": { "listChanged": false }, "prompts": { "listChanged": false } },
+                "capabilities": { "tools": { "listChanged": false }, "prompts": { "listChanged": false }, "resources": { "subscribe": false, "listChanged": false } },
                 "serverInfo": { "name": "junction", "title": "Junction", "version": env!("CARGO_PKG_VERSION"),
                     "websiteUrl": site,
                     "icons": [
@@ -375,14 +569,14 @@ async fn handle(state: &AppState, caller: &Arc<Caller>, site: &str, message: Val
                         { "src": format!("{site}/brand/{v}/icon-512.png", v = crate::pages::ICON_V), "mimeType": "image/png", "sizes": ["512x512"] },
                         { "src": format!("{site}/brand/{v}/icon.svg", v = crate::pages::ICON_V), "mimeType": "image/svg+xml", "sizes": ["any"] },
                     ] },
-                "instructions": INSTRUCTIONS,
+                "instructions": if cad_on(state, caller).await { format!("{INSTRUCTIONS}{CAD_INSTRUCTIONS}") } else { INSTRUCTIONS.to_string() },
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({
-            // An app that was allowed to read only is not shown the tools that change things.
-            "tools": catalog().iter().filter(|t| caller.can_write || !t.write).map(|t| t.def.clone()).collect::<Vec<_>>(),
-        })),
+        "tools/list" => {
+            let cad = cad_on(state, caller).await;
+            Ok(json!({ "tools": listed(caller.can_write, cad).map(|t| def_for(t, cad)).collect::<Vec<_>>() }))
+        }
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("").to_string();
             let args = match params.get("arguments") {
@@ -392,14 +586,29 @@ async fn handle(state: &AppState, caller: &Arc<Caller>, site: &str, message: Val
             };
             match catalog().iter().find(|t| t.def["name"] == name.as_str()) {
                 None => Err((-32602, format!("unknown tool {name}"))),
+                Some(tool) if tool.cad && !cad_on(state, caller).await => Ok(json!({ "content": [{ "type": "text", "text": CAD_OFF }], "isError": true })),
                 Some(tool) => Ok(match run_tool(state, caller, site, tool, &name, args).await {
                     Ok(content) => json!({ "content": content, "isError": false }),
-                    Err(message) => json!({ "content": [{ "type": "text", "text": message }], "isError": true }),
+                    // every failure in one shape: the sentence for the model to read, and beside it a stable code (and the field at fault)
+                    Err(message) => json!({ "content": [{ "type": "text", "text": message }], "isError": true, "structuredContent": error_envelope(&message) }),
                 }),
             }
         }
-        "prompts/list" => Ok(prompts_list()),
-        "prompts/get" => prompt_get(&params),
+        "prompts/list" => Ok(prompts_list(cad_on(state, caller).await)),
+        "prompts/get" => {
+            let name = params["name"].as_str().unwrap_or("");
+            if CAD_PROMPTS.iter().any(|p| p.0 == name) && !cad_on(state, caller).await {
+                Err((-32602, CAD_OFF.to_string()))
+            } else {
+                prompt_get(&params)
+            }
+        }
+        "resources/list" => Ok(json!({ "resources": resources(cad_on(state, caller).await) })),
+        "resources/templates/list" => Ok(json!({ "resourceTemplates": [{
+            "uriTemplate": "junction://exports/{id}", "name": "export", "title": "An exported file",
+            "description": "A file a tool made for a project (cad_export, export_fab, kicad_export), by the id in the tool's result. Kept for two weeks.",
+        }] })),
+        "resources/read" => resource_read(state, caller, params["uri"].as_str().unwrap_or("")).await,
         "logging/setLevel" => Ok(json!({})),
         _ => Err((-32601, format!("method {method} is not supported"))),
     };
@@ -409,7 +618,52 @@ async fn handle(state: &AppState, caller: &Arc<Caller>, site: &str, message: Val
     })
 }
 
+// ------------------------------------------------------------------ failures
+
+/// The codes a tool failure can carry.  A tool that knows its failure names it in front of the
+/// sentence ("INVALID_PARAM [field]: ..."); the rest are told from who refused.
+const ERROR_CODES: [&str; 9] = ["INVALID_PARAM", "CANCELLED", "RUN_NOT_FOUND", "TIMEOUT", "BUSY", "HOST_DIED", "UNAVAILABLE", "QUOTA", "FORBIDDEN"];
+
+/// A failure as { ok: false, error: { code, message, field? } }.
+fn error_envelope(message: &str) -> Value {
+    for code in ERROR_CODES {
+        let Some(at) = message.find(code) else { continue };
+        let rest = &message[at + code.len()..];
+        let (field, tail) = match rest.strip_prefix(" [").and_then(|r| r.split_once(']')) {
+            Some((f, t)) => (Some(f.to_string()), t),
+            None => (None, rest),
+        };
+        let Some(text) = tail.strip_prefix(": ") else { continue };
+        let mut error = json!({ "code": code, "message": format!("{}{}", &message[..at], text) });
+        if let Some(f) = field.filter(|f| !f.is_empty()) {
+            error["field"] = json!(f);
+        }
+        return json!({ "ok": false, "error": error });
+    }
+    let code = if message.starts_with("The tool ran out of time") {
+        "TIMEOUT"
+    } else if message.starts_with("The server is working on too many designs") {
+        "BUSY"
+    } else if message.starts_with("The design tools stopped unexpectedly") || message.starts_with("The run stopped unexpectedly") {
+        "HOST_DIED"
+    } else if message.starts_with("The design tools cannot run on this server") {
+        "UNAVAILABLE"
+    } else if message.contains("compute credits are used up") {
+        "QUOTA"
+    } else if message.contains(" is required") || message.contains("must be ") || message.contains("needs a") || message.contains("needs an ") {
+        "INVALID_PARAM"
+    } else {
+        "TOOL_ERROR"
+    };
+    json!({ "ok": false, "error": { "code": code, "message": message } })
+}
+
 // ------------------------------------------------------------------ long calls
+
+tokio::task_local! {
+    /// The run a tool call is part of: the host is told, so that what the call says while it computes finds its run.
+    static RUN_ID: String;
+}
 
 /// A tool call that outlived the wait its caller was given: it goes on here and get_run collects it.
 struct Run {
@@ -434,41 +688,72 @@ fn runs() -> &'static Mutex<HashMap<String, Run>> {
 async fn run_tool(state: &AppState, caller: &Arc<Caller>, site: &str, tool: &'static Tool, name: &str, args: Value) -> Result<Value, String> {
     if name == "get_run" {
         let id = args["run_id"].as_str().unwrap_or("").to_string();
-        let run = runs().lock().unwrap().remove(&id).filter(|r| r.user == caller.user.id);
+        let run = { let mut all = runs().lock().unwrap(); if all.get(&id).is_some_and(|r| r.user == caller.user.id) { all.remove(&id) } else { None } };
         let Some(run) = run else {
-            return Err("There is no run with that id still waiting to be collected: its result was already returned, or it is more than an hour old. list_changes shows what it changed.".into());
+            return Err("RUN_NOT_FOUND: There is no run with that id still waiting to be collected: its result was already returned, or it is more than an hour old. list_changes shows what it changed.".into());
         };
-        let wait = Duration::from_secs(args["wait_s"].as_u64().unwrap_or(45).clamp(1, 50));
-        return settle(Some(id), run, wait).await;
+        // wait_s 0 only looks: where the run is and the end of its log, at once
+        let wait = Duration::from_secs(args["wait_s"].as_u64().unwrap_or(45).min(50));
+        let tail = args["log_lines"].as_u64().unwrap_or(12).min(200) as usize;
+        return settle(id, run, wait, tail).await;
+    }
+    if name == "cancel_run" {
+        let id = args["run_id"].as_str().unwrap_or("").to_string();
+        let keep = args["keep"].as_bool().unwrap_or(false);
+        if !crate::mcp_host::job_control(&id, caller.user.id, keep) {
+            return Err("RUN_NOT_FOUND: There is no run with that id still working: it has finished (get_run returns its result), or the id is wrong.".into());
+        }
+        return Ok(json!([text_content(&json!({
+            "ok": true, "run_id": id, "asked": if keep { "stop" } else { "cancel" },
+            "note": if keep {
+                "The run was asked to stop and keep its best state so far: an autoroute lays down what it has routed. Call get_run for the result."
+            } else {
+                "The run was asked to cancel: a route or placement still computing lays nothing down, and a script's further edits are refused. Edits it had already made stay (undo_changes takes them back). Call get_run for how it ended."
+            },
+        }))]));
     }
     if !matches!(name, "run_python" | "apply_changes") {
         return call_tool(state, caller, site, tool, name, args).await;
     }
     let (state, caller, site, name) = (state.clone(), caller.clone(), site.to_string(), name.to_string());
     let user = caller.user.id;
-    let task = tokio::spawn(async move { call_tool(&state, &caller, &site, tool, &name, args).await });
+    let id = Uuid::new_v4().simple().to_string()[..12].to_string();
+    crate::mcp_host::job_begin(&id, user);
+    let task = tokio::spawn(RUN_ID.scope(id.clone(), async move { call_tool(&state, &caller, &site, tool, &name, args).await }));
     // KC_MCP_RUN_WAIT (seconds) shortens the wait, for tests of the hand-over
     let wait = std::env::var("KC_MCP_RUN_WAIT").ok().and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(RUN_WAIT);
-    settle(None, Run { user, started: Instant::now(), task }, wait).await
+    settle(id, Run { user, started: Instant::now(), task }, wait, 6).await
 }
 
 /// The run's result when it comes within `wait`; otherwise the run is kept and the answer says how to collect it.
-async fn settle(id: Option<String>, mut run: Run, wait: Duration) -> Result<Value, String> {
+async fn settle(id: String, mut run: Run, wait: Duration, tail: usize) -> Result<Value, String> {
     match tokio::time::timeout(wait, &mut run.task).await {
-        Ok(Ok(result)) => result,
+        Ok(Ok(result)) => {
+            crate::mcp_host::job_end(&id);
+            result
+        }
         Ok(Err(e)) => {
+            crate::mcp_host::job_end(&id);
             tracing::error!("mcp: a run stopped: {e}");
             Err("The run stopped unexpectedly. list_changes shows what it changed before that.".into())
         }
         Err(_) => {
-            let id = id.unwrap_or_else(|| Uuid::new_v4().simple().to_string()[..12].to_string());
             let seconds = run.started.elapsed().as_secs();
+            // where it is and the end of its log, from what the call has told so far (an autoroute, a placement)
+            let told = crate::mcp_host::job_snapshot(&id, run.user, tail).unwrap_or(Value::Null);
             let mut all = runs().lock().unwrap();
-            all.retain(|_, r| r.started.elapsed() < RUN_KEPT);
+            all.retain(|old, r| {
+                let keep = r.started.elapsed() < RUN_KEPT;
+                if !keep {
+                    crate::mcp_host::job_end(old);
+                }
+                keep
+            });
             all.insert(id.clone(), run);
             Ok(json!([text_content(&json!({
-                "running": true, "run_id": id, "seconds": seconds,
-                "note": "Still working: the design is drawn in the document as each part of the script finishes planning. Call get_run with this run_id to wait for the result; do not start the same call again.",
+                "running": true, "run_id": id, "state": "running", "seconds": seconds,
+                "progress": told["progress"], "log_lines": told["log_lines"], "log": told["log"], "asked": told["asked"],
+                "note": "Still working: the design is drawn in the document as each part of the script finishes planning. Call get_run with this run_id to wait for the result (wait_s 0 only looks at the progress and the log); cancel_run stops it (keep: true keeps what an autoroute has routed so far). Do not start the same call again.",
             }))]))
         }
     }
@@ -556,20 +841,20 @@ async fn list_projects(state: &AppState, caller: &Caller, site: &str, args: &Val
     }))
 }
 
-async fn get_project(state: &AppState, site: &str, p: &ProjectCtx) -> Result<Value, String> {
+/// `cad`: the caller has Mechanical CAD on (the note then speaks of the cad_ tools too).
+async fn get_project(state: &AppState, site: &str, p: &ProjectCtx, cad: bool) -> Result<Value, String> {
     let members = persist::list_members(&state.pool, p.id).await.map_err(internal)?;
-    let kind = |t: &str| match t {
-        "kicad_sch" => "schematic",
-        "kicad_pcb" => "board",
-        "kicad_pro" => "project file",
-        _ => "other",
-    };
+    let kind = |t: &str| crate::dockind::of(t).name;
     Ok(json!({
         "id": p.id, "name": p.name, "your_role": p.role, "url": format!("{site}/p/{}/edit", p.id),
         "documents": p.docs.iter().map(|d| json!({ "path": d.path, "type": kind(&d.doc_type) })).collect::<Vec<_>>(),
         "members": members.iter().map(|m| json!({ "login": m.login, "role": m.role })).collect::<Vec<_>>(),
         "scripts": script_list(state, p).await,
-        "note": "Schematic sheets and the board are what the document parameter of the other tools takes.",
+        "note": if cad {
+            "Schematic sheets and the board are what the document parameter of the electronics tools takes; a part studio or an assembly is what the cad_ tools take."
+        } else {
+            "Schematic sheets and the board are what the document parameter of the other tools takes."
+        },
     }))
 }
 
@@ -620,6 +905,11 @@ fn find_doc<'a>(p: &'a ProjectCtx, name: &str) -> Result<&'a persist::Document, 
         .find(|d| d.path.to_lowercase() == q)
         .or_else(|| p.docs.iter().find(|d| base(&d.path) == q))
         .or_else(|| if matches!(q.as_str(), "board" | "pcb") { p.docs.iter().find(|d| d.doc_type == "kicad_pcb") } else { None })
+        // "<PCB folder>/board": the board of that PCB, in a project that has several
+        .or_else(|| {
+            let folder = q.strip_suffix("/board").or_else(|| q.strip_suffix("/pcb"))?;
+            p.docs.iter().find(|d| d.doc_type == "kicad_pcb" && d.path.to_lowercase().starts_with(&format!("{folder}/")))
+        })
         .ok_or_else(|| format!("There is no document \"{name}\" in {}.", p.name))
 }
 
@@ -641,7 +931,8 @@ fn guide(topic: &str) -> Result<String, String> {
         "layout" => "## Laying out a board by the physics",
         "review" => "## Reviewing a design",
         "python" => "## Scripting with Python",
-        other => return Err(format!("There is no topic \"{other}\". Topics: all, quick, python, schematic, board, routing, layout, review.")),
+        "shortcuts" => "## Keyboard shortcuts and keymaps",
+        other => return Err(format!("There is no topic \"{other}\". Topics: all, quick, python, schematic, board, routing, layout, review, shortcuts.")),
     };
     // Every topic comes with the opening section: how changes work here applies to all of them.
     let section = |h: &str| -> &str {
@@ -688,6 +979,17 @@ fn own_address() -> String {
 }
 
 /// Run a tool and return its MCP content, or the message of a failure the model can act on.
+/// The kind of server compute a tool call is billed as, if any.
+fn metered_kind(name: &str, args: &Value) -> Option<&'static str> {
+    match name {
+        "run_python" => Some("run_python"),
+        "simulate_em" => Some("em"),
+        "simulate" => Some("spice"),
+        "apply_changes" if args.to_string().contains("\"autoroute\"") => Some("autoroute"),
+        _ => None,
+    }
+}
+
 async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, name: &str, mut args: Value) -> Result<Value, String> {
     if tool.write && !caller.can_write {
         return Err("This connection was allowed to read only. To let it make changes, disconnect it under Connected apps and connect again with \"Let it make changes\" ticked.".into());
@@ -724,7 +1026,10 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
 
     match name {
         "list_projects" => return Ok(json!([text_content(&list_projects(state, caller, site, &args).await?)])),
-        "get_project" => return Ok(json!([text_content(&get_project(state, site, project.as_ref().expect("project")).await?)])),
+        "get_project" => {
+            let cad = cad_on(state, caller).await;
+            return Ok(json!([text_content(&get_project(state, site, project.as_ref().expect("project"), cad).await?)]));
+        }
         "list_changes" => return Ok(json!([text_content(&list_changes(state, caller, project.as_ref().expect("project"), &args).await?)])),
         "get_design_guide" => return Ok(json!([{ "type": "text", "text": guide(args["topic"].as_str().unwrap_or(""))? }])),
         "view_datasheet" => {
@@ -791,7 +1096,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         }
         args["__site"] = json!(site);
     }
-    if name == "export_fab" {
+    if name == "export_fab" || name == "kicad_export" || name == "cad_export" || name == "drawings" || name == "systems" || name == "harnesses" {
         args["__site"] = json!(site);
     }
 
@@ -807,7 +1112,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     }
 
     let width_px = args["width_px"].as_u64().unwrap_or(1500).clamp(400, 2000) as u32;
-    let request = json!({
+    let mut request = json!({
         "base": own_address(),
         "token": internal_token(state, caller),
         "agent": if caller.client.is_empty() { "AI assistant" } else { caller.client.as_str() },
@@ -817,9 +1122,25 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         "project": project.as_ref().map(ProjectCtx::to_json),
         "args": args,
     });
+    if let Ok(run) = RUN_ID.try_with(|r| r.clone()) {
+        request["run"] = json!(run);
+    }
     // The autorouter may be given up to five minutes by the call itself.
     let limit = Duration::from_secs(if name == "apply_changes" { 420 } else if name == "run_python" { 480 } else { 150 });
+    // Server compute is metered on the hosted service (billing.rs); off on self-hosted servers.
+    let metered = metered_kind(name, &request["args"]);
+    let project_id = project.as_ref().map(|p| p.id);
+    if metered.is_some() {
+        if let Err(e) = crate::billing::check_credits(state, caller.user.id, project_id).await {
+            return Err(e.to_string());
+        }
+    }
+    let started = std::time::Instant::now();
     let reply = hosts().call(caller.user.id, request, limit).await.map_err(|e| e.to_string())?;
+    if let Some(kind) = metered {
+        let cost = crate::billing::credit_cost(kind, started.elapsed().as_secs_f64());
+        crate::billing::record_usage(state, caller.user.id, project_id, kind, cost).await;
+    }
     if reply["ok"] != true {
         return Err(reply["error"].as_str().unwrap_or("The tool failed.").to_string());
     }
@@ -874,6 +1195,24 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
             content.push(json!({ "type": "image", "data": base64::engine::general_purpose::STANDARD.encode(&png.0), "mimeType": "image/png" }));
         }
         content.push(text_content(&result));
+        return Ok(Value::Array(content));
+    }
+    // a picture the tool drew itself (a shaded view of a part)
+    if let Some(png) = reply["png"].as_str() {
+        return Ok(json!([{ "type": "image", "data": png, "mimeType": "image/png" }, text_content(&result)]));
+    }
+    // files the tool made, as links to resources the client can read (an export)
+    if let Some(links) = reply["links"].as_array().filter(|l| !l.is_empty()) {
+        let mut content = vec![text_content(&result)];
+        for l in links.iter().take(8) {
+            if let (Some(uri), Some(name)) = (l["uri"].as_str(), l["name"].as_str()) {
+                let mut link = json!({ "type": "resource_link", "uri": uri, "name": name });
+                if let Some(m) = l["mimeType"].as_str() {
+                    link["mimeType"] = json!(m);
+                }
+                content.push(link);
+            }
+        }
         return Ok(Value::Array(content));
     }
     if let Some(svg) = reply["svg"].as_str() {
@@ -984,11 +1323,29 @@ async fn store_change(state: &AppState, caller: &Caller, p: &ProjectCtx, record:
     .bind(&caller.client)
     .fetch_one(&state.pool)
     .await?;
-    // An undo is for the recent past; the record of what was changed stays.
-    sqlx::query("UPDATE mcp_changes SET undo = NULL WHERE undo IS NOT NULL AND created_at < now() - interval '30 days'")
-        .execute(&state.pool)
-        .await?;
+    trim_undo(&state.pool).await?;
     Ok(id)
+}
+
+/// How many of a person's newest changes to a project can still be taken back, and for how long.
+const UNDO_KEPT: i64 = 20;
+const UNDO_DAYS: i32 = 7;
+
+/// An undo is for the recent past; the record of what was changed stays.  A whole-board change keeps
+/// about a megabyte of undo, so only each person's newest changes to a project hold theirs.
+pub(crate) async fn trim_undo(pool: &sqlx::PgPool) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "UPDATE mcp_changes SET undo = NULL
+         WHERE undo IS NOT NULL
+           AND (created_at < now() - make_interval(days => $2)
+                OR id IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY user_id, project_id ORDER BY id DESC) AS n
+                                          FROM mcp_changes) newest WHERE n > $1))",
+    )
+    .bind(UNDO_KEPT)
+    .bind(UNDO_DAYS)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 /// SVG to PNG, the longest side `longest` pixels.  The picture carries its text as paths
@@ -1013,7 +1370,7 @@ mod tests {
     fn catalog_is_complete_and_well_formed() {
         let tools = catalog();
         let names: Vec<&str> = tools.iter().map(|t| t.def["name"].as_str().unwrap()).collect();
-        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab"] {
+        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "layout_reuse", "layout_candidates", "design_assertions", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "plan_routes", "main_paths"] {
             assert!(names.contains(&want), "{want} is missing");
         }
         // What only makes sense inside the editor is not offered.
@@ -1033,6 +1390,30 @@ mod tests {
             }
             assert_eq!(t.def["annotations"]["readOnlyHint"], !t.write, "{name}");
         }
+    }
+
+    #[test]
+    fn cad_tools_are_listed_only_with_cad_on() {
+        let names = |write: bool, cad: bool| listed(write, cad).map(|t| t.def["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let (off, on) = (names(true, false), names(true, true));
+        assert!(on.iter().any(|n| n == "cad_get_features") && on.iter().any(|n| n == "cad_edit_features"), "{on:?}");
+        assert!(!off.iter().any(|n| n.starts_with("cad_")), "{off:?}");
+        // nothing else changes with the setting
+        assert_eq!(off, on.iter().filter(|n| !n.starts_with("cad_")).cloned().collect::<Vec<_>>());
+        assert!(!names(false, true).contains(&"cad_edit_features".to_string()), "a read-only app is not shown a CAD edit");
+        for t in catalog() {
+            assert_eq!(t.cad, t.def["name"].as_str().unwrap().starts_with("cad_"), "{}", t.def["name"]);
+        }
+        assert!(!INSTRUCTIONS.contains("cad_") && CAD_INSTRUCTIONS.contains("cad_get_features"));
+        // the assembly's tools are Mechanical CAD's too, and every cad tool the instructions name exists
+        assert!(on.iter().any(|n| n == "cad_edit_assembly") && on.iter().any(|n| n == "cad_render_view"), "{on:?}");
+        for word in CAD_INSTRUCTIONS.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| w.starts_with("cad_") && w.len() > 4) {
+            assert!(on.iter().any(|n| n == word), "the instructions name {word}, which is not a tool");
+        }
+        // the document argument speaks of several PCBs only to a person with CAD on (the project shell comes with it)
+        let doc_desc = |cad: bool| listed(true, cad).find(|t| t.def["name"] == "get_component").map(|t| def_for(t, cad)).unwrap()["inputSchema"]["properties"]["document"]["description"].as_str().unwrap().to_string();
+        assert_eq!(doc_desc(false), DOCUMENT_DESC);
+        assert!(doc_desc(true).starts_with(DOCUMENT_DESC) && doc_desc(true).contains("several PCBs"));
     }
 
     #[test]
@@ -1056,7 +1437,9 @@ mod tests {
         let layout = guide("layout").unwrap();
         assert!(layout.contains("board.plan(") && layout.contains("board.stackup(") && !layout.contains("## Routing a board"));
         let quick = guide("quick").unwrap();
-        assert!(quick.starts_with("## A board in one call") && quick.contains("board.design(") && !quick.contains("## Drawing schematics") && quick.len() < 4000, "{}", quick.len());
+        assert!(quick.starts_with("## A board in one call") && quick.contains("board.design(") && !quick.contains("## Drawing schematics") && quick.contains("project.new_sheet(") && quick.len() < 4200, "{}", quick.len());
+        let keys = guide("shortcuts").unwrap();
+        assert!(keys.contains("P T Route Single Track") && keys.contains("P W Draw Wires") && !keys.contains("## Reviewing a design"));
         assert!(guide("nope").is_err());
     }
 
@@ -1073,5 +1456,32 @@ mod tests {
         let p = prompt_get(&json!({ "name": "review_design", "arguments": { "project": "amp" } })).unwrap();
         assert!(p["messages"][0]["content"]["text"].as_str().unwrap().contains("project amp"));
         assert!(prompt_get(&json!({ "name": "nope" })).is_err());
+    }
+
+    #[test]
+    fn cad_prompts_and_resources_follow_the_setting() {
+        let names = |cad: bool| prompts_list(cad)["prompts"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert!(names(true).contains(&"design_bracket".to_string()) && names(true).contains(&"make_assembly".to_string()));
+        assert!(!names(false).iter().any(|n| CAD_PROMPTS.iter().any(|p| p.0 == n)), "CAD prompts are not offered with CAD off");
+        assert_eq!(names(false), PROMPTS.iter().map(|p| p.0.to_string()).collect::<Vec<_>>());
+        let p = prompt_get(&json!({ "name": "design_bracket", "arguments": { "project": "rig", "description": "an L bracket for two M5 screws" } })).unwrap();
+        let text = p["messages"][0]["content"]["text"].as_str().unwrap();
+        assert!(text.contains("project rig") && text.contains("two M5 screws") && text.contains("cad_reference"));
+        let uris = |cad: bool| resources(cad).iter().map(|r| r["uri"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert!(uris(true).contains(&"junction://cad/guide".to_string()) && uris(true).contains(&"junction://cad/features".to_string()));
+        assert_eq!(uris(false), vec!["junction://guide/electronics".to_string()]);
+        assert_eq!(export_mime("Hinged box.step"), "model/step");
+        assert_eq!(export_mime("plate.DXF"), "image/vnd.dxf");
+        assert_eq!(export_mime("thing"), "application/octet-stream");
+    }
+
+    #[test]
+    fn domain_tools_say_what_they_do() {
+        let find = |name: &str| catalog().iter().find(|t| t.def["name"] == name).unwrap_or_else(|| panic!("{name} is missing"));
+        assert_eq!(find("cad_edit_assembly").def["annotations"]["destructiveHint"], true);
+        assert_eq!(find("cad_get_assembly").def["annotations"]["readOnlyHint"], true);
+        assert_eq!(find("cad_export").def["annotations"]["idempotentHint"], false, "an export leaves a file behind each time");
+        assert_eq!(find("cad_search_models").def["annotations"]["openWorldHint"], true);
+        assert!(find("cad_search_models").cad && !find("cad_search_models").project);
     }
 }

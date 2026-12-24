@@ -14,10 +14,14 @@
 // the project (onVersionsNotice), so the History pane of everyone connected stays current without a refresh.
 import { state, store } from "./appstore";
 import { applyChanges, openDoc, setDocFromText } from "./doc";
+import { isHostedDoc } from "./dochost";
 import { navigate } from "./home";
 import { requestResync } from "./net";
+import { openBoard, projectDocs, settlePendingOps } from "./projectfile";
+import { saveProjectWithBoards } from "./board-textvars";
 import { E } from "./state";
 import { toast } from "./util";
+import { askHostedHistory } from "../../../platform/history/request";
 import type { AppState, BranchInfo, HistoryAt, HistoryRun, HistoryView, VersionDialog, VersionInfo, VersionsCmd, VersionsState } from "../../../shared/store";
 
 interface DocRef { docId: string; path: string; docType: string }
@@ -183,7 +187,13 @@ export async function viewAt(docId: string, seq: number): Promise<void> {
   const st = app();
   if (st.docId !== docId) {
     const doc = st.docs.find((d) => d.docId === docId);
-    if (!doc) { toast("That file has no drawing to show here"); return; }
+    if (!doc) {
+      // a document a domain's own editor draws (a part studio): its tab is opened and its editor is asked to show
+      // that point (web/platform/history/request.ts); the timeline there is the editor's own
+      const hosted = ((st.project as unknown as { docs?: DocRef[] } | null)?.docs || []).find((d) => d.docId === docId && isHostedDoc(d));
+      if (hosted) { askHostedHistory({ docId, seq }); await openDoc(hosted); return; }
+      toast("That file has no drawing to show here"); return;
+    }
     await openDoc(doc);
     if (app().docId !== docId) return;
   }
@@ -306,7 +316,12 @@ export function versionsCommand(a: VersionsCmd): void {
     case "play": play(a.on); return;
     case "exit": void exitHistory(); return;
     case "save":
-      void act("The version was not saved", () => call<{ githubPush?: boolean }>(`/api/projects/${pid}/versions`, "POST", { name: a.name, description: a.description, at: a.at }),
+      // PCB_EDIT_FRAME::SavePcbFile: with the .kicad_pro there, BOARD::SynchronizeProperties runs before the board is
+      // written, so the saved boards' text variables are the project's (a save of an earlier point writes nothing new)
+      void act("The version was not saved", () => {
+        const write = (): Promise<{ githubPush?: boolean }> => call<{ githubPush?: boolean }>(`/api/projects/${pid}/versions`, "POST", { name: a.name, description: a.description, at: a.at });
+        return a.at ? write() : saveProjectWithBoards({ openBoard: openBoard(), openDocId: app().docId, docs: projectDocs(), settle: () => settlePendingOps(), write });
+      },
         (r) => { toast(r.githubPush ? "Version saved, pushing to GitHub" : "Version saved"); });
       return;
     case "rename":

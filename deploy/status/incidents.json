@@ -1,0 +1,16 @@
+[
+  {
+    "id": "2026-11-18-maintenance",
+    "impact": "maintenance",
+    "component": "database",
+    "title": "Scheduled database maintenance (PostgreSQL minor upgrade)",
+    "status": "resolved",
+    "startedAt": "2026-11-18T03:00:00Z",
+    "resolvedAt": "2026-11-18T03:24:00Z",
+    "updates": [
+      {"at": "2026-11-11T09:00:00Z", "status": "scheduled", "text": "Database minor version upgrade on Sunday 18 November, 03:00-04:00 UTC. Editing may pause for up to 5 minutes during the failover."},
+      {"at": "2026-11-18T03:00:00Z", "status": "in_progress", "text": "Maintenance has started."},
+      {"at": "2026-11-18T03:24:00Z", "status": "resolved", "text": "Maintenance is complete. Total interruption: 47 seconds during failover."}
+    ]
+  }
+]

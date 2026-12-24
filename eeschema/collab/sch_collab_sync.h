@@ -104,6 +104,27 @@ void AnchorSymbolInstance( SCH_SYMBOL* aSymbol, const KIID_PATH& aSheetPath );
  */
 bool ParseIntoScreen( const std::string& aText, SCH_SHEET& aSheet, wxString* aError = nullptr );
 
+/// The reserved id of a document-settings change (the web's DOC_PROPS_ID).
+extern const char* const DOC_PROPS_ID;
+
+/// Whether @p aChange is a document-settings change: { docProps: { paper, titleBlock } }.
+bool IsDocPropsChange( const nlohmann::json& aChange );
+
+/// The page settings and title block of @p aScreen as a docProps object, each formatted the
+/// way the file holds it ("(paper …)", "(title_block …)"; an empty title block is "").
+nlohmann::json DocPropsOf( SCH_SCREEN* aScreen );
+
+/// The change that sets a document's settings to @p aDocProps.
+nlohmann::json DocPropsChange( const nlohmann::json& aDocProps );
+
+/**
+ * Apply the paper and title block of a docProps object to @p aScreen (what it does not
+ * carry is left alone; an empty titleBlock clears it).
+ *
+ * @return true when anything was applied.
+ */
+bool ApplyDocProps( SCHEMATIC& aSchematic, SCH_SCREEN* aScreen, const nlohmann::json& aDocProps );
+
 /**
  * Apply one wire-format change object to a schematic.
  *
@@ -253,6 +274,9 @@ public:
      * picker link holds the pre-undo image.
      */
     void CaptureUndoRedo( PICKED_ITEMS_LIST* aList );
+
+    /// Send the page settings and title block of @p aScreen (Page Settings dialog, undo of it).
+    void SendDocProps( SCH_SCREEN* aScreen );
 
     // COLLAB_DOC_ADAPTER forwards from SCH_COLLAB_TOOL; all arrive on the UI thread.
     void OnRemoteOp( const nlohmann::json& aOpMsg );
@@ -405,6 +429,9 @@ private:
 
     ///< docId -> wire changes staged for the op currently being captured.
     std::map<wxString, nlohmann::json> m_batch;
+
+    /// Each document's page settings and title block as last sent or received.
+    std::map<wxString, nlohmann::json> m_docProps;
 
     ///< Our ops the server has not acknowledged: in flight while live, queued while
     ///< the connection is down.

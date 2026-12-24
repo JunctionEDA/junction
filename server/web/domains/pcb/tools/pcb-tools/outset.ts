@@ -7,7 +7,8 @@
 //   line       the stadium around it (two lines and two arcs), or its square-ended box as a polygon
 //   arc        the outer arc, the inner arc and two half-circle end caps (when the radius is at least the outset)
 //   pad        its box inflated, with the pad's corner radius (+ the outset) when rounding, turned by the pad angle
-// A source is deleted after a successful outset when asked (pads never are: they belong to their footprint).
+// A source is deleted after a successful outset when asked, unless it belongs to a footprint (a pad, or anything in
+// the footprint editor).
 import type { BoardDoc, PcbChange, Pt } from "./types";
 import { addedChange, removedChange } from "./changes";
 import { K } from "./state";
@@ -68,6 +69,25 @@ function roundRectChain(x0: number, y0: number, x1: number, y1: number, r: numbe
   return { segs };
 }
 
+/** PADSTACK::ForEachUniqueLayer: a normal padstack's ALL_LAYERS (F_Cu); front / inner / back gives F_Cu, INNER_LAYERS
+ *  (In1_Cu) and B_Cu; a custom one each layer it defines, in layer id order (F_Cu, B_Cu, In1_Cu, …). */
+type PadLayer = { layer: string; shape: string; sz: Pt; o: Pt; rratio: number };
+function padUniqueLayers(n: SNode): PadLayer[] {
+  const props = (node: SNode, base?: PadLayer): Omit<PadLayer, "layer"> => {
+    const sh = K.kid(node, "shape"), size = K.kid(node, "size"), dr = K.kid(node, "drill"), rr = K.kid(node, "roundrect_rratio");
+    const off = K.kid(node, "offset") || (dr ? K.kid(dr, "offset") : null);
+    return { shape: sh ? K.str(sh[1]) : base ? base.shape : "", sz: size ? [K.num(size[1]), K.num(size.length > 2 ? size[2] : size[1])] : base ? base.sz : [0, 0],
+      o: off ? [K.num(off[1]), K.num(off[2])] : base ? base.o : [0, 0], rratio: rr ? K.num(rr[1]) : base ? base.rratio : 0.25 };
+  };
+  const front: PadLayer = { layer: "F.Cu", ...props(n) }; front.shape = String(n[3] || "");
+  const ps = K.kid(n, "padstack"), mode = ps ? K.kid(ps, "mode") : null, m = mode ? K.str(mode[1]) : "normal";
+  if (!ps || m === "normal") return [front];
+  const rows = K.kids(ps, "layer").map((l: SNode): PadLayer => { const name = K.str(l[1]); return { layer: name === "Inner" ? "In1.Cu" : name, ...props(l, front) }; });
+  if (m === "front_inner_back") return [front, ...rows.filter((r) => r.layer === "In1.Cu"), ...rows.filter((r) => r.layer === "B.Cu")];
+  const id = (l: string): number => (l === "F.Cu" ? 0 : l === "B.Cu" ? 2 : 2 + 2 * (Number((/^In(\d+)\.Cu$/.exec(l) || [])[1]) || 99));
+  return [front, ...rows].sort((a, b) => id(a.layer) - id(b.layer));
+}
+
 /** The sweep (degrees, SHAPE_ARC's sense) of an arc from its start through mid to its end, and its centre. */
 export function arcThrough(a: Pt, m: Pt, b: Pt): { c: Pt; angle: number } | null {
   const d = 2 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
@@ -86,6 +106,7 @@ export function arcThrough(a: Pt, m: Pt, b: Pt): { c: Pt; angle: number } | null
 export function outsetItems(doc: BoardDoc, ids: string[], p: OutsetParams): OutsetResult {
   const changes: PcbChange[] = [], select: string[] = [];
   let ok = 0, fail = 0;
+  const fpOwnedDoc = !!(doc as unknown as { fpState?: unknown }).fpState;
   const emit = (n: SNode): void => { n.push(["uuid", K.newUuid()]); const c = addedChange(doc, n); changes.push(c); select.push(c.id); };
   for (const id of ids) {
     const it = doc.items.get(id); if (!it) continue;
@@ -123,34 +144,34 @@ export function outsetItems(doc: BoardDoc, ids: string[], p: OutsetParams): Outs
     };
 
     if (it.kind === "pad") {
-      // PADSTACK::ForEachUniqueLayer of a normal padstack: F_Cu
-      if (p.useSourceLayers) layer = "F.Cu";
-      const shape = String(n[3] || ""), at = K.kid(n, "at"), size = K.kid(n, "size");
+      const at = K.kid(n, "at");
       const pos: Pt = at ? [K.num(at[1]), K.num(at[2])] : [0, 0], rot = at && at.length > 3 ? K.num(at[3]) || 0 : 0;
-      const sz: Pt = size ? [K.num(size[1]), K.num(size[2])] : [0, 0];
-      const dr = K.kid(n, "drill"), off = dr ? K.kid(dr, "offset") : null;
-      const o: Pt = off ? [K.num(off[1]), K.num(off[2])] : [0, 0];
-      if (shape === "rect" || shape === "roundrect" || shape === "oval") {
-        const x0 = pos[0] - sz[0] / 2 + o[0] - p.outset, y0 = pos[1] - sz[1] / 2 + o[1] - p.outset;
-        const x1 = x0 + sz[0] + 2 * p.outset, y1 = y0 + sz[1] + 2 * p.outset;
-        if (x1 - x0 <= 0 || y1 - y0 <= 0) fail++;
-        else {
+      for (const L of padUniqueLayers(n)) {
+        if (p.useSourceLayers) layer = L.layer;
+        const { shape, sz, o } = L;
+        if (shape === "rect" || shape === "roundrect" || shape === "oval") {
+          const x0 = pos[0] - sz[0] / 2 + o[0] - p.outset, y0 = pos[1] - sz[1] / 2 + o[1] - p.outset;
+          const x1 = x0 + sz[0] + 2 * p.outset, y1 = y0 + sz[1] + 2 * p.outset;
+          if (x1 - x0 <= 0 || y1 - y0 <= 0) { fail++; continue; }
           let radius = p.outset;
-          if (shape === "roundrect") { const rr = K.kid(n, "roundrect_rratio"); radius += (rr ? K.num(rr[1]) : 0.25) * Math.min(sz[0], sz[1]); }
+          if (shape === "roundrect") radius += L.rratio * Math.min(sz[0], sz[1]);   // GetRoundRectCornerRadius( aLayer )
           else if (shape === "oval") radius += Math.min(sz[0], sz[1]) / 2;
           radius = p.roundCorners ? Math.max(radius, 0) : 0;
           chainOrRect(roundRectChain(x0, y0, x1, y1, Math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2)), (q) => rotAbout(q, pos, rot));
           ok++;
+        } else if (shape === "circle") {
+          const r = sz[0] / 2 + p.outset;
+          if (r <= 0) fail++; else { addCircleOrRect(add(pos, o), r); ok++; }
         }
-      } else if (shape === "circle") {
-        const r = sz[0] / 2 + p.outset;
-        if (r <= 0) fail++; else { addCircleOrRect(add(pos, o), r); ok++; }
       }
     } else if (it.kind === "gr_rect") {
       const s = K.kid(n, "start"), e = K.kid(n, "end");
       const a: Pt = s ? [K.num(s[1]), K.num(s[2])] : [0, 0], b: Pt = e ? [K.num(e[1]), K.num(e[2])] : [0, 0];
       let r: [number, number, number, number] = [Math.min(a[0], b[0]) - p.outset, Math.min(a[1], b[1]) - p.outset, Math.max(a[0], b[0]) + p.outset, Math.max(a[1], b[1]) + p.outset];
-      if (r[2] - r[0] <= 0 || r[3] - r[1] <= 0) fail++;
+      // BOX2I( GetPosition(), { GetRectangleWidth(), GetRectangleHeight() } ).Inflate(): a footprint's rectangle is not
+      // normalised on load (the parser leaves fp_rect as drawn), and a reversed box inflates away from positive
+      const reversed = fpOwnedDoc && (b[0] - a[0] < 0 || b[1] - a[1] < 0);
+      if (reversed || r[2] - r[0] <= 0 || r[3] - r[1] <= 0) fail++;
       else {
         const cr = K.kid(n, "radius"); let corner = cr ? K.num(cr[1]) || 0 : 0;
         if (p.roundCorners) corner = Math.max(corner + p.outset, 0);
@@ -199,8 +220,9 @@ export function outsetItems(doc: BoardDoc, ids: string[], p: OutsetParams): Outs
         }
       }
     }
-    // the routine's counts run over all the items so far; a pad is never removed (it belongs to its footprint)
-    if (p.deleteSourceItems && ok > 0 && fail === 0 && it.kind !== "pad") changes.push(removedChange(it));
+    // the routine's counts run over all the items so far; item_removal_handler removes only an item with no parent
+    // footprint: never a pad, and nothing in the footprint editor (every item there belongs to the footprint)
+    if (p.deleteSourceItems && ok > 0 && fail === 0 && it.kind !== "pad" && !fpOwnedDoc) changes.push(removedChange(it));
   }
   const message = ok === 0 ? "Unable to outset the selected items." : fail > 0 ? "Some of the items could not be outset." : null;
   return { changes: ok ? changes : [], label: "Outset Items", message, select: ok ? select : [] };

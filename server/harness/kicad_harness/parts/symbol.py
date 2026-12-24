@@ -11,16 +11,24 @@ import math
 import re
 
 TYPES = {"input", "output", "bidirectional", "tri_state", "passive", "free", "unspecified", "power_in", "power_out", "open_collector", "open_emitter", "no_connect"}
-_GND = re.compile(r"^(A|D|P|E)?(GND|VSS|VEE|COM)\w*$|^(GND|VSS)|^(EP|EPAD|PAD|THERMAL|TAB)$", re.I)
+# a ground is a whole name: GND, AGND, PGND1, VSS, VEE, COM (never COMP, a regulator's error-amplifier output, or COMMON_MODE)
+_GND = re.compile(r"^(A|D|P|E|S)?(GND|VSS|VEE)\w*$|^(GND|VSS)|^(A|D|P)?COM\d*$|^(EP|EPAD|PAD|THERMAL|TAB)$", re.I)
 _SUPPLY = re.compile(r"^(A|D|IO|U)?(VCC|VDD|VIN|VBAT|VBUS|VS|VM|VPP|VREF|AVDD|DVDD|IOVDD|VDDIO|VCCIO|V\+|VIO|VDDA|VDDD|VCORE|VCAP|VREG)\w*|^\+?\d+V\d*$|^V(DD|CC)", re.I)
 _NC = re.compile(r"^(N\.?/?C\.?|NC\d*|DNC|NU|RSVD|RESERVED)$", re.I)
-_OUT = re.compile(r"(OUT|TX|TXD|MISO|SDO|DO|Q\d*|INT|IRQ|ALERT|PG|PGOOD|RDY|DRDY|XOUT|SW|LX|BOOT|VOUT)\b", re.I)
+_OUT = re.compile(r"(OUT|TX|TXD|MISO|SDO|DO|Q\d*|INT|IRQ|ALERT|PG|PGOOD|RDY|DRDY|XOUT|VOUT|COMP)\b", re.I)
+# a switching regulator's switch node and bootstrap pins carry the power stage, not a logic signal: passive, so ERC neither wants
+# a driver on them nor reports two outputs where the controller's SW sense pin meets the FETs and the inductor
+_DRIVE = re.compile(r"^(HO|LO|HG|LG|UG|DH|DL|GH|GL|HDRV|LDRV|DRVH|DRVL|GATE)$", re.I)      # gate drivers: outputs
+_POWER_STAGE = re.compile(r"^(SW|SW\d+|LX|LX\d+|PH|BST|BOOT|CB|CBOOT|VBST)$", re.I)
 _IN = re.compile(r"(^IN|IN$|RX|RXD|MOSI|SDI|DI\b|CLK|SCK|SCLK|CS|NSS|EN|ENABLE|RST|RESET|NRST|RUN|SHDN|ADDR|A\d$|XIN|WP|HOLD|TEST|MODE|SEL|FB|SENSE|BOOT0)", re.I)
 _BIDI = re.compile(r"(^P[A-K]\d+|^GPIO|^IO\d|SDA|^D[+-]$|DP$|DM$|USB|SWDIO|^D\d+$|DQ|SDIO)", re.I)
 
 
 def guess_type(name: str, said: str = "") -> str:
-    """A pin's electrical type from the datasheet's type column when it has one, else from its name."""
+    """A pin's electrical type from the datasheet's type column when it has one, else from its name.
+
+    Names are matched whole where a substring would mislead: COMP is an output (a regulator's error amplifier), not a
+    ground because it starts with COM; SW/LX/BST are passive.  A type given with the pin always wins (see parts.make)."""
     s = (said or "").strip().lower()
     n = name.strip()
     if _NC.match(n):
@@ -43,6 +51,10 @@ def guess_type(name: str, said: str = "") -> str:
         return "passive"
     if _GND.match(n) or _SUPPLY.match(n):
         return "power_in"
+    if _POWER_STAGE.match(n):
+        return "passive"
+    if _DRIVE.match(n):
+        return "output"
     if _BIDI.search(n):
         return "bidirectional"
     if _OUT.search(n) and not _IN.search(n):

@@ -1,6 +1,11 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { engineDrc, engineAnalysisJob, engineEnabled, engineFill, engineItem, engineRatsnest, engineRoute, engineRoutePlan, engineStats, engineSync, engineText, engineUsable, setEngineEnabled, engineJob, schEngineJob, schEngineUsable, engineImport, engineNetlistUpdate, engineNetlistPlan, engineSchNetlist, engineDragRatsnest, engineTeardrops, engineSettled, engineAnalysis, engineHasAnalysis } from "../engine/bridge";
 import { installDialogs } from "../dialogs/index";
+import { openImportGraphics } from "../importgfx/dialog";
+import { appendBoard } from "./pcbdialogs/append-board";
+import { registerBomView } from "../parts/bomview";
 import { installSchNets } from "./schnets";
+import { installNetChains } from "./netchains";
 import "./dom";
 import "./appstore";
 import "./util";
@@ -21,7 +26,7 @@ import { installSymbolEditor } from "../symedit";
 import "./pcbdialogs";
 import { preloadPcbToolsWhenIdle } from "./pcbtools-loader";
 import { HANDLERS, dispatchAction } from "./actions";
-import { state, store } from "./appstore";
+import { setToggle, state, store } from "./appstore";
 import { closeThread, placeComment } from "./comments";
 import { startCursorChat } from "./chat";
 import { noteModifiers, refreshCursor } from "./cursors";
@@ -30,37 +35,53 @@ import { IS_WINDOWS, clickMode, dragKeeps, dragModifier, hasModifier, modifiersS
 import { renderObjects, snapMm, syncItemsFromDoc, updateGridStatus, applyChanges, enterSheet, openDoc } from "./doc";
 import { $ } from "./dom";
 import { IS_MAC } from "../../../shared/keys";
-import { cancelLongPress, candidatesAt, moveLongPress, openClarifyMenu, openContextMenu, startLongPress } from "./contextmenu";
-import { DRAG_THRESHOLD_PX, cancelInteraction, clearAllSelection, markerUnder, rotateFieldMove, startFieldMove, copperUnderBeatsFootprint, installGestures, pinForClick, registerPointerUp, selectionChanged, selectionHooks, selectionIds, startMove, applyPickMode, selectedAnywhere, mergeBoardSelection, splitBoardSelection } from "./gestures";
+import { isPastDragThreshold } from "../tools/drag-threshold";
+import { BadgeClick, pickDropMove, pickDropPress, pickDropRelease, type PickDropHost } from "./press-gestures";
+import { redoCombo } from "./kicad-input";
+import { cancelLongPress, candidatesAt, moveLongPress, openClarifyMenu, openContextMenu, schClarifyClick, startLongPress, boardModifierPick, boardSelectPoint, boardSelectionContains, flashSelectionFilter } from "./contextmenu";
+import { cancelInteraction, clearAllSelection, markerUnder, rotateFieldMove, startFieldMove, copperUnderBeatsFootprint, copperUnderBeatsPad, installGestures, interactionBusy, pinForClick, fieldForClick, schSelectionContains, registerPointerUp, selectionChanged, selectionHooks, selectionIds, startMove, applyPickMode, selectedAnywhere, mergeBoardSelection, splitBoardSelection } from "./gestures";
 import { loadMe, navigate, route } from "./home";
 import { sendOp } from "./net";
 import { applyTheme, syncSchModes } from "./panes";
-import { placeCrosshair } from "./crosshair";
+import { cursorClick, placeCrosshair, noteMotion } from "./crosshair";
 import { installPcbRouting, pcbLayerKey } from "./pcbrouting";
 import { installProjectWatch } from "./projectwatch";
 import { breakFollow, sendPresence } from "./peers";
 import { collapseSelectionTo, drawDrag, drawZoomRect, finishGroupDrag, finishZoomRect, measureCopy, measureDown, measureMove, measureUp, moveGroupDrag, openSelectionProperties, startGroupDrag } from "./pointer";
-import { clearSelection, selectedSet, drawBoxSel, drawSelection, fieldLocalDelta, fieldOf, finishBoxSel, groupExpand, hitAny, nearestFootprint, renderProps, renderPropsInto, hitOpts } from "./selection";
+import { fieldDragFrame } from "./field-guides";
+import { clearSelection, fieldDragMore, pickField, selectedFields, selectedSet, drawBoxSel, drawSelection, fieldLocalDelta, fieldOf, finishBoxSel, groupExpand, hitAny, nearestFootprint, schCands, renderProps, renderPropsInto, hitOpts, finishBoardLasso } from "./selection";
 import { E } from "./state";
 import "./panels/index";
 import { activeModule, commitChanges, commitObservers, deleteSelected, deleteSelection, moduleTool, moveOp, publishUndo, redoLast, redoStack, rotateSelected, runModuleHotkey, selectAll, setTool, toolCtx, undoLast, undoStack, unlockedForEdit } from "./tools";
 import { api, closePopover, toast } from "./util";
 import { saveTextDocument } from "./projectfile";
-import { applyView, cmtPanel, dragG, fitView, isSch, pxPerMm, requestRender, requestRepaint, stage, world, worldMm, zoomBy } from "./view";
+import { applyView, clientOfMm, cmtPanel, dragG, fitBox, fitView, isSch, pxPerMm, requestRender, requestRepaint, stage, world, worldMm, zoomBy } from "./view";
+import { setViewRotation } from "./view-rotate";
 import type { ItemSummary, SheetEntry } from "./types";
 /** The schematic module's drag in flight (sch-tools S.drag), as far as the app reads it. */
 type SchDrag = { moved?: boolean; last: number[]; kind?: string };
 import { installLibrary } from "./library";
 import { importFootprintFiles, installFpEditHandlers } from "./fpedit";
+import { installSheetPrune } from "./sheet-prune";
+import { installPasteImage } from "./paste-image";
+import { installDesignBlocks } from "./design-blocks";
+import { installPartMarks, partMarksOn } from "./part-marks";
+import { installImageOutlines } from "./image-outlines";
 import { importSymbolLibraries } from "../symedit/dialogs";
-import { comboOf, keyHooks, kicadActionAvailable, runKicadAction, runSpecHotkey, typingTarget } from "./hotkeys";
+import { pinRuler, unpinRulerAt } from "./pinned-rulers";
+import { comboOf, keyHooks, kicadActionAvailable, primesOnHotkey, runKicadAction, runSpecHotkey, shiftComboBound, typingTarget } from "./hotkeys";
 import { deleteSelectedField } from "./fieldops";
-import { selectionCount } from "./menu-actions";
+import { actionState, selectionCount } from "./menu-actions";
 import { installTableCells } from "./tablecells";   // last: its imports must not reorder the modules above
 import { fontCommitObserver, initFonts } from "./fonts";
 import { installViewSwitcher } from "./view-switcher";
+import "../mech";   // the board link: outline, holes and keep-outs driven by a part studio (web/domains/pcb/mech)
 import "./title";
-window.CollabApp = { getState: store.get, subscribe: store.subscribe, dispatch: (a) => dispatchAction(a), renderProps: (el) => renderPropsInto(el), selectionCount };
+import { constraintTools } from "./panels/constraints";
+
+registerBomView();   // a PCB's bill of materials as a view of its tab (the shell opens it like a document)
+import "./cad-usage";   // on a board: the way to the part studios and assemblies that use it
+window.CollabApp = { getState: store.get, subscribe: store.subscribe, dispatch: (a) => dispatchAction(a), renderProps: (el) => renderPropsInto(el), selectionCount, actionState };
 
 
 // ---------- home navigation (the home view is still rendered here) ----------
@@ -135,10 +156,37 @@ new ResizeObserver(() => {
 // ---- pointer interaction ----
 stage.addEventListener("contextmenu", (ev) => ev.preventDefault());
 
+// PCB_EDIT_FRAME's m_acceptedExts: a .dxf / .svg dropped on the board opens Import Graphics with that file
+// (PCB_ACTIONS::ddImportGraphics), a .kicad_pcb is appended (ddAppendBoard: PCB_CONTROL::AppendBoard) and a .png /
+// .jpg / .jpeg becomes a reference image on the cursor (ddPlaceReferenceImage: DRAWING_TOOL::PlaceReferenceImage).
+// EDA_DRAW_FRAME::OnDropFiles hands each accepted file to its action in turn.
+const boardTakesFiles = (ev: DragEvent): boolean => !isSch() && !!E.kdoc && !(E.kdoc as KDoc).fpEditor && !E.viewOnly && !!ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes("Files");
+stage.addEventListener("dragover", (ev) => {
+  if (!boardTakesFiles(ev)) return;
+  ev.preventDefault(); (ev.dataTransfer as DataTransfer).dropEffect = "copy";
+});
+stage.addEventListener("drop", (ev) => {
+  if (!boardTakesFiles(ev)) return;
+  ev.preventDefault();   // a file we do not take must not make the browser navigate to it
+  for (const f of Array.from((ev.dataTransfer as DataTransfer).files || [])) {
+    if (/\.(dxf|svg)$/i.test(f.name)) void f.text().then((text) => openImportGraphics("pcb", { name: f.name, text }));
+    else if (/\.kicad_pcb$/i.test(f.name)) void f.text().then((text) => { appendBoard(toolCtx(), f.name, text); });
+    else if (/\.(png|jpe?g)$/i.test(f.name)) void f.arrayBuffer().then((buf) => {
+      const b = new Uint8Array(buf); let bin = ""; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+      const P = CollabTools.pcb as (ToolModule & { placeDroppedImage?(ctx: ToolCtx, res: { base64: string; name: string }): boolean }) | undefined;
+      if (P && P.placeDroppedImage) P.placeDroppedImage(toolCtx(), { base64: btoa(bin), name: f.name });
+    });
+  }
+});
+
 stage.addEventListener("dblclick", (ev) => {
+  if (E.boxSel && E.boxSel.open) { finishBoardLasso(); return; }   // SelectPolyArea: evt->IsDblClick( BUT_LEFT ) closes the polygon
   if (!E.kdoc || !window.KDialogs || (E.tool !== "select" && E.tool !== "highlight")) return;
+  { const done = !isSch() && CollabTools.pcb && CollabTools.pcb.state ? (CollabTools.pcb.state as { sketchDoneAt?: number }).sketchDoneAt : 0; if (done && performance.now() - done < 700) return; }   // the double click that finished a sketched line
   if ((ev.target as Element).closest("#cmtPanel") || (ev.target as Element).closest("[data-schtools]")) return;
   const [x, y] = worldMm(ev); const ctx = toolCtx();
+  // CONSTRAINT_EDIT_TOOL::EditConstraintAt: a double click on a badge edits that constraint's value
+  if (!isSch()) { const C = constraintTools(); try { if (C && C.editConstraintAt(ctx, [x, y], 1 / Math.max(1e-9, pxPerMm()))) return; } catch (e) { console.warn(e); } }
   // SCH_EDIT_TOOL::Properties on a SCH_MARKER_T: SCH_INSPECTION_TOOL::CrossProbe brings the ERC dialog up on its row
   if (isSch()) { const mk = markerUnder([x, y]); const hk = E.hooks as { ercOpenMarker?: (m: unknown) => void }; if (mk && hk.ercOpenMarker) { hk.ercOpenMarker(mk); return; } }
   // PCB_SELECTION_TOOL: a double-click when the selection is a lone group enters it (and picks the item under the cursor)
@@ -159,6 +207,12 @@ stage.addEventListener("dblclick", (ev) => {
   // SCH_SELECTION_TOOL picks the SCH_SHEET_PIN_T under the cursor ahead of its sheet: its properties dialog (sch_edit_tool.cpp:3246)
   const spin = (KDialogs as unknown as { schSheetPinAt?: (c: ToolCtx, p: [number, number]) => boolean }).schSheetPinAt;
   if (isSch() && spin && spin(ctx, [x, y])) return;
+  // SCH_EDIT_TOOL::Properties: the click picked a symbol's pin (SCH_PIN_T ahead of its symbol); a lone selected pin is
+  // promoted to its parent symbol, so the double-click opens Symbol Properties and leaves the pin selected
+  if (isSch()) {
+    const pin = pinForClick([x, y]); const ps = pin && E.kdoc.items.get(pin.id);
+    if (ps && ps.kind === "symbol") { KDialogs!.openItem(ctx, ps); return; }
+  }
   const f = KiCadCanvas.fieldAt(E.kdoc, x, y, E.hiddenLayers);
   if (f) { KDialogs!.openField(ctx, f.item, f.name); return; }
   const best = nearestFootprint(x, y, 5 / Math.max(1, E.zoom * 0.6));
@@ -178,6 +232,20 @@ window.addEventListener("pointermove", (ev) => moveLongPress(ev), true);
 window.addEventListener("pointerup", () => cancelLongPress(), true);
 window.addEventListener("pointercancel", () => cancelLongPress(), true);
 
+// PCB_SELECTION_TOOL::SelectPolyArea: while a board lasso is open, a click adds a corner (a drag adds points as it
+// goes), Backspace / Delete take the last one back and a double-click closes the polygon (the dblclick handler above)
+window.addEventListener("pointerdown", (ev) => {
+  const b = E.boxSel; if (!b || !b.open || ev.button !== 0 || !(ev.target instanceof Element) || !stage.contains(ev.target) || ev.target.closest("#cmtPanel")) return;
+  const mm = worldMm(ev); b.pts.push(mm); b.cur = mm; drawBoxSel();
+  stage.setPointerCapture(ev.pointerId); ev.stopImmediatePropagation(); ev.preventDefault();
+}, true);
+window.addEventListener("keydown", (ev) => {
+  const b = E.boxSel; if (!b || !b.lasso || isSch() || (ev.key !== "Backspace" && ev.key !== "Delete")) return;
+  const t = ev.target as HTMLElement | null; if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  if (b.pts.length) b.pts.pop();
+  drawBoxSel(); ev.stopImmediatePropagation(); ev.preventDefault();
+}, true);
+
 // Alt+click: KiCad's Clarify Selection popup when more than one item is under the cursor (window capture, ahead of the
 // tool modules' own stage listeners).  SELECTION_TOOL::setModifiersState: m_skip_heuristics = Alt, never on MS Windows
 // (Alt is the system menu's there); with Shift / Ctrl held too the pick is added / toggled / removed (m_additive ...)
@@ -192,21 +260,22 @@ window.addEventListener("pointerdown", (ev) => {
 // SCH_SELECTION_TOOL: a click (IsClick: press and release without a drag) on hypertext under the cursor
 // (HasHoveredHypertext) follows it and leaves the selection as it was (selCancelled); a drag that starts on it
 // selects and moves the item like any other (IsDrag), so the press is not swallowed.
-let hyperPress: { href: string; x: number; y: number; id: number; sel: Set<string>; selected: unknown; selField: unknown; selPins: unknown } | null = null;
+let hyperPress: { href: string; x: number; y: number; t: number; id: number; sel: Set<string>; selected: unknown; selField: unknown; selPins: unknown } | null = null;
 window.addEventListener("pointerdown", (ev) => {
   hyperPress = null;
   const hh = E.hyperHover as { id: string; href: string } | null;
   if (!hh || ev.button !== 0 || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || E.tool !== "select" || !isSch() || !(ev.target instanceof Element) || !stage.contains(ev.target) || ev.target.closest("#cmtPanel")) return;
   const sch = CollabTools.sch; if (sch && (sch.state.drag || sch.state.carry || sch.state.wire)) return;
-  hyperPress = { href: hh.href, x: ev.clientX, y: ev.clientY, id: ev.pointerId, sel: new Set(E.selection), selected: E.selected, selField: E.selField, selPins: E.selPins };
+  hyperPress = { href: hh.href, x: ev.clientX, y: ev.clientY, t: ev.timeStamp, id: ev.pointerId, sel: new Set(E.selection), selected: E.selected, selField: E.selField, selPins: E.selPins };
 }, true);
 window.addEventListener("pointermove", (ev) => {
-  if (hyperPress && ev.pointerId === hyperPress.id && Math.hypot(ev.clientX - hyperPress.x, ev.clientY - hyperPress.y) > DRAG_THRESHOLD_PX) hyperPress = null;   // IsDrag
+  if (hyperPress && ev.pointerId === hyperPress.id && isPastDragThreshold(ev.clientX - hyperPress.x, ev.clientY - hyperPress.y, ev.timeStamp - hyperPress.t)) hyperPress = null;   // IsDrag
+  badgeClick.move(ev);   // IsDrag: no badge click
 }, true);
-window.addEventListener("pointercancel", () => { hyperPress = null; }, true);
+window.addEventListener("pointercancel", () => { hyperPress = null; badgeClick.cancel(); }, true);
 window.addEventListener("pointerup", (ev) => {
   const hp = hyperPress; hyperPress = null;
-  if (!hp || ev.button !== 0 || ev.pointerId !== hp.id || Math.hypot(ev.clientX - hp.x, ev.clientY - hp.y) > DRAG_THRESHOLD_PX) return;
+  if (!hp || ev.button !== 0 || ev.pointerId !== hp.id || isPastDragThreshold(ev.clientX - hp.x, ev.clientY - hp.y)) return;
   cancelLongPress();
   // after the stage's own release handling (a press that did not move drops its drag / box): put the selection back
   setTimeout(() => {
@@ -218,8 +287,147 @@ window.addEventListener("pointerup", (ev) => {
   }, 0);
 }, true);
 
+// SCH_SELECTION_TOOL on IsClick( BUT_LEFT ): CollectHits + narrowSelection.  More than one candidate left after the
+// heuristics opens Clarify Selection (selectPoint -> ACTIONS::selectionMenu) and, closed without a pick, leaves the
+// selection as it was; hits the Selection Filter rejected all of flash the boxes responsible (HighlightSelectionFilter).
+let clarifyPress: { keys: string[]; all: string[]; rejected: string[]; x: number; y: number; t: number; id: number; sel: Set<string>; selected: unknown; selField: unknown; selFields: unknown; selPins: unknown; schSel: string | null; schEnds: Map<string, number> | null } | null = null;
+window.addEventListener("pointerdown", (ev) => {
+  clarifyPress = null;
+  if (ev.button !== 0 || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || E.tool !== "select" || !isSch() || !E.kdoc || state.view !== "editor" || E.hyperHover) return;
+  if (!(ev.target instanceof Element) || !stage.contains(ev.target) || ev.target.closest("#cmtPanel") || ev.target.closest("[data-schtools]")) return;
+  const sch = CollabTools.sch as unknown as { state: { drag?: unknown; carry?: unknown; wire?: unknown; pedit?: unknown; sel?: string | null; selEnds?: Map<string, number> | null } } | undefined;
+  if (!sch || sch.state.drag || sch.state.carry || sch.state.wire || E.fdrag || E.boxSel) return;
+  const r = schCands(worldMm(ev));
+  const rejected = !r.cands.length && r.pre > 0 ? r.rejected : [];
+  if (r.cands.length < 2 && !rejected.length) return;
+  clarifyPress = { keys: r.cands.map((c) => c.key), all: r.cands.length > 1 ? schCands(worldMm(ev), { skip: true }).cands.map((c) => c.key) : [], rejected, x: ev.clientX, y: ev.clientY, t: ev.timeStamp, id: ev.pointerId,
+    sel: new Set(E.selection), selected: E.selected, selField: E.selField, selFields: E.selFields, selPins: E.selPins, schSel: sch.state.sel || null, schEnds: sch.state.selEnds ? new Map(sch.state.selEnds) : null };
+}, true);
+window.addEventListener("pointermove", (ev) => {
+  if (clarifyPress && ev.pointerId === clarifyPress.id && isPastDragThreshold(ev.clientX - clarifyPress.x, ev.clientY - clarifyPress.y, ev.timeStamp - clarifyPress.t)) clarifyPress = null;   // IsDrag
+}, true);
+window.addEventListener("pointercancel", () => { clarifyPress = null; }, true);
+window.addEventListener("pointerup", (ev) => {
+  const cp = clarifyPress; clarifyPress = null;
+  if (!cp || ev.button !== 0 || ev.pointerId !== cp.id || isPastDragThreshold(ev.clientX - cp.x, ev.clientY - cp.y)) return;
+  const sch = CollabTools.sch as unknown as { state: { drag?: unknown; carry?: unknown; wire?: unknown; pedit?: unknown; sel?: string | null; selEnds?: Map<string, number> | null }; select(id: string | null): void } | undefined;
+  if (!sch || sch.state.pedit) return;   // the point editor took the press (HasPoint without a modifier)
+  if (cp.rejected.length) { flashSelectionFilter(cp.rejected); return; }
+  cancelLongPress();
+  // after the release has run its course, and after a wire the click auto-started (which cancels the selection)
+  setTimeout(() => setTimeout(() => {
+    if (sch.state.wire || sch.state.drag || sch.state.carry || E.tool !== "select" || !E.kdoc) return;
+    E.boxSel = null; E.drag = null;
+    clearSelection(); for (const id of cp.sel) if (E.kdoc.items.has(id)) E.selection.add(id);
+    E.selected = cp.selected as typeof E.selected; E.selField = cp.selField as typeof E.selField; E.selFields = cp.selFields as typeof E.selFields; E.selPins = cp.selPins as typeof E.selPins;
+    if (cp.schSel && E.kdoc.items.has(cp.schSel)) { sch.select(cp.schSel); sch.state.selEnds = cp.schEnds; }
+    drawSelection(); renderProps(); renderObjects(); requestRender();
+    schClarifyClick({ clientX: cp.x, clientY: cp.y }, cp.keys, cp.all);
+  }, 0), 0);
+}, true);
+
+// SCH_SELECTION_TOOL: BUT_AUX1 (the mouse's back button) runs navigateBack, BUT_AUX2 navigateForward
 stage.addEventListener("pointerdown", (ev) => {
+  if ((ev.button !== 3 && ev.button !== 4) || !isSch() || E.tool !== "select" || !E.kdoc || state.view !== "editor") return;
+  ev.preventDefault(); ev.stopImmediatePropagation();
+  runKicadAction(ev.button === 3 ? "navigateBack" : "navigateForward");
+}, true);
+// the browser's own history must not move with them
+for (const t of ["mouseup", "auxclick", "mousedown"] as const) stage.addEventListener(t, (ev) => { if ((ev.button === 3 || ev.button === 4) && isSch() && E.kdoc && state.view === "editor") ev.preventDefault(); }, true);
+// a live lasso owns the pointer and the keys until it is finished or cancelled
+stage.addEventListener("pointerdown", (ev) => {
+  const b = E.boxSel as (BoxSelLive | null); if (!b || !b.live) return;
+  ev.stopImmediatePropagation(); ev.preventDefault();
+  if (ev.button === 0) { const mm = worldMm(ev); b.pts.push(mm); b.cur = mm; drawBoxSel(); }
+}, true);
+stage.addEventListener("dblclick", (ev) => {
+  const b = E.boxSel as (BoxSelLive | null); if (!b || !b.live) return;
+  ev.stopImmediatePropagation(); ev.preventDefault();
+  finishBoxSel(ev); requestRender();
+}, true);
+window.addEventListener("keydown", (ev) => {
+  const b = E.boxSel as (BoxSelLive | null); if (!b || !b.live) return;
+  const t = ev.target as HTMLElement | null; if (t && t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
+  const undo = (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === "z";
+  if (ev.key === "Backspace" || ev.key === "Delete" || undo) { if (b.pts.length) b.pts.pop(); drawBoxSel(); }   // doDelete / undo: the last point goes
+  else if (ev.key === "End" || ev.key === "Enter") { finishBoxSel({ clientX: 0, clientY: 0 }); requestRender(); }   // finishInteractive / cursorDblClick
+  else if (ev.key === "Escape") { E.boxSel = null; requestRepaint(); }
+  else return;
+  ev.stopImmediatePropagation(); ev.preventDefault();
+}, true);
+type BoxSelLive = { live?: boolean; pts: number[][]; cur: number[] };
+
+/** The schematic selection's grip press (selectionContains( DragOrigin ) without the pressed item being selected). */
+function schGripPress(ev: PointerEvent, mm: [number, number]): boolean {
+  if (!isSch() || (E.leftDrag || "dragSelected") !== "dragSelected" || !E.kdoc) return false;
+  const ids = selectionIds(); if (!ids.length) return schSubGripPress(ev, mm);
+  const w = schCands(mm).cands[0] || null;
+  // the press's own pick is selected (or is a pin / field of a selected symbol): the ordinary press paths move it
+  if (w && w.kind !== "field" && ids.includes(w.item.id)) return false;
+  if (!schSelectionContains(mm)) return false;
+  const sm = CollabTools.sch as unknown as { state: { sel?: string | null; drag?: unknown }; _?: { pointEditStart?: (c: unknown, mm: number[], ev: unknown) => boolean } } | undefined;
+  if (!sm) return false;
+  ev.stopImmediatePropagation(); ev.preventDefault();
+  // SCH_POINT_EDITOR runs ahead of the selection tool: a press on an edit point of the selected item edits it
+  try { if (sm._ && sm._.pointEditStart && sm._.pointEditStart(toolCtx(), mm, ev)) return true; } catch (e) { console.warn(e); }
+  // one selection for the drag: the module's own pick and the primary symbol join the set
+  if (sm.state.sel) { if (E.kdoc.items.has(sm.state.sel)) E.selection.add(sm.state.sel); sm.state.sel = null; }
+  if (E.selected) E.selection.add(E.selected.id);
+  E.selField = null; E.selFields = []; E.selPins = [];
+  const id = ids[0], it = E.kdoc.items.get(id)!, fp = (E.items as ItemSummary[]).find((f) => f.id === id);
+  startGroupDrag(fp ? { id, fp } : { id, item: it }, mm, ev);
+  // IsClick instead of IsDrag: selectPoint at the press (or the wire the click auto-starts)
+  if (E.drag) { E.drag.clickId = null; E.drag.clickAt = mm; }
+  else { stage.setPointerCapture(ev.pointerId); }
+  return true;
+}
+
+/**
+ * selectionContains( DragOrigin ) for a selection of fields or pins alone: each one's HitTest( point, 20 px grip
+ * margin ).  A press there (off the sub-item itself) drags it as a press on it would: a field moves, a sheet pin rides
+ * its sheet's edge, symbol pins move their symbols (RequestSelection( MovableItems ) promotes them).
+ */
+function schSubGripPress(ev: PointerEvent, mm: [number, number]): boolean {
+  const fields = selectedFields(), pins = E.selPins as { id: string; number: string }[];
+  if (!fields.length && !pins.length) return false;
+  const sm = CollabTools.sch as unknown as { _?: { candOfKey?: (d: KDoc, k: string) => unknown; candBox?: (d: KDoc, c: unknown) => number[]; beginSheetPinMove?: (c: unknown, id: string, name: string, mm: number[], byPointer: boolean, drag?: boolean) => boolean }; state: { mouseDragMode?: string } } | undefined;
+  if (!sm || !sm._ || !sm._.candOfKey || !sm._.candBox) return false;
+  const w = schCands(mm).cands[0] || null;
+  const own = (k: string) => !!w && w.key === k;
+  const m = 20 / Math.max(1e-9, pxPerMm()), within = (b: number[] | null | undefined) => !!b && mm[0] >= b[0] - m && mm[0] <= b[2] + m && mm[1] >= b[1] - m && mm[1] <= b[3] + m;
+  const boxOf = (k: string) => { const c = sm._!.candOfKey!(E.kdoc, k); return c ? sm._!.candBox!(E.kdoc, c) : null; };
+  // the press's own pick is one of them: the ordinary press paths take it
+  if (fields.some((f) => own(f.id + "@field:" + f.name)) || pins.some((p) => own(p.id + "#pin:" + p.number))) return false;
+  const f = fields.find((g) => within(boxOf(g.id + "@field:" + g.name)));
+  const p = f ? undefined : pins.find((q) => within(boxOf(q.id + "#pin:" + q.number)));
+  if (!f && !p) return false;
+  ev.stopImmediatePropagation(); ev.preventDefault();
+  if (f) {
+    const it = E.kdoc.items.get(f.id), pn = it && fieldOf(it, f.name), at = pn && KiCadCanvas.kid(pn, "at"); if (!at || !E.ws || E.ws.readyState !== 1) return true;
+    E.fdrag = { id: f.id, name: f.name, startMm: mm, orig: [KiCadCanvas.num(at[1]), KiCadCanvas.num(at[2])], origAt: at.slice(), moved: false, more: fieldDragMore(f) };
+    stage.setPointerCapture(ev.pointerId); return true;
+  }
+  const pin = p!;
+  if (E.kdoc.items.get(pin.id)?.kind === "sheet") {
+    if (sm._.beginSheetPinMove && sm._.beginSheetPinMove(toolCtx(), pin.id, pin.number, mm, true, sm.state.mouseDragMode !== "move")) stage.setPointerCapture(ev.pointerId);
+    return true;
+  }
+  const parents = Array.from(new Set(pins.map((q) => q.id))).filter((id) => E.kdoc.items.has(id) && E.kdoc.items.get(id)!.kind === "symbol");
+  const fp = (E.items as ItemSummary[]).find((x) => x.id === pin.id); if (!fp) return true;
+  E.selPins = []; E.selField = null; E.selFields = []; E.selection = new Set(parents); E.selected = fp; drawSelection(); renderProps(); renderObjects();
+  startGroupDrag({ id: pin.id, fp }, mm, ev);
+  if (E.drag) { E.drag.clickId = null; E.drag.clickAt = mm; } else stage.setPointerCapture(ev.pointerId);
+  return true;
+}
+
+stage.addEventListener("pointerdown", (ev) => {
+  if (ev.button === 0 && E.tool === "select" && E.kdoc && !E.viewOnly && isSch() && !(ev.target as Element).closest("#cmtPanel") && !(ev.target as Element).closest("[data-schtools]") && !hasModifier(modifiersState(ev, modOpts()))
+    && CollabTools.sch && !CollabTools.sch.state.drag && !CollabTools.sch.state.carry && !CollabTools.sch.state.wire && !(E.fdrag && E.fdrag.sticky) && E.ws && E.ws.readyState === 1) {
+    if (schGripPress(ev, worldMm(ev))) return;
+  }
+  if (isSch() && E.leftDrag === "select") return;   // MOUSE_DRAG_ACTION::SELECT: a drag always draws a selection box
   if (ev.button !== 0 || E.tool !== "select" || !E.kdoc || E.selection.size < 2 || E.viewOnly) return;
+  if (boardArms()) return;   // the board: every plain press arms first (PCB_SELECTION_TOOL::Main), below
   { const ms = modifiersState(ev, modOpts()); if (hasModifier(ms) || ms.highlight) return; }   // a modifier edits the selection (or highlights)
   if (isSch() && CollabTools.sch && CollabTools.sch.state.drag) return;   // a Move / paste is following the cursor: this click drops it (sch-tools)
   const mm = worldMm(ev); let hit = hitAny(mm);
@@ -237,23 +445,180 @@ stage.addEventListener("pointerdown", (ev) => {
   // the board with tracks, vias, graphics ... in the selection (footprints too, or not): the press only arms; a drag
   // moves the whole selection (the module's move), a click runs selectPoint, which replaces the selection
   if (!isSch() && [...E.selection].some((id) => { const it = E.kdoc.items.get(id); return !!it && it.kind !== "footprint"; })) {
-    boardPress = { mm, client: [ev.clientX, ev.clientY], pointerId: ev.pointerId };
+    boardPress = { mm, client: [ev.clientX, ev.clientY], t: ev.timeStamp, pointerId: ev.pointerId, legacy: true };
     stage.setPointerCapture(ev.pointerId); return;
   }
   startGroupDrag(hit, mm, ev);
 }, true);
-let boardPress: { mm: [number, number]; client: [number, number]; pointerId: number } | null = null;
+/**
+ * A plain left press on the board with the select tool (PCB_SELECTION_TOOL::Main): nothing is selected or moved by
+ * the press itself.  IsClick (released within the drag threshold) runs selectPoint; IsDrag decides by the "left
+ * button drag" preference and SelectionContains( DragOrigin ) between a selection area and a move.  `menu`: the drag
+ * began on an ambiguous point with nothing selected — the release opens Clarify Selection.
+ */
+let boardPress: { mm: [number, number]; client: [number, number]; t?: number; pointerId: number; legacy?: boolean; menu?: boolean } | null = null;
+/** The board editor's select tool takes its presses through boardPress (the Footprint Editor keeps its own picking). */
+function boardArms(): boolean { return !isSch() && E.tool === "select" && !!E.kdoc && E.DOC_TYPE !== "footprint"; }
+E.hooks.cancelPress = (): void => { boardPress = null; };
+/** PCB_POINT_EDITOR's block anchor editing sees the selection tool's drag or click first (pcb-tools/block-drag.ts):
+ * true when it became a handle area pick, or picked a handle / dropped the picks. */
+/** Edit points are picked on the selection (block anchor editing): a plain click on nothing drops them first. */
+function blockPicks(): number {
+  const pm = CollabTools.pcb as unknown as { blockPicks?: () => number } | undefined;
+  try { return pm && pm.blockPicks ? pm.blockPicks() : 0; } catch (e) { return 0; }
+}
+/** The Footprint Editor's pick-drop press (press-gestures.ts) on this canvas. */
+const pickDropHost: PickDropHost = {
+  applies: () => !isSch() && E.DOC_TYPE === "footprint" && E.tool === "select" && !!E.kdoc,
+  picks: blockPicks,
+  gesture: (kind, at, ev) => blockGesture(kind, at, ev),
+  clearSelection: () => { clearSelection(); drawSelection(); renderProps(); renderObjects(); },
+};
+function blockGesture(kind: "drag" | "click", at: number[], ev: { clientX: number; clientY: number; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): boolean {
+  if (isSch()) return false;
+  const pm = CollabTools.pcb as unknown as { blockGesture?: (k: string, c: unknown, at: number[], cur: number[], mods: { shift: boolean; ctrl: boolean; alt: boolean }) => boolean } | undefined;
+  if (!pm || !pm.blockGesture) return false;
+  try { return !!pm.blockGesture(kind, toolCtx(), at, worldMm(ev as PointerEvent), { shift: !!ev.shiftKey, ctrl: !!(ev.ctrlKey || ev.metaKey), alt: !!ev.altKey }); } catch (e) { console.warn(e); return false; }
+}
 window.addEventListener("pointermove", (ev) => {
-  const bp = boardPress; if (!bp || ev.pointerId !== bp.pointerId || Math.hypot(ev.clientX - bp.client[0], ev.clientY - bp.client[1]) <= DRAG_THRESHOLD_PX) return;
-  boardPress = null;   // IsDrag: the module moves everything selected from the press point; this move event reaches it next
-  const pm = CollabTools.pcb as unknown as { beginMove?: (c: unknown, at: number[], sticky: boolean) => boolean } | undefined;
-  if (pm && pm.beginMove) { try { pm.beginMove(toolCtx(), bp.mm, false); } catch (e) { console.warn(e); } }
+  const bp = boardPress; if (!bp || bp.menu || ev.pointerId !== bp.pointerId || !isPastDragThreshold(ev.clientX - bp.client[0], ev.clientY - bp.client[1], bp.t === undefined ? undefined : ev.timeStamp - bp.t)) return;
+  boardPress = null;   // IsDrag
+  if (blockGesture("drag", bp.mm, ev)) return;   // BLOCK_DRAG_SESSION::AreaPickStarts: the drag picks handles instead
+  if (bp.legacy) {   // the module moves everything selected from the press point; this move event reaches it next
+    const pm = CollabTools.pcb as unknown as { beginMove?: (c: unknown, at: number[], sticky: boolean) => boolean } | undefined;
+    if (pm && pm.beginMove) { try { pm.beginMove(toolCtx(), bp.mm, false); } catch (e) { console.warn(e); } }
+    return;
+  }
+  boardDragStart(bp, ev);
 }, true);
 window.addEventListener("pointerup", (ev) => {
   const bp = boardPress; if (!bp || ev.pointerId !== bp.pointerId) return;
-  boardPress = null; clickSelectAt(bp.mm);   // IsClick: selectPoint( ..., false, false, false ) -> ClearSelection, then the pick
+  boardPress = null;
+  if (blockGesture("click", bp.mm, ev)) return;   // the click picked a handle or dropped the picks (pickHandleAt)
+  if (badgeClickFirst(ev)) return;   // IsClick: SelectConstraintAt before selectPoint
+  if (bp.legacy) { clickSelectAt(bp.mm); return; }   // IsClick: selectPoint( ..., false, false, false ) -> ClearSelection, then the pick
+  cancelLongPress();
+  boardSelectPoint(bp.mm, { clientX: ev.clientX, clientY: ev.clientY });   // IsClick, or the menu a drag from an ambiguous point waited for
 }, true);
 window.addEventListener("pointercancel", () => { boardPress = null; }, true);
+/**
+ * A drag of pads on their own (m_AllowFreePads): each pad's position inside its footprint follows the cursor by the
+ * snapped delta; the release commits one change per footprint (padDragEnd), Escape puts them back.
+ */
+type PadDrag = { startMm: number[]; moved: boolean; pads: { id: string; index: number; orig: SNode }[]; /** a Move (M): follows the cursor with no button, the next click drops it */ sticky?: boolean };
+function padNode(id: string, index: number): SNode | null {
+  const it = E.kdoc && E.kdoc.items.get(id); const P = (window as unknown as { PcbTools?: { padsOf?: (it: KItem) => { node: SNode }[] } }).PcbTools;
+  const p = it && P && P.padsOf ? P.padsOf(it)[index] : null; return p ? p.node : null;
+}
+function startPadDrag(keys: string[], mm: number[]): boolean {
+  const pads: PadDrag["pads"] = [];
+  for (const k of keys) {
+    const h = k.lastIndexOf("#"), id = k.slice(0, h), index = +k.slice(h + 1), it = E.kdoc.items.get(id), n = padNode(id, index), at = n && KiCadCanvas.kid(n, "at");
+    if (!it || !at || !unlockedForEdit([id], true).length) continue;
+    pads.push({ id, index, orig: at.slice() as SNode });
+  }
+  if (!pads.length) return false;
+  E.pdrag = { startMm: mm, moved: false, pads } as PadDrag; return true;
+}
+function padDragMove(mm: number[]): void {
+  const pd = E.pdrag as PadDrag; if (!pd || !E.kdoc) return;
+  pd.moved = true;
+  const w = snapMm([mm[0] - pd.startMm[0], mm[1] - pd.startMm[1]]);
+  for (const p of pd.pads) {
+    const it = E.kdoc.items.get(p.id), n = padNode(p.id, p.index), at = n && KiCadCanvas.kid(n, "at"); if (!it || !at) continue;
+    const [ldx, ldy] = fieldLocalDelta(it, w[0], w[1]);
+    at[1] = +(KiCadCanvas.num(p.orig[1]) + ldx).toFixed(4); at[2] = +(KiCadCanvas.num(p.orig[2]) + ldy).toFixed(4);
+    KiCadCanvas.replaceChange(E.kdoc, it);
+  }
+  requestRender();
+}
+function padDragEnd(commit: boolean): void {
+  const pd = E.pdrag as PadDrag | null; E.pdrag = null; if (!pd || !E.kdoc || !pd.moved) return;
+  const after = new Map<string, { index: number; now: SNode }[]>();
+  for (const p of pd.pads) {   // the originals back, then one change per footprint with its pads where they ended up
+    const it = E.kdoc.items.get(p.id), n = padNode(p.id, p.index), at = n && KiCadCanvas.kid(n, "at"); if (!it || !at) continue;
+    const now = at.slice() as SNode; at.splice(0, at.length, ...p.orig); KiCadCanvas.replaceChange(E.kdoc, it);
+    if (commit && JSON.stringify(now) !== JSON.stringify(p.orig)) { const l = after.get(p.id) || []; l.push({ index: p.index, now }); after.set(p.id, l); }
+  }
+  const changes = [];
+  for (const [id, list] of after) {
+    const it = E.kdoc.items.get(id); if (!it) continue;
+    const node = JSON.parse(JSON.stringify(it.node)) as SNode; const P = (window as unknown as { PcbTools?: { padsOf?: (it: { node: SNode }) => { node: SNode }[] } }).PcbTools;
+    const pads = P && P.padsOf ? P.padsOf({ node }) : [];
+    for (const { index, now } of list) { const a2 = pads[index] && KiCadCanvas.kid(pads[index].node, "at"); if (a2) a2.splice(0, a2.length, ...now); }
+    changes.push(KiCadCanvas.replaceChange(E.kdoc, Object.assign({}, it, { node, geom: [], bbox: null })));
+  }
+  if (changes.length) commitChanges(changes, pd.pads.length > 1 ? "move pads" : "move pad");
+  requestRender();
+}
+E.hooks.cancelPadDrag = (): boolean => { if (!E.pdrag) return false; padDragEnd(false); return true; };
+// EDIT_TOOL::Move (M) on pads picked on their own with "Allow free pads" on: the pads move inside their footprint,
+// following the cursor until the next click (FilterCollectorForFreePads keeps the pads instead of their footprint)
+E.hooks.startPadMove = (keys: string[], mm: number[]): boolean => { if (!startPadDrag(keys, mm)) return false; (E.pdrag as PadDrag).sticky = true; return true; };
+/** MOUSE_DRAG_ACTION (Preferences > Mouse and Touchpad > Left button drag): SELECT, DRAG_SELECTED (the default) or DRAG_ANY. */
+function boardDragStart(bp: { mm: [number, number]; client: [number, number]; pointerId: number }, ev: PointerEvent): void {
+  const mm = bp.mm, action = (E.leftDrag as string) || "dragSelected";
+  const area = (): void => {
+    E.boxSel = { start: [mm[0], mm[1]], cur: worldMm(ev), pts: [[mm[0], mm[1]]], lasso: E.selMode === "lasso", add: false, startClient: [bp.client[0], bp.client[1]] };
+    drawBoxSel();
+  };
+  const empty = !selectedAnywhere().size && !E.selField;
+  // "if( hasModifier() || dragAction == SELECT || ( m_selection.Empty() && dragAction != DRAG_ANY ) )": a selection area
+  if (action === "select" || (empty && action !== "dragAny")) { area(); return; }
+  if (empty) {
+    // DRAG_ANY with nothing selected: selectPoint( DragOrigin, zoneFilledAreaFilter ), then the move — or the area when nothing is there
+    const r = boardSelectPoint(mm, { clientX: bp.client[0], clientY: bp.client[1] }, true);
+    if (r === "menu") { boardPress = Object.assign({}, bp, { menu: true }); return; }
+    if (!r) { area(); return; }
+  } else if (!boardSelectionContains(mm)) { area(); return; }   // the drag does not start on the selection: a new area
+  boardMoveSelection(mm, bp.client, ev);
+}
+/** The drag of the selection from `mm`: the router's drag for a routable selection, else the move (EDIT_TOOL::Move / Drag). */
+function boardMoveSelection(mm: [number, number], client: [number, number], ev: PointerEvent): void {
+  if (!E.kdoc || E.viewOnly || !E.ws || E.ws.readyState !== 1) return;
+  const d = E.kdoc as KDoc;
+  const ps = CollabTools.pcb && (CollabTools.pcb.state as unknown as { sel: Set<string>; padSel?: string | null; padAlso?: { anchor: string; keys: string[] } | null });
+  // FilterCollectorForFreePads: a pad picked on its own moves its footprint, unless "Allow free pads" is on
+  // (Preferences > PCB Editor > Editing Options): then the pads move with respect to the rest of their footprint
+  if (ps && ps.padSel) {
+    const keys = [ps.padSel, ...(ps.padAlso && ps.padAlso.anchor === ps.padSel ? ps.padAlso.keys : [])];
+    if ((ps as { allowFreePads?: boolean }).allowFreePads && !selectionIds().length && startPadDrag(keys, mm)) return;
+    ps.padSel = null; ps.padAlso = null;
+    if (E.selected) E.selection.add(E.selected.id);
+    for (const k of keys) { const id = k.slice(0, k.lastIndexOf("#")); if (d.items.has(id)) E.selection.add(id); }
+    if (!E.selected || !E.selection.has(E.selected.id)) E.selected = (E.items as ItemSummary[]).find((f) => E.selection.has(f.id)) || null;
+    mergeBoardSelection(); selectionChanged();
+  }
+  const ids = [...selectedAnywhere()].filter((id) => d.items.has(id));
+  if (!ids.length) {
+    // nothing but fields: they move by themselves
+    const fs = selectedFields(), f = fs[0]; const it = f && d.items.get(f.id), pn = it && fieldOf(it, f.name), at = pn && KiCadCanvas.kid(pn, "at");
+    if (f && at) E.fdrag = { id: f.id, name: f.name, startMm: mm, orig: [KiCadCanvas.num(at[1]), KiCadCanvas.num(at[2])], origAt: at.slice(), moved: false, more: fieldDragMore({ id: f.id, name: f.name }) };
+    return;
+  }
+  const its = ids.map((id) => d.items.get(id)!);
+  if (its.every((it) => it.kind === "footprint")) {
+    if (!unlockedForEdit(ids, true).length) return;   // locked footprints are selected but do not follow a drag
+    const under = its.find((it) => it.bbox && mm[0] >= it.bbox[0] && mm[0] <= it.bbox[2] && mm[1] >= it.bbox[1] && mm[1] <= it.bbox[3]) || its[0];
+    const fp = (E.items as ItemSummary[]).find((f) => f.id === under.id); if (!fp) return;
+    if (ids.length === 1) {
+      E.selected = fp;
+      E.drag = { fp, startMm: mm, curMm: [fp.x / E.IU, fp.y / E.IU], moved: false, grabOff: [mm[0] - fp.x / E.IU, mm[1] - fp.y / E.IU], wires: [], engine: false, clickPin: null, clickPad: null, clickAt: null };
+      return;
+    }
+    for (const id of ids) E.selection.add(id);
+    startGroupDrag({ id: fp.id, fp }, mm, ev);
+    if (E.drag) E.drag.clickId = null;
+    return;
+  }
+  // tracks, vias, graphics, zones ... (with footprints or not): the board module's drag — the router's for a routable
+  // selection ( segments / arcs and at most one via ), the move tool's otherwise
+  const pm = CollabTools.pcb as unknown as { dragFrom?: (c: unknown, ids: string[], lead: string | null, mm: number[], client: number[], app: boolean) => boolean } | undefined;
+  let lead: string | null = null; try { lead = candidatesAt(mm).find((c) => ids.includes(c)) || null; } catch (e) { lead = null; }
+  const app = !ps || ids.some((id) => !ps.sel.has(id));
+  if (app) mergeBoardSelection();
+  if (pm && pm.dragFrom) { try { pm.dragFrom(toolCtx(), ids, lead, mm, client, app); } catch (e) { console.warn(e); } }
+}
 
 stage.addEventListener("pointerdown", (ev) => {
   if ((ev.target as Element).closest("#cmtPanel") || (ev.target as Element).closest("#signinOverlay")) return;
@@ -263,10 +628,17 @@ stage.addEventListener("pointerdown", (ev) => {
   }
   if (ev.button !== 0) return;
   if (E.fdrag && E.fdrag.sticky) { commitFieldDrag(); ev.preventDefault(); return; }   // the click that drops a field's Move
+  if (E.pdrag && (E.pdrag as PadDrag).sticky) { padDragEnd(true); ev.preventDefault(); return; }   // the click that drops a pad Move
   if (E.tool === "zoomtool") { E.zoomRect = { start: [ev.clientX, ev.clientY] }; stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return; }
-  if (E.tool === "measure") { measureDown(snapMm(worldMm(ev)), ev); return; }
+  if (E.tool === "measure") { measureDown(measurePoint(worldMm(ev), ev), ev); return; }
   if (E.tool === "comment") { placeComment(ev); return; }
   const [x, y] = worldMm(ev);
+  // PCB_SELECTION_TOOL::Main: a click on a constraint badge selects the constraint (CONSTRAINT_EDIT_TOOL::SelectConstraintAt),
+  // any other click clears the badge selection (ClearConstraintSelection).  Both happen on IsClick, the button's
+  // release with no drag between (badgeClickFirst / badgeClickUp), ahead of selectPoint and of a Ctrl click's
+  // highlightNet; the press goes on as any other, and a drag ignores the badges.  Noted before any of the selection
+  // tool's press paths below, every one of which (the board's plain press, a modifier press) returns early.
+  badgeClick.down([x, y], ev);
   const mod = activeModule();
   if (mod && moduleTool(E.tool) && mod.onPointerDown) { if (E.viewOnly && E.tool !== "highlight") { toast("View-only access"); return; } try { if (mod.onPointerDown(ev, [x, y], toolCtx())) { stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return; } } catch (e) { console.warn(e); } }
   // PCB_SELECTION_TOOL::Main: with "Ctrl+click highlights net" (m_CtrlClickHighlight, not in the Footprint Editor) a
@@ -292,18 +664,27 @@ stage.addEventListener("pointerdown", (ev) => {
       modClick: { mode: clickMode(ms)!, ev: { shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey, altKey: ev.altKey, clientX: ev.clientX, clientY: ev.clientY, button: 0, pointerId: ev.pointerId, pointerType: ev.pointerType } } };
     stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return;
   }
+  if (boardArms()) {
+    // PCB_SELECTION_TOOL::Main: the press arms; the release (IsClick) selects, a drag (IsDrag) moves the selection or
+    // draws a selection area (boardDragStart) — nothing under the press is selected for the length of a drag
+    const pst = CollabTools.pcb && (CollabTools.pcb.state as { downHandled?: unknown } | undefined); if (pst) pst.downHandled = ev;
+    boardPress = { mm: [x, y], client: [ev.clientX, ev.clientY], t: ev.timeStamp, pointerId: ev.pointerId };
+    stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return;
+  }
   if (E.tool === "select" && E.kdoc && window.KDialogs) {   // KiCad: a click on a field selects (and drags) the field, not its symbol
-    const f = KiCadCanvas.fieldAt(E.kdoc, x, y, E.hiddenLayers);
+    const f = isSch() ? fieldForClick([x, y]) : KiCadCanvas.fieldAt(E.kdoc, x, y, E.hiddenLayers);
     const won = f && !isSch() && E.hooks.fieldWins ? E.hooks.fieldWins([x, y], f.item.id, f.name, ev) : "field";
     if (won === "menu") { const pst = CollabTools.pcb && (CollabTools.pcb.state as { downHandled?: unknown } | undefined); if (pst) pst.downHandled = ev; ev.preventDefault(); return; }   // doSelectionMenu: the pick comes from the menu
     if (f && won === "field") {
-      const wasField = !!(E.selField && E.selField.id === f.item.id && E.selField.name === f.name);   // DRAG_SELECTED: only a selected field drags
-      clearSelection(); E.selField = { id: f.item.id, name: f.name };
+      const wasFieldSel = selectedFields().some((g) => g.id === f.item.id && g.name === f.name);   // DRAG_SELECTED: only a selected field drags
+      if (!wasFieldSel && isSch() && E.leftDrag === "dragAny") { clearSelection(); E.selField = { id: f.item.id, name: f.name }; }   // DRAG_ANY: the field under the cursor is picked and dragged
+      const wasField = isSch() && E.leftDrag === "select" ? false : isSch() && E.leftDrag === "dragAny" ? true : wasFieldSel;
+      if (!wasField && !wasFieldSel) { clearSelection(); E.selField = { id: f.item.id, name: f.name }; }   // a press on one of several selected fields drags them all
       const pst = !isSch() && CollabTools.pcb && (CollabTools.pcb.state as { downHandled?: unknown } | undefined); if (pst) pst.downHandled = ev;   // one item per click: the board module does not pick what lies under the field
       drawSelection(); renderProps(); renderObjects(); requestRender();
       const pn = fieldOf(f.item, f.name), at = pn && KiCadCanvas.kid(pn, "at");
       if (!wasField) { E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: false, startClient: [ev.clientX, ev.clientY] }; stage.setPointerCapture(ev.pointerId); }
-      else if (at && !E.viewOnly && E.ws && E.ws.readyState === 1) { E.fdrag = { id: f.item.id, name: f.name, startMm: [x, y], orig: [KiCadCanvas.num(at[1]), KiCadCanvas.num(at[2])], origAt: at.slice(), moved: false }; stage.setPointerCapture(ev.pointerId); }
+      else if (at && !E.viewOnly && E.ws && E.ws.readyState === 1) { E.fdrag = { id: f.item.id, name: f.name, startMm: [x, y], orig: [KiCadCanvas.num(at[1]), KiCadCanvas.num(at[2])], origAt: at.slice(), moved: false, more: fieldDragMore({ id: f.item.id, name: f.name }) }; stage.setPointerCapture(ev.pointerId); }
       ev.preventDefault(); return;
     }
   }
@@ -311,12 +692,34 @@ stage.addEventListener("pointerdown", (ev) => {
   if (E.tool === "select" && E.kdoc && isSch() && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     // SCH_SELECTION_TOOL: a pin under the cursor is selected on its own, ahead of its symbol's body
     const pin = pinForClick([x, y]);
-    if (pin) {
+    // SCH_SELECTION_TOOL::Main: a click on an anchor that auto-starts a wire (a dangling pin end) runs autostartEvent
+    // and selects nothing; only a drag from it acts (DRAG_SELECTED boxes unless the press is on the selection).  The
+    // press must not select the pin or its symbol first, or the symbol flashes before the wire starts.
+    const autoArmed = !!(CollabTools.sch && (CollabTools.sch.state as { autoPress?: unknown }).autoPress);
+    if (autoArmed && E.leftDrag !== "dragAny" && !(pin && (E.selection.has(pin.id) || (!!E.selected && E.selected.id === pin.id)))) {
+      E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: false, startClient: [ev.clientX, ev.clientY] }; stage.setPointerCapture(ev.pointerId);
+      ev.preventDefault(); return;
+    }
+    // a sheet pin (SCH_SHEET_PIN) is movable itself: a press on it when selected (or any press with DRAG_ANY) carries
+    // it along its sheet's edge while the button is held; otherwise the press selects it
+    if (pin && E.kdoc.items.get(pin.id)?.kind === "sheet" && !E.selection.has(pin.id) && !(E.selected && E.selected.id === pin.id)) {
+      const was = (E.selPins as { id: string; number: string }[]).some((p) => p.id === pin.id && p.number === pin.number);
+      if (!was) { clearSelection(); E.selPins = [pin]; drawSelection(); renderProps(); renderObjects(); requestRender(); }
+      const mv = CollabTools.sch && (CollabTools.sch._ as { beginSheetPinMove?: (c: unknown, id: string, name: string, mm: number[], byPointer: boolean, drag?: boolean) => boolean }).beginSheetPinMove;
+      if ((was || E.leftDrag === "dragAny") && E.leftDrag !== "select" && mv && !E.viewOnly && mv(toolCtx(), pin.id, pin.number, [x, y], true, (CollabTools.sch!.state as { mouseDragMode?: string }).mouseDragMode !== "move")) { stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return; }
+      if (!was) { E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: false, startClient: [ev.clientX, ev.clientY] }; stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return; }
+    }
+    if (pin && E.kdoc.items.get(pin.id)?.kind !== "sheet") {
       const was = (E.selPins as { id: string; number: string }[]).some((p) => p.id === pin.id && p.number === pin.number);
       // its symbol is already selected: a drag moves the selection (RequestSelection( MovableItems )), only a click
       // (released where it was pressed) selects the pin on its own
       const symSel = !was && (E.selection.has(pin.id) || (!!E.selected && E.selected.id === pin.id));
       if (symSel) { pinPromote = pin; pinClick = pin; }
+      else if (!was && E.leftDrag === "dragAny" && (E.items as ItemSummary[]).some((f) => f.id === pin.id)) {
+        // DRAG_ANY: RequestSelection finds no movable item under a pin, so the pin is promoted to its symbol and the drag
+        // moves that; the click (no drag) still selects the pin
+        clearSelection(); E.selected = (E.items as ItemSummary[]).find((f) => f.id === pin.id)!; pinPromote = pin; pinClick = pin;
+      }
       else if (!was) {
         clearSelection(); E.selPins = [pin]; drawSelection(); renderProps(); renderObjects(); requestRender();
         E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: false, startClient: [ev.clientX, ev.clientY] }; stage.setPointerCapture(ev.pointerId);
@@ -364,7 +767,8 @@ stage.addEventListener("pointerdown", (ev) => {
     const f = store.get().filter as Record<string, boolean>;
     if (pad && pad.item && pad.index !== undefined && f.pads !== false && selectedSet()!.has(pad.item.id)) padClick = `${pad.item.id}#${pad.index}`;
   }
-  if (!isSch() && E.tool === "select" && mod && mod.selectPadAt && !padClick && !gripSelected) {
+  // a track or via much smaller than the pad under it is what the click is after (GuessSelectionCandidates' size rule)
+  if (!isSch() && E.tool === "select" && mod && mod.selectPadAt && !padClick && !gripSelected && !copperUnderBeatsPad([x, y])) {
     const ps = CollabTools.pcb && CollabTools.pcb.state;
     let r: unknown = false;
     try { r = mod.selectPadAt(ev, [x, y], toolCtx()); } catch (e) { console.warn(e); }
@@ -383,6 +787,15 @@ stage.addEventListener("pointerdown", (ev) => {
   }
   if (!best && mod && mod.onSelectDown) { try { const r = mod.onSelectDown(ev, [x, y], toolCtx()); if (r) { if (r === "box") startModuleBox(ev, x, y); else { stage.setPointerCapture(ev.pointerId); ev.preventDefault(); } return; } } catch (e) { console.warn(e); } }
   if (!best) {
+    // the Footprint Editor with edit points picked (block anchor editing): PCB_POINT_EDITOR sees the click first and a
+    // plain click on nothing drops the picks only (pickHandleAt); the selection is left as it is.  A drag that does
+    // not become an area pick draws the selection box, which replaces the selection then (pickDropPress)
+    const pd = pickDropPress(pickDropHost, [x, y], ev, hasModifier(modifiersState(ev, modOpts())));
+    if (pd) {
+      const pst = CollabTools.pcb && (CollabTools.pcb.state as { downHandled?: unknown } | undefined); if (pst) pst.downHandled = ev;
+      E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: dragKeeps(ev, modOpts()), mode: dragModifier(ev, false, modOpts()), startClient: [ev.clientX, ev.clientY], pickDrop: pd };
+      stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return;
+    }
     clearSelection(); drawSelection(); renderProps(); renderObjects();
     if (E.tool === "select" && E.kdoc) { E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: dragKeeps(ev, modOpts()), mode: dragModifier(ev, isSch(), modOpts()), startClient: [ev.clientX, ev.clientY] }; stage.setPointerCapture(ev.pointerId); ev.preventDefault(); }
     return;
@@ -390,11 +803,14 @@ stage.addEventListener("pointerdown", (ev) => {
   // KiCad's default left drag (MOUSE_DRAG_ACTION::DRAG_SELECTED): with nothing selected a drag draws a selection
   // box even when it starts on a part; only an existing selection moves.  The press still selects, as the click would.
   const hadSelection = !!selectedSet() || padWasSelected;
+  // schematic (SCH_SELECTION_TOOL, IsDrag): DRAG_SELECTED moves only when the drag starts on the selection, so a press
+  // on a symbol that is not selected draws a box whatever else is selected; SELECT always boxes; DRAG_ANY always drags
+  const schBox = isSch() && (E.leftDrag === "select" || (E.leftDrag !== "dragAny" && !pinPromote && !selectedSet()?.has(best.id)));
   if (!E.selection.has(best.id)) E.selection.clear();
   E.selected = best;
   { const g = groupExpand([best.id]); if (g.size > 1) for (const id of g) E.selection.add(id); }   // a click on a group member selects its group (KiCad)
   drawSelection(); renderProps(); renderObjects();
-  if (!hadSelection && E.tool === "select") { E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: false, startClient: [ev.clientX, ev.clientY] }; stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return; }
+  if ((isSch() ? schBox : !hadSelection) && E.tool === "select") { E.boxSel = { start: [x, y], cur: [x, y], pts: [[x, y]], lasso: E.selMode === "lasso", add: false, startClient: [ev.clientX, ev.clientY] }; stage.setPointerCapture(ev.pointerId); ev.preventDefault(); return; }
   if (E.viewOnly || !E.ws || E.ws.readyState !== 1) return;
   if (!isSch() && !unlockedForEdit([best.id], true).length) return;   // a locked footprint is selected by the click but does not follow a drag
   { const g = groupExpand([best.id]); if (g.size > 1) { E.selection = g; drawSelection(); renderObjects(); startGroupDrag({ id: best.id, fp: best }, [x, y], ev); return; } }   // a group member moves its group
@@ -457,6 +873,12 @@ function modifierClick(mm: [number, number], mc: ModClick): void {
         selectionChanged(); return;
       }
     }
+    // a symbol's field with nothing but fields selected: the field itself joins / leaves the selection (a plain press picks
+    // a field ahead of what lies under it, so the modifier click does too)
+    if (!E.selection.size && !E.selected && !E.selPins.length && !(sm && sm.state && sm.state.sel)) {
+      const f = fieldForClick([x, y]);
+      if (f) { pickField({ id: f.item.id, name: f.name }, mode); selectionChanged(); return; }
+    }
     // the module's items (wires, labels, junctions, text, graphics, sheets' pins ...) come first, as its own press does
     let hit: KItem | null = null; try { hit = sm && sm._ && sm._.pickNonSymbol ? sm._.pickNonSymbol(ctx, [x, y]) : null; } catch (e) { console.warn(e); }
     if (hit) {
@@ -481,6 +903,7 @@ function modifierClick(mm: [number, number], mc: ModClick): void {
     if (id.includes("#")) { if (ps && ps.padSel === id) ps.padSel = null; selectionChanged(); return; }
     applyPickMode(id, "remove"); return;
   }
+  if (boardArms() && boardModifierPick([x, y], mc.ev, mode)) return;   // collectAtPoint + GuessSelectionCandidates, as the plain click
   const best = nearestFootprint(x, y, slop) as ItemSummary | null;
   // Shift on a pad adds the pad to the pads (and items) already selected
   if (mode === "add" && mod && mod.selectPadAt) { let r: unknown = false; try { r = mod.selectPadAt(fake, [x, y], ctx); } catch (e) { console.warn(e); } if (r) { selectionChanged(); return; } }
@@ -508,21 +931,45 @@ function startModuleBox(ev: PointerEvent, x: number, y: number): void {
 
 /** Drop a field drag or Move: the original goes back first so the commit records the inverse (undo restores it exactly). */
 function commitFieldDrag(): void {
-  const fd = E.fdrag; E.fdrag = null; if (!fd) return;
-  const it = E.kdoc && E.kdoc.items.get(fd.id), pn = it && fieldOf(it, fd.name), at = pn && KiCadCanvas.kid(pn, "at");
-  if (fd.moved && at) {
-    const now = at.slice(), orig = fd.origAt || [at[0], fd.orig[0], fd.orig[1], ...at.slice(3)];
+  const fd = E.fdrag; E.fdrag = null; if (!fd || !E.kdoc) return;
+  if (!fd.moved) return;
+  // every carried field: put the original back, then one change per symbol with all of its fields where they ended up
+  const entries = [{ id: fd.id, name: fd.name, orig: fd.orig, origAt: fd.origAt }, ...((fd.more || []) as { id: string; name: string; orig: number[]; origAt?: SNode }[])];
+  const after = new Map<string, { name: string; now: SNode }[]>();
+  for (const e of entries) {
+    const it = E.kdoc.items.get(e.id), pn = it && fieldOf(it, e.name), at = pn && KiCadCanvas.kid(pn, "at"); if (!at) continue;
+    const now = at.slice() as SNode, orig = e.origAt || [at[0], e.orig[0], e.orig[1], ...at.slice(3)];
     at.splice(0, at.length, ...orig); KiCadCanvas.replaceChange(E.kdoc, it);
-    if (JSON.stringify(now) !== JSON.stringify(orig)) {
-      const node = JSON.parse(JSON.stringify(it.node)); const p2 = fieldOf({ node }, fd.name); const a2 = KiCadCanvas.kid(p2!, "at")!; a2.splice(0, a2.length, ...now);
-      commitChanges([KiCadCanvas.replaceChange(E.kdoc, Object.assign({}, it, { node, geom: [], bbox: null }))], "move " + fd.name.toLowerCase());
-    }
-    requestRender();
+    if (JSON.stringify(now) !== JSON.stringify(orig)) { const l = after.get(e.id) || []; l.push({ name: e.name, now }); after.set(e.id, l); }
   }
+  const changes = [];
+  for (const [id, list] of after) {
+    const it = E.kdoc.items.get(id); if (!it) continue;
+    const node = JSON.parse(JSON.stringify(it.node));
+    for (const { name, now } of list) { const p2 = fieldOf({ node }, name), a2 = p2 && KiCadCanvas.kid(p2, "at"); if (a2) a2.splice(0, a2.length, ...now); }
+    changes.push(KiCadCanvas.replaceChange(E.kdoc, Object.assign({}, it, { node, geom: [], bbox: null })));
+  }
+  if (changes.length) commitChanges(changes, entries.length > 1 ? "move fields" : "move " + fd.name.toLowerCase());
+  requestRender();
 }
 
+/**
+ * "Pan on mouse movement with key" (input.motion_pan_modifier, WX_VIEW_CONTROLS::onMotion 286-313): whenever the key
+ * is held a motion pans the view by the pointer's travel, whatever buttons are down, and the motion still goes on to
+ * the tools with the cursor at the pointer's new design position.
+ */
+function motionPan(ev: PointerEvent): void {
+  if (E.motionPanMod && (E.motionPanMod === "alt" ? ev.altKey : E.motionPanMod === "ctrl" ? (IS_MAC ? ev.metaKey : ev.ctrlKey) : ev.shiftKey)) {
+    if (E.metaPan) { const dx = ev.clientX - E.metaPan[0], dy = ev.clientY - E.metaPan[1]; if (dx || dy) { E.viewTouched = true; E.panX += dx; E.panY += dy; breakFollow(); applyView(); } }
+    E.metaPan = [ev.clientX, ev.clientY];
+  } else E.metaPan = null;
+}
 stage.addEventListener("pointermove", (ev) => {
+  // TOOL_MANAGER::DispatchContextMenu: while a menu is open the cursor stays where it was opened (m_menuCursor)
+  if (E.contextMenuOpen) return;
+  motionPan(ev);
   const mm = worldMm(ev);
+  noteMotion(ev);
   E.lastCursorMm = mm; E.lastClient = [ev.clientX, ev.clientY];
   try { stagePointerMove(ev, mm); } finally {
     // GetCursorPosition(): where the crosshair is — the position the active tool forced (ForceCursorPosition: the
@@ -531,47 +978,82 @@ stage.addEventListener("pointermove", (ev) => {
     store.slice("viewport", { cursor: [at[0]!, at[1]!] });
   }
 });
+/**
+ * MeasureTool's cursor: PCB_GRID_HELPER::ResolveSnap on the board (grid.SetSnap( !Shift ): Shift turns the object snap
+ * off; grid.SetUseGrid( GetGridSnapping() && !DisableGridSnapping() ): Ctrl the grid), forced as the cursor position,
+ * with the snap indicator on the anchor it took.  The schematic has no measure tool in KiCad: the grid only.
+ */
+function measurePoint(mm: number[], ev: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }): number[] {
+  const pm = !isSch() && E.kdoc ? (globalThis as unknown as { PcbTools?: { snapCursor?: (c: unknown, p: number[], skip: null, mods: object) => { p: number[]; anchor: (number[] & { t?: string }) | null } } }).PcbTools : undefined;
+  let at: number[], snap: { p: number[]; t: string } | null = null;
+  if (pm && pm.snapCursor) {
+    try { const r = pm.snapCursor(toolCtx(), [mm[0]!, mm[1]!], null, { shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey }); at = r.p; if (r.anchor) snap = { p: r.p, t: r.anchor.t || "none" }; }
+    catch (e) { console.warn(e); at = ev.ctrlKey || ev.metaKey ? mm.slice() : snapMm(mm); }
+  } else at = ev.ctrlKey || ev.metaKey ? mm.slice() : snapMm(mm);
+  E.measureCursor = at; E.measureSnap = snap; requestRepaint();
+  return at;
+}
 /** The cursor a module tool holds (VIEW_CONTROLS::ForceCursorPosition), or null when it follows the grid. */
 function forcedCursor(): number[] | null {
+  if (E.tool === "measure" && E.measureCursor) return E.measureCursor as number[];
   const m = activeModule() as { cursorPos?: (ctx: unknown) => number[] | null } | null;
   if (!m || !m.cursorPos) return null;
   try { const p = m.cursorPos(toolCtx()); return p && isFinite(p[0]!) && isFinite(p[1]!) ? [p[0]!, p[1]!] : null; } catch (e) { console.warn(e); return null; }
 }
 function stagePointerMove(ev: PointerEvent, mm: [number, number]): void {
   if (E.zoomRect) { drawZoomRect(ev); return; }
-  if (E.boxSel) { E.boxSel.cur = mm; if (E.boxSel.lasso) E.boxSel.pts.push(mm); boxSelModifiers(ev); drawBoxSel(); return; }
-  if (E.measure && E.measure.set) { measureMove(snapMm(mm), ev.shiftKey); }
+  // a lasso appends a point on IsDrag and on a click; with the button up the cursor only stretches the closing edge
+  // (the schematic's selectLasso once it is live, the board's SelectPolyArea always)
+  // a drag on empty canvas picks handles by area when block anchor editing says so (AreaPickStarts)
+  if (E.boxSel && E.boxSel.pickDrop && !E.boxSel.blockAsked) {   // the pick-drop press: an area pick, or the box that replaces the selection
+    const r = pickDropMove(pickDropHost, E.boxSel.pickDrop, ev);
+    if (r === "area") { E.boxSel = null; requestRepaint(); return; }
+    if (r === "box") { E.boxSel.blockAsked = true; E.boxSel.pickDrop = null; }
+  }
+  if (E.boxSel && !E.boxSel.blockAsked && !E.boxSel.pickDrop && !E.boxSel.open && !E.boxSel.live && !E.boxSel.clickHighlight && !isSch() && E.boxSel.startClient && isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1])) {
+    E.boxSel.blockAsked = true;
+    if (blockGesture("drag", E.boxSel.start, ev)) { E.boxSel = null; requestRepaint(); return; }
+  }
+  if (E.boxSel) { E.boxSel.cur = mm; if (E.boxSel.lasso && (isSch() ? (!E.boxSel.live || !!(ev.buttons & 1)) : !!(ev.buttons & 1))) E.boxSel.pts.push(mm); boxSelModifiers(ev); drawBoxSel(); return; }
+  if (E.tool === "measure") { const at = measurePoint(mm, ev); if (E.measure && E.measure.set) measureMove(at, ev.shiftKey); }
   if (E.pan && E.pan.zoom) {   // MOUSE_DRAG_ACTION::ZOOM: scale = exp( dy × zoom_speed × 0.001 ), up zooms in
     const z = E.pan.zoom, d = z.lastY - ev.clientY; z.lastY = ev.clientY;
     const speed = E.wheel && E.wheel.zoomSpeed ? E.wheel.zoomSpeed : 1;
     if (d) { zoomBy(Math.exp(d * speed * 0.001), z.cx, z.cy); breakFollow(); sendPresence(mm); }
     return;
   }
-  if (E.pan) { E.viewTouched = true; E.panX = ev.clientX - E.pan.x; E.panY = ev.clientY - E.pan.y; breakFollow(); applyView(); sendPresence(mm); return; }
-  // "Pan on mouse movement with key" (input.motion_pan_modifier): moving with the key held pans the view
-  if (E.motionPanMod && (E.motionPanMod === "alt" ? ev.altKey : E.motionPanMod === "ctrl" ? (IS_MAC ? ev.metaKey : ev.ctrlKey) : ev.shiftKey) && !(ev.buttons & 1)) {
-    if (E.metaPan) { E.viewTouched = true; E.panX += ev.clientX - E.metaPan[0]; E.panY += ev.clientY - E.metaPan[1]; breakFollow(); applyView(); }
-    E.metaPan = [ev.clientX, ev.clientY]; return;
-  }
-  E.metaPan = null;
+  // the view itself moved in gestures.ts (capture phase); an item being moved, dragged or routed goes on following
+  // the cursor while the view slides under it, as in KiCad
+  if (E.pan) { sendPresence(mm); if (!interactionBusy()) return; }
   const modM = activeModule();
   if (modM && moduleTool(E.tool) && modM.onPointerMove) { try { modM.onPointerMove(ev, mm, toolCtx()); } catch (e) { console.warn(e); } sendPresence(mm, liveGhost(modM)); return; }
+  if (E.pdrag) { padDragMove(mm); sendPresence(mm); return; }
   if (E.fdrag) {
-    if (!E.fdrag.moved && (E.fdrag.sticky || Math.hypot(mm[0] - E.fdrag.startMm[0], mm[1] - E.fdrag.startMm[1]) > 0.4)) E.fdrag.moved = true;
+    if (!E.fdrag.moved && (E.fdrag.sticky || isPastDragThreshold((mm[0] - E.fdrag.startMm[0]) * pxPerMm(), (mm[1] - E.fdrag.startMm[1]) * pxPerMm()))) E.fdrag.moved = true;
     if (E.fdrag.moved) {
       const it = E.kdoc && E.kdoc.items.get(E.fdrag.id), pn = it && fieldOf(it, E.fdrag.name), at = pn && KiCadCanvas.kid(pn, "at");
       if (at) {
         // a Move (M) brings the text's own position to the snapped cursor; a held-button drag moves it by the snapped delta
         const sp = E.fdrag.sticky ? snapMm(mm) : null;
-        const w = sp ? [sp[0] - E.fdrag.origin[0], sp[1] - E.fdrag.origin[1]] : snapMm([mm[0] - E.fdrag.startMm[0], mm[1] - E.fdrag.startMm[1]]); const [ldx, ldy] = fieldLocalDelta(it, w[0], w[1]);
+        let w = sp ? [sp[0] - E.fdrag.origin[0], sp[1] - E.fdrag.origin[1]] : snapMm([mm[0] - E.fdrag.startMm[0], mm[1] - E.fdrag.startMm[1]]);
+        // smart guides: the text lines up with the other texts and the parts around it (editor/field-guides.ts)
+        const rawW: [number, number] = sp ? [mm[0] - E.fdrag.origin[0], mm[1] - E.fdrag.origin[1]] : [mm[0] - E.fdrag.startMm[0], mm[1] - E.fdrag.startMm[1]];
+        w = fieldDragFrame(E.fdrag, rawW, [w[0], w[1]], !!ev.shiftKey);
+        const [ldx, ldy] = fieldLocalDelta(it, w[0], w[1]);
         at[1] = +(E.fdrag.orig[0] + ldx).toFixed(4); at[2] = +(E.fdrag.orig[1] + ldy).toFixed(4);
-        KiCadCanvas.replaceChange(E.kdoc, it); requestRender();
+        KiCadCanvas.replaceChange(E.kdoc, it);
+        for (const m of (E.fdrag.more || []) as { id: string; name: string; orig: number[] }[]) {   // the other selected fields move by the same step
+          const it2 = E.kdoc.items.get(m.id), p2 = it2 && fieldOf(it2, m.name), a2 = p2 && KiCadCanvas.kid(p2, "at"); if (!a2) continue;
+          const [mx, my] = fieldLocalDelta(it2, w[0], w[1]); a2[1] = +(m.orig[0] + mx).toFixed(4); a2[2] = +(m.orig[1] + my).toFixed(4);
+          KiCadCanvas.replaceChange(E.kdoc, it2);
+        }
+        requestRender();
       }
     }
     sendPresence(mm); return;
   }
   if (!E.drag) { sendPresence(mm, liveGhost(modM)); return; }   // a Move / Drag (M / G) or a paste following the cursor ghosts to peers too
-  if (E.drag.group) { moveGroupDrag(mm); sendPresence(mm); return; }
+  if (E.drag.group) { moveGroupDrag(mm, { shiftKey: !!ev.shiftKey }); sendPresence(mm); return; }
   if (E.drag.engine) {
     const d = CollabTools.sch!.state.drag as SchDrag | null;
     if (!d) { E.drag = null; sendPresence(mm); return; }           // cancelled (Escape) or already dropped
@@ -582,11 +1064,15 @@ function stagePointerMove(ev: PointerEvent, mm: [number, number]): void {
     if (nowE - E.lastLiveMove > 150 && d.kind === "symbol") { E.lastLiveMove = nowE; sendOp([moveOp(E.drag.fp, Math.round(E.drag.curMm[0] * E.IU), Math.round(E.drag.curMm[1] * E.IU))], true); }
     sendPresence(mm, liveGhost(modM)); return;
   }
-  if (!E.drag.moved && Math.hypot(mm[0] - E.drag.startMm[0], mm[1] - E.drag.startMm[1]) > 0.4) E.drag.moved = true;
+  if (!E.drag.moved && isPastDragThreshold((mm[0] - E.drag.startMm[0]) * pxPerMm(), (mm[1] - E.drag.startMm[1]) * pxPerMm())) E.drag.moved = true;
   if (!E.drag.moved) return;
   // Keep the grab offset, then snap the item's own anchor to the grid.
-  const off = E.drag.grabOff || [0, 0];
-  const target = snapMm([mm[0] - off[0], mm[1] - off[1]]);
+  const off = E.drag.grabOff || [0, 0], rawT: [number, number] = [mm[0] - off[0], mm[1] - off[1]];
+  let target = snapMm(rawT);
+  // smart guides (tools/smart-guides.ts): the footprint lines up with its neighbours' pads, edges, courtyards and centres
+  if (!isSch() && CollabTools.pcb && CollabTools.pcb.smartDragFrame) {
+    try { const st = [E.drag.fp.x / E.IU, E.drag.fp.y / E.IU], cur = E.drag.curMm || st; const g = CollabTools.pcb.smartDragFrame(toolCtx(), [E.drag.fp.id], st, [cur[0] - st[0], cur[1] - st[1]], rawT, target, { shiftKey: !!ev.shiftKey }, () => !!E.drag); target = [g[0], g[1]]; } catch (e) { console.warn(e); }
+  }
   E.drag.curMm = target;
   drawDrag();
   if (E.kdoc) {
@@ -602,15 +1088,43 @@ function stagePointerMove(ev: PointerEvent, mm: [number, number]): void {
   sendPresence(mm);
 }
 
-const onPointerUp = (ev: PointerEvent) => {
+/** The badge click (press-gestures.ts): noted on the press, dropped on IsDrag, judged on the release. */
+const badgeClick = new BadgeClick({
+  applies: () => !isSch() && E.tool === "select" && !!constraintTools(),
+  selectConstraintAt: (at) => { const C = constraintTools(); try { return !!C && C.selectConstraintAt(toolCtx(), at, 1 / Math.max(1e-9, pxPerMm())); } catch (e) { console.warn(e); return false; } },
+  clearConstraintSelection: () => { const C = constraintTools(); try { return !!C && C.clearConstraintSelection(toolCtx()); } catch (e) { console.warn(e); return false; } },
+  selected: () => { clearSelection(); drawSelection(); renderProps(); renderObjects(); requestRender(); },
+  repaint: () => requestRender(),
+});
+function badgeClickUp(ev: PointerEvent): void { badgeClick.up(ev); }
+/**
+ * PCB_SELECTION_TOOL::Main on IsClick( BUT_LEFT ), after the point editor had its turn: CONSTRAINT_EDIT_TOOL::
+ * SelectConstraintAt first, and on a hit the click goes no further (`continue`: no selectPoint, no highlightNet, no
+ * Clarify Selection, whatever the modifiers); otherwise ClearConstraintSelection and the click goes on.  True on a hit.
+ */
+function badgeClickFirst(ev: PointerEvent): boolean { return badgeClick.up(ev) === "selected"; }
+const onPointerUp = (ev: PointerEvent) => { try { pointerUpInner(ev); } finally { badgeClickUp(ev); } };
+const pointerUpInner = (ev: PointerEvent) => {
   if (E.pan) { E.pan = null; return; }
+  if (E.pdrag) { if (!(E.pdrag as PadDrag).sticky) padDragEnd(true); return; }
   if (E.fdrag) { if (!E.fdrag.sticky) commitFieldDrag(); return; }   // a Move (M) drops on the next click instead
   if (E.zoomRect) { finishZoomRect(ev); return; }
-  if (E.boxSel && E.boxSel.modClick && Math.hypot(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1]) < 4) {
+  if (E.boxSel && E.boxSel.open) return;   // SelectPolyArea: the polygon stays open until a double-click closes it
+  if (E.boxSel && E.boxSel.pickDrop) {   // IsClick on nothing: the picks are dropped, the selection stays
+    const b = E.boxSel; if (pickDropRelease(pickDropHost, b.pickDrop!, ev)) { E.boxSel = null; requestRepaint(); return; }
+  }
+  if (E.boxSel && E.boxSel.modClick && !isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1])) {
     const b = E.boxSel; E.boxSel = null; requestRepaint(); const mc = b.modClick as ModClick;
+    if (blockGesture("click", b.start, mc.ev)) return;   // a Shift click toggles the pick of the handle under it (never an Alt one)
+    if (badgeClickFirst(ev)) return;   // a modifier click on a badge selects it too (the IsClick branch reads no modifier first)
     if (mc.ev.altKey && !IS_WINDOWS && openClarifyMenu(mc.ev, mc.mode)) return;   // Alt (m_skip_heuristics): every candidate in Clarify Selection
     modifierClick(b.start as [number, number], mc); return;   // IsClick: selectPoint with the modifiers
   }
+  // SCH_SELECTION_TOOL::selectLasso: the lasso outlives the button: clicks add points, a double click (or End) selects,
+  // Backspace / Delete take the last point back, Esc cancels
+  if (E.boxSel && E.boxSel.lasso && isSch() && (E.boxSel.live || isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1]))) { E.boxSel.live = true; try { stage.releasePointerCapture(ev.pointerId); } catch (e) { /* not captured */ } drawBoxSel(); return; }
+  // a Ctrl click with m_CtrlClickHighlight: the badge comes before highlightNet
+  if (E.boxSel && E.boxSel.clickHighlight && !isPastDragThreshold(ev.clientX - E.boxSel.startClient[0], ev.clientY - E.boxSel.startClient[1]) && badgeClickFirst(ev)) { E.boxSel = null; requestRepaint(); return; }
   if (E.boxSel) { finishBoxSel(ev); return; }
   if (E.tool === "measure" && ev.button === 0) { measureUp(ev); return; }
   const modU = activeModule();
@@ -618,11 +1132,17 @@ const onPointerUp = (ev: PointerEvent) => {
   if (ev.button !== 0 || !E.drag) return;
   if (E.drag.group) { finishGroupDrag(); return; }
   if (E.drag.engine) {
-    const fpE = E.drag.fp, cur = E.drag.curMm, clickId = E.drag.moved ? null : E.drag.clickId, clickPin = E.drag.moved ? null : E.drag.clickPin; E.drag = null; dragG.replaceChildren();
+    const fpE = E.drag.fp, cur = E.drag.curMm, clickId = E.drag.moved ? null : E.drag.clickId, clickPin = E.drag.moved ? null : E.drag.clickPin, clickAtE = E.drag.moved ? null : (E.drag.clickAt as [number, number] | null) || null; E.drag = null; dragG.replaceChildren();
     if (CollabTools.sch!.state.drag) { try { CollabTools.sch!.endDrag(toolCtx(), true); } catch (e) { console.warn(e); } }
     sendPresence(cur, []);
     if (clickId) { collapseSelectionTo(clickId); return; }
     if (clickPin) { selectPinOnly(clickPin); return; }
+    if (clickAtE) {   // a grip press released where it was pressed: the click's own selectPoint, or the wire it auto-starts
+      const as = CollabTools.sch!._ && (CollabTools.sch!._ as unknown as { autostartAt?: (c: unknown, mm: number[], ev: unknown) => boolean }).autostartAt;
+      let started = false; try { started = !!as && as(toolCtx(), clickAtE, { shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }); } catch (e) { started = false; }
+      if (started) { clearAllSelection(false); selectionChanged(); } else clickSelectAt(clickAtE);
+      return;
+    }
     if (E.kdoc) syncItemsFromDoc(); E.selected = E.items.find((f: ItemSummary) => f.id === fpE.id) || E.selected; drawSelection(); renderProps(); requestRender();
     return;
   }
@@ -673,11 +1193,12 @@ const overlaysRoot = document.getElementById("ui-overlays"); if (overlaysRoot) r
 // KiCad's edit actions run SCH_SELECTION_TOOL::RequestSelection: with nothing selected the item under the cursor
 // becomes a hover selection for the one action, filtered by the types the action takes, and the action lets go
 // of a hover selection when it is done.
-const HOVER_KEYS = new Set(["E", "V", "U", "F", "M", "G", "R", "Shift+R", "X", "Y", "D", "Del", "Backspace", "Ctrl+D", "Ctrl+C", "Ctrl+X", "Ctrl+E", "Alt+3", "Ctrl+4"]);
+const HOVER_KEYS = new Set(["E", "V", "U", "F", "M", "G", "R", "Shift+R", "X", "Y", "D", "Del", "Backspace", "Ctrl+D", "Ctrl+C", "Ctrl+X", "Ctrl+E", "Ctrl+Shift+E", "Alt+3", "Ctrl+4"]);
 // editValue / editReference / editFootprint: RequestSelection( { SCH_FIELD_T, SCH_SYMBOL_T, SCH_PIN_T } )
 const HOVER_SYMBOL_ONLY = new Set(["V", "U", "F"]);
-// rotate / mirror and Copy (sch_editor_control.cpp doCopy) clear a hover selection as they return
-const HOVER_RELEASE = new Set(["R", "Shift+R", "X", "Y", "Ctrl+C"]);
+// rotate / mirror, Copy (sch_editor_control.cpp doCopy) and Edit (Library) Symbol (EditWithSymbolEditor) clear a hover
+// selection as they return
+const HOVER_RELEASE = new Set(["R", "Shift+R", "X", "Y", "Ctrl+C", "Ctrl+E", "Ctrl+Shift+E"]);
 // EditField and Properties (clearSelection = selection.IsHover() once the dialog closes), Move / Drag
 // (finalizeMoveOperation with aUnselect = selection.IsHover()): released when the dialog or the move ends
 const HOVER_HOLD = new Set(["E", "V", "U", "F", "M", "G"]);
@@ -714,10 +1235,12 @@ function hoverSelect(ev: KeyboardEvent): void {
   const combo = comboOf(ev); if (!HOVER_KEYS.has(combo)) return;
   const S = schToolState();
   if (E.selected || E.selection.size || E.selField || E.selPins.length || (S && (S.sel || S.wire || S.carry || S.drag || S.draw))) return;
-  const hit = hitAny(E.lastCursorMm); if (!hit) return;
+  const hit = hitAny(E.lastCursorMm, combo === "G" || combo === "M"); if (!hit) return;
   if (HOVER_SYMBOL_ONLY.has(combo) && hit.kind !== "symbol") return;
   if (hit.fp || !CollabTools.sch) toolCtx().setSelection([hit.id]);
   else { CollabTools.sch.select(hit.id); requestRender(); }                    // wires, labels and the rest live in the module's own selection
+  // m_duplicateIsHoverSelection: the copy of a hover selection is not left selected once it is placed
+  if (combo === "Ctrl+D" && S) { (S as unknown as { dupHover?: boolean }).dupHover = true; setTimeout(() => { (S as unknown as { dupHover?: boolean }).dupHover = false; }, 0); }
   if (HOVER_RELEASE.has(combo)) setTimeout(() => releaseHover(hit.id), 0);
   else if (HOVER_HOLD.has(combo)) releaseHoverWhenDone(hit.id, combo);
 }
@@ -725,9 +1248,16 @@ function hoverSelect(ev: KeyboardEvent): void {
 // A lone selected pin: Properties and Edit Main Fields act on its parent symbol (SCH_EDIT_TOOL::Properties, EditField),
 // which stays the pin's afterwards; Move and Drag take the parent symbol as the selection (SCH_MOVE_TOOL).
 const PIN_PROMOTE = new Set(["E", "U", "V", "F", "M", "G"]);
-function promotePin(ev: KeyboardEvent): void {
+function promotePin(ev: KeyboardEvent): boolean | void {
   if (!isSch() || E.selPins.length !== 1 || !E.kdoc || E.tool !== "select") return;
   const combo = comboOf(ev); if (!PIN_PROMOTE.has(combo)) return;
+  // a selected sheet pin is moved itself (SCH_MOVE_TOOL: Move / Drag), riding its sheet's edge
+  const sp = E.selPins[0] as { id: string; number: string };
+  if (E.kdoc.items.get(sp.id)?.kind === "sheet") {
+    const mv = CollabTools.sch && (CollabTools.sch._ as { beginSheetPinMove?: (c: unknown, id: string, name: string, mm: number[], byPointer: boolean, drag?: boolean) => boolean }).beginSheetPinMove;
+    if ((combo === "M" || combo === "G") && mv && mv(toolCtx(), sp.id, sp.number, (E.lastCursorMm || [0, 0]) as number[], false, combo === "G")) { ev.preventDefault(); return true; }
+    return;
+  }
   const pin = E.selPins[0] as { id: string; number: string }, fp = (E.items as ItemSummary[]).find((f) => f.id === pin.id); if (!fp) return;
   E.selPins = []; E.selected = fp;
   if (combo === "M" || combo === "G") { drawSelection(); renderProps(); return; }
@@ -754,6 +1284,8 @@ document.addEventListener("keydown", (ev) => {
     if (cancelInteraction()) return;
     if (cmtPanel.classList.contains("open")) { closeThread(); return; }
     if (E.tool !== "select") { setTool("select"); return; }
+    // PCB_SELECTION_TOOL::Main on Esc: a badge-selected constraint is deselected first (ClearConstraintSelection)
+    if (!isSch()) { const C = constraintTools(); let was = false; try { was = !!C && C.clearConstraintSelection(toolCtx()); } catch (e) { console.warn(e); } if (was) { requestRender(); return; } }
     // PCB_SELECTION_TOOL / SCH_SELECTION_TOOL::Main on Esc: a selection is cleared and nothing else; with none, an
     // entered group is left; only with neither is the net highlight cleared (m_ESCClearsNetHighlight on the board)
     const hadSel = !!selectionIds().length || !!E.selField || !!E.selPins.length
@@ -766,34 +1298,46 @@ document.addEventListener("keydown", (ev) => {
     clearAllSelection(false);
     if (!hadSel && !leftGroup && !schNetHl && E.highlightIds && (isSch() || E.escClearsHighlight)) { E.highlightIds = null; if (CollabTools.pcb && CollabTools.pcb.state) (CollabTools.pcb.state as { highlightNet?: unknown }).highlightNet = null; }
     dragG.replaceChildren(); selectionChanged(); return; }
-  if (E.tool === "measure" && (comboOf(ev) === "Ctrl+C" || k === "Copy")) { ev.preventDefault(); measureCopy(); return; }   // MeasureTool takes ACTIONS::copy (the board module re-posts Ctrl+C as "Copy"): the readout of a live ruler
+  if (E.tool === "measure" && (comboOf(ev) === "Ctrl+C" || k === "Copy")) { ev.preventDefault(); measureCopy(); return; }
+  // ours (pinned-rulers.ts): P pins the ruler on the canvas; Delete / Backspace unpins the pinned ruler under the cursor
+  if (E.tool === "measure" && comboOf(ev) === "P" && pinRuler()) { ev.preventDefault(); toast("Ruler pinned. View > Clear Pinned Rulers removes it.", 2500); requestRender(); return; }
+  if (E.tool === "measure" && (k === "Delete" || k === "Backspace") && E.lastCursorMm) { const c = E.lastCursorMm as number[]; if (unpinRulerAt([c[0] * 1e6, c[1] * 1e6], 6e6 / Math.max(1e-6, pxPerMm()))) { ev.preventDefault(); requestRender(); return; } }   // MeasureTool takes ACTIONS::copy (the board module re-posts Ctrl+C as "Copy"): the readout of a live ruler
   // a schematic field selected on its own: Delete hides it, M / G carry it (SCH_EDIT_TOOL::DoDelete, SCH_MOVE_TOOL); a board
   // field goes on to the board module (Delete: "Hide Field") and the Move action (gestures.ts startFieldMove)
   if (isSch() && E.selField && !selectionIds().length && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     if ((k === "Delete" || k === "Backspace") && deleteSelectedField()) { ev.preventDefault(); return; }
     if ((k === "m" || k === "M" || k === "g" || k === "G") && !ev.shiftKey && !E.fdrag && startFieldMove((E.lastCursorMm || [0, 0]) as [number, number])) { ev.preventDefault(); return; }
   }
-  promotePin(ev);
+  if (promotePin(ev)) return;
   hoverSelect(ev);                                                      // SCH_SELECTION_TOOL::RequestSelection: nothing selected -> the item under the cursor
   if ((k === "Delete" || (k === "Backspace" && isSch())) && E.selection.size > 1 && !E.viewOnly) { ev.preventDefault(); deleteSelection(); return; }   // a board's Backspace is Unroute Segment first (the module)
   if ((ev.metaKey || ev.ctrlKey) && (k === "a" || k === "A")) { ev.preventDefault(); selectAll(); return; }
   if ((ev.metaKey || ev.ctrlKey) && (k === "g" || k === "G")) { ev.preventDefault(); HANDLERS.showSearch(); return; }   // ACTIONS::showSearch
   if (pcbLayerKey(ev)) { ev.preventDefault(); return; }               // the board editor's + / - step the active copper layer, as in pcbnew
-  // KiCad binds no key to these on a sheet, so the web keeps +/- for zooming there (on a board they switch layers)
-  if (isSch() && !ev.ctrlKey && !ev.metaKey && !ev.altKey && (k === "+" || k === "=")) { zoomBy(1.25); return; }
-  if (isSch() && !ev.ctrlKey && !ev.metaKey && !ev.altKey && (k === "-" || k === "_")) { zoomBy(0.8); return; }
   if (comboOf(ev) === "Alt+C") { ev.preventDefault(); setTool("comment"); return; }
   if (comboOf(ev) === "Alt+M") { if (startCursorChat()) { ev.preventDefault(); return; } }   // cursor chat (chat.ts): say something at the pointer   // the collab comment tool (C is KiCad's Unfold from Bus)
-  // Ctrl+Shift+Z is redo on a Mac; elsewhere KiCad's redo is Ctrl+Y and a board has Add Filled Zone on Ctrl+Shift+Z
-  if ((ev.metaKey || ev.ctrlKey) && (k === "z" || k === "Z")) { ev.preventDefault(); if (!ev.shiftKey) undoLast(); else if (!runSpecHotkey(ev)) redoLast(); return; }
-  if ((ev.metaKey || ev.ctrlKey) && (k === "y" || k === "Y")) { ev.preventDefault(); redoLast(); return; }
+  // ACTIONS::redo (actions.cpp 294-301): Cmd+Shift+Z on a Mac, Ctrl+Y elsewhere and nothing else; the other
+  // combination goes on to the table (a board's Add Filled Zone is Ctrl+Shift+Z off the Mac)
+  const redoKey = redoCombo(IS_MAC, { ctrl: ev.metaKey || ev.ctrlKey, shift: ev.shiftKey, alt: ev.altKey, key: k });
+  if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && (k === "z" || k === "Z")) { ev.preventDefault(); undoLast(); return; }
+  if (redoKey) { ev.preventDefault(); redoLast(); return; }
   // The module's menu actions ({id: {label, key, run(ctx) -> handled}}) bind KiCad's default hotkeys after the
   // editor's own fixed keys (undo / redo, select all); an action that reports "not handled" lets the key fall through.
   // M on a board (PCB_ACTIONS::move): footprints alone go through the app's move (each step shows on peers), anything else through the module
   if (!isSch() && (k === "m" || k === "M") && !ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey && E.tool === "select" && startMove("move")) { ev.preventDefault(); return; }
   if (runModuleHotkey(ev)) { ev.preventDefault(); return; }
   const modK = activeModule();
-  if (modK && modK.onKey && !ev.metaKey && !ev.ctrlKey) { try { if (modK.onKey(k, ev, toolCtx())) { ev.preventDefault(); syncSchModes(); return; } } catch (e) { console.warn(e); } }
+  if (modK && modK.onKey && !ev.metaKey && !ev.ctrlKey) {
+    const before = E.tool;
+    try {
+      if (modK.onKey(k, ev, toolCtx())) {
+        ev.preventDefault(); syncSchModes();
+        // a board tool the module's own key started is primed at the cursor as runKicadAction primes it (PrimeTool)
+        if (E.tool !== before && primesOnHotkey(isSch() ? "sch" : "pcb", E.tool, E.immediateActions !== false, false)) cursorClick(1);
+        return;
+      }
+    } catch (e) { console.warn(e); }
+  }
   if ((k === "e" || k === "E") && !ev.metaKey && !ev.ctrlKey && !ev.altKey) { if (openSelectionProperties()) { ev.preventDefault(); return; } }
   // KiCad's default hotkey table (hotkeys.ts): whichever handler, module action or tool implements the action bound to this key
   if (runSpecHotkey(ev)) { ev.preventDefault(); return; }
@@ -804,8 +1348,14 @@ document.addEventListener("keydown", (ev) => {
 });
 
 installSchNets();   // the net highlight kept by name across the hierarchy (editor/schnets.ts)
+installPasteImage();   // a picture pasted by the browser or dropped on the canvas becomes an image item (editor/paste-image.ts)
+installSheetPrune();   // a sheet's file leaves the project with the last sheet that used it (editor/sheet-prune.ts)
+installNetChains(HANDLERS as unknown as Record<string, (a?: unknown) => void>);   // the net chains' actions, highlight and status (editor/netchains.ts)
 installSymbolEditor(HANDLERS as unknown as Record<string, (a?: unknown) => void>);   // the Symbol Editor (web/domains/pcb/symedit): showSymbolEditor, editWithLibEdit, editLibSymbolWithLibEdit
 installDialogs(HANDLERS);   // Page Settings, Find and Replace, Symbol Fields Table / BOM, Assign Footprints, Schematic Setup, Preferences, groups
+installDesignBlocks(HANDLERS);   // the Design Blocks pane and the design block actions (editor/design-blocks.ts)
+installPartMarks(); setToggle("togglePartMarks", partMarksOn());   // lifecycle / stock badges on schematic symbols (editor/part-marks.ts)
+installImageOutlines(HANDLERS);   // Convert to Outlines on a reference image, both editors (editor/image-outlines.ts)
 installFpEditHandlers(HANDLERS);   // the Footprint Editor's File / Edit / Place / Tools actions and Ctrl+E on the board (editor/fpedit.ts)
 store.slice("tool", { handled: Object.keys(HANDLERS) });
 installPcbRouting();
@@ -822,7 +1372,11 @@ applyTheme();
 setTimeout(preloadPcbToolsWhenIdle, 2500);
 
 // exposed for tests and tooling (window.CollabEditor.api)
-E.hotkeys = { comboOf, runKicadAction, kicadActionAvailable };
+E.hotkeys = { comboOf, runKicadAction, kicadActionAvailable, shiftBound: shiftComboBound };
+// KiCad's wasm engine and its bridge (engine/bridge.ts), for the tests and the console
+E.engine = { enabled: engineEnabled, setEnabled: setEngineEnabled, stats: engineStats, sync: engineSync, drc: engineDrc, fill: engineFill, text: engineText, item: engineItem, usable: engineUsable, route: engineRoute, routePlan: engineRoutePlan, ratsnest: engineRatsnest, dragRatsnest: engineDragRatsnest, teardrops: engineTeardrops, settled: engineSettled,
+  job: engineJob, schJob: schEngineJob, schUsable: schEngineUsable, importFile: engineImport, netlistUpdate: engineNetlistUpdate, netlistPlan: engineNetlistPlan, schNetlist: engineSchNetlist,
+  analysis: engineAnalysis, analysisJob: engineAnalysisJob, hasAnalysis: engineHasAnalysis };
 /**
  * Library files made outside the editors (a plugin that imports vendor parts): symbol libraries and footprints become
  * documents of the project and rows of its library tables.  Paths are relative to the project folder.
@@ -854,17 +1408,19 @@ async function importLibraryFiles(files: { path: string; text: string }[]): Prom
   return { added: [...sym.added, ...fp.added, ...models.added], updated: [...sym.updated, ...fp.updated, ...models.updated], failed: [...sym.failed, ...fp.failed, ...models.failed] };
 }
 // A 3D model kept in the project, for the 3D viewer and the model report (viewer3d/models.ts): the project path a
-// footprint names, without its extension, to where that document's text is read.
-(globalThis as { KiCadProjectModel?: (stem: string) => string | null }).KiCadProjectModel = (stem) => {
-  const docs = (state.project ? state.project.docs : []).filter((d) => d.docType === "model3d" && /\.(step|stp)$/i.test(d.path));
+// footprint names, without its extension, to where that document's text is read; with `ext`, the file of exactly that
+// extension (Collect And Embed 3D Models embeds the file named, a .wrl as well as a .step), else its STEP file.
+(globalThis as { KiCadProjectModel?: (stem: string, ext?: string) => string | null }).KiCadProjectModel = (stem, ext) => {
+  const extRe = ext ? new RegExp("\\." + ext.replace(/[^A-Za-z0-9]/g, "") + "$", "i") : /\.(step|stp)$/i;
+  const docs = (state.project ? state.project.docs : []).filter((d) => d.docType === "model3d" && extRe.test(d.path));
   const want = stem.toLowerCase();
-  let hit = docs.find((d) => d.path.toLowerCase().replace(/\.(step|stp)$/, "") === want);
+  let hit = docs.find((d) => d.path.toLowerCase().replace(extRe, "") === want);
   if (!hit && (want.startsWith("/") || /^[a-z]:\//.test(want))) {
     // an absolute path from someone's machine: the project file whose own path (from its first real folder on) ends it,
     // at least a folder and a file name deep; the longest such match
     let best = 0;
     for (const d of docs) {
-      const own = d.path.toLowerCase().replace(/\.(step|stp)$/, "").replace(/^(?:\.\.\/)+/, "");
+      const own = d.path.toLowerCase().replace(extRe, "").replace(/^(?:\.\.\/)+/, "");
       if (own.split("/").length >= 2 && want.endsWith("/" + own) && own.length > best) { best = own.length; hit = d; }
     }
   }
@@ -892,4 +1448,4 @@ async function saveCustomRules(path: string, text: string): Promise<boolean> {
   } catch (e) { console.warn(e); return false; }
 }
 
-E.api = { importLibraryFiles, saveCustomRules, HANDLERS, applyChanges, applyView, clearSelection, commitChanges, dispatchAction, drawSelection, enterSheet, fitView, hitOpts, nearestFootprint, openDoc, redoLast, renderProps, requestRender, setTool, snapMm, startMove, state, store, toolCtx, undoLast, worldMm };
+E.api = { importLibraryFiles, saveCustomRules, HANDLERS, applyChanges, applyView, clearSelection, commitChanges, dispatchAction, drawSelection, enterSheet, fitView, fitBox, hitOpts, nearestFootprint, openDoc, redoLast, renderProps, requestRender, setTool, snapMm, startMove, state, store, toolCtx, undoLast, worldMm, clientOfMm, setViewRotation };

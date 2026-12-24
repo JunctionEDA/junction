@@ -1,4 +1,6 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { watchTutorial } from "./tutorial";
+import { GENERATOR_VERSION, SEXPR_SCHEMATIC_FILE_VERSION } from "../canvas/format-version";
 import { KICAD_LAYERS, SCH_LAYERS, setStatusBar, setToggle, state, store } from "./appstore";
 import { centerOn, closeThread, drawComments, loadComments, renderThreads } from "./comments";
 import { leaveCursorChat, loadChat } from "./chat";
@@ -7,7 +9,8 @@ import { loadProposals } from "./proposals";
 import { $ } from "./dom";
 import { pruneSelection, resetInteraction } from "./gestures";
 import { loadHistory } from "./history";
-import { dropHistoryView } from "./versions";
+import { dropHistoryView, historyActive } from "./versions";
+import { sheetOpened } from "./open-cleanup";
 import { navigate, showView } from "./home";
 import { connect, requestResync, setConn } from "./net";
 import { setupEditorChrome, storedAngleSnap } from "./panes";
@@ -23,6 +26,12 @@ import { releaseLayers } from "./paint";
 import { applyVariantToDoc, refreshVariantNames } from "./variant";
 import { fpEntryFor, fpParam, isFpPrivate, isFpReadOnlyLib, onFootprintOpened, privateText } from "./fpedit";
 import { editorDocs, firstDoc, rootSchematicOf, topLevelSheetsOf, type TopLevelSheet } from "./bootpick";
+import { closeHostedDoc, isHostedDoc, isShellView, openHostedDoc } from "./dochost";
+import { PCB_BOUND_EVENT, bindPcb, boundPcb, installPathScope, pcbBoundBefore, unbindPcb, viewOf } from "./pcbscope";
+import { cadEnabled } from "../../../shared/cad";
+import { HOME_TAB, pcbOfDoc, pcbsOf, type Pcb } from "../../../platform/doctabs/pcbs";
+import { offerWrlMigrationOnLoad } from "./pcbdialogs/migrate-3d-models";
+import { wrlOfferApplies } from "./pcbdialogs/migrate-3d-models-logic";
 import { ensurePcbTools, noteBoardOpened, preloadPcbToolsWhenIdle } from "./pcbtools-loader";
 import type { Boot } from "./boot";
 import type { DocEntry, ProjectInfo } from "../../../shared/store";
@@ -30,6 +39,9 @@ import type { GridDef } from "../../../shared/units";
 import type { ItemSummary, SheetEntry, SvgLayer, WireChange } from "./types";
 import { applyView, base, canvas, cmtG, cmtPanel, dragG, fitView, isSch, overlay, peersG, requestRender, selG, stage, world } from "./view";
 import { fontsForProject } from "./fonts";
+import { engineNote, engineReset, engineStop } from "../engine/bridge";
+import { installEngineHost } from "./engine-host";
+import { GITHUB_PULL, setAttention, watchAttention } from "./attention";
 import { githubPullNotice, pullGithubChanges, watchGithubChanges, type GithubPullResult } from "./github-pull";
 export const docNav = { list: [] as string[], idx: -1, lock: false };
 let stopGithubWatch: (() => void) | null = null;
@@ -165,6 +177,20 @@ async function editsSince(docId: string, seq: number): Promise<{ changes: WireCh
   } catch (e) { return null; }
 }
 
+/** A background schematic must include edits made since its last saved snapshot. */
+export async function readSavedSchematic(docId: string): Promise<KDoc | null> {
+  const r = await fetch(`/api/docs/${docId}/content?v=${Date.now()}`);
+  if (!r.ok) return null;
+  const doc = KiCadCanvas.parseDoc(await r.text(), "kicad_sch");
+  const seq = Number(r.headers.get("x-snapshot-seq")) || 0;
+  if (Number(r.headers.get("x-head-seq")) > seq) {
+    const tail = await editsSince(docId, seq);
+    if (!tail) return null;
+    for (const change of tail.changes) KiCadCanvas.applyChange(doc, change, 10000);
+  }
+  return doc;
+}
+
 /**
  * Show the document `text` holds.  `then` are edits made after that text was stored (the join's thenOps, or
  * the ones openDoc fetched): they go into the document before anything is derived from it or drawn, all in
@@ -178,14 +204,27 @@ export function setDocFromText(text: string, then?: WireChange[] | null) {
   // the board's (variants …) header section (the toolbar's variant list) and the session's current variant
   if (d.type === "pcb") { try { (d as KDoc & { variantsNode?: SNode | null }).variantsNode = (KiCadCanvas as unknown as { boardSetup: { boardHeader(t: string): { variants?: SNode | null } } }).boardSetup.boardHeader(text).variants || null; } catch (e) { /* none */ } }
   E.kdoc = d; E.vbPerMm = 1; notePreviewDirty();
+  // KiCad's engine (wasm) starts over from this text, then follows every change mutateDoc takes (engine/bridge.ts)
+  installEngineHost();   // schematic jobs (the netlist) need the host too
+  if (d.type === "pcb" && E.DOC_TYPE === "kicad_pcb") engineReset(text); else engineStop();
   applyVariantToDoc(d); refreshVariantNames();
   if (then && then.length) { mutateDoc(then); if (!isSch()) KiCadCanvas.computeBBox(E.kdoc); }
+  // the open's in-memory cleanup (open-cleanup.ts): shown here, sent with the first change committed
+  if (isSch() && state.docId && !historyActive()) {
+    try {
+      const orig = KiCadCanvas.parseDoc(text, E.DOC_TYPE); applySheetContext(orig);
+      if (then) for (const c of then) KiCadCanvas.applyChange(orig, c, 10000);
+      const clean = sheetOpened(state.docId, orig);
+      if (clean.length) mutateDoc(clean);
+    } catch (e) { console.warn("open cleanup", e); }
+  }
   if (isSch()) E.vb = [0, 0, E.kdoc.page[0], E.kdoc.page[1]];
   else { const b = E.kdoc.bbox, m = 5; E.vb = [b[0] - m, b[1] - m, (b[2] - b[0]) + 2 * m, (b[3] - b[1]) + 2 * m]; }
   base.replaceChildren(); base.setAttribute("viewBox", E.vb.join(" ")); overlay.setAttribute("viewBox", E.vb.join(" "));
   $("#ovRoot").setAttribute("transform", "scale(1)");
-  // FOOTPRINT_EDIT_FRAME (makeFpHolderBoard, the constructor): GetBoard()->SetVisibleAlls(), every layer shown
-  if (!E.layersSeeded) { E.hiddenLayers = new Set(isSch() || E.kdoc.fpEditor ? [] : Array.from(KiCadCanvas.PCB_HIDDEN_DEFAULT)); E.layersSeeded = true; }
+  // BOARD::m_LegacyVisibleLayers is LSET::AllLayersMask() and FOOTPRINT_EDIT_FRAME calls SetVisibleAlls(): pcbnew and the
+  // Footprint Editor open with every layer shown
+  if (!E.layersSeeded) { E.hiddenLayers = new Set(); E.layersSeeded = true; }
   renderLayersFromDoc(); syncItemsFromDoc(); renderModuleTools(); bumpDoc();
   const m = activeModule(); if (m && m.onDocChanged) { try { m.onDocChanged(toolCtx()); } catch (e) { console.warn(e); } }
   canvas.style.display = "block"; requestRender();
@@ -218,23 +257,31 @@ export function setLayerVisible(key: string, visible: boolean) {
 /** Every applied change bumps the document version (the Properties island re-reads on it). */
 export function bumpDoc() { notePreviewDirty(); store.slice("document", { version: store.get().document.version + 1 }); if (E.comments.length) drawComments(); }   // pins follow the items they are on
 
+/** The grid and drill / place file origins of the board's (setup …) into the view's state (an undo, another client's change). */
+function adoptBoardOrigins(): void {
+  const d = E.kdoc as (KDoc & { gridOrigin?: [number, number] | null; auxOrigin?: [number, number] | null }) | null; if (!d) return;
+  const st = KiCadCanvas.pcbSizes.state, g = d.gridOrigin || [0, 0], a = d.auxOrigin || [0, 0];
+  if (st.gridOrigin[0] !== g[0] || st.gridOrigin[1] !== g[1]) st.setGridOrigin([g[0], g[1]]);
+  if (st.auxOrigin[0] !== a[0] || st.auxOrigin[1] !== a[1]) st.setAuxOrigin([a[0], a[1]]);
+}
 /** Put the changes into the document.  True when it changed; what follows from that is afterDocChange(). */
 function mutateDoc(changes: WireChange[] | null | undefined): boolean {
   if (!E.kdoc) return false;
-  let any = false, dropped: WireChange | null = null;
+  let any = false, dropped: WireChange | null = null, taken: WireChange[] | null = null;
   for (const c of changes || []) {
     // a document-level change (Page Settings: paper and title block) addresses no item — web/domains/pcb/dialogs/project.ts
-    if (c && c.docProps) { if (KiCadCanvas.applyDocProps(E.kdoc, c.docProps)) { any = true; if (isSch()) { E.vb = [0, 0, E.kdoc.page[0], E.kdoc.page[1]]; base.setAttribute("viewBox", E.vb.join(" ")); overlay.setAttribute("viewBox", E.vb.join(" ")); applyView(); } } continue; }
-    if (c && c.typeName === "BOARD_SETUP") { if (KiCadCanvas.boardSetup && KiCadCanvas.boardSetup.applyBoardSetup(E.kdoc, c)) { any = true; renderLayersFromDoc(); refreshVariantNames(); applyVariantToDoc(E.kdoc); } continue; }   // board-level sections (canvas/board-setup.ts)
+    if (c && c.docProps) { if (KiCadCanvas.applyDocProps(E.kdoc, c.docProps)) { any = true; (taken || (taken = [])).push(c); if (isSch()) { E.vb = [0, 0, E.kdoc.page[0], E.kdoc.page[1]]; base.setAttribute("viewBox", E.vb.join(" ")); overlay.setAttribute("viewBox", E.vb.join(" ")); applyView(); } } continue; }
+    if (c && c.typeName === "BOARD_SETUP") { (taken || (taken = [])).push(c); if (KiCadCanvas.boardSetup && KiCadCanvas.boardSetup.applyBoardSetup(E.kdoc, c)) { any = true; renderLayersFromDoc(); refreshVariantNames(); applyVariantToDoc(E.kdoc); adoptBoardOrigins(); } continue; }   // board-level sections (canvas/board-setup.ts)
     let ok = false;
     try { ok = KiCadCanvas.applyChange(E.kdoc, c, E.IU); } catch (e) { console.warn("change not applied", e); }
-    if (ok) { any = true; continue; }
+    if (ok) { any = true; (taken || (taken = [])).push(c); continue; }
     // A REMOVED (or a property edit) for an item we never had is a legitimate no-op — delete
     // beats concurrent modify.  A fragment we could not take is not: the two views have just
     // diverged, and the old code discarded that fact entirely.
     if (c.sexpr || c.itemSexpr || String(c.kind).toUpperCase() === "ADDED") dropped = c;
   }
   if (dropped) noteDroppedChange(dropped);
+  if (taken && E.kdoc.type === "pcb") engineNote(taken);
   return any;
 }
 
@@ -298,17 +345,59 @@ export function noteDroppedChange(change: WireChange) {
 export function setupGridControls() {
   const choices = gridList();   // the board's aux toolbar has KiCad's grid dropdown; the schematic uses the grid button's menu
   E.gridPitch = (E.gridDefault && E.gridDefault()) || choices[0].mm;   // grid.last_size: not always the first of the list
+  E.gridIdx = E.gridDefaultIdx ? E.gridDefaultIdx() : -1;
   store.slice("viewport", { gridChoices: choices.map((c) => ({ ...c })) });
   updateGridStatus();
 }
 
-export function updateGridStatus() { setToggle("toggleGrid", E.gridOn); store.slice("viewport", { gridOn: E.gridOn, gridPitch: E.gridPitch, snapOn: E.snapOn }); }
+export function updateGridStatus() {
+  // GRID::y of the current grid: E.gridPitch is its X (the scalar the tools read), E.gridPitchY its Y
+  const l = gridList(), i = gridIndex(), my = i >= 0 && l[i] && l[i].my ? l[i].my! : 0;
+  E.gridPitchY = my > 0 ? my : E.gridPitch;
+  setToggle("toggleGrid", E.gridOn); store.slice("viewport", { gridOn: E.gridOn, gridPitch: E.gridPitch, gridPitchY: E.gridPitchY, gridIdx: i, snapOn: E.snapOn });
+}
+/**
+ * The grid size the cursor snaps to now, X and Y (GRID_HELPER::GetGridSize): a tool's grid override (square on the
+ * web: the overrides keep one size), else the current grid's X and Y.
+ */
+export function gridSizeNow(): [number, number] {
+  // EE_GRID_HELPER / PCB_GRID_HELPER::GetGridSize: an override names a grid of the list, with its own X and Y
+  const o = E.gridForXY ? E.gridForXY() : null;
+  if (o) return o;
+  const p = E.gridFor ? E.gridFor() : E.gridPitch;
+  return p === E.gridPitch ? [E.gridPitch, E.gridPitchY > 0 ? E.gridPitchY : E.gridPitch] : [p, p];
+}
+/**
+ * GAL::GetGridSnapping: the window's grid.snap (Preferences > Snapping > Snap to grid) is ALWAYS, WITH_GRID (only
+ * while the grid is shown) or NEVER; the grid's own snap toggle has to be on as well.
+ */
+export function gridSnapEnabled(): boolean {
+  if (!E.snapOn) return false;
+  const m = E.gridSnap;
+  return m === "never" ? false : m === "withGrid" ? !!E.gridOn : true;
+}
 
-export function setGridPitch(v: unknown) { E.gridPitch = Number(v) || E.gridPitch; if (E.gridPicked) E.gridPicked(E.gridPitch); updateGridStatus(); requestRender(); }
+/**
+ * A grid picked by its size; `idx` is its place in the list when the pick names one (a menu row, a toolbar entry),
+ * since two entries may have the same size.  Without one the first entry of that size is taken.
+ */
+export function setGridPitch(v: unknown, idx?: number) {
+  E.gridPitch = Number(v) || E.gridPitch;
+  const l = gridList();
+  E.gridIdx = idx !== undefined && l[idx] && Math.abs(l[idx].mm - E.gridPitch) < 1e-9 ? idx : l.findIndex((g) => Math.abs(g.mm - E.gridPitch) < 1e-9);
+  if (E.gridPicked) E.gridPicked(E.gridPitch, E.gridIdx); updateGridStatus(); requestRender();
+}
 /** COMMON_TOOLS::GridPreset: the grid at a position of the list. */
-export function setGridIndex(i: number) { const l = gridList(); if (!l.length) return; setGridPitch(l[Math.max(0, Math.min(l.length - 1, i))].mm); }
-/** grid.last_size: where the current grid is in the list (-1 when it is not one of them). */
-export function gridIndex(): number { return gridList().findIndex((g) => Math.abs(g.mm - E.gridPitch) < 1e-9); }
+export function setGridIndex(i: number) { const l = gridList(); if (!l.length) return; const k = Math.max(0, Math.min(l.length - 1, i)); setGridPitch(l[k].mm, k); }
+/**
+ * grid.last_size_idx: the current grid's place in the list (COMMON_TOOLS::GridNext / GridPrev step it, GRID_MENU
+ * checks it), -1 when the grid is not one of them.  The size only decides when no place is known.
+ */
+export function gridIndex(): number {
+  const l = gridList(), i = E.gridIdx;
+  if (typeof i === "number" && i >= 0 && i < l.length && Math.abs(l[i].mm - E.gridPitch) < 1e-9) return i;
+  return l.findIndex((g) => Math.abs(g.mm - E.gridPitch) < 1e-9);
+}
 
 /** DRAWING_TOOL::UpdateStatusBar's text for the board's angle snap mode (PCBNEW_SETTINGS m_AngleSnapMode, per viewer). */
 export function boardConstraintMsg(): string {
@@ -322,15 +411,16 @@ if (typeof window !== "undefined") window.addEventListener("kc:constraint-msg", 
 export function snapMm(mm: [number, number]): [number, number];
 export function snapMm(mm: number[]): number[];
 export function snapMm(mm: number[]): number[] {
-  if (!E.snapOn) return mm;
-  const p = E.gridFor ? E.gridFor() : E.gridPitch;   // E.gridFor: the grid override of the active tool (Preferences > Grids)
-  if (!isSch()) return KiCadCanvas.pcbSizes.state.snapToGrid(mm as [number, number], p);   // the board's grid starts at its grid origin
-  return [KiCadCanvas.snap(mm[0], p), KiCadCanvas.snap(mm[1], p)];
+  if (!gridSnapEnabled()) return mm;
+  const [p, py] = gridSizeNow();   // the grid override of the active tool (Preferences > Grids), else the grid's X and Y
+  if (!isSch()) return KiCadCanvas.pcbSizes.state.snapToGrid(mm as [number, number], p, py);   // the board's grid starts at its grid origin
+  return [KiCadCanvas.snap(mm[0], p), KiCadCanvas.snap(mm[1], py)];
 }
 
 
 export function leaveEditor() {
   stopGithubWatch?.(); stopGithubWatch = null;
+  closeHostedDoc();
   leaveDoc();
   state.doc = null; state.docId = null;
   setConn("offline", "");
@@ -345,8 +435,64 @@ export function takeBoot<K extends "me" | "info" | "content">(key: K, projectId?
   return v;
 }
 
+/** The whole project's documents (the editor's own list, `state.project.docs`, is one PCB's: pcbscope.ts). */
+export function allDocs(): DocEntry[] { return state.project ? state.project.allDocs || state.project.docs : []; }
+/** The project's PCBs. */
+export function projectPcbs(): Pcb<DocEntry>[] { return state.project ? pcbsOf(allDocs(), state.project.name) : []; }
+/** A document's path in the whole project (the editor's own entry has it relative to the PCB's folder). */
+export function projectPathOf(docId: string): string { const d = allDocs().find((x) => x.docId === docId); return d ? d.path : ""; }
+
+/**
+ * Take the project's documents as the server has them: the whole list for the shell, and for the editor the
+ * view of the PCB it is bound to (pcbscope.ts).  Everything worked out from the lists follows.
+ */
+export function applyProjectDocs(all: DocEntry[]): void {
+  if (!state.project) return;
+  const was = boundPcb() ? boundPcb()!.dir : null;
+  const v = viewOf(all, state.project.projectId, state.project.name);
+  const b = boundPcb();
+  // the PCB on screen was renamed or moved (by this person on another tab of theirs, or by somebody else): load
+  // the page again at the same document rather than go on with paths that are no longer there
+  if (b && was !== null && was !== b.dir && state.view === "editor" && state.docId && all.some((d) => d.docId === state.docId)) {
+    location.assign(`/p/${state.project.projectId}/edit?doc=${encodeURIComponent(state.docId)}`);
+  }
+  state.project = { ...state.project, allDocs: all, docs: v.docs, pcb: v.pcb && b ? { key: b.key, dir: b.dir, name: b.name } : null };
+  state.docs = editorDocs(v.docs);
+  store.set({ project: state.project });
+}
+
+/**
+ * Whether the project shell is on: the Home tab, the tab bar, several PCBs and a PCB's BOM as tabs.  It comes with
+ * Mechanical CAD (shared/cad.ts); with it off the page is the PCB design software alone (openPcbOnly).
+ */
+const shellOn = (): boolean => cadEnabled(state);
+
+/** The pseudo-documents the shell opens like any tab: the project's Home, and a PCB's bill of materials. */
+const homeDoc = (): DocEntry => ({ docId: HOME_TAB, path: "", docType: "@home" });
+const bomDoc = (key: string): DocEntry => ({ docId: "bom:" + key, path: "", docType: "@bom" });
+
+/**
+ * Make `pcb` the PCB the editor works on.  False when the page has to load again for it (it has worked on
+ * another PCB of this project: pcbscope.ts), which is under way when this returns.
+ */
+function enterPcb(pcb: Pcb<DocEntry>, docId: string): boolean {
+  const pid = state.project!.projectId;
+  const how = bindPcb(pid, pcb);
+  if (how === "reload") { location.assign(`/p/${pid}/edit?doc=${encodeURIComponent(docId)}`); return false; }
+  if (how === "bound") {
+    // nothing of a project file, custom rules or the hierarchy has been read for this PCB yet (the caches keyed
+    // on pcbscope's scopeKey start afresh by themselves)
+    E.proSettings = null; E.druText = null; hierarchyLearned = null;
+    // what is remembered by a sheet's path (relative to the PCB's folder, so another PCB may have the same one)
+    sheetNames.clear(); sheetPages.clear(); sheetHumanPaths.clear();
+    applyProjectDocs(allDocs());
+    window.dispatchEvent(new CustomEvent(PCB_BOUND_EVENT, { detail: { projectId: pid, key: pcb.key } }));
+  }
+  return true;
+}
+
 export async function openEditor(id: string) {
-  if (state.project && state.project.projectId === id && state.view === "editor") return;
+  if (state.project && state.project.projectId === id && (state.view === "editor" || state.view === "cad")) return;
   leaveEditor();
   showView("editor");
   let info: ProjectInfo;
@@ -355,9 +501,10 @@ export async function openEditor(id: string) {
   try { info = (early && await early.catch(() => null)) as ProjectInfo || await api(`/api/projects/${id}/info`); }
   catch (e) {
     // Signed out, a private project looks the same as a missing one: sign in and come straight back.
-    if (!state.me) { location.href = "/auth/github/login?next=" + encodeURIComponent(location.pathname + location.search); return; }
+    if (!state.me) { location.href = "/signin?next=" + encodeURIComponent(location.pathname + location.search); return; }
     toast("Project not found or private", 3500); navigate("/", true); return;
   }
+  unbindPcb(); installPathScope();
   state.project = info; fontsForProject(info.projectId);
   state.role = info.role;
   document.title = `${info.name} — Junction`;
@@ -368,8 +515,13 @@ export async function openEditor(id: string) {
   E.canJoin = true;
   E.viewOnly = !state.me || !can.edit;
   E.canComment = !!state.me && !!can.comment;
-  state.docs = editorDocs(info.docs);
-  store.set({ project: info, role: info.role || null, canJoin: E.canJoin, viewOnly: E.viewOnly, canComment: E.canComment, guest: !state.me, can });
+  // A project that is one PCB at its root (every project made before there could be several) is bound to it at
+  // once and reads exactly as it always did.  Otherwise a PCB is bound when one of its documents is opened.
+  const pcbs = pcbsOf(info.docs, info.name);
+  const rootPcb = pcbs.find((p) => !p.dir);
+  if (pcbs.length === 1 && rootPcb) bindPcb(info.projectId, rootPcb);
+  applyProjectDocs(info.docs);
+  store.set({ role: info.role || null, canJoin: E.canJoin, viewOnly: E.viewOnly, canComment: E.canComment, guest: !state.me, can });
   if (state.me && can.edit) {
     try {
       const pulled = await pullGithubChanges(id);
@@ -377,16 +529,18 @@ export async function openEditor(id: string) {
       if (pulled.updated.length) {
         takeBoot("content", id);
         info = await api(`/api/projects/${id}/info`);
-        state.project = info; state.docs = editorDocs(info.docs);
-        store.set({ project: info });
+        state.project = { ...state.project!, ...info }; applyProjectDocs(info.docs);
       }
       if (pulled.skipped.length) githubPullNotice(id, "Some GitHub changes need review before they can be pulled.");
+      setAttention(GITHUB_PULL, pulled.linked !== false && pulled.skipped.length ? `GitHub has ${pulled.skipped.length} change${pulled.skipped.length === 1 ? "" : "s"} to pull that need${pulled.skipped.length === 1 ? "s" : ""} your review on the GitHub sync page.` : null);
     } catch {
       githubPullNotice(id, "Couldn't pull from GitHub. The editor is showing the last online version.");
     }
     if (state.project?.projectId !== id || state.view !== "editor") return;
     stopGithubWatch = watchGithubChanges(id, refreshFromGithub);
   }
+  watchAttention();
+  watchTutorial();
   publishDocs();
   loadHistory();
   // ?fp=: the Footprint Editor on a footprint of the project, or on a private copy of a board footprint
@@ -399,27 +553,104 @@ export async function openEditor(id: string) {
   // A project opens on its root schematic, where a design starts and where KiCad's own project
   // manager leads first; the board is one click away (and ?doc= still opens exactly what a link names).
   // Only a project with no schematic at all opens on the board.
-  rootSchematic();   // also starts reading the project file and the custom rules
-  const doc = firstDoc(state.docs!, info.docs, wanted);
-  if (!doc) {
-    base.replaceChildren(); setDocNotice("This project has no board or schematic yet. Open it in the desktop app.");
-    setConn("err", "nothing to show"); return;
+  if (boundPcb()) rootSchematic();   // also starts reading the project file and the custom rules
+  if (!shellOn()) { await openPcbOnly(wanted); return; }
+  // a link names a tab: Home, a part studio, an assembly, a PCB's bill of materials, or a sheet or board of a PCB
+  if (wanted === HOME_TAB) { await openDoc(homeDoc()); return; }
+  if (wanted && wanted.startsWith("bom:") && pcbs.some((p) => p.key === wanted.slice(4))) { await openDoc(bomDoc(wanted.slice(4))); return; }
+  const hosted = info.docs.find((d) => d.docId === wanted && isHostedDoc(d));
+  if (hosted) { await openDoc(hosted); return; }
+  const named = wanted ? info.docs.find((d) => d.docId === wanted && (d.docType === "kicad_sch" || d.docType === "kicad_pcb")) : undefined;
+  if (named) {
+    const pcb = pcbOfDoc(pcbs, named.docId);
+    if (pcb && !enterPcb(pcb, named.docId)) return;
+    const doc = state.docs!.find((d) => d.docId === named.docId);
+    if (doc) { rootSchematic(); await openDoc(doc); return; }
   }
+  // No tab named.  A project with a PCB at its root opens on that PCB's root schematic, where a design starts and
+  // where it always opened; any other project (a new one, one of several PCBs, parts alone) opens on its Home tab.
+  if (rootPcb && enterPcb(rootPcb, (rootPcb.schematic || rootPcb.boards[0] || rootPcb.pro!).docId)) {
+    rootSchematic();
+    const doc = firstDoc(state.docs!, state.project!.docs, null);
+    if (doc) { await openDoc(doc); return; }
+  }
+  await openDoc(homeDoc());
+}
+
+/**
+ * The PCB a page without the project shell works on (Mechanical CAD off, shared/cad.ts): the one `docId` belongs
+ * to, else the one this page worked on before, else the one at the project's root, else the first by folder.  A
+ * project with several PCBs exists only because somebody with CAD on made them; the others are reached by their
+ * links (?doc=), and turning CAD on shows them all as tabs.
+ */
+function plainPcb(pcbs: Pcb<DocEntry>[], docId: string | null): Pcb<DocEntry> | undefined {
+  const before = state.project ? pcbBoundBefore(state.project.projectId) : undefined;
+  return (docId ? pcbOfDoc(pcbs, docId) : undefined) || pcbs.find((p) => p.key === before) || pcbs.find((p) => !p.dir) || pcbs[0];
+}
+
+/** A project with nothing the schematic and board editor can show (as the PCB editor has always said it). */
+function nothingToShow(): void {
+  if (state.view === "cad") showView("editor");
+  leaveDoc(); state.doc = null; state.docId = null;
+  base.replaceChildren(); setDocNotice("This project has no board or schematic yet. Open it in the desktop app.");
+  setConn("err", "nothing to show");
+}
+
+/**
+ * Mechanical CAD off (shared/cad.ts): the project opens as the PCB design software always has, straight into the
+ * schematic and board editor, with no Home tab and no tab bar.  ?doc= opens the sheet or board a link names (a
+ * part studio or an assembly shows the note that offers to turn CAD on, dochost.ts); with none, or one naming
+ * Home or a BOM tab, the PCB's root schematic opens, or its board when it has no schematic.
+ */
+async function openPcbOnly(wanted: string | null): Promise<void> {
+  const all = allDocs(), pcbs = projectPcbs();
+  const hosted = wanted ? all.find((d) => d.docId === wanted && isHostedDoc(d) && !isShellView(d.docType)) : undefined;
+  if (hosted) { await openDoc(hosted); return; }
+  const named = wanted ? all.find((d) => d.docId === wanted) : undefined;
+  const pcb = plainPcb(pcbs, named ? named.docId : null);
+  if (pcb) {
+    const inPcb = named && pcb.docs.some((d) => d.docId === named.docId) ? named.docId : (pcb.schematic || pcb.boards[0] || pcb.pro!).docId;
+    if (!enterPcb(pcb, inPcb)) return;
+    rootSchematic();
+  }
+  const doc = firstDoc(state.docs!, state.project!.docs, wanted);
+  if (!doc) { nothingToShow(); return; }
+  if (pcb && pcbs.length > 1) toast(otherPcbsNote(pcb, pcbs), 8000);
   await openDoc(doc);
+}
+
+/**
+ * What the editor says when the project holds more PCBs than the one it opened (Mechanical CAD off): which one is
+ * open, what the others are called and where their folders are, and where the switch that gives each a tab lives
+ * (the "Junction" menu, MenuBar.tsx).  Each PCB is a KiCad project in its own folder (platform/doctabs/pcbs.ts).
+ */
+export function otherPcbsNote(pcb: Pcb<DocEntry>, pcbs: Pcb<DocEntry>[]): string {
+  const others = pcbs.filter((p) => p !== pcb).map((p) => `"${p.name}"` + (p.dir ? ` (folder ${p.dir}/)` : " (at the project's root)"));
+  const list = others.length === 1 ? others[0] : others.slice(0, -1).join(", ") + " and " + others[others.length - 1];
+  return `You're on "${pcb.name}". This project also has ${others.length === 1 ? "another PCB" : others.length + " other PCBs"}: ${list}. To switch between them, turn on Mechanical CAD in the Junction menu.`;
+}
+
+/** Without the project shell: open the PCB's first document (what a project opens on), in place of Home or a BOM tab. */
+function openPlainStart(): void {
+  const pcb = boundPcb() ? undefined : plainPcb(projectPcbs(), null);
+  if (pcb && !enterPcb(pcb, (pcb.schematic || pcb.boards[0] || pcb.pro!).docId)) return;
+  if (pcb) rootSchematic();
+  const doc = firstDoc(state.docs!, state.project!.docs, null);
+  if (doc) void openDoc(doc); else nothingToShow();
 }
 
 async function refreshFromGithub(result: GithubPullResult): Promise<void> {
   const pid = state.project!.projectId;
   const info = await api(`/api/projects/${pid}/info`) as ProjectInfo;
   if (state.project?.projectId !== pid || state.view !== "editor") return;
-  state.project = info; state.docs = editorDocs(info.docs);
-  store.set({ project: info }); publishDocs();
+  // through the PCB scope, as at open: the editor sees only the bound PCB's files (applyProjectDocs)
+  state.project = { ...state.project!, ...info }; applyProjectDocs(info.docs); publishDocs();
   E.proSettings = null; E.druText = null; hierarchyLearned = null;
   rootSchematic();
-  const current = state.docId && state.docs.find((d) => d.docId === state.docId);
+  const current = state.docId && (state.docs || []).find((d) => d.docId === state.docId);
   if (current) { state.doc = current; }
   else {
-    const next = firstDoc(state.docs, info.docs, null);
+    const next = firstDoc(state.docs || [], state.project!.docs, null);
     if (next) await openDoc(next);
     else { leaveDoc(); state.doc = null; state.docId = null; setDocNotice("This project has no board or schematic."); }
   }
@@ -429,15 +660,18 @@ async function refreshFromGithub(result: GithubPullResult): Promise<void> {
 
 export function rootSchematic(): DocEntry | undefined {
   const pro = state.project!.docs.find((d) => d.docType === "kicad_pro");
-  if (pro && E.proSettings === null) { E.proSettings = ""; api(`/api/docs/${pro.docId}/content`).then((t) => { E.proSettings = typeof t === "string" ? t : JSON.stringify(t); if (CollabTools.pcb && CollabTools.pcb.setDesignSettings) { try { CollabTools.pcb.setDesignSettings(E.proSettings); } catch (e) { /* module without rules */ } }
+  // a file read for one PCB lands only while that PCB is still bound (another may have been opened meanwhile)
+  const proHere = (): boolean => !!state.project && state.project.docs.some((d) => d.docId === pro!.docId);
+  if (pro && E.proSettings === null) { E.proSettings = ""; api(`/api/docs/${pro.docId}/content`).then((t) => { if (!proHere()) return; E.proSettings = typeof t === "string" ? t : JSON.stringify(t); if (CollabTools.pcb && CollabTools.pcb.setDesignSettings) { try { CollabTools.pcb.setDesignSettings(E.proSettings); } catch (e) { /* module without rules */ } }
     // the title block's last resolver arrives with this file, so a sheet already on screen needs a repaint; the
     // file's top-level sheets may name another root, so the hierarchy is learned again
     hierarchyLearned = null; void learnHierarchy().then(() => { if (E.kdoc) { applySheetContext(E.kdoc); requestRender(); } });
     publishDocs();
-    if (E.kdoc) { applySheetContext(E.kdoc); requestRender(); } }).catch(() => { E.proSettings = ""; }); }
+    if (E.kdoc) { applySheetContext(E.kdoc); requestRender(); } }).catch(() => { if (proHere()) E.proSettings = ""; }); }
   // the custom rules (.kicad_dru) the PCB tools resolve length / skew constraints from
   const dru = state.project!.docs.find((d) => d.docType === "design_rules");
-  if (dru && E.druText === null) { E.druText = ""; api(`/api/docs/${dru.docId}/content`).then((t) => { E.druText = typeof t === "string" ? t : ""; }).catch(() => { E.druText = ""; }); }
+  const druHere = (): boolean => !!state.project && state.project.docs.some((d) => d.docId === dru!.docId);
+  if (dru && E.druText === null) { E.druText = ""; api(`/api/docs/${dru.docId}/content`).then((t) => { if (druHere()) E.druText = typeof t === "string" ? t : ""; }).catch(() => { if (druHere()) E.druText = ""; }); }
   return topLevelSchematics()[0]?.doc || rootSchematicOf(state.docs!, state.project!.docs);
 }
 
@@ -470,8 +704,11 @@ export function findSheetDoc(file: string, parentPath: string): DocEntry | undef
   file = file.replace(/\\/g, "/");
   const base = file.split("/").pop(), dir = parentPath.split("/").slice(0, -1).join("/");
   const rel = normPath(dir ? `${dir}/${file}` : file);
-  return state.docs!.find((d) => d.docType === "kicad_sch" && (d.path === rel || d.path === file))
-    || state.docs!.find((d) => d.docType === "kicad_sch" && d.path.split("/").pop() === base);
+  const docs = (state.docs || []).filter((d) => d.docType === "kicad_sch");
+  const exact = docs.find((d) => d.path === rel) || docs.find((d) => d.path === file);
+  if (exact || file.includes("/")) return exact;
+  const matches = docs.filter((d) => d.path.split("/").pop() === base);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 function normPath(p: string): string { const out: string[] = []; for (const x of p.split("/")) { if (!x || x === ".") continue; if (x === "..") out.pop(); else out.push(x); } return out.join("/"); }
 
@@ -488,14 +725,16 @@ export function refreshDocs(): Promise<boolean> {
     try {
       const info = await api(`/api/projects/${pid}/info`) as ProjectInfo | null;
       if (!info || !Array.isArray(info.docs) || !state.project || state.project.projectId !== pid) return false;
-      const known = new Set(state.project.docs.map((d) => d.docId));
+      const known = new Set(allDocs().map((d) => d.docId)), now = new Set(info.docs.map((d) => d.docId));
       const added = info.docs.filter((d) => !known.has(d.docId));
-      if (!added.length) return false;
+      // a file deleted elsewhere (a sheet removed with the last sheet that used it): it leaves the lists too, but
+      // never the document on screen, which has its own way out when it goes
+      const kept = allDocs().filter((d) => now.has(d.docId) || d.docId === state.docId);
+      if (!added.length && kept.length === allDocs().length) return false;
       // new arrays: what is worked out from the lists (the top-level sheets) is kept by their identity
-      state.project.docs = state.project.docs.concat(added); store.set({ project: Object.assign({}, state.project) });
-      state.docs = editorDocs(state.docs!.concat(editorDocs(added).filter((d) => !state.docs!.some((x) => x.docId === d.docId))));
+      applyProjectDocs(kept.concat(added));
       publishDocs();
-      return true;
+      return added.length > 0;
     } catch (e) { return false; }
     finally { docsFetch = null; }
   })();
@@ -505,7 +744,7 @@ export function refreshDocs(): Promise<boolean> {
 /** An empty schematic file (SCH_SCREEN of a new sheet whose file does not exist yet). */
 function emptySchematic(): string {
   const uuid = KiCadCanvas.newUuid();
-  return `(kicad_sch (version 20250114) (generator "kicad-collab-web") (generator_version "9.0") (uuid "${uuid}") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "1"))))\n`;
+  return `(kicad_sch (version ${SEXPR_SCHEMATIC_FILE_VERSION}) (generator "eeschema") (generator_version "${GENERATOR_VERSION}") (uuid "${uuid}") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "1"))))\n`;
 }
 
 /**
@@ -550,7 +789,22 @@ export function publishDocs() {
 export function setDocNotice(text: string | null) { store.slice("document", { notice: text || null, layers: [], copperLayers: [], hasDoc: false }); }
 
 
+/**
+ * Where each sheet and board was being looked at when it was left, so that coming back to it (the views of a
+ * PCB's tab, a sheet of the hierarchy) shows the same place.  For this page's life; a reload fits the document.
+ */
+const stageSize = (): string => stage.clientWidth + "x" + stage.clientHeight;
+/** Back where this document was left (the same thing in the middle of the stage, at the same zoom), or shown whole. */
+function placeView(docId: string): void {
+  const seen = viewMemo.get(docId);
+  if (seen) { E.zoom = seen.zoom; E.panX = seen.panX + (stage.clientWidth - seen.w) / 2; E.panY = seen.panY + (stage.clientHeight - seen.h) / 2; E.viewTouched = true; applyView(); requestRender(); }
+  else fitView();
+}
+const viewMemo = new Map<string, { zoom: number; panX: number; panY: number; w: number; h: number }>();
+
 export function leaveDoc() {
+  if (state.docId && E.kdoc && E.viewTouched) viewMemo.set(state.docId, { zoom: E.zoom, panX: E.panX, panY: E.panY, w: stage.clientWidth, h: stage.clientHeight });
+  else if (state.docId && E.kdoc) viewMemo.delete(state.docId);
   dropHistoryView();    // the timeline belongs to the document being left
   resetInteraction();   // no drag, menu, hover or tool survives into the next document
   E.connectGen++;   // any connect() still waiting for its ticket must give up
@@ -560,6 +814,9 @@ export function leaveDoc() {
   clearInterval(E.renderTimer); E.renderTimer = 0;
   E.items = []; E.sheets = []; E.selected = null; E.drag = null; E.boxSel = null; E.measure = null; E.selection = new Set(); E.highlightIds = null; E.peerState = {}; E.comments = []; E.followPeer = null; E.followCursor = false; E.followPresentation = false; E.presenting = false; E.layers = {};
   cancelRemoteFlush(); remote.nextAt = 0;
+  engineStop();
+  // the view's turn (View > Rotate View) is about a point of this document: the next one opens unturned
+  if (E.renderOpts) { E.renderOpts.viewRot = 0; E.renderOpts.viewRotAt = null; }
   E.kdoc = null; E.loadedText = null; E.layersSeeded = false; canvas.style.display = "none"; { const cc = document.getElementById("cursorCanvas"); if (cc) cc.style.display = "none"; } if (E.renderReq) { cancelAnimationFrame(E.renderReq); E.renderReq = 0; }
   E.sharedNetHighlight = null;
   releaseLayers();   // the cached pass and the zoom levels of the document left
@@ -571,19 +828,63 @@ export function leaveDoc() {
 }
 
 
+/** The text of a sheet or board fetched while the one on screen stays up (openDoc): the switch then happens in one frame. */
+interface Prefetched { docId: string; text: string; seq: number; head: number; late: { changes: WireChange[]; head: number } | null }
+let openGen = 0;
+async function prefetchDoc(doc: DocEntry): Promise<Prefetched | null> {
+  if (privateText(doc) !== null) return null;
+  const tools = doc.docType === "kicad_sch" ? null : ensurePcbTools().catch((e) => { console.warn(e); });
+  try {
+    const r = await fetch(`/api/docs/${doc.docId}/content?v=${Date.now()}`);
+    if (!r.ok) return null;
+    const got = { text: await r.text(), seq: Number(r.headers.get("x-snapshot-seq")) || 0, head: Number(r.headers.get("x-head-seq")) || 0 };
+    const late = got.head > got.seq ? await editsSince(doc.docId, got.seq) : null;
+    if (tools) await tools;
+    return { docId: doc.docId, ...got, late };
+  } catch (e) { console.warn(e); return null; }
+}
+
 export async function openDoc(doc: DocEntry) {
   const probe = probeForSwitch(doc.docType);
+  const gen = ++openGen;
+  // Switching between the schematic and the board: the page on screen stays until the next one is fetched (and
+  // the board tools loaded), then the chrome, the panes and the new picture change together, already at the view
+  // it was left at (or fitted), instead of an empty canvas, a half-built toolbar and a picture that jumps.
+  const pre = state.docId && E.kdoc && !isHostedDoc(doc) && doc.docId !== state.docId ? await prefetchDoc(doc) : null;
+  if (gen !== openGen) return;   // another document was asked for meanwhile
   leaveDoc();
+  // A part studio, an assembly: the domain's own editor draws it in the "cad" view (dochost.ts).  The tabs, the
+  // menu bar and the status bar stay; nothing of the schematic or board editor runs meanwhile.
+  if (isHostedDoc(doc)) {
+    state.doc = doc; state.docId = doc.docId;
+    const url = `/p/${state.project!.projectId}/edit?doc=${doc.docId}`;
+    if (location.pathname + location.search !== url) history.replaceState(null, "", url);
+    const bomOf = doc.docType === "@bom" ? projectPcbs().find((p) => "bom:" + p.key === doc.docId) : undefined;
+    const tabName = doc.docType === "@home" ? "" : bomOf ? `${bomOf.name} BOM` : doc.path.split("/").pop()!.replace(/\.[^.]+$/, "");
+    document.title = `${tabName ? tabName + " — " : ""}${state.project!.name} — Junction`;
+    await openHostedDoc(doc, () => {
+      showView("cad"); document.body.dataset.editor = "cad";   // the chrome's project layout (menu bar, status bar), none of KiCad's panes
+      store.slice("document", { editor: null, docType: null, docId: doc.docId, doc, hasDoc: false, notice: null });
+    }, openDocId);
+    return;
+  }
+  if (state.view === "cad") { showView("editor"); document.title = `${state.project!.name} — Junction`; }
   state.doc = doc; state.docId = doc.docId; bindUndoDoc(doc.docId);
   E.DOC_TYPE = doc.docType;
   E.IU = isSch() ? 1e4 : 1e6;
   E.ITEM_TYPE = isSch() ? "SCH_SYMBOL" : "FOOTPRINT";
   // DRAWING_TOOL::Reset( MODEL_RELOAD ) writes the constraint field from the angle snap mode; eeschema never writes it
   setStatusBar({ mode: "", constraint: isSch() ? "" : boardConstraintMsg() });
-  if (!docNav.lock) { docNav.list.length = docNav.idx + 1; docNav.list.push(doc.docId); docNav.idx = docNav.list.length - 1; }
+  // SCH_NAVIGATE_TOOL::pushToHistory: the forward entries go, a sheet already on top is not pushed again; only sheets are history
+  if (!docNav.lock && doc.docType === "kicad_sch") { docNav.list.length = docNav.idx + 1; if (docNav.list[docNav.list.length - 1] !== doc.docId) docNav.list.push(doc.docId); docNav.idx = docNav.list.length - 1; }
   setupEditorChrome(); publishDocs();
-  const url = `/p/${state.project!.projectId}/edit` + (doc.docType === "footprint" ? `?fp=${encodeURIComponent(doc.docId)}` : state.docs!.length > 1 ? `?doc=${doc.docId}` : "");
+  // the address names the document whenever the project has more than one thing to open
+  const several = state.docs!.length > 1 || !!(boundPcb() && boundPcb()!.dir) || (shellOn() && allDocs().some((d) => isHostedDoc(d)));
+  let url = `/p/${state.project!.projectId}/edit` + (doc.docType === "footprint" ? `?fp=${encodeURIComponent(doc.docId)}` : several ? `?doc=${doc.docId}` : "");
+  // Junction: a Library link's ?block= stays until the design blocks code has placed it (design-blocks.ts)
+  const linked = new URLSearchParams(location.search).get("block"); if (linked) url += (url.includes("?") ? "&" : "?") + "block=" + encodeURIComponent(linked);
   if (location.pathname + location.search !== url) history.replaceState(null, "", url);
+  if (linked) setTimeout(() => window.dispatchEvent(new CustomEvent("kc-block-link")), 0);
   setStatusBar({ message: "" });   // KiCad leaves the message field empty until something reports there
   world.style.width = stage.clientWidth + "px";
   E.viewTouched = false;
@@ -596,6 +897,10 @@ export async function openDoc(doc: DocEntry) {
   // The document itself, drawn here and kept current by the op stream; the
   // desktop-pushed render is only a fallback when the file can't be read.
   let ok = false;
+  // the chrome (React, in the ui bundle) commits this editor's panes and toolbars in a microtask: let it, so the
+  // view placed below fits the stage those leave and the first frame is already the final one
+  await Promise.resolve();
+  if (state.docId !== docId) return;
   // a board or a footprint is drawn and edited by the board tools, which the page no longer runs up front
   const tools = isSch() ? null : ensurePcbTools().catch((e) => { console.warn(e); });
   if (tools && doc.docType === "kicad_pcb") noteBoardOpened(doc.docId, firstDoc(state.docs!, state.project!.docs, null) === doc ? state.project!.projectId : null);
@@ -605,8 +910,8 @@ export async function openDoc(doc: DocEntry) {
     if (own !== null) ok = setDocFromText(own);
     else {
       // the document the page asked for as it arrived (boot.ts), when it is this one; otherwise ask now
-      const early = takeBoot("content", state.project!.projectId);
-      const had = early ? await early : null;
+      const early = pre ? null : takeBoot("content", state.project!.projectId);
+      const had = pre || (early ? await early : null);
       if (tools) await tools;
       if (state.docId !== docId) return;
       let got: { text: string; seq: number; head: number } | null = had && had.docId === docId ? had : null;
@@ -618,13 +923,16 @@ export async function openDoc(doc: DocEntry) {
         // The text is the last stored snapshot, and only a desktop editor stores one: a project edited in the
         // browser or by a script has all of that as edits on top.  They are fetched with the text and applied
         // before the first picture, or the sheet would open as it once was (blank, for a project built here).
-        const late = got.head > got.seq ? await editsSince(docId, got.seq) : null;
+        const late = pre && got === pre ? pre.late : got.head > got.seq ? await editsSince(docId, got.seq) : null;
         if (tools) await tools;
         if (state.docId !== docId) return;
         performance.mark("kc:doc-text");
         ok = setDocFromText(got.text, late ? late.changes : null);
+        if (ok) placeView(docId);   // before the first frame of the new document is painted
         if (ok) { E.loadedText = got.text; E.loadedOpN = E.opN; E.loadedSeq = late ? late.head : got.seq; }
         if (ok && doc.docType === "footprint") onFootprintOpened(got.seq);
+        // OpenProjectFiles' 3D model migration notice: offered on the info bar, nothing rewritten unasked
+        if (ok && wrlOfferApplies(doc.docType, E.history, E.viewOnly)) void offerWrlMigrationOnLoad(toolCtx()).catch((e) => { console.warn(e); });
       }
       // DevTools' Performance panel shows these three (text here, parsed, on screen); scripts/load-timing.mjs reads them
       if (ok) { performance.mark("kc:doc-parsed"); requestAnimationFrame(() => { performance.mark("kc:first-paint"); if (isSch()) preloadPcbToolsWhenIdle(); }); }
@@ -651,9 +959,14 @@ export async function openDoc(doc: DocEntry) {
       setDocNotice(`Nothing to show yet for this ${isSch() ? "sheet" : "board"} — it appears once a desktop editor has the project open in a live session.`);
     }
   }
+  // back where this document was left (the same thing in the middle of the stage, at the same zoom, whatever
+  // the panes around it have done to its size since); a document not seen before is shown whole
+  // (with the project shell, which comes with Mechanical CAD; without it every document opens fitted, as it always did)
+  // (each document keeps its own view, as KiCad's schematic and board windows each keep theirs)
+  const placedAt = ok ? stageSize() : "";
   setTimeout(() => {   // not rAF: a background tab would defer it indefinitely
     if (state.docId !== docId) return;
-    fitView();
+    if (!ok || stageSize() !== placedAt) placeView(docId);   // the panes settled to another size after the first frame
     if (ok && probe) receiveProbe(probe);
   }, 0);
   if (isFpPrivate()) setConn("", "private copy of a board footprint");   // nothing goes over the socket until Save
@@ -732,10 +1045,52 @@ export function selectItemAction(id: string) {
   E.selected = fp; drawSelection(); renderProps(); centerOn(fp.x / E.IU, fp.y / E.IU);
 }
 
-export function openDocId(id: string) { const d = state.docs!.find((x) => x.docId === id); if (d) openDoc(d); }
+/** Open a tab by its id: a document of the project, "home", or a PCB's bill of materials ("bom:<PCB key>"). */
+export function openDocId(id: string) {
+  if (!state.project) return;
+  // no Home and no BOM tab without the shell (Mechanical CAD off): what the project opens on instead
+  if (!shellOn() && (id === HOME_TAB || id.startsWith("bom:"))) { openPlainStart(); return; }
+  if (id === HOME_TAB) { void openDoc(homeDoc()); return; }
+  if (id.startsWith("bom:")) { if (projectPcbs().some((p) => p.key === id.slice(4))) void openDoc(bomDoc(id.slice(4))); return; }
+  const whole = allDocs().find((x) => x.docId === id);
+  if (whole && isHostedDoc(whole)) { void openDoc(whole); return; }
+  // a sheet or a board: of the PCB the editor is on, or of another, which is entered first
+  if (whole && (whole.docType === "kicad_sch" || whole.docType === "kicad_pcb")) {
+    const pcb = pcbOfDoc(projectPcbs(), id);
+    if (pcb && !enterPcb(pcb, id)) return;
+    rootSchematic();
+  }
+  const d = state.docs!.find((x) => x.docId === id);
+  if (d) void openDoc(d);
+}
+
+/**
+ * The project's documents changed under the open project (the document tabs added, renamed or deleted one):
+ * take the new list, and open `open` when it names one.  A document that was open and is gone gives way to the
+ * project's first document.
+ */
+export function setProjectDocs(docs: DocEntry[], open?: string) {
+  if (!state.project) return;
+  applyProjectDocs(docs);
+  const id = state.docId;
+  // the open document as the editor has it now: a sheet or board by its place in its PCB, anything else by its place in the project
+  const cur = id ? state.docs!.find((d) => d.docId === id) || docs.find((d) => d.docId === id) : undefined;
+  if (cur && state.doc && cur.path !== state.doc.path) state.doc = cur;
+  publishDocs();
+  if (open) { openDocId(open); return; }
+  if (!id || cur || id === HOME_TAB || id.startsWith("board:") || id.startsWith("lib:")) return;
+  if (id.startsWith("bom:") && projectPcbs().some((p) => "bom:" + p.key === id)) return;
+  // what was open is gone (somebody deleted it).  A sheet or board gives way to its PCB's first document; in a
+  // project whose PCB is at the root, so does anything else, as it always did; otherwise Home.
+  // Without the shell (Mechanical CAD off) there is no Home to fall back on.
+  const b = boundPcb();
+  if (!shellOn()) { openPlainStart(); return; }
+  const next = b && (state.view === "editor" || !b.dir) ? firstDoc(state.docs!, state.project.docs, null) : null;
+  void openDoc(next || homeDoc());
+}
 
 export function navigateDocs(dir: number) {
-  const i = docNav.idx + dir; if (i < 0 || i >= docNav.list.length) { toast(dir < 0 ? "No previous sheet" : "No next sheet"); return; }
+  const i = docNav.idx + dir; if (i < 0 || i >= docNav.list.length) return;   // CanGoBack / CanGoForward false: KiCad only rings the bell
   docNav.lock = true; docNav.idx = i; try { openDocId(docNav.list[i]); } finally { docNav.lock = false; }
 }
 

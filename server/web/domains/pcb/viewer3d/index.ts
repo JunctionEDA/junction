@@ -8,8 +8,9 @@
 //   KiCadViewer3D.close() / .isOpen() / .current
 //   KiCadViewer3D.embed(host, { wheel? })  → the bare Viewer (setDoc, pose, dispose), no window chrome
 //
-// Package layout: outline (Edge.Cuts → board outlines, drilled holes), textures (the two faces composed
-// from the document's layers with the editor's own 2D painter), bodies (placeholder component bodies), models (the parts' real
+// Package layout: outline (Edge.Cuts → board outlines, drilled holes), layers3d (the board as KiCad's OpenGL
+// renderer builds it: one solid per layer, the barrels, covers and plugs), textures (the faces composed as images, for
+// the mechanical domain's board display), bodies (placeholder component bodies), models (the parts' real
 // 3D models: KiCad's 3D library or the vendor's STEP file, tessellated in a worker),
 // scene (three.js meshes of one board), viewer (renderer, camera, mouse), ui (the window: menus,
 // toolbar, appearance panel, hotkeys), colors (KiCad's 3D defaults), icons.json (KiCad's icons,
@@ -20,7 +21,8 @@ import { arcPoints, assignHoles, boardHoles, boardShape, chainLoops, circlePoint
 import { stencilGeom, textureExtent } from "./textures";
 import { OpenOptions, ViewerWindow, visibilityFromLayers } from "./ui";
 import { gridLines } from "./grid";
-import { DEFAULT_VISIBILITY } from "./scene";
+import { DEFAULT_VISIBILITY, layerMaterial } from "./scene";
+import { DEFAULT_RENDER_OPTIONS, board3D, boardBuilder, layerZPos, nestPolys, polysArea, stack3D } from "./layers3d";
 import { Viewer } from "./viewer";
 import { flattenOcct, footprintModels, modelFit, modelStore, modelTurn, placeMesh, vendorPlaced } from "./models";
 
@@ -30,6 +32,8 @@ export const api = {
   open(opts: OpenOptions): ViewerWindow {
     if (current && !current.closed) { current.focus(); return current; }
     current = new ViewerWindow(opts);
+    // whoever draws more than the board in this window (mech/enclosure.ts) hears of it
+    for (const hook of ((globalThis as unknown as { KiCadViewer3DOpened?: ((win: ViewerWindow) => void)[] }).KiCadViewer3DOpened || [])) { try { hook(current); } catch (e) { console.warn(e); } }
     return current;
   },
   close(): void { if (current) current.close(); current = null; },
@@ -40,7 +44,8 @@ export const api = {
   models: modelStore,
   get current(): ViewerWindow | null { return current && !current.closed ? current : null; },
   /** the pure geometry behind the scene, for the node tests (static/tests/viewer3d.test.js) */
-  geometry: { boardShape, boardHoles, assignHoles, chainLoops, nestLoops, arcPoints, circlePoints, ovalPoints, polyArea, boardBodies, bodyStyle, footprintAttrs, stencilGeom, textureExtent, partSolids, localPads, footprintModels, placeMesh, vendorPlaced, modelFit, modelTurn, flattenOcct, gridLines, visibilityFromLayers, DEFAULT_VISIBILITY },
+  geometry: { boardShape, boardHoles, assignHoles, chainLoops, nestLoops, arcPoints, circlePoints, ovalPoints, polyArea, boardBodies, bodyStyle, footprintAttrs, stencilGeom, textureExtent, partSolids, localPads, footprintModels, placeMesh, vendorPlaced, modelFit, modelTurn, flattenOcct, gridLines, visibilityFromLayers, DEFAULT_VISIBILITY,
+    stack3D, layerZPos, board3D, boardBuilder, nestPolys, polysArea, layerMaterial, DEFAULT_RENDER_OPTIONS },
 };
 
 export type Viewer3DApi = typeof api;

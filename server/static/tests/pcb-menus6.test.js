@@ -214,7 +214,7 @@ test("Attempt Finish (F while routing) walks the head to the ratsnest end and fi
   ctx.setTool("route"); pcb.onPointerDown(ev(), [10, 10], ctx);
   assert.ok(P.state.route, "routing"); assert.equal(pcb.runAction("routerAttemptFinish", ctx), true);
   assert.equal(P.state.route, null, "the route ended");
-  assert.equal(log.commits.length, 1); assert.equal(log.commits[0].label, "Route Track");
+  assert.equal(log.commits.length, 1); assert.equal(log.commits[0].label, "Routing");
   const segs = [...doc.items.values()].filter((it) => it.kind === "segment" && !["t1", "t2", "t3"].includes(it.id));
   const ends = segs.flatMap((s) => [kid(s.node, "start").slice(1), kid(s.node, "end").slice(1)].map((p) => p.join(",")));
   assert.ok(ends.includes("10,10") && ends.includes("30,10"), ends.join(" "));
@@ -288,7 +288,7 @@ test("Shift+S: snapping to the active layer only (KiCad's default) or to all lay
   P.state.snapAllLayers = false; R.setActiveLayer("");
 });
 
-test("Grid Origin...: X / Y in the user's units, Reset zeroes both, OK moves the grid origin (no board change)", () => {
+test("Grid Origin...: X / Y in the user's units, Reset zeroes both, OK moves the grid origin (stored in the board, no undo step)", () => {
   const doc = board(); const { ctx, log } = fakeCtx(doc); const R = K.pcbSizes.state; R.setGridOrigin([12.5, -3]);
   let spec = null; pcb.setForm((sp) => { spec = sp; return true; });
   pcb.runAction("gridOrigin", ctx); pcb.setForm(null);
@@ -297,7 +297,8 @@ test("Grid Origin...: X / Y in the user's units, Reset zeroes both, OK moves the
   assert.deepEqual([spec.fields[0].value, spec.fields[1].value, spec.fields[0].unit], [12.5, -3, "mm"]);
   const vals = {}; spec.change("reset", true, (k, v) => { vals[k] = v; }); assert.deepEqual(vals, { x: 0, y: 0 });
   spec.apply({ x: 25.4, y: 1.27 }); assert.deepEqual(R.gridOrigin, [25.4, 1.27]);
-  assert.equal(log.commits.length, 0);
+  // the origin is saved in the board's (setup), without an undo step ("We can't undo the other grid dialog settings")
+  assert.equal(log.commits.length, 1); assert.deepEqual(log.commits[0].opts, { noUndo: true });
   R.setGridOrigin([0, 0]);
 });
 

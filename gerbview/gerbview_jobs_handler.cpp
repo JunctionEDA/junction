@@ -26,6 +26,8 @@
 #include <jobs/job_gerber_info.h>
 #include <jobs/job_gerber_export_png.h>
 #include <jobs/job_gerber_diff.h>
+#include <jobs/job_gerber_convert_pcb.h>
+#include "gerber_to_board.h"
 #include <cli/exit_codes.h>
 #include <reporter.h>
 #include <base_units.h>
@@ -54,6 +56,74 @@ GERBVIEW_JOBS_HANDLER::GERBVIEW_JOBS_HANDLER( KIWAY* aKiway ) :
               {
                   return true;
               } );
+
+    Register( "gerber_convert_pcb",
+              std::bind( &GERBVIEW_JOBS_HANDLER::JobGerberConvertPcb, this, std::placeholders::_1 ),
+              []( JOB* job, wxWindow* aParent ) -> bool
+              {
+                  return true;
+              } );
+}
+
+
+int GERBVIEW_JOBS_HANDLER::JobGerberConvertPcb( JOB* aJob )
+{
+    JOB_GERBER_CONVERT_PCB* job = dynamic_cast<JOB_GERBER_CONVERT_PCB*>( aJob );
+
+    if( !job || job->m_inputFiles.empty() )
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+
+    GERBER_TO_BOARD_RESULT result;
+    wxString               error;
+    const wxString         output = job->GetConfiguredOutputPath();
+    bool                   ok = ConvertGerbersToBoard( job->m_inputFiles, job->m_netlistFile, job->m_layerOverrides,
+                                                       output, result, &error );
+
+    if( job->m_jsonReport )
+    {
+        nlohmann::json j;
+        j["ok"] = ok;
+        j["output"] = output.ToStdString();
+        j["error"] = error.ToStdString();
+        j["copper_layers"] = result.m_CopperLayers;
+        j["nets"] = result.m_Nets;
+        j["net_conflicts"] = result.m_NetConflicts;
+        j["unplaced_test_points"] = result.m_UnplacedTestPoints;
+        j["files"] = nlohmann::json::array();
+
+        for( const GERBER_TO_BOARD_FILE& f : result.m_Files )
+        {
+            j["files"].push_back( { { "file", f.m_File.ToStdString() },
+                                    { "layer", f.m_Layer.ToStdString() },
+                                    { "message", f.m_Message.ToStdString() } } );
+        }
+
+        if( m_reporter )
+            m_reporter->Report( wxString::FromUTF8( j.dump( 2 ) ), RPT_SEVERITY_INFO );
+    }
+    else if( m_reporter )
+    {
+        for( const GERBER_TO_BOARD_FILE& f : result.m_Files )
+        {
+            m_reporter->Report( wxString::Format( wxS( "%s: %s%s" ), f.m_File,
+                                                  f.m_Layer.IsEmpty() ? wxString( _( "skipped" ) ) : f.m_Layer,
+                                                  f.m_Message.IsEmpty() ? wxString() : wxS( " (" ) + f.m_Message + wxS( ")" ) ),
+                                RPT_SEVERITY_INFO );
+        }
+
+        if( ok )
+        {
+            m_reporter->Report( wxString::Format( _( "Wrote %s: %d copper layers, %d nets" ), output,
+                                                  result.m_CopperLayers, result.m_Nets ),
+                                RPT_SEVERITY_INFO );
+        }
+        else
+        {
+            m_reporter->Report( error, RPT_SEVERITY_ERROR );
+        }
+    }
+
+    return ok ? CLI::EXIT_CODES::OK : CLI::EXIT_CODES::ERR_UNKNOWN;
 }
 
 

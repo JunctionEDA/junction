@@ -18,6 +18,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <crash_log.h>
+#include <common.h>
 #include <confirm.h>
 
 #include <functional>
@@ -27,6 +29,8 @@
 #include <wx/msgdlg.h>
 #include <wx/choicdlg.h>
 #include <wx/crt.h>
+#include <wx/filename.h>
+
 /**
  * Flag to enable confirmation dialog debugging output.
  *
@@ -191,6 +195,11 @@ int OKOrCancelDialog( wxWindow* aParent, const wxString& aWarning, const wxStrin
 // DisplayError should be deprecated, use DisplayErrorMessage instead
 void DisplayError( wxWindow* aParent, const wxString& aText )
 {
+    CRASH_LOG::Breadcrumb( wxS( "message" ), aText );
+
+    if( CRASH_LOG::Unattended() )   // the smoke test: nobody is there to click
+        return;
+
     if( !wxTheApp || !wxTheApp->IsMainLoopRunning() )
     {
         wxLogError( "%s", aText );
@@ -216,6 +225,11 @@ void DisplayError( wxWindow* aParent, const wxString& aText )
 
 void DisplayErrorMessage( wxWindow* aParent, const wxString& aText, const wxString& aExtraInfo )
 {
+    CRASH_LOG::Breadcrumb( wxS( "message" ), aText );
+
+    if( CRASH_LOG::Unattended() )   // the smoke test: nobody is there to click
+        return;
+
     if( !wxTheApp || !wxTheApp->IsMainLoopRunning() )
     {
         wxLogError( "%s %s", aText, aExtraInfo );
@@ -244,6 +258,11 @@ void DisplayErrorMessage( wxWindow* aParent, const wxString& aText, const wxStri
 
 void DisplayInfoMessage( wxWindow* aParent, const wxString& aMessage, const wxString& aExtraInfo )
 {
+    CRASH_LOG::Breadcrumb( wxS( "message" ), aMessage );
+
+    if( CRASH_LOG::Unattended() )   // the smoke test: nobody is there to click
+        return;
+
     if( !wxTheApp || !wxTheApp->GetTopWindow() )
     {
         wxLogTrace( traceConfirm, wxS( "%s %s" ), aMessage, aExtraInfo );
@@ -273,6 +292,11 @@ void DisplayInfoMessage( wxWindow* aParent, const wxString& aMessage, const wxSt
 
 bool IsOK( wxWindow* aParent, const wxString& aMessage )
 {
+    CRASH_LOG::Breadcrumb( wxS( "message" ), aMessage );
+
+    if( CRASH_LOG::Unattended() )   // the smoke test: nobody is there to click
+        return false;
+
     // wxMessageDialog no longer responds correctly to the <ESC> key (on at least OSX and MSW)
     // so we're now using wxRichMessageDialog.
     //
@@ -296,6 +320,23 @@ bool IsOK( wxWindow* aParent, const wxString& aMessage )
 }
 
 
+bool ConfirmAddedExtensionOverwrite( wxWindow* aParent, const wxString& aDialogPath, const wxString& aSavePath )
+{
+    if( !AddedExtensionOverwritesFile( aDialogPath, aSavePath ) )
+        return true;
+
+    wxString msg = wxString::Format( _( "The file '%s' already exists. Overwrite it?" ), aSavePath );
+
+    // OK/Cancel relabelled as in IsOK, since a Yes/No dialog maps Escape to Yes
+    KICAD_MESSAGE_DIALOG dlg( aParent, msg, _( "Confirmation" ),
+                              wxOK | wxCANCEL | wxCANCEL_DEFAULT | wxCENTRE | wxICON_WARNING | wxSTAY_ON_TOP );
+
+    dlg.SetOKCancelLabels( _( "&Yes" ), _( "&No" ) );
+
+    return dlg.ShowModal() == wxID_OK;
+}
+
+
 int SelectSingleOption( wxWindow* aParent, const wxString& aTitle,
                         const wxString& aMessage, const wxArrayString& aOptions )
 {
@@ -306,4 +347,3 @@ int SelectSingleOption( wxWindow* aParent, const wxString& aTitle,
 
     return dlg.GetSelection();
 }
-

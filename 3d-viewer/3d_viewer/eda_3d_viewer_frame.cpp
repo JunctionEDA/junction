@@ -38,6 +38,7 @@
 #include <board.h>
 #include <advanced_config.h>
 #include <bitmaps.h>
+#include <confirm.h>
 #include <board_design_settings.h>
 #include <core/arraydim.h>
 #include <dpi_scaling_common.h>
@@ -102,7 +103,7 @@ EDA_3D_VIEWER_FRAME::EDA_3D_VIEWER_FRAME( KIWAY* aKiway, PCB_BASE_FRAME* aParent
     wxLogTrace( m_logTrace, wxT( "EDA_3D_VIEWER_FRAME::EDA_3D_VIEWER_FRAME %s" ), aTitle );
 
     m_disable_ray_tracing = false;
-    m_aboutTitle = _HKI( "KiCad 3D Viewer" );
+    m_aboutTitle = _HKI( "Junction 3D Viewer" );
 
     // Give it an icon
     wxIcon icon;
@@ -827,6 +828,9 @@ bool EDA_3D_VIEWER_FRAME::getExportFileName( EDA_3D_VIEWER_EXPORT_FORMAT& aForma
         const wxString ext = ( detectedFormat == EDA_3D_VIEWER_EXPORT_FORMAT::JPEG ) ?
                             FILEEXT::JpegFileExtension : FILEEXT::PngFileExtension;
         m_defaultSaveScreenshotFileName.SetExt( ext );
+
+        if( !ConfirmAddedExtensionOverwrite( this, dlg.GetPath(), m_defaultSaveScreenshotFileName.GetFullPath() ) )
+            return false;
     }
 
     // Update the format parameter

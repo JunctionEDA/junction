@@ -49,16 +49,20 @@
 #include <confirm.h>
 #include <reporter.h>
 #include <widgets/kistatusbar.h>
+#include <collab/collab_product.h>
+#include <tool/bug_recorder.h>
+#include <wx/datetime.h>
+#include <wx/filedlg.h>
+#include <wx/stdpaths.h>
+#include <wx/utils.h>
 
-#define URL_GET_INVOLVED wxS( "https://go.kicad.org/contribute/" )
+#define URL_GET_INVOLVED KICAD_COLLAB_PRODUCT_REPO
 #define URL_DONATE wxS( "https://go.kicad.org/app-donate" )
-#define URL_DOCUMENTATION wxS( "https://go.kicad.org/docs/" )
 
 
 /// URL to launch a new issue with pre-populated description
 wxString COMMON_CONTROL::m_bugReportUrl =
-        wxS( "https://gitlab.com/kicad/code/kicad/-/issues/new?issuable_template=bare&issue"
-             "[description]=%s" );
+        wxString( KICAD_COLLAB_PRODUCT_REPO ) + wxS( "/issues/new?body=%s" );
 
 
 /// Issue template to use for reporting bugs (this should not be translated)
@@ -292,73 +296,36 @@ int COMMON_CONTROL::ShowProjectManager( const TOOL_EVENT& aEvent )
 
 int COMMON_CONTROL::ShowHelp( const TOOL_EVENT& aEvent )
 {
-    wxString helpFile;
-    wxString msg;
+    // Help opens Junction's own docs on the web (never KiCad's, which describe a
+    // different product and version).  Each app opens the page that fits it.
+    wxString page;
 
-    // the URL of help files is "https://go.kicad.org/docs/<version>/<language>/<name>/"
-    const wxString baseUrl = URL_DOCUMENTATION + GetMajorMinorVersion() + wxT( "/" )
-                             + Pgm().GetLocale()->GetName().BeforeLast( '_' ) + wxT( "/" );
-
-    /* We have to get document for beginners,
-     * or the full specific doc
-     * if event id is wxID_INDEX, we want the document for beginners.
-     * else the specific doc file (its name is in Kiface().GetHelpFileName())
-     * The document for beginners is the same for all KiCad utilities
-     */
     if( aEvent.IsAction( &ACTIONS::gettingStarted ) )
     {
-        // List of possible names for Getting Started in KiCad
-        const wxChar* names[2] = {
-                wxT( "getting_started_in_kicad" ),
-                wxT( "Getting_Started_in_KiCad" )
-        };
-
-        // Search for "getting_started_in_kicad.html" or "getting_started_in_kicad.pdf"
-        // or "Getting_Started_in_KiCad.html" or "Getting_Started_in_KiCad.pdf"
-        for( auto& name : names )
-        {
-            helpFile = SearchHelpFileFullPath( name );
-
-            if( !helpFile.IsEmpty() )
-                break;
-        }
-
-        if( !helpFile )
-        {
-            msg = wxString::Format( _( "Help file '%s' or\n'%s' could not be found.\n"
-                                       "Do you want to access the KiCad online help?" ),
-                                    names[0], names[1] );
-            KICAD_MESSAGE_DIALOG dlg( nullptr, msg, _( "File Not Found" ),
-                                      wxYES_NO | wxNO_DEFAULT | wxCANCEL );
-
-            if( dlg.ShowModal() != wxID_YES )
-                return -1;
-
-            helpFile = baseUrl + names[0] + wxS( "/" );
-        }
+        page = wxS( "/getting-started/first-project" );
     }
     else
     {
-        wxString base_name = m_frame->help_name();
+        const wxString base_name = m_frame->help_name();
 
-        helpFile = SearchHelpFileFullPath( base_name );
-
-        if( !helpFile )
-        {
-            msg = wxString::Format( _( "Help file '%s' could not be found.\n"
-                                       "Do you want to access the KiCad online help?" ),
-                                    base_name );
-            KICAD_MESSAGE_DIALOG dlg( nullptr, msg, _( "File Not Found" ),
-                                      wxYES_NO | wxNO_DEFAULT | wxCANCEL );
-
-            if( dlg.ShowModal() != wxID_YES )
-                return -1;
-
-            helpFile = baseUrl + base_name + wxS( "/" );
-        }
+        if( base_name == wxS( "eeschema" ) )
+            page = wxS( "/basics/schematic" );
+        else if( base_name == wxS( "pcbnew" ) )
+            page = wxS( "/basics/placement" );
+        else if( base_name == wxS( "kicad" ) )
+            page = wxS( "/getting-started/editor-window" );
     }
 
-    GetAssociatedDocument( m_frame, helpFile, &m_frame->Prj() );
+    const wxString url = wxString( KICAD_COLLAB_PRODUCT_DOCS ) + page;
+
+    if( !wxLaunchDefaultBrowser( url ) )
+    {
+        wxMessageBox( wxString::Format( _( "Could not launch the default browser.\n"
+                                           "%s's documentation is at %s" ),
+                                        KICAD_COLLAB_PRODUCT_NAME, url ),
+                      _( "Help" ), wxOK, m_frame );
+    }
+
     return 0;
 }
 
@@ -384,9 +351,9 @@ int COMMON_CONTROL::GetInvolved( const TOOL_EVENT& aEvent )
     {
         wxString msg;
         msg.Printf( _( "Could not launch the default browser.\n"
-                       "For information on how to help the KiCad project, visit %s" ),
+                       "Junction's source code is at %s" ),
                     URL_GET_INVOLVED );
-        wxMessageBox( msg, _( "Get involved with KiCad" ), wxOK, m_frame );
+        wxMessageBox( msg, _( "Junction on GitHub" ), wxOK, m_frame );
     }
 
     return 0;
@@ -424,6 +391,76 @@ int COMMON_CONTROL::ReportBug( const TOOL_EVENT& aEvent )
 
     wxLaunchDefaultBrowser( url_string );
 
+    return 0;
+}
+
+
+int COMMON_CONTROL::RecordBugReport( const TOOL_EVENT& aEvent )
+{
+    BUG_RECORDER& rec = BUG_RECORDER::Get();
+
+    if( !rec.IsRecording() )
+    {
+        rec.Start( m_frame );
+
+        if( !rec.IsRecording() )
+        {
+            DisplayErrorMessage( m_frame, _( "The screen could not be recorded on this system." ) );
+            return 0;
+        }
+
+        if( m_frame->GetStatusBar() )
+            m_frame->SetStatusText( _( "Recording this window for a bug report. Choose Help > Record Screen for Bug "
+                                       "Report again to stop." ) );
+        return 0;
+    }
+
+    rec.Stop();
+
+    if( m_frame->GetStatusBar() )
+        m_frame->SetStatusText( wxEmptyString );
+
+    wxFileName fn( wxStandardPaths::Get().GetDocumentsDir(),
+                   wxDateTime::Now().Format( wxS( "junction-bug-%Y%m%d-%H%M%S" ) ), wxS( "gif" ) );
+    wxFileDialog dlg( m_frame, _( "Save Screen Recording" ), fn.GetPath(), fn.GetFullName(),
+                      _( "GIF files (*.gif)|*.gif" ), wxFD_SAVE | wxFD_OVERWRITE_PROMPT );
+
+    if( dlg.ShowModal() != wxID_OK )
+    {
+        rec.Clear();
+        return 0;
+    }
+
+    wxString error;
+    bool     saved;
+
+    {
+        wxBusyCursor busy;
+        saved = rec.SaveGif( dlg.GetPath(), error );
+    }
+
+    rec.Clear();
+
+    if( !saved )
+    {
+        DisplayErrorMessage( m_frame, error );
+        return 0;
+    }
+
+    // the issue opens with the version text and a note to drop the recording in (a browser page cannot be handed
+    // a file); the folder opens beside it so the file is one drag away
+    wxString version = GetVersionInfoData( m_frame->GetUntranslatedAboutTitle(), false, true );
+    wxString message;
+    message.Printf( m_bugReportTemplate, version );
+    message << wxS( "\n\nScreen recording: drag " ) << wxFileName( dlg.GetPath() ).GetFullName()
+            << wxS( " here.\n" );
+
+    KICAD_CURL_EASY kcurl;
+    wxString        url_string;
+    url_string.Printf( m_bugReportUrl, kcurl.Escape( std::string( message.utf8_str() ) ) );
+
+    wxLaunchDefaultBrowser( url_string );
+    wxLaunchDefaultApplication( wxFileName( dlg.GetPath() ).GetPath() );
     return 0;
 }
 
@@ -489,6 +526,7 @@ void COMMON_CONTROL::setTransitions()
     Go( &COMMON_CONTROL::GetInvolved,        ACTIONS::getInvolved.MakeEvent() );
     Go( &COMMON_CONTROL::Donate,             ACTIONS::donate.MakeEvent() );
     Go( &COMMON_CONTROL::ReportBug,          ACTIONS::reportBug.MakeEvent() );
+    Go( &COMMON_CONTROL::RecordBugReport,    BUG_RECORDER_ACTIONS::recordBugReport.MakeEvent() );
     Go( &COMMON_CONTROL::About,              ACTIONS::about.MakeEvent() );
     Go( &COMMON_CONTROL::ReloadPlugins,      ACTIONS::pluginsReload.MakeEvent() );
     Go( &COMMON_CONTROL::ShowPluginFolder,   ACTIONS::pluginsShowFolder.MakeEvent() );

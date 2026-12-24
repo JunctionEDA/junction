@@ -25,6 +25,7 @@
 #include <eda_draw_frame.h>
 #include <title_block.h>
 #include <build_version.h>
+#include <collab/collab_product.h>
 #include <settings/color_settings.h>
 #include <drawing_sheet/ds_draw_item.h>
 #include <gal/graphics_abstraction_layer.h>
@@ -37,7 +38,8 @@
 
 using namespace KIGFX;
 
-static const wxString productName = wxT( "KiCad E.D.A." );
+// The title block names the product that drew the sheet: "Junction 2.4.1".
+static const wxString productName = KICAD_COLLAB_PRODUCT_NAME;
 
 DS_RENDER_SETTINGS::DS_RENDER_SETTINGS()
 {
@@ -118,7 +120,8 @@ wxString DS_DRAW_ITEM_LIST::BuildFullText( const wxString& aTextbase )
 
                 if( token->IsSameAs( wxT( "KICAD_VERSION" ) ) && PgmOrNull() )
                 {
-                    *token = wxString::Format( wxT( "%s %s" ), productName, GetBaseVersion() );
+                    *token = wxString::Format( wxT( "%s %s" ), productName,
+                                               wxString( KICAD_COLLAB_PRODUCT_VERSION ) );
                     tokenUpdated = true;
                 }
                 else if( token->IsSameAs( wxT( "#" ) ) )
@@ -200,20 +203,25 @@ wxString DS_DRAW_ITEM_LIST::BuildFullText( const wxString& aTextbase )
                     tokenUpdated = true;
                 }
 
+                std::function<bool( wxString* )> projectResolver = [&]( wxString* aToken ) -> bool
+                {
+                    return m_project && m_project->TextVarResolver( aToken );
+                };
+
                 if( tokenUpdated )
                 {
-                    std::function<bool( wxString* )> projectResolver = [&]( wxString* aToken ) -> bool
-                    {
-                        return m_project && m_project->TextVarResolver( aToken );
-                    };
-
                     int depth = 0;
                     *token = ResolveTextVars( *token, &projectResolver, depth );
                     return true;
                 }
 
+                // A project variable may itself use other variables (KiCad #25426).
                 if( m_project && m_project->TextVarResolver( token ) )
+                {
+                    int depth = 0;
+                    *token = ResolveTextVars( *token, &projectResolver, depth );
                     return true;
+                }
 
                 return false;
             };

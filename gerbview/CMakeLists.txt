@@ -76,6 +76,7 @@ set( GERBVIEW_SRCS
     gerber_to_polyset.cpp
     gerber_diff.cpp
     gerber_to_png.cpp
+    gerber_to_board.cpp
     gerbview_jobs_handler.cpp
     )
 

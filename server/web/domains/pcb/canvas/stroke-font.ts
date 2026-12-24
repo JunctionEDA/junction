@@ -6,6 +6,7 @@
 // in "unit" space — glyph size 1, baseline at y = 0, Y down — and cached; drawing scales it by the
 // text size, so the pen is the only thing that depends on the item.
 import { NEWSTROKE_RANGES } from "./newstroke-data";
+import { onStrokeFontExt, requestStrokeFontExt, strokeFontExt } from "./newstroke-ext-hook";
 
 const STROKE_FONT_SCALE = 1 / 21;      // stroke_font.cpp
 const FONT_OFFSET = -8;
@@ -41,12 +42,38 @@ function decode(code: string): StrokeGlyph {
   return { adv: endX - startX, strokes };
 }
 
-/** The glyph of a code point, or null when the font has none (KiCad then draws '?'). */
+/** The last code point of KiCad's table (newstroke_font[] holds U+0020..U+FFEE, STROKE_FONT::loadNewStrokeFont). */
+export const NEWSTROKE_LAST = 0xffee;
+const inBase = (cp: number): boolean => NEWSTROKE_RANGES.some(([a, b]) => cp >= a && cp <= b);
+/** Lookups of a code point the extension table holds made before it arrived (geom.ts lays such text out again). */
+let extMisses = 0;
+export function strokeExtMisses(): number { return extMisses; }
+
+/** The code string of a code point from the extension table (newstroke-ext-data.ts): its run's glyph, else the box. */
+function extCode(cp: number): string | null {
+  const ext = strokeFontExt();
+  if (!ext) return null;
+  if (cp < ext.first || cp > ext.last) return null;
+  for (const [a, gs] of ext.runs) if (cp >= a && cp < a + gs.length) return gs[cp - a];
+  return ext.box;
+}
+
+/**
+ * The glyph of a code point, or null when the font has none (KiCad then draws '?').  A code point of the table
+ * outside the base ranges comes from the extension table (static/dist/newstroke-ext.js): until it is on the page the
+ * lookup asks for it and answers null without caching, and once it arrives every cached glyph and line is dropped.
+ */
 export function strokeGlyph(cp: number): StrokeGlyph | null {
   let g = GLYPHS.get(cp);
   if (g !== undefined) return g;
   g = null;
-  for (const [a, b, table] of NEWSTROKE_RANGES) if (cp >= a && cp <= b) { const code = table[cp - a]; if (code && code.length >= 2) g = decode(code); break; }
+  if (inBase(cp)) {
+    for (const [a, b, table] of NEWSTROKE_RANGES) if (cp >= a && cp <= b) { const code = table[cp - a]; if (code && code.length >= 2) g = decode(code); break; }
+  } else if (cp >= 0x20 && cp <= NEWSTROKE_LAST) {
+    const code = extCode(cp);
+    if (code === null) { extMisses++; requestStrokeFontExt(); return null; }
+    if (code.length >= 2) g = decode(code);
+  }
   GLYPHS.set(cp, g);
   return g;
 }
@@ -64,12 +91,14 @@ export interface MarkupNode { kind: "" | "~" | "_" | "^"; text: string; children
 export function parseStrokeMarkup(s: string): MarkupNode {
   const root: MarkupNode = { kind: "", text: "", children: [] };
   if (s.indexOf("{") < 0) { if (s) root.children.push({ kind: "", text: s, children: [] }); return root; }
-  // find the matching close brace for the group opened at `open` (index of '{'), or -1
+  // find the matching close brace for the group opened at `open` (index of '{'), or -1; inside a group an escape
+  // sequence "{identifier}" is one piece (markup_parser.h anyStringWithinBraces), so `_{a{b}c}` and `~{${VAR}}` hold
   const closeOf = (open: number): number => {
     let depth = 0;
     for (let i = open; i < s.length; i++) {
       const c = s[i];
       if (c === "{" && i > 0 && (s[i - 1] === "~" || s[i - 1] === "_" || s[i - 1] === "^" || i === open)) depth++;
+      else if (c === "{") { const m = /^\{[A-Za-z_][A-Za-z0-9_]*\}/.exec(s.slice(i, i + 256)); if (m) i += m[0].length - 1; }
       else if (c === "}") { depth--; if (depth === 0) return i; }
     }
     return -1;
@@ -111,6 +140,8 @@ export interface StrokeLine {
 
 const LINES = new Map<string, StrokeLine>();
 const LINE_CACHE_MAX = 6000;
+// the extension table arrived: what was laid out with '?' in place of its glyphs is laid out again
+onStrokeFontExt(() => { GLYPHS.clear(); LINES.clear(); });
 
 function layout(text: string, italic: boolean): StrokeLine {
   const strokes: number[][] = []; const tilt = italic ? ITALIC_TILT : 0;
@@ -223,8 +254,9 @@ export function drawStrokeText(ctx: StrokeCtx, base: number[], t: StrokeTextSpec
   const ox = o[0], oy = o[1] + (t.dy || 0) / sy;
   const a = -(t.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), mx = t.mirror ? -1 : 1;
   // device = base · T(x, y) · Rot(a) · MirrorX · Scale(sx, sy) · T(ox, oy)
-  const m0 = base[0] * c * mx * sx, m1 = base[3] * sn * mx * sx, m2 = -base[0] * sn * sy, m3 = base[3] * c * sy;
-  const e = base[0] * t.x + base[4], f = base[3] * t.y + base[5];
+  // (base may turn as well as scale: the board view's rotation)
+  const m0 = (base[0] * c + base[2] * sn) * mx * sx, m1 = (base[1] * c + base[3] * sn) * mx * sx, m2 = (base[2] * c - base[0] * sn) * sy, m3 = (base[3] * c - base[1] * sn) * sy;
+  const e = base[0] * t.x + base[2] * t.y + base[4], f = base[1] * t.x + base[3] * t.y + base[5];
   ctx.strokeStyle = color; ctx.lineCap = "round"; ctx.lineJoin = "round";
   if (Math.abs(sx - sy) < 1e-9) {
     ctx.setTransform(m0, m1, m2, m3, e + m0 * ox + m2 * oy, f + m1 * ox + m3 * oy);
@@ -258,26 +290,56 @@ export function drawStrokeText(ctx: StrokeCtx, base: number[], t: StrokeTextSpec
   ctx.setTransform(base[0], base[1], base[2], base[3], base[4], base[5]);
 }
 
+/** A markup node's source text again ("~{A_{1}}"). */
+const markupSource = (n: MarkupNode): string => (n.kind ? n.kind + "{" + n.text + n.children.map(markupSource).join("") + "}" : n.text);
 /**
- * FONT::LinebreakText: word-wrap a (possibly multi-line) string to a column.  Words are split at spaces; a
- * line breaks before the word that would pass `colWidth − thickness`, and the spaces at the break are dropped.
- * A single word wider than the column is left whole, as in KiCad.
+ * FONT::wordbreakMarkup (common/font/font.cpp:496-617, 638-649): the words of one line with their advance widths.  A
+ * marked-up run (~{…}, _{…}, ^{…}) is one word whatever spaces it holds; plain text is split after each space
+ * (wxStringTokenizer with wxTOKEN_RET_DELIMS, measured without the trailing space); a run glued to the word before it
+ * (that word does not end in a space) joins that word.
+ */
+function wordbreakMarkup(line: string, sizeX: number, italic?: boolean): [string, number][] {
+  const adv = (t: string): number => (t ? strokeLine(t, italic).advance * sizeX : 0);
+  const runs: [string, number][] = [];
+  for (const c of parseStrokeMarkup(line).children) {
+    if (c.kind) { const w = markupSource(c); runs.push([w, adv(w)]); continue; }
+    let tok = "";
+    const push = (t: string): void => { const chars = t.replace(/\s+$/, ""); runs.push([t, adv(chars || t)]); };
+    for (const ch of c.text) { tok += ch; if (ch === " ") { push(tok); tok = ""; } }
+    if (tok) push(tok);
+  }
+  const words: [string, number][] = [];
+  for (const [run, w] of runs) {
+    if (words.length && !words[words.length - 1][0].endsWith(" ")) { words[words.length - 1][0] += run; words[words.length - 1][1] += w; }
+    else words.push([run, w]);
+  }
+  return words;
+}
+
+/**
+ * FONT::LinebreakText (common/font/font.cpp:619-713): word-wrap a (possibly multi-line) string to a column.  A line
+ * breaks before the word that would pass `colWidth − thickness` when spaces precede it, and the spaces at the break
+ * are dropped; a single word wider than the column is left whole; markup runs are never split.
  */
 export function linebreakText(text: string, colWidth: number, sizeX: number, thickness: number, italic?: boolean): string {
   if (!(colWidth > 0) || !text) return text;
-  const space = (strokeGlyph(32) as StrokeGlyph).adv * sizeX;
+  const spaceWidth = strokeLine(" ", italic).advance * sizeX;
   const out: string[] = [];
   for (const src of text.split("\n")) {
-    let cur = "", width = 0, pending = 0;
-    for (const tok of src.split(/( )/)) {
-      if (tok === "") continue;
-      if (tok === " ") { pending++; continue; }
-      const w = (strokeLine(tok, italic).width + INTER_CHAR) * sizeX;   // the cursor advance of the word
-      if (pending > 0 && width + pending * space + w > colWidth - thickness) { out.push(cur); cur = tok; width = w; }
-      else { cur += " ".repeat(pending) + tok; width += pending * space + w; }
-      pending = 0;
+    let line = "", lineWidth = 0, pending = "", bury = false;
+    for (const [word, wordWidth] of wordbreakMarkup(src, sizeX, italic)) {
+      let pendingWidth = pending.length * spaceWidth;
+      if (lineWidth + pendingWidth + wordWidth > colWidth - thickness && pending.length > 0) {
+        line += "\n"; lineWidth = 0; pending = ""; pendingWidth = 0; bury = true;
+      }
+      if (word === " ") { pending += word; continue; }
+      if (bury) bury = false;
+      else { line += pending; lineWidth += pendingWidth; }
+      if (word.endsWith(" ")) { line += word.slice(0, -1); pending = " "; }
+      else { line += word; pending = ""; }
+      lineWidth += wordWidth;
     }
-    out.push(cur);
+    out.push(line);
   }
   return out.join("\n");
 }

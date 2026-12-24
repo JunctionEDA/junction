@@ -301,6 +301,22 @@ public:
 
     /// Activation of the Push and Shove settings dialogs
     static TOOL_ACTION routerSettingsDialog;
+
+    // Junction's route planners (pcbnew/analysis/route_plans_tool.cpp; the web editor's Route menu)
+    static TOOL_ACTION autoroute;
+    static TOOL_ACTION fanoutBga;
+    static TOOL_ACTION routePlanner;
+    static TOOL_ACTION mainPathView;
+    static TOOL_ACTION retraceSelected;
+    static TOOL_ACTION assignNetTool;
+    static TOOL_ACTION sketchRoute;
+    static TOOL_ACTION routeBus;
+    static TOOL_ACTION sketchPlace;
+    static TOOL_ACTION activeRoute;
+    static TOOL_ACTION activeRouteGuide;
+    static TOOL_ACTION activeRouteSettings;
+    static TOOL_ACTION routeMultiple;
+    static TOOL_ACTION tuneMatchGroup;
     static TOOL_ACTION routerDiffPairDialog;
 
     /// Actions to enable switching modes via hotkey assignments
@@ -535,6 +551,9 @@ public:
     // Create a new footprint using the Footprint Wizard
     static TOOL_ACTION createFootprint;
 
+    // Create a footprint (and its symbol) from a datasheet
+    static TOOL_ACTION createFootprintFromDatasheet;
+
     static TOOL_ACTION editFootprint;
     static TOOL_ACTION duplicateFootprint;
     static TOOL_ACTION renameFootprint;
@@ -618,6 +637,34 @@ public:
     static TOOL_ACTION drillSetOrigin;
     static TOOL_ACTION showEeschema;
     static TOOL_ACTION boardStatistics;
+    static TOOL_ACTION signalIntegrity;
+    static TOOL_ACTION powerIntegrity;
+    static TOOL_ACTION thermalMap;
+    static TOOL_ACTION thermal3d;
+    static TOOL_ACTION emSimulation;
+    static TOOL_ACTION manufacturingChecks;
+    static TOOL_ACTION clearanceMatrix;
+    static TOOL_ACTION offGridItems;
+    static TOOL_ACTION alignToGrid;
+    static TOOL_ACTION reliabilityAnalysis;
+    static TOOL_ACTION designRuleSets;
+    static TOOL_ACTION libraryDrift;
+    static TOOL_ACTION toggleLiveDrc;
+    static TOOL_ACTION printedElectronics;
+    static TOOL_ACTION constraintManager;
+    static TOOL_ACTION requirements;
+    static TOOL_ACTION bodyClearance;
+    static TOOL_ACTION arInspect;
+    static TOOL_ACTION testpointManager;
+    static TOOL_ACTION enclosureFromBoard;
+    static TOOL_ACTION reuseLayout;
+    static TOOL_ACTION layoutCandidates;
+    static TOOL_ACTION panelize;
+    static TOOL_ACTION alignHolesToCentres;
+    static TOOL_ACTION optimizeSwaps;
+    static TOOL_ACTION autoplaceFootprints;
+    static TOOL_ACTION vendorBom;
+    static TOOL_ACTION vendorLibraries;
     static TOOL_ACTION boardReannotate;
     static TOOL_ACTION repairBoard;
     static TOOL_ACTION repairFootprint;
@@ -634,6 +681,7 @@ public:
     static TOOL_ACTION compareBoardWithHistory;
     static TOOL_ACTION showFootprintAssociations;
     static TOOL_ACTION collect3DModels;
+    static TOOL_ACTION extract3DModels;
 
     // Appearance controls
     static TOOL_ACTION clearHighlight;          // Turns off highlight and resets previous highlight

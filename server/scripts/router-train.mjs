@@ -117,4 +117,12 @@ if (write) {
   const file = path.join(here, "..", "web", "domains", "pcb", "router", "weights.ts"); let text = fs.readFileSync(file, "utf8");
   const block = `// <trained>\nexport const TRAINED: Weights = ${JSON.stringify(W)};\nexport const PROVENANCE: Provenance = ${JSON.stringify({ boards, fitted: new Date().toISOString().slice(0, 10), agreement: r2(agree) }, null, 2)};\n// </trained>`;
   text = text.replace(/\/\/ <trained>[\s\S]*\/\/ <\/trained>/, block); fs.writeFileSync(file, text); console.log("wrote", file);
+  // the shared C++ router (pcbnew/analysis/autoroute, the desktop's and the board engine's) carries the same numbers
+  const ar = path.join(here, "..", "..", "pcbnew", "analysis", "autoroute");
+  const cpp = path.join(ar, "ar_grid.cpp"), hdr = path.join(ar, "ar_grid.h");
+  const wl = "    " + Object.entries(W).map(([k, v]) => `w.${k} = ${v};`).join(" ");
+  fs.writeFileSync(cpp, fs.readFileSync(cpp, "utf8").replace(/(\/\/ <trained>[^\n]*\n)[\s\S]*?(\n\s*\/\/ <\/trained>)/, `$1${wl}$2`));
+  const conns = boards.reduce((a, b) => a + b.connections, 0);
+  fs.writeFileSync(hdr, fs.readFileSync(hdr, "utf8").replace(/(\/\/ <provenance>[^\n]*\n)[\s\S]*?(\n\/\/ <\/provenance>)/, `$1constexpr int PROVENANCE_BOARDS = ${boards.length}, PROVENANCE_CONNECTIONS = ${conns};$2`));
+  console.log("wrote", cpp, hdr);
 }

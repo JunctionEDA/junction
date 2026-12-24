@@ -8,6 +8,10 @@ import { api, ApiError, type Library, type LibraryItem, type LibrarySummary, typ
 import { drawFootprint, drawSymbol } from "./preview";
 import { canPlace, placePart } from "./place";
 import { assignChanges, collect, fullCsv, jlcCsv, priceAt, totals, type BomLine } from "./bom";
+import { fillLifecycles, lifecycleOf, partHealth, riskCounts, riskText } from "./lifecycle";
+import { alternateQuery, bomChecks, choiceText, parseChoices, rankAlternates, switchFields, CHOICES_FIELD, type BomCheck } from "./bom-checks";
+
+const LIFE_HINT: Record<string, string> = { obsolete: "no longer made, pick another part", lastbuy: "end of life, pick another part", nrnd: "not recommended for new designs", discontinued: "this vendor no longer stocks it" };
 import "../../../shared/components/kselect";   // <k-select>, the themed drop-down these use in place of <select>
 import { closeMark, kicadIcon } from "../../../shared/components/kicon-dom";
 
@@ -35,6 +39,7 @@ const CSS = `
 .kp-tab{background:transparent;border:1px solid transparent;border-bottom:0;border-radius:var(--r-3) var(--r-3) 0 0;padding:5px 12px;cursor:pointer;color:var(--ink-2);margin-bottom:-1px}
 .kp-tab:hover{color:var(--ink)}
 .kp-tab.on{background:var(--paper);border-color:var(--line);color:var(--ink)}
+.kp-recent-head{display:flex;align-items:center;gap:4px;padding:6px 8px}
 .kp-x{margin-left:auto;background:transparent;border:0;font-size:18px;line-height:1;padding:2px 8px 8px;cursor:pointer;color:var(--ink-2)}
 .kp-x:hover{color:var(--ink)}
 .kp-body{flex:1;min-height:0;display:flex;background:var(--paper)}
@@ -52,7 +57,7 @@ const CSS = `
 .kp-list{flex:1;min-height:0;overflow:auto}
 .kp-table{width:100%;border-collapse:collapse;font-size:12px}
 .kp-table th{position:sticky;top:0;background:var(--bench);text-align:left;font-weight:500;color:var(--ink-2);padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap;z-index:1}
-.kp-table td{padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.kp-table td{padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
 .kp-table tr.kp-row{cursor:pointer}
 .kp-table tr.kp-row:hover td{background:var(--sel-soft)}
 .kp-table tr.kp-row.on td{background:var(--sel)}
@@ -61,7 +66,7 @@ const CSS = `
 .kp-mono{font-family:var(--mono,ui-monospace,monospace)}
 .kp-num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .kp-desc{color:var(--ink-2);max-width:340px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.kp-badge{display:inline-block;border-radius:var(--r-1);padding:0 5px;font-size:11px;line-height:17px;border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
+.kp-badge{display:inline-block;vertical-align:middle;border-radius:var(--r-1);padding:0 5px;font-size:11px;line-height:15px;border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
 .kp-badge.lcsc,.kp-badge.mouser,.kp-badge.farnell{border-color:var(--blue);color:var(--blue)}.kp-badge.digikey{border-color:var(--copper);color:var(--copper)}
 .kp-badge.basic{border-color:var(--wire);color:var(--wire)}.kp-badge.preferred{border-color:var(--teal);color:var(--teal)}
 .kp-badge.warn{border-color:var(--warn);color:var(--warn)}
@@ -143,12 +148,16 @@ class PartsDialog {
   private vendors: Vendor[] = []; private libs: LibrarySummary[] = [];
   // search
   private q = ""; private vendor = "all"; private results: PartInfo[] | null = null; private searchErrors: { vendor: string; message: string }[] = []; private searching = false; private searchSeq = 0;
+  // the parts this person placed lately (web and desktop), listed until a search runs
+  private recent: PartInfo[] | null = null;
   // the part shown in the side pane
   private sel: { vendor: string; id: string; lib?: string } | null = null; private part: Part | null = null; private partErr = ""; private partLoading = false; private partSeq = 0;
   // libraries
   private lib: Library | null = null; private libBusy = ""; private libNote = "";
   // the bill of materials of the open document, and the line a search is looking for a part for
   private bom: BomLine[] | null = null; private boards = 1; private bomSheets = 1; private assign: { ids: string[]; refs: string[] } | null = null;
+  // ActiveBOM-style checks and a line's alternates (bom-checks.ts)
+  private showChecks = true; private alts: { line: BomLine; rows: (PartInfo & { why: string; unit: number | null })[] | null; err: string; busy: string } | null = null;
   // an open drop-down list takes the first Escape
   private onKey = (ev: KeyboardEvent) => {
     if (ev.key === "Escape" && !ev.defaultPrevented && !document.querySelector(".kp-ask") && !(ev.target as HTMLElement | null)?.closest?.("[data-popup-open]")) { ev.stopPropagation(); this.close(); return; }
@@ -206,10 +215,23 @@ class PartsDialog {
       const [vendors, libs] = await Promise.all([api.vendors(), api.libraries(this.projectId())]);
       this.vendors = vendors; this.libs = libs; this.render();
       if (this.q && this.tab === "search") void this.search();
+      else void this.loadRecent();
       if (this.tab === "libraries" && !this.lib && this.libs.length) void this.openLibrary(this.libs[0].id);
       if (this.tab === "bom") void this.loadBom();
-    } catch (e) { this.bodyEl.replaceChildren(h("div", { class: "kp-empty", style: "flex:1" }, h("b", null, errText(e)), e instanceof ApiError && e.status === 401 ? h("p", null, h("a", { class: "kp-btn primary", href: `/auth/github/login?next=${encodeURIComponent(location.pathname)}` }, "Sign in with GitHub")) : null)); }
+    } catch (e) { this.bodyEl.replaceChildren(h("div", { class: "kp-empty", style: "flex:1" }, h("b", null, errText(e)), e instanceof ApiError && e.status === 401 ? h("p", null, h("a", { class: "kp-btn primary", href: `/signin?next=${encodeURIComponent(location.pathname)}` }, "Sign in")) : null)); }
   }
+
+  private async loadRecent() {
+    try { this.recent = await api.recent(); } catch { this.recent = []; }
+    if (this.tab === "search" && !this.results && !this.searching) this.render();
+  }
+
+  private async forgetRecent(vendor?: string, id?: string) {
+    try { await api.forgetRecent(vendor, id); } catch { /* the list is a convenience */ }
+    void this.loadRecent();
+  }
+
+  private recentRows() { return (this.recent || []).map((r) => ({ key: r.vendor + "\n" + r.vendor_id, vendor: r.vendor, vendor_name: r.vendor_name, vendor_id: r.vendor_id, mpn: r.mpn, manufacturer: r.manufacturer, description: r.description, package: r.package, stock: r.stock, prices: r.prices || [], assembly: r.assembly })); }
 
   private setTab(t: Tab) {
     this.tab = t; this.sel = null; this.part = null; this.partErr = "";
@@ -258,7 +280,7 @@ class PartsDialog {
 
   private renderSearch(): HTMLElement {
     const input = h("input", { type: "text", id: "kp-q", placeholder: "Part number, value or keywords — e.g. STM32F103C8T6, 10k 0603, C8734", value: this.q, style: "flex:1", spellcheck: "false", autocomplete: "off",
-      oninput: (ev: Event) => { this.q = (ev.target as HTMLInputElement).value; },
+      oninput: (ev: Event) => { this.q = (ev.target as HTMLInputElement).value; if (!this.q.trim() && this.results && !this.searching) { this.results = null; this.searchErrors = []; this.render(); } },
       onkeydown: (ev: KeyboardEvent) => { if (ev.key === "Enter") void this.search(); else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); this.step(ev.key === "ArrowDown" ? 1 : -1); } } });
     const sel = h("k-select", { id: "kp-vendor", title: "Where to search", onchange: (ev: Event) => { this.vendor = (ev.target as HTMLSelectElement).value; if (this.q.trim().length >= 2) void this.search(); } },
       h("option", { value: "all" }, "All vendors"),
@@ -268,6 +290,10 @@ class PartsDialog {
     const notes: Node[] = this.searchErrors.map((e) => h("div", { class: "kp-note err" }, e.message));
     let list: HTMLElement;
     if (this.searching) list = h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Searching…");
+    else if (!this.results && this.recent && this.recent.length) list = h("div", { id: "kp-recent" },
+      h("div", { class: "kp-recent-head" }, h("b", null, "Recently used"), h("span", { style: "color:var(--ink-2)" }, " — the parts you placed lately, here or in the desktop app"),
+        h("button", { class: "kp-btn sm", type: "button", id: "kp-recent-clear", style: "margin-left:auto", title: "Forget every part in this list", onclick: () => void this.forgetRecent() }, "Clear")),
+      this.partsTable(this.recentRows(), null));
     else if (!this.results) list = h("div", { class: "kp-empty" }, h("b", null, "Find a part by number, value or description."), h("p", null, "LCSC parts come with a symbol, a footprint and a 3D model. Mouser and DigiKey parts use the drawings of the matching LCSC listing."));
     else if (!this.results.length) list = h("div", { class: "kp-empty" }, this.searchErrors.length ? "No results." : h("b", null, `Nothing found for “${this.q.trim()}”.`));
     else list = this.partsTable(this.results.map((r) => ({ key: r.vendor + "\n" + r.vendor_id, vendor: r.vendor, vendor_name: r.vendor_name, vendor_id: r.vendor_id, mpn: r.mpn, manufacturer: r.manufacturer, description: r.description, package: r.package, stock: r.stock, prices: r.prices, assembly: r.assembly })), null);
@@ -296,7 +322,7 @@ class PartsDialog {
   }
 
   private step(d: number) {
-    const rows = this.tab === "search" ? (this.results || []).map((r) => [r.vendor, r.vendor_id]) : this.lib ? this.lib.items.map((i) => [i.vendor, i.vendor_id]) : [];
+    const rows = this.tab === "search" ? (this.results || this.recent || []).map((r) => [r.vendor, r.vendor_id]) : this.lib ? this.lib.items.map((i) => [i.vendor, i.vendor_id]) : [];
     if (!rows.length) return;
     const i = this.sel ? rows.findIndex((r) => r[0] === this.sel!.vendor && r[1] === this.sel!.id) : -1;
     const n = Math.max(0, Math.min(rows.length - 1, i + d));
@@ -319,7 +345,8 @@ class PartsDialog {
     fact("Stock" + at, p.stock === null ? "" : stockText(p.stock));
     if (p.prices.length) fact("Price" + at, p.prices.slice(0, 5).map((b) => h("div", null, `${b.qty.toLocaleString("en-US")}+  ${money(b.price, b.currency)}`)));
     fact("Category", p.category);
-    fact("Lifecycle", p.lifecycle);
+    { const hl = partHealth(p, 1); const lc = lifecycleOf(p.lifecycle);
+      fact("Lifecycle", p.lifecycle ? (hl.severity === "bad" || hl.severity === "warn") && lc !== "active" ? h("span", { "data-k": "lifecycleWarning", style: `color:${hl.severity === "bad" ? "var(--err)" : "var(--warn)"}` }, `${p.lifecycle}: ${LIFE_HINT[lc] || "check before using it in a new design"}`) : p.lifecycle : ""); }
     for (const [k, v] of Object.entries(p.attributes || {}).slice(0, 10)) fact(k, v);
     const useLcsc = h("a", { href: "#", onclick: (ev: Event) => { ev.preventDefault(); void this.relink(); } }, "Use an LCSC part's drawings instead");
     if (cad && cad.source.vendor === "kicad") fact("Drawings", ["KiCad standard library, matched by package", cad.symbol && cad.symbol.generic ? ". The symbol is a plain box with numbered pins: check it against the datasheet. " : ". ", useLcsc]);
@@ -369,9 +396,10 @@ class PartsDialog {
   private async search() {
     const q = this.q.trim();
     if (q.length < 2) { this.searchErrors = [{ vendor: "", message: "Type at least two characters to search." }]; this.results = null; this.render(); return; }
-    const seq = ++this.searchSeq; this.searching = true; this.searchErrors = []; this.render();
+    // the results of the old text go at once: they no longer match what was asked
+    const seq = ++this.searchSeq; this.searching = true; this.searchErrors = []; this.results = []; this.render();
     try {
-      const r = await api.search(q, this.vendor); if (seq !== this.searchSeq) return;
+      const r = await api.search(q, this.vendor, { drawn: true }); if (seq !== this.searchSeq) return;
       this.results = r.results; this.searchErrors = r.errors.filter((e) => e.code !== "vendor_not_configured" || this.vendor !== "all");
       this.searching = false; this.render();
       if (r.results.length === 1) void this.select(r.results[0].vendor, r.results[0].vendor_id);
@@ -402,7 +430,7 @@ class PartsDialog {
     const p = this.part; const ctx = this.ctx;
     if (!p || !ctx || canPlace(ctx, p)) return;
     this.close();
-    try { await placePart(freshCtx(ctx), p); } catch (e) { ctx.toast("Placing failed: " + errText(e), 4000); }
+    try { if (await placePart(freshCtx(ctx), p)) void api.remember(p.vendor, p.vendor_id).catch(() => undefined); } catch (e) { ctx.toast("Placing failed: " + errText(e), 4000); }
   }
 
   // ------------------------------------------------------------ bill of materials
@@ -432,6 +460,7 @@ class PartsDialog {
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
+    if (await fillLifecycles(lines.map((l) => l.part).filter(Boolean) as Part[], api.status) && this.bom === lines && this.tab === "bom") this.render();
   }
 
   private download(name: string, text: string) {
@@ -445,6 +474,68 @@ class PartsDialog {
     this.tab = "search"; this.sel = null; this.part = null; this.partErr = ""; this.results = null; this.render(); void this.search();
   }
 
+  private async alternatesFor(l: BomLine) {
+    this.alts = { line: l, rows: null, err: "", busy: "" }; this.render();
+    try {
+      const r = await api.search(alternateQuery(l), "all"); if (!this.alts || this.alts.line !== l) return;
+      this.alts.rows = rankAlternates(l, r.results || [], this.boards).slice(0, 12);
+      if (!this.alts.rows.length && r.errors && r.errors.length) this.alts.err = r.errors.map((e) => e.message).join("; ");
+    } catch (e) { if (this.alts && this.alts.line === l) { this.alts.rows = []; this.alts.err = errText(e); } }
+    this.render();
+  }
+
+  /** Make an alternate the line's part (keep = false), or add it to the line's Part Choices (keep = true). */
+  private async useAlternate(l: BomLine, p: PartInfo, keep: boolean) {
+    const ctx = this.ctx; if (!ctx || !ctx.doc || !this.alts) return;
+    this.alts.busy = p.vendor + ":" + p.vendor_id; this.render();
+    try {
+      const next = { vendor: p.vendor, id: p.vendor_id, mpn: p.mpn };
+      let fields: Record<string, string>;
+      if (keep) fields = { [CHOICES_FIELD]: [l.choices || "", choiceText(next)].filter(Boolean).join("; ") };
+      else { const full = await api.part(p.vendor, p.vendor_id); fields = switchFields(l, full.fields, next); }
+      const changes = assignChanges(ctx.K, ctx.doc, l.ids, fields);
+      if (!changes.length) { this.toast("Those parts are no longer in the document."); return; }
+      ctx.commit(changes, keep ? "add part choice" : "use alternate part"); ctx.requestRender();
+      ctx.toast(keep ? `${p.mpn || p.vendor_id} added as a choice for ${refList(l.refs)}` : `${refList(l.refs)} now use ${p.mpn || p.vendor_id}`, 3000);
+      this.alts = null; void this.loadBom();
+    } catch (e) { if (this.alts) { this.alts.busy = ""; this.alts.err = errText(e); this.render(); } }
+  }
+
+  private renderChecks(lines: BomLine[]): HTMLElement | null {
+    if (!lines.length || this.bom === null) return null;
+    const checks: BomCheck[] = bomChecks(lines, this.boards);
+    const n = (sev: string) => checks.filter((c) => c.severity === sev).length;
+    const head = h("button", { class: "kp-btn sm", type: "button", id: "kp-bom-checks-toggle", onclick: () => { this.showChecks = !this.showChecks; this.render(); } },
+      checks.length ? `Checks: ${n("error")} error${n("error") === 1 ? "" : "s"}, ${n("warning")} warning${n("warning") === 1 ? "" : "s"}${n("info") ? `, ${n("info")} note${n("info") === 1 ? "" : "s"}` : ""}` : "Checks: nothing to fix");
+    const col = (sev: string) => sev === "error" ? "var(--err)" : sev === "warning" ? "var(--warn,#b7791f)" : "var(--teal)";
+    const list = this.showChecks && checks.length ? h("div", { id: "kp-bom-checks", style: "max-height:120px;overflow:auto;padding:4px 12px;border-bottom:1px solid var(--line)" },
+      checks.map((c) => h("div", { "data-check": c.code, style: "display:flex;gap:8px;padding:2px 0;cursor:pointer", onclick: () => { const ids = lines.filter((l) => c.keys.includes(l.key)).flatMap((l) => l.ids); if (this.ctx) { this.ctx.setHighlight(new Set(ids)); this.ctx.requestRender(); } } },
+        h("span", { style: `color:${col(c.severity)};font:500 var(--fs-2xs) var(--mono);min-width:5.5em;text-transform:uppercase` }, c.severity), h("span", null, c.text),
+        c.alternate && c.keys.length === 1 ? h("button", { class: "kp-btn sm", type: "button", style: "margin-left:auto", onclick: (ev: Event) => { ev.stopPropagation(); const l = lines.find((x) => x.key === c.keys[0]); if (l) void this.alternatesFor(l); } }, "Alternates…") : null))) : null;
+    return h("div", null, h("div", { style: "padding:4px 12px" }, head), list);
+  }
+
+  private renderAlternates(): HTMLElement | null {
+    const a = this.alts; if (!a) return null; const l = a.line; const need = l.refs.length * this.boards;
+    const choices = parseChoices(l.choices);
+    const body = a.rows === null ? h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), `Searching for “${alternateQuery(l)}”…`)
+      : !a.rows.length ? h("div", { class: "kp-empty" }, a.err || `No alternate in the same package for “${alternateQuery(l)}”.`)
+      : h("table", { class: "kp-table", id: "kp-alts" }, h("thead", null, h("tr", null, h("th", null, "Part"), h("th", null, "Package"), h("th", null, "Status"), h("th", { class: "kp-num" }, "Stock"), h("th", { class: "kp-num" }, "Each"), h("th", null, ""))),
+          h("tbody", null, a.rows.map((p) => { const hl = partHealth(p, need); const key = p.vendor + ":" + p.vendor_id;
+            return h("tr", { "data-alt": key },
+              h("td", null, h("div", null, p.mpn || p.vendor_id), h("div", { class: "kp-dim" }, `${p.vendor_name} `, h("span", { class: "kp-mono" }, p.vendor_id), p.manufacturer ? ` · ${p.manufacturer}` : "")),
+              h("td", { class: "kp-dim" }, p.package || ""), h("td", { title: hl.why }, hl.label || "Active"),
+              h("td", { class: "kp-num", style: p.stock !== null && p.stock < need ? "color:var(--err)" : "" }, p.stock !== null ? stockText(p.stock) : ""),
+              h("td", { class: "kp-num" }, p.unit !== null ? money(p.unit, (p.prices[0] && p.prices[0].currency) || "USD") : ""),
+              h("td", { style: "white-space:nowrap" }, a.busy === key ? h("span", { class: "kp-spin" }) : [
+                h("button", { class: "kp-btn sm", type: "button", "data-use": key, disabled: !!a.busy || !l.ids.length, title: `Write this part onto ${l.refs.join(", ")}; the current part stays in ${CHOICES_FIELD}`, onclick: () => void this.useAlternate(l, p, false) }, "Use"),
+                h("button", { class: "kp-btn sm", type: "button", "data-choice": key, disabled: !!a.busy || !l.ids.length, style: "margin-left:4px", title: `Add to ${CHOICES_FIELD} as an approved alternate`, onclick: () => void this.useAlternate(l, p, true) }, "Add as choice")]));
+          })));
+    return h("div", { id: "kp-alt-panel", style: "border-top:1px solid var(--line);max-height:45%;overflow:auto" },
+      h("div", { style: "display:flex;align-items:center;gap:8px;padding:6px 12px" }, h("b", null, `Alternates for ${refList(l.refs)}`), h("span", { class: "kp-dim" }, `${l.value} · ${l.footprint.split(":").pop() || ""}${choices.length ? ` · approved: ${choices.map(choiceText).join(", ")}` : ""}`),
+        h("span", { style: "flex:1" }), h("button", { class: "kp-btn sm", type: "button", onclick: () => { this.alts = null; this.render(); } }, "Close")), body);
+  }
+
   private assignPart() {
     const ctx = this.ctx, p = this.part, a = this.assign; if (!ctx || !ctx.doc || !p || !a) return;
     const changes = assignChanges(ctx.K, ctx.doc, a.ids, p.fields);
@@ -456,33 +547,38 @@ class PartsDialog {
 
   private renderBom(): HTMLElement {
     const ctx = this.ctx; const lines = this.bom || []; const t = totals(lines, this.boards);
+    const risk = riskText(riskCounts(lines.map((l) => ({ part: l.part, need: l.refs.length * this.boards }))));
     const what = ctx && ctx.isSch ? (this.bomSheets > 1 ? `${this.bomSheets} sheets` : "this sheet") : "this board";
     const stem = ((ctx && (ctx.project as { name?: string } | null)?.name) || "bom").replace(/[^\w.-]+/g, "_");
     const bar = h("div", { class: "kp-bar" },
       h("label", { style: "display:flex;align-items:center;gap:6px" }, "Boards", h("input", { type: "number", id: "kp-boards", min: "1", max: "100000", value: String(this.boards), style: "width:76px",
         oninput: (ev: Event) => { const n = Math.floor(+(ev.target as HTMLInputElement).value); if (n >= 1 && n !== this.boards) { this.boards = Math.min(n, 100000); this.render(); } } })),
       h("span", { id: "kp-bom-sum", style: "flex:1;color:var(--ink-2)" }, lines.length
-        ? `${t.parts} parts in ${t.lines} lines on ${what} · ${t.matched} with a vendor part${t.matched ? ` · ${money(t.cost, t.currency)} for ${this.boards === 1 ? "one board" : this.boards + " boards"}` : ""}${t.short ? ` · ${t.short} short of stock` : ""}` : ""),
+        ? `${t.parts} parts in ${t.lines} lines on ${what} · ${t.matched} with a vendor part${t.matched ? ` · ${money(t.cost, t.currency)} for ${this.boards === 1 ? "one board" : this.boards + " boards"}` : ""}${risk ? ` · ${risk}` : ""}` : ""),
       h("button", { class: "kp-btn", type: "button", id: "kp-bom-jlc", disabled: !lines.length, title: "Comment, Designator, Footprint, LCSC Part #: the file JLCPCB's assembly order asks for", onclick: () => this.download(`${stem}-jlcpcb-bom.csv`, jlcCsv(lines)) }, "JLCPCB BOM"),
       h("button", { class: "kp-btn", type: "button", id: "kp-bom-csv", disabled: !lines.length, title: "Every line with stock and prices, for a spreadsheet", onclick: () => this.download(`${stem}-bom.csv`, fullCsv(lines, this.boards)) }, "Full BOM"));
-    const table = h("table", { class: "kp-table", id: "kp-bom" }, h("thead", null, h("tr", null, h("th", null, "References"), h("th", { class: "kp-num" }, "Qty"), h("th", null, "Value"), h("th", null, "Part"), h("th", { class: "kp-num" }, "Stock"), h("th", { class: "kp-num" }, "Each"), h("th", { class: "kp-num" }, "Total"))));
+    const table = h("table", { class: "kp-table", id: "kp-bom" }, h("thead", null, h("tr", null, h("th", null, "References"), h("th", { class: "kp-num" }, "Qty"), h("th", null, "Value"), h("th", null, "Part"), h("th", null, "Status"), h("th", { class: "kp-num" }, "Stock"), h("th", { class: "kp-num" }, "Each"), h("th", { class: "kp-num" }, "Total"))));
     const body = h("tbody"); table.append(body);
     for (const l of lines) {
       const need = l.refs.length * this.boards; const p = l.part; const pr = p ? priceAt(p.prices, need) : null;
       const on = !!(this.sel && l.vendor === this.sel.vendor && l.vendorId === this.sel.id);
       const part: Child[] = l.vendor
-        ? [h("div", null, (p && p.mpn) || l.mpn || l.vendorId), h("div", { class: "kp-dim" }, this.vendorBadge(l.vendor, p ? p.vendor_name : l.vendor.toUpperCase()), " ", h("span", { class: "kp-mono" }, l.vendorId), l.loading ? h("span", { class: "kp-spin", style: "margin-left:6px" }) : null, l.err ? h("span", { style: "color:var(--err);margin-left:6px", title: l.err }, "not found") : null)]
+        ? [h("div", null, (p && p.mpn) || l.mpn || l.vendorId), h("div", { class: "kp-dim" }, this.vendorBadge(l.vendor, p ? p.vendor_name : l.vendor.toUpperCase()), " ", h("span", { class: "kp-mono" }, l.vendorId), l.loading ? h("span", { class: "kp-spin", style: "margin-left:6px" }) : null, l.err ? h("span", { style: "color:var(--err);margin-left:6px", title: l.err }, "not found") : null,
+            l.ids.length ? h("button", { class: "kp-btn sm kp-alt", type: "button", style: "margin-left:6px", title: "Parts in the same package to use instead, cheapest in stock first", onclick: (ev: Event) => { ev.stopPropagation(); void this.alternatesFor(l); } }, "Alternates…") : null,
+            l.choices ? h("div", { class: "kp-dim", title: CHOICES_FIELD }, `+${parseChoices(l.choices).length} choice${parseChoices(l.choices).length === 1 ? "" : "s"}`) : null)]
         : !l.ids.length ? [h("span", { class: "kp-dim", title: "Open that sheet to give these parts a vendor part" }, "on " + l.elsewhere.join(", "))] : [h("button", { class: "kp-btn sm kp-find", type: "button", title: "Search the vendors for this part and write the choice onto " + l.refs.join(", "), onclick: (ev: Event) => { ev.stopPropagation(); this.findFor(l); } }, "Find a part…"), l.mpn ? h("span", { class: "kp-dim", style: "margin-left:6px" }, l.mpn) : null];
       body.append(h("tr", { class: "kp-row" + (on ? " on" : "") + (l.vendor ? "" : " kp-nopart"), "data-key": l.key, "data-vendor": l.vendor || "", "data-id": l.vendorId, onclick: () => { if (l.vendor) void this.select(l.vendor, l.vendorId); } },
         h("td", { title: l.refs.join(", ") }, refList(l.refs)), h("td", { class: "kp-num" }, String(need)),
         h("td", null, h("div", null, l.value), h("div", { class: "kp-dim", title: l.footprint }, l.footprint.includes(":") ? l.footprint.slice(l.footprint.indexOf(":") + 1) : l.footprint)),
         h("td", null, ...part),
+        (() => { const hl = partHealth(p, need); const col = hl.severity === "bad" ? "var(--err)" : hl.severity === "warn" ? "var(--warn,#b7791f)" : hl.severity === "info" ? "var(--teal)" : "var(--ink-3)";
+          return h("td", { "data-bom-status": hl.severity, title: hl.why ? `${hl.why}${p && p.lifecycle ? ` (vendor status: ${p.lifecycle})` : ""}` : "" }, hl.label ? h("span", { style: `display:inline-block;padding:0 6px;border-radius:9px;border:1px solid ${hl.severity === "ok" ? "transparent" : "currentColor"};color:${col};font-size:var(--fs-2xs);white-space:nowrap` }, hl.label) : null); })(),
         h("td", { class: "kp-num", title: p ? `In stock at ${p.vendor_name}` : "", style: p && p.stock !== null && p.stock < need ? "color:var(--err)" : "" }, p && p.stock !== null ? stockText(p.stock) : ""),
         h("td", { class: "kp-num", title: p && pr ? `${p.vendor_name} price for ${pr.qty.toLocaleString("en-US")} or more` : "" }, pr ? money(pr.price, pr.currency) : ""), h("td", { class: "kp-num" }, pr ? money(pr.price * need, pr.currency) : "")));
     }
     const empty = !lines.length ? h("div", { class: "kp-empty" }, h("b", null, `No parts on ${what}.`), h("p", null, "Symbols marked “exclude from BOM” or “do not populate”, and power symbols, are left out.")) : null;
-    return h("div", { class: "kp-main" }, bar, this.bom === null ? h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Reading the design…") : null,
-      this.bom === null ? null : h("div", { class: "kp-list" }, empty || table));
+    return h("div", { class: "kp-main" }, bar, this.renderChecks(lines), this.bom === null ? h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Reading the design…") : null,
+      this.bom === null ? null : h("div", { class: "kp-list" }, empty || table), this.renderAlternates());
   }
 
   // ------------------------------------------------------------ libraries

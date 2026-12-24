@@ -15,7 +15,7 @@ import * as S from "../dialogs/sim-model-logic";
 import { ruleAreasAround } from "./netlist-kicad";
 import { expandIncludePath } from "./builtin-libs";
 import { dropLegacyEnable, legacyExcludedFromSim, migrateSimModel } from "./sim-migrate";
-import { corner, findKibisPin, kibisSubckt, parseKibis, type KibisFile, type KibisWave } from "./kibis";
+import { KibisPending, corner, findKibisPin, kibisSubckt, parseKibis, type KibisFile, type KibisRun, type KibisWave } from "./kibis";
 
 export const OPTION_SAVE_ALL_VOLTAGES = 0x0040, OPTION_SAVE_ALL_CURRENTS = 0x0080, OPTION_SAVE_ALL_DISSIPATIONS = 0x0100,
   OPTION_CUR_SHEET_AS_ROOT = 0x0200, OPTION_SIM_COMMAND = 0x0400, OPTION_SAVE_ALL_EVENTS = 0x0800;
@@ -48,6 +48,10 @@ export interface SpiceNetlistInput {
   subckt?: { name: string; ports: Map<string, SpicePort> };
   /** receives the exporter's items (SPICE_CIRCUIT_MODEL::GetItems) as the simulator reads them */
   items?(list: SimItemInfo[]): void;
+  /** KIBIS's KU / KD decks: the output each one left in ngspice (see spiceNetlistRunningKibis) */
+  kibisRun?: KibisRun;
+  /** a KIBIS deck that kibisRun has not run yet (the netlist written with it is to be written again) */
+  kibisPending?(deck: string): void;
 }
 /** A netlist item as the simulator and the schematic's operating point use it: the symbol's reference, the item's
  *  name (SPICE_GENERATOR::ItemName), its currents (CurrentNames) and its model pins with the symbol pin each takes. */
@@ -59,6 +63,8 @@ export interface SimItemInfo {
   tunerPot: boolean;
   /** the model's Sim.Device and Sim.Type field values (SIM_MODEL::GetDeviceInfo / GetTypeInfo().fieldValue) */
   device: string; typeField: string;
+  /** the symbol's fields by name (Footprint, Tolerance, Voltage, Power...: what Monte Carlo and smoke analysis read) */
+  fields?: Record<string, string>;
 }
 /** A hierarchical label as a .subckt port: its text and LABEL_FLAG_SHAPE. */
 export interface SpicePort { name: string; shape: string }
@@ -268,9 +274,11 @@ export function spiceNetlist(inp: SpiceNetlistInput): string {
           const wave: KibisWave = model.type === "KIBIS_DRIVER_RECT" ? { kind: "rect", ton: num("ton", 0), toff: num("toff", 0), delay: num("td", 0), cycles: int("n", 1) }
             : model.type === "KIBIS_DRIVER_PRBS" ? { kind: "prbs", bitrate: num("f0", 0), delay: num("td", 0), bits: Math.abs(int("n", 0)) }
             : dc === "hi-Z" ? { kind: "high_z" } : dc === "low" ? { kind: "stuck_low" } : dc === "high" ? { kind: "stuck_high" } : { kind: "none" };
-          const code = kibisSubckt(kp, modelName, params, model.type === "KIBIS_DEVICE" ? "device" : "driver", wave, S.getFieldValue(rows, S.F.IBIS_DIFF) === "1",
-            (m, sev) => { if (sev !== "info") report(m, sev === "error" ? "error" : "warning"); });
-          if (code !== null) ibisCode.set(sym.ref, code);
+          try {
+            const code = kibisSubckt(kp, modelName, params, model.type === "KIBIS_DEVICE" ? "device" : "driver", wave, S.getFieldValue(rows, S.F.IBIS_DIFF) === "1",
+              (m, sev) => { if (sev !== "info") report(m, sev === "error" ? "error" : "warning"); }, inp.kibisRun);
+            if (code !== null) ibisCode.set(sym.ref, code);
+          } catch (e) { if (!(e instanceof KibisPending)) throw e; if (inp.kibisPending) inp.kibisPending(e.deck); }
         }
         model.storedInValue = storeInValue;
         const ports = inp.subckt ? inp.subckt.ports : null;
@@ -328,7 +336,8 @@ export function spiceNetlist(inp: SpiceNetlistInput): string {
   if (inp.items) inp.items(items.map((it) => ({ ref: it.ref, name: it.multi ? muName(it) : S.itemName(it.model, spiceItem(it)), enabled: it.model.enabled, currents: it.multi ? muCurrents(it, it.multi) : S.currentNames(it.model, spiceItem(it)),
     pins: it.multi ? it.multi.pins.map((p) => ({ symbolPin: p.symbolPin, modelPin: p.node })) : it.model.pins.map((p) => ({ symbolPin: p.symbolPinNumber, modelPin: p.name })),
     tunerValue: S.tunerParam(it.model)?.value || "", tunerCommand: S.tunerParam(it.model) ? (v: number) => S.tunerCommand(it.model, spiceItem(it), v) : null, tunerPot: it.model.cls === "r_pot",
-    device: S.deviceInfo(it.model.deviceType).fieldValue, typeField: S.typeInfo(it.model.type).fieldValue })));
+    device: S.deviceInfo(it.model.deviceType).fieldValue, typeField: S.typeInfo(it.model.type).fieldValue,
+    fields: Object.fromEntries(((inp.symbols.find((x) => x.ref === it.ref) || { fields: [] }).fields).map((f) => [f.name, f.value])) })));
   const directives = readDirectives(inp.texts);
   let out = ".title KiCad schematic\n";
   if (inp.subckt) {
@@ -372,6 +381,23 @@ const kidsOf = (n: N | null | undefined, key: string): N[] => (n ? (n.filter((c)
 const sv = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
 const yesOf = (n: N, key: string, dflt: boolean): boolean => { const k = kidOf(n, key); return k ? (k.length < 2 || /^(yes|true)$/.test(sv(k[1]))) : dflt; };
 
+/**
+ * spiceNetlist with KIBIS's KU / KD decks run as KiCad runs them while it writes the netlist (KIBIS_PIN::
+ * getKuKdFromFile: a fresh ngspice, the deck loaded and its control block run, the file it writes read back).  The
+ * netlist is written, every deck it could not finish is handed to `runDeck` (the output file's text, or null), and
+ * it is written again with their outputs; the reports are those of the last writing.
+ */
+export async function spiceNetlistRunningKibis(inp: SpiceNetlistInput, runDeck: (deck: string) => Promise<string | null>): Promise<string> {
+  const outputs = new Map<string, string | null>();
+  for (;;) {
+    const pending: string[] = [], said: [string, "error" | "warning"][] = [];
+    const text = spiceNetlist({ ...inp, report: (m, sev) => said.push([m, sev]), kibisRun: (deck) => outputs.get(deck), kibisPending: (deck) => { if (!pending.includes(deck)) pending.push(deck); } });
+    const todo = pending.filter((d) => !outputs.has(d));
+    if (!todo.length) { if (inp.report) for (const [m, sev] of said) inp.report(m, sev); return text; }
+    for (const deck of todo) outputs.set(deck, await runDeck(deck));
+  }
+}
+
 export interface HierarchySheet {
   index: number; uuidPath: string[]; doc: KDoc;
   /** the (sheet …) that instantiates this sheet, in its parent's file (null / absent for the root) */
@@ -391,6 +417,55 @@ export interface HierarchyInput {
   variant?: string;
   /** the project's text variables (.kicad_pro text_variables), for the fields' GetShownText */
   textVars?: Record<string, string>;
+  /** receives SCH_CONNECTIVITY::ExtractSimulationModelFacts: every symbol of every sheet instance that takes part in
+   *  the simulation, unit by unit (ERC_TESTER::TestSimModelIssues creates each one's model) */
+  facts?: SimModelFact[];
+}
+/** SIMULATION_MODEL_FACT: a placed symbol (its uuid, sheet instance and position) and its SIM_MODEL_INPUT. */
+export interface SimModelFact {
+  id: string; sheet: number; uuidPath: string[]; at: [number, number]; ref: string;
+  /** every field as shown on the sheet instance (Reference the instance's) */
+  fields: S.FieldLike[];
+  /** SIM_MODEL::PinNumbers( GetPins( sheet ) ), std::sort order */
+  inferencePins: string[];
+  /** SIM_MODEL::PinNumbers( GetAllLibPins() ), StrNumCmp (ignore case) order */
+  modelPins: string[];
+}
+
+/**
+ * SIM_LIB_MGR::CreateModel( SIM_MODEL_INPUT, aAllowRawFallback = true, reporter ) for one symbol: the model of its
+ * Reference, Value and Sim.* fields (migrated from older files first, as KiCad does on load), RLC and VI models
+ * inferred, a library model looked up by name.  Returns the reporter's messages (none when the model is sound).
+ */
+export function createSymbolModel(f: SimModelFact, library: (path: string) => S.SpiceLibrary | null): string[] {
+  const msgs: string[] = [], report = (m: string): void => { msgs.push(m); };
+  const prefix = f.ref.replace(/[^A-Za-z].*$/, "");
+  const findIn = (l: S.SpiceLibrary, name: string) => l.models.find((m) => m.name === name) || l.models.find((m) => m.name.toLowerCase() === name.toLowerCase());
+  const migrated = migrateSimModel(dropLegacyEnable(f.fields), { prefix, pins: f.modelPins, libraryModel: (lib, name) => { const l = library(lib); const lm = l ? findIn(l, name) : null; return lm ? lm.model : null; } });
+  // CaptureModelInput: the Reference, the Value and the Sim.* fields
+  const rows: S.FieldLike[] = migrated.filter((r) => r.name === "Reference" || r.name === "Value" || r.name.startsWith("Sim.")).map((r) => ({ name: r.name, value: r.name === "Reference" ? f.ref : r.value }));
+  const inf = S.inferSimModel(prefix, f.inferencePins, rows);
+  if (inf.ok) {
+    const put = (name: string, value: string): void => { const x = rows.find((r) => r.name === name); if (x) x.value = value; else rows.push({ name, value }); };
+    put(S.F.DEVICE, inf.deviceType);
+    if (inf.modelType) put(S.F.TYPE, inf.modelType);
+    put(S.F.PARAMS, inf.params); put(S.F.PINS, inf.pinMap);
+  }
+  const libPath = S.getFieldValue(rows, S.F.LIBRARY), name = S.getFieldValue(rows, S.F.NAME);
+  try {
+    if (libPath) {
+      const lib = library(libPath);
+      if (!lib) report(`Simulation model library not found at '${libPath}'`);
+      let base: S.SimModel | null = null;
+      if (name === "") report(`Error loading simulation model: no '${S.F.NAME}' field`);
+      else if (lib) { const lm = findIn(lib, name); if (lm) base = lm.model; else report(`Error loading simulation model: could not find base model '${name}' in library '${libPath}'`); }
+      S.createFromBase(base, f.modelPins, rows);
+    } else {
+      const r = S.createFromFields(rows, f.modelPins);
+      if (r.error) report(r.error);
+    }
+  } catch (e) { report((e as Error).message); }
+  return msgs;
 }
 
 /** StrNumCmp, case-insensitive (CreatePinList's pin order). */
@@ -475,13 +550,21 @@ export function readHierarchy(h: HierarchyInput): { symbols: SpiceSymbol[]; text
     for (const it of syms) {
       if (h.isPower(sh.doc, it)) continue;
       const ref = refOf(it.node, path);
-      if (!ref || ref.startsWith("#") || seen.has(ref)) continue;
+      if (!ref || ref.startsWith("#") || (seen.has(ref) && !h.facts)) continue;
       const node = viewOf(it.node, path, sh.doc.version);
       // ResolveExcludedFromSim: the symbol's own flag, or a rule area around it excluded from simulation
       if (yesOf(node, "exclude_from_sim", false)) continue;
       // the parser's legacy Sim.Enable "0" / Spice_Netlist_Enabled "N"
       if (legacyExcludedFromSim(kidsOf(node, "property").map((p) => ({ name: sv(p[1]), value: sv(p[2]) })))) continue;
       if (ruleAreasAround(sh.doc, it).some((ra) => yesOf(ra.node, "exclude_from_sim", false))) continue;
+      if (h.facts) {
+        const old0 = legacyOf(it.node, path), at = kidOf(it.node, "at");
+        h.facts.push({ id: it.id, sheet: sh.index, uuidPath: sh.uuidPath, at: [Number(sv((at || [])[1])) || 0, Number(sv((at || [])[2])) || 0], ref,
+          fields: kidsOf(node, "property").map((p) => ({ name: sv(p[1]), value: sv(p[1]) === "Reference" ? ref : sv(p[1]) === "Value" && old0 && old0.value ? old0.value : resolveText(node, ref, sh, sv(p[2]), 0) })),
+          inferencePins: h.symbolPins(sh.doc, it).map((p) => p.number).sort(byteCmp),
+          modelPins: (libPinsOf(sh.doc, it.node) || h.symbolPins(sh.doc, it).map((p) => p.number)).slice().sort(strNumCmpI) });
+        if (seen.has(ref)) continue;
+      }
       seen.add(ref);
       // every unit of the reference on every sheet instance
       const pins: { number: string; net: string }[] = []; const have = new Set<string>();

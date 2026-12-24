@@ -1,17 +1,19 @@
 // The style guide page (/styleguide, static/styleguide.html).  It only reads the theme: each
 // swatch shows the value its token has right now, and the switch sets the same `kui.theme`
 // the editor and the home page use, so the guide is always a picture of the live theme.
+import "../../shared/components/kselect";   // <k-select>, the themed drop-down the page shows in place of <select>
 
 type Mode = "system" | "light" | "dark";
 
 function stored(): Mode {
-  try { const t = localStorage.getItem("kui.theme"); return t === "dark" || t === "light" ? t : "system"; } catch (e) { return "system"; }
+  // nothing chosen: light for a person with Mechanical CAD on, else the system's (web/shared/theme.ts)
+  try { const t = localStorage.getItem("kui.theme"); return t === "light" || t === "dark" || t === "system" ? t : localStorage.getItem("kui.cad") === "1" ? "light" : "system"; } catch (e) { return "system"; }
 }
 
-function apply(mode: Mode): void {
+function apply(mode: Mode, choose = true): void {
   const root = document.documentElement;
-  if (mode === "system") delete root.dataset.theme; else root.dataset.theme = mode;
-  try { if (mode === "system") localStorage.removeItem("kui.theme"); else localStorage.setItem("kui.theme", mode); } catch (e) { /* no storage */ }
+  root.dataset.theme = mode;
+  if (choose) try { localStorage.setItem("kui.theme", mode); } catch (e) { /* no storage */ }
   document.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => {
     const on = b.dataset.mode === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
   });
@@ -30,4 +32,4 @@ function values(): void {
 
 document.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => b.addEventListener("click", () => apply(b.dataset.mode as Mode)));
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", values);
-apply(stored());
+apply(stored(), false);

@@ -48,6 +48,16 @@
 #include <eda_list_dialog.h>
 #include <richio.h>
 #include <string_utils.h>               // for UIDouble2Str()
+#include <wx/hyperlink.h>
+#include <wx/radiobut.h>
+#include <wx/wrapsizer.h>
+#include <wx/statbox.h>
+#include <wx/stattext.h>
+#include <lset.h>
+#include <project.h>
+#include <project/project_file.h>
+#include <settings/json_settings_internals.h>
+#include <json_common.h>
 
 
 // Some wx widget ID to know what widget has fired a event:
@@ -137,6 +147,7 @@ PANEL_SETUP_BOARD_STACKUP::PANEL_SETUP_BOARD_STACKUP( wxWindow* aParentWindow, P
     buildLayerStackPanel( true );
     synchronizeWithBoard( true );
     computeBoardThickness();
+    buildFabStackupsBox();
 
     m_frame->Bind( EDA_EVT_UNITS_CHANGED, &PANEL_SETUP_BOARD_STACKUP::onUnitsChanged, this );
 }
@@ -1116,8 +1127,8 @@ void PANEL_SETUP_BOARD_STACKUP::rebuildLayerStackPanel( bool aRelinkItems )
     // Re-add "old" title items:
     const int sizer_flags = wxALIGN_CENTER_VERTICAL | wxALL | wxALIGN_CENTER_HORIZONTAL;
 	m_fgGridSizer->Add( m_staticTextLayer, 0, sizer_flags, 2 );
-	m_fgGridSizer->Add( m_staticTextType, 0, sizer_flags, 2 );
 	m_fgGridSizer->Add( m_staticTextLayerId, 0, sizer_flags, 5 );
+	m_fgGridSizer->Add( m_staticTextType, 0, sizer_flags, 2 );
 	m_fgGridSizer->Add( m_staticTextMaterial, 0, sizer_flags, 2 );
 	m_fgGridSizer->Add( m_staticTextThickness, 0, sizer_flags, 2 );
 	m_fgGridSizer->Add( m_bitmapLockThickness, 0, sizer_flags, 1 );
@@ -1284,7 +1295,7 @@ bool PANEL_SETUP_BOARD_STACKUP::transferDataFromUIToStackup()
                 case 3:  item->SetSpecFreq( freq * 1e9, sub_item ); break;
                 case 2:  item->SetSpecFreq( freq * 1e6, sub_item ); break;
                 case 1:  item->SetSpecFreq( freq * 1e3, sub_item ); break;
-                default: item->SetSpecFreq( freq );                 break;
+                default: item->SetSpecFreq( freq, sub_item );       break;
                 }
             };
 
@@ -1434,6 +1445,45 @@ bool PANEL_SETUP_BOARD_STACKUP::TransferDataFromWindow()
     if( !m_brdSettings->m_HasStackup )
     {
         m_brdSettings->m_HasStackup = true;
+        modified = true;
+    }
+
+    // A rigid-flex manufacturer stackup hands its flex part to Place > Rigid-Flex > Rigid-Flex Setup: the project
+    // file's junction.rigid_flex, as the web editor writes it (saved with the board)
+    if( m_fabFlexPending )
+    {
+        PROJECT_FILE& pro = m_frame->Prj().GetProjectFile();
+        std::string   current = "null";
+
+        if( pro.Contains( "junction.rigid_flex" ) )
+            current = pro.Internals()->At( "junction.rigid_flex" ).dump();
+
+        pro.Internals()->SetFromString( "junction.rigid_flex",
+                nlohmann::json::parse( FAB_STACKUPS::WithFlexPart( current, *m_fabFlexPending ) ) );
+        m_fabFlexPending = nullptr;
+        modified = true;
+    }
+
+    // Where the stackup came from, as the web editor keeps it
+    if( m_fabSourceTouched )
+    {
+        nlohmann::json src = { { "source", "custom" } };
+
+        if( !m_fabCustom && m_fabApplied )
+        {
+            src = { { "source", "manufacturer" },
+                    { "vendor", m_fabApplied->vendor },
+                    { "type", m_fabApplied->type },
+                    { "stackup", m_fabApplied->id } };
+        }
+
+        // replaced whole, so Custom leaves no fab's keys behind
+        JSON_SETTINGS_INTERNALS* internals = m_frame->Prj().GetProjectFile().Internals();
+
+        internals->EraseKey( "junction", "fab_stackup" );
+
+        internals->SetFromString( "junction.fab_stackup", src );
+        m_fabSourceTouched = false;
         modified = true;
     }
 
@@ -1688,7 +1738,7 @@ wxColor PANEL_SETUP_BOARD_STACKUP::getColorIconItem( int aRow )
 {
     BOARD_STACKUP_ITEM* st_item = dynamic_cast<BOARD_STACKUP_ITEM*>( GetStackupItem( aRow ) );
 
-    wxASSERT( st_item );
+    wxCHECK( st_item, {} );
     wxColor color;
 
     if( ! st_item )
@@ -1708,7 +1758,7 @@ wxColor PANEL_SETUP_BOARD_STACKUP::getColorIconItem( int aRow )
         break;
     }
 
-    wxASSERT_MSG( color.IsOk(), wxT( "Invalid color in PCB stackup" ) );
+    wxCHECK_MSG( color.IsOk(), {}, wxT( "Invalid color in PCB stackup" ) );
 
     return color;
 }
@@ -1843,4 +1893,656 @@ std::pair<double, PANEL_SETUP_BOARD_STACKUP::FREQ_UNITS> PANEL_SETUP_BOARD_STACK
         return { aFreq / 1e3, FREQ_UNITS::KHZ };
 
     return { aFreq, FREQ_UNITS::HZ };
+}
+
+
+// ---------------------------------------------------------------------------- Manufacturer stackups (Junction)
+
+static KIGFX::COLOR4D fabColor( const std::string& aName )
+{
+    const std::string c = aName.empty() ? std::string( "Not specified" ) : aName;
+
+    for( const FAB_LAYER_COLOR& std_color : GetStandardColors( BS_ITEM_TYPE_SILKSCREEN ) )
+    {
+        if( std_color.GetName() == wxString::FromUTF8( c ) )
+            return std_color.GetColor( BS_ITEM_TYPE_SILKSCREEN );
+    }
+
+    for( const FAB_LAYER_COLOR& std_color : GetStandardColors( BS_ITEM_TYPE_DIELECTRIC ) )
+    {
+        if( std_color.GetName() == wxString::FromUTF8( c ) )
+            return std_color.GetColor( BS_ITEM_TYPE_DIELECTRIC );
+    }
+
+    if( c.size() && c[0] == '#' )
+        return KIGFX::COLOR4D( wxString::FromUTF8( c ) );
+
+    return KIGFX::COLOR4D( 0.31, 0.31, 0.31, 1.0 );
+}
+
+
+/// A tooltip's text broken at spaces into lines of at most aWidth characters.
+static wxString wrapWords( const wxString& aText, size_t aWidth )
+{
+    wxString out, line;
+
+    for( const wxString& para : wxSplit( aText, '\n', '\0' ) )
+    {
+        line.clear();
+
+        for( const wxString& word : wxSplit( para, ' ', '\0' ) )
+        {
+            if( !line.IsEmpty() && line.length() + 1 + word.length() > aWidth )
+            {
+                out += line + wxT( "\n" );
+                line.clear();
+            }
+
+            line += ( line.IsEmpty() ? wxString() : wxString( wxT( " " ) ) ) + word;
+        }
+
+        out += line + wxT( "\n" );
+    }
+
+    out.Trim();
+    return out;
+}
+
+
+static wxBitmapComboBox* fabColorBox( wxWindow* aParent, const std::vector<std::string>& aColors, wxSize aSwatch,
+                                      const wxString& aTip )
+{
+    wxBitmapComboBox* combo = new wxBitmapComboBox( aParent, wxID_ANY, wxEmptyString, wxDefaultPosition,
+                                                    wxDefaultSize, 0, nullptr, wxCB_READONLY );
+
+    for( const std::string& c : aColors )
+    {
+        wxBitmap bmp( aSwatch.x, aSwatch.y );
+        LAYER_PRESENTATION::DrawColorSwatch( bmp, KIGFX::COLOR4D( 0, 0, 0, 0 ), fabColor( c ) );
+        combo->Append( wxGetTranslation( wxString::FromUTF8( FAB_STACKUPS::ColorLabel( c ) ) ), bmp );
+    }
+
+    if( combo->GetCount() )
+        combo->SetSelection( 0 );
+
+    // wide enough for the longest colour name beside its swatch, clear of the drop-down arrow
+    int textWidth = 0;
+
+    for( unsigned ii = 0; ii < combo->GetCount(); ii++ )
+        textWidth = std::max( textWidth, aParent->GetTextExtent( combo->GetString( ii ) ).x );
+
+    combo->SetMinSize( wxSize( textWidth + aSwatch.x + aParent->FromDIP( 48 ), -1 ) );
+
+    combo->SetToolTip( aTip );
+    return combo;
+}
+
+
+std::string PANEL_SETUP_BOARD_STACKUP::fabVendor() const
+{
+    const FAB_STACKUPS::DATA& d = FAB_STACKUPS::Get();
+    int sel = m_fabVendor ? m_fabVendor->GetSelection() : 0;
+    return d.vendors.empty() ? std::string() : d.vendors[std::max( 0, sel )].name;
+}
+
+
+std::string PANEL_SETUP_BOARD_STACKUP::fabType() const
+{
+    const FAB_STACKUPS::DATA& d = FAB_STACKUPS::Get();
+    int sel = m_fabType ? m_fabType->GetSelection() : 0;
+    return d.types.empty() ? std::string() : d.types[std::max( 0, sel )].first;
+}
+
+
+void PANEL_SETUP_BOARD_STACKUP::buildFabStackupsBox()
+{
+    const FAB_STACKUPS::DATA& d = FAB_STACKUPS::Get();
+
+    m_fabBox = new wxStaticBoxSizer( wxVERTICAL, this, _( "Manufacturer stackup" ) );
+    wxWindow* box = m_fabBox->GetStaticBox();
+
+    // A manufacturer's published stackup, or a custom one edited in the grid below (then the picker is hidden).
+    // The choice is kept in the project file (junction.fab_stackup, as the web editor keeps it).
+    // One line above the table: the choice, and once a stackup is applied its name and Change...; the picker box
+    // below it shows only while a manufacturer stackup is being chosen
+    wxBoxSizer* source = new wxBoxSizer( wxHORIZONTAL );
+    m_fabSource = source;
+    source->Add( new wxStaticText( this, wxID_ANY, _( "Stackup:" ) ), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8 );
+    m_fabSrcManufacturer = new wxRadioButton( this, wxID_ANY, _( "Manufacturer stackup" ), wxDefaultPosition,
+                                              wxDefaultSize, wxRB_GROUP );
+    m_fabSrcManufacturer->SetToolTip( _( "Pick a stackup a manufacturer publishes by its order options" ) );
+    m_fabSrcCustom = new wxRadioButton( this, wxID_ANY, _( "Custom" ) );
+    m_fabSrcCustom->SetToolTip( _( "Edit the layers below yourself" ) );
+    source->Add( m_fabSrcManufacturer, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12 );
+    source->Add( m_fabSrcCustom, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 20 );
+
+    // Compact, so the stack grid below keeps its room: one grid of label + dropdown pairs, three to a row, starting
+    // with the fab and the board type; a row of colours and Apply; one line of what the choice resolves to
+    m_fabVendorLabel = new wxStaticText( box, wxID_ANY, _( "Manufacturer:" ) );
+    m_fabVendor = new wxChoice( box, wxID_ANY );
+
+    for( const FAB_STACKUPS::VENDOR& v : d.vendors )
+        m_fabVendor->Append( wxString::FromUTF8( v.name ) );
+
+    m_fabVendor->SetSelection( 0 );
+    m_fabTypeLabel = new wxStaticText( box, wxID_ANY, _( "Board type:" ) );
+    m_fabType = new wxChoice( box, wxID_ANY );
+
+    for( const auto& [id, label] : d.types )
+        m_fabType->Append( wxGetTranslation( wxString::FromUTF8( label ) ) );
+
+    // Start on the board's kind: polyimide or coverlay in the stack makes it flex (rigid-flex with FR4 too)
+    const BOARD_STACKUP& brd = m_brdSettings->GetStackupDescriptor();
+    bool                 poly = false, fr4 = false, metal = false;
+
+    for( BOARD_STACKUP_ITEM* item : brd.GetList() )
+    {
+        for( int ii = 0; ii < item->GetSublayersCount(); ii++ )
+        {
+            wxString m = item->GetMaterial( ii ).Lower();
+            poly |= m.Contains( wxT( "polyimide" ) ) || m.Contains( wxT( "coverlay" ) ) || m.Contains( wxT( "pet " ) );
+            fr4 |= m.Contains( wxT( "fr4" ) );
+            metal |= m.Contains( wxT( "alumin" ) ) || m.Contains( wxT( "metal core" ) );
+        }
+    }
+
+    std::string initial = poly ? ( fr4 ? "rigid-flex" : "flex" ) : metal ? "metal" : "rigid";
+
+    for( size_t ii = 0; ii < d.types.size(); ii++ )
+    {
+        if( d.types[ii].first == initial )
+            m_fabType->SetSelection( (int) ii );
+    }
+
+    // The saved source: a manufacturer stackup still published comes back applied (folded to one line)
+    PROJECT_FILE& pro = m_frame->Prj().GetProjectFile();
+
+    try
+    {
+        if( pro.Contains( "junction.fab_stackup" ) )
+        {
+            const nlohmann::json& src = pro.Internals()->At( "junction.fab_stackup" );
+
+            if( src.is_object() && src.value( "source", std::string() ) == "manufacturer" )
+            {
+                for( const FAB_STACKUPS::BUILD& b : d.builds )
+                {
+                    if( b.vendor == src.value( "vendor", std::string() )
+                            && b.type == src.value( "type", std::string() )
+                            && b.id == src.value( "stackup", std::string() ) )
+                    {
+                        m_fabApplied = &b;
+                    }
+                }
+            }
+        }
+    }
+    catch( ... )
+    {
+        m_fabApplied = nullptr;
+    }
+
+    if( m_fabApplied )
+    {
+        for( size_t ii = 0; ii < d.vendors.size(); ii++ )
+        {
+            if( d.vendors[ii].name == m_fabApplied->vendor )
+                m_fabVendor->SetSelection( (int) ii );
+        }
+
+        for( size_t ii = 0; ii < d.types.size(); ii++ )
+        {
+            if( d.types[ii].first == m_fabApplied->type )
+                m_fabType->SetSelection( (int) ii );
+        }
+
+        for( const auto& [key, opt] : m_fabApplied->opts )
+            m_fabPicks[key] = opt.first;
+    }
+
+    m_fabCustom = !m_fabApplied;
+    m_fabOpen = !m_fabApplied;
+    m_fabSrcManufacturer->SetValue( !m_fabCustom );
+    m_fabSrcCustom->SetValue( m_fabCustom );
+
+    m_fabGrid = new wxWrapSizer( wxHORIZONTAL );
+    m_fabBox->Add( m_fabGrid, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 4 );
+
+    // colours, Apply and the specs link on one row (m_fabActions is kept for the link)
+    m_fabColors = new wxWrapSizer( wxHORIZONTAL );
+    m_fabActions = m_fabColors;
+    m_fabBox->Add( m_fabColors, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
+
+    // one line: the stackup the options resolve to (or the fab's note when it publishes none); the whole text, with
+    // the fab's note, in its tooltip
+    m_fabHint = new wxStaticText( box, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+                                  wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE );
+    m_fabHint->SetMinSize( wxSize( 100, -1 ) );
+    m_fabBox->Add( m_fabHint, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4 );
+    m_fabNote = nullptr;
+
+    GetSizer()->Insert( 0, source, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 2 );
+    GetSizer()->Insert( 1, m_fabBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 5 );
+
+    m_fabVendor->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& ) { m_fabBuild = nullptr; showFabOptions(); } );
+    m_fabType->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& ) { m_fabBuild = nullptr; showFabOptions(); } );
+
+    m_fabSrcManufacturer->Bind( wxEVT_RADIOBUTTON,
+                                [this]( wxCommandEvent& )
+                                {
+                                    m_fabCustom = false;
+                                    m_fabSourceTouched = true;
+                                    showFabOptions();
+                                } );
+    m_fabSrcCustom->Bind( wxEVT_RADIOBUTTON,
+                          [this]( wxCommandEvent& )
+                          {
+                              m_fabCustom = true;
+                              m_fabSourceTouched = true;
+                              showFabOptions();
+                          } );
+
+    // the wrap sizers need laying out again when the dialog's width changes
+    Bind( wxEVT_SIZE,
+          [this]( wxSizeEvent& aEvent )
+          {
+              aEvent.Skip();
+
+              if( aEvent.GetSize().x != m_fabLastWidth )
+              {
+                  m_fabLastWidth = aEvent.GetSize().x;
+                  CallAfter( [this]() { Layout(); Layout(); Refresh(); } );
+              }
+          } );
+
+    showFabOptions();
+}
+
+
+void PANEL_SETUP_BOARD_STACKUP::showFabOptions()
+{
+    wxWindowUpdateLocker locker( this );
+    const FAB_STACKUPS::DATA& d = FAB_STACKUPS::Get();
+    wxWindow*                 box = m_fabBox->GetStaticBox();
+    const std::string         vendorName = fabVendor(), type = fabType();
+    const FAB_STACKUPS::VENDOR* vendor = nullptr;
+
+    for( const FAB_STACKUPS::VENDOR& v : d.vendors )
+    {
+        if( v.name == vendorName )
+            vendor = &v;
+    }
+
+    // Remember the colours chosen before rebuilding
+    wxString oldMask = m_fabMaskColor ? m_fabMaskColor->GetStringSelection() : wxString();
+    wxString oldSilk = m_fabSilkColor ? m_fabSilkColor->GetStringSelection() : wxString();
+    wxString oldCov = m_fabCoverlayColor ? m_fabCoverlayColor->GetStringSelection() : wxString();
+
+    m_fabGrid->Clear( false );
+    m_fabColors->Clear( false );
+
+    for( wxWindow* w : m_fabOptionWindows )
+        w->Destroy();
+
+    m_fabOptionWindows.clear();
+    m_fabMaskColor = m_fabSilkColor = m_fabCoverlayColor = nullptr;
+    m_fabApply = nullptr;
+    m_fabSpecs = nullptr;
+
+    auto keep = [&]( wxWindow* w ) { m_fabOptionWindows.push_back( w ); return w; };
+
+    // Custom: no picker.  An applied manufacturer stackup: one line and Change... to pick again.
+    bool picker = !m_fabCustom && ( m_fabOpen || !m_fabApplied );
+
+    for( wxWindow* w : { (wxWindow*) m_fabVendorLabel, (wxWindow*) m_fabVendor, (wxWindow*) m_fabTypeLabel,
+                         (wxWindow*) m_fabType } )
+    {
+        w->Show( picker );
+    }
+
+    GetSizer()->Show( m_fabBox, picker, true );
+
+    if( !picker )
+    {
+        m_fabBuild = nullptr;
+
+        if( !m_fabCustom && m_fabApplied )
+        {
+            const FAB_STACKUPS::BUILD& b = *m_fabApplied;
+            wxString label = wxString::Format( wxT( "%s  \u00B7  %s  \u00B7  %s mm" ), wxString::FromUTF8( b.id ),
+                                               wxString::FromUTF8( b.vendor ),
+                                               wxString::FromUTF8( UIDouble2Str( b.nominal ) ) );
+            wxStaticText* text = new wxStaticText( this, wxID_ANY, label );
+            text->SetToolTip( wrapWords( wxString::Format( _( "%s, applied from %s (source read %s: %s)" ),
+                                                           wxString::FromUTF8( b.id ), wxString::FromUTF8( b.vendor ),
+                                                           wxString::FromUTF8( b.checked ),
+                                                           wxString::FromUTF8( b.source ) ), 90 ) );
+            keep( text );
+            wxButton* change = new wxButton( this, wxID_ANY, _( "Change..." ) );
+            change->SetToolTip( _( "Pick another manufacturer stackup" ) );
+            keep( change );
+            change->Bind( wxEVT_BUTTON,
+                          [this]( wxCommandEvent& )
+                          {
+                              m_fabOpen = true;
+                              // not now: this handler belongs to the button showFabOptions() destroys
+                              CallAfter( [this]() { showFabOptions(); } );
+                          } );
+            m_fabSource->Add( text, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10 );
+            m_fabSource->Add( change, 0, wxALIGN_CENTER_VERTICAL );
+        }
+
+        relayoutFab();
+        return;
+    }
+
+    // The dropdowns start at the board's copper count, 1.6 mm and 1 oz where the fab offers them
+    std::map<std::string, std::string> prefer = {
+        { "layers", std::to_string( GetCopperLayerCount() ) + " layers" },
+        { "thickness", "1.6 mm" }, { "outer", "1 oz" }, { "inner", "0.5 oz" } };
+
+    std::vector<FAB_STACKUPS::OPTION_DIM> dims;
+    int                                   count = 0;
+    const FAB_STACKUPS::BUILD* build = FAB_STACKUPS::Resolve( vendorName, type, m_fabPicks, prefer, dims, &count );
+    m_fabBuild = build;
+
+    // one label + dropdown pair per order option; the pairs wrap when the dialog is narrow
+    auto addPair =
+            [&]( wxWindow* aLabel, wxWindow* aCtrl )
+            {
+                wxBoxSizer* pair = new wxBoxSizer( wxHORIZONTAL );
+                pair->Add( aLabel, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4 );
+                pair->Add( aCtrl, 0, wxALIGN_CENTER_VERTICAL );
+                m_fabGrid->Add( pair, 0, wxRIGHT | wxBOTTOM, 6 );
+            };
+
+    addPair( m_fabVendorLabel, m_fabVendor );
+    addPair( m_fabTypeLabel, m_fabType );
+
+    for( const FAB_STACKUPS::OPTION_DIM& dim : dims )
+    {
+        wxWindow* label = keep( new wxStaticText( box, wxID_ANY,
+                                                  wxGetTranslation( wxString::FromUTF8( dim.label ) ) + wxT( ":" ) ) );
+
+        wxChoice* choice = new wxChoice( box, wxID_ANY );
+        keep( choice );
+
+        for( const std::string& v : dim.values )
+            choice->Append( wxString::FromUTF8( v ) );
+
+        auto it = std::find( dim.values.begin(), dim.values.end(), dim.value );
+        choice->SetSelection( it == dim.values.end() ? 0 : (int) ( it - dim.values.begin() ) );
+        choice->Enable( dim.values.size() > 1 );
+        choice->SetMinSize( wxSize( GetTextExtent( wxT( "XXXXXXXXXXXXXXXXXX" ) ).x, -1 ) );
+        choice->SetToolTip( dim.values.size() > 1
+                                    ? wxString::Format( _( "%s: what %s offers with the options before it" ),
+                                                        wxGetTranslation( wxString::FromUTF8( dim.label ) ),
+                                                        wxString::FromUTF8( vendorName ) )
+                                    : wxString::Format( _( "%s offers only %s here" ), wxString::FromUTF8( vendorName ),
+                                                        wxString::FromUTF8( dim.value ) ) );
+
+        std::vector<std::string> values = dim.values;
+        std::string              key = dim.key;
+
+        choice->Bind( wxEVT_CHOICE,
+                      [this, values, key]( wxCommandEvent& aEvent )
+                      {
+                          int sel = aEvent.GetSelection();
+
+                          if( sel >= 0 && sel < (int) values.size() )
+                              m_fabPicks[key] = values[sel];
+
+                          // a different stackup of the same options is chosen again below
+                          if( key != "build" )
+                              m_fabPicks.erase( "build" );
+
+                          CallAfter( [this]() { showFabOptions(); } );
+                      } );
+
+        addPair( label, choice );
+    }
+
+    wxString noteText;
+
+    if( vendor )
+    {
+        bool flexy = type == "flex" || type == "rigid-flex";
+        wxSize swatch = m_colorSwatchesSize;
+
+        auto addColor =
+                [&]( const wxString& aLabel, const std::vector<std::string>& aColors, const wxString& aTip,
+                     const wxString& aOld ) -> wxBitmapComboBox*
+                {
+                    // label and colour stay together when the row wraps
+                    wxBoxSizer* pair = new wxBoxSizer( wxHORIZONTAL );
+                    pair->Add( keep( new wxStaticText( box, wxID_ANY, aLabel ) ), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5 );
+                    wxBitmapComboBox* combo = fabColorBox( box, aColors, swatch, aTip );
+                    keep( combo );
+
+                    if( !aOld.IsEmpty() && combo->FindString( aOld ) != wxNOT_FOUND )
+                        combo->SetStringSelection( aOld );
+
+                    pair->Add( combo, 0, wxALIGN_CENTER_VERTICAL );
+                    m_fabColors->Add( pair, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxBOTTOM, 12 );
+                    return combo;
+                };
+
+        if( flexy )
+            m_fabCoverlayColor = addColor( _( "Coverlay:" ), vendor->coverlay, _( "Coverlay colour of the flex" ), oldCov );
+
+        if( !flexy || type == "rigid-flex" )
+            m_fabMaskColor = addColor( _( "Solder mask:" ), vendor->mask,
+                                       _( "Solder mask colour the stackup is applied with" ), oldMask );
+
+        m_fabSilkColor = addColor( _( "Silkscreen:" ), vendor->silk,
+                                   _( "Silkscreen colour the stackup is applied with" ), oldSilk );
+
+        m_fabApply = new wxButton( box, wxID_ANY, _( "Apply Stackup" ) );
+        keep( m_fabApply );
+        m_fabApply->Enable( build != nullptr );
+        m_fabApply->Bind( wxEVT_BUTTON, &PANEL_SETUP_BOARD_STACKUP::onFabApply, this );
+        wxBoxSizer* actions = new wxBoxSizer( wxHORIZONTAL );
+        actions->Add( m_fabApply, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10 );
+        m_fabActions->Add( actions, 0, wxALIGN_CENTER_VERTICAL | wxBOTTOM, 4 );
+
+        auto page = vendor->pages.find( type );
+
+        if( page != vendor->pages.end() && !page->second.empty() )
+        {
+            m_fabSpecs = new wxHyperlinkCtrl( box, wxID_ANY, _( "Manufacturer specs" ),
+                                              wxString::FromUTF8( page->second ) );
+            keep( m_fabSpecs );
+            actions->Add( m_fabSpecs, 0, wxALIGN_CENTER_VERTICAL );
+        }
+
+        auto note = vendor->notes.find( type );
+        noteText = note != vendor->notes.end() ? wxString::FromUTF8( note->second ) : wxString();
+    }
+
+    wxString hint;
+
+    if( build )
+    {
+        hint = wxString::FromUTF8( build->id ) + wxT( ". " );
+
+        if( build->copper != GetCopperLayerCount() )
+            hint += wxString::Format( _( "Applying it changes the board to %d copper layers. " ), build->copper );
+
+        hint += wxString::Format( _( "Stack %s mm (%s mm ordered). " ), wxString::FromUTF8( UIDouble2Str( build->stack ) ),
+                                  wxString::FromUTF8( UIDouble2Str( build->nominal ) ) );
+
+        if( build->w50 > 0 )
+            hint += wxString::Format( _( "Estimated 50 Ω outer trace: %.3f mm over the adjacent plane, without mask. " ),
+                                      build->w50 );
+
+        if( !build->derived.empty() )
+            hint += _( "Derived: " ) + wxString::FromUTF8( build->derived ) + wxT( ". " );
+
+        if( build->flexPart )
+            hint += _( "The flex part is added to Place > Rigid-Flex > Rigid-Flex Setup on OK. " );
+
+        hint += wxString::Format( _( "Source read %s: %s" ), wxString::FromUTF8( build->checked ),
+                                  wxString::FromUTF8( build->source ) );
+    }
+
+    // one line, the whole of it (and the fab's note) in the tooltip
+    wxString line = hint.IsEmpty() ? noteText : hint;
+    wxString tip = hint;
+
+    if( !noteText.IsEmpty() )
+        tip += ( tip.IsEmpty() ? wxString() : wxString( wxT( "\n\n" ) ) ) + noteText;
+
+    m_fabHint->SetLabel( line );
+    m_fabHint->SetToolTip( wrapWords( tip, 90 ) );
+    m_fabHint->Show( !line.IsEmpty() );
+
+    relayoutFab();
+}
+
+
+void PANEL_SETUP_BOARD_STACKUP::relayoutFab()
+{
+    // A wrap sizer learns its width only while being laid out, so the first pass gives its later rows no height:
+    // lay out again with the width known, and once more after the dialog has settled
+    Layout();
+    Layout();
+    CallAfter( [this]() { Layout(); Refresh(); } );
+}
+
+
+void PANEL_SETUP_BOARD_STACKUP::onFabApply( wxCommandEvent& aEvent )
+{
+    const FAB_STACKUPS::BUILD* build = m_fabBuild;
+
+    if( !build )
+        return;
+
+    // the colours as stackup colour names (a custom colour's #RRGGBBAA)
+    const FAB_STACKUPS::DATA& d = FAB_STACKUPS::Get();
+    const FAB_STACKUPS::VENDOR* vendor = nullptr;
+
+    for( const FAB_STACKUPS::VENDOR& v : d.vendors )
+    {
+        if( v.name == build->vendor )
+            vendor = &v;
+    }
+
+    auto picked =
+            [&]( wxBitmapComboBox* aCombo, const std::vector<std::string>& aList ) -> std::string
+            {
+                if( !aCombo || aCombo->GetSelection() < 0 || aCombo->GetSelection() >= (int) aList.size() )
+                    return std::string();
+
+                return aList[aCombo->GetSelection()];
+            };
+
+    std::string maskColor = vendor ? picked( m_fabMaskColor, vendor->mask ) : std::string();
+    std::string silkColor = vendor ? picked( m_fabSilkColor, vendor->silk ) : std::string();
+    std::string covColor = vendor ? picked( m_fabCoverlayColor, vendor->coverlay ) : std::string();
+
+    // the copper layer count first, the way the Copper layers choice changes it
+    if( build->copper != GetCopperLayerCount() )
+    {
+        m_choiceCopperLayers->SetSelection( build->copper / 2 - 1 );
+        updateCopperLayerCount();
+    }
+
+    std::map<std::string, const FAB_STACKUPS::ROW*> byName;
+
+    for( const FAB_STACKUPS::ROW& row : build->rows )
+        byName[row.name] = &row;
+
+    auto setDielectric =
+            [&]( BOARD_STACKUP_ITEM* aItem, int aSub, const std::string& aMaterial, double aThickness, double aEr,
+                 double aLt, const std::string& aColor )
+            {
+                aItem->SetMaterial( wxString::FromUTF8( aMaterial ), aSub );
+                aItem->SetThickness( pcbIUScale.mmToIU( aThickness ), aSub );
+                aItem->SetThicknessLocked( false, aSub );
+                aItem->SetEpsilonR( aEr, aSub );
+                aItem->SetLossTangent( aLt, aSub );
+                aItem->SetColor( wxString::FromUTF8( aColor.empty() ? std::string( "Not specified" ) : aColor ), aSub );
+            };
+
+    // the whole stack is replaced: every row of the build sets its stackup item
+    for( BOARD_STACKUP_ITEM* item : m_stackup.GetList() )
+    {
+        std::string name;
+
+        if( item->GetType() == BS_ITEM_TYPE_DIELECTRIC )
+            name = "dielectric " + std::to_string( item->GetDielectricLayerId() );
+        else
+            name = LSET::Name( item->GetBrdLayerId() ).ToStdString();
+
+        auto it = byName.find( name );
+
+        if( it == byName.end() )
+            continue;
+
+        const FAB_STACKUPS::ROW& row = *it->second;
+
+        switch( item->GetType() )
+        {
+        case BS_ITEM_TYPE_COPPER:
+            item->SetThickness( pcbIUScale.mmToIU( row.thickness ) );
+            break;
+
+        case BS_ITEM_TYPE_DIELECTRIC:
+            while( item->GetSublayersCount() > 1 )
+                item->RemoveDielectricPrms( item->GetSublayersCount() - 1 );
+
+            item->SetTypeName( wxString::FromUTF8( row.type ) );
+            setDielectric( item, 0, row.material, row.thickness, row.epsilonR, row.lossTangent, row.color );
+
+            for( size_t ii = 0; ii < row.subs.size(); ii++ )
+            {
+                item->AddDielectricPrms( (int) ii + 1 );
+                setDielectric( item, (int) ii + 1, row.subs[ii].material, row.subs[ii].thickness,
+                               row.subs[ii].epsilonR, row.subs[ii].lossTangent, row.subs[ii].color );
+            }
+
+            break;
+
+        case BS_ITEM_TYPE_SOLDERMASK:
+        {
+            std::string color = row.colorKind == "coverlay" ? covColor : row.colorKind == "mask" ? maskColor : "";
+
+            if( color.empty() )
+                color = row.color;
+
+            item->SetMaterial( wxString::FromUTF8( row.material ) );
+            item->SetThickness( pcbIUScale.mmToIU( row.thickness ) );
+            item->SetEpsilonR( row.epsilonR );
+            item->SetLossTangent( row.lossTangent );
+            item->SetColor( wxString::FromUTF8( color.empty() ? std::string( "Not specified" ) : color ) );
+            break;
+        }
+
+        case BS_ITEM_TYPE_SILKSCREEN:
+            item->SetColor( wxString::FromUTF8( silkColor.empty() ? row.color : silkColor ) );
+            break;
+
+        default:
+            break;
+        }
+    }
+
+    rebuildLayerStackPanel();
+    computeBoardThickness();
+    m_fabFlexPending = build->flexPart ? build : nullptr;
+
+    // a manufacturer stackup now: folded to one line, kept in the project on OK
+    m_fabApplied = build;
+    m_fabOpen = false;
+    m_fabCustom = false;
+    m_fabSourceTouched = true;
+    m_fabSrcManufacturer->SetValue( true );
+
+    // keep the applied stackup's options shown
+    for( const auto& [key, opt] : build->opts )
+        m_fabPicks[key] = opt.first;
+
+    // not now: this handler belongs to m_fabApply, which showFabOptions() destroys
+    CallAfter( [this]() { showFabOptions(); } );
+    Layout();
 }

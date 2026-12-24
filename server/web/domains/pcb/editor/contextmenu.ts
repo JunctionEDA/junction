@@ -6,6 +6,7 @@ import { netLabel } from "../../../platform/review/names";
 // either a run token or the reason it is dimmed) and publishes the tree on the store; the React
 // ContextMenu component renders it and answers with dispatch({ type: "contextMenu", run }).
 import { actions as CTX_ACTIONS } from "../generated/kicad-context-spec.json";
+import { stitchMenuState } from "./pcbdialogs/via-stitch";
 import { menuMeta } from "../menuspec";
 import type { AppAction, CtxItem, Editor } from "../../../shared/store";
 import { ZOOM_LIST, toolFor } from "../tables";
@@ -14,28 +15,37 @@ import { deleteSelectedField } from "./fieldops";
 import { HANDLERS } from "./actions";
 import { canComment, commentOnItem, commentOnNet, netOfItem, showThread, startThread, threadsOnItem } from "./comments";
 import { APP_TOOLS, state, store } from "./appstore";
-import { enterSheet, rootSchematic, setGridPitch, topLevelSchematics } from "./doc";
+import { enterSheet, gridIndex, rootSchematic, setGridIndex, topLevelSchematics } from "./doc";
 import { FP } from "./fpedit";
-import { ARC_EDIT_MODE_MENU, evaluate, GRID_ORIGIN, menuFor, type MenuCtx, type MenuDef, type Resolved } from "./ctxmenus";
-import { activeModuleTool, applyPickMode, clearAllSelection, hitsAt, markerUnder, interactionBusy, pcbState, pickAt, schState, selectAt, selectionBox, selectionChanged, selectionIds, selectionItems, selectItemId, stage, startFieldMove, startMove, toolCtx, worldMm, zoomBy } from "./gestures";
+import { ARC_EDIT_MODE_MENU, JUNCTION_ACTIONS, evaluate, GRID_ORIGIN, menuFor, type MenuCtx, type MenuDef, type Resolved } from "./ctxmenus";
+import { activeModuleTool, applyPickMode, clearAllSelection, selectedAnywhere, hitsAt, markerUnder, interactionBusy, pcbState, pickAt, schState, selectAt, selectionBox, selectionChanged, selectionIds, selectionItems, selectItemId, stage, startFieldMove, startMove, toolCtx, worldMm, zoomBy } from "./gestures";
 import { E } from "./state";
-import { HIT_PX, nearestFootprint } from "./selection";
+import { symbolVariantOverride } from "../canvas/variant-model";
+import { boardTerminalPadState, netChainMenuRows, setTerminalPad, type ChainRow } from "./netchains";
+import { isPastDragThreshold } from "../tools/drag-threshold";
+import { placeCrosshair } from "./crosshair";
+import { rightClickKeepsSelection } from "./kicad-input";
+import { HIT_PX, nearestFootprint, schCands, filterAllows, groupExpand, selectedFields } from "./selection";
 import { activeModule, deleteSelection, moduleTool, runModuleAction, selectAll, setTool } from "./tools";
 import { isSch, kicadZoom, pxPerMm, requestRender } from "./view";
-import { openSelectionProperties } from "./pointer";
+import { measureCopy, openSelectionProperties } from "./pointer";
 /** The table cell selection's view for the menu, filled in by editor/tablecells.ts at install. */
 export const tableMenu: { state(): { n: number; block: boolean; merged: boolean; structure: boolean } | null; pick(mm: Mm): boolean; actions: Record<string, () => boolean> } = { state: () => null, pick: () => false, actions: {} };
 import { toast } from "./util";
+import { prefs } from "../dialogs/prefs";
 import { IS_MAC } from "../../../shared/keys";
 import { editableCornersSelected } from "./pcbdialogs/vertex-editor";
+import { gateSwapMenuState, selectedPadsInOrder, swapGateNets } from "./pcbdialogs/swap-nets";
 import { clickMode, modifiersState } from "./selmodes";
 
 type Mm = [number, number];
 type Run = () => void;
 interface Meta { id: string; label: string; tip: string | null; icon: string | null; key: string | null }
 const META = CTX_ACTIONS as unknown as Record<string, Meta>;
+/** Junction's own entries (ctxmenus.ts JUNCTION_ACTIONS). */
+const junctionMeta = (act: string): Meta | null => { const j = JUNCTION_ACTIONS[act]; return j ? { id: act, label: j.label, tip: null, icon: j.icon || null, key: null } : null; };
 /** The context spec holds what the generator saw in context menus; entries added by hand (PCB_POINT_EDITOR) fall back to the action table. */
-const metaOf = (act: string): Meta | null => META[act] || (menuMeta(act.startsWith("SCH_") ? "sch" : act.startsWith("PCB_") ? "pcb" : null, act.split("::").pop() as string) as Meta | null);
+const metaOf = (act: string): Meta | null => META[act] || junctionMeta(act) || (menuMeta(act.startsWith("SCH_") ? "sch" : act.startsWith("PCB_") ? "pcb" : null, act.split("::").pop() as string) as Meta | null);
 
 
 const DESKTOP = "runs in the desktop app";
@@ -77,36 +87,74 @@ function attributeChecks(items: KItem[]): Record<string, boolean> {
   };
 }
 
+/** SCH_EDIT_TOOL::Init's variantActiveCondition and symbolHasVariantSymbol (one symbol whose variant record on the
+ *  current sheet holds a symbol override). */
+function schVariantState(sch: boolean, items: KItem[]): { variantActive: boolean; hasVariantSymbol: boolean } {
+  const v = sch ? String((E as { currentVariant?: string }).currentVariant || "") : "";
+  if (!v) return { variantActive: false, hasVariantSymbol: false };
+  const path = (E as { currentSheetPathOf?: () => string | null }).currentSheetPathOf?.() || null;
+  const one = items.length === 1 && items[0].kind === "symbol" ? items[0] : null;
+  return { variantActive: true, hasVariantSymbol: !!one && !!symbolVariantOverride(one.node, v, path) };
+}
 function menuCtx(): MenuCtx {
-  const items = selectionItems(), s = schState(), p = pcbState(), sch = isSch();
-  const kinds = items.map(kindOf); if (E.selField && !kinds.length) kinds.push("field"); if (E.selPins.length && !kinds.length) for (let i = 0; i < E.selPins.length; i++) kinds.push("pin");
+  const s = schState(), p = pcbState(), sch = isSch();
+  // PlaceSymbol / TwoClickPlace: the item riding the cursor is the selection (selectionClear, AddItemToSel( item ))
+  const carryItem = sch && s && s.carry && (s.carry as { item?: KItem | null }).item ? (s.carry as { item: KItem }).item : null;
+  const items = carryItem ? [carryItem] : selectionItems();
+  const kinds = items.map(kindOf);
+  // the fields and pins (SCH_FIELD_T, SCH_PIN_T, SCH_SHEET_PIN_T) a schematic selection holds alongside its items
+  if (sch && !carryItem) { for (let i = 0; i < selectedFields().length; i++) kinds.push("field"); for (const q of E.selPins as { id: string }[]) kinds.push(E.kdoc && E.kdoc.items.get(q.id)?.kind === "sheet" ? "sheet_pin" : "pin"); }
+  else if (E.selField && !kinds.length) kinds.push("field");
   const cells = tableMenu.state(); if (cells) for (let i = 0; i < cells.n; i++) kinds.push("table_cell");   // PCB_TABLECELL_T / SCH_TABLECELL_T
+  const boardPads = sch ? [] : selectedPadsInOrder(); for (let i = 0; i < boardPads.length; i++) kinds.push("pad");   // pads picked on their own: PCB_PAD_T in m_selection
   if (sch && !kinds.length) { const mk = ((E.markers || []) as { selected?: boolean; severity?: string }[]).find((m) => m && m.selected); if (mk) kinds.push(mk.severity === "exclusion" ? "marker_excluded" : "marker"); }   // SCH_MARKER_T
   const draw = sch ? (s && s.draw) : (p && p.draw);
   const n = draw && Array.isArray(draw.pts) ? draw.pts.length : 0;
-  const outline = !!draw && (sch ? draw.shape === "polygon" || draw.shape === "rulearea" : ["gpoly", "zone", "thievingzone", "rulearea"].includes(draw.shape));
+  const outline = !!draw && (sch ? draw.shape === "polygon" || draw.shape === "rulearea" : ["gpoly", "zone", "thievingzone", "viastitch", "rulearea"].includes(draw.shape));
   const drawingLine = sch && !!s && (!!s.wire || (!!s.draw && s.draw.shape === "lines"));
   const routing = !sch && !!p && !!p.route;
   const root = sch ? rootSchematic() : null;
   // PCB_POINT_EDITOR's corner conditions, asked of the module for the one selected item at the cursor
-  const P = (window as unknown as { PcbTools?: { canAddCorner?: (it: unknown) => boolean; canRemoveCorner?: (d: KDoc, id: string, at: number[] | null) => boolean } }).PcbTools;
+  const P = (window as unknown as { PcbTools?: { canAddCorner?: (it: unknown) => boolean; canRemoveCorner?: (d: KDoc, id: string, at: number[] | null) => boolean; handleKeyAt?: (d: KDoc, at: number[] | null) => string | null; snapAllLayersOn?: (ctx: unknown) => boolean } }).PcbTools;
   const one = !sch && items.length === 1 ? items[0] : null;
-  const canAddCorner = !!(one && P && P.canAddCorner && P.canAddCorner(one));
-  const canRemoveCorner = !!(one && P && P.canRemoveCorner && E.kdoc && P.canRemoveCorner(E.kdoc as KDoc, one.id, (E.lastCursorMm as number[] | null) || null));
+  // SCH_POINT_EDITOR's, asked of the schematic module for its edited item at the cursor
+  const SP = sch ? (CollabTools as unknown as { sch?: { canAddCorner?: (ctx: unknown, at: number[] | null) => boolean; canRemoveCorner?: (ctx: unknown, at: number[] | null) => boolean } }).sch : null;
+  const schCorner = (fn?: (ctx: unknown, at: number[] | null) => boolean): boolean => { try { return !!(fn && items.length === 1 && E.kdoc && fn(toolCtx(), (E.lastCursorMm as number[] | null) || null)); } catch (e) { return false; } };
+  const canAddCorner = sch ? schCorner(SP ? SP.canAddCorner : undefined) : !!(one && P && P.canAddCorner && P.canAddCorner(one));
+  const canRemoveCorner = sch ? schCorner(SP ? SP.canRemoveCorner : undefined) : !!(one && P && P.canRemoveCorner && E.kdoc && P.canRemoveCorner(E.kdoc as KDoc, one.id, (E.lastCursorMm as number[] | null) || null));
+  // PCB_POINT_EDITOR::HasCorner / HasMidpoint (the handle under the cursor) and CanChamferCorner (a polygon or a zone)
+  let handleKey: string | null = null; try { handleKey = one && P && P.handleKeyAt && E.kdoc ? P.handleKeyAt(E.kdoc as KDoc, (E.lastCursorMm as number[] | null) || null) : null; } catch (e) { handleKey = null; }
+  const midHandle = !!handleKey && /^[em]\d/.test(handleKey);
   return {
+    snapAllLayers: (() => { try { return !sch && !!(P && P.snapAllLayersOn && P.snapAllLayersOn(toolCtx())); } catch (e) { return false; } })(),
+    hasCorner: !!handleKey && !midHandle, hasMidpoint: midHandle, canChamferCorner: !!one && (one.kind === "gr_poly" || one.kind === "zone"),
     editor: editor(), kinds, tool: E.tool, drawingLine, routing,
+    routeOtherEnd: routing && !!(P && (P as { routeHasOtherEnd?: (ctx: unknown) => boolean }).routeHasOtherEnd && (P as { routeHasOtherEnd: (ctx: unknown) => boolean }).routeHasOtherEnd(toolCtx())),
+    inRouteSelected: !sch && !!p && !!(p as { routeQueue?: unknown }).routeQueue,
     fpEditor: !sch && !!(E.kdoc && E.kdoc.fpEditor), padEdit: !sch && !!FP.padEdit,
     busy: interactionBusy() || drawingLine || routing || !!draw || (sch && !!s && !!s.carry),
     canAddCorner, canRemoveCorner, editableCorners: !sch && editableCornersSelected(),
     canClose: outline && n >= 3, canUndoPoint: (outline || (!!draw && (draw.shape === "lines" || draw.shape === "gcurve"))) && n >= 1,
+    ...symbolMenuState(sch),
     pinAlts: !!(E.selPins.length === 1 && E.kdoc && schPins() && schPins()!.pinAlternates(E.kdoc as KDoc, E.selPins[0])),   // ALT_PIN_FUNCTION_MENU: one pin only
+    unitsSelection: sch && !!E.kdoc && !!schPins() && !!schPins()!.sameSymbolMultiUnitSelection && schPins()!.sameSymbolMultiUnitSelection!(E.kdoc as KDoc, items).length > 0,
+    pinSwaps: sch && !!prefs().schEditing.unconstrainedPinSwaps,
+    ...schVariantState(sch, items),
     highlight: !!E.highlightIds, belowRoot: !!root && !topLevelSchematics().some((t) => t.doc === (state as { doc?: unknown }).doc),
     hasLocked: items.some((it) => isLocked(it.node)), hasUnlocked: items.some((it) => !isLocked(it.node)),
-    groupSelected: boardGroupSelected(), inGroup: !sch && !!(CollabTools.pcb && (CollabTools.pcb.state as { enteredGroup?: string | null }).enteredGroup),
+    groupSelected: sch ? schGroupSelected(items) : boardGroupSelected(), ...boardMenuState(sch), ...(sch ? {} : stitchState()), ...(sch ? {} : multichannelState(items as KItem[])),
+    inGroup: sch ? !!((CollabTools.sch as unknown as { enteredGroupId?: () => string | null } | undefined)?.enteredGroupId?.()) : !!(CollabTools.pcb && (CollabTools.pcb.state as { enteredGroup?: string | null }).enteredGroup),
     hasItems: !!E.kdoc && E.kdoc.items.size > 0, checks: attributeChecks(items),
     overDrawingSheet: sch && !items.length && overDrawingSheet(),
     cells: cells ? { block: cells.block, merged: cells.merged, structure: cells.structure } : null,
+    gateSwap: boardPads.length ? gateSwapMenuState() : undefined,
   };
+}
+
+/** SCH_CONDITIONS::SingleMultiUnitSymbol / SingleMultiBodyStyleSymbol, asked of the schematic module for its menu symbol. */
+function symbolMenuState(sch: boolean): Pick<MenuCtx, "multiUnitSymbol" | "multiBodyStyleSymbol"> {
+  const m = sch && CollabTools.sch ? CollabTools.sch.symbolMenus : undefined; if (!m || !E.kdoc) return {};
+  try { const c = m.conditions(toolCtx()); return { multiUnitSymbol: c.multiUnit, multiBodyStyleSymbol: c.multiBodyStyle }; } catch (e) { return {}; }
 }
 
 // ---------------------------------------------------------------- what an entry does
@@ -135,21 +183,24 @@ function deleteAll(): void {
 /** Entries with behaviour of their own.  A function returns the runner, or a string saying why the row is dimmed. */
 const SPECIAL: Record<string, (c: MenuCtx) => Run | string> = {
   "ACTIONS::cancelInteractive": () => escape,
-  "ACTIONS::finishInteractive": (c) => (c.drawingLine || c.routing || c.canUndoPoint || (c.editor === "sch" && (c.tool === "arc" || c.tool === "bezier")) || (c.editor === "pcb" && (c.tool === "garc" || c.tool === "gcurve")) ? moduleKey("Enter") : "nothing is being drawn"),
+  "ACTIONS::finishInteractive": (c) => (c.drawingLine || c.routing || c.canUndoPoint || (c.editor === "sch" && (c.tool === "arc" || c.tool === "bezier")) || (c.editor === "pcb" && (c.tool === "garc" || c.tool === "gcurve")) ? moduleKey("End") : "nothing is being drawn"),
   "SCH_ACTIONS::undoLastSegment": (c) => (schState()?.wire ? moduleKey("Backspace") : c.canUndoPoint ? moduleKey("Backspace") : "no segment to take back"),
   "ACTIONS::deleteLastPoint": () => moduleKey("Backspace"),
   "SCH_ACTIONS::switchSegmentPosture": () => (schState()?.wire ? moduleKey("/") : "no wire is being drawn"),
   "ACT_SwitchPosture": (c) => (c.routing ? moduleKey("/") : "no track is being routed"),
   "ACT_PlaceThroughVia": (c) => (c.routing ? moduleKey("v") : "no track is being routed"),
   "PCB_ACTIONS::routerUndoLastSegment": (c) => (c.routing ? moduleKey("Backspace") : "no track is being routed"),
-  "SCH_ACTIONS::closeOutline": () => moduleKey("Enter"),
-  "PCB_ACTIONS::closeOutline": () => moduleKey("Enter"),
+  "SCH_ACTIONS::closeOutline": () => moduleKey("End"),
+  "PCB_ACTIONS::closeOutline": () => moduleKey("End"),
   "SCH_ACTIONS::properties": () => (window.KDialogs ? openProperties : NOT_YET),
   "PCB_ACTIONS::properties": () => (window.KDialogs ? openProperties : NOT_YET),
   "ACTIONS::selectAll": () => () => { clearAllSelection(false); selectAll(); requestRender(); },
   "ACTIONS::unselectAll": () => () => clearAllSelection(),
   // SCH_EDIT_TOOL::SwapPinLabels (the error goes to the infobar)
   "SCH_ACTIONS::swapPinLabels": () => (schPins() ? () => { const P = schPins()!; const err = P.swapPinLabels(toolCtx(), (E.selPins as PinRef[]).slice()); if (err) toast(err, 5000); selectionChanged(); requestRender(); } : NOT_YET),
+  // SCH_EDIT_TOOL::SwapUnitLabels and SwapPins (the errors go to the infobar)
+  "SCH_ACTIONS::swapUnitLabels": () => (schPins() && schPins()!.swapUnitLabels ? () => { const err = schPins()!.swapUnitLabels!(toolCtx(), selectionItems()); if (err) toast(err, 5000); selectionChanged(); requestRender(); } : NOT_YET),
+  "SCH_ACTIONS::swapPins": () => (schPins() && schPins()!.swapPins ? () => { const err = schPins()!.swapPins!(toolCtx(), (E.selPins as PinRef[]).slice(), !!prefs().schEditing.unconstrainedPinSwaps); if (err) toast(err, 5000); selectionChanged(); requestRender(); } : NOT_YET),
   // a field selected on its own: a schematic field is hidden (SCH_EDIT_TOOL::DoDelete, fieldops.ts); a board footprint field
   // goes to the board module's Delete (EDIT_TOOL::DeleteItems, PCB_FIELD_T: "Hide Field")
   "ACTIONS::doDelete": () => (E.selField && !selectionItems().length ? (isSch() ? () => { deleteSelectedField(); } : moduleKey("Delete")) : E.selPins.length ? () => { /* SCH_EDIT_TOOL::DoDelete: a pin is never deleted on its own */ } : deleteAll),
@@ -173,8 +224,8 @@ function dragTrack(free: boolean): Run | string {
 
 /** KiCad action → module action id, where the web's id differs. */
 const ALIAS: Record<Editor, Record<string, string>> = {
-  sch: { rotateCCW: "rotateSelection", rotateCW: "rotateSelectionCW", mirrorH: "mirrorSelectionX", mirrorV: "mirrorSelectionY", autoplaceFields: "autoplace" },
-  pcb: { flip: "flipSelection", moveExact: "moveExactly", packAndMoveFootprints: "pack", rotateCcw: "rotateSelection", rotateCw: "rotateSelectionCw", highlightNetSelection: "highlightNet", groupEnter: "enterGroup", groupLeave: "leaveGroup" },
+  sch: { rotateCCW: "rotateSelection", rotateCW: "rotateSelectionCW", mirrorH: "mirrorSelectionX", mirrorV: "mirrorSelectionY", autoplaceFields: "autoplace", groupEnter: "enterGroup", groupLeave: "leaveGroup" },
+  pcb: { flip: "flipSelection", moveExact: "moveExactly", packAndMoveFootprints: "pack", rotateCcw: "rotateSelection", rotateCw: "rotateSelectionCw", groupEnter: "enterGroup", groupLeave: "leaveGroup" },
 };
 /** Board entries whose short id collides with a handler that means something else here. */
 const NO_HANDLER = new Set(["PCB_ACTIONS::mirrorH", "PCB_ACTIONS::mirrorV"]);
@@ -182,6 +233,38 @@ const NO_HANDLER = new Set(["PCB_ACTIONS::mirrorH", "PCB_ACTIONS::mirrorV"]);
 const READ_ONLY_OK = new Set(["cancelInteractive", "selectAll", "unselectAll", "properties", "enterSheet", "leaveSheet", "clearHighlight", "highlightNetSelection", "highlightNet",
   "selectConnection", "selectNet", "selectNode", "selectSameSheet", "selectUnconnected", "filterSelection", "copy", "copyAsText", "showDatasheet", "selectColumns", "selectRows", "selectTable", "exportTableCSV", "editTable", "inspectClearance", "showNetInRatsnest", "hideNetInRatsnest"]);
 
+/** SCH_SELECTION_TOOL's groupEnterCondition: the selection is one SCH_GROUP (held here as the group with its members). */
+function schGroupSelected(items: KItem[]): boolean {
+  const groups = items.filter((it) => it.kind === "group"); if (!groups.length) return false;
+  const sm = CollabTools.sch as unknown as { expandGroups?: (d: KDoc, ids: string[]) => string[] } | undefined; if (!sm || !sm.expandGroups || !E.kdoc) return groups.length === 1 && items.length === 1;
+  // one top-level group: every selected item is that group or one of its (nested) members
+  for (const g of groups) { let all: Set<string>; try { all = new Set(sm.expandGroups(E.kdoc as KDoc, [g.id])); } catch (e) { continue; } if (items.every((it) => all.has(it.id))) return true; }
+  return false;
+}
+/** VIA_STITCH_TOOL's conditions. */
+function stitchState(): { stitchExcludable?: boolean; stitchClearable?: boolean } {
+  try { const s = stitchMenuState(); return { stitchExcludable: s.excludable, stitchClearable: s.clearable }; } catch (e) { return {}; }
+}
+/** The board module's view of the selection for the Grouping and Zone Priority sub-menus (their update() greys entries). */
+function boardMenuState(sch: boolean): Pick<MenuCtx, "grouping" | "zoneCanRaise" | "zoneCanLower" | "constrained" | "constraintsAlways"> {
+  if (sch || !CollabTools.pcb || !CollabTools.pcb.menuState || !E.kdoc) return {};
+  try { return CollabTools.pcb.menuState(toolCtx()); } catch (e) { return {}; }
+}
+/**
+ * MULTICHANNEL_CONTEXT_MENU's conditions (offChannel: no selected group is a repeated channel; the linked rule areas
+ * the selection stands for) and PCB_SELECTION_TOOL's applyDesignBlockLayoutCondition (a selected group has a design
+ * block link), asked of the board tools' multichannel module.
+ */
+function multichannelState(items: KItem[]): Pick<MenuCtx, "mcOffChannel" | "mcLinked" | "designBlockGroup"> {
+  type McLike = { Multichannel: new (doc: KDoc) => { channelZone(g: KItem): string | null; linkedAreasIn(ids: Iterable<string>): string[] } };
+  const M = (window as unknown as { PcbTools?: { multichannel?: McLike } }).PcbTools?.multichannel;
+  if (!M || !E.kdoc) return {};
+  try {
+    const mc = new M.Multichannel(E.kdoc as KDoc), groups = items.filter((it) => it.kind === "group");
+    return { mcOffChannel: !groups.some((g) => !!mc.channelZone(g)), mcLinked: mc.linkedAreasIn(items.map((it) => it.id)).length,
+      designBlockGroup: groups.some((g) => g.node.some((c) => Array.isArray(c) && c[0] === "lib_id" && !!KiCadCanvas.str(c[1]))) };
+  } catch (e) { return {}; }
+}
 /** PCB_SELECTION_TOOL's groupEnterCondition: the selection is one group. */
 function boardGroupSelected(): boolean {
   if (isSch() || !CollabTools.pcb || !CollabTools.pcb.selectedTopGroup) return false;
@@ -193,6 +276,8 @@ function resolve(act: string, c: MenuCtx): { run?: Run; why?: string; key?: stri
   // the table edit tool: its own actions, and Properties / clipboard / Delete on a cell selection
   const ta = tableMenu.actions[act];
   if (ta && (act.startsWith("ACTIONS::") && !["ACTIONS::copy", "ACTIONS::paste", "ACTIONS::cut", "ACTIONS::doDelete"].includes(act) || c.kinds.some((k) => k === "table_cell"))) return { run: () => { ta(); selectionChanged(); } };
+  // MeasureTool's loop takes ACTIONS::copy while it runs: the ruler's readout
+  if (act === "ACTIONS::copy" && c.tool === "measure" && ed !== "sch") return { run: () => { measureCopy(); } };
   const special = SPECIAL[act];
   if (special) { const r = special(c); return typeof r === "string" ? { why: r } : { run: r }; }
   const mid = ALIAS[ed][sid] || sid, ma = m && m.actions ? m.actions[mid] : undefined;
@@ -200,6 +285,10 @@ function resolve(act: string, c: MenuCtx): { run?: Run; why?: string; key?: stri
   const h = (HANDLERS as Record<string, ((a: unknown) => void) | undefined>)[sid];
   if (h && !NO_HANDLER.has(act)) return { run: () => h(null) };
   const tid = toolFor(ed, sid);
+  // a context-menu action carries the position the menu was opened at (ACTION_MENU::OnMenuEvent): a schematic tool
+  // started from it is primed there, so Add Junction places at once and the label entries open their dialog
+  const primed = ed === "sch" && moduleTool(tid || "") ? (m as unknown as { hotkeyTool?: (id: string, ctx: unknown, at?: number[] | null) => unknown }).hotkeyTool : undefined;
+  if (tid && primed) return { run: () => { primed(tid, toolCtx(), (E.lastCursorMm as number[] | null) || null); } };
   if (tid) return (APP_TOOLS as string[]).includes(tid) || moduleTool(tid) ? { run: () => setTool(tid) } : { why: NOT_YET };
   return { why: DESKTOP };
 }
@@ -217,23 +306,27 @@ function gridRows(c: MenuCtx): CtxItem[] {
   const rows: CtxItem[] = [row(GRID_ORIGIN, false, c), { sep: true }];
   // GRID_MENU::update: every grid of the list in the user units, the current one checked
   const vp = store.get().viewport;
-  for (const g of vp.gridChoices) {
-    rows.push({ label: gridChoiceText(g, vp.units, vp.lastImperial, isSch() ? "sch" : "pcb"), check: true, checked: Math.abs(g.mm - E.gridPitch) < 1e-9, run: runRow(() => setGridPitch(g.mm)) });
-  }
+  const cur = gridIndex();
+  vp.gridChoices.forEach((g, i) => {
+    rows.push({ label: gridChoiceText(g, vp.units, vp.lastImperial, isSch() ? "sch" : "pcb"), check: true, checked: i === cur, run: runRow(() => setGridIndex(i)) });
+  });
   return rows;
 }
-function row(act: string, check: boolean, c: MenuCtx): CtxItem {
+function row(act: string, check: boolean, c: MenuCtx, disabled?: boolean): CtxItem {
   const meta = metaOf(act), r = resolve(act, c);
-  const it: CtxItem = { act, label: meta ? meta.label : (act.split("::").pop() as string), icon: meta && meta.icon ? meta.icon : undefined, key: r.key || (meta && meta.key) || undefined };
+  // an action that is ours (no KiCad TOOL_ACTION): the board / schematic module's own label
+  const own = meta ? null : (activeModule()?.actions?.[act.split("::").pop() as string] as { label?: string } | undefined);
+  const it: CtxItem = { act, label: meta ? meta.label : own && own.label ? own.label : (act.split("::").pop() as string), icon: meta && meta.icon ? meta.icon : undefined, key: r.key || (meta && meta.key) || undefined };
   if (check) { it.check = true; it.checked = !!c.checks[act]; }
-  if (r.run) it.run = runRow(r.run); else it.why = r.why || DESKTOP;
+  if (disabled) it.why = r.why || " ";   // greyed by the menu's update() (ACTION_MENU::Enable( id, false ))
+  else if (r.run) it.run = runRow(r.run); else it.why = r.why || DESKTOP;
   return it;
 }
 function rows(list: Resolved[], c: MenuCtx): CtxItem[] {
   return list.map((e): CtxItem => {
     if ("sep" in e) return { sep: true };
     if ("menu" in e) return { label: e.menu.title, icon: e.menu.icon, sub: subRows(e.menu, e.items, c) };
-    return row(e.act, e.check, c);
+    return row(e.act, e.check, c, e.disabled);
   });
 }
 /** DIFF_PAIR_MENU's rows, from the board module (pcb-tools.js diffPairMenu). */
@@ -249,6 +342,12 @@ function trackWidthRows(): CtxItem[] {
   if (!pcb || !pcb.trackWidthMenu) return [];
   return pcb.trackWidthMenu(toolCtx()).map((r): CtxItem => (r.sep ? { sep: true } : { label: r.label, check: true, checked: !!r.checked, run: runRow(() => { if (r.run) r.run(); }) }));
 }
+/** VIA_SIZE_MENU's rows, from the board module (pcb-tools.js viaSizeMenu). */
+function viaSizeRows(): CtxItem[] {
+  const pcb = (CollabTools as unknown as { pcb?: { viaSizeMenu?: (ctx: unknown) => DpRow[] } }).pcb;
+  if (!pcb || !pcb.viaSizeMenu) return [];
+  return pcb.viaSizeMenu(toolCtx()).map((r): CtxItem => (r.sep ? { sep: true } : { label: r.label, check: true, checked: !!r.checked, run: runRow(() => { if (r.run) r.run(); }) }));
+}
 /** The schematic module's pin helpers (sch-tools pins.ts). */
 interface PinRef { id: string; number: string }
 interface SchPins {
@@ -256,6 +355,9 @@ interface SchPins {
   setAltPinFunction(ctx: unknown, r: PinRef, alt: string): boolean;
   pinHelper(ctx: unknown, pins: PinRef[], what: string, ref?: (it: KItem) => string): string[];
   swapPinLabels(ctx: unknown, pins: PinRef[]): string | null;
+  swapUnitLabels?(ctx: unknown, items: KItem[]): string | null;
+  swapPins?(ctx: unknown, pins: PinRef[], allow: boolean, project?: string): string | null;
+  sameSymbolMultiUnitSelection?(d: KDoc, items: KItem[]): KItem[];
   PIN_HELPERS: { id: string; label: string; icon: string }[];
 }
 function schPins(): SchPins | null { const m = CollabTools.sch; const u = m && (m._ as unknown as SchPins | undefined); return u && typeof u.pinHelper === "function" ? u : null; }
@@ -269,6 +371,40 @@ function pinFunctionRows(): CtxItem[] {
   for (const a of info.alts.slice().sort()) if (a !== info.base) out.push(one(a, a === info.current));
   return out;
 }
+/** GATE_SWAP_MENU::update: "Swap with %s" for each unit the one hit unit can swap with (Swap Gate Nets with its name). */
+function gateSwapRows(c: MenuCtx): CtxItem[] {
+  return (c.gateSwap ? c.gateSwap.targets : []).map((name): CtxItem => {
+    const it: CtxItem = { label: `Swap with ${name}` };
+    if (E.viewOnly) it.why = VIEW_ONLY; else it.run = runRow(() => { swapGateNets(toolCtx() as ToolCtx, name); requestRender(); });
+    return it;
+  });
+}
+/**
+ * SYMBOL_UNIT_MENU::update: the units as check items (the symbol's ticked, " (already placed)" after the held ones),
+ * then "Place unit %s" for the free ones.  A choice is SCH_EDIT_FRAME::SelectUnit / placeNextSymbolUnit on the
+ * selected symbol, or SelectUnit on the one being placed (PlaceSymbol's TA_CHOICE_MENU_CHOICE).
+ */
+function symbolUnitRows(): CtxItem[] {
+  const m = CollabTools.sch ? CollabTools.sch.symbolMenus : undefined; if (!m || !E.kdoc) return [];
+  const ro = !!E.viewOnly;
+  return m.units(toolCtx()).map((r): CtxItem => {
+    if (r.sep) return { sep: true };
+    const it: CtxItem = r.place ? { label: r.label } : { label: r.label, check: true, checked: !!r.checked };
+    if (ro) it.why = VIEW_ONLY;
+    else it.run = runRow(() => { const c = toolCtx(); if (r.place) m.placeUnit(c, r.place); else m.selectUnit(c, r.unit || 1); selectionChanged(); requestRender(); });
+    return it;
+  });
+}
+/** BODY_STYLE_MENU::update: Standard / Alternate (De Morgan) or the library's body style names, the symbol's ticked. */
+function bodyStyleRows(): CtxItem[] {
+  const m = CollabTools.sch ? CollabTools.sch.symbolMenus : undefined; if (!m || !E.kdoc) return [];
+  const ro = !!E.viewOnly;
+  return m.bodyStyles(toolCtx()).map((r): CtxItem => {
+    const it: CtxItem = { label: r.label, check: true, checked: !!r.checked };
+    if (ro) it.why = VIEW_ONLY; else it.run = runRow(() => { m.selectBodyStyle(toolCtx(), r.bodyStyle || 1); selectionChanged(); requestRender(); });
+    return it;
+  });
+}
 /** PIN_TRICKS_MENU::update: Wire, No Connect, Net Label, Hierarchical Label, Global Label on the selected pins. */
 function pinHelperRows(): CtxItem[] {
   const P = schPins(), pins = E.selPins.slice() as PinRef[]; if (!P || !pins.length) return [];
@@ -276,6 +412,28 @@ function pinHelperRows(): CtxItem[] {
     const it: CtxItem = { label: h.label, icon: h.icon };
     if (E.viewOnly) it.why = VIEW_ONLY;
     else it.run = runRow(() => { E.selPins = []; P.pinHelper(toolCtx(), pins, h.id); selectionChanged(); requestRender(); });
+    return it;
+  });
+}
+/** NET_CHAIN_MENU::update's rows (editor/netchains.ts); an action row takes the action's label unless it names its own. */
+function netChainRows(c: MenuCtx): CtxItem[] {
+  const conv = (r: ChainRow): CtxItem => {
+    if (r.sub) return { label: r.label, sub: r.sub.map(conv) };
+    if (r.act) { const it = row(r.act, false, c, r.disabled); if (r.label) it.label = r.label; return it; }
+    const it: CtxItem = { label: r.label };
+    if (r.disabled || !r.run) it.why = " "; else it.run = runRow(r.run);
+    return it;
+  };
+  return netChainMenuRows().map(conv);
+}
+/** REPLACE_TERMINAL_PAD_MENU::update: Terminal A / B for a selected pad on a chain, greyed when the pad already is that terminal. */
+function terminalPadRows(): CtxItem[] {
+  const st = boardTerminalPadState(); if (!st) return [];
+  return [0, 1].map((j): CtxItem => {
+    const it: CtxItem = { label: j ? "Terminal B" : "Terminal A" };
+    if (st.old[j] && st.old[j] === st.pad) it.why = " ";
+    else if (E.viewOnly) it.why = VIEW_ONLY;
+    else it.run = runRow(() => { setTerminalPad(st.old[j], st.pad); });
     return it;
   });
 }
@@ -319,14 +477,21 @@ function unfoldRows(): CtxItem[] {
   const c = (E.lastClient as [number, number] | null) || [window.innerWidth / 2, window.innerHeight / 2];
   openPopupMenu(c[0], c[1], unfoldPopup(entries, bus, at, true));
 };
-function subRows(menu: MenuDef, items: Resolved[], c: MenuCtx): CtxItem[] { return menu.dynamic === "unfold" ? unfoldRows() : menu.dynamic === "zoom" ? zoomRows() : menu.dynamic === "grid" ? gridRows(c) : menu.dynamic === "diffpair" ? diffPairRows() : menu.dynamic === "trackwidth" ? trackWidthRows() : menu.dynamic === "pinfunction" ? pinFunctionRows() : menu.dynamic === "pinhelpers" ? pinHelperRows() : rows(items, c); }
+function subRows(menu: MenuDef, items: Resolved[], c: MenuCtx): CtxItem[] { return menu.dynamic === "unfold" ? unfoldRows() : menu.dynamic === "zoom" ? zoomRows() : menu.dynamic === "grid" ? gridRows(c) : menu.dynamic === "diffpair" ? diffPairRows() : menu.dynamic === "trackwidth" ? trackWidthRows() : menu.dynamic === "viasize" ? viaSizeRows() : menu.dynamic === "pinfunction" ? pinFunctionRows() : menu.dynamic === "pinhelpers" ? pinHelperRows() : menu.dynamic === "gateswap" ? gateSwapRows(c) : menu.dynamic === "netchain" ? netChainRows(c) : menu.dynamic === "terminalpad" ? terminalPadRows() : menu.dynamic === "symbolunit" ? symbolUnitRows() : menu.dynamic === "bodystyle" ? bodyStyleRows() : rows(items, c); }
 
 /** "Symbol R1 (10k)", "Wire", "Track [VCC] on B.Cu, length 0.6400 mm": how KiCad names an item in a disambiguation menu. */
 function describe(it: KItem | string): string {
   const P = (window as unknown as { PcbTools?: { itemDescription?: (d: KDoc, id: string, u: string) => string } }).PcbTools;
   if (!isSch() && P && P.itemDescription && E.kdoc) { const t = P.itemDescription(E.kdoc as KDoc, typeof it === "string" ? it : it.id, E.units); if (t) return t; }
   const S = CollabTools.sch as unknown as { itemDescription?: (d: KDoc, id: string, u: string) => string } | undefined;
-  if (isSch() && S && S.itemDescription && E.kdoc) { const t = S.itemDescription(E.kdoc as KDoc, typeof it === "string" ? it : it.id, E.units); if (t) return t; }
+  if (isSch() && S && S.itemDescription && E.kdoc) {
+    // a collected pin ("id#pin:N") or field ("id@field:Name") is described as SCH_PIN / SCH_FIELD::GetItemDescription
+    const key = typeof it === "string" ? it : it.id, pi = key.indexOf("#pin:"), fi = key.indexOf("@field:");
+    const t = pi > 0 ? (S.itemDescription as (d: KDoc, id: string, u: string, sub?: { field?: string; pin?: string }) => string)(E.kdoc as KDoc, key.slice(0, pi), E.units, { pin: key.slice(pi + 5) })
+      : fi > 0 ? (S.itemDescription as (d: KDoc, id: string, u: string, sub?: { field?: string; pin?: string }) => string)(E.kdoc as KDoc, key.slice(0, fi), E.units, { field: key.slice(fi + 7) })
+      : S.itemDescription(E.kdoc as KDoc, key, E.units);
+    if (t) return t;
+  }
   if (typeof it === "string") return it;
   const names = (CollabTools.props && CollabTools.props.KIND_NAMES) || {};
   const kind = names[it.kind] || it.kind.replace(/^gr_/, "").replace(/_/g, " ").replace(/^./, (ch) => ch.toUpperCase());
@@ -338,23 +503,48 @@ function describe(it: KItem | string): string {
  * The candidates under the cursor, as ids: on a board a pad under the cursor is its own candidate
  * ("footprintId#padIndex", ahead of its footprint), as PCB_SELECTION_TOOL's collector lists PCB_PAD_T.
  */
-export function candidatesAt(mm: Mm, withFields = false): string[] {
-  const hits = hitsAt(mm); const ids = hits.map((it) => it.id);
-  if (isSch() || !E.kdoc) return ids;
-  // FOOTPRINT::HitTest: a footprint is hit inside its bounding hull, not only on its drawn shapes (as a left click's pickAt)
-  const fp = nearestFootprint(mm[0], mm[1], 5 / Math.max(1, E.zoom * 0.6)) as { id: string } | null;
-  // (only where nothing drawn is hit: over its own shapes or another item the existing candidates already decide)
-  if (fp && !ids.length) ids.push(fp.id);
-  let pad: { item?: KItem; index?: number } | null = null;
-  try { pad = (KiCadCanvas.padAt as (d: KDoc, x: number, y: number) => { item?: KItem; index?: number } | null)(E.kdoc as KDoc, mm[0], mm[1]); } catch { pad = null; }
+export function candidatesAt(mm: Mm, withFields = false, info?: CollectInfo | null): string[] {
+  // schematic: disambiguateCursor's SelectPoint with m_skip_heuristics: every collected item, pin and field that is
+  // Selectable and passes the filter
+  if (isSch() && E.kdoc && CollabTools.sch && CollabTools.sch._ && (CollabTools.sch._ as { clickCandidates?: unknown }).clickCandidates) return schCands(mm, { skip: true }).cands.map((c) => c.key);
+  if (isSch() || !E.kdoc) return hitsAt(mm).map((it) => it.id);
+  const d = E.kdoc as KDoc, hidden = E.hiddenLayers as Set<string>;
+  const P = (window as unknown as { PcbTools?: { itemPassesFilter?: PassesFilter } }).PcbTools;
   const f = store.get().filter as Record<string, boolean>;
-  if (pad && pad.item && pad.index !== undefined && f.pads !== false) { const i = ids.indexOf(pad.item.id); const key = `${pad.item.id}#${pad.index}`; if (i >= 0) ids.splice(i, 0, key); else ids.unshift(key); }
+  // collectAtPoint: everything Selectable under the cursor first, then the Selection Filter (itemPassesFilter)
+  const ids = hitsAt(mm, true).map((it) => it.id);
+  // FOOTPRINT::HitTestAccurate: a footprint is hit inside its bounding hull, not only on its drawn shapes;
+  // GuessSelectionCandidates then weighs it against what else is there
+  for (const it of d.items.values()) {
+    if (it.kind !== "footprint" || ids.includes(it.id) || !it.bbox || (E.objectHidden && E.objectHidden(it))) continue;
+    if (KiCadCanvas.itemVisible(it, hidden) && footprintHullHit(it, mm)) ids.push(it.id);
+  }
+  let pad: { item?: KItem; index?: number } | null = null;
+  try { pad = (KiCadCanvas.padAt as (d: KDoc, x: number, y: number) => { item?: KItem; index?: number } | null)(d, mm[0], mm[1]); } catch { pad = null; }
+  if (pad && pad.item && pad.index !== undefined && !(E.objectHidden && E.objectHidden(pad.item))) { const i = ids.indexOf(pad.item.id); const key = `${pad.item.id}#${pad.index}`; if (i >= 0) ids.splice(i, 0, key); else ids.unshift(key); }
   // GENERAL_COLLECTOR collects the PCB_FIELD under the cursor too ("fpId@field:Name"); the menus list it, the board
   // module's hover selection takes fields through its own requestField
-  const fld = withFields && E.hooks.fieldAt ? E.hooks.fieldAt(mm) : null, fid = fld ? fieldId(fld.id, fld.name) : null;
-  if (fid && !ids.includes(fid)) ids.unshift(fid);
-  return ids;
+  if (withFields) {
+    const hit = KiCadCanvas.fieldAt(d, mm[0], mm[1], hidden);
+    const fid = hit && hit.item.kind === "footprint" ? fieldId(hit.item.id, hit.name) : null;
+    if (fid && !ids.includes(fid)) ids.unshift(fid);
+  }
+  if (info) info.preFilter = ids.length;
+  const base = (id: string): KItem | undefined => { const h = id.indexOf("#"), fi = id.indexOf("@field:"); return d.items.get(h > 0 ? id.slice(0, h) : fi > 0 ? id.slice(0, fi) : id); };
+  // FilterCollectedItems: the Selection Filter, "Locked items" by the item or its parent footprint (a single clicked pad excepted)
+  let kept = ids.filter((id) => {
+    const it = base(id); if (!it) return false;
+    if (P && P.itemPassesFilter) return P.itemPassesFilter(d, f, it, { pad: id.includes("#"), child: id.includes("@field:"), multi: false, rejected: info ? info.rejected : undefined });
+    return id.includes("#") ? f.pads !== false : id.includes("@field:") ? f.text !== false : filterAllows(it.kind, it);
+  });
+  // FilterCollectorForHierarchy: nothing outside an entered group
+  const pm = CollabTools.pcb;
+  if (pm && pm.withinEnteredGroup) { try { const ok = new Set(pm.withinEnteredGroup(d, kept.map((id) => base(id)!.id))); kept = kept.filter((id) => ok.has(base(id)!.id)); } catch (e) { console.warn(e); } }
+  return kept;
 }
+/** collectAtPoint's by-products: how many items were under the cursor before the filter, and which filter boxes turned them away. */
+export interface CollectInfo { preFilter?: number; rejected?: Set<string> }
+type PassesFilter = (d: KDoc, f: Record<string, boolean>, it: KItem, o: { pad?: boolean; child?: boolean; multi?: boolean; rejected?: Set<string> }) => boolean;
 const fieldId = (fpId: string, name: string): string => `${fpId}@field:${name}`;   // pcb-tools guess.ts fieldCandidateId
 /** The item a candidate row brightens: a pad's or a field's footprint. */
 const candidateHover = (id: string): string => (id.includes("#") ? id.slice(0, id.indexOf("#")) : id.includes("@field:") ? id.slice(0, id.indexOf("@field:")) : id);
@@ -362,8 +552,22 @@ const candidateHover = (id: string): string => (id.includes("#") ? id.slice(0, i
 function selectCandidate(id: string): void {
   const fi = id.indexOf("@field:");
   if (fi > 0 && !isSch()) { E.selField = { id: id.slice(0, fi), name: id.slice(fi + 7) }; requestRender(); return; }
+  if (isSch()) {   // a symbol's field or pin picked from the list is the selection on its own
+    const pi = id.indexOf("#pin:");
+    if (fi > 0) { E.selField = { id: id.slice(0, fi), name: id.slice(fi + 7) }; requestRender(); return; }
+    if (pi > 0) { E.selPins = [{ id: id.slice(0, pi), number: id.slice(pi + 5) }]; requestRender(); return; }
+  }
   const hash = id.indexOf("#");
   if (hash > 0 && !isSch()) { const ps = pcbState() as unknown as { padSel?: string | null } | null; if (ps) ps.padSel = id; requestRender(); return; }
+  // FilterCollectorForHierarchy: a member of a group (or generator) selects its top-level parent, which this
+  // selection model holds as the parent's id with all its members
+  const g = isSch() ? null : groupExpand([id]);
+  if (g && g.size > 1) {
+    const d = E.kdoc as KDoc, ps = pcbState(), fps = [...g].filter((m) => (E.items as { id: string }[]).some((q) => q.id === m));
+    if (fps.length) { for (const m of g) E.selection.add(m); E.selected = (E.items as { id: string }[]).find((q) => q.id === (fps.includes(id) ? id : fps[0])) as typeof E.selected; if (ps) for (const m of g) { const it = d.items.get(m); if (it && it.kind !== "footprint") ps.sel.delete(m); } }
+    else if (ps) ps.sel = new Set(g);
+    requestRender(); return;
+  }
   selectItemId(id);
 }
 /**
@@ -371,13 +575,53 @@ function selectCandidate(id: string): void {
  * item beats a much larger one around it, the active layer beats the others — so only real overlaps (stacked tracks,
  * a via on a track, two pads) stay ambiguous.
  */
-type Guess = (d: KDoc, ids: string[], where: Mm, o: { px: number; hidden: Set<string>; viewport: [number, number] }) => string[];
+type Guess = (d: KDoc, ids: string[], where: Mm, o: { px: number; hidden: Set<string>; viewport: [number, number]; activeLayer?: string; highContrast?: boolean; marker?: { pts: number[][]; layer?: string } }) => string[];
+/**
+ * BOARD_INSPECTION_TOOL::pickItemForInspection's click: GENERAL_COLLECTOR over the inspection's types (`kinds`; a pad
+ * as "fpId#index"), the selectable ones, filterCollectorForInspection (a group's members under the point stand for
+ * the group, a footprint goes when a pad, via, track, arc or zone is there too) and GuessSelectionCandidates; the
+ * first that is left, or null.
+ */
+export function inspectionPickAt(mm: Mm, kinds: Set<string>): string | null {
+  if (isSch() || !E.kdoc) return null;
+  const d = E.kdoc as KDoc;
+  const kindOf = (id: string): string => { const fi = id.indexOf("@field:"); if (fi > 0) return "field"; if (id.indexOf("#") > 0) return "pad"; const it = d.items.get(id); return it ? it.kind : ""; };
+  const typeOk = (k: string): boolean => kinds.has(k) || (kinds.has("shape") && /^gr_(line|rect|circle|arc|poly|curve|ellipse|ellipse_arc)$/.test(k)) || (kinds.has("text") && (k === "gr_text" || k === "gr_text_box"));
+  let ids = candidatesAt(mm, kinds.has("field"));
+  const add: string[] = [];
+  for (const id of ids) { const it = d.items.get(id); if (it && it.kind === "group") for (const m of groupExpand([id])) if (m !== id && !ids.includes(m) && (E.kdoc as KDoc).items.has(m)) add.push(m); }
+  ids = ids.concat(add).filter((id) => typeOk(kindOf(id)));
+  if (ids.some((id) => ["pad", "via", "segment", "arc", "zone"].includes(kindOf(id)))) ids = ids.filter((id) => kindOf(id) !== "footprint");
+  ids = ids.filter((id) => kindOf(id) !== "group");
+  const P = (window as unknown as { PcbTools?: { guessCandidates?: Guess } }).PcbTools;
+  if (ids.length > 1 && P && P.guessCandidates) { try { ids = P.guessCandidates(d, ids, mm, guessOpts()); } catch (e) { console.warn(e); } }
+  return ids.length ? ids[0] : null;
+}
+/**
+ * selectPoint with a DRC marker under the cursor: GENERAL_COLLECTOR collects the marker (PCB_MARKER_T) with the
+ * items there and GuessSelectionCandidates weighs it like them (an exact hit on its polygon, its small area), so a
+ * marker drawn over a track or a pad is still picked.  True when the marker is among what the heuristics keep.
+ */
+export function markerWinsAt(mm: Mm, marker: { x: number; y: number; layer?: string }): boolean {
+  if (isSch() || !E.kdoc) return false;
+  const ids = candidatesAt(mm, true); if (!ids.length) return true;
+  const P = (window as unknown as { PcbTools?: { guessCandidates?: Guess } }).PcbTools; if (!P || !P.guessCandidates) return false;
+  const scale = (KiCadCanvas.MARKER_SCALE as { pcb: number }).pcb;
+  const pts = (KiCadCanvas.markerPolygon as (m: { x: number; y: number }, s: number) => number[][])(marker, scale);
+  try { return P.guessCandidates(E.kdoc as KDoc, ids, mm, Object.assign(guessOpts(), { marker: { pts, layer: marker.layer } })).includes("@marker"); } catch (e) { console.warn(e); return false; }
+}
+/** GuessSelectionCandidates' view of the editor: a pixel in mm, the hidden layers, the viewport, the real active layer and high-contrast mode. */
+function guessOpts(): { px: number; hidden: Set<string>; viewport: [number, number]; activeLayer?: string; highContrast?: boolean } {
+  const ppm = Math.max(1e-6, pxPerMm()), r = stage.getBoundingClientRect();
+  return { px: 1 / ppm, hidden: E.hiddenLayers as Set<string>, viewport: [r.width / ppm, r.height / ppm], activeLayer: (E.activeLayer as string) || undefined, highContrast: !!(E.renderOpts && E.renderOpts.highContrast) };
+}
 function ambiguousAt(mm: Mm, withFields = false): string[] {
+  // schematic: what SCH_SELECTION_TOOL::GuessSelectionCandidates leaves of the collector (sch-tools guess.ts)
+  if (isSch() && E.kdoc && CollabTools.sch && CollabTools.sch._ && (CollabTools.sch._ as { clickCandidates?: unknown }).clickCandidates) return schCands(mm).cands.map((c) => c.key);
   const ids = candidatesAt(mm, withFields); if (isSch() || !E.kdoc) return ids;
   const P = (window as unknown as { PcbTools?: { guessCandidates?: Guess } }).PcbTools;
   if (P && P.guessCandidates) {
-    const ppm = Math.max(1e-6, pxPerMm()), r = stage.getBoundingClientRect();
-    try { return P.guessCandidates(E.kdoc as KDoc, ids, mm, { px: 1 / ppm, hidden: E.hiddenLayers as Set<string>, viewport: [r.width / ppm, r.height / ppm] }); } catch (e) { console.warn(e); }
+    try { return P.guessCandidates(E.kdoc as KDoc, ids, mm, guessOpts()); } catch (e) { console.warn(e); }
   }
   const others = ids.filter((id) => { const it = (E.kdoc as KDoc).items.get(id); return !(it && it.kind === "footprint"); });
   return others.length ? others : ids;
@@ -401,8 +645,7 @@ E.hooks.fieldWins = (mm: Mm, fpId: string, name: string, ev?: { clientX: number;
   const fid = P.fieldCandidateId(fpId, name);
   const ids = candidatesAt(mm).filter((id) => id !== fid); if (!ids.length) return "field";
   ids.unshift(fid);
-  const ppm = Math.max(1e-6, pxPerMm()), r = stage.getBoundingClientRect();
-  let kept: string[]; try { kept = P.guessCandidates(E.kdoc as KDoc, ids, mm, { px: 1 / ppm, hidden: E.hiddenLayers as Set<string>, viewport: [r.width / ppm, r.height / ppm] }); } catch (e) { console.warn(e); return "field"; }
+  let kept: string[]; try { kept = P.guessCandidates(E.kdoc as KDoc, ids, mm, guessOpts()); } catch (e) { console.warn(e); return "field"; }
   if (!kept.includes(fid)) return "other";
   if (kept.length === 1) return "field";
   if (!ev) return "field";
@@ -433,21 +676,17 @@ function footprintHullHit(it: KItem, mm: Mm): boolean {
   }
   return !!hull && mm[0] >= hull[0] - tol && mm[0] <= hull[2] + tol && mm[1] >= hull[1] - tol && mm[1] <= hull[3] + tol;
 }
-E.hooks.clarify = (ids: string[], then: () => void): void => {
+E.hooks.clarify = (ids: string[], then: (picked: string[]) => void, all?: string[] | null): void => {
   const c = (E.lastClient as [number, number] | null) || [window.innerWidth / 2, window.innerHeight / 2];
   const mm = E.lastCursorMm as Mm | null;
-  clarifyPopup({ clientX: c[0], clientY: c[1] }, ids, then, mm && !isSch() ? candidatesAt(mm, true) : null);
+  clarifyPopup({ clientX: c[0], clientY: c[1] }, ids, then, all !== undefined ? all : mm && !isSch() ? candidatesAt(mm, true) : null);
 };
-/** KiCad's "Clarify Selection" list: offered when the click could have meant more than one item. */
-function clarifyRows(mm: Mm): CtxItem | null {
-  const ids = candidatesAt(mm, true).slice(0, 12); if (ids.length < 2) return null;
-  const sel = new Set(selectionIds()); const ps = pcbState() as unknown as { padSel?: string | null } | null;
-  return { label: "Clarify Selection", icon: "cursor", sub: ids.map((id): CtxItem => ({
-    label: describe(id), check: true, checked: sel.has(id) || (!!ps && ps.padSel === id) || (!!E.selField && fieldId(E.selField.id, E.selField.name) === id), hover: candidateHover(id),
-    run: runRow(() => { clearAllSelection(false); selectCandidate(id); selectionChanged(); if (anchor) show(anchor.x, anchor.y, anchor.mm, false); }),
-  })) };
+/** getItemDescription of SELECTION_TOOL::doSelectionMenu: a footprint that reads like another candidate adds its library id. */
+function describeAmong(id: string, ids: string[]): string {
+  const PA = (window as unknown as { PcbTools?: { itemDescriptionAmong?: (d: KDoc, id: string, ids: string[], u: string) => string } }).PcbTools;
+  if (!isSch() && PA && PA.itemDescriptionAmong && E.kdoc) { const t = PA.itemDescriptionAmong(E.kdoc as KDoc, id, ids, E.units); if (t) return t; }
+  return describe(id);
 }
-
 /**
  * Alt+click in the select tool (SELECTION_TOOL::setModifiersState: m_skip_heuristics off Windows): every item under
  * the cursor in KiCad's "Clarify Selection" popup (doSelectionMenu) — numbered rows, then Select All.  False when the
@@ -458,6 +697,101 @@ export function openClarifyMenu(ev: { clientX: number; clientY: number }, mode: 
   const mm = worldMm(ev); E.lastCursorMm = mm;
   const ids = candidatesAt(mm, true).slice(0, 100); if (ids.length < 2) return false;
   clarifyPopup(ev, ids, null, null, mode); return true;
+}
+/** A zone hit on its outline (ZONE::HitTest( point ): corners and edges), not merely on its filled area. */
+function zoneOutlineHit(it: KItem, mm: Mm, tol: number): boolean {
+  const geomHit = KiCadCanvas.geomHit as (g: KGeom, x: number, y: number, tol: number) => boolean, hidden = E.hiddenLayers as Set<string>;
+  for (const g of it.geom) { if (g.fill || (g.layer && hidden.has(g.layer)) || g.noBox) continue; try { if (geomHit(g, mm[0], mm[1], tol)) return true; } catch { /* unknown record */ } }
+  return false;
+}
+/**
+ * PCB_SELECTION_TOOL::selectPoint without modifiers, on a board: collect what is under the point, filter it
+ * (Selection Filter, entered group), run GuessSelectionCandidates; one candidate replaces the selection, several open
+ * Clarify Selection (doSelectionMenu), none clears the selection — and when only the filter emptied the list its
+ * boxes flash (HighlightSelectionFilter).  onDrag (the press of a drag with nothing selected): zones hit only on
+ * their filled area do not count (zoneFilledAreaFilter) and an ambiguous point selects nothing ("menu": KiCad waits
+ * for the button and then asks).  True when something was selected.
+ */
+export function boardSelectPoint(mm: Mm, ev: { clientX: number; clientY: number }, onDrag = false): boolean | "menu" {
+  if (isSch() || !E.kdoc) return false;
+  const d = E.kdoc as KDoc;
+  if (CollabTools.pcb && CollabTools.pcb.leaveGroupOutside) { try { CollabTools.pcb.leaveGroupOutside(mm, toolCtx()); } catch (e) { console.warn(e); } }
+  const info: CollectInfo = { rejected: new Set<string>() };
+  let all = candidatesAt(mm, true, info);
+  if (onDrag) { const tol = HIT_PX / Math.max(1e-6, pxPerMm()); all = all.filter((id) => { const it = d.items.get(id); return !(it && it.kind === "zone" && !zoneOutlineHit(it, mm, tol)); }); }
+  let ids = all;
+  const P = (window as unknown as { PcbTools?: { guessCandidates?: Guess } }).PcbTools;
+  if (ids.length > 1 && P && P.guessCandidates) { try { ids = P.guessCandidates(d, ids, mm, guessOpts()); } catch (e) { console.warn(e); } }
+  // one top-level group per candidate: two members of the same group are one choice
+  { const seen = new Set<string>(); ids = ids.filter((id) => { if (id.includes("#") || id.includes("@field:")) return true; const g = groupExpand([id]); const key = g.size > 1 ? [...g].sort()[0] : id; if (seen.has(key)) return false; seen.add(key); return true; }); }
+  if (!ids.length) {
+    if (!all.length && (info.preFilter || 0) > 0 && info.rejected && info.rejected.size) flashSelectionFilter([...info.rejected]);
+    if (selectedAnywhere().size || E.selField) { clearAllSelection(false); selectionChanged(); }
+    return false;
+  }
+  E.lastCursorMm = mm;
+  if (ids.length > 1) { if (onDrag) return "menu"; clarifyPopup(ev, ids.slice(0, 100), null, all); return false; }
+  clearAllSelection(false); selectCandidate(ids[0]); selectionChanged();
+  return true;
+}
+/**
+ * selectPoint with a modifier held (Shift adds, Ctrl toggles): the same collection and heuristics as the plain click;
+ * one item is added / toggled, several open Clarify Selection for that mode.  False when the point holds no single
+ * item of its own (nothing, or a pad — the caller's pad pick takes those).
+ */
+export function boardModifierPick(mm: Mm, ev: { clientX: number; clientY: number }, mode: "add" | "toggle"): boolean {
+  if (isSch() || !E.kdoc) return false;
+  const all = candidatesAt(mm); let ids = all;
+  const P = (window as unknown as { PcbTools?: { guessCandidates?: Guess } }).PcbTools;
+  if (ids.length > 1 && P && P.guessCandidates) { try { ids = P.guessCandidates(E.kdoc as KDoc, ids, mm, guessOpts()); } catch (e) { console.warn(e); } }
+  if (!ids.length || ids.some((id) => id.includes("#"))) return false;
+  E.lastCursorMm = mm;
+  if (ids.length > 1) { clarifyPopup(ev, ids, null, all, mode); return true; }
+  applyPickMode(ids[0], mode); return true;
+}
+/** PANEL_SELECTION_FILTER::flashCheckbox: the Selection Filter boxes that turned a click away blink (SelectionFilter.tsx). */
+export function flashSelectionFilter(keys: string[]): void {
+  const prev = (store.get() as unknown as { filterFlash?: { n: number } }).filterFlash;
+  store.set({ filterFlash: { keys, n: ((prev && prev.n) || 0) + 1 } } as never);
+}
+/**
+ * PCB_SELECTION_TOOL::SelectionContains( point ): is the point on a selected item, within the 20 px GRIP_MARGIN?
+ * Each item by its own HitTest( point, margin ): a footprint by its bounding box without its texts, a pad by its
+ * shape, a field by its text box, a zone by its outline (not its fill), everything else by its drawn shape.
+ */
+export function boardSelectionContains(mm: Mm): boolean {
+  if (isSch() || !E.kdoc) return false;
+  const d = E.kdoc as KDoc, m = 20 / Math.max(1e-6, pxPerMm()), hidden = E.hiddenLayers as Set<string>, [x, y] = mm;
+  const geomHit = KiCadCanvas.geomHit as (g: KGeom, x: number, y: number, tol: number) => boolean;
+  const geomBox = KiCadCanvas.geomBox as (g: KGeom) => number[] | null;
+  const inBox = (b: number[] | null | undefined) => !!b && x >= b[0] - m && x <= b[2] + m && y >= b[1] - m && y <= b[3] + m;
+  const ps = pcbState() as unknown as { padSel?: string | null; padAlso?: { anchor: string; keys: string[] } | null } | null;
+  const pads = ps && ps.padSel ? [ps.padSel, ...(ps.padAlso && ps.padAlso.anchor === ps.padSel ? ps.padAlso.keys : [])] : [];
+  for (const key of pads) {
+    const h = key.lastIndexOf("#"), it = d.items.get(key.slice(0, h)), idx = +key.slice(h + 1); if (!it) continue;
+    for (const g of it.geom) { if ((g as { padIndex?: number }).padIndex !== idx || g.padText || g.padNum || (g.layer && hidden.has(g.layer))) continue; try { if (geomHit(g, x, y, m)) return true; } catch { /* unknown record */ } }
+  }
+  for (const f of selectedFields()) {
+    const it = d.items.get(f.id); if (!it) continue;
+    for (const fb of (KiCadCanvas.fieldBoxes as (it: KItem, hidden: Set<string>) => { name: string; pts: number[][] }[])(it, hidden)) {
+      if (fb.name !== f.name) continue;
+      const xs = fb.pts.map((p) => p[0]), ys = fb.pts.map((p) => p[1]); if (inBox([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)])) return true;
+    }
+  }
+  for (const id of selectionIds()) {
+    const it = d.items.get(id); if (!it || it.kind === "group" || it.kind === "generated") continue;
+    if (it.kind === "footprint") {   // FOOTPRINT::HitTest( point, accuracy ): GetBoundingBox( false ) — no texts — inflated
+      let hull: number[] | null = null;
+      for (const g of it.geom) { if (g.padText || g.padNum || g.noBox || g.t === "text") continue; const b = geomBox(g); if (!b) continue; hull = hull ? [Math.min(hull[0], b[0]), Math.min(hull[1], b[1]), Math.max(hull[2], b[2]), Math.max(hull[3], b[3])] : b.slice(); }
+      if (inBox(hull || it.bbox)) return true; continue;
+    }
+    if (!inBox(it.bbox)) continue;
+    for (const g of it.geom) {
+      if ((g.layer && hidden.has(g.layer)) || g.noBox || (it.kind === "zone" && g.fill)) continue;
+      try { if (geomHit(g, x, y, m)) return true; } catch { /* unknown record */ }
+    }
+  }
+  return false;
 }
 /** selectPoint's m_additive / m_subtractive / m_exclusive_or for what the Clarify Selection menu picks. */
 type PickMode = "add" | "toggle" | "remove";
@@ -493,7 +827,7 @@ function menuImage(id: string): string | undefined {
  * candidates aside (COLLECTOR::HasAdditionalItems), Show More Choices... (M), which opens the menu again over all of
  * them.  `then` runs after a pick (the context menu).
  */
-function clarifyPopup(ev: { clientX: number; clientY: number }, ids: string[], then: (() => void) | null, all?: string[] | null, mode: PickMode | null = null): void {
+function clarifyPopup(ev: { clientX: number; clientY: number }, ids: string[], then: ((picked: string[]) => void) | null, all?: string[] | null, mode: PickMode | null = null): void {
   runners = new Map(); anchor = null;
   ids = ids.slice(0, 100);
   const hoverOf = candidateHover;
@@ -501,13 +835,22 @@ function clarifyPopup(ev: { clientX: number; clientY: number }, ids: string[], t
   // toggled or taken out (a pad or a field, which this selection model keeps on its own, still replaces)
   const pick = (list: string[]): void => {
     const items = list.filter((id) => !id.includes("#") && !id.includes("@field:"));
-    if (mode && items.length === list.length) { for (const id of items) applyPickMode(id, mode); if (then) then(); return; }
-    clearAllSelection(false); for (const id of list) selectCandidate(id); selectionChanged(); if (then) then();
+    if (mode && items.length === list.length) { for (const id of items) applyPickMode(id, mode); if (then) then(list); return; }
+    // "Select All": every listed item joins one selection (on a schematic pins and fields stay out of a multi-selection;
+    // on a board the pads join the pad selection, the first one its anchor)
+    if (list.length > 1 && (items.length || !isSch())) {
+      clearAllSelection(false); for (const id of items) applyPickMode(id, "add");
+      const pads = isSch() ? [] : list.filter((id) => id.includes("#") && !id.includes("@field:")), ps = pads.length ? pcbState() as unknown as { padSel?: string | null; padAlso?: { anchor: string; keys: string[] } | null } | null : null;
+      if (ps) { ps.padSel = pads[0]; ps.padAlso = pads.length > 1 ? { anchor: pads[0], keys: pads.slice() } : null; }
+      selectionChanged(); if (then) then(list); return;
+    }
+    clearAllSelection(false); for (const id of list) selectCandidate(id); selectionChanged(); if (then) then(list);
   };
-  const items: CtxItem[] = ids.map((id, i): CtxItem => ({ label: i < 9 && !IS_MAC ? `${i + 1}  ${describe(id)}` : describe(id), key: i < 9 ? String(i + 1) : undefined, icon: menuImage(id), hover: hoverOf(id), run: runRow(() => pick([id])) }));
-  items.push({ sep: true }, { label: "Select All", key: "A", run: runRow(() => pick(ids.filter((id) => !id.includes("#")))) });
+  const items: CtxItem[] = ids.map((id, i): CtxItem => ({ label: i < 9 && !IS_MAC ? `${i + 1}  ${describeAmong(id, ids)}` : describeAmong(id, ids), key: i < 9 ? String(i + 1) : undefined, mnemonic: i < 9 ? String(i + 1) : undefined, icon: menuImage(id), hover: hoverOf(id), run: runRow(() => pick([id])) }));
+  // hovering Select All brightens every candidate (TA_CHOICE_MENU_UPDATE on limit + 1); choosing it selects them all, pads included
+  items.push({ sep: true }, { label: "Select All", key: "A", mnemonic: "A", hover: [...new Set(ids.map(hoverOf))].join("\n"), run: runRow(() => pick(ids)) });
   const more = all ? all.filter((id) => !ids.includes(id)) : [];
-  if (more.length) items.push({ label: "Show More Choices...", key: "M", run: runRow(() => clarifyPopup(ev, ids.concat(more), then, null, mode)) });
+  if (more.length) items.push({ label: "Show More Choices...", key: "M", mnemonic: "M", run: runRow(() => clarifyPopup(ev, ids.concat(more), then, null, mode)) });
   E.contextMenuOpen = true; E.hoverId = null; stage.classList.remove("over-sel");
   store.set({ contextMenu: { id: ++menuId, x: ev.clientX, y: ev.clientY, items } });
   requestRender();
@@ -549,13 +892,16 @@ export function startLongPress(ev: PointerEvent): void {
   lpTimer = window.setTimeout(() => {
     lpTimer = 0; if (!lpAt || lpAt !== at) return;
     const g = E.drag as { moved?: boolean; engine?: boolean } | null; if (g && g.moved) return;
-    const ps = pcbState() as unknown as { drag?: { moved?: boolean } | null; move?: unknown; pending?: unknown; pedit?: unknown } | null;
+    const ps = pcbState() as unknown as { drag?: { moved?: boolean } | null; move?: unknown; pending?: unknown; pedit?: unknown; blockDrag?: unknown } | null;
     const ss = schState() as unknown as { drag?: { moved?: boolean } | null; pending?: unknown; pedit?: unknown; wire?: unknown } | null;
-    if (isSch() ? (ss && (ss.pedit || ss.wire || (ss.drag && ss.drag.moved))) : (ps && ((ps.drag && ps.drag.moved) || ps.move || ps.pedit))) return;
+    if (isSch() ? (ss && (ss.pedit || ss.wire || (ss.drag && ss.drag.moved))) : (ps && ((ps.drag && ps.drag.moved) || ps.move || ps.pedit || ps.blockDrag))) return;
     if (E.fdrag && E.fdrag.moved) return;
+    // SELECTION_TOOL::onDisambiguationExpire: with two or more items selected and no modifier it is more likely a
+    // paused drag than a long click
+    if (selectedAnywhere().size >= 2 && !mode) return;
     if (candidatesAt(worldMm({ clientX: at.x, clientY: at.y } as PointerEvent), true).length < 2) return;
     // the press becomes the disambiguation: whatever it started (a box, a pending drag) is dropped
-    E.boxSel = null; if (g) E.drag = null; if (ps) ps.pending = null; E.fdrag = null;
+    E.boxSel = null; if (g) E.drag = null; if (ps) ps.pending = null; E.fdrag = null; if (E.hooks.cancelPress) E.hooks.cancelPress();
     if (isSch() && ss) {
       ss.pending = null;
       const sm = CollabTools.sch as unknown as { endDrag?: (c: unknown, commit: boolean) => void } | undefined;
@@ -564,11 +910,11 @@ export function startLongPress(ev: PointerEvent): void {
     openClarifyMenu({ clientX: at.x, clientY: at.y }, mode);
   }, 500);
 }
-export function moveLongPress(ev: PointerEvent): void { if (lpAt && Math.hypot(ev.clientX - lpAt.x, ev.clientY - lpAt.y) > 4) cancelLongPress(); }
+export function moveLongPress(ev: PointerEvent): void { if (lpAt && isPastDragThreshold(ev.clientX - lpAt.x, ev.clientY - lpAt.y)) cancelLongPress(); }
 export function cancelLongPress(): void { if (lpTimer) window.clearTimeout(lpTimer); lpTimer = 0; lpAt = null; }
 
 // ---------------------------------------------------------------- open / close
-function show(x: number, y: number, mm: Mm, clarify: boolean): void {
+function show(x: number, y: number, mm: Mm): void {
   runners = new Map(); anchor = { x, y, mm };
   const c = menuCtx();
   const items = rows(evaluate(menuFor(c, activeModuleTool()), c), c);
@@ -578,12 +924,31 @@ function show(x: number, y: number, mm: Mm, clarify: boolean): void {
     let at = items.length; while (at > 0 && (items[at - 1].sub || items[at - 1].sep)) at--;
     items.splice(at, 0, ...(at > 0 && !items[at - 1].sep ? [{ sep: true } as CtxItem] : []), ...review);
   }
-  if (clarify && (E.tool === "select" || E.tool === "highlight")) { const cl = clarifyRows(mm); if (cl) items.unshift(cl, { sep: true }); }
   E.contextMenuOpen = true; E.hoverId = null; stage.classList.remove("over-sel");
   store.set({ contextMenu: { id: ++menuId, x, y, items } });
   requestRender();
 }
 
+/** SELECTION::GetBoundingBox of the selected pins and fields (their own boxes) together with any selected items. */
+function schSubSelectionBox(): [number, number, number, number] | null {
+  let b = selectionBox(); const d = E.kdoc as KDoc | null; if (!d) return b;
+  const add = (q: number[] | null | undefined) => { if (q) b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : [q[0], q[1], q[2], q[3]]; };
+  const m = CollabTools.sch as unknown as { _?: { candOfKey?: (d: KDoc, key: string, hidden?: Set<string> | null) => unknown; candBox?: (d: KDoc, c: unknown) => number[]; pinKey?: (id: string, n: string) => string; fieldKey?: (id: string, n: string) => string } } | undefined;
+  if (!m || !m._ || !m._.candOfKey || !m._.candBox) return b;
+  const keys: string[] = [];
+  for (const p of E.selPins as PinRef[]) keys.push(m._.pinKey!(p.id, p.number));
+  for (const f of [E.selField, ...((E.selFields || []) as { id: string; name: string }[])]) if (f) keys.push(m._.fieldKey!(f.id, f.name));
+  for (const k of keys) { try { const c = m._.candOfKey(d, k, E.hiddenLayers as Set<string>); if (c) add(m._.candBox(d, c)); } catch (e) { /* gone */ } }
+  return b;
+}
+/**
+ * SCH_SELECTION_TOOL::selectPoint on a plain click that leaves more than one candidate: the Clarify Selection popup
+ * at the pointer; a pick replaces the selection, closing it without one leaves the selection as it was.
+ */
+export function schClarifyClick(ev: { clientX: number; clientY: number }, keys: string[], all: string[]): void {
+  if (!E.kdoc || state.view !== "editor") return;
+  clarifyPopup(ev, keys, null, all);
+}
 /**
  * A right click at a client position.  SCH_SELECTION_TOOL / PCB_SELECTION_TOOL: with nothing selected
  * the item under the cursor is selected first; with a selection, a click away from it (outside its
@@ -602,27 +967,22 @@ export function openContextMenu(ev: { clientX: number; clientY: number }): void 
     if (!mk.selected) { clearAllSelection(false); const hk = E.hooks as { ercSelectMarker?: (m: unknown) => void }; if (hk.ercSelectMarker) hk.ercSelectMarker(mk); selectionChanged(); }
   }
   else if ((E.tool === "select" || E.tool === "highlight") && !interactionBusy()) {
-    if (E.selPins.length) {
-      const hit = pickAt(mm);
-      if (!(hit && hit.pin && (E.selPins as PinRef[]).some((p) => p.id === hit.pin!.id && p.number === hit.pin!.number))) selectAt(mm);
-    } else if (E.selField) {
-      const hit = pickAt(mm);
-      if (!(hit && hit.field && hit.field.id === E.selField.id && hit.field.name === E.selField.name)) selectAt(mm);
+    if (E.selPins.length || E.selField) {
+      // SCH_SELECTION_TOOL: a selection of any kind (pins and fields too) changes only when the cursor is outside its
+      // bounding box grown by a grid square and something else is under it; otherwise the menu is for the selection.
+      // PCB_SELECTION_TOOL selects under the cursor only with nothing selected (pcb_selection_tool.cpp 514-518)
+      if (!rightClickKeepsSelection(isSch(), 1, schSubSelectionBox(), mm, E.gridPitch || 0) && pickAt(mm)) selectAt(mm);
     } else if (!selectionIds().length && !(pcbState() as unknown as { padSel?: string | null } | null)?.padSel) {
       // PCB_SELECTION_TOOL::selectPoint on a right-click with nothing selected: more than one candidate left after the
       // heuristics opens the stand-alone Clarify Selection popup, and the context menu follows the pick
-      const amb = isSch() ? [] : ambiguousAt(mm, true);
-      if (amb.length > 1) { clarifyPopup(ev, amb.slice(0, 100), () => show(ev.clientX, ev.clientY, mm, false), candidatesAt(mm, true)); return; }
+      const amb = ambiguousAt(mm, true);
+      if (amb.length > 1) { clarifyPopup(ev, amb.slice(0, 100), () => show(ev.clientX, ev.clientY, mm), candidatesAt(mm, true)); return; }
       if (amb.length === 1 && (amb[0].includes("#") || amb[0].includes("@field:"))) { clearAllSelection(false); selectCandidate(amb[0]); selectionChanged(); }
       else if (amb.length || isSch()) selectAt(mm);
     }
-    else {
-      const b = selectionBox(), g = Math.max(E.gridPitch || 0, 0.5);
-      const outside = !b || mm[0] < b[0] - g || mm[0] > b[2] + g || mm[1] < b[1] - g || mm[1] > b[3] + g;
-      if (outside && pickAt(mm)) selectAt(mm);
-    }
+    else if (!rightClickKeepsSelection(isSch(), 1, selectionBox(), mm, E.gridPitch || 0) && pickAt(mm)) selectAt(mm);
   }
-  show(ev.clientX, ev.clientY, mm, true);
+  show(ev.clientX, ev.clientY, mm);
 }
 
 /**
@@ -705,11 +1065,14 @@ export function closeContextMenu(): void {
 
 /** The chrome's answer: run a row, brighten the item a row stands for, or (neither) close. */
 export function contextMenuAction(a: Extract<AppAction, { type: "contextMenu" }>): void {
-  if (a.hover !== undefined) { E.hoverId = a.hover; E.hoverPinned = !!a.hover; requestRender(); if (a.run === undefined) return; }
+  if (a.hover !== undefined) { const hs = a.hover ? a.hover.split("\n") : []; E.hoverId = hs[0] || null; E.hoverExtra = hs.slice(1); E.hoverPinned = !!a.hover; requestRender(); if (a.run === undefined) return; }
   const fn = a.run !== undefined ? runners.get(a.run) : undefined;
   const keep = anchor;
-  closeContextMenu(); E.hoverPinned = false;
+  closeContextMenu(); E.hoverPinned = false; E.hoverExtra = [];
   if (!fn) return;
   anchor = keep;                                   // Clarify Selection reopens the menu where it was
+  // ACTION_MENU: evt->SetMousePosition( g_menu_open_position ) — the entry acts where the menu was opened (Paste, Add
+  // Wire Here, Set Grid Origin ...), and TOOL_MANAGER puts the cursor back there (m_menuCursor)
+  if (keep) { E.lastCursorMm = [keep.mm[0], keep.mm[1]]; const c = placeCrosshair(E.lastCursorMm); if (c) store.slice("viewport", { cursor: [c[0]!, c[1]!] }); }
   try { fn(); } catch (e) { console.warn("context menu action failed", e); } finally { if (!E.contextMenuOpen) anchor = null; }
 }

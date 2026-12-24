@@ -154,6 +154,19 @@ test("hatch fill leaves a grid of holes; chamfered corners cut the outline", asy
   assert.ok(!filledAt(lc, 101.2, 101.2), "the corner is chamfered off"); assert.ok(filledAt(lc, 104, 101.2));
 });
 
+test("board hatch offsets (setup (zone_defaults …)) shift the hatch; a zone's own offset wins; prototype fills hatched zones solid", async () => {
+  const hz = (extra = "") => zone({ fill: "yes (mode hatch)", hatch: "(hatch_thickness 1) (hatch_gap 1.5) (hatch_orientation 0) (hatch_border_algorithm hatch_thickness) (hatch_min_hole_area 0.3)" }).replace("(polygon", extra + " (polygon");
+  const withDefaults = (t) => t.replace("(setup (pad_to_mask_clearance 0))", '(setup (pad_to_mask_clearance 0) (zone_defaults (property (layer "F.Cu") (hatch_position (xy 1.25 0)))))');
+  const plain = await fill(board(hz())); const shifted = await fill(withDefaults(board(hz())));
+  const lp = plain.layer(zid(plain.doc, "z1"), "F.Cu"), ls = shifted.layer(zid(shifted.doc, "z1"), "F.Cu");
+  const probe = []; for (let y = 115; y < 117.5; y += 0.5) for (let x = 105; x < 110; x += 0.25) probe.push([x, y]);
+  const pattern = (lf) => probe.map(([x, y]) => (filledAt(lf, x, y) ? 1 : 0)).join("");
+  assert.notEqual(pattern(lp), pattern(ls), "the board default moved the grid");
+  const own = await fill(withDefaults(board(hz('(property (layer "F.Cu") (hatch_position (xy 0 0)))'))));
+  assert.equal(pattern(own.layer(zid(own.doc, "z1"), "F.Cu")), pattern(lp), "the zone's own (0, 0) overrides the board default");
+  const proto = await fill(board(hz()), null, Object.assign({}, RULES, { prototype: true }));
+  const a = totalArea(proto.layer(zid(proto.doc, "z1"), "F.Cu")); assert.ok(a > 39 * 29 * 0.95, "solid: " + a);
+});
 test("filledZoneNode writes (fill yes …) and the filled polygons after the outline, layer by layer, islands flagged", async () => {
   const walls = [seg(110, 99, 110, 111, "SIG", 0.4), seg(99, 110, 111, 110, "SIG", 0.4)];
   const text = board(zone({ islands: 1, layer: "F.Cu" }).replace('(layer "F.Cu")', '(layers "F.Cu" "B.Cu")'), smdFp("R1", 130, 120, "GND"), ...walls);
@@ -193,6 +206,20 @@ test("filledZoneNode writes (fill yes …) and the filled polygons after the out
     assert.ok(cu.every((l) => fp.has(l)), "footprint children: a through pad on every copper layer");
     assert.deepEqual(D.staleZones(zones, [{ box: [60, 60, 70, 70], layers: seg }], new Set(["s"]), cu), [], "outside the zone's box");
   });
+  test("propagateDamage: a footprint damages its own side over its box, each child its own layers over its own box", () => {
+    // a THT footprint on F.Cu: the pad (all copper) sits at the left, the silkscreen reaches far to the right
+    const fpNode = ["footprint", ["layer", "F.Cu"], ["property", "Reference", "U1", ["layer", "F.SilkS"]],
+      ["fp_line", ["layer", "F.SilkS"], ["uuid", "l1"]], ["pad", "1", "thru_hole", "circle", ["layers", "*.Cu", "*.Mask"]]];
+    const geoms = [{ padIndex: 0, b: [0, 0, 2, 2] }, { fpChild: "l1", b: [0, 0, 40, 2] }, { field: "Reference", b: [5, 0, 8, 1] }, { labelPad: 0, noBox: true, b: [100, 100, 101, 101] }];
+    const dmg = D.itemDamage(fpNode, [0, 0, 40, 2], geoms, cu, (g) => g.b);
+    assert.deepEqual(dmg.map((d) => [d.box, [...d.layers].sort()]), [
+      [[0, 0, 40, 2], ["F.Cu"]], [[5, 0, 8, 1], ["F.SilkS"]], [[0, 0, 40, 2], ["F.SilkS"]], [[0, 0, 2, 2], ["B.Cu", "F.Cu", "In1.Cu", "In2.Cu", "F.Mask", "B.Mask"].sort()]]);
+    const far = { id: "zi", node: ["zone", ["layer", "In1.Cu"], ["fill", "yes"]], bbox: [30, 0, 50, 5] };
+    const near = { id: "zn", node: ["zone", ["layer", "In1.Cu"], ["fill", "yes"]], bbox: [1, 1, 5, 5] };
+    const top = { id: "zt", node: ["zone", ["layer", "F.Cu"], ["fill", "yes"]], bbox: [30, 0, 50, 5] };
+    assert.deepEqual(D.staleZones([far, near, top], dmg, new Set(["fp"]), cu), ["zn", "zt"], "the inner zone past the pad stays; the F.Cu one under the footprint's box is refilled");
+    assert.deepEqual(D.itemDamage(["segment", ["layer", "B.Cu"]], box, [], cu, () => null).map((d) => [...d.layers]), [["B.Cu"]], "a plain item: one damage");
+  });
   test("propagateDamage: rule areas are never refilled; unfilled and changed zones always are", () => {
     const zones = [zoneOn("ka", "F.Cu", [["keepout", ["tracks", "not_allowed"]]]), { id: "zu", node: ["zone", ["layer", "B.Cu"]], bbox: [0, 0, 1, 1] }, zoneOn("zc", "In2.Cu")];
     zones[0].bbox = [0, 0, 50, 50];
@@ -213,7 +240,8 @@ test("thieving dots: stamps of the element size on the size + gap grid, disconne
   assert.ok(lf.outlines.length > 25, "many separate dots: " + lf.outlines.length);
   const d = bbox({ outlines: [lf.outlines[0]] }); assert.ok(Math.abs((d[2] - d[0]) - 0.5) < 0.015, "a dot is 0.5 mm across: " + (d[2] - d[0]));
   assert.equal(lf.islands.size, 0, "thieving stamps are never islands");
-  const xs = [...new Set(lf.outlines.map((o) => Math.round(bbox({ outlines: [o] })[0] * 1000 + 250) / 1000))].sort((a, b) => a - b);
+  // a dot's centre is the middle of its box (TransformCircleToPolygon puts its corners from half a step on)
+  const xs = [...new Set(lf.outlines.map((o) => { const b = bbox({ outlines: [o] }); return Math.round((b[0] + b[2]) / 2 * 1000) / 1000; }))].sort((a, b) => a - b);
   for (let i = 1; i < xs.length; i++) assert.ok(Math.abs(xs[i] - xs[i - 1] - 1.5) < 1e-3, "1.5 mm stride");
   assert.ok(xs.every((x) => Math.abs(x / 1.5 - Math.round(x / 1.5)) < 1e-6), "the grid is anchored at the origin: " + xs.join(","));
 });
@@ -239,6 +267,81 @@ test("thieving dots keep clear of a pad by the clearance", async () => {
   const { doc, layer } = await fill(board(thief("(thieving (type dots) (size 0.5) (gap 1) (width 0.3) (stagger no) (orientation 0))"), smdFp("R1", 115, 115, "SIG")));
   const lf = layer(zid(doc, "zt"), "F.Cu");
   for (const o of lf.outlines) { const b = bbox({ outlines: [o] }); const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2; const dx = Math.max(Math.abs(cx - 115) - 1, 0), dy = Math.max(Math.abs(cy - 115) - 1, 0); assert.ok(Math.hypot(dx, dy) >= 0.5 + 0.25 - 0.01, "dot clear of the pad: " + cx + "," + cy); }
+});
+
+test("iterative refill: a lower zone reclaims the space a higher zone's removed island leaves (Fill() 1320-1660)", async () => {
+  // SIG (priority 1) is cut in two by a GND track; its right half has no SIG pad and goes, and GND below takes it back
+  const hi = zone({ net: "SIG", uuid: "zhi", priority: 1, pts: [[110, 105], [130, 105], [130, 125], [110, 125]] });
+  const lo = zone({ net: "GND", uuid: "zlo" });
+  const phases = [];
+  const doc = K.parseDoc(board(hi, lo, smdFp("R1", 113, 115, "SIG"), smdFp("R2", 104, 115, "GND"), seg(120, 101, 120, 129, "GND", 0.5)), "kicad_pcb");
+  const res = await F.fillZones({ doc, setup: "" }, RULES, null, { phase: (n, t) => phases.push([n, t]), advance() {}, cancelled: () => false, yield: () => Promise.resolve() });
+  const L = (uuid) => res.find((r) => r.id === zid(doc, uuid)).layers.find((x) => x.layer === "F.Cu");
+  assert.ok(filledAt(L("zhi"), 114, 110) && !filledAt(L("zhi"), 126, 115), "the SIG island is gone");
+  assert.ok(filledAt(L("zlo"), 126, 115), "GND refilled where the island was");
+  assert.ok(!filledAt(L("zlo"), 114, 110), "GND still clears the connected SIG copper");
+  assert.ok(phases.some(([, t]) => t === "Refilling overlapping zones..."), JSON.stringify(phases));
+});
+
+test("iterative refill: nothing to refill when no island is removed and no same-net zones overlap", async () => {
+  const phases = [];
+  const doc = K.parseDoc(board(zone({ net: "GND" }), smdFp("R2", 104, 115, "GND")), "kicad_pcb");
+  await F.fillZones({ doc, setup: "" }, RULES, null, { phase: (n, t) => phases.push([n, t]), advance() {}, cancelled: () => false, yield: () => Promise.resolve() });
+  assert.ok(!phases.some(([, t]) => t === "Refilling overlapping zones..."));
+});
+
+// custom rules (.kicad_dru): FillRules.custom is EvalRules' answer per zone, item and layer (PcbTools.zoneFillRules)
+const fpid = (doc, ref) => [...doc.items.values()].find((it) => it.kind === "footprint" && K.str(K.kid(it.node, "uuid")[1]) === "fp-" + ref).id;
+async function fillWithRules(text, custom) {
+  const doc = K.parseDoc(text, "kicad_pcb");
+  const table = typeof custom === "function" ? custom(doc) : custom;
+  const res = await F.fillZones({ doc, setup: text }, Object.assign({}, RULES, { custom: table, customMax: 2 }), null);
+  return { doc, layer: (uuid, l) => res.find((r) => r.id === zid(doc, uuid)).layers.find((x) => x.layer === l) };
+}
+test("a custom clearance rule replaces the netclass and zone clearances to a pad (EvalRules: the rule wins outright)", async () => {
+  const text = board(zone(), smdFp("R1", 120, 115, "SIG"));
+  const plain = await fill(text); const lp = plain.layer(zid(plain.doc, "z1"), "F.Cu");
+  assert.ok(filledAt(lp, 121.7, 115), "0.5 mm by default");
+  const r = await fillWithRules(text, (doc) => ({ [`clearance|${zid(doc, "z1")}|${fpid(doc, "R1")}#0|*`]: 1.5 }));
+  const lf = r.layer("z1", "F.Cu");
+  assert.ok(!filledAt(lf, 122.2, 115) && filledAt(lf, 122.8, 115), "1.5 mm from the rule");
+  // a smaller rule clearance than the zone's own wins as well
+  const r2 = await fillWithRules(text, (doc) => ({ [`clearance|${zid(doc, "z1")}|${fpid(doc, "R1")}#0|F.Cu`]: 0.2 }));
+  assert.ok(filledAt(r2.layer("z1", "F.Cu"), 121.35, 115), "0.2 mm from the rule");
+});
+test("a pad's local clearance override beats a custom rule", async () => {
+  const fp = smdFp("R1", 120, 115, "SIG").replace('(net "SIG")', '(net "SIG") (clearance 0.3)');
+  const r = await fillWithRules(board(zone(), fp), (doc) => ({ [`clearance|${zid(doc, "z1")}|${fpid(doc, "R1")}#0|*`]: 1.5 }));
+  assert.ok(filledAt(r.layer("z1", "F.Cu"), 121.5, 115), "the 0.3 mm override");
+});
+test("physical_clearance raises the gap: max( PHYSICAL_CLEARANCE, CLEARANCE )", async () => {
+  const r = await fillWithRules(board(zone(), smdFp("R1", 120, 115, "SIG")), (doc) => ({ [`physical_clearance|${zid(doc, "z1")}|${fpid(doc, "R1")}#0|*`]: 1.2 }));
+  const lf = r.layer("z1", "F.Cu");
+  assert.ok(!filledAt(lf, 122.0, 115) && filledAt(lf, 122.5, 115));
+});
+test("physical_clearance to a footprint knocks its courtyard out of the pour (knockoutCourtyardClearance)", async () => {
+  const fp = smdFp("U1", 120, 115, "SIG").replace("(pad ", '(fp_rect (start -3 -3) (end 3 3) (stroke (width 0.05) (type default)) (fill no) (layer "F.CrtYd") (uuid "cy-U1")) (pad ');
+  const plain = await fill(board(zone(), fp)); assert.ok(filledAt(plain.layer(zid(plain.doc, "z1"), "F.Cu"), 122.5, 115), "no rule: only the pad's clearance");
+  const r0 = await fillWithRules(board(zone(), fp), (doc) => ({ [`physical_clearance|${zid(doc, "z1")}|${fpid(doc, "U1")}|*`]: 0 }));
+  const l0 = r0.layer("z1", "F.Cu"); assert.ok(!filledAt(l0, 122.5, 115) && filledAt(l0, 123.3, 115), "the courtyard itself at 0");
+  const r1 = await fillWithRules(board(zone(), fp), (doc) => ({ [`physical_clearance|${zid(doc, "z1")}|${fpid(doc, "U1")}|*`]: 1 }));
+  const l1 = r1.layer("z1", "F.Cu"); assert.ok(!filledAt(l1, 123.7, 115) && filledAt(l1, 124.4, 115), "grown by the rule's 1 mm");
+});
+test("thermal relief gap and zone connection from custom rules (a pad inherits its footprint's)", async () => {
+  const text = board(zone(), thtFp("J1", 120, 115, "GND"));
+  const d = 1.8;   // between the spokes (at 45 degrees on a round pad), 1.8 mm from the centre: inside a 1.0 gap, outside the zone's 0.5
+  const plain = await fill(text); assert.ok(filledAt(plain.layer(zid(plain.doc, "z1"), "F.Cu"), 120 + d, 115));
+  const g = await fillWithRules(text, (doc) => ({ [`thermal_relief_gap|${zid(doc, "z1")}|${fpid(doc, "J1")}|*`]: 1.0 }));
+  assert.ok(!filledAt(g.layer("z1", "F.Cu"), 120 + d, 115), "1.0 mm thermal gap");
+  const near = 1.2;
+  assert.ok(!filledAt(plain.layer(zid(plain.doc, "z1"), "F.Cu"), 120 + near, 115), "a thermal ring by default");
+  const c = await fillWithRules(text, (doc) => ({ [`zone_connection|${zid(doc, "z1")}|${fpid(doc, "J1")}#0|*`]: "FULL" }));
+  assert.ok(filledAt(c.layer("z1", "F.Cu"), 120 + near, 115), "solid from the rule");
+});
+test("a custom edge_clearance replaces copper_edge_clearance", async () => {
+  const r = await fillWithRules(board(zone()), (doc) => ({ [`edge_clearance|${zid(doc, "z1")}|edge|*`]: 1.5 }));
+  const b = bbox(r.layer("z1", "F.Cu"));
+  assert.ok(Math.abs(b[0] - 101.5) < 0.02 && Math.abs(b[3] - 128.5) < 0.02, b.join(","));
 });
 
 Promise.all(pending).then(() => { console.log(`zonefill: ${passed} passed, ${failed} failed`); if (failed) process.exit(1); });

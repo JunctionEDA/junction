@@ -1,6 +1,7 @@
 // bom.ts — the bill of materials of the open sheet or board, grouped the way an order is placed:
 // one line per distinct part, with the vendor reference its symbols or footprints carry.
 import type { Part, PriceBreak } from "./api";
+import { partHealth } from "./lifecycle";
 
 export interface BomLine {
   key: string; refs: string[]; ids: string[]; value: string; footprint: string;
@@ -8,6 +9,10 @@ export interface BomLine {
   part: Part | null; err: string; loading: boolean;
   /** Sheets other than the open one that hold some of this line's parts (they cannot be edited from here). */
   elsewhere: string[];
+  /** the "Part Choices" field: approved alternates (bom-checks.ts) */
+  choices?: string;
+  /** every field of the line's first part, for the ERP / PLM export templates (bom-templates.ts) */
+  fields?: Record<string, string>;
 }
 
 /** Field names people and tools use for a vendor's part number. */
@@ -59,7 +64,8 @@ export function collect(K: KiCadCanvasApi, doc: KDoc, isSch: boolean, others: { 
     const v = vendorRef(f); const value = f.Value || it.value || ""; const footprint = isSch ? f.Footprint || "" : K.str(it.node[1]);
     const key = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}`;
     let line = lines.get(key);
-    if (!line) { line = { key, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [] }; lines.set(key, line); }
+    if (!line) { line = { key, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f["Part Choices"] || undefined, fields: f }; lines.set(key, line); }
+    else if (!line.choices && f["Part Choices"]) line.choices = f["Part Choices"];
     line.refs.push(ref);
     if (!src.name) line.ids.push(it.id); else if (!line.elsewhere.includes(src.name)) line.elsewhere.push(src.name);
   }
@@ -98,11 +104,11 @@ export function jlcCsv(lines: BomLine[]): string {
 
 /** A full BOM with what the vendors said, for a spreadsheet. */
 export function fullCsv(lines: BomLine[], boards: number): string {
-  const rows = [["References", "Qty", "Value", "Footprint", "Vendor", "Vendor Part #", "MPN", "Manufacturer", "Description", "Stock", "Unit Price", "Line Total", "Currency", "Datasheet"]];
+  const rows = [["References", "Qty", "Value", "Footprint", "Vendor", "Vendor Part #", "MPN", "Manufacturer", "Description", "Lifecycle", "Status", "Stock", "Unit Price", "Line Total", "Currency", "Datasheet"]];
   for (const l of lines) {
     const need = l.refs.length * boards; const p = l.part ? priceAt(l.part.prices, need) : null;
     rows.push([l.refs.join(" "), String(need), l.value, l.footprint, l.part ? l.part.vendor_name : l.vendor || "", l.vendorId, (l.part && l.part.mpn) || l.mpn, (l.part && l.part.manufacturer) || l.manufacturer,
-      l.part ? l.part.description : "", l.part && l.part.stock !== null ? String(l.part.stock) : "", p ? String(p.price) : "", p ? (p.price * need).toFixed(4) : "", p ? p.currency : "", l.part ? l.part.datasheet : ""]);
+      l.part ? l.part.description : "", l.part ? l.part.lifecycle : "", l.part ? partHealth(l.part, need).why : "", l.part && l.part.stock !== null ? String(l.part.stock) : "", p ? String(p.price) : "", p ? (p.price * need).toFixed(4) : "", p ? p.currency : "", l.part ? l.part.datasheet : ""]);
   }
   return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }

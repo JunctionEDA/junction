@@ -77,6 +77,23 @@ Apply rules (client side, in seq order): MODIFIED sets each named property
 unconditionally; ADDED with an existing UUID is an upsert-replace; REMOVED or
 MODIFIED for an unknown UUID is a no-op (delete beats a concurrent modify).
 
+**Mechanical CAD is a setting of each person** (`users.cad_enabled`, migration 0252, off by default; `GET /api/me`
+says `cad`, `PUT /api/me/cad` changes it, and the account menu and the editor's Junction menu have the switch). It
+decides what the browser offers that person: part studios, assemblies, the board link's panels and the enclosure in
+the 3D viewer (none of the CAD bundles is fetched with it off), and the project shell that holds them (the Home tab,
+the tab bar with "+", several PCBs and assemblies in a project, a PCB's BOM as a tab) as well as the light theme as
+the default. With it off, and signed out, Junction is the PCB design software alone: a project opens straight into
+the schematic and board editor. On the server it decides what a blank project starts as (`POST /api/projects/blank`
+below), whether the MCP endpoint lists the `cad_*` tools, and how its instructions and `document` argument speak of
+several PCBs. The server never refuses or hides a document because of the setting: a collaborator with CAD on may
+add a part studio or another PCB to a shared project, and the project keeps them as they are for everybody. See
+`web/domains/mechanical/CONTRACT.md`, "Mechanical CAD is a setting".
+
+Documents that are not KiCad's (a part studio `.jpart`, an assembly `.jasm`) are JSON item documents
+(`src/itemdoc.rs`) on the same ops: `ADDED` carries `item`, `MODIFIED` carries
+`props: [{ path: [...], value } | { path, del: true }]`, last writer wins per path. The server can apply these
+itself, so it folds their journal into a snapshot with no editor present (`src/compact.rs`).
+
 ## Auth
 
 The server brokers GitHub OAuth so no client secret ships in KiCad.
@@ -101,11 +118,16 @@ The server brokers GitHub OAuth so no client secret ships in KiCad.
 | GET | `/auth/github/login`, `/auth/github/callback` | web sign-in |
 | POST | `/auth/logout` | web sign-out (clears the session cookie) |
 | GET/POST | `/auth/desktop/{authorize,confirm,token}` | KiCad sign-in |
-| GET | `/api/me` | current user |
+| GET | `/api/me` | current user; `cad`: whether they have Mechanical CAD turned on (below) |
+| PUT | `/api/me/cad` | `{ "enabled": bool }`: turn Mechanical CAD on or off for the signed-in person; answers as `/api/me` |
 | GET | `/api/users/search?q=` | share-dialog typeahead: server accounts + GitHub user search |
 | GET/POST | `/api/projects` | list my projects (owned + member, with description, member count, owner avatar, `starred`) · upload a project (multipart: a zip as `archive`, or loose `file` parts named by project-relative path; non-KiCad files are skipped and reported, a wrapping folder is stripped) |
 | GET/PATCH/DELETE | `/api/projects/{id}` | project info · rename / describe / make public (owner) · move to the Trash (owner; `?permanent=true` destroys it at once, the Trash is purged after 30 days) |
-| POST | `/api/projects/blank` | create an empty project (`name`): a `.kicad_pro`, a root schematic and a board, as KiCad's File → New Project writes them |
+| POST | `/api/projects/blank` | create a project (`name`). `template: "pcb"` starts it with a `.kicad_pro`, a root schematic and a board at the root, as KiCad's File → New Project writes them; `template: "empty"` makes it hold only its own document (`project.jproj`: tab order, folders), and it opens on its Home tab. Without `template`, the creator's Mechanical CAD setting chooses: `"empty"` with it on, `"pcb"` with it off |
+| POST | `/api/projects/{id}/pcbs` | add a PCB (`name`): a KiCad project in a folder of its own (`<name>/<name>.kicad_pro`, `.kicad_sch`, `.kicad_pcb`). A project holds any number |
+| POST | `/api/projects/{id}/folders/move` · `/folders/delete` · `/duplicate` | rename or move a folder with everything in it (`from`, `to`; `stems` renames a PCB's own three files with it) · delete a folder (`path`) · copy a document (`docId`, `path`) or a folder (`folder`, `to`) with the edits not yet stored |
+| GET | `/api/projects/{id}/files` | every document with its size, and when and by whom it last changed (the Home tab's list) |
+| POST | `/api/projects/{id}/shell` | the project's own document, made if the project has none |
 | GET | `/api/trash` | the caller's trashed projects, with `deletedAt` and `purgeAt` |
 | POST | `/api/projects/{id}/undelete` | take a project back out of the Trash (owner) |
 | PUT/DELETE | `/api/projects/{id}/star` | star · unstar a project for the caller only |
@@ -149,6 +171,23 @@ and a journal of ops after them. Any **point** of a document is a snapshot plus
 the ops up to a sequence number, so nothing has to be stored to make history
 scrubbable: `GET /api/docs/{id}/at/{seq}` hands a client the snapshot and the
 ops to lay over it.
+
+A snapshot row does not hold its file. It points at a **blob** (`blobs`,
+`src/blobs.rs`, migration 0260) named by the SHA-256 of the file, so the same
+file under many snapshots (a copy, a clone, a branch, every account's Devboard
+Demo) is stored once. A blob is zstd-compressed, either whole or as a
+difference from the whole blob the document's earlier snapshot is based on; a
+file that has drifted from its base is stored whole and becomes the next base,
+so any file is read from at most two rows. Every blob is decoded and compared
+with the file before it is written. Blobs nothing points at are swept by the
+daily prune. Rows from before blobs still carry `snapshots.content` and are
+read as they are; `/admin` → Storage → **Compact storage**
+(`POST /api/admin/storage/compact`) moves them, checking each file byte for
+byte before its old copy is cleared, packs old board previews and returns the
+freed space. `POST /api/admin/storage/expand` puts every whole file back in
+`content` (for a rollback to a server from before blobs). Read a stored file
+through `persist::snapshot_bytes`, never from the column. Test:
+`node scripts/blobs-e2e.mjs`.
 
 - A **version** pins one point per document of the project (`versions`,
   `version_docs`). Somebody saves one with a name; the server keeps one by
@@ -231,6 +270,45 @@ keys page; a person's own key can still be stored through `PUT /api/parts/keys/{
 (encrypted in `vendor_keys`).
 None of them publishes drawings, so their parts use the LCSC drawing for the same
 manufacturer part number when there is one.
+
+### 3D models from suppliers (assemblies)
+
+With Mechanical CAD on, an assembly's Insert dialog has a **Suppliers** tab: type a supplier's part number or a
+standard size, see the models that match, and click one to place it. The model is kept in the project (a STEP
+file in `models/` imported by a part studio, or a part studio Junction drew) and placed as an ordinary instance
+that remembers its supplier, part number and page. `src/models3d/` has the providers, one per source:
+
+| Provider | What it has | Needs |
+|---|---|---|
+| Standard parts | socket head, button head, countersunk, hex head and set screws, hex nuts, washers, dowel pins, standoffs, ball and linear bearings, square T-slot extrusions, drawn by Junction's own kernel from ISO, DIN and ASME dimensions ("M5x20 socket head", "DIN 912 M5x20", "1/4-20 x 1 button head", "608 bearing", "2020 extrusion 300"); threads are not modelled | nothing, no network |
+| McMaster-Carr | McMaster's own STEP model by part number, through their [Product Information API](https://www.mcmaster.com/help/api/) only (their website is never read); without the API, the STEP file a person downloads from McMaster's page and drops on the row | `MCMASTER_USERNAME`, `MCMASTER_PASSWORD` (an account McMaster approved for the API) and `MCMASTER_CLIENT_CERT` (the client certificate they issue, as a PEM file with its key: `openssl pkcs12 -in mcmaster.pfx -out mcmaster.pem -nodes`); `MCMASTER_API_URL` |
+| LCSC / JLCPCB | the STEP model EasyEDA publishes for an LCSC part, by number or by words (the board editor's cache) | nothing |
+| KiCad 3D library | KiCad's packages3D models, by the words of their names | nothing (`KICAD_LIBS_URL`) |
+| FreeCAD library | the STEP files of [FreeCAD-library](https://github.com/FreeCAD/FreeCAD-library) (CC BY 3.0), by the words of their paths | nothing (`FREECAD_LIBRARY_API_URL`, `FREECAD_LIBRARY_RAW_URL`) |
+| TraceParts | manufacturers' catalogues, through TraceParts' CAD-content API | `TRACEPARTS_TENANT_UID`, `TRACEPARTS_API_KEY`, `TRACEPARTS_USER_EMAIL`; `TRACEPARTS_API_URL`, `TRACEPARTS_STEP_FORMAT_ID` |
+| Your model library | a catalogue of your own: a web folder with an `index.json` (`src/models3d/sources.rs` has the format) | `MODELS3D_LIBRARY_URL`, optionally `MODELS3D_LIBRARY_TOKEN` |
+
+A provider whose settings are missing is listed in the dialog as not connected; it is not an error.
+
+A McMaster-Carr part number only ever places McMaster's own model; Junction never draws a part in its place.
+Without McMaster's API the server fetches nothing (McMaster's terms do not allow reading their website by
+program, and it is never asked). The number is answered with one row, "McMaster-Carr 91251A431", that links to
+`https://www.mcmaster.com/91251A431/` and cannot be placed by a click. The person opens that page, downloads
+the part's CAD model as **3-D STEP**, and drops the file on the row (or picks it with "Choose file…"). The
+browser checks that it is a STEP file, keeps it in the project's `models/` folder, imports it in a part studio
+named "McMaster-Carr 91251A431" and places it, with the supplier, part number and page on the instance. The
+next search for that number in the same project offers the part as "In this project", placed by a click.
+Hardware typed by its size ("M5x20 socket head") is the Standard parts provider's and is unchanged.
+
+The McMaster-Carr and TraceParts providers are written from those services' documentation and have only
+been run against the stand-ins in `scripts/fake-models.mjs`, never against the live services.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/models3d/providers` | the providers, which are connected, and the settings each needs |
+| `GET` | `/api/models3d/search?q=[&provider=]` | matching models from every provider |
+| `GET` | `/api/models3d/model?provider=&id=` | one model's file: STEP, or a part studio (`X-Model-Format`) |
+| `GET` | `/api/models3d/image?provider=&id=` | the supplier's picture of the part, when it gives one |
 
 `/p/{id}/edit?parts=search|libraries|bom` and `/?parts=libraries` open the
 dialog from a link. The desktop editors' File → Vendor Parts… opens that link:
@@ -455,6 +533,7 @@ How it is built:
 | `compare_versions` | what changed since a checkpoint, as a list and a picture with each change boxed (or the two versions side by side) |
 | `get_bom` | the bill of materials priced at the vendors' breaks for a number of boards, with stock shortfalls and parts not yet chosen |
 | `simulate` | the schematic (KiCad's own SPICE netlist of the hierarchy) or a given netlist run through ngspice (the WebAssembly build the plugin runtime ships, in a worker thread with a time limit): a few numbers per signal (settling time, frequency, -3 dB points, bias voltages) and one plot as a picture |
+| `simulate_em` | the board's antenna or RF feed run through openEMS (3D FDTD, built into the server image; `KC_EM_PYTHON`, `KC_EM_JOBS`, `KC_EM_TIMEOUT_S`, `KC_EM_THREADS`): S11 over the band, input impedance, an L-match when it misses, far-field gain and efficiency, and a plot. Runs queue on the server (`/api/docs/{id}/em`, `/api/em/{job}`); the harness engine runs it on the local openEMS |
 | `export_fab` | the fabrication package (Gerbers, drill, BOM, placement) for JLCPCB, PCBWay or KiCad defaults as a zip behind a download link (`/api/exports/{id}`, table `project_exports`), with the DRC result |
 | `apply_changes` with `propose: true` | the change is not applied: it is stored (`/api/docs/{id}/proposals`, table `design_proposals`) and everyone in the document sees it drawn over the design in a Proposed changes panel with Accept and Reject; accepting applies it as that person's edit, one undo step. The desktop app shows the same proposals in the editor's infobar (File, Proposed Changes brings it back) with Show, Details, Accept and Reject: it draws `body.preview` (item outlines and new lines in millimetres, stored with the proposal) and asks `GET /api/proposals/{id}` for `stale`, the server's word on whether an item the proposal changes was edited since (`base_seq`) |
 | `list_proposals` | the proposals and their outcome (pending, accepted, rejected with the reason, stale, withdrawn); waits for one decision with `wait_s`, takes one back with `withdraw` |
@@ -469,8 +548,13 @@ How it is built:
 | `list_checkpoints`, `create_checkpoint` | named versions |
 | `get_geometry` | every part with its pins' positions and nets, and the wires or outline: what scripts plan from |
 | `get_design_guide` | the drawing, layout, routing and review standards and the Python API, for the model to read |
+| `cad_reference`, `cad_feature_types`, `cad_describe`, `cad_get_features`, `cad_get_bodies`, `cad_find_geometry`, `cad_edit_features`, `cad_measure`, `cad_check`, `cad_render_view`, `cad_export`, `cad_import`, `cad_create_part_studio` | part studios (`web/domains/mechanical/mcp`): the feature catalogue in steps, reading, editing with picks and variables, measuring, checking, pictures, STEP/STL/3MF/DXF out and STEP in. Listed only to a person who has Mechanical CAD on, and refused by name to anybody else |
+| `cad_create_assembly`, `cad_get_assembly`, `cad_edit_assembly`, `cad_search_models`, `cad_get_bom` | assemblies (`web/domains/assembly/mcp`): instances, mates and the solve report, standard hardware and suppliers' models, the bill of materials; the looking, checking and exporting tools above take an assembly too. The same setting |
 
-Prompts `review_design`, `tidy_schematic` and `design_board` appear as slash commands in clients that show them.
+Prompts `review_design`, `tidy_schematic` and `design_board` appear as slash commands in clients that show them; with
+Mechanical CAD on also `design_part`, `design_bracket` and `make_assembly`. Resources: `junction://guide/electronics`,
+with Mechanical CAD on `junction://cad/guide` and the other reference pages, and `junction://exports/{id}` for a file a
+tool exported. The tools are described for contributors in `web/domains/mechanical/CONTRACT.md` ("The MCP tools").
 
 | Variable | |
 |---|---|
@@ -537,6 +621,22 @@ links with and without an account, guests on the live session, the permission se
 MCP over the real HTTP and WebSocket endpoints (119 checks); `scripts/roles-ui.mjs` does the
 same in real browsers, five people on one project (35 checks, `SHOTS=dir` keeps screenshots).
 
+The canvas gestures with real pointer and keyboard events on the real editor canvas, in Chromium, with no server
+and no database: `npm run build && npm run test:canvas-ui` (`scripts/canvas-gestures-ui.mjs`). Playwright stands in
+for the server (the page and bundles from `static/`, the API answers and the collaboration socket's hello, join,
+snapshot and acks) over a small schematic, board and footprint, and each check is held against the KiCad C++ it
+cites: a click on a dangling pin end starts a wire without selecting the symbol, box selection left to right
+(enclosed) and right to left (touching) on both canvases, a double click opening Symbol / Footprint Properties,
+Escape cancelling a move, a constraint badge selected on the button's release and not by a drag, and the Footprint
+Editor's plain click on nothing dropping the picked anchor points while the selection stays.  The same script
+clicks through the two library fields tables over a small project symbol library (a derived and a power symbol
+among them) and footprint library: the Symbol Fields Table from the Symbol Editor's tree (whole library and related
+symbols) and the Footprint Fields Table from the footprint tree and Edit menu, with their columns, Include / Group
+By, the filter, sorting, cell edits, add / rename / remove field, the footprint and datasheet cell buttons, Use
+Parent Value, Create Derived Symbol, Apply / Save, OK and Cancel ("Save changes?"), checking the library ops and
+footprint saves the stand-in receives.  It exits 1 on a failed check; `ONLY=text` runs the tests whose name
+contains it, `SHOTS=dir` keeps screenshots (`LIB_SHOTS=dir` the two tables alone), `HEADED=1` shows the browser.
+
 Against a running deployment, the unauthenticated protocol surface (HTTP status
 codes, share-link page, OAuth state-cookie binding, WebSocket handshake
 rejections) can be smoke-tested with:
@@ -574,6 +674,11 @@ Chromium) test vendor parts against `fake-vendors.mjs`, which replays answers
 recorded from LCSC, JLCPCB and EasyEDA (`tests/fixtures/vendor/`, refreshed
 with `capture-vendor-fixtures.sh`) and stands in for Mouser, DigiKey and Farnell from
 their API documentation.
+
+`server/scripts/cad-suppliers-ui.mjs` tests the suppliers of 3D models: the providers over HTTP, then the Insert
+dialog in Chromium, against `fake-models.mjs` (mounted by `fake-vendors.mjs`), whose answers are written by hand
+from each service's documentation. It is run twice, without and with the stand-ins' credentials (its header has
+both commands). `static/tests/models3d.test.js` builds every kind of standard part with the real kernel.
 
 Against the real vendors (network, and keys for all but LCSC; a vendor without
 a key is reported as skipped):

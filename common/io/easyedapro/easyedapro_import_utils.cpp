@@ -140,13 +140,13 @@ wxString EASYEDAPRO::ShortenLibName( wxString aProjectName )
     shortenedName.Replace( wxS( "ProDocument_" ), wxS( "" ) );
     shortenedName = shortenedName.substr( 0, 10 );
 
-    return LIB_ID::FixIllegalChars( shortenedName + wxS( "-easyedapro" ), true );
+    return LIB_ID::FixIllegalLibNicknameChars( shortenedName + wxS( "-easyedapro" ) );
 }
 
 
 LIB_ID EASYEDAPRO::ToKiCadLibID( const wxString& aLibName, const wxString& aLibReference )
 {
-    wxString libName = LIB_ID::FixIllegalChars( aLibName, true );
+    wxString libName = LIB_ID::FixIllegalLibNicknameChars( aLibName );
     wxString libReference = EscapeString( aLibReference, CTX_LIBID );
 
     wxString key = !libName.empty() ? ( libName + ':' + libReference ) : libReference;
@@ -260,7 +260,7 @@ bool EASYEDAPRO::IsProjectArchive( const wxString& aFileName )
     if( lower.EndsWith( wxS( ".epro" ) ) )
         return true;
 
-    if( lower.EndsWith( wxS( ".eprj" ) ) )
+    if( IsEprjName( aFileName ) )
         return IsEprjFile( aFileName );
 
     if( lower.EndsWith( wxS( ".zip" ) ) )
@@ -290,7 +290,7 @@ bool EASYEDAPRO::IsProjectArchive( const wxString& aFileName )
 nlohmann::json EASYEDAPRO::FindJsonFile( const wxString&           aZipFileName,
                                          const std::set<wxString>& aFileNames )
 {
-    if( aZipFileName.Lower().EndsWith( wxS( ".eprj" ) ) )
+    if( IsEprjName( aZipFileName ) )
     {
         std::shared_ptr<const EPRJ_FILES> files = ReadEprjFiles( aZipFileName );
 
@@ -366,7 +366,7 @@ void EASYEDAPRO::IterateZipFiles(
         const wxString&                                                         aFileName,
         std::function<bool( const wxString&, const wxString&, wxInputStream& )> aCallback )
 {
-    if( aFileName.Lower().EndsWith( wxS( ".eprj" ) ) )
+    if( IsEprjName( aFileName ) )
     {
         std::shared_ptr<const EPRJ_FILES> files = ReadEprjFiles( aFileName );
 
@@ -441,10 +441,6 @@ std::vector<nlohmann::json> EASYEDAPRO::ParseJsonLines( wxInputStream&  aInput, 
             {
                 nlohmann::json js = nlohmann::json::parse( line );
                 lines.emplace_back( js );
-            }
-            else
-            {
-                lines.emplace_back( nlohmann::json() );
             }
         }
         catch( nlohmann::json::exception& e )

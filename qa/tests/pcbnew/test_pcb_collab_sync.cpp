@@ -43,6 +43,8 @@
 #include <pcb_point.h>
 #include <pcb_track.h>
 #include <richio.h>
+#include <page_info.h>
+#include <title_block.h>
 #include <reporter.h>
 #include <wx/ffile.h>
 #include <wx/filename.h>
@@ -968,6 +970,34 @@ BOOST_AUTO_TEST_CASE( OwnRemoveWinsOverRemoteReAddOfTheSameTrack )
     // it must still be dropped, or the track came back on this side only.
     BOOST_CHECK( m_receiving->ResolveItem( id, true ) == nullptr );
     CheckEveryTrackIsLive( m_receiving.get() );
+}
+
+
+BOOST_AUTO_TEST_CASE( PageSettingsTravel )
+{
+    TITLE_BLOCK tb;
+    tb.SetTitle( wxS( "Rev B board" ) );
+    tb.SetCompany( wxS( "Junction" ) );
+    PAGE_INFO page( PAGE_SIZE_TYPE::User );
+    page.SetWidthMils( 4000 );
+    page.SetHeightMils( 3000 );
+
+    nlohmann::json change = PCB_COLLAB::DocPropsChange( PCB_COLLAB::DocPropsOf( page, tb ) );
+    BOOST_REQUIRE( PCB_COLLAB::IsDocPropsChange( change ) );
+
+    PAGE_INFO   gotPage;
+    TITLE_BLOCK gotTb;
+    BOOST_REQUIRE( PCB_COLLAB::ReadDocProps( change[ "docProps" ], gotPage, gotTb ) );
+    BOOST_CHECK( gotTb.GetTitle() == wxS( "Rev B board" ) );
+    BOOST_CHECK( gotTb.GetCompany() == wxS( "Junction" ) );
+    BOOST_CHECK( gotPage.GetType() == PAGE_SIZE_TYPE::User );
+    BOOST_CHECK( PCB_COLLAB::DocPropsOf( gotPage, gotTb ) == PCB_COLLAB::DocPropsOf( page, tb ) );
+
+    // Only what the change carries is read.
+    PAGE_INFO   keepPage( PAGE_SIZE_TYPE::A4 );
+    BOOST_REQUIRE( PCB_COLLAB::ReadDocProps( { { "titleBlock", "" } }, keepPage, gotTb ) );
+    BOOST_CHECK( keepPage.GetType() == PAGE_SIZE_TYPE::A4 );
+    BOOST_CHECK( gotTb.GetTitle().IsEmpty() );
 }
 
 

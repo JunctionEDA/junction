@@ -17,7 +17,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+
 #include <wx/dir.h>
+#include <wx/ffile.h>
 #include <wx/filename.h>
 #include <wx/stdpaths.h>
 #include <wx/string.h>
@@ -52,6 +55,17 @@ wxString PATHS::GetUserPluginsPath()
     getUserDocumentPath( tmp );
 
     tmp.AppendDir( wxT( "plugins" ) );
+
+    return tmp.GetPath();
+}
+
+
+wxString PATHS::GetUserTeamLibrariesPath()
+{
+    wxFileName tmp;
+    getUserDocumentPath( tmp );
+
+    tmp.AppendDir( wxT( "team-libraries" ) );
 
     return tmp.GetPath();
 }
@@ -196,17 +210,23 @@ wxString PATHS::GetStockDataPath( bool aRespectRunFromBuildDir )
     if( aRespectRunFromBuildDir && RunningFromBuildDir() )
     {
         // Allow debugging from build dir by placing relevant files/folders in the build root
-#if defined( __WXMAC__ )
-        wxFileName fn;
-        fn.AssignDir( getOSXBundleRoot() );
-        fn.RemoveLastDir(); // Above the .app bundle
-        fn.RemoveLastDir(); // Above the target subdirectory to build root
-        path = fn.GetPath();
-#elif defined( __WXMSW__ )
-        path = getWindowsKiCadRoot();
-#else
         path = GetBuildRoot();
 
+#if defined( __WXMAC__ )
+        // KICAD_RUN_FROM_BUILD_DIR can be set outside a build tree
+        if( path.IsEmpty() )
+        {
+            wxFileName fn;
+            fn.AssignDir( getOSXBundleRoot() );
+            fn.RemoveLastDir(); // Above the .app bundle
+            fn.RemoveLastDir(); // Above the target subdirectory to build root
+            path = fn.GetPath();
+        }
+#elif defined( __WXMSW__ )
+        // KICAD_RUN_FROM_BUILD_DIR can be set outside a build tree
+        if( path.IsEmpty() )
+            path = getWindowsKiCadRoot();
+#else
         wxASSERT_MSG( !path.IsEmpty(), wxString::Format( wxT( "Could not find build root directory above %s" ),
                                                          GetExecutablePath() ) );
 #endif
@@ -242,6 +262,7 @@ wxString PATHS::GetWindowsBaseSharePath()
 
 static bool     s_stockProbed = false;
 static wxString s_stockFound;
+static int      s_stockVersion = 0;
 
 
 wxString PATHS::GetManagedLibrariesPath()
@@ -281,32 +302,100 @@ void PATHS::ForgetStockLibraryProbe()
 {
     s_stockProbed = false;
     s_stockFound.clear();
+    s_stockVersion = 0;
 }
 
 
+int PATHS::LibrarySetVersion( const wxString& aDir )
+{
+    wxFileName symbols;
+    symbols.AssignDir( aDir );
+    symbols.AppendDir( wxS( "symbols" ) );
+
+    if( !symbols.DirExists() )
+        return 0;
+
+    // The standard library table names the version it was written for in its path variables:
+    // "${KICAD10_SYMBOL_DIR}/Device.kicad_symdir", "${KICAD9_SYMBOL_DIR}/Device.kicad_sym".
+    wxFileName table( aDir, wxS( "sym-lib-table" ) );
+    table.AppendDir( wxS( "template" ) );
+
+    wxFFile file;
+
+    if( table.FileExists() && file.Open( table.GetFullPath(), wxS( "r" ) ) )
+    {
+        wxString text;
+        file.ReadAll( &text );
+
+        const wxString marker = wxS( "${KICAD" );
+        size_t         pos = text.find( marker );
+        int            version = 0;
+
+        while( pos != wxString::npos )
+        {
+            size_t   end = pos + marker.length();
+            wxString digits;
+
+            while( end < text.length() && wxIsdigit( text[end] ) )
+                digits += text[end++];
+
+            if( !digits.IsEmpty() && text.Mid( end, 11 ) == wxS( "_SYMBOL_DIR" ) )
+                version = std::max( version, wxAtoi( digits ) );
+
+            pos = text.find( marker, end );
+        }
+
+        if( version > 0 )
+            return version;
+
+        // A table without path variables (the deprecated KICAD_SYMBOL_DIR): KiCad 5 or older.
+        if( text.Contains( wxS( "KICAD_SYMBOL_DIR" ) ) )
+            return 5;
+    }
+
+    // No table: tell by the libraries themselves.  A folder per library since KiCad 10, a file
+    // per library before; KiCad 5 had .lib files.
+    wxDir    dir( symbols.GetPath() );
+    wxString name;
+
+    if( dir.IsOpened() )
+    {
+        if( dir.GetFirst( &name, wxS( "*.kicad_symdir" ), wxDIR_DIRS ) )
+            return 10;
+
+        if( dir.GetFirst( &name, wxS( "*.kicad_sym" ), wxDIR_FILES ) )
+            return 6;
+
+        if( dir.GetFirst( &name, wxS( "*.lib" ), wxDIR_FILES ) )
+            return 5;
+    }
+
+    return 0;
+}
+
+
+/// Libraries older than this are laid out differently from the tables this program writes.
+static const int CURRENT_LIBRARY_VERSION = 10;
+
+
 /**
- * When our own EDA-library dir has none, quietly fall back to an installed
- * stock KiCad's share dir so libraries, 3D models and library-table
- * templates resolve out of the box, and after that to the copy of the
- * standard libraries Junction downloaded itself (GetManagedLibrariesPath).
- * The probe runs once per process, or again after ForgetStockLibraryProbe();
- * a bundle that does ship a symbols dir disables it naturally.
+ * The standard libraries: this program's own library folder when it has them, else an installed
+ * stock KiCad's (version 10 or newer), else the copy Junction downloaded itself
+ * (GetManagedLibrariesPath).  An installed KiCad older than 10 is used only when there is none
+ * of those, as a stopgap until the download: its libraries are one file per library where
+ * KiCad 10's are a folder per library, so tables written for one do not find the other.
+ * The probe runs once per process, or again after ForgetStockLibraryProbe().
  */
 static wxString withStockInstallFallback( const wxString& aOwnPath )
 {
-    wxFileName probe;
-    probe.AssignDir( aOwnPath );
-    probe.AppendDir( wxS( "symbols" ) );
-
-    if( probe.DirExists() )
-        return aOwnPath;
-
     if( !s_stockProbed )
     {
         s_stockProbed = true;
         s_stockFound.clear();
+        s_stockVersion = 0;
 
         wxArrayString candidates;
+        candidates.Add( aOwnPath );
 
 #if defined( __WXMAC__ )
         candidates.Add( wxS( "/Applications/KiCad/KiCad.app/Contents/SharedSupport" ) );
@@ -352,25 +441,49 @@ static wxString withStockInstallFallback( const wxString& aOwnPath )
 
         // A test (or a user who wants Junction's own copy) can leave installed KiCads out.
         if( wxGetEnv( wxS( "JUNCTION_IGNORE_KICAD_INSTALL" ), nullptr ) )
+        {
             candidates.clear();
+            candidates.Add( aOwnPath );
+        }
 
         candidates.Add( PATHS::GetManagedLibrariesPath() );
 
+        wxString older;
+        int      olderVersion = 0;
+
         for( const wxString& candidate : candidates )
         {
-            wxFileName fn;
-            fn.AssignDir( candidate );
-            fn.AppendDir( wxS( "symbols" ) );
+            const int version = PATHS::LibrarySetVersion( candidate );
 
-            if( fn.DirExists() )
+            if( version >= CURRENT_LIBRARY_VERSION )
             {
                 s_stockFound = candidate;
+                s_stockVersion = version;
                 break;
             }
+
+            if( version > olderVersion )
+            {
+                older = candidate;
+                olderVersion = version;
+            }
+        }
+
+        if( s_stockFound.IsEmpty() && !older.IsEmpty() )
+        {
+            s_stockFound = older;
+            s_stockVersion = olderVersion;
         }
     }
 
     return s_stockFound.IsEmpty() ? aOwnPath : s_stockFound;
+}
+
+
+int PATHS::GetStockLibraryVersion()
+{
+    GetStockEDALibraryPath();
+    return s_stockVersion;
 }
 
 
@@ -682,10 +795,10 @@ void PATHS::EnsureUserPathsExist()
     if( !tmp.DirExists() )
     {
         wxString msg = wxString::Format(
-                _( "KiCad was unable to use '%s'.\n"
+                _( "Junction was unable to use '%s'.\n"
                    "\n"
                    "1. Disable 'Controlled folder access' in Windows settings or Group Policy\n"
-                   "2. Make sure no other antivirus software interferes with KiCad\n"
+                   "2. Make sure no other antivirus software interferes with Junction\n"
                    "3. Make sure you have correct permissions set up" ),
                 tmp.GetPath() );
 
@@ -910,13 +1023,17 @@ const wxString& PATHS::GetBuildRoot()
 
 bool PATHS::RunningFromBuildDir()
 {
+#if defined( __WXMAC__ ) || defined( __WXMSW__ )
+    // The build root only locates stock data here; running from the tree stays opt-in
+    return wxGetEnv( wxT( "KICAD_RUN_FROM_BUILD_DIR" ), nullptr );
+#else
     return wxGetEnv( wxT( "KICAD_RUN_FROM_BUILD_DIR" ), nullptr ) || !GetBuildRoot().IsEmpty();
+#endif
 }
 
 
 wxString PATHS::FindKiCadBuildRoot( const wxString& aExecutablePath )
 {
-#if !defined( __WXMAC__ ) && !defined( __WXMSW__ )
     if( aExecutablePath.IsEmpty() )
         return wxEmptyString;
 
@@ -948,8 +1065,4 @@ wxString PATHS::FindKiCadBuildRoot( const wxString& aExecutablePath )
         return wxEmptyString;
 
     return fn.GetPath();
-#else
-    wxUnusedVar( aExecutablePath );
-    return wxEmptyString;
-#endif
 }

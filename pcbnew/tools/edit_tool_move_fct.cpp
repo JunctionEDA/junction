@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <analysis/pin_swap.h>
 #include <functional>
 #include <algorithm>
 #include <limits>
@@ -292,6 +293,15 @@ int EDIT_TOOL::SwapPadNets( const TOOL_EVENT& aEvent )
 
     for( EDA_ITEM* it : orderedPads )
         pads.push_back( static_cast<PAD*>( static_cast<BOARD_ITEM*>( it ) ) );
+
+    // A footprint that declares swap groups (its "Swap Groups" field) lets only the pads of one group trade nets
+    std::string refusal = ANALYSIS::SwapGroupRefusal( pads );
+
+    if( !refusal.empty() )
+    {
+        frame()->ShowInfoBarError( wxString::FromUTF8( refusal ) );
+        return 0;
+    }
 
     // Record original nets and build selected set for quick membership tests
     std::vector<int>         originalNets( padsCount );

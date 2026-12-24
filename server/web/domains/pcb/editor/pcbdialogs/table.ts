@@ -5,7 +5,7 @@
 // (TransferDataFromWindow) writes every cell's text and layer, the table's layer and lock, and the two strokes
 // (a stroke with neither of its lines on is written without width, its width -1); one "Edit Table" change.  The
 // table tool (DRAWING_TOOL::DrawTable) opens it on the table just drawn and commits "Draw Table" on OK.
-import { boardXref } from "./xref";
+import { boardTextVarAutocomplete, boardXref, parentFootprintOf } from "./xref";
 import { syntaxHelpLink } from "../syntax-help";
 import { box, checkField, form, h, lenField, openDialog, selectField, unitLabel, type Field } from "./ui";
 
@@ -123,8 +123,12 @@ export function applyTableEdit(node0: SNode, base: SNode, v0: TableValues, v: Ta
   return K().serialize(node) === K().serialize(base) ? null : node;
 }
 
-/** DIALOG_TABLE_PROPERTIES.  `create`: the dialog of a table being drawn (OK hands the node over, Cancel null). */
-export function tableDialog(ctx: ToolCtx, item: KItem, create?: (node: SNode | null) => void): boolean {
+/**
+ * DIALOG_TABLE_PROPERTIES.  `create`: the dialog of a table being drawn (OK hands the node over, Cancel null).
+ * `focusCell`: the selected cell (row * columns + column), whose editor opens first (the CallAfter's SetGridCursor /
+ * EnableCellEditControl on the first selected PCB_TABLECELL).
+ */
+export function tableDialog(ctx: ToolCtx, item: KItem, create?: (node: SNode | null) => void, focusCell?: number | null): boolean {
   const doc = ctx.doc as KDoc; if (!doc) return false;
   const node0 = item.node, ro = !!ctx.viewOnly, T = tableCells(node0), xref = boardXref(doc);
   // show text variable cross-references in a human-readable format (ConvertKIIDsToCrossReferences)
@@ -152,16 +156,22 @@ export function tableDialog(ctx: ToolCtx, item: KItem, create?: (node: SNode | n
           if (covered(cell)) { gridEl.append(h("div", { class: "pd-covered", style: `min-height:${hgt}px;background:var(--panel-2)`, title: "Covered by a merged cell" })); row.push(null); continue; }
           const t = h("textarea", { "data-k": `cell-${r}-${c}`, readOnly: ro, spellcheck: false, style: `min-height:${hgt}px;resize:none;border:0;border-radius:0;padding:3px 4px;font:inherit;background:var(--bench);color:var(--ink)` });
           t.value = v0.cells[r][c];
+          // the cell editor's onCharFn: DoTextVarAutocomplete( GetContextualTextVars( cell ) )
+          if (!ro) boardTextVarAutocomplete(t, doc, parentFootprintOf(doc as never, item, item.node));
           t.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.stopPropagation(); if (ev.shiftKey) { ev.preventDefault(); const ok = (body.parentElement as HTMLElement).querySelector<HTMLButtonElement>(".kd-foot > button:last-child"); if (ok) ok.click(); } } });
           if (!first) first = t;
           gridEl.append(t); row.push(t);
         }
         inputs.push(row);
       }
-      if (first) { const fc = first; setTimeout(() => fc.focus(), 0); }
+      // the selected cell's editor, else the first cell's
+      const sel = typeof focusCell === "number" && focusCell >= 0 && focusCell < T.rows * T.cols ? (() => { const r = Math.floor(focusCell / T.cols), tc = focusCell % T.cols; return inputs[r] ? inputs[r][back ? T.cols - 1 - tc : tc] : null; })() : null;
+      const fc0 = sel || first; if (fc0) { const fc = fc0; setTimeout(() => fc.focus(), 0); }
       const lineW = (): number => { const lw = PT().gfxWidth ? (PT().gfxWidth as (l: string) => number)(String(f.layer.get())) : 0.1; return lw; };
       const layer = selectField<string>(v0.layer, layerOptions(doc, v0.layer), { ro, key: "layer" });
       const locked = checkField(v0.locked, "Locked", { ro, key: "locked" });
+      // a table of a footprint: "Do not allow locking items in the footprint editor" (m_cbLocked->Show( false ))
+      if ((doc as { fpEditor?: boolean }).fpEditor) locked.el.style.display = "none";
       const bw = lenField(v0.borderWidth >= 0 ? v0.borderWidth : NaN, { ro: ro || !(v0.external || v0.header), key: "borderWidth", allowEmpty: true });
       const bstyle = selectField<string>(v0.borderStyle, LINE_STYLES, { ro: ro || !(v0.external || v0.header), key: "borderStyle", icons: LINE_STYLE_ICONS });
       const sw = lenField(v0.sepWidth >= 0 ? v0.sepWidth : NaN, { ro: ro || !(v0.rows || v0.cols), key: "sepWidth", allowEmpty: true });

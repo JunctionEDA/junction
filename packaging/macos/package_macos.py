@@ -174,6 +174,10 @@ def main():
         changes = []
         for dep in deps_of(macho):
             real = resolve(dep, macho)
+            # build_dir is realpath'd (/tmp -> /private/tmp) but load commands keep
+            # the path the linker saw, so compare resolved paths.
+            if real is not None and real.startswith("/") and not real.startswith(BREW_PREFIXES):
+                real = os.path.realpath(real)
             if real is None or not wants_relocation(real, build_dir):
                 # Copied dylibs can reference siblings by an alias name
                 # (@loader_path/libicudata.78.dylib vs the shipped 78.3).

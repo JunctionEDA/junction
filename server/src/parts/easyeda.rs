@@ -14,7 +14,7 @@ use serde_json::Value;
 
 /// Bumped whenever the conversion changes, so cached drawings are rebuilt from the
 /// stored vendor response instead of being served stale.
-pub const CONVERTER_VERSION: i32 = 3;
+pub const CONVERTER_VERSION: i32 = 4;
 
 /// EasyEDA length unit (10 mil) in millimetres.
 const U: f64 = 0.254;
@@ -48,6 +48,8 @@ pub struct SymbolOut {
     pub tidied: bool,
     /// The drawing was replaced by KiCad's transistor symbol of this kind ([`super::transistor`]).
     pub transistor: Option<super::transistor::Kind>,
+    /// The drawing was replaced by KiCad's `Device` passive symbol of this kind ([`super::passive`]).
+    pub passive: Option<super::passive::Kind>,
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +69,7 @@ pub struct Model3d {
     pub title: String,
     pub offset: [f64; 3],
     pub rotate: [f64; 3],
+    pub outline_center: Option<[f64; 2]>,
 }
 
 // ------------------------------------------------------------------ small helpers
@@ -771,7 +774,18 @@ fn convert_symbol(name: &str, prefix: &str, units: &[&Value], tidy: bool, hint: 
             transistor = Some(t.kind);
         }
     }
+    let mut passive = None;
     if tidy && n_units == 1 && transistor.is_none() {
+        // a resistor, capacitor, inductor, diode, LED or crystal: KiCad's own Device symbol
+        if let Some(p) = super::passive::redraw(&stats.pins, &stats.tris, prefix, hint) {
+            body = format!("\t\t(symbol {}\n{}\t\t)\n\t\t(symbol {}\n{}\t\t)\n", q(&format!("{name}_0_1")), p.art, q(&format!("{name}_1_1")), p.pins);
+            bbox = BBox::empty();
+            bbox.add(p.bbox[0], p.bbox[1]);
+            bbox.add(p.bbox[2], p.bbox[3]);
+            passive = Some(p.kind);
+        }
+    }
+    if tidy && n_units == 1 && transistor.is_none() && passive.is_none() {
         if let Some(t) = super::tidy::arrange(&stats.pins, &stats.art, prefix) {
             body = format!("\t\t(symbol {}\n{}\t\t)\n", q(&format!("{name}_1_1")), t.unit);
             bbox = BBox::empty();
@@ -780,10 +794,11 @@ fn convert_symbol(name: &str, prefix: &str, units: &[&Value], tidy: bool, hint: 
             tidied = true;
         }
     }
-    let is_q = transistor.is_some();
+    let is_q = transistor.is_some() || passive.is_some();
     Some(SymbolOut {
         tidied,
         transistor,
+        passive,
         name: name.to_string(),
         body,
         units: n_units,
@@ -832,6 +847,38 @@ impl FpCtx {
     }
 }
 
+/// EasyEDA stores the rotation pivot separately from the projected body. Use a complete,
+/// untransformed plan outline whose bounds agree with the declared model dimensions.
+fn model_outline_center(node: &Value, cx: &FpCtx, rot: [f64; 3]) -> Option<[f64; 2]> {
+    let attrs = node.get("attrs")?;
+    if rot[0] != 0.0 || rot[1] != 0.0 || rot[2] % 90.0 != 0.0
+        || !matches!(vstr(attrs, "transform").replace(' ', "").as_str(), "" | "scale(1)translate(0,0)") {
+        return None;
+    }
+    let mut bounds = BBox::empty();
+    for child in node.get("childNodes")?.as_array()? {
+        let a = child.get("attrs")?;
+        if !matches!(vstr(child, "nodeName"), "polyline" | "polygon") || !vstr(a, "transform").is_empty() {
+            return None;
+        }
+        let points = vstr(a, "points").split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty());
+        let mut coords = points.map(str::parse::<f64>);
+        while let Some(x) = coords.next() {
+            let (x, y) = (x.ok()?, coords.next()?.ok()?);
+            if !x.is_finite() || !y.is_finite() { return None; }
+            bounds.add(x, y);
+        }
+    }
+    let width = vnum(attrs.get("c_width"));
+    let height = vnum(attrs.get("c_height"));
+    if bounds.is_empty() || width <= 0.0 || height <= 0.0 { return None; }
+    let (w, h) = (bounds.x1 - bounds.x0, bounds.y1 - bounds.y0);
+    let matches = |a: f64, b: f64| (a - b).abs() < 0.02;
+    if !(matches(w, width) && matches(h, height) || matches(w, height) && matches(h, width)) { return None; }
+    let (x, y) = cx.pt((bounds.x0 + bounds.x1) / 2.0, (bounds.y0 + bounds.y1) / 2.0);
+    Some([x, -y])
+}
+
 fn fp_stroke(w: f64) -> String {
     format!("(stroke (width {}) (type solid))", fnum(w.max(0.01)))
 }
@@ -850,6 +897,19 @@ fn pad_number(raw: &str) -> String {
         }
     }
     raw.to_string()
+}
+
+/// Even-odd point in polygon.
+fn point_in_poly(poly: &[[f64; 2]], x: f64, y: f64) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + n - 1) % n]);
+        if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) {
+            inside = !inside;
+        }
+    }
+    inside
 }
 
 fn norm_angle(a: f64) -> f64 {
@@ -871,6 +931,11 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
     let mut n_pads = 0usize;
     let mut through_hole = false;
     let mut model: Option<Model3d> = None;
+    // numbered copper pads (their outline, absolute) and the unnumbered plated holes (EasyEDA's VIA, a thermal via in an
+    // exposed pad): such a hole takes the number of the pad it sits in, as KiCad's own footprints number them, so it
+    // lands on the pad's net instead of being left netless copper
+    let mut numbered: Vec<(String, Vec<[f64; 2]>)> = Vec::new();
+    let mut holes: Vec<(f64, f64)> = Vec::new();
 
     for sh in shapes {
         let Some(line) = sh.as_str() else { continue };
@@ -932,6 +997,9 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
                         })
                         .collect();
                     let a = w.min(h).clamp(0.05, 0.2);
+                    if !number.is_empty() && plated {
+                        numbered.push((number.clone(), pts.iter().map(|p| { let (px, py) = cx.pt(p[0], p[1]); [px, py] }).collect()));
+                    }
                     pads.push_str(&format!(
                         "\t(pad {} {kind} custom (at {} {}) (size {} {}){drill} (layers {layers}) (options (clearance outline) (anchor circle)) (primitives (gr_poly (pts {}) (width 0) (fill yes))))\n",
                         q(&number),
@@ -970,6 +1038,10 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
                     let (ew, eh) = if quarter { (h, w) } else { (w, h) };
                     cx.grow(x - ew / 2.0, y - eh / 2.0);
                     cx.grow(x + ew / 2.0, y + eh / 2.0);
+                    if !number.is_empty() && plated {
+                        let (hw, hh) = (ew / 2.0, eh / 2.0);
+                        numbered.push((number.clone(), vec![[x - hw, y - hh], [x + hw, y - hh], [x + hw, y + hh], [x - hw, y + hh]]));
+                    }
                 }
                 n_pads += 1;
             }
@@ -1118,13 +1190,15 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
                 }
                 through_hole = true;
                 pads.push_str(&format!(
-                    "\t(pad \"\" thru_hole circle (at {} {}) (size {} {}) (drill {}) (layers \"*.Cu\" \"*.Mask\"))\n",
+                    "\t(pad \"\u{1}{}\u{1}\" thru_hole circle (at {} {}) (size {} {}) (drill {}) (layers \"*.Cu\" \"*.Mask\"))\n",
+                    holes.len(),
                     fnum(x),
                     fnum(y),
                     fnum(d),
                     fnum(d),
                     fnum(drill)
                 ));
+                holes.push((x, y));
             }
             "SOLIDREGION" => {
                 // SOLIDREGION~layer~net~path~type~id — drawings only; copper pours inside a package are left out
@@ -1198,6 +1272,7 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
                     // KiCad's model offset has Y up
                     offset: [(mx * 1000.0).round() / 1000.0, (-my * 1000.0).round() / 1000.0, (-z * 1000.0).round() / 1000.0],
                     rotate: [r(0), r(1), r(2)],
+                    outline_center: model_outline_center(&node, &cx, [r(0), r(1), r(2)]),
                 });
             }
             _ => {}
@@ -1205,6 +1280,10 @@ fn convert_footprint(name: &str, data: &Value) -> Option<FootprintOut> {
     }
     if n_pads == 0 && gfx.is_empty() {
         return None;
+    }
+    for (i, &(x, y)) in holes.iter().enumerate() {
+        let num = numbered.iter().find(|(_, poly)| point_in_poly(poly, x, y)).map(|(n, _)| n.as_str()).unwrap_or("");
+        pads = pads.replace(&format!("\u{1}{i}\u{1}"), &q(num)[1..q(num).len() - 1]);
     }
     Some(FootprintOut { name: name.to_string(), body: format!("{gfx}{pads}"), pads: n_pads, through_hole, bbox: cx.bbox.arr(), model })
 }
@@ -1308,7 +1387,11 @@ pub fn symbol_sexpr(sym: &SymbolOut, reference: &str, value: &str, footprint: &s
     if sym.hide_pin_numbers {
         o.push_str("\t\t(pin_numbers (hide yes))\n");
     }
-    o.push_str(&format!("\t\t(pin_names (offset {}){})\n", if sym.transistor.is_some() { "0" } else { "1.016" }, if sym.hide_pin_names { " (hide yes)" } else { "" }));
+    if let Some(k) = sym.passive {
+        o.push_str(&format!("\t\t{}\n", super::passive::pin_names(k)));
+    } else {
+        o.push_str(&format!("\t\t(pin_names (offset {}){})\n", if sym.transistor.is_some() { "0" } else { "1.016" }, if sym.hide_pin_names { " (hide yes)" } else { "" }));
+    }
     o.push_str("\t\t(exclude_from_sim no)\n\t\t(in_bom yes)\n\t\t(on_board yes)\n");
     let prop = |name: &str, val: &str, y: f64, hide: bool| {
         format!(
@@ -1321,7 +1404,13 @@ pub fn symbol_sexpr(sym: &SymbolOut, reference: &str, value: &str, footprint: &s
     };
     // 50 mil grid, clear of the body
     let snap = |v: f64| (v / 1.27).round() * 1.27;
-    if sym.transistor.is_some() {
+    if let Some(k) = sym.passive {
+        // where KiCad's Device symbol has them
+        for ((at, justify), (key, val)) in super::passive::field_at(k).into_iter().zip([("Reference", reference), ("Value", value)]) {
+            let j = if justify.is_empty() { String::new() } else { format!(" {justify}") };
+            o.push_str(&format!("\t\t(property {} {} (at {at}) (effects (font (size 1.27 1.27)){j}))\n", q(key), q(val)));
+        }
+    } else if sym.transistor.is_some() {
         // beside the symbol, as KiCad's Device:Q_* have them
         for (k, v, y) in [("Reference", reference, 1.27), ("Value", value, -1.27)] {
             o.push_str(&format!("\t\t(property {} {} (at 5.08 {} 0) (effects (font (size 1.27 1.27)) (justify left)))\n", q(k), q(v), fnum(y)));
@@ -1416,6 +1505,18 @@ mod tests {
         assert_eq!(fnum(10.0), "10");
         assert_eq!(lib_name("LQFP-48(7x7) / A:B"), "LQFP-48(7x7)_A_B");
         assert_eq!(q("a\"b"), "\"a\\\"b\"");
+    }
+
+    #[test]
+    fn ch634x_model_center_is_independent_of_its_rotation_pivot() {
+        let ctx = FpCtx { ox: 4000.0, oy: 3000.0, bbox: BBox::empty() };
+        let mut outline = serde_json::json!({
+            "attrs": { "transform": "scale(1) translate(0, 0)", "c_width": "31.496", "c_height": "31.496", "c_origin": "3998.9492,2996.3996" },
+            "childNodes": [{ "nodeName": "polyline", "attrs": { "points": "3984.252 3015.748 4015.748 3015.748 4015.748 2984.252 3984.252 2984.252" } }]
+        });
+        assert_eq!(model_outline_center(&outline, &ctx, [0.0, 0.0, 270.0]), Some([0.0, 0.0]));
+        outline["attrs"]["c_width"] = "15".into();
+        assert_eq!(model_outline_center(&outline, &ctx, [0.0; 3]), None);
     }
 
     #[test]
@@ -1524,9 +1625,17 @@ mod fixture_tests {
         let s = c.symbol.as_ref().unwrap();
         assert_eq!((s.units, s.pins), (1, 2));
         assert!(s.hide_pin_names, "a resistor's pin names are hidden");
-        // two pins 40 units (10.16 mm) apart, facing each other, on the 1.27 mm grid
-        assert!(sym.contains("(pin passive line (at 5.08 0 180) (length 2.54) (name \"2\""), "{sym}");
-        assert!(sym.contains("(pin passive line (at -5.08 0 0) (length 2.54) (name \"1\""), "{sym}");
+        // redrawn as KiCad's Device:R, the vendor's pin numbers on its pins
+        assert_eq!(s.passive, Some(super::super::passive::Kind::Resistor));
+        assert!(sym.contains("(pin passive line (at 0 3.81 270) (length 1.27) (name \"\" (effects (font (size 1.27 1.27)))) (number \"1\""), "{sym}");
+        assert!(sym.contains("(pin passive line (at 0 -3.81 90) (length 1.27) (name \"\" (effects (font (size 1.27 1.27)))) (number \"2\""), "{sym}");
+        assert!(sym.contains("(rectangle (start -1.016 -2.54) (end 1.016 2.54)"), "{sym}");
+        assert!(sym.contains("(property \"Reference\" \"R\" (at 2.032 0 90)"), "{sym}");
+        // the vendor's own drawing when redrawing is off: two pins 40 units (10.16 mm) apart, on the 1.27 mm grid
+        let raw = convert_with(&load("C25804"), false).unwrap();
+        let raw = symbol_sexpr(raw.symbol.as_ref().unwrap(), "R", "x", "LCSC:X", "", "", &[]);
+        assert!(raw.contains("(pin passive line (at 5.08 0 180) (length 2.54) (name \"2\""), "{raw}");
+        assert!(raw.contains("(pin passive line (at -5.08 0 0) (length 2.54) (name \"1\""), "{raw}");
         let f = c.footprint.as_ref().unwrap();
         assert_eq!((f.pads, f.through_hole), (2, false));
         // pads 0.8065 × 0.864 mm centred ±0.7534 mm
@@ -1565,6 +1674,15 @@ mod fixture_tests {
         // the body is 9 mm lead to lead: the footprint is roughly centred on its origin
         let b = f.bbox;
         assert!((b[0] + b[2]).abs() < 0.3 && (b[1] + b[3]).abs() < 0.3, "{b:?}");
+    }
+
+    #[test]
+    fn tps51200_thermal_vias_take_the_exposed_pads_number() {
+        let (_, _, fp) = full("C34771");
+        let vias: Vec<&str> = fp.lines().filter(|l| l.contains("thru_hole circle")).collect();
+        assert_eq!(vias.len(), 4, "{fp}");
+        assert!(vias.iter().all(|l| l.contains("(pad \"11\" thru_hole")), "{fp}");
+        assert!(!fp.contains('\u{1}'));
     }
 
     #[test]

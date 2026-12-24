@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Junction</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-<script>/* the stored UI theme before the first paint (web/shared/theme.ts owns it; keep the two in step) */try{var t=localStorage.getItem("kui.theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<script>/* the stored UI theme before the first paint (web/shared/theme.ts owns it; keep the two in step) */try{var s=localStorage,t=s.getItem("kui.theme");if(t!=="light"&&t!=="dark"&&t!=="system")t=s.getItem("kui.cad")==="1"?"light":"system";document.documentElement.setAttribute("data-theme",t)}catch(e){document.documentElement.setAttribute("data-theme","system")}</script>
 <!-- who is signed in, the project and its first document are asked for at once, beside the script downloads (web/domains/pcb/editor/boot.ts) -->
 <script>/*BOOT*/</script>
+<!-- the web fonts after the boot script: a stylesheet still loading holds back the inline scripts that follow it -->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="/static/theme.css">
 <link rel="stylesheet" href="/static/dist/ui.css">
 <link rel="icon" type="image/svg+xml" href="/brand/j2/icon.svg"><link rel="icon" type="image/png" sizes="192x192" href="/brand/j2/icon-192.png"><link rel="alternate icon" href="/brand/j2/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/brand/j2/icon-180.png">
@@ -20,7 +21,15 @@
   svg.glyph { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7;
               stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-  #app { display: grid; grid-template-rows: 32px 1fr 24px; grid-template-columns: minmax(0, 1fr); height: 100%; }
+  /* rows: the menu bar, the view, the document tabs of an open project (empty on the home view), the status bar */
+  #app { display: grid; grid-template-rows: 32px minmax(0, 1fr) auto 24px; grid-template-columns: minmax(0, 1fr); height: 100%; }
+  #ui-doctabs { display: contents; }
+  #doctabs { grid-row: 3; } #doctabs[hidden] { display: none; }
+  #ui-statusbar > * { grid-row: 4; }
+  /* ---- cad: a document a domain's own editor draws (a part studio, an assembly); the editor fills #cadHost
+       (web/platform/documents/host.ts, web/domains/pcb/editor/dochost.ts) ---- */
+  #cad.active { display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  #cadHost { min-width: 0; min-height: 0; background: var(--paper); }
 
   /* ---- views ---- */
   .view { display: none; min-height: 0; }
@@ -40,7 +49,9 @@
   @media (max-width: 900px) {
     #dockPlugins { position: absolute; top: 0; bottom: 0; right: 0; z-index: 30; max-width: calc(100% - 40px); box-shadow: var(--shadow); }
   }
-  #stage { position: relative; background: var(--canvas); overflow: hidden; touch-action: none; cursor: default; min-width: 0; }
+  #stage { position: relative; background: var(--canvas); overflow: hidden; touch-action: none; cursor: default; min-width: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  /* phones and tablets: a held or dragged finger never selects the page text (touch.ts owns the canvas gestures) */
+  @media (pointer: coarse) { #editor { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } #editor input, #editor textarea, #editor [contenteditable] { -webkit-user-select: text; user-select: text; } }
   #stage:focus { outline: none; }
   #stage.pan { cursor: grab; } #stage.comment { cursor: cell; } #stage.zoomtool { cursor: zoom-in; } #stage.measure { cursor: crosshair; }
   #canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
@@ -49,7 +60,11 @@
   #world svg#base { display: block; width: 100%; height: auto; }
   #overlay { position: absolute; inset: 0; pointer-events: none; overflow: visible; }   /* cursors, selection boxes and comments off the sheet are not clipped */
   /* the canvas cursor is the tool's KICURSOR (web/domains/pcb/editor/cursors.ts); panning keeps it, as KiCad does */
-  .kinfobar { position: fixed; z-index: 100; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 6px 4px 30px; background: color-mix(in srgb, var(--blue) 14%, var(--paper)); border-bottom: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line)); color: var(--ink); font-size: 12px; white-space: pre-line; pointer-events: none; transform: translateY(-100%); opacity: 0; visibility: hidden; transition: transform .16s ease-out, opacity .16s ease-out, visibility 0s linear .16s; }
+  /* The infobar is part of the canvas, as WX_INFOBAR is a child of the frame's canvas area: above the canvas and its
+     overlays (z <= 6, scrollbars 5) but under floating panels (30), drawers (40), menus (50), windows (55) and dialogs (60+).
+     Over the Symbol Editor's canvas it sits just above that frame (.se-root, 50) and under its menus (56) and windows. */
+  .kinfobar { position: fixed; z-index: 20; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 6px 4px 30px; background: color-mix(in srgb, var(--blue) 14%, var(--paper)); border-bottom: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line)); color: var(--ink); font-size: 12px; white-space: pre-line; pointer-events: none; transform: translateY(-100%); opacity: 0; visibility: hidden; transition: transform .16s ease-out, opacity .16s ease-out, visibility 0s linear .16s; }
+  .kinfobar.in-se { z-index: 51; }
   .kinfobar-ic { position: absolute; left: 7px; top: 50%; margin-top: -8px; width: 16px; height: 16px; }   /* WX_INFOBAR's wxICON_INFORMATION */
   .kinfobar.show { transform: none; opacity: 1; visibility: visible; pointer-events: auto; transition: transform .16s ease-out, opacity .16s ease-out; }
   .kinfobar-x { margin-left: auto; flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--ink-2); }
@@ -98,6 +113,11 @@
     </div>
     <div id="ui-msgpanel"></div>
   </section>
+
+  <!-- ===== A document a domain's own editor draws: a part studio, an assembly (web/domains/mechanical, …) ===== -->
+  <section id="cad" class="view"><div id="cadHost"></div></section>
+
+  <div id="ui-doctabs"></div>
 
   <div id="ui-statusbar"></div>
 </div>

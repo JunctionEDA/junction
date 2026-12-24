@@ -214,17 +214,14 @@ static bool isRoundKeepout( PAD* aPad )
 
     for( PCB_LAYER_ID layer : layers )
     {
-        if( aPad->GetShape( layer ) != PAD_SHAPE::CIRCLE
-            || aPad->GetDrillSize().x < aPad->GetSize( layer ).x )
-        {
+        if( !aPad->IsRound( layer )|| aPad->GetDrillSize().x < aPad->GetSize( layer ).x )
             swallowedByHole = false;
-        }
     }
 
     if( swallowedByHole )
         return true;
 
-    return aPad->GetShape( aPad->Padstack().EffectiveLayerFor( F_Cu ) ) == PAD_SHAPE::CIRCLE
+    return aPad->IsRound( aPad->Padstack().EffectiveLayerFor( F_Cu ) )
            && !( aPad->GetLayerSet() & LSET::AllCuMask() ).any();
 }
 
@@ -990,8 +987,8 @@ IMAGE* SPECCTRA_DB::makeIMAGE( BOARD* aBoard, FOOTPRINT* aFootprint )
 
                 isStartContour = iterator.IsEndContour();
 
-                wxASSERT( window );
-                wxASSERT( cutout );
+                wxCHECK2( window, continue );
+                wxCHECK2( cutout, continue );
 
                 VECTOR2I point( iterator->x, iterator->y );
 
@@ -1019,7 +1016,6 @@ IMAGE* SPECCTRA_DB::makeIMAGE( BOARD* aBoard, FOOTPRINT* aFootprint )
 PADSTACK* SPECCTRA_DB::makeVia( int aCopperDiameter, int aDrillDiameter,
                                 int aTopLayer, int aBotLayer )
 {
-    char        name[48];
     PADSTACK*   padstack = new PADSTACK();
     double      dsnDiameter = scale( aCopperDiameter );
 
@@ -1037,13 +1033,11 @@ PADSTACK* SPECCTRA_DB::makeVia( int aCopperDiameter, int aDrillDiameter,
         circle->SetLayerId( m_layerIds[layer] );
     }
 
-    snprintf( name, sizeof( name ), "Via[%d-%d]_%.6g:%.6g_um",
-              aTopLayer, aBotLayer, dsnDiameter,
-              // encode the drill value into the name for later import
-              IU2um( aDrillDiameter ) );
+    // the drill value is encoded in the name for later import
+    std::string name = fmt::format( "Via[{}-{}]_{}:{}_um", aTopLayer, aBotLayer, FormatDouble2Str( dsnDiameter ),
+                                    FormatDouble2Str( IU2um( aDrillDiameter ) ) );
 
-    name[ sizeof(name) - 1 ] = 0;
-    padstack->SetPadstackId( name );
+    padstack->SetPadstackId( name.c_str() );
 
     return padstack;
 }
@@ -1449,8 +1443,8 @@ void SPECCTRA_DB::FromBOARD( BOARD* aBoard )
 
                     isStartContour = iterator.IsEndContour();
 
-                    wxASSERT( window );
-                    wxASSERT( cutout );
+                    wxCHECK2( window, continue );
+                    wxCHECK2( cutout, continue );
 
                     VECTOR2I point( iterator->x, iterator->y );
 
@@ -1652,7 +1646,7 @@ void SPECCTRA_DB::FromBOARD( BOARD* aBoard )
                 continue;
 
             NETINFO_ITEM* net = aBoard->FindNet( netcode );
-            wxASSERT( net );
+            wxCHECK2( net, continue );
 
             WIRE* wire = new WIRE( wiring );
 

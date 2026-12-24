@@ -1,0 +1,22 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "com.junctioneda.kicad-live",
+  "name": "Junction",
+  "description": "Live collaboration for stock KiCad: join a Junction online project from the PCB Editor and edit the board with others in real time.",
+  "runtime": {
+    "type": "python",
+    "min_version": "3.9"
+  },
+  "actions": [
+    {
+      "identifier": "junction-live",
+      "name": "Junction",
+      "description": "Join this board's Junction online project live (opens the Junction panel)",
+      "show-button": true,
+      "scopes": ["pcb"],
+      "entrypoint": "junction_live.py",
+      "icons-light": ["icon-light.png"],
+      "icons-dark": ["icon-dark.png"]
+    }
+  ]
+}

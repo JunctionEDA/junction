@@ -191,9 +191,11 @@
 .kic{flex:none;vertical-align:middle}
 .kic .dk{display:none}
 :root[data-theme="dark"] .kic .lt{display:none} :root[data-theme="dark"] .kic .dk{display:inline}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .kic .lt{display:none} :root:not([data-theme="light"]) .kic .dk{display:inline}}
+@media (prefers-color-scheme: dark){:root[data-theme="system"] .kic .lt{display:none} :root[data-theme="system"] .kic .dk{display:inline}}
 :root[data-theme="dark"]{--kic-lt:none;--kic-dk:inline}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--kic-lt:none;--kic-dk:inline}}
+@media (prefers-color-scheme: dark){:root[data-theme="system"]{--kic-lt:none;--kic-dk:inline}}
+:root.k-icons-light .kic .lt{display:inline} :root.k-icons-light .kic .dk{display:none} :root.k-icons-light{--kic-lt:inline;--kic-dk:none}
+:root.k-icons-dark .kic .lt{display:none} :root.k-icons-dark .kic .dk{display:inline} :root.k-icons-dark{--kic-lt:none;--kic-dk:inline}
 .kbmp{display:inline-flex;align-items:center;justify-content:center;flex:none;width:26px;height:24px;padding:0;border:1px solid var(--line);border-radius:var(--r-2,3px);background:var(--panel);color:var(--ink);cursor:pointer}
 .kbmp>.kic{display:block}
 .kbmp:hover:not(:disabled){border-color:var(--line-2);background:var(--paper)}
@@ -304,25 +306,44 @@
     return /Macintosh|Mac OS X|iPhone|iPad/.test(nav.userAgent || "");
   }
   var IS_MAC = detectMac();
+  var MOD_PREFIXES = [
+    ["RawCtrl+", "rawCtrl"],
+    ["Ctrl+", "ctrl"],
+    ["Cmd+", "ctrl"],
+    ["Alt+", "alt"],
+    ["Option+", "alt"],
+    ["Shift+", "shift"],
+    ["Meta+", "meta"],
+    ["Win+", "super"],
+    ["Super+", "super"],
+    ["AltGr+", "altGr"]
+  ];
   function splitKey(key) {
-    const parts = key.split("+");
-    let k = parts.pop() ?? "";
-    if (k === "" && key.endsWith("+")) {
-      k = "+";
-      parts.pop();
+    const out = { ctrl: false, alt: false, shift: false, rawCtrl: false, meta: false, super: false, altGr: false, key: "" };
+    let k = key;
+    for (; ; ) {
+      const m = MOD_PREFIXES.find(([p]) => k.startsWith(p));
+      if (!m) break;
+      out[m[1]] = true;
+      k = k.slice(m[0].length);
     }
-    return { ctrl: parts.includes("Ctrl") || parts.includes("Cmd"), alt: parts.includes("Alt") || parts.includes("Option"), shift: parts.includes("Shift"), rawCtrl: parts.includes("RawCtrl"), key: k };
+    out.key = k;
+    return out;
   }
+  var KICAD_KEY_NAME = { Enter: "Return", Backspace: "Back", Delete: "Del", Escape: "Esc", Insert: "Ins", PageUp: "PgUp", PageDown: "PgDn" };
+  var kicadKeyName = (k) => KICAD_KEY_NAME[k] || k;
   function keyName(key) {
     if (!key) return "";
     const s = splitKey(key);
-    if (!IS_MAC) return s.rawCtrl ? key.replace("RawCtrl", "Ctrl") : key;
     const mods = [];
-    if (s.rawCtrl) mods.push("Ctrl");
-    if (s.ctrl) mods.push("Cmd");
-    if (s.alt) mods.push("Option");
+    if (IS_MAC && s.rawCtrl) mods.push("Ctrl");
+    if (s.ctrl || !IS_MAC && s.rawCtrl) mods.push(IS_MAC ? "Cmd" : "Ctrl");
+    if (s.alt) mods.push(IS_MAC ? "Option" : "Alt");
     if (s.shift) mods.push("Shift");
-    return [...mods, s.key].join("+");
+    if (s.meta) mods.push("Meta");
+    if (s.super) mods.push("Win");
+    if (s.altGr) mods.push("AltGr");
+    return mods.map((m) => m + "+").join("") + kicadKeyName(s.key);
   }
   var MAC_MENU_KEYS = {
     Del: "\u2326",
@@ -349,6 +370,39 @@
     const s = splitKey(key);
     return (s.rawCtrl ? "\u2303" : "") + (s.alt ? "\u2325" : "") + (s.shift ? "\u21E7" : "") + (s.ctrl ? "\u2318" : "") + (MAC_MENU_KEYS[s.key] || s.key);
   }
+  var HOTKEY_NAMES = [
+    ...Array.from({ length: 24 }, (_, i) => `F${i + 1}`),
+    "Esc",
+    "Del",
+    "Tab",
+    "Back",
+    "Ins",
+    "Home",
+    "End",
+    "PgUp",
+    "PgDn",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Return",
+    "Space",
+    ...Array.from({ length: 10 }, (_, i) => `Num Pad ${i}`),
+    "Num Pad +",
+    "Num Pad -",
+    "Num Pad *",
+    "Num Pad /",
+    "Num Pad .",
+    "Num Pad Enter",
+    "Num Pad F1",
+    "Num Pad F2",
+    "Num Pad F3",
+    "Num Pad F4",
+    "",
+    "Click",
+    "DblClick",
+    "Wheel"
+  ];
 
   // web/shared/menufit.ts
   var MARGIN = 4;
@@ -521,6 +575,14 @@
 `;
   var CARET = '<svg class="c" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6z" fill="currentColor"/></svg>';
   function optionIcon(o) {
+    const sw = o.getAttribute("data-swatch");
+    if (sw) {
+      const s = document.createElement("span");
+      s.className = "sw";
+      s.setAttribute("aria-hidden", "true");
+      s.style.cssText = `display:inline-block;flex:none;width:14px;height:14px;box-sizing:border-box;border:1px solid rgba(128,128,128,.7);background:linear-gradient(${sw},${sw}),repeating-conic-gradient(#bbb 0 25%,#fff 0 50%) 0 0/6px 6px`;
+      return s;
+    }
     const name = o.getAttribute("data-icon");
     if (!name) return null;
     return kicadIcon(name, 16);
@@ -776,7 +838,7 @@
           this.btn.setAttribute("aria-disabled", dis ? "true" : "false");
           const os = this.options, s = this.current();
           if (this.label) fillRow(this.label, s);
-          const icons = os.some((o) => o.hasAttribute("data-icon"));
+          const icons = os.some((o) => o.hasAttribute("data-icon") || o.hasAttribute("data-swatch"));
           const all = os.filter((o) => !this.isSep(o)).map((o) => o.label || o.text), key = (icons ? "" : "") + all.join("");
           if (this.sizer && key !== this.sizedFor) {
             this.sizedFor = key;
@@ -1078,9 +1140,9 @@
     customElements.define(KSELECT_TAG, KSelect);
     document.addEventListener("click", (ev) => {
       const l = ev.target instanceof Element ? ev.target.closest("label") : null;
-      if (!l || !l.htmlFor) return;
-      const t = l.getRootNode().getElementById?.(l.htmlFor) || document.getElementById(l.htmlFor);
-      if (t && t.tagName === "K-SELECT" && !t.disabled) {
+      if (!l) return;
+      const t = l.htmlFor ? l.getRootNode().getElementById?.(l.htmlFor) || document.getElementById(l.htmlFor) : !l.control ? l.querySelector(KSELECT_TAG) : null;
+      if (t && t.tagName === "K-SELECT" && !t.contains(ev.target) && !t.disabled) {
         ev.preventDefault();
         t.focus();
       }
@@ -1354,7 +1416,7 @@
     }
     function refresh() {
       const cols = api.columns;
-      table.innerHTML = `<thead${opts.noHeader ? ' style="display:none"' : ""}><tr>${cols.map((c) => `<th${c.width ? ` style="width:${c.width}px${c.button ? `;min-width:${c.width}px` : ""}"` : ""}>${esc(c.label)}${c.sort ? `<span class="ksort${c.sort === "desc" ? " desc" : ""}" data-sort-ind="${c.sort}" aria-hidden="true"></span>` : ""}</th>`).join("")}</tr></thead>`;
+      table.innerHTML = `<thead${opts.noHeader ? ' style="display:none"' : ""}><tr>${cols.map((c) => `<th${c.width ? ` style="width:${c.width}px${c.button || c.keepWidth ? `;min-width:${c.width}px` : ""}"` : ""}>${esc(c.label)}${c.sort ? `<span class="ksort${c.sort === "desc" ? " desc" : ""}" data-sort-ind="${c.sort}" aria-hidden="true"></span>` : ""}</th>`).join("")}</tr></thead>`;
       const tb = el("tbody");
       rows.forEach((r, i) => {
         const tr = el("tr");
@@ -1446,6 +1508,28 @@
       if (opts.onHeader) [...table.querySelectorAll("th")].forEach((th, i) => {
         th.style.cursor = "pointer";
         th.addEventListener("click", () => opts.onHeader(cols[i], i));
+      });
+      if (opts.onColMove) [...table.querySelectorAll("th")].forEach((th, i) => {
+        th.draggable = true;
+        th.dataset.colPos = String(i);
+        th.addEventListener("dragstart", (ev) => {
+          if (ev.dataTransfer) {
+            ev.dataTransfer.effectAllowed = "move";
+            ev.dataTransfer.setData("text/x-kd-col", String(i));
+          }
+        });
+        th.addEventListener("dragover", (ev) => {
+          if (ev.dataTransfer && [...ev.dataTransfer.types].includes("text/x-kd-col")) {
+            ev.preventDefault();
+            ev.dataTransfer.dropEffect = "move";
+          }
+        });
+        th.addEventListener("drop", (ev) => {
+          const from = ev.dataTransfer ? parseInt(ev.dataTransfer.getData("text/x-kd-col"), 10) : NaN;
+          if (isNaN(from)) return;
+          ev.preventDefault();
+          if (from !== i) opts.onColMove(from, i);
+        });
       });
     }
     wrap.appendChild(table);

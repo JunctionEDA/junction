@@ -66,6 +66,7 @@
 #include "cli/command_pcb_export_dxf.h"
 #include "cli/command_pcb_export_gerbers.h"
 #include "cli/command_pcb_export_hpgl.h"
+#include "cli/command_pcb_export_hyperlynx.h"
 #include "cli/command_pcb_export_gencad.h"
 #include "cli/command_pcb_export_specctra.h"
 #include "cli/command_pcb_export_ipc2581.h"
@@ -84,6 +85,7 @@
 #include "cli/command_sch_export_plot.h"
 #include "cli/command_pcb_upgrade.h"
 #include "cli/command_pcb_downgrade.h"
+#include "cli/command_pcb_convert_model.h"
 #include "cli/command_pcb_import.h"
 #include "cli/command_sch_import.h"
 #include "cli/command_import.h"
@@ -109,6 +111,7 @@
 #include "cli/command_gerber_convert_png.h"
 #include "cli/command_gerber_info.h"
 #include "cli/command_gerber_diff.h"
+#include "cli/command_gerber_convert_pcb.h"
 #include "cli/command_api_server.h"
 #include "cli/command_version.h"
 #include "cli/exit_codes.h"
@@ -158,6 +161,7 @@ static CLI::GIT_MERGEDRIVER_COMMAND      gitMergeDriverCmd{};
 static CLI::PCB_RENDER_COMMAND           pcbRenderCmd{};
 static CLI::PCB_UPGRADE_COMMAND          pcbUpgradeCmd{};
 static CLI::PCB_DOWNGRADE_COMMAND        pcbDowngradeCmd{};
+static CLI::PCB_CONVERT_MODEL_COMMAND    pcbConvertModelCmd{};
 static CLI::PCB_IMPORT_COMMAND           pcbImportCmd{};
 static CLI::SCH_IMPORT_COMMAND           schImportCmd{};
 static CLI::IMPORT_COMMAND               importCmd{};
@@ -193,6 +197,7 @@ static CLI::PCB_EXPORT_STATS_COMMAND     exportPcbStatsCmd{};
 static CLI::PCB_EXPORT_STACKUP_COMMAND   exportPcbStackupCmd{};
 static CLI::PCB_EXPORT_GERBERS_COMMAND   exportPcbGerbersCmd{};
 static CLI::PCB_EXPORT_HPGL_COMMAND      exportPcbHpglCmd{};
+static CLI::PCB_EXPORT_HYPERLYNX_COMMAND exportPcbHyperlynxCmd{};
 static CLI::PCB_EXPORT_GENCAD_COMMAND    exportPcbGencadCmd{};
 static CLI::PCB_EXPORT_SPECCTRA_COMMAND  exportPcbSpecctraCmd{};
 static CLI::PCB_EXPORT_IPC2581_COMMAND   exportPcbIpc2581Cmd{};
@@ -238,6 +243,7 @@ static CLI::SYM_DOWNGRADE_COMMAND        symDowngradeCmd{};
 static CLI::GERBER_COMMAND          gerberCmd{};
 static CLI::GERBER_CONVERT_COMMAND  gerberConvertCmd{};
 static CLI::GERBER_CONVERT_PNG_COMMAND gerberConvertPngCmd{};
+static CLI::GERBER_CONVERT_PCB_COMMAND gerberConvertPcbCmd{};
 static CLI::GERBER_INFO_COMMAND        gerberInfoCmd{};
 static CLI::GERBER_DIFF_COMMAND        gerberDiffCmd{};
 static CLI::VERSION_COMMAND            versionCmd{};
@@ -297,6 +303,7 @@ static std::vector<COMMAND_ENTRY> commandStack = {
                     &exportPcbDxfCmd,
                     &exportPcbGerbersCmd,
                     &exportPcbHpglCmd,
+                    &exportPcbHyperlynxCmd,
                     &exportPcbGencadCmd,
                     &exportPcbGlbCmd,
                     &exportPcbIpc2581Cmd,
@@ -326,6 +333,9 @@ static std::vector<COMMAND_ENTRY> commandStack = {
             },
             {
                 &pcbDowngradeCmd
+            },
+            {
+                &pcbConvertModelCmd
             }
         }
     },
@@ -399,6 +409,9 @@ static std::vector<COMMAND_ENTRY> commandStack = {
                 {
                     {
                         &gerberConvertPngCmd
+                    },
+                    {
+                        &gerberConvertPcbCmd
                     }
                 }
             },

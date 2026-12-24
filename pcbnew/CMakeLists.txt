@@ -221,6 +221,8 @@ set( PCBNEW_DIALOGS
     dialogs/panel_pcbnew_color_settings.cpp
     dialogs/panel_pcbnew_display_origin.cpp
     dialogs/panel_pcbnew_display_origin_base.cpp
+    dialogs/panel_project_defaults.cpp
+    dialogs/panel_project_defaults_base.cpp
     dialogs/panel_rule_area_properties_keepout_base.cpp
     dialogs/panel_rule_area_properties_placement_base.cpp
     dialogs/panel_assign_component_classes.cpp
@@ -275,6 +277,7 @@ set( PCBNEW_BRDSTACKUP_MGR
     board_stackup_manager/panel_board_finish.cpp
     board_stackup_manager/panel_board_finish_base.cpp
     board_stackup_manager/panel_board_stackup.cpp
+    board_stackup_manager/fab_stackups.cpp
     board_stackup_manager/panel_board_stackup_base.cpp
     board_stackup_manager/board_stackup_reporter.cpp
     board_stackup_manager/dialog_dielectric_list_manager_base.cpp
@@ -298,6 +301,7 @@ set( PCBNEW_EXPORTERS
     exporters/step/exporter_step.cpp
     exporters/step/glb_utils.cpp
     exporters/step/kicad3d_info.cpp
+    exporters/step/mesh_to_step.cpp
     exporters/step/step_pcb_model.cpp
     exporters/step/KI_XCAFDoc_AssemblyGraph.cxx
     exporters/u3d/bit_stream_writer.cpp
@@ -354,6 +358,7 @@ set( PCBNEW_DRC_SRCS
     drc/drc_test_provider_net_chain_tuning_profiles.cpp
     drc/drc_test_provider_text_dims.cpp
     drc/drc_test_provider_track_angle.cpp
+    drc/drc_test_provider_track_self_crossing.cpp
     drc/drc_test_provider_track_width.cpp
     drc/drc_test_provider_track_segment_length.cpp
     drc/drc_test_provider_zone_connections.cpp
@@ -446,6 +451,8 @@ set( PCBNEW_CLASS_SRCS
     pcb_io/kicad_sexpr/writers/pcb_writer_v9.cpp
     pcb_io/kicad_sexpr/writers/pcb_writer_v10.cpp
     edit_track_width.cpp
+    embedded_files_undo_item.cpp
+    embedded_model_extractor.cpp
     files.cpp
     footprint_info_impl.cpp
     footprint_wizard.cpp
@@ -478,6 +485,7 @@ set( PCBNEW_CLASS_SRCS
     pcb_design_block_utils.cpp
     pcb_layer_box_selector.cpp
     pcb_edit_frame.cpp
+    smoke_test.cpp
     pcb_plotter.cpp
     pcbnew_config.cpp
     pcbnew_jobs_handler.cpp
@@ -496,8 +504,8 @@ set( PCBNEW_CLASS_SRCS
     toolbars_footprint_wizard.cpp
     toolbars_pcb_editor.cpp
     tracks_cleaner.cpp
+    undo_group_state.cpp
     undo_redo.cpp
-    zone_filler.cpp
     zone_settings_bag.cpp
     edit_zone_helpers.cpp
 
@@ -508,11 +516,108 @@ set( PCBNEW_CLASS_SRCS
     api/api_handler_pcb_tasks.cpp
     api/footprint_context.cpp
     api/headless_pcb_context.cpp
+    api/api_pcb_annotation.cpp
     api/headless_footprint_context.cpp
     api/pcb_context.cpp
 
+    collab/pcb_collab_apply.cpp
     collab/pcb_collab_sync.cpp
     collab/pcb_collab_tool.cpp
+
+    engine/pcb_engine.cpp
+
+    analysis/board_physics.cpp
+    analysis/ir_drop.cpp
+    analysis/thermal_map.cpp
+    analysis/thermal_fv.cpp
+    analysis/thermal_3d.cpp
+    analysis/si_check.cpp
+    analysis/si_common.cpp
+    analysis/si_topology.cpp
+    analysis/si_coupling.cpp
+    analysis/kibis_lite.cpp
+    analysis/si_wave.cpp
+    analysis/si_channel.cpp
+    analysis/si_ddr.cpp
+    analysis/pdn_ac.cpp
+    analysis/em_model.cpp
+    analysis/em_line.cpp
+    analysis/fab_rules.cpp
+    analysis/dfa.cpp
+    analysis/off_grid.cpp
+    analysis/reliability.cpp
+    analysis/printed.cpp
+    analysis/rule_sets.cpp
+    analysis/constraint_model.cpp
+    analysis/body_clearance.cpp
+    analysis/enclosure.cpp
+    analysis/layout_reuse.cpp
+    analysis/layout_candidates.cpp
+    analysis/design_assertions.cpp
+    analysis/design_inputs.cpp
+    analysis/testpoints.cpp
+    analysis/panelize.cpp
+    analysis/board_extras.cpp
+    analysis/vendor_bom_board.cpp
+    analysis/pin_swap.cpp
+    analysis/autoplace.cpp
+    analysis/autoroute/ar_fanout.cpp
+    analysis/autoroute/ar_globalplan.cpp
+    analysis/autoroute/ar_grid.cpp
+    analysis/autoroute/ar_json.cpp
+    analysis/autoroute/ar_model.cpp
+    analysis/autoroute/ar_names.cpp
+    analysis/autoroute/ar_probe.cpp
+    analysis/autoroute/ar_ripcut.cpp
+    analysis/autoroute/ar_pours.cpp
+    analysis/autoroute/ar_router_access.cpp
+    analysis/autoroute/ar_router_build.cpp
+    analysis/autoroute/ar_router_final.cpp
+    analysis/autoroute/ar_router_find.cpp
+    analysis/autoroute/ar_router_lay.cpp
+    analysis/autoroute/ar_router_pairs.cpp
+    analysis/autoroute/ar_router_pairs2.cpp
+    analysis/autoroute/ar_router_pairs3.cpp
+    analysis/autoroute/ar_router_pour.cpp
+    analysis/autoroute/ar_router_repair.cpp
+    analysis/autoroute/ar_router_rescue.cpp
+    analysis/autoroute/ar_router_result.cpp
+    analysis/autoroute/ar_router_run.cpp
+    analysis/autoroute/ar_router_tune.cpp
+    analysis/autoroute/ar_router_view.cpp
+    analysis/autoroute/ar_router_planner.cpp
+    analysis/main_paths.cpp
+    analysis/dialog_body_clearance.cpp
+    analysis/dialog_route_planner.cpp
+    analysis/dialog_main_paths.cpp
+    analysis/dialog_panelize.cpp
+    analysis/dialog_ar_inspect.cpp
+    analysis/drc_test_provider_constraint_manager.cpp
+    analysis/bga_fanout.cpp
+    analysis/hand_route.cpp
+    analysis/hand_tune.cpp
+    analysis/retrace.cpp
+    analysis/bus_tune.cpp
+    analysis/sketch_route.cpp
+    analysis/active_route.cpp
+    analysis/route_plans_tool.cpp
+    analysis/sketch_route_tool.cpp
+    analysis/analysis_json.cpp
+    analysis/analysis_overlay.cpp
+    analysis/board_analysis_tool.cpp
+    analysis/dialog_board_analysis.cpp
+    analysis/dialog_thermal_3d.cpp
+    analysis/heat_inputs_panel.cpp
+    analysis/dialog_em_simulation.cpp
+    analysis/dialog_inspect_checks.cpp
+    analysis/dialog_inspect_more.cpp
+    analysis/dialog_autoroute.cpp
+    analysis/dialog_constraint_manager.cpp
+    analysis/dialog_tools_menu.cpp
+    analysis/dialog_enclosure.cpp
+    analysis/dialog_layout_reuse.cpp
+    analysis/dialog_layout_candidates.cpp
+    analysis/enclosure_occ.cpp
 
     tools/array_tool.cpp
     tools/block_drag_capability.cpp
@@ -600,6 +705,7 @@ set( PCBNEW_GIT_SRCS
 set( PCBNEW_DIFF_MERGE_SRCS
     diff_merge/pcb_differ.cpp
     diff_merge/pcb_merge_applier.cpp
+    diff_merge/fp_digest.cpp
     diff_merge/fp_lib_differ.cpp
     diff_merge/pcb_geometry_extractor.cpp
     diff_merge/pcb_diff_canvas_context.cpp
@@ -630,9 +736,10 @@ endif()
 function(callMrkdn2C inFile outFile)
     add_custom_command(
         OUTPUT "${outFile}"
-        COMMAND ${CMAKE_COMMAND} -DinputFile="${inFile}" -DoutputFile="${outFile}" -P "${KICAD_CMAKE_MODULE_PATH}/BuildSteps/markdown2C.cmake"
+        COMMAND ${CMAKE_COMMAND} "-DinputFile=${inFile}" "-DoutputFile=${outFile}" -P "${KICAD_CMAKE_MODULE_PATH}/BuildSteps/markdown2C.cmake"
         DEPENDS "${inFile}" "${KICAD_CMAKE_MODULE_PATH}/BuildSteps/markdown2C.cmake"
         COMMENT "Generating header: ${outFile}"
+        VERBATIM
     )
 endfunction()
 
@@ -691,6 +798,13 @@ add_custom_target(pcb_text_help_md_gen DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/pcb_t
 add_dependencies( pcbcommon pcb_text_help_md_gen )
 
 # Add pcb_text_help_md.h as a dependency for source files that will include it
+# GCC 13 and 14 stop with an internal error in -Wmismatched-tags on Eigen's sparse block
+# evaluators, which these two files pull in through planegcs.
+if( CMAKE_CXX_COMPILER_ID STREQUAL "GNU" )
+    set_property( SOURCE constraints/board_constraint_adapter.cpp constraints/constraint_system_2d.cpp
+                  APPEND PROPERTY COMPILE_OPTIONS "-Wno-mismatched-tags" )
+endif()
+
 set_source_files_properties(pcb_text.cpp
     PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/pcb_text_help_md.h)
 set_source_files_properties(dialogs/dialog_text_properties.cpp
@@ -718,6 +832,7 @@ if( APPLE )
 endif()
 
 
+add_subdirectory( exporters/step )
 add_subdirectory( pcb_io/pcad )
 add_subdirectory( pcb_io/allegro )
 add_subdirectory( pcb_io/altium )
@@ -857,6 +972,31 @@ target_link_options( pcbnew_kiface PRIVATE
 
 #if building pcbnew, then also build pcbnew_kiface if out of date.
 add_dependencies( pcbnew pcbnew_kiface )
+
+# EM Simulation's openEMS runner (server/em/junction_em.py, also the server's): installed with the program, and found
+# in the source tree by a build run from its own folder
+install( FILES ${PROJECT_SOURCE_DIR}/server/em/junction_em.py
+    DESTINATION ${KICAD_DATA}/em
+    COMPONENT resources
+    )
+set_property( SOURCE analysis/dialog_em_simulation.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    JUNCTION_EM_RUNNER_SOURCE="${PROJECT_SOURCE_DIR}/server/em/junction_em.py" )
+
+# The headless engine of the web editor (wasm_engine/engine_main.cpp) as a native program: the
+# same exports driven by JSON lines on stdin.  tools/wasm-engine/compare uses it to check that
+# the wasm module answers what a desktop build of the same source answers, and to time it.
+if( JUNCTION_ENGINE_CLI )
+    add_executable( junction_engine
+        wasm_engine/engine_main.cpp
+        wasm_engine/engine_jobs.cpp
+        pcbnew.cpp
+        )
+
+    target_link_libraries( junction_engine
+        PRIVATE
+            ${PCBNEW_KIFACE_LIBRARIES}
+        )
+endif()
 
 if( WIN32 )
 #Copy dynamic lib dependency to build dir to allow running directly

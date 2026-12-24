@@ -6,7 +6,7 @@
 //   V=http://127.0.0.1:8097
 //   DATABASE_URL=postgres://postgres@127.0.0.1:55432/collabtest JWT_SECRET=testsecret \
 //   PUBLIC_URL=http://127.0.0.1:8099 PORT=8099 KC_DEV_LOGIN=1 \
-//   EASYEDA_API_URL=$V EASYEDA_MODELS_URL=$V JLCPCB_API_URL=$V JLCSEARCH_URL=$V MOUSER_API_URL=$V DIGIKEY_API_URL=$V \
+//   EASYEDA_BUDGET=100000 EASYEDA_PAUSE_SECS=1 EASYEDA_API_URL=$V LCEDA_API_URL=$V EASYEDA_MODELS_URL=$V JLCPCB_API_URL=$V JLCSEARCH_URL=$V MOUSER_API_URL=$V DIGIKEY_API_URL=$V \
 //     cargo run --manifest-path server/Cargo.toml
 //
 //   cd server/scripts && npm install && \
@@ -145,6 +145,35 @@ let stm;
 
   const direct = await call(alice, 'GET', '/api/parts/search?q=C25804');
   eq('searching an LCSC number returns exactly that part', [direct.j.results.length, direct.j.results[0]?.vendor_id, direct.j.results[0]?.mpn], [1, 'C25804', '0603WAF1002T5E']);
+
+  // C2913192 (ESP32-S3, QFN-56) is sold by LCSC, but EasyEDA has no drawings for it and no KiCad footprint
+  // matches the package for certain
+  const undrawn = await part(alice, 'lcsc', 'C2913192');
+  eq('an LCSC part without drawings still opens, with no drawings', [undrawn.status, undrawn.j.vendor_id, undrawn.j.mpn, undrawn.j.cad], [200, 'C2913192', 'ESP32-S3', null]);
+  const byNumber = await call(alice, 'GET', '/api/parts/search?q=C2913192');
+  eq('searching its number gives that part and nothing from a keyword search', byNumber.j.results.map((r) => r.vendor_id), ['C2913192']);
+  const drawnOnly = await call(alice, 'GET', '/api/parts/search?q=C2913192&drawn=1');
+  eq('… and the choosers list nothing, saying one was left out', [drawnOnly.j.results.length, drawnOnly.j.hidden], [0, 1]);
+  const all = await call(alice, 'GET', '/api/parts/search?q=ESP32-S3');
+  const hitsBefore = await ctl('hits');
+  const listed = await call(alice, 'GET', '/api/parts/search?q=ESP32-S3&drawn=1');
+  const hitsAfter = await ctl('hits');
+  eq('one EasyEDA library search answers for every LCSC hit, with no request per part', [(hitsAfter.easyeda_search || 0) - (hitsBefore.easyeda_search || 0), (hitsAfter.easyeda || 0) - (hitsBefore.easyeda || 0)], [1, 0]);
+  check('a keyword search lists it', all.j.results.some((r) => r.vendor_id === 'C2913192'));
+  check('… the choosers\' search does not, and keeps the parts with drawings', !listed.j.results.some((r) => r.vendor_id === 'C2913192') && listed.j.results.length > 0 && listed.j.hidden >= 1, JSON.stringify(listed.j.results.map((r) => r.vendor_id)));
+  const opened = await Promise.all(listed.j.results.map((r) => part(alice, r.vendor, r.vendor_id)));
+  const bad = opened.filter((p) => !(p.status === 200 && p.j.cad && p.j.cad.symbol && p.j.cad.footprint));
+  check('… and every part it lists opens with a symbol and footprint', bad.length === 0, JSON.stringify(bad.map((p) => [p.status, p.j && (p.j.vendor_id || p.j.message), p.j && p.j.cad && [!!p.j.cad.symbol, !!p.j.cad.footprint]])));
+  const desktop = await fetch(`${BASE}/api/parts/search?q=ESP32-S3`, { headers: { Authorization: `Bearer ${alice}`, 'User-Agent': 'KiCad/10.99.0 macOS eeschema/2026-12-03' } }).then((r) => r.json());
+  check('a desktop app from before the drawn flag gets the choosers\' list', !desktop.results.some((r) => r.vendor_id === 'C2913192') && desktop.hidden >= 1);
+
+  // EasyEDA turning the server away is not "this part has no drawings"
+  await ctl('down', { easyeda403: true });
+  const refused = await part(alice, 'lcsc', 'C393540');
+  eq('a refusal from EasyEDA is an outage, not a missing part', [refused.status, refused.j.error], [502, 'vendor_unreachable']);
+  check('… and says so', /limiting|refusing/i.test(refused.j.message || ''), refused.j.message);
+  await ctl('reset');
+  await new Promise((r) => setTimeout(r, 2500)); // the hosts' pause (EASYEDA_PAUSE_SECS=1, doubled) runs out
 }
 
 // ---------------------------------------------------------------- vendor outage: the cache keeps the part
@@ -321,6 +350,29 @@ let libId;
   const r2 = await call(alice, 'POST', `/api/libraries/${libId}/refresh`);
   eq('a refresh during the outage fails softly and keeps every part', [r2.j.refreshed, r2.j.failed.length, r2.j.failed.every((f) => f.kept), r2.j.library.items.every((i) => i.cached)], [0, 5, true, true]);
   await ctl('down', {});
+}
+
+// ---------------------------------------------------------------- recently used parts
+{
+  eq('the recent list starts empty', (await call(bob, 'GET', '/api/parts/recent')).j.results, []);
+  eq('a part the cache does not know is not listed', (await call(bob, 'POST', '/api/parts/recent', { vendor: 'lcsc', id: 'C99999999' })).status, 404);
+  eq('an unknown vendor is refused', (await call(bob, 'POST', '/api/parts/recent', { vendor: 'acme', id: 'X1' })).status, 400);
+  eq('placing a part puts it on the list', (await call(bob, 'POST', '/api/parts/recent', { vendor: 'lcsc', id: 'c8734' })).j.ok, true);
+  await call(bob, 'POST', '/api/parts/recent', { vendor: 'lcsc', id: 'C6186' });
+  let r = (await call(bob, 'GET', '/api/parts/recent')).j.results;
+  eq('newest first, as search rows', r.map((x) => [x.vendor, x.vendor_id]), [['lcsc', 'C6186'], ['lcsc', 'C8734']]);
+  check('a row carries the listing (MPN, vendor name, stock, when)', r[1].mpn === 'STM32F103C8T6' && r[1].vendor_name && typeof r[1].stock === 'number' && !!r[1].used_at, JSON.stringify(r[1]).slice(0, 200));
+  await call(bob, 'POST', '/api/parts/recent', { vendor: 'lcsc', id: 'C8734' });
+  r = (await call(bob, 'GET', '/api/parts/recent')).j.results;
+  eq('placing a part again moves it to the top, once', r.map((x) => x.vendor_id), ['C8734', 'C6186']);
+  eq('another person has their own list', (await call(carol, 'GET', '/api/parts/recent')).j.results, []);
+  eq('limit is honoured', (await call(bob, 'GET', '/api/parts/recent?limit=1')).j.results.length, 1);
+  await call(bob, 'DELETE', '/api/parts/recent?vendor=lcsc&id=C6186');
+  eq('one part is forgotten', (await call(bob, 'GET', '/api/parts/recent')).j.results.map((x) => x.vendor_id), ['C8734']);
+  eq('half a key is refused', (await call(bob, 'DELETE', '/api/parts/recent?vendor=lcsc')).status, 400);
+  await call(bob, 'DELETE', '/api/parts/recent');
+  eq('the list is cleared', (await call(bob, 'GET', '/api/parts/recent')).j.results, []);
+  eq('signed out there is no list', (await fetch(`${BASE}/api/parts/recent`)).status, 401);
 }
 
 // ---------------------------------------------------------------- removing

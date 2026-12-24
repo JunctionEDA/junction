@@ -477,6 +477,10 @@ void SCH_COLLAB_TOOL::unlinkFromOnline()
 
 int SCH_COLLAB_TOOL::StartSession( const TOOL_EVENT& aEvent )
 {
+    // File > Add Collaborators...: a project already live here only needs an invite link
+    if( sessionActive() )
+        return CopyShareLink( aEvent );
+
     withSignIn(
             [this]( const wxString& aToken )
             {
@@ -959,6 +963,9 @@ wxString SCH_COLLAB_TOOL::peerCursorAt( const VECTOR2I& aPos ) const
 
     for( const auto& [clientId, peer] : COLLAB_SESSION::Get().Peers( docId ) )
     {
+        if( !COLLAB_SESSION::Get().DrawsPeer( docId, clientId ) )
+            continue;
+
         if( !peer.state.is_object() || !peer.state.contains( "cursor" )
             || !peer.state[ "cursor" ].is_array() || peer.state[ "cursor" ].size() < 2 )
         {
@@ -1400,7 +1407,7 @@ void SCH_COLLAB_TOOL::OnPresenceChanged()
     // Keep the status-bar collaborator count fresh (only when it changes).
     {
         static thread_local size_t lastCount = SIZE_MAX;
-        size_t count = COLLAB_SESSION::Get().Peers( currentDocId() ).size();
+        size_t count = COLLAB_SESSION::Get().PeopleCount( currentDocId() );
 
         if( count != lastCount )
         {
@@ -1561,7 +1568,7 @@ void SCH_COLLAB_TOOL::OnSessionStateChanged()
             refreshProjectFromServer();
         }
 
-        size_t peers = COLLAB_SESSION::Get().Peers( currentDocId() ).size();
+        size_t peers = COLLAB_SESSION::Get().PeopleCount( currentDocId() );
 
         msg = peers > 0 ? wxString::Format( _( "Collaboration: live \u00b7 %zu collaborator(s)" ),
                                             peers )
@@ -1924,7 +1931,7 @@ int SCH_COLLAB_TOOL::OpenCompare( const TOOL_EVENT& aEvent )
     if( m_projectId.IsEmpty() || docId.IsEmpty() )
     {
         m_frame->ShowInfoBarMsg(
-                _( "No collaboration session; start or join one first." ) );
+                _( "This project is not shared yet; use File > Add Collaborators... first." ) );
         return 0;
     }
 
@@ -1952,7 +1959,7 @@ int SCH_COLLAB_TOOL::OpenGithubSync( const TOOL_EVENT& aEvent )
     if( m_projectId.IsEmpty() )
     {
         m_frame->ShowInfoBarMsg(
-                _( "No collaboration session; start or join one first." ) );
+                _( "This project is not shared yet; use File > Add Collaborators... first." ) );
         return 0;
     }
 
@@ -1984,7 +1991,7 @@ int SCH_COLLAB_TOOL::CopyShareLink( const TOOL_EVENT& aEvent )
 
     if( projectId.IsEmpty() )
     {
-        m_frame->ShowInfoBarMsg( _( "No collaboration session; start or join one first." ) );
+        m_frame->ShowInfoBarMsg( _( "This project is not shared yet; use File > Add Collaborators... first." ) );
         return 0;
     }
 
@@ -2357,6 +2364,11 @@ void SCH_COLLAB_TOOL::rebuildOverlay()
             if( !peer.state.is_object() )
                 continue;
 
+            // One person, one pointer: a stale background tab of somebody looking from
+            // another session is not drawn (COLLAB_SESSION::DrawsPeer).
+            if( !COLLAB_SESSION::Get().DrawsPeer( docId, clientId ) )
+                continue;
+
             // A peer only renders on the sheet they are actually looking at.
             if( wxString::FromUTF8( peer.state.value( "sheetFile", "" ) ) != sheetFile )
                 continue;
@@ -2364,6 +2376,22 @@ void SCH_COLLAB_TOOL::rebuildOverlay()
             REMOTE_PEER_DRAW draw;
             draw.label = peer.name.IsEmpty() ? peer.login : peer.name;
             draw.color = COLLAB_CURSOR_ITEM::ParsePeerColor( peer.color );
+
+            // What they are doing ("Routing", "Running checks") beside the name, and whether their
+            // window is in the background (server/web/domains/pcb/editor/presence-activity.ts).
+            if( peer.state.contains( "activity" ) && peer.state[ "activity" ].is_string() )
+            {
+                wxString doing = wxString::FromUTF8( peer.state[ "activity" ].get<std::string>() ).Left( 40 );
+
+                if( !doing.IsEmpty() )
+                    draw.label += wxS( " \u00B7 " ) + doing;
+            }
+
+            if( peer.state.contains( "away" ) && peer.state[ "away" ].is_boolean()
+                && peer.state[ "away" ].get<bool>() )
+            {
+                draw.label += _( " (away)" );
+            }
 
             // An assistant's highlight carries a short note about what it points at.
             if( peer.state.contains( "ai" ) && peer.state[ "ai" ].is_object() )

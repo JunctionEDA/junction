@@ -11,7 +11,7 @@ import { toolCtx } from "../tools";
 import { fabContext, loadFab } from "../fab-outputs";
 import { loadBoardHeader } from "./board-setup";
 import { PLOT } from "./canvas";
-import { deliver, docDir, loadPrefs, savePrefs } from "./plot-out";
+import { deliver, docDir, engineOutput, loadPrefs, savePrefs } from "./plot-out";
 import { bitmapButton, checkField, ensureCss, h, messageBox, reportPanel, selectField, textField, type ReportLine } from "./ui";
 
 interface PosPrefs { format: number; mm: boolean; smdOnly: boolean; excludeTH: boolean; excludeDnp: boolean; excludeBom: boolean; boardEdge: boolean; auxOrigin: boolean; negateX: boolean; single: boolean; outputDir: string | null }
@@ -35,7 +35,8 @@ function show(fab: KiCadFabApi, boardOutDir: string, plotAux: boolean, variants:
   const cur = String((E as { currentVariant?: string }).currentVariant || "");   // the board's current variant (the toolbar's)
   const variant = selectField<string>(cur && variants.includes(cur) ? cur : variants[0], variants.map((v) => [v, v] as [string, string]), { key: "variant" });
   const selectedVariant = (): string => (variant.get() !== variants[0] ? variant.get() : "");
-  const outDir = textField(pref.outputDir !== null ? pref.outputDir : boardOutDir, { key: "outputDir" });
+  // TransferDataToWindow sets the directory only for a job: empty the first time, then the dialog's remembered state
+  const outDir = textField(pref.outputDir !== null ? pref.outputDir : "", { key: "outputDir" });
   outDir.input.title = "Target directory for plot files. Can be absolute or relative to the board file location.";
   const format = selectField<number>(pref.format, [[0, "Plain text"], [1, "CSV"], [2, "Gerber X3"]], { key: "format", onChange: () => update() });
   const units = selectField<number>(pref.mm ? 1 : 0, [[0, "Inches"], [1, "Millimeters"]], { key: "units" });
@@ -47,7 +48,8 @@ function show(fab: KiCadFabApi, boardOutDir: string, plotAux: boolean, variants:
   const auxOrigin = checkField(pref.auxOrigin, "Use drill/place file origin", { key: "auxOrigin" });
   const negateX = checkField(pref.negateX, "Use negative X coordinates for footprints on bottom layer", { key: "negateX" });
   const single = checkField(pref.single, "Generate single file with both front and back positions", { key: "single" });
-  const report = reportPanel("140px");
+  // CreateAsciiFiles / CreateGerberFiles only append: earlier runs stay until the dialog is closed
+  const report = reportPanel("140px"); const lines: ReportLine[] = [];
 
   // the onUpdateUI* handlers
   function update(): void {
@@ -63,15 +65,21 @@ function show(fab: KiCadFabApi, boardOutDir: string, plotAux: boolean, variants:
     remember();
     const fctx = await fabContext(); if (!fctx) return;
     fctx.variant = selectedVariant();
-    const lines: ReportLine[] = []; const say = (severity: string, text: string): void => { lines.push({ severity, text }); report.set(lines.slice()); };
+    const say = (severity: string, text: string): void => { lines.push({ severity, text }); report.set(lines.slice()); };
+    // KiCad Engine on: the desktop's own placement writer (JOB_EXPORT_PCB_POS), with this dialog's settings
+    const done = await engineOutput(fab, "pos", { format: ["ascii", "csv", "gerber"][format.get()] || "ascii", units: units.get() === 0 ? "in" : "mm", side: "both", single_file: format.get() !== 2 && single.get(), naked_filename: false,
+      smd_only: smdOnly.get(), exclude_footprints_with_th: excludeTH.get(), exclude_dnp: excludeDnp.get(), exclude_bom: excludeBom.get(), use_drill_place_file_origin: format.get() === 2 ? plotAux : auxOrigin.get(),
+      negate_bottom_x: negateX.get(), gerber_board_edge: boardEdge.get(), variant: selectedVariant() || "" }, "", `${fctx.projectName}-${format.get() === 2 ? "pnp" : "pos"}.zip`, say, { dir: outDir.get() });
+    if (done !== null) { say("info", "Done."); return; }
     if (format.get() === 2) { await createGerberFiles(fctx, say); return; }
     const csv = format.get() === 1, inch = units.get() === 0;
     const rows = (side: "both" | "front" | "back"): Placement[] => fab.positions(fctx, { side, smdOnly: smdOnly.get(), excludeThroughHole: excludeTH.get(), excludeDnp: excludeDnp.get(), useAuxOrigin: auxOrigin.get(), negateBottomX: negateX.get() })
       .filter((r) => !(excludeBom.get() && r.fp.excludeFromBom));
     if (!rows("both").length) { messageBox("Message", "No footprint for automated placement."); return; }
     const board = fctx.projectName, dir = outDir.get().replace(/\\/g, "/");
-    const date = new Date().toISOString().slice(0, 19).replace("T", " ");
-    const software = `Pcbnew ${String((fctx.doc as unknown as { kicadVersion?: string }).kicadVersion || "10.99")}-web`;
+    // PLACE_FILE_EXPORTER::GenPositionData: GetISO8601CurrentDateTime(), local time as wxDateTime::FormatISOCombined( 'T' )
+    const date = ((d: Date): string => { const p = (n: number): string => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; })(new Date());
+    const software = `${String((fctx.doc as unknown as { kicadVersion?: string }).kicadVersion || "10.99")}-web`;   // GetBuildVersion()
     const files: { name: string; path: string; data: string }[] = [];
     const file = (side: "both" | "front" | "back"): number => {
       const r = rows(side); const deco = side === "both" ? "all" : side === "front" ? "top" : "bottom";

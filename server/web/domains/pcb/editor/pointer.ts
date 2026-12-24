@@ -4,7 +4,9 @@ import { NS } from "./dom";
 import { sendOp } from "./net";
 import { drawSelection, groupExpand, renderProps } from "./selection";
 import { E } from "./state";
+import { store } from "./appstore";
 import { appClipboard, moveOp, publishUndo, redoStack, toolCtx, undoStack, unlockedForEdit } from "./tools";
+import { constraintTools } from "./panels/constraints";
 import { rulerStrings, snapped45, type RulerUnits } from "./ruler";
 import type { ItemSummary } from "./types";
 import { toast } from "./util";
@@ -12,13 +14,21 @@ import { showPane } from "./panes";
 
 /** Asked first by openSelectionProperties (Table Cell Properties on a cell selection, editor/tablecells.ts). */
 export const propertiesHooks: (() => boolean)[] = [];
-import { dragG, fitBox, isSch, pxPerMm, requestRender, requestRepaint, stage, svgText, worldMm, zoomBy } from "./view";
+import { applyView, dragG, fitBox, fitViewBox, docToView, isSch, mmW, mmX0, mmY0, pxPerMm, requestRender, requestRepaint, stage, svgText, worldMm, zoomBy, zoomLimits } from "./view";
+import { isPastDragThreshold } from "../tools/drag-threshold";
+import { zoomRegion } from "./kicad-input";
 /** E: KiCad's "Edit properties" for whatever is selected — a field, the app selection, or a tool module's own selection. */
 export function openSelectionProperties() {
   if (!E.kdoc || !window.KDialogs) return false;
   for (const f of propertiesHooks) if (f()) return true;   // a table cell selection: Table Cell Properties
   const ctx = toolCtx();
+  // EDIT_TOOL::Properties: a badge-selected constraint edits its value (CONSTRAINT_EDIT_TOOL::TryEditSelectedConstraint)
+  if (!isSch() && !E.viewOnly) { const C = constraintTools(); try { if (C && C.tryEditSelectedConstraint(ctx)) return true; } catch (e) { console.warn(e); } }
+  // DRAWING_TOOL's loops take PCB_ACTIONS::properties for the item being drawn
+  if (!isSch() && CollabTools.pcb && CollabTools.pcb.draftProperties && CollabTools.pcb.draftProperties(ctx)) return true;
   if (!isSch() && CollabTools.pcb && CollabTools.pcb.tunerProperties && CollabTools.pcb.tunerProperties(ctx)) return true;
+  // PlaceSymbol / TwoClickPlace pass SCH_ACTIONS::properties on for the item on the cursor
+  if (isSch() && CollabTools.sch && CollabTools.sch.carriedProperties && CollabTools.sch.carriedProperties(ctx)) return true;
   if (E.selField) { const it = E.kdoc.items.get(E.selField.id); if (it) { KDialogs!.openField(ctx, it, E.selField.name); return true; } }
   // SCH_EDIT_TOOL::Properties: one pin is promoted to its parent symbol; several pins (Front() an SCH_PIN) open nothing
   if (isSch() && E.selPins.length > 1) return true;
@@ -27,6 +37,7 @@ export function openSelectionProperties() {
   if (!isSch() && CollabTools.pcb && CollabTools.pcb.selectedPad && CollabTools.pcb.padProperties) {   // a pad picked on its own: Pad Properties
     const p = CollabTools.pcb.selectedPad(E.kdoc); if (p) { CollabTools.pcb.padProperties(ctx, p.item, p.index); return true; }
   }
+  if (!isSch() && CollabTools.pcb && CollabTools.pcb.groupProperties && CollabTools.pcb.groupProperties(ctx)) return true;   // one group: DIALOG_GROUP_PROPERTIES
   const modSel = isSch() ? (CollabTools.sch && CollabTools.sch.state && CollabTools.sch.state.sel) : (CollabTools.pcb && CollabTools.pcb.state && CollabTools.pcb.state.sel);
   // the board module keeps a Set of ids (tracks, vias, graphics, zones), the schematic module one id
   const first = (s: unknown): string | null => (s && typeof s === "object" && typeof (s as Iterable<string>)[Symbol.iterator] === "function" ? (s as Set<string>).values().next().value : s as string | null) || null;
@@ -96,23 +107,40 @@ export function measureMove(mm: number[], shift: boolean): void {
 /** Ctrl+C while measuring: the ruler's readout, one value a line (RULER_ITEM::GetDimensionStrings). */
 export function measureCopy(): boolean {
   const m = E.measure; if (!m || !m.set) return false;
-  appClipboard.set(rulerStrings(m.a, m.b, (E.units === "in" || E.units === "mil" ? E.units : "mm") as RulerUnits).join("\n"));
+  const vp = store.get().viewport as { invertX?: boolean; invertY?: boolean }, sch = isSch();   // RULER_ITEM's m_flipX / m_flipY
+  appClipboard.set(rulerStrings(m.a, m.b, (E.units === "in" || E.units === "mil" ? E.units : "mm") as RulerUnits, !sch && !!vp.invertX, !sch && !!vp.invertY).join("\n"));
   return true;
 }
 
 /** Esc while the ruler follows the cursor drops it (the tool stays). */
 export function measureCancel(): boolean { if (!E.measure || !E.measure.set) return false; E.measure = null; requestRepaint(); return true; }
 
-// zoom-area tool: drag a rectangle, the view fits it
+// ZOOM_TOOL::selectRegion: a left (zoom in) or right (zoom out, E.zoomRect.out) drag draws the SELECTION_AREA from the
+// drag origin once the press is past the drag threshold (IsDrag); the release zooms
 export function drawZoomRect(ev: { clientX: number; clientY: number }) {
-  E.zoomRect.a = worldMm({ clientX: E.zoomRect.start[0], clientY: E.zoomRect.start[1] }); E.zoomRect.b = worldMm(ev); requestRepaint();
+  const zr = E.zoomRect;
+  if (!zr.a && !isPastDragThreshold(ev.clientX - zr.start[0], ev.clientY - zr.start[1])) return;
+  zr.a = worldMm({ clientX: zr.start[0], clientY: zr.start[1] }); zr.b = worldMm(ev); requestRepaint();
 }
 
+/**
+ * The release (IsMouseUp): a click or a box without width or height does nothing; a left drag makes the box fill the
+ * view exactly (scale / ratio), a right drag zooms out by the same ratio (scale * ratio), centred on the box.
+ */
 export function finishZoomRect(ev: { clientX: number; clientY: number }) {
-  const a = worldMm({ clientX: E.zoomRect.start[0], clientY: E.zoomRect.start[1] }), b = worldMm(ev); E.zoomRect = null; requestRepaint();
+  const zr = E.zoomRect; E.zoomRect = null; requestRepaint();
+  if (!zr || !zr.a) return;   // never became a drag: no area, nothing happens
+  // the box as drawn on screen (view mm): a flipped or turned view keeps it the screen's own rectangle
+  const a = docToView((zr.a as number[])[0], (zr.a as number[])[1]), bd = worldMm(ev), b = docToView(bd[0], bd[1]), ppm = pxPerMm();
+  const r = zoomRegion({ x: a[0], y: a[1], w: b[0] - a[0], h: b[1] - a[1] }, { w: stage.clientWidth / ppm, h: stage.clientHeight / ppm }, !!zr.out);
+  if (!r) return;
   const w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
-  if (w < 0.5 || h < 0.5) { zoomBy(2, ev.clientX, ev.clientY); return; }
-  fitBox([Math.min(a[0], b[0]), Math.min(a[1], b[1]), w, h], 0.9);
+  if (!zr.out) { fitViewBox([Math.min(a[0], b[0]), Math.min(a[1], b[1]), w, h], 1); return; }
+  // VIEW::SetScale( scale * ratio ) then SetCenter( box centre )
+  const lim = zoomLimits(), sw = stage.clientWidth, sh = stage.clientHeight, ppm1 = sw / mmW();
+  E.zoom = Math.min(lim[1], Math.max(lim[0], E.zoom * r.factor)); E.viewTouched = true;
+  E.panX = sw / 2 - (r.center[0] - mmX0()) * ppm1 * E.zoom; E.panY = sh / 2 - (r.center[1] - mmY0()) * ppm1 * E.zoom;
+  applyView();
 }
 
 export function startGroupDrag(hit: { id: string; fp?: ItemSummary | { id: string; x: number; y: number }; item?: KItem }, mm: [number, number], ev: { pointerId: number }) {
@@ -143,8 +171,12 @@ export function collapseSelectionTo(id: string) {
   toolCtx().setSelection(keep);
 }
 
-export function moveGroupDrag(mm: [number, number]) {
-  const t = snapMm(mm); const dx = Math.round((t[0] - E.drag.grab[0]) * E.IU), dy = Math.round((t[1] - E.drag.grab[1]) * E.IU);
+export function moveGroupDrag(mm: [number, number], mods?: { shiftKey?: boolean } | null) {
+  let t = snapMm(mm);
+  // smart guides (tools/smart-guides.ts): the group lines up with its neighbours as one box
+  if (!isSch() && CollabTools.pcb && CollabTools.pcb.smartDragFrame) {
+    try { const g = CollabTools.pcb.smartDragFrame(toolCtx(), (E.drag.group as GroupMember[]).map((m) => m.fp.id), E.drag.grab, [E.drag.last[0] / E.IU, E.drag.last[1] / E.IU], mm, t, mods || null, () => !!E.drag); t = [g[0], g[1]]; } catch (e) { console.warn(e); }
+  } const dx = Math.round((t[0] - E.drag.grab[0]) * E.IU), dy = Math.round((t[1] - E.drag.grab[1]) * E.IU);
   if (dx === E.drag.last[0] && dy === E.drag.last[1]) return; E.drag.last = [dx, dy]; E.drag.moved = true;
   for (const m of E.drag.group as GroupMember[]) { const nx = m.ox + dx, ny = m.oy + dy; KiCadCanvas.applyChange(E.kdoc, moveOp(m.fp, nx, ny), E.IU); m.fp.x = nx; m.fp.y = ny; }
   requestRender();

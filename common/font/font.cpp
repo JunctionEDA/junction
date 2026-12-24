@@ -159,6 +159,13 @@ FONT* FONT::GetFont( const wxString& aFontName, bool aBold, bool aItalic,
     if( !font )
         font = OUTLINE_FONT::LoadFont( aFontName, aBold, aItalic, aEmbeddedFiles, aForDrawingSheet );
 
+#ifdef __EMSCRIPTEN__
+    // In the browser a font's file may arrive after the first text that names it: do not
+    // remember the stroke font in its place.
+    if( !font )
+        return getDefaultFont();
+#endif
+
     if( !font )
         font = getDefaultFont();
 

@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <keepout_shapes.h>
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -384,8 +385,10 @@ static void intersectsCourtyardFunc( LIBEVAL::CONTEXT* aCtx, void* self )
                 bool res = searchFootprintsNearItem( board, selector, context, item,
                         [&]( FOOTPRINT* fp )
                         {
-                            PTR_PTR_CACHE_KEY key = { fp, item };
-                            bool              cached = false;
+                            // The item's shape depends on the layer, so a layer-less key keeps whichever
+                            // layer a worker thread evaluated first
+                            PTR_PTR_LAYER_CACHE_KEY key = { fp, item, context->GetLayer() };
+                            bool                    cached = false;
 
                             if( !transient && board->m_IntersectsCourtyardCache.Get( key, cached ) )
                                 return cached;
@@ -457,8 +460,8 @@ static void intersectsFrontCourtyardFunc( LIBEVAL::CONTEXT* aCtx, void* self )
                 bool res = searchFootprintsNearItem( board, selector, context, item,
                         [&]( FOOTPRINT* fp )
                         {
-                            PTR_PTR_CACHE_KEY key = { fp, item };
-                            bool              cached = false;
+                            PTR_PTR_LAYER_CACHE_KEY key = { fp, item, context->GetLayer() };
+                            bool                    cached = false;
 
                             if( !transient && board->m_IntersectsFCourtyardCache.Get( key, cached ) )
                                 return cached;
@@ -526,8 +529,8 @@ static void intersectsBackCourtyardFunc( LIBEVAL::CONTEXT* aCtx, void* self )
                 bool res = searchFootprintsNearItem( board, selector, context, item,
                         [&]( FOOTPRINT* fp )
                         {
-                            PTR_PTR_CACHE_KEY key = { fp, item };
-                            bool              cached = false;
+                            PTR_PTR_LAYER_CACHE_KEY key = { fp, item, context->GetLayer() };
+                            bool                    cached = false;
 
                             if( !transient && board->m_IntersectsBCourtyardCache.Get( key, cached ) )
                                 return cached;
@@ -724,6 +727,10 @@ bool searchAreas( BOARD* aBoard, const wxString& aArg, PCBEXPR_CONTEXT* aCtx,
 
         if( item && item->Type() == PCB_ZONE_T )
             return aFunc( static_cast<ZONE*>( item ) );
+
+        // A shape on a keep-out layer stands for a rule area of the same id (Junction)
+        if( ZONE* keepout = KEEPOUT_SHAPES::Find( aBoard, target ) )
+            return aFunc( keepout );
 
         return false;
     }
@@ -1413,8 +1420,15 @@ static void isCoupledDiffPairFunc( LIBEVAL::CONTEXT* aCtx, void* self )
                 wxString coupledNet;
                 wxString dummy;
 
-                if( !DRC_ENGINE::MatchDpSuffix( netinfo->GetNetname(), coupledNet, dummy ) )
+                const BOARD* dpBoard = a->GetBoard();
+                const std::shared_ptr<NET_SETTINGS>& dpSettings =
+                        dpBoard ? dpBoard->GetDesignSettings().m_NetSettings : nullptr;
+
+                if( !( dpSettings ? dpSettings->MatchDiffPair( netinfo->GetNetname(), coupledNet, dummy )
+                                  : DRC_ENGINE::MatchDpSuffix( netinfo->GetNetname(), coupledNet, dummy ) ) )
+                {
                     return 0.0;
+                }
 
                 if( context->GetConstraint() == DRC_CONSTRAINT_T::DIFF_PAIR_GAP_CONSTRAINT
                         || context->GetConstraint() == DRC_CONSTRAINT_T::LENGTH_CONSTRAINT
@@ -1475,7 +1489,10 @@ static void inDiffPairFunc( LIBEVAL::CONTEXT* aCtx, void* self )
                     wxString refName = netinfo->GetNetname();
                     wxString arg = argv->AsString();
                     wxString baseName, coupledNet;
-                    int      polarity = DRC_ENGINE::MatchDpSuffix( refName, coupledNet, baseName );
+                    const std::shared_ptr<NET_SETTINGS>& dpSettings =
+                            item->GetBoard() ? item->GetBoard()->GetDesignSettings().m_NetSettings : nullptr;
+                    int      polarity = dpSettings ? dpSettings->MatchDiffPair( refName, coupledNet, baseName )
+                                                   : DRC_ENGINE::MatchDpSuffix( refName, coupledNet, baseName );
 
                     if( polarity != 0 && item->GetBoard()->FindNet( coupledNet ) )
                     {

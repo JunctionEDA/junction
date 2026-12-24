@@ -102,6 +102,79 @@ export function coreDist(s1: CopperShape, s2: CopperShape): number {
   return Infinity;   // zone against zone: the filler's business
 }
 export const shapeGap = (s1: CopperShape, s2: CopperShape) => Math.max(0, coreDist(s1, s2) - shapeOffset(s1) - shapeOffset(s2));
+/** SEG::NearestPoint( p ): the point of a..b nearest p. */
+export function nearestOnSeg(p: Pt, a: Pt, b: Pt): Pt {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy; const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  return [a[0] + t * dx, a[1] + t * dy];
+}
+/** SEG::NearestPoint( SEG ): where the two cross, else the point of a..b nearest c..d (KiCad's four candidates in order). */
+export function segNearestToSeg(a: Pt, b: Pt, c: Pt, d: Pt): { p: Pt; d2: number } {
+  if (segsIntersect(a, b, c, d)) {
+    const r = [b[0] - a[0], b[1] - a[1]], q = [d[0] - c[0], d[1] - c[1]], den = r[0] * q[1] - r[1] * q[0];
+    if (Math.abs(den) > 1e-15) { const t = ((c[0] - a[0]) * q[1] - (c[1] - a[1]) * q[0]) / den; return { p: [a[0] + t * r[0], a[1] + t * r[1]], d2: 0 }; }
+    // collinear overlap: the first of the four candidates that lies on the other segment
+    for (const p of [a, b, c, d]) if (dPS(p, a, b) < 1e-9 && dPS(p, c, d) < 1e-9) return { p: p.slice() as Pt, d2: 0 };
+  }
+  const o0 = nearestOnSeg(a, c, d), o1 = nearestOnSeg(b, c, d), o2 = nearestOnSeg(c, a, b), o3 = nearestOnSeg(d, a, b);
+  const outs: Pt[] = [a, b, o2, o3];
+  const dist = [Math.hypot(o0[0] - a[0], o0[1] - a[1]), Math.hypot(o1[0] - b[0], o1[1] - b[1]), Math.hypot(o2[0] - c[0], o2[1] - c[1]), Math.hypot(o3[0] - d[0], o3[1] - d[1])];
+  let k = 0; for (let i = 1; i < 4; i++) if (dist[i] < dist[k]) k = i;
+  return { p: outs[k].slice() as Pt, d2: dist[k] * dist[k] };
+}
+/** A shape's core as segments (a point is a segment of no length; a rectangle or polygon its closed outline). */
+function coreSegs(s: CopperShape): [Pt, Pt][] {
+  if (s.t === "circle") return [[[s.x, s.y], [s.x, s.y]]];
+  if (s.t === "seg") return [[s.a, s.b]];
+  if (s.t === "path") return s.pts.slice(0, -1).map((p, i) => [p, s.pts[i + 1]] as [Pt, Pt]);
+  const P = s.t === "rect" ? rectCore(s) : s.pts; return P.map((p, i) => [p, P[(i + 1) % P.length]] as [Pt, Pt]);
+}
+/**
+ * SHAPE::NearestPoints: the closest pair of points of the two shapes' outlines — the closest points of their cores
+ * (a segment pair's nearest points are an end of one and its projection on the other), each moved toward the other by
+ * its own radius.  Used for a marker's two-point path (DRC_TEST_PROVIDER::reportTwoShapeGeometry).
+ */
+export function nearestPoints(s1: CopperShape, s2: CopperShape): [Pt, Pt] {
+  let best: [Pt, Pt] = [[0, 0], [0, 0]], bd = Infinity;
+  for (const [a, b] of coreSegs(s1)) for (const [c, d] of coreSegs(s2)) {
+    if (segsIntersect(a, b, c, d) && !(a[0] === b[0] && a[1] === b[1]) && !(c[0] === d[0] && c[1] === d[1])) { const p = segNearestToSeg(a, b, c, d).p; return [p, p]; }
+    for (const [p, q] of [[a, nearestOnSeg(a, c, d)], [b, nearestOnSeg(b, c, d)], [nearestOnSeg(c, a, b), c], [nearestOnSeg(d, a, b), d]] as [Pt, Pt][]) {
+      const dd = Math.hypot(q[0] - p[0], q[1] - p[1]); if (dd < bd) { bd = dd; best = [p, q]; }
+    }
+  }
+  const [p, q] = best, L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (!(L > 0)) return [p.slice() as Pt, q.slice() as Pt];
+  const r1 = shapeOffset(s1), r2 = shapeOffset(s2), ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L;
+  return [[p[0] + ux * r1, p[1] + uy * r1], [q[0] - ux * r2, q[1] - uy * r2]];
+}
+/**
+ * SHAPE::Collide's aLocation for item `s1` tested against `s2` (shape_collisions.cpp): two circles meet half way
+ * between their centres; a circle reports the point of the other shape nearest its centre (SHAPE_CIRCLE::Collide( SEG )),
+ * where its outline crosses a segment through the centre; any other shape reports the point of its own core nearest the
+ * other (SEG::NearestPoint( SEG ): the crossing, else the nearest of the four end candidates).
+ */
+export function collisionPoint(s1: CopperShape, s2: CopperShape): Pt {
+  if (s1.t === "circle" && s2.t === "circle") return [(s1.x + s2.x) / 2, (s1.y + s2.y) / 2];
+  if (s1.t === "circle") {
+    const c: Pt = [s1.x, s1.y]; let best: Pt = c, bd = Infinity;
+    for (const [a, b] of coreSegs(s2)) {
+      const pn = nearestOnSeg(c, a, b), d = Math.hypot(pn[0] - c[0], pn[1] - c[1]);
+      if (d < bd) { bd = d; best = pn; }
+    }
+    if (bd < 1e-9 && s1.r > 0) {
+      // Intersect( aSeg )[0]: the first point of the circle on the segment through its centre
+      for (const [a, b] of coreSegs(s2)) {
+        const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (!(l > 0) || dPS(c, a, b) > 1e-9) continue;
+        const ux = dx / l, uy = dy / l;
+        for (const k of [-1, 1]) { const q: Pt = [c[0] + k * s1.r * ux, c[1] + k * s1.r * uy]; if (dPS(q, a, b) < 1e-9) return q; }
+      }
+    }
+    return best;
+  }
+  let best: Pt | null = null, bd = Infinity;
+  for (const [a, b] of coreSegs(s1)) for (const [c, d] of coreSegs(s2)) {
+    const r = segNearestToSeg(a, b, c, d); if (r.d2 < bd) { bd = r.d2; best = r.p; if (bd === 0) return best; }
+  }
+  return best || [0, 0];
+}
 export function shapeBBox(s: CopperShape): Box {
   const o = shapeOffset(s); let pts: Pt[];
   if (s.t === "circle") pts = [[s.x, s.y]]; else if (s.t === "seg") pts = [s.a, s.b]; else if (s.t === "path" || s.t === "poly") pts = s.pts; else pts = rectCore(s);
@@ -159,6 +232,9 @@ export function padShape(p0: Pick<PadInfo, "shape" | "x" | "y" | "w" | "h" | "ro
     } else if (sh.shape === "custom") {
       let best = 0;
       for (const q of unionPolys(customPolys(sh)) as Pt[][]) { let a = 0; for (let i = 0; i < q.length; i++) { const u = q[i], v = q[(i + 1) % q.length]; a += u[0] * v[1] - v[0] * u[1]; } if (Math.abs(a) > best) { best = Math.abs(a); local = q; } }
+      // without the points in line with their neighbours (on whole nanometres): Clipper2's ports keep different ones
+      // where two primitives share an edge, and the outline is the same without them
+      if (local) { const L = local, n = (v: number) => Math.round(v * 1e6); local = L.filter((u, i) => { const a = L[(i + L.length - 1) % L.length], b = L[(i + 1) % L.length]; return (n(u[0]) - n(a[0])) * (n(b[1]) - n(u[1])) - (n(u[1]) - n(a[1])) * (n(b[0]) - n(u[0])) !== 0; }); }
     }
     if (local && local.length >= 3) { const R = rotator(p.rot); return { t: "poly", solid: true, pts: local.map(([x, y]) => { const [dx, dy] = R(x, y); return [p.x + dx, p.y + dy] as Pt; }) }; }
   }
@@ -193,4 +269,103 @@ export function boxGrid<T>(items: T[], boxOf: (t: T) => Box, cell = 2): { query(
       return [...hit].sort((p, q) => p - q).filter((i) => boxesTouch(boxes[i], b, slop)).map((i) => items[i]);
     },
   };
+}
+
+// ---------------------------------------------------------------- touch tests against big polygons (connectivity)
+// clusterRoots asks of every pair of copper whose boxes meet whether they touch (shapeGap ≤ slop).  Against a zone
+// fill — thousands of corners, its box over most of the board — the exact distances walk every edge for every pad and
+// track under it.  shapesTouch answers the same question with the polygon's edges in a grid: only the edges near the
+// other shape are measured, and point-in-polygon looks only at the edges of the point's row.  The answer is the
+// same: an edge whose box is farther than the slop from the other shape can be neither crossed nor near enough.
+
+interface PolyIndex { pts: Pt[]; x0: number; y0: number; cw: number; ch: number; nx: number; ny: number; cells: (number[] | undefined)[]; rows: number[][]; rh: number; stamp: Int32Array; tick: number }
+const POLY_INDEX = new WeakMap<Pt[], PolyIndex>();
+const INDEX_MIN = 48;   // smaller polygons are measured whole
+function polyIndex(P: Pt[]): PolyIndex {
+  let ix = POLY_INDEX.get(P); if (ix) return ix;
+  const n = P.length; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of P) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+  const side = Math.max(1, Math.ceil(Math.sqrt(n / 2)));
+  const nx = side, ny = side, cw = Math.max((x1 - x0) / nx, 1e-9), ch = Math.max((y1 - y0) / ny, 1e-9);
+  const cells: (number[] | undefined)[] = new Array(nx * ny);
+  const NR = Math.max(1, Math.min(4096, n)), rh = Math.max((y1 - y0) / NR, 1e-9), rows: number[][] = []; for (let r = 0; r < NR; r++) rows.push([]);
+  const cx = (x: number) => Math.min(nx - 1, Math.max(0, Math.floor((x - x0) / cw))), cy = (y: number) => Math.min(ny - 1, Math.max(0, Math.floor((y - y0) / ch)));
+  const ry = (y: number) => Math.min(NR - 1, Math.max(0, Math.floor((y - y0) / rh)));
+  for (let i = 0; i < n; i++) {
+    const a = P[i], b = P[(i + 1) % n];
+    const ax = cx(Math.min(a[0], b[0])), bx = cx(Math.max(a[0], b[0])), ay = cy(Math.min(a[1], b[1])), by = cy(Math.max(a[1], b[1]));
+    for (let gx = ax; gx <= bx; gx++) for (let gy = ay; gy <= by; gy++) { const k = gy * nx + gx; (cells[k] || (cells[k] = [])).push(i); }
+    // rows: the edge (P[j], P[i]) of pointInPoly's walk with j = i - 1 is edge i - 1 here; any edge spanning a row is in it
+    const r0 = ry(Math.min(a[1], b[1])), r1 = ry(Math.max(a[1], b[1])); for (let r = r0; r <= r1; r++) rows[r].push(i);
+  }
+  ix = { pts: P, x0, y0, cw, ch, nx, ny, cells, rows, rh, stamp: new Int32Array(n), tick: 0 };
+  POLY_INDEX.set(P, ix); return ix;
+}
+/** pointInPoly over the edges of the point's row only (the crossings it counts are edges that span y). */
+function pipIndexed(ix: PolyIndex, x: number, y: number): boolean {
+  const P = ix.pts, n = P.length; if (y < ix.y0 || y > ix.y0 + ix.rh * ix.rows.length) return false;
+  const row = ix.rows[Math.min(ix.rows.length - 1, Math.max(0, Math.floor((y - ix.y0) / ix.rh)))];
+  let inside = false;
+  for (const e of row) { const a = P[(e + 1) % n], b = P[e]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside; }
+  return inside;
+}
+/** The edges (index i: P[i]..P[i+1]) whose cells meet the box, each once. */
+function edgesNear(ix: PolyIndex, bx0: number, by0: number, bx1: number, by1: number, out: number[]): number[] {
+  out.length = 0;
+  if (bx1 < ix.x0 - ix.cw || by1 < ix.y0 - ix.ch || bx0 > ix.x0 + ix.cw * (ix.nx + 1) || by0 > ix.y0 + ix.ch * (ix.ny + 1)) return out;
+  const gx0 = Math.max(0, Math.floor((bx0 - ix.x0) / ix.cw)), gx1 = Math.min(ix.nx - 1, Math.floor((bx1 - ix.x0) / ix.cw));
+  const gy0 = Math.max(0, Math.floor((by0 - ix.y0) / ix.ch)), gy1 = Math.min(ix.ny - 1, Math.floor((by1 - ix.y0) / ix.ch));
+  const t = ++ix.tick; if (t > 2e9) { ix.stamp.fill(0); ix.tick = 1; }
+  for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) { const c = ix.cells[gy * ix.nx + gx]; if (c) for (const e of c) if (ix.stamp[e] !== ix.tick) { ix.stamp[e] = ix.tick; out.push(e); } }
+  return out;
+}
+const NEAR: number[] = [];
+/** polyPointDist(P, p) where it is ≤ reach (the same value), else some value > reach. */
+function polyPointDistNear(P: Pt[], p: Pt, reach: number): number {
+  if (P.length < INDEX_MIN) return polyPointDist(P, p);
+  const ix = polyIndex(P); if (pipIndexed(ix, p[0], p[1])) return 0;
+  let d = Infinity; const n = P.length;
+  for (const e of edgesNear(ix, p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach, NEAR)) d = Math.min(d, dPS(p, P[e], P[(e + 1) % n]));
+  return d;
+}
+/** polySegDist(P, a, b) where it is ≤ reach (the same value), else some value > reach. */
+function polySegDistNear(P: Pt[], a: Pt, b: Pt, reach: number): number {
+  if (P.length < INDEX_MIN) return polySegDist(P, a, b);
+  const ix = polyIndex(P); if (pipIndexed(ix, a[0], a[1]) || pipIndexed(ix, b[0], b[1])) return 0;
+  let d = Infinity; const n = P.length;
+  for (const e of edgesNear(ix, Math.min(a[0], b[0]) - reach, Math.min(a[1], b[1]) - reach, Math.max(a[0], b[0]) + reach, Math.max(a[1], b[1]) + reach, NEAR)) {
+    const c = P[e], f = P[(e + 1) % n]; if (segsIntersect(a, b, c, f)) return 0; d = Math.min(d, dPS(a, c, f), dPS(b, c, f), dPS(c, a, b), dPS(f, a, b));
+  }
+  return d;
+}
+/** polyPolyDist(S, P) for a small S against a big P where it is ≤ reach (the same value), else some value > reach. */
+function polyPolyDistNear(S: Pt[], P: Pt[], reach: number): number {
+  if (P.length < S.length) { const t = S; S = P; P = t; }
+  if (P.length < INDEX_MIN) return polyPolyDist(S, P);
+  const ix = polyIndex(P); const n = P.length;
+  if (S.some(([x, y]) => pipIndexed(ix, x, y))) return 0;
+  let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity; for (const p of S) { if (p[0] < sx0) sx0 = p[0]; if (p[0] > sx1) sx1 = p[0]; if (p[1] < sy0) sy0 = p[1]; if (p[1] > sy1) sy1 = p[1]; }
+  const near = edgesNear(ix, sx0 - reach, sy0 - reach, sx1 + reach, sy1 + reach, NEAR).slice();
+  // a corner of P inside S lies inside S's box, so it starts one of the edges near it
+  for (const e of near) { const q = P[e]; if (q[0] >= sx0 && q[0] <= sx1 && q[1] >= sy0 && q[1] <= sy1 && pointInPoly(S, q[0], q[1])) return 0; }
+  let d = Infinity;
+  for (let i = 0; i < S.length; i++) { const a = S[i], b = S[(i + 1) % S.length]; for (const e of near) { const c = P[e], f = P[(e + 1) % n]; if (segsIntersect(a, b, c, f)) return 0; d = Math.min(d, dPS(a, c, f), dPS(c, a, b)); } }
+  return d;
+}
+/**
+ * shapeGap(s1, s2) ≤ slop, with a polygon of many corners measured only near the other shape.  The same answer as
+ * the exact gap: where that is within reach the nearby edges give it exactly; where it is not, they give more.
+ */
+export function shapesTouch(s1: CopperShape, s2: CopperShape, slop: number): boolean {
+  if (s1.t !== "poly" && s2.t !== "poly") return shapeGap(s1, s2) <= slop;
+  const o1 = shapeOffset(s1), o2 = shapeOffset(s2), reach = slop + o1 + o2 + 1e-6;
+  const rank: Record<string, number> = { circle: 0, seg: 1, path: 1, rect: 2, poly: 3 };
+  const [a, b] = rank[s1.t] > rank[s2.t] ? [s2, s1] : [s1, s2];
+  let d: number;
+  if (a.t === "circle") d = polyPointDistNear((b as PolyShape).pts, [a.x, a.y], reach);
+  else if (a.t === "seg" || a.t === "path") { d = Infinity; for (const [p, q] of shapeSegs(a)) { d = Math.min(d, polySegDistNear((b as PolyShape).pts, p, q, reach)); if (d === 0) break; } }
+  else if (a.t === "rect") d = polyPolyDistNear(rectCore(a), (b as PolyShape).pts, reach);
+  else if ((a as PolyShape).solid || (b as PolyShape).solid) d = polyPolyDistNear((a as PolyShape).pts, (b as PolyShape).pts, reach);
+  else d = Infinity;
+  return Math.max(0, d - o1 - o2) <= slop;
 }

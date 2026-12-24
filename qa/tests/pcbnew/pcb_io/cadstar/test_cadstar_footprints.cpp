@@ -198,7 +198,7 @@ BOOST_AUTO_TEST_CASE( UnknownReassignShapeIsSkipped )
     CADSTAR_PCB_ARCHIVE_PARSER::PARSER_CONTEXT       ctx;
 
     BOOST_CHECK_NO_THROW( padParser.Parse( &padReassign, &ctx ) );
-    BOOST_CHECK( !padParser.HasShape );
+    BOOST_CHECK( !padParser.m_HasShape );
 
     XNODE viaReassign( wxXML_ELEMENT_NODE, wxT( "VIAREASSIGN" ) );
     viaReassign.AddAttribute( wxT( "attr0" ), wxT( "TOP" ) );
@@ -207,7 +207,7 @@ BOOST_AUTO_TEST_CASE( UnknownReassignShapeIsSkipped )
     CADSTAR_PCB_ARCHIVE_PARSER::VIAREASSIGN viaParser;
 
     BOOST_CHECK_NO_THROW( viaParser.Parse( &viaReassign, &ctx ) );
-    BOOST_CHECK( !viaParser.HasShape );
+    BOOST_CHECK( !viaParser.m_HasShape );
 
     // An empty reassignment (no shape child at all) must not crash either
     XNODE emptyReassign( wxXML_ELEMENT_NODE, wxT( "PADREASSIGN" ) );
@@ -216,7 +216,29 @@ BOOST_AUTO_TEST_CASE( UnknownReassignShapeIsSkipped )
     CADSTAR_PCB_ARCHIVE_PARSER::PADREASSIGN emptyParser;
 
     BOOST_CHECK_NO_THROW( emptyParser.Parse( &emptyReassign, &ctx ) );
-    BOOST_CHECK( !emptyParser.HasShape );
+    BOOST_CHECK( !emptyParser.m_HasShape );
+}
+
+
+/**
+ * A part with more pins than its footprint has pads must still have its pads named after the pins.
+ */
+BOOST_AUTO_TEST_CASE( CadstarPartPinsExceedPads )
+{
+    wxString filePath = KI_TEST::GetPcbnewTestDataDir() + "plugins/cadstar/pin_names/test3_pinname_pads.cpa";
+
+    std::unique_ptr<BOARD> board = cstarPlugin.LoadBoard( filePath );
+    BOOST_REQUIRE( board != nullptr );
+
+    FOOTPRINT* j1 = board->FindFootprintByReference( wxT( "J1" ) );
+    BOOST_REQUIRE( j1 != nullptr );
+
+    const std::vector<wxString> expected{ wxT( "N" ), wxT( "E" ), wxT( "L" ), wxT( "E2" ) };
+
+    BOOST_REQUIRE_EQUAL( j1->Pads().size(), expected.size() );
+
+    for( size_t i = 0; i < expected.size(); ++i )
+        BOOST_CHECK_EQUAL( j1->Pads()[i]->GetNumber(), expected[i] );
 }
 
 

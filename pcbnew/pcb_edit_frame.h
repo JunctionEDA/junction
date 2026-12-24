@@ -25,7 +25,9 @@
 #include "zones.h"
 #include <board.h>
 #include <mail_type.h>
+#include <mdw/client/mdw_subscription.h>
 #include <settings/app_settings.h>
+#include <set>
 #include <variant>
 
 class PCB_SCREEN;
@@ -70,6 +72,7 @@ class KICAD_API_SERVER;
 class API_HANDLER_PCB;
 class API_HANDLER_COMMON;
 class API_HANDLER_LIBRARIES;
+class MDW_STATUS_PILL;
 
 enum LAST_PATH_TYPE : unsigned int;
 
@@ -356,6 +359,12 @@ public:
 
     void ShowBoardSetupDialog( const wxString& aInitialPage = wxEmptyString, wxWindow* aParent = nullptr );
 
+    /// The open Board Setup dialog, or nullptr.
+    DIALOG_BOARD_SETUP* GetBoardSetupDialog() const { return m_boardSetupDlg; }
+
+    /// The launch tests' smoke test (JX_SMOKE_TEST, pcbnew/smoke_test.cpp).
+    void RunSmokeTest();
+
     void PrepareLayerIndicator( bool aForceRebuild = false );
 
     void ToggleLayersManager();
@@ -624,7 +633,8 @@ public:
      * @param aUpdater is the updater object that was run.
      * @param aRunDragCommand [out] is set to true if a drag command should be run following this call.
      */
-    void OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bool* aRunDragCommand );
+    void OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bool* aRunDragCommand,
+                           bool aInteractive = true );
 
     /**
      * Send a message to the schematic editor to try to find schematic counterparts
@@ -654,6 +664,8 @@ public:
      */
     void SendCrossProbeNetName( const wxString& aNetName );
 
+    bool HandleApiRequest( const std::string& aRequest, std::string& aResponse );
+
     void ShowChangedLanguage() override;
 
     /**
@@ -670,6 +682,10 @@ public:
      * access to the file.
      */
     void UpdateTitle();
+
+    /// Recompute the Design Workspace status pill from the active project's session and
+    /// re-observe its event bus. Safe to call with no binding or in standalone mode.
+    void UpdateWorkspacePill();
 
     /**
      * Called after the preferences dialog is run.
@@ -808,6 +824,21 @@ protected:
 
     bool saveSelectionToDesignBlock( const wxString& aNickname, PCB_SELECTION& aSelection, DESIGN_BLOCK& aBlock );
 
+    /// Junction: the selected items as a board file of their own (what a design block keeps as its layout)
+    bool saveSelectionAsBoardFile( PCB_SELECTION& aSelection, const wxString& aFileName );
+
+public:
+    /**
+     * Junction: the layout that goes with a schematic selection saved as a design block (Save Selection as Design
+     * Block in the schematic editor asks for it by KIWAY mail): the footprints of these references and the tracks,
+     * arcs, vias and zones on their nets that lie inside the footprints' area (grown by 1.5 mm), written to
+     * aFileName.  Twin of the web's library/block-layout.ts pickBlockLayout.
+     * @return false when none of the references has a footprint on the board.
+     */
+    bool SaveBlockLayout( const std::set<wxString>& aRefs, const wxString& aFileName, int& aFootprints, int& aCopper );
+
+protected:
+
 
     bool canCloseWindow( wxCloseEvent& aCloseEvent ) override;
     void doCloseWindow() override;
@@ -891,6 +922,8 @@ private:
     PCB_DESIGN_BLOCK_PANE* m_designBlocksPane;
     // Tool Reset() reads this before the ctor creates the panel.
     PANEL_CONSTRAINTS* m_constraintsPanel = nullptr; ///< Dockable geometric-constraint list (#2329).
+    MDW_STATUS_PILL*       m_workspacePill = nullptr;
+    MDW_SUBSCRIPTION       m_libraryUpdates;
 
     /// Secondary infobar that stacks above the main one; reserved for load-time
     /// notices (currently the WRL -> STEP migration prompt) that must not be

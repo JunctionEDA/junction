@@ -82,6 +82,8 @@ struct BOARD_STATISTICS_DATA
     double boardArea;
     double frontCopperArea;
     double backCopperArea;
+    double frontExposedCopperArea;   ///< copper left open by the solder mask (ENIG and HASL are priced by it)
+    double backExposedCopperArea;
     double frontFootprintCourtyardArea;
     double backFootprintCourtyardArea;
     double frontFootprintDensity;

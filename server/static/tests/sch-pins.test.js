@@ -39,6 +39,39 @@ function makeCtx(doc) {
 }
 const added = (ctx) => ctx.log[ctx.log.length - 1].changes.map((c) => ctx.doc.items.get(c.id));
 
+test("SAMA7D65-4HB VDDCORE uses KiCad's rows and follows the symbol transform", () => {
+  const number = "[B2,F6,F15,H3,J9,J13,J16,N13,N16,T15,U16,U17,U19,V19]";
+  const pin = '(pin power_in line (at -25.4 35.56 0) (length 7.62) (name "VDDCORE" (effects (font (size 1.27 1.27)))) (number "' + number + '" (effects (font (size 1.27 1.27)))))';
+  const lib = '(symbol "Test:SAMA" (symbol "SAMA_1_0" ' + pin + '))';
+  for (const [angle, mirror] of [[0, ""], [0, "(mirror x)"], [90, ""], [270, "(mirror y)"]]) {
+    const doc = K.parseDoc('(kicad_sch (version 20251024) (lib_symbols ' + lib + ') (symbol (lib_id "Test:SAMA") (at 0 0 ' + angle + ') ' + mirror + ' (unit 1) (uuid "u")))');
+    const geom = doc.items.get("u").geom.filter(g => g.pinNo === number && g.layer === "Pin numbers");
+    const text = geom.filter(g => g.t === "text");
+    assert.deepStrictEqual(text.map(g => g.text), number.slice(1, -1).split(","));
+    assert.equal(geom.filter(g => g.t === "poly").length, 2);
+    const T = K.symbolTransform(angle, mirror ? mirror[8] : "");
+    const axis = angle % 180 ? "x" : "y";
+    const mid = (text[0][axis] + text[text.length - 1][axis]) / 2;
+    assert.ok((mid - (axis === "x" ? T[0] * -25.4 + T[1] * 35.56 : T[2] * -25.4 + T[3] * 35.56)) * (axis === "x" ? T[1] : T[3]) > 0);
+    assert.ok(Math.abs(text[1][axis] - text[0][axis] - 1.651) < 0.0001);
+    if (!angle && !mirror) {
+      assert.equal(text[0].x, -21.59);
+      assert.ok(Math.abs(text[0].y + 58.2041) < 0.0001);
+    }
+  }
+});
+
+test("a library graphic's tenths-of-a-degree angle survives placement and rotation", () => {
+  const lib = '(symbol "Test:T" (symbol "T_0_1" (text "VERT" (at 0 0 900) (effects (font (size 1.27 1.27))))))';
+  const preview = K.parseLibSymbol(K.parse(lib), { unit: 1 });
+  const graphic = doc => [...doc.items.values()].flatMap(it => it.geom).find(g => g.text === "VERT");
+  assert.equal(graphic(preview).rot, 90);
+  for (const [angle, expected] of [[0, 90], [90, 0], [180, 90], [270, 0]]) {
+    const doc = K.parseDoc('(kicad_sch (lib_symbols ' + lib + ') (symbol (lib_id "Test:T") (at 0 0 ' + angle + ') (unit 1) (uuid "u")))');
+    assert.equal(graphic(doc).rot, expected);
+  }
+});
+
 test("pinAt: the pin's line from its end to the body; the body itself and hidden pins are not pins", () => {
   const doc = K.parseDoc(SHEET);
   const h = _.pinAt(doc, [43.18, 48.26], 0.2); assert.ok(h); assert.strictEqual(h.pin.number, "1"); assert.strictEqual(h.item.id, "u1");
@@ -55,7 +88,8 @@ test("Properties: a selected pin shows SCH_PIN's rows (name, number, type, style
   const v = (r) => r.map((x) => [x.name, x.type, x.value]);
   assert.deepStrictEqual(v(_.pinProperties(doc, { id: "u1", number: "2" })), [["Pin Name", "text", "OUT"], ["Pin Number", "text", "2"], ["Electrical Type", "enum", "output"], ["Graphic Style", "enum", "line"], ["Orientation", "enum", "180"], ["Length", "length", 2.54]]);
   const q = _.pinProperties(doc, { id: "u1", number: "3" });
-  assert.strictEqual(q[0].value, "~", "GetName keeps the raw name");
+  // the sheet is a 20250114 file: SCH_IO_KICAD_SEXPR_PARSER reads a "~" pin name as empty before 20250318
+  assert.strictEqual(q[0].value, "", "GetName: the name as the parser read it");
   assert.strictEqual(q[4].choices.find((c) => c[0] === q[4].value)[1], "Down", "270 is PIN_DOWN");
   assert.strictEqual(q[2].choices.find((c) => c[0] === q[2].value)[1], "Bidirectional");
   assert.strictEqual(_.pinProperties(doc, { id: "u1", number: "9" }), null, "a pin that is gone");
@@ -85,6 +119,13 @@ test("Pin Helpers: No Connect on the pin, Wire stub one grid step out", () => {
   let [n] = added(ctx); assert.strictEqual(ctx.log[0].label, "No Connect Pins"); assert.strictEqual(n.kind, "no_connect"); assert.deepStrictEqual(atOf(n.node).slice(0, 2), [58.42, 48.26]);
   _.pinHelper(ctx, [{ id: "u1", number: "3" }], "wire");
   [n] = added(ctx); assert.strictEqual(ctx.log[1].label, "Wire Pins"); assert.deepStrictEqual(ptsOf(n.node), [[50.8, 43.18], [50.8, 41.91]]);
+});
+test("Pin Helpers: Wire stub on a non-square grid: wireGrid.x across, wireGrid.y up and down", () => {
+  const doc = K.parseDoc(SHEET), ctx = makeCtx(doc); ctx.gridPitch = 1.27; ctx.gridPitchY = 2.54;
+  _.pinHelper(ctx, [{ id: "u1", number: "3" }], "wire");
+  let [n] = added(ctx); assert.deepStrictEqual(ptsOf(n.node), [[50.8, 43.18], [50.8, 40.64]], "a top pin: the stub is one Y step");
+  _.pinHelper(ctx, [{ id: "u1", number: "2" }], "wire");
+  [n] = added(ctx); const p = ptsOf(n.node); assert.ok(Math.abs(Math.abs(p[1][0] - p[0][0]) - 1.27) < 1e-9, "a side pin: one X step"); assert.strictEqual(p[1][1], p[0][1]);
 });
 test("Pin Helpers > Wire with a pointer: the stub ends ride the cursor at once; the click pushes \"Wire Pins\", Esc leaves nothing", () => {
   _.setFollow(true);

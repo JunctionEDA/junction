@@ -38,19 +38,97 @@
 #include <symbol_editor_settings.h>
 #include <string_utils.h>
 #include <symbol_library_common.h>         // For SYMBOL_LIBRARY_FILTER
+#include <mdw/client/mdw_library_sources.h>
+#include <mdw/client/mdw_lifecycle.h>
+#include <mdw/client/mdw_source.h>
 #include <algorithm>
+#include <optional>
 #include <wx/button.h>
 #include <wx/clipbrd.h>
 #include <wx/display.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/splitter.h>
+#include <wx/srchctrl.h>
 #include <wx/timer.h>
 #include <wx/wxhtml.h>
 #include <wx/log.h>
 #include <wx/choice.h>
 #include <wx/stattext.h>
 #include <lib_symbol.h>
+#include <collab/collab_auth.h>
+#include <collab/collab_rest.h>
+#include <collab/collab_session.h>
+#include <collab/sch_vendor_parts.h>
+#include <collab/collab_vendor_parts.h>
+#include <confirm.h>
+#include <wx/app.h>
+#include <wx/utils.h>
+#include <thread>
+
+
+namespace
+{
+
+/// A parts lookup that does not answer by then is placed from its search result
+constexpr int WORKSPACE_CONFIRM_TIMEOUT_MS = 3000;
+
+
+wxString lifecycleText( const MDW_PART_INFO& aPart )
+{
+    wxString text = aPart.state.not_for_new_designs ? wxString( _( "Not for New Designs" ) )
+                                                    : MdwCategoryName( aPart.state.category );
+
+    if( !aPart.revision_label.IsEmpty() )
+        text << wxS( " \u00B7 " ) << wxString::Format( _( "Rev %s" ), aPart.revision_label );
+
+    return text;
+}
+
+
+const MDW_PART_MEMBER* findMember( const MDW_PART_INFO& aPart, MDW_MEMBER_KIND aKind )
+{
+    for( const MDW_PART_MEMBER& member : aPart.members )
+    {
+        if( member.kind == aKind )
+            return &member;
+    }
+
+    return nullptr;
+}
+
+
+/// The footprint aPart names, or empty when it names none
+wxString footprintHint( const MDW_PART_INFO& aPart )
+{
+    const MDW_PART_MEMBER* footprint = findMember( aPart, MDW_MEMBER_KIND::FOOTPRINT );
+
+    if( !footprint )
+        return wxString();
+
+    std::optional<LIB_ID> id =
+            MDW_LIBRARY_SOURCES::Get().LocalLibId( MDW_LIBRARY_TYPE::FOOTPRINT, footprint->member );
+
+    return id ? wxString( id->Format().wx_str() ) : wxString();
+}
+
+} // namespace
+
+
+wxString WORKSPACE_ROW_ITEM::GetFootprint() const
+{
+    if( m_row.resolution != WORKSPACE_PARTS_SEARCH::RESOLUTION::RESOLVED )
+        return wxEmptyString;
+
+    return footprintHint( m_row.part );
+}
+
+
+void WORKSPACE_ROW_ITEM::GetChooserFields( std::map<wxString, wxString>& aColumnMap )
+{
+    if( m_row.kind == WORKSPACE_PARTS_SEARCH::ROW_KIND::PART )
+        aColumnMap[wxS( "Lifecycle" )] = lifecycleText( m_row.part );
+}
 
 
 wxString PANEL_SYMBOL_CHOOSER::g_symbolSearchString;
@@ -79,7 +157,8 @@ PANEL_SYMBOL_CHOOSER::PANEL_SYMBOL_CHOOSER( SCH_BASE_FRAME* aFrame, wxWindow* aP
         m_show_footprints( aShowFootprints ),
         m_bodyStyleLabel( nullptr ),
         m_bodyStyleChoice( nullptr ),
-        m_selectedBodyStyle( 1 )
+        m_selectedBodyStyle( 1 ),
+        m_confirmTimer( nullptr )
 {
     SYMBOL_LIBRARY_ADAPTER*   libmgr = PROJECT_SCH::SymbolLibAdapter( &m_frame->Prj() );
     COMMON_SETTINGS::SESSION& session = Pgm().GetCommonSettings()->m_Session;
@@ -172,6 +251,12 @@ PANEL_SYMBOL_CHOOSER::PANEL_SYMBOL_CHOOSER( SCH_BASE_FRAME* aFrame, wxWindow* aP
     processList( aHistoryList, history_list_storage, history_list );
     processList( aAlreadyPlaced, already_placed_storage, already_placed );
 
+    for( const PICKED_SYMBOL& picked : aHistoryList )
+    {
+        if( picked.PartIdentity )
+            m_recentParts[picked.LibId.Format().wx_str()] = *picked.PartIdentity;
+    }
+
     adapter->DoAddLibrary( wxT( "-- " ) + _( "Recently Used" ) + wxT( " --" ), wxEmptyString, history_list,
                            false, true )
             .m_IsRecentlyUsedGroup = true;
@@ -182,6 +267,32 @@ PANEL_SYMBOL_CHOOSER::PANEL_SYMBOL_CHOOSER( SCH_BASE_FRAME* aFrame, wxWindow* aP
     adapter->DoAddLibrary( wxT( "-- " ) + _( "Already Placed" ) + wxT( " --" ), wxEmptyString, already_placed,
                            false, true )
             .m_IsAlreadyPlacedGroup = true;
+
+    if( !m_showPower )
+    {
+        std::vector<std::shared_ptr<MDW_SOURCE>> partSources = WORKSPACE_PARTS_SEARCH::PartSources();
+
+        if( !partSources.empty() )
+        {
+            m_workspaceParts = std::make_unique<WORKSPACE_PARTS_SEARCH>(
+                    std::move( partSources ),
+                    [this]( const MDW_PART_INFO& aPart, LIB_ID& aSymbol )
+                    {
+                        return resolveWorkspacePart( aPart, aSymbol );
+                    },
+                    [this]( size_t aGroup )
+                    {
+                        refillWorkspaceGroup( aGroup );
+                    } );
+
+            for( const WORKSPACE_PARTS_SEARCH::GROUP& group : m_workspaceParts->Groups() )
+            {
+                LIB_TREE_NODE_LIBRARY& node = adapter->DoAddLibrary( group.name, wxEmptyString, {}, false, true );
+                node.m_IsExternalResultsGroup = true;
+                m_workspaceGroups.push_back( &node );
+            }
+        }
+    }
 
     adapter->AddLibraries( m_frame );
 
@@ -239,10 +350,24 @@ PANEL_SYMBOL_CHOOSER::PANEL_SYMBOL_CHOOSER( SCH_BASE_FRAME* aFrame, wxWindow* aP
                            LIB_TREE::FLAGS::ALL_WIDGETS, m_details );
 
     treeSizer->Add( m_tree, 1, wxALL | wxEXPAND, 5 );
+
+    // Power symbols are KiCad's own; vendors sell parts
+    if( !m_showPower )
+        buildVendorSection();
+
     treePanel->Layout();
     treeSizer->Fit( treePanel );
 
     m_adapter->FinishTreeInitialization();
+
+    if( m_workspaceParts )
+    {
+        m_tree->SetQueryChangedHandler(
+                [this]( const wxString& aQuery )
+                {
+                    m_workspaceParts->SetQuery( aQuery );
+                } );
+    }
 
     if( m_showPower )
         m_tree->SetSearchString( g_powerSearchString );
@@ -255,6 +380,7 @@ PANEL_SYMBOL_CHOOSER::PANEL_SYMBOL_CHOOSER( SCH_BASE_FRAME* aFrame, wxWindow* aP
 
     m_dbl_click_timer = new wxTimer( this );
     m_open_libs_timer = new wxTimer( this );
+    m_confirmTimer = new wxTimer( this );
 
     SetSizer( sizer );
 
@@ -262,6 +388,17 @@ PANEL_SYMBOL_CHOOSER::PANEL_SYMBOL_CHOOSER( SCH_BASE_FRAME* aFrame, wxWindow* aP
 
     Bind( wxEVT_TIMER, &PANEL_SYMBOL_CHOOSER::onCloseTimer, this, m_dbl_click_timer->GetId() );
     Bind( wxEVT_TIMER, &PANEL_SYMBOL_CHOOSER::onOpenLibsTimer, this, m_open_libs_timer->GetId() );
+
+    Bind(
+            wxEVT_TIMER,
+            [this]( wxTimerEvent& )
+            {
+                m_confirmOp.Cancel();
+
+                if( m_pickedPart )
+                    acceptWorkspacePart( *m_pickedPart, m_pickedSymbol );
+            },
+            m_confirmTimer->GetId() );
     Bind( EVT_LIBITEM_SELECTED, &PANEL_SYMBOL_CHOOSER::onSymbolSelected, this );
     Bind( EVT_LIBITEM_CHOSEN, &PANEL_SYMBOL_CHOOSER::onSymbolChosen, this );
     aFrame->Bind( wxEVT_MENU_OPEN, &PANEL_SYMBOL_CHOOSER::onMenuOpen, this );
@@ -291,11 +428,25 @@ PANEL_SYMBOL_CHOOSER::~PANEL_SYMBOL_CHOOSER()
     Unbind( EVT_LIBITEM_SELECTED, &PANEL_SYMBOL_CHOOSER::onSymbolSelected, this );
     Unbind( EVT_LIBITEM_CHOSEN, &PANEL_SYMBOL_CHOOSER::onSymbolChosen, this );
 
+    // Vendor searches still on their way must not reach this panel
+    if( m_vendorAlive )
+        m_vendorAlive->store( false );
+
+    if( m_vendorTimer )
+    {
+        m_vendorTimer->Stop();
+        delete m_vendorTimer;
+        m_vendorTimer = nullptr;
+    }
+
     // Stop the timer during destruction early to avoid potential race conditions (that do happen)
     m_dbl_click_timer->Stop();
     m_open_libs_timer->Stop();
+    m_confirmTimer->Stop();
+    m_confirmOp.Cancel();
     delete m_dbl_click_timer;
     delete m_open_libs_timer;
+    delete m_confirmTimer;
 
     if( m_showPower )
         g_powerSearchString = m_tree->GetSearchString();
@@ -363,6 +514,11 @@ void PANEL_SYMBOL_CHOOSER::OnChar( wxKeyEvent& aEvent )
                 m_tree->SetSearchString( wxEmptyString );
                 Regenerate();
                 GetFocusTarget()->SetFocus();
+
+                // The vendor results go with the search text
+                if( m_vendorTimer )
+                    m_vendorTimer->StartOnce( 1 );
+
                 return;
             }
         }
@@ -529,7 +685,23 @@ void PANEL_SYMBOL_CHOOSER::SetPreselect( const LIB_ID& aPreselect )
 
 LIB_ID PANEL_SYMBOL_CHOOSER::GetSelectedLibId( int* aUnit, int* aBodyStyle ) const
 {
+    if( m_vendorRow >= 0 )
+    {
+        // A vendor part, kept in the project's vendor library by AcceptVendorPart()
+        if( aUnit )
+            *aUnit = 0;
+
+        if( aBodyStyle )
+            *aBodyStyle = 1;
+
+        return m_vendorLibId;
+    }
+
     LIB_ID id = m_tree->GetSelectedLibId( aUnit );
+
+    // The lookup at accept time may have moved the part to another symbol
+    if( m_pickedPart )
+        id = m_pickedSymbol;
 
     if( aBodyStyle )
         *aBodyStyle = m_selectedBodyStyle;
@@ -571,6 +743,14 @@ void PANEL_SYMBOL_CHOOSER::onSelectBodyStyle( wxCommandEvent& aEvent )
 
     m_selectedBodyStyle = selection + 1;
 
+    if( m_vendorRow >= 0 )
+    {
+        if( m_vendorPreview )
+            m_symbol_preview->DisplayPart( m_vendorPreview.get(), 1, m_selectedBodyStyle );
+
+        return;
+    }
+
     LIB_TREE_NODE* node = m_tree->GetCurrentTreeNode();
 
     if( node && node->m_LibId.IsValid() )
@@ -606,7 +786,11 @@ void PANEL_SYMBOL_CHOOSER::onCloseTimer( wxTimerEvent& aEvent )
     }
     else
     {
-        m_acceptHandler();
+        // A vendor part is kept in the project first; when it cannot be, the chooser stays open
+        if( m_vendorRow >= 0 && !AcceptVendorPart() )
+            return;
+
+        AcceptSelection();
     }
 }
 
@@ -741,15 +925,73 @@ void PANEL_SYMBOL_CHOOSER::onFootprintSelected( wxCommandEvent& aEvent )
 
 void PANEL_SYMBOL_CHOOSER::onSymbolSelected( wxCommandEvent& aEvent )
 {
-    LIB_TREE_NODE* node = m_tree->GetCurrentTreeNode();
-    bool           sameSymbolDifferentUnit = false;
+    LIB_TREE_NODE*                     node = m_tree->GetCurrentTreeNode();
+    size_t                             group = 0;
+    const WORKSPACE_PARTS_SEARCH::ROW* workspace = workspaceRow( node, &group );
+    bool                               sameSymbolDifferentUnit = false;
+
+    // A pending accept was for the previous selection
+    if( m_confirmTimer && m_confirmTimer->IsRunning() )
+    {
+        m_confirmTimer->Stop();
+        m_confirmOp.Cancel();
+        m_pickedPart.reset();
+    }
+
+    if( workspace
+        && ( workspace->kind == WORKSPACE_PARTS_SEARCH::ROW_KIND::MORE
+             || workspace->kind == WORKSPACE_PARTS_SEARCH::ROW_KIND::RETRY ) )
+    {
+        // This event is posted, so refilling the group cannot pull the row out from under the tree
+        m_workspaceParts->Activate( group, m_workspaceRows.at( node ).second );
+        return;
+    }
+
+    MDW_ITEM_REF part;
+
+    if( workspace && workspace->kind == WORKSPACE_PARTS_SEARCH::ROW_KIND::PART )
+        part = workspace->part.part;
+
+    // Two parts can share a symbol yet not a footprint
+    bool otherPart = part.item_id != m_curPart.item_id || part.source != m_curPart.source;
+    m_curPart = part;
+
+    // A vendor part (a row of the Vendors group): its listing and drawings come from Junction
+    if( node && LIB_TREE_MODEL_ADAPTER::IsSourceLibId( node->m_LibId ) )
+    {
+        int row = m_vendorRows.RowOf( node->m_LibId );
+
+        // The "Searching Vendors..." row names no part
+        if( row < 0 )
+            clearVendorSelection();
+        else
+            selectVendorRow( row );
+
+        return;
+    }
+
+    // A library row picked after a vendor part takes over; the tree losing its selection
+    // while the vendor group is rebuilt leaves the vendor part's preview alone.
+    if( node )
+    {
+        clearVendorSelection();
+    }
+    else if( m_vendorRow >= 0 )
+    {
+        // The tree cleared the details for its empty selection: the vendor part keeps them
+        selectVendorRow( m_vendorRow );
+        return;
+    }
 
     if( node && node->m_LibId.IsValid() )
     {
-        if( node->m_LibId == m_curSymbolId )
+        if( node->m_LibId == m_curSymbolId && !otherPart )
             sameSymbolDifferentUnit = true;
         else
             m_field_edits.clear();
+
+        if( otherPart )
+            m_fp_override.Empty();
 
         m_curSymbolId = node->m_LibId;
         LIB_SYMBOL* symbol = m_frame->GetLibSymbol( m_curSymbolId );
@@ -774,6 +1016,8 @@ void PANEL_SYMBOL_CHOOSER::onSymbolSelected( wxCommandEvent& aEvent )
         }
 
         populateFootprintSelector( m_curSymbolId );
+
+        appendSymbolPrice( symbol );
 
         if( m_compatCallback && m_details )
         {
@@ -803,11 +1047,24 @@ void PANEL_SYMBOL_CHOOSER::onSymbolSelected( wxCommandEvent& aEvent )
         updateBodyStyleChoice( nullptr );
         populateFootprintSelector( m_curSymbolId );
     }
+
+    if( workspace && workspace->kind == WORKSPACE_PARTS_SEARCH::ROW_KIND::PART )
+    {
+        if( HTML_WINDOW* details = m_tree->GetDetailsCtrl() )
+            details->SetPage( workspacePartDetails( group, *workspace, wxEmptyString ) );
+    }
 }
 
 
 void PANEL_SYMBOL_CHOOSER::onSymbolChosen( wxCommandEvent& aEvent )
 {
+    if( m_vendorRow >= 0 && LIB_TREE_MODEL_ADAPTER::IsSourceLibId( m_tree->GetSelectedLibId() ) )
+    {
+        // A vendor part is kept in the project before the dialog closes
+        vendorChosen();
+        return;
+    }
+
     if( m_tree->GetSelectedLibId().IsValid() )
     {
         // Got a selection. We can't just end the modal dialog here, because wx leaks some events
@@ -826,9 +1083,849 @@ void PANEL_SYMBOL_CHOOSER::onSymbolChosen( wxCommandEvent& aEvent )
 
 void PANEL_SYMBOL_CHOOSER::Regenerate()
 {
+    if( m_workspaceParts )
+        m_workspaceParts->Reresolve();
+
     LIB_ID savedSelection = m_tree->GetSelectedLibId();
     m_tree->Regenerate( true );
 
     if( savedSelection.IsValid() )
         m_tree->CenterLibId( savedSelection );
+}
+
+
+// ---------------------------------------------------------------------------------- vendor parts
+
+
+void PANEL_SYMBOL_CHOOSER::appendSymbolPrice( LIB_SYMBOL* aSymbol )
+{
+    HTML_WINDOW* details = detailsCtrl();
+
+    if( !details || !aSymbol || aSymbol->IsPower() )
+        return;
+
+    // A symbol whose fields name a part (an "-- Already Placed --" vendor part, a library symbol with an LCSC or
+    // MPN field) shows its price and stock, quoted as the canvas price chip is
+    std::vector<std::pair<std::string, std::string>> fields;
+    std::vector<SCH_FIELD*>                          symFields;
+    aSymbol->GetFields( symFields );
+
+    for( const SCH_FIELD* f : symFields )
+        fields.emplace_back( std::string( f->GetName().ToUTF8() ), std::string( f->GetText().ToUTF8() ) );
+
+    if( !m_vendorAlive )
+        m_vendorAlive = std::make_shared<std::atomic<bool>>( true );
+
+    LIB_ID                             shown = m_curSymbolId;
+    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+
+    wxString html = COLLAB_VENDOR_PARTS::QuotedPriceHtml(
+            fields,
+            [this, alive, shown]()
+            {
+                if( !alive || !alive->load() || m_curSymbolId != shown || m_vendorRow >= 0 )
+                    return;
+
+                // The quote came back: the tree's details for the same symbol, with the price
+                if( HTML_WINDOW* d = detailsCtrl() )
+                {
+                    int unit = 0;
+                    LIB_ID id = m_tree->GetSelectedLibId( &unit );
+
+                    if( id != shown )
+                        return;
+
+                    d->SetPage( m_adapter->GenerateInfo( id, unit ) );
+                    appendSymbolPrice( m_frame->GetLibSymbol( id ) );
+                }
+            } );
+
+    if( !html.IsEmpty() )
+        details->AppendToPage( wxS( "<hr>" ) + html );
+}
+
+
+void PANEL_SYMBOL_CHOOSER::buildVendorSection()
+{
+    m_vendorAlive = std::make_shared<std::atomic<bool>>( true );
+
+    // The web chooser's vendor source: one group of the tree, above the libraries
+    m_vendorGroup = &m_adapter->AddSourceGroup( _( "Vendors (LCSC, Mouser, DigiKey, Farnell)" ), wxEmptyString );
+
+    m_vendorTimer = new wxTimer( this );
+    Bind( wxEVT_TIMER, &PANEL_SYMBOL_CHOOSER::onVendorTimer, this, m_vendorTimer->GetId() );
+    Bind( wxEVT_TEXT, &PANEL_SYMBOL_CHOOSER::onSearchText, this );
+
+    // The search box's clear button (macOS sends no text event for it)
+    Bind( wxEVT_SEARCH_CANCEL, &PANEL_SYMBOL_CHOOSER::onSearchText, this );
+
+    // With the search box empty the group lists the vendor parts placed lately
+    if( m_vendorGroup )
+        m_vendorGroup->m_ListedWithoutSearch = true;
+
+    // The search box may already hold the last search (else the timer lists the recent parts)
+    m_vendorQuery = wxS( "\x01" );
+    m_vendorTimer->StartOnce( 400 );
+}
+
+
+void PANEL_SYMBOL_CHOOSER::onSearchText( wxCommandEvent& aEvent )
+{
+    aEvent.Skip();
+
+    if( !m_vendorTimer )
+        return;
+
+    // Other text boxes land here too: only a change of the library search text counts
+    wxString query = m_tree->GetSearchString();
+    query.Trim().Trim( false );
+
+    if( query != m_vendorTypedQuery )
+    {
+        m_vendorTypedQuery = query;
+
+        // The parts found for the old text go at once (they no longer match what was typed), and
+        // the group shows it is searching from the first keystroke, as the web chooser does
+        if( !m_vendorResults.empty() || query.length() >= 2 )
+        {
+            ++m_vendorGeneration;
+            m_vendorQuery = wxS( "\x01" ); // so the timer searches again, even for the same text
+            clearVendorSelection();
+            m_vendorResults = nlohmann::json::array();
+
+            bool signedIn = !COLLAB_AUTH::StoredToken( COLLAB_SESSION::ServerUrl() ).IsEmpty();
+            m_vendorSearchingFor = query.length() >= 2 && signedIn ? query : wxString();
+            setVendorGroup( wxEmptyString, !m_vendorSearchingFor.IsEmpty() );
+        }
+    }
+
+    m_vendorTimer->StartOnce( 500 );
+}
+
+
+void PANEL_SYMBOL_CHOOSER::setVendorGroup( const wxString& aDesc, bool aSearching )
+{
+    if( !m_vendorGroup )
+        return;
+
+    // Rebuilding the group frees its rows: keep the selection by its LIB_ID
+    LIB_ID selected = m_tree->GetSelectedLibId();
+
+    wxString query = aSearching ? m_vendorSearchingFor : m_vendorQuery;
+
+    COLLAB_VENDOR_PARTS::BuildTreeRows( m_vendorResults, query, m_vendorRows, aSearching );
+    m_adapter->SetSourceGroupItems( *m_vendorGroup, aDesc, m_vendorRows.rows, m_vendorRows.origins,
+                                    aSearching );
+
+    // Score, sort and show the group as the search text has it; the selection stays
+    m_tree->Regenerate( true );
+
+    if( selected.IsValid() )
+        m_tree->SelectLibId( selected );
+}
+
+
+void PANEL_SYMBOL_CHOOSER::onVendorTimer( wxTimerEvent& aEvent )
+{
+    wxString query = m_tree->GetSearchString();
+    query.Trim().Trim( false );
+
+    if( query == m_vendorQuery )
+        return;
+
+    m_vendorQuery = query;
+    m_vendorTypedQuery = query;
+    m_vendorSearchingFor.clear();
+    ++m_vendorGeneration;
+
+    if( query.length() < 2 )
+    {
+        clearVendorSelection();
+        m_vendorResults = nlohmann::json::array();
+        setVendorGroup( wxEmptyString );
+
+        if( query.IsEmpty() )
+            showRecentVendorParts();
+
+        return;
+    }
+
+    wxString server = COLLAB_SESSION::ServerUrl();
+    wxString token = COLLAB_AUTH::StoredToken( server );
+
+    if( token.IsEmpty() )
+    {
+        clearVendorSelection();
+        m_vendorResults = nlohmann::json::array();
+        setVendorGroup( _( "Sign in to Junction to search LCSC, Mouser, DigiKey and Farnell" ) );
+        return;
+    }
+
+    // Each vendor's parts show as soon as it answers (only parts with a symbol and footprint)
+    m_vendorSearchingFor = query;
+    setVendorGroup( wxEmptyString, true );
+
+    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+    unsigned                           generation = m_vendorGeneration;
+
+    COLLAB_VENDOR_PARTS::SearchAllVendors( server, token, query,
+            [this, alive, generation]( const nlohmann::json& aSoFar, bool aDone )
+            {
+                if( !alive->load() || generation != m_vendorGeneration )
+                    return;
+
+                if( aDone )
+                    m_vendorSearchingFor.clear();
+
+                showVendorResults( aSoFar, aDone );
+            } );
+}
+
+
+void PANEL_SYMBOL_CHOOSER::showRecentVendorParts()
+{
+    // The vendor parts this person placed lately, on the web or here (as the web chooser lists them)
+    wxString server = COLLAB_SESSION::ServerUrl();
+    wxString token = COLLAB_AUTH::StoredToken( server );
+
+    if( token.IsEmpty() || !m_vendorGroup )
+        return;
+
+    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+    unsigned                           generation = m_vendorGeneration;
+
+    COLLAB_VENDOR_PARTS::FetchRecent( server, token,
+            [this, alive, generation]( const std::optional<nlohmann::json>& aAnswer )
+            {
+                if( !alive->load() || generation != m_vendorGeneration || !aAnswer )
+                    return;
+
+                m_vendorResults = COLLAB_VENDOR_PARTS::Results( *aAnswer );
+                m_vendorRow = -1;
+                setVendorGroup( COLLAB_VENDOR_PARTS::RecentSummary( *aAnswer ) );
+            } );
+}
+
+
+void PANEL_SYMBOL_CHOOSER::showVendorResults( const nlohmann::json& aAnswer, bool aDone )
+{
+    // A part still selected is looked up again in the new results by its key
+    std::string selectedKey = vendorKey( m_vendorRow );
+
+    m_vendorResults = COLLAB_VENDOR_PARTS::Results( aAnswer );
+    m_vendorRow = -1;
+
+    for( int row = 0; row < (int) m_vendorResults.size() && !selectedKey.empty(); ++row )
+    {
+        if( vendorKey( row ) == selectedKey )
+            m_vendorRow = row;
+    }
+
+    if( m_vendorRow < 0 && !selectedKey.empty() )
+    {
+        m_vendorRow = 0;            // so the selection is cleared
+        clearVendorSelection();
+    }
+
+    if( aDone )
+        setVendorGroup( COLLAB_VENDOR_PARTS::ResultsSummary( aAnswer, m_vendorQuery ) );
+    else
+        setVendorGroup( wxEmptyString, true );
+}
+
+
+std::string PANEL_SYMBOL_CHOOSER::vendorKey( int aRow ) const
+{
+    if( aRow < 0 || !m_vendorResults.is_array() || aRow >= (int) m_vendorResults.size() )
+        return std::string();
+
+    return COLLAB_VENDOR_PARTS::Key( m_vendorResults[aRow] );
+}
+
+
+void PANEL_SYMBOL_CHOOSER::clearVendorSelection()
+{
+    m_vendorShownKey.clear();
+
+    if( m_vendorRow < 0 )
+        return;
+
+    m_vendorRow = -1;
+    m_vendorLibId = LIB_ID();
+    m_vendorAcceptWhenFetched = false;
+
+    if( m_fp_sel_ctrl )
+        m_fp_sel_ctrl->Enable();
+}
+
+
+HTML_WINDOW* PANEL_SYMBOL_CHOOSER::detailsCtrl() const
+{
+    // With the footprint preview shown the tree keeps the details pane itself (m_details is null)
+    if( m_details )
+        return m_details;
+
+    return m_tree ? m_tree->GetDetailsCtrl() : nullptr;
+}
+
+
+void PANEL_SYMBOL_CHOOSER::selectVendorRow( int aRow )
+{
+    std::string key = vendorKey( aRow );
+
+    if( key.empty() )
+        return;
+
+    // The same part again (the tree regenerated around it) keeps what was asked of it
+    if( aRow != m_vendorRow || key != m_vendorShownKey )
+    {
+        m_vendorRow = aRow;
+        m_vendorShownKey = key;
+        m_vendorLibId = LIB_ID();
+        m_vendorAcceptWhenFetched = false;
+        m_curSymbolId = LIB_ID();
+        m_field_edits.clear();
+    }
+
+    if( m_vendorNickname.IsEmpty() )
+        m_vendorNickname = SCH_VENDOR_PARTS::LibraryNickname( m_frame->Prj() );
+
+    if( auto it = m_vendorParts.find( key ); it != m_vendorParts.end() )
+    {
+        showVendorPart( it->second );
+        return;
+    }
+
+    const nlohmann::json& hit = m_vendorResults[aRow];
+
+    // What the search already knows, until the drawings arrive
+    if( HTML_WINDOW* details = detailsCtrl() )
+    {
+        wxString html;
+        html << wxS( "<b>" ) << EscapeHTML( SCH_VENDOR_PARTS::ResultTitle( hit ) ) << wxS( "</b><br>" );
+        html << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "mpn" ) ) << wxS( " &nbsp; " ) << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "manufacturer" ) )
+             << wxS( "<br>" ) << EscapeHTML( COLLAB_VENDOR_PARTS::Text( hit, "description" ) ) << wxS( "<br>" )
+             << COLLAB_VENDOR_PARTS::ListingHtml( hit ) << wxS( "<br><i>" )
+             << _( "Fetching the part's drawings..." ) << wxS( "</i>" );
+        details->SetPage( html );
+    }
+
+    updateBodyStyleChoice( nullptr );
+    m_symbol_preview->SetStatusText( _( "Fetching the part's drawings..." ) );
+
+    if( m_fp_preview && m_fp_preview->IsInitialized() )
+        m_fp_preview->SetStatusText( wxEmptyString );
+
+    // Asked for already
+    if( !m_vendorFetching.insert( key ).second )
+        return;
+
+    wxString vendor = wxString::FromUTF8( hit.value( "vendor", std::string() ) );
+    wxString id = wxString::FromUTF8( hit.value( "vendor_id", std::string() ) );
+    wxString server = COLLAB_SESSION::ServerUrl();
+    wxString token = COLLAB_AUTH::StoredToken( server );
+    wxString nickname = m_vendorNickname;
+
+    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+
+    std::thread(
+            [this, alive, key, vendor, id, server, token, nickname]()
+            {
+                COLLAB_REST::ERROR_INFO       error;
+                std::optional<nlohmann::json> part = COLLAB_REST::GetPart( server, token, vendor, id, nickname, &error );
+
+                wxTheApp->CallAfter(
+                        [this, alive, key, part, error]()
+                        {
+                            if( !alive->load() )
+                                return;
+
+                            m_vendorFetching.erase( key );
+
+                            if( part )
+                                m_vendorParts[key] = *part;
+
+                            // Only the row still selected is shown
+                            if( vendorKey( m_vendorRow ) != key )
+                                return;
+
+                            if( !part )
+                            {
+                                m_symbol_preview->SetStatusText( COLLAB_REST::DescribeError( error ) );
+                                m_vendorAcceptWhenFetched = false;
+                                return;
+                            }
+
+                            showVendorPart( *part );
+
+                            if( m_vendorAcceptWhenFetched )
+                            {
+                                m_vendorAcceptWhenFetched = false;
+
+                                if( AcceptVendorPart() )
+                                    m_acceptHandler();
+                            }
+                        } );
+            } )
+            .detach();
+}
+
+
+void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart )
+{
+    wxString error;
+    m_vendorPreview = SCH_VENDOR_PARTS::SymbolFromPart( aPart, m_vendorNickname, error );
+
+    updateBodyStyleChoice( m_vendorPreview.get() );
+
+    if( m_vendorPreview )
+        m_symbol_preview->DisplayPart( m_vendorPreview.get(), 1, m_selectedBodyStyle );
+    else
+        m_symbol_preview->SetStatusText( error );
+
+    if( m_fp_preview && m_fp_preview->IsInitialized() )
+    {
+        wxString fpid = m_vendorPreview ? m_vendorPreview->GetFootprintField().GetText() : wxString();
+
+        // A vendor footprint is only in the project once the part is kept; a standard one
+        // (passives) is in KiCad's libraries already.
+        if( fpid.IsEmpty() )
+            m_fp_preview->SetStatusText( _( "No footprint specified" ) );
+        else if( fpid.StartsWith( m_vendorNickname + wxS( ":" ) ) )
+        {
+            // The vendor's footprint is in no library until the part is kept: draw it from
+            // the part's own drawing
+            const nlohmann::json cad = aPart.value( "cad", nlohmann::json() );
+            const nlohmann::json fp = cad.is_object() ? cad.value( "footprint", nlohmann::json() )
+                                                      : nlohmann::json();
+            std::string          text = fp.is_object() ? fp.value( "sexpr", std::string() ) : std::string();
+
+            if( text.empty() )
+            {
+                m_fp_preview->SetStatusText( wxString::Format( _( "Footprint %s comes with the part" ), fpid ) );
+            }
+            else
+            {
+                m_fp_preview->DisplayFootprintText( wxString::FromUTF8( text ),
+                                                    wxString::Format( _( "Footprint %s comes with the part" ),
+                                                                      fpid ) );
+            }
+        }
+        else
+            showFootprint( fpid );
+    }
+
+    if( m_fp_sel_ctrl )
+    {
+        // The part's own footprint; another one can be chosen after placing, as for any symbol
+        m_fp_sel_ctrl->ClearFilters();
+        m_fp_sel_ctrl->SetDefaultFootprint( m_vendorPreview ? m_vendorPreview->GetFootprintField().GetText()
+                                                            : wxString() );
+        m_fp_sel_ctrl->UpdateList();
+        m_fp_sel_ctrl->Disable();
+    }
+
+    HTML_WINDOW* details = detailsCtrl();
+
+    if( details && m_vendorRow >= 0 )
+    {
+        const nlohmann::json& hit = m_vendorResults[m_vendorRow];
+
+        auto text = []( const nlohmann::json& aObj, const char* aKey ) -> wxString
+        {
+            auto it = aObj.find( aKey );
+            return it != aObj.end() && it->is_string() ? wxString::FromUTF8( it->get<std::string>() ) : wxString();
+        };
+
+        wxString html;
+        html << wxS( "<b>" ) << EscapeHTML( SCH_VENDOR_PARTS::ResultTitle( hit ) ) << wxS( "</b><br>" );
+        html << EscapeHTML( text( aPart, "mpn" ) ) << wxS( " &nbsp; " ) << EscapeHTML( text( aPart, "manufacturer" ) )
+             << wxS( "<br>" );
+        html << EscapeHTML( text( aPart, "description" ) ) << wxS( "<br>" );
+
+        // The price breaks and stock the search listed (the part's own answer when it has more breaks)
+        nlohmann::json listing = hit;
+
+        if( aPart.contains( "prices" ) && aPart["prices"].is_array()
+            && ( !hit.contains( "prices" ) || !hit["prices"].is_array() || aPart["prices"].size() > hit["prices"].size() ) )
+        {
+            listing["prices"] = aPart["prices"];
+
+            if( aPart.contains( "stock" ) && aPart["stock"].is_number() )
+                listing["stock"] = aPart["stock"];
+        }
+
+        html << COLLAB_VENDOR_PARTS::ListingHtml( listing );
+
+        if( !text( aPart, "package" ).IsEmpty() )
+            html << _( "Package:" ) << wxS( " " ) << EscapeHTML( text( aPart, "package" ) ) << wxS( "<br>" );
+
+        if( !text( aPart, "url" ).IsEmpty() )
+        {
+            html << wxS( "<a href=\"" ) << EscapeHTML( text( aPart, "url" ) ) << wxS( "\">" )
+                 << _( "Vendor page" ) << wxS( "</a><br>" );
+        }
+
+        if( m_vendorPreview )
+        {
+            html << wxS( "<br>" )
+                 << wxString::Format( _( "Kept in the project as %s when you place it." ),
+                                      EscapeHTML( m_vendorPreview->GetLibId().Format().wx_str() ) );
+        }
+
+        details->SetPage( html );
+    }
+}
+
+
+
+
+void PANEL_SYMBOL_CHOOSER::vendorChosen()
+{
+    if( vendorKey( m_vendorRow ).empty() )
+        return;
+
+    // Still on its way: place it when it lands
+    if( !m_vendorParts.count( vendorKey( m_vendorRow ) ) )
+    {
+        m_vendorAcceptWhenFetched = true;
+        return;
+    }
+
+    // Closed from the timer, as a library symbol is (see onSymbolChosen)
+    m_dbl_click_timer->StartOnce( PANEL_SYMBOL_CHOOSER::DBLCLICK_DELAY );
+}
+
+
+bool PANEL_SYMBOL_CHOOSER::AcceptVendorPart()
+{
+    if( m_vendorRow < 0 )
+        return true;
+
+    if( m_vendorLibId.IsValid() )
+        return true;
+
+    std::string key = vendorKey( m_vendorRow );
+
+    if( key.empty() )
+        return true;
+
+    auto it = m_vendorParts.find( key );
+
+    if( it == m_vendorParts.end() )
+    {
+        // OK before the drawings arrived: fetch them now
+        wxBusyCursor            busy;
+        const nlohmann::json&   hit = m_vendorResults[m_vendorRow];
+        wxString                server = COLLAB_SESSION::ServerUrl();
+        COLLAB_REST::ERROR_INFO error;
+
+        std::optional<nlohmann::json> part =
+                COLLAB_REST::GetPart( server, COLLAB_AUTH::StoredToken( server ),
+                                      wxString::FromUTF8( hit.value( "vendor", std::string() ) ),
+                                      wxString::FromUTF8( hit.value( "vendor_id", std::string() ) ),
+                                      m_vendorNickname, &error );
+
+        if( !part )
+        {
+            DisplayErrorMessage( this, _( "The vendor part could not be fetched." ),
+                                 COLLAB_REST::DescribeError( error ) );
+            return false;
+        }
+
+        it = m_vendorParts.emplace( key, *part ).first;
+    }
+
+    wxString error;
+    LIB_ID   id;
+
+    {
+        wxBusyCursor busy;
+        id = SCH_VENDOR_PARTS::Install( m_frame->Prj(), it->second, m_vendorNickname, error );
+    }
+
+    if( !id.IsValid() )
+    {
+        DisplayErrorMessage( this, _( "The vendor part could not be added to the project." ), error );
+        return false;
+    }
+
+    m_vendorLibId = id;
+
+    // Placed: first in the person's recent vendor parts, here and on the web
+    wxString server = COLLAB_SESSION::ServerUrl();
+    COLLAB_VENDOR_PARTS::RememberRecent( server, COLLAB_AUTH::StoredToken( server ), m_vendorResults[m_vendorRow] );
+
+    return true;
+}
+
+
+void PANEL_SYMBOL_CHOOSER::AcceptSelection()
+{
+    LIB_TREE_NODE*                     node = m_tree->GetCurrentTreeNode();
+    size_t                             group = 0;
+    const WORKSPACE_PARTS_SEARCH::ROW* row = workspaceRow( node, &group );
+
+    if( !row )
+    {
+        m_pickedPart.reset();
+
+        const LIB_TREE_NODE* library = node;
+
+        while( library && library->m_Type != LIB_TREE_NODE::TYPE::LIBRARY )
+            library = library->m_Parent;
+
+        // A recently used workspace part is placed as that part again
+        if( library && library->m_IsRecentlyUsedGroup )
+        {
+            if( auto it = m_recentParts.find( node->m_LibId.Format().wx_str() ); it != m_recentParts.end() )
+            {
+                m_pickedPart.emplace();
+                m_pickedPart->part = it->second.part;
+                m_pickedPart->revision_id = it->second.revision_id;
+                m_pickedSymbol = node->m_LibId;
+            }
+        }
+
+        m_acceptHandler();
+        return;
+    }
+
+    if( row->kind != WORKSPACE_PARTS_SEARCH::ROW_KIND::PART
+        || row->resolution != WORKSPACE_PARTS_SEARCH::RESOLUTION::RESOLVED || m_confirmTimer->IsRunning() )
+    {
+        return;
+    }
+
+    // Placed as searched unless the lookup below answers in time
+    m_pickedPart = row->part;
+    m_pickedSymbol = row->symbol;
+
+    const WORKSPACE_PARTS_SEARCH::ROW searched = *row;
+    const wxString                    source = m_workspaceParts->Groups()[group].source_name;
+
+    m_confirmTimer->StartOnce( WORKSPACE_CONFIRM_TIMEOUT_MS );
+    m_confirmOp = m_workspaceParts->Source( group )->Parts().Get(
+            searched.part.part, wxEmptyString,
+            [this, group, searched, source]( const MDW_RESULT& aResult, const MDW_PART_INFO& aPart )
+            {
+                m_confirmTimer->Stop();
+
+                if( aResult.IsOk() )
+                {
+                    LIB_ID symbol;
+
+                    if( resolveWorkspacePart( aPart, symbol ) == WORKSPACE_PARTS_SEARCH::RESOLUTION::RESOLVED )
+                    {
+                        acceptWorkspacePart( aPart, symbol );
+                        return;
+                    }
+
+                    m_pickedPart.reset();
+
+                    if( HTML_WINDOW* details = m_tree->GetDetailsCtrl() )
+                    {
+                        details->SetPage( workspacePartDetails(
+                                group, searched, _( "The part changed and its symbol is not available here." ) ) );
+                    }
+
+                    return;
+                }
+
+                switch( aResult.error )
+                {
+                case MDW_ERROR_CODE::CANCELLED:
+                    return;
+
+                case MDW_ERROR_CODE::ITEM_NOT_FOUND:
+                    m_pickedPart.reset();
+
+                    if( HTML_WINDOW* details = m_tree->GetDetailsCtrl() )
+                    {
+                        details->SetPage( workspacePartDetails(
+                                group, searched, wxString::Format( _( "This part is no longer in %s." ), source ) ) );
+                    }
+
+                    return;
+
+                default:
+                    m_frame->SetStatusText( wxString::Format( _( "Could not check %s with %s; placed as found." ),
+                                                              searched.text, source ) );
+                    acceptWorkspacePart( searched.part, searched.symbol );
+                    return;
+                }
+            } );
+}
+
+
+void PANEL_SYMBOL_CHOOSER::acceptWorkspacePart( const MDW_PART_INFO& aPart, const LIB_ID& aSymbol )
+{
+    m_confirmTimer->Stop();
+
+    const wxString searched = m_pickedPart ? footprintHint( *m_pickedPart ) : wxString();
+    const wxString confirmed = footprintHint( aPart );
+
+    // The searched revision chose the footprint unless the user picked another, so a newer one may replace it
+    if( confirmed != searched )
+    {
+        auto edit = std::find_if( m_field_edits.begin(), m_field_edits.end(),
+                                  []( const std::pair<FIELD_T, wxString>& aEdit )
+                                  {
+                                      return aEdit.first == FIELD_T::FOOTPRINT;
+                                  } );
+
+        if( edit == m_field_edits.end() || edit->second == searched )
+        {
+            if( edit != m_field_edits.end() )
+                m_field_edits.erase( edit );
+
+            if( !confirmed.IsEmpty() )
+                m_field_edits.emplace_back( FIELD_T::FOOTPRINT, confirmed );
+        }
+    }
+
+    updateBodyStyleChoice( m_frame->GetLibSymbol( aSymbol ) );
+
+    m_pickedPart = aPart;
+    m_pickedSymbol = aSymbol;
+    m_acceptHandler();
+}
+
+
+void PANEL_SYMBOL_CHOOSER::refillWorkspaceGroup( size_t aGroup )
+{
+    if( !m_tree || aGroup >= m_workspaceGroups.size() )
+        return;
+
+    std::erase_if( m_workspaceRows,
+                   [aGroup]( const auto& aEntry )
+                   {
+                       return aEntry.second.first == aGroup;
+                   } );
+
+    const std::vector<WORKSPACE_PARTS_SEARCH::ROW>& rows = m_workspaceParts->Groups()[aGroup].rows;
+
+    m_tree->RefillGroup( *m_workspaceGroups[aGroup],
+                         [&]( LIB_TREE_NODE_LIBRARY& aNode )
+                         {
+                             for( size_t ii = 0; ii < rows.size(); ++ii )
+                             {
+                                 const WORKSPACE_PARTS_SEARCH::ROW& row = rows[ii];
+                                 WORKSPACE_ROW_ITEM                 item( row );
+                                 LIB_TREE_NODE_ITEM&                node = aNode.AddItem( &item );
+                                 bool resolved = row.resolution == WORKSPACE_PARTS_SEARCH::RESOLUTION::RESOLVED;
+
+                                 // The node names its library after the item, but a part names its symbol
+                                 node.m_LibId = resolved ? row.symbol : LIB_ID();
+                                 node.m_Unavailable =
+                                         row.kind == WORKSPACE_PARTS_SEARCH::ROW_KIND::STATUS
+                                         || ( row.kind == WORKSPACE_PARTS_SEARCH::ROW_KIND::PART && !resolved );
+
+                                 m_workspaceRows[&node] = { aGroup, ii };
+                             }
+                         } );
+}
+
+
+const WORKSPACE_PARTS_SEARCH::ROW* PANEL_SYMBOL_CHOOSER::workspaceRow( const LIB_TREE_NODE* aNode,
+                                                                       size_t*              aGroup ) const
+{
+    auto it = aNode ? m_workspaceRows.find( aNode ) : m_workspaceRows.end();
+
+    if( it == m_workspaceRows.end() )
+        return nullptr;
+
+    const std::vector<WORKSPACE_PARTS_SEARCH::GROUP>& groups = m_workspaceParts->Groups();
+    auto [group, row] = it->second;
+
+    if( group >= groups.size() || row >= groups[group].rows.size() )
+        return nullptr;
+
+    if( aGroup )
+        *aGroup = group;
+
+    return &groups[group].rows[row];
+}
+
+
+WORKSPACE_PARTS_SEARCH::RESOLUTION PANEL_SYMBOL_CHOOSER::resolveWorkspacePart( const MDW_PART_INFO& aPart,
+                                                                               LIB_ID&              aSymbol ) const
+{
+    const MDW_PART_MEMBER* member = findMember( aPart, MDW_MEMBER_KIND::SYMBOL );
+
+    if( !member )
+        return WORKSPACE_PARTS_SEARCH::RESOLUTION::NO_SYMBOL;
+
+    if( member->member.item_id.IsEmpty() )
+        return WORKSPACE_PARTS_SEARCH::RESOLUTION::UNRESOLVED;
+
+    // The item id finds the member in the local copies, which know the nickname this computer registered it under
+    std::optional<LIB_ID> id = MDW_LIBRARY_SOURCES::Get().LocalLibId( MDW_LIBRARY_TYPE::SYMBOL, member->member );
+    SYMBOL_LIBRARY_ADAPTER* libs = PROJECT_SCH::SymbolLibAdapter( &m_frame->Prj() );
+
+    if( !id || !id->IsValid() || !libs->HasLibrary( id->GetLibNickname(), true ) || !m_frame->GetLibSymbol( *id ) )
+        return WORKSPACE_PARTS_SEARCH::RESOLUTION::NOT_SET_UP;
+
+    aSymbol = *id;
+    return WORKSPACE_PARTS_SEARCH::RESOLUTION::RESOLVED;
+}
+
+
+wxString PANEL_SYMBOL_CHOOSER::workspacePartDetails( size_t aGroup, const WORKSPACE_PARTS_SEARCH::ROW& aRow,
+                                                     const wxString& aNote ) const
+{
+    const MDW_PART_INFO&   part = aRow.part;
+    const wxString&        source = m_workspaceParts->Groups()[aGroup].source_name;
+    const MDW_PART_MEMBER* symbol = findMember( part, MDW_MEMBER_KIND::SYMBOL );
+
+    wxString html = wxS( "<b>" ) + EscapeHTML( aRow.text ) + wxS( "</b>" );
+
+    if( !part.description.IsEmpty() )
+        html << wxS( "<br>" ) << EscapeHTML( part.description );
+
+    auto line =
+            [&]( const wxString& aLabel, const wxString& aValue )
+            {
+                if( !aValue.IsEmpty() )
+                {
+                    html << wxS( "<tr><td>" ) << EscapeHTML( aLabel ) << wxS( "</td><td>" ) << EscapeHTML( aValue )
+                         << wxS( "</td></tr>" );
+                }
+            };
+
+    html << wxS( "<table>" );
+    line( _( "Revision" ), part.revision_label );
+    line( _( "State" ), lifecycleText( part ) );
+    line( _( "Source" ), source );
+    line( _( "Symbol" ), symbol ? symbol->member.path_hint : wxString() );
+    line( _( "Footprint" ), footprintHint( part ) );
+    html << wxS( "</table>" );
+
+    if( aRow.resolution == WORKSPACE_PARTS_SEARCH::RESOLUTION::NOT_SET_UP )
+    {
+        html << wxS( "<p><i>" )
+             << _( "The library for this part is not set up on this computer, or its copy does not hold the part "
+                   "yet. Updating the library may bring it." )
+             << wxS( "</i></p>" );
+    }
+    else if( aRow.resolution == WORKSPACE_PARTS_SEARCH::RESOLUTION::NO_SYMBOL )
+        html << wxS( "<p><i>" ) << _( "This part has no KiCad symbol." ) << wxS( "</i></p>" );
+    else if( aRow.resolution == WORKSPACE_PARTS_SEARCH::RESOLUTION::UNRESOLVED && symbol )
+    {
+        html << wxS( "<p><i>" )
+             << EscapeHTML( wxString::Format( _( "%s names symbol %s, which none of its libraries holds." ), source,
+                                              symbol->member.path_hint ) )
+             << wxS( "</i></p>" );
+    }
+
+    if( !aNote.IsEmpty() )
+        html << wxS( "<p><b>" ) << EscapeHTML( aNote ) << wxS( "</b></p>" );
+
+    if( !part.url.IsEmpty() )
+    {
+        html << wxS( "<p><a href=\"" ) << EscapeHTML( part.url ) << wxS( "\">" )
+             << EscapeHTML( wxString::Format( _( "Open in %s" ), source ) ) << wxS( "</a></p>" );
+    }
+
+    return html;
 }

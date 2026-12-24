@@ -23,6 +23,8 @@
 import { atomText, serialize } from "./export";
 import { QUOTED, cloneNode, isList, kid, kids, parse, str, uuidOf } from "./sexpr";
 import { prettify } from "./prettify";
+import { upgradeLegacyNode } from "./legacy";
+import { GENERATOR, GENERATOR_VERSION, SEXPR_FOOTPRINT_LIB_FILE_VERSION, SEXPR_FOOTPRINT_LIB_HEADER_VERSION, minimumFileFormatVersion } from "./format-version";
 import type { Doc, Item, SAtom } from "./types";
 
 /** File token -> the board token the item carries in the editor. */
@@ -35,11 +37,11 @@ export const BOARD_TO_FP: Record<string, string> = Object.fromEntries(Object.ent
 
 /** Kinds a footprint document holds as items (beside the board kinds the aliases map onto). */
 export const FP_KINDS = new Set(["property", "gr_line", "gr_rect", "gr_circle", "gr_arc", "gr_poly", "gr_curve", "gr_ellipse", "gr_ellipse_arc", "gr_text", "gr_text_box",
-  "fp_text", "pad", "zone", "group", "dimension", "image", "table", "point", "barcode"]);
+  "fp_text", "pad", "zone", "group", "dimension", "image", "table", "point", "barcode", "constraint"]);
 
 /** The tokens of (footprint …) that are owned children (items), as written in a file. */
 const OWNED_FILE_TOKENS = new Set(["property", "fp_text", "fp_text_box", "fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve", "fp_ellipse", "fp_ellipse_arc",
-  "pad", "zone", "group", "dimension", "image", "table", "point", "barcode"]);
+  "pad", "zone", "group", "dimension", "image", "table", "point", "barcode", "constraint"]);
 
 /** (property ki_fp_filters "…") is a footprint attribute written as a property, not a field. */
 const isFieldNode = (n: SNode): boolean => n[0] === "property" ? typeof n[2] === "string" && n[1] !== "ki_fp_filters" : n[0] === "fp_text" && (n[1] === "reference" || n[1] === "value");
@@ -175,6 +177,27 @@ export interface FpDocState {
   headerSig: string;
   /** ids in file order */
   order: string[];
+  /** the file had the (kicad_footprint_lib (version …) … (footprint …)) header */
+  lib?: boolean;
+}
+
+/**
+ * A (kicad_footprint_lib (version V) (generator …) (generator_version …) (footprint …)) file (PCB_IO_KICAD_SEXPR_PARSER
+ * case T_kicad_footprint_lib): the footprint, with the header's (version) put inside it as a bare file has it, so the
+ * readers of a footprint node see the version.  Any other tree as it is.
+ */
+export function unwrapFootprintLib(tree: SNode): SNode {
+  if (!isList(tree) || tree[0] !== "kicad_footprint_lib") return tree;
+  const fp = kid(tree, "footprint"); if (!fp) return tree;
+  const v = kid(tree, "version"); if (v && !kid(fp, "version")) fp.splice(2, 0, ["version", v[1]]);
+  return fp;
+}
+/** The (footprint …) of a (kicad_footprint_lib …) file and its text, and the header's version; null for a bare file. */
+function libFileFootprint(tree: SNode, text: string): { tree: SNode; text: string; version: number } | null {
+  if (!isList(tree) || tree[0] !== "kicad_footprint_lib") return null;
+  const j = tree.findIndex((c, i) => i > 0 && isList(c) && c[0] === "footprint"); if (j < 0) throw new Error("not a footprint");
+  const sp = childSpans(text)[j]; const v = kid(tree, "version");
+  return { tree: tree[j] as SNode, text: sp ? text.slice(sp[0], sp[1]) : serialize(tree[j]), version: v ? Number(v[1]) || 0 : 0 };
 }
 
 type FpDoc = Doc;
@@ -195,13 +218,16 @@ const LAYER_IDS: Record<string, number> = { "F.Cu": 0, "B.Cu": 2, "In1.Cu": 4, "
  * Fill `doc` (a fresh pcb Doc) from a .kicad_mod tree.  `addItem` is the document's own (doc.ts), passed in so this
  * module does not import doc.ts.
  */
-export function loadFootprintDoc(doc: Doc, tree: SNode, text: string, addItem: (doc: Doc, node: SNode, id?: string) => Item | null): void {
+export function loadFootprintDoc(doc: Doc, tree: SNode, source: string, addItem: (doc: Doc, node: SNode, id?: string) => Item | null): void {
   const d = doc as FpDoc;
   d.fpEditor = true;
+  const wrapped = libFileFootprint(tree, source); let text = source;
+  if (wrapped) { tree = wrapped.tree; text = wrapped.text; }
   const spans = childSpans(text);
   const header: SNode = [tree[0], tree[1]];
   const hq = QUOTED.get(tree); if (hq) QUOTED.set(header, hq & 3);
-  const st: FpDocState = { fp: header, source: text, headerSrc: new Map(), itemSrc: new Map(), headerSig: "", order: [] };
+  const st: FpDocState = { fp: header, source, headerSrc: new Map(), itemSrc: new Map(), headerSig: "", order: [], lib: !!wrapped };
+  if (wrapped) d.version = wrapped.version;
   d.fpState = st;
   for (const [name, type] of FP_EDITOR_LAYERS) { d.layers.set(name, { id: LAYER_IDS[name] ?? 0, type, userName: "" }); if (type === "signal") d.copper.push(name); }
   const seen = new Map<string, number>();
@@ -257,6 +283,7 @@ function itemRank(kind: string): number {
   if (kind === "pad") return 32;
   if (kind === "zone") return 33;
   if (kind === "group") return 34;
+  if (kind === "constraint") return 35;   // format( FOOTPRINT ) writes the constraints after the items they reference
   return 30;   // shapes, texts, text boxes, dimensions, tables, images, barcodes: FOOTPRINT::GraphicalItems
 }
 
@@ -411,7 +438,15 @@ export function footprintModified(doc: Doc): boolean {
 }
 
 /** The .kicad_mod text of the document. */
-export function serializeFootprintDoc(doc: Doc): string {
+export function serializeFootprintDoc(doc: Doc): string { return writeFootprint(doc, null); }
+/**
+ * What PCB_IO_KICAD_SEXPR_PARSER reads differently in a footprint file below a version: the old overbar notation, a
+ * custom pad's spoke angle, a zero local override, the bold text width ([version, whether that version itself reads
+ * the old way]).  A save that raises the stamp across one writes every item from what was read (`up`: in the new
+ * form), not from its stored text.
+ */
+const FP_LEGACY_READINGS: [number, boolean][] = [[20210606, false], [20211014, true], [20240201, true], [20260826, false]];
+function writeFootprint(doc: Doc, up: ((n: SNode) => SNode) | null): string {
   const d = doc as FpDoc; const st = d.fpState;
   if (!st) throw new Error("not a footprint document");
   if (!footprintModified(doc)) return st.source;
@@ -430,23 +465,42 @@ export function serializeFootprintDoc(doc: Doc): string {
     const s = st.itemSrc.get(w.it.id); let text: string;
     if (w.c.derived) {
       const k = seen.get(w.c.sig) || 0;
-      if (derivedUuid(k, w.c.sig) === w.it.id) { seen.set(w.c.sig, k + 1); text = s && s.sig === w.c.sig ? s.text : w.c.sig; }
-      else { const f = cloneNode(w.c.file); f.push(["uuid", w.it.id]); text = serialize(f); }
-    } else text = s && s.sig === w.c.sig ? s.text : w.c.sig;
+      if (derivedUuid(k, w.c.sig) === w.it.id) { seen.set(w.c.sig, k + 1); text = up ? serialize(up(w.c.file)) : s && s.sig === w.c.sig ? s.text : w.c.sig; }
+      else { const f = cloneNode(up ? up(w.c.file) : w.c.file); f.push(["uuid", w.it.id]); text = serialize(f); }
+    } else text = up ? serialize(up(w.c.file)) : s && s.sig === w.c.sig ? s.text : w.c.sig;
     parts.push({ rank: w.rank, seq: seq++, text });
   }
   parts.sort((a, b) => a.rank - b.rank || a.seq - b.seq);
   const q = QUOTED.get(st.fp) || 0;
   const head = "(" + str(st.fp[0]) + " " + atomText(st.fp[1], st.fp[0] === "footprint" || (q & 2) === 2);   // KiCad quotes the name; a (module …) kept it bare
-  return prettify(head + (parts.length ? " " + parts.map((p) => p.text).join(" ") : "") + ")");
+  // FP_CACHE::Save: the stamp is written afresh.  A file read without the (kicad_footprint_lib …) header at a version
+  // before SEXPR_FOOTPRINT_LIB_HEADER_VERSION stays bare at that version, raised only as far as its body needs;
+  // anything else (a new footprint, a file that had the header, a body nothing older holds) is FormatFootprintLibFile
+  const STAMP = new Set(["version", "generator", "generator_version"]);
+  const body = parts.filter((p) => !STAMP.has(/^\(([^\s()]+)/.exec(p.text)?.[1] || "")).map((p) => p.text);
+  const inner = head + (body.length ? " " + body.join(" ") : "") + ")";
+  const loaded = (d.version || 0) >= SEXPR_FOOTPRINT_LIB_FILE_VERSION ? 0 : d.version || 0;
+  // the version written; raised across a reading boundary, the items are written again in their new form
+  const again = (to: number): string | null => (!up && loaded > 0 && to > loaded && FP_LEGACY_READINGS.some(([v, incl]) => (incl ? loaded <= v && to > v : loaded < v && to >= v))
+    ? writeFootprint(doc, (n) => upgradeLegacyNode(n, true, loaded, to)) : null);
+  const libFile = (): string => again(SEXPR_FOOTPRINT_LIB_FILE_VERSION) ?? prettify(`(kicad_footprint_lib (version ${SEXPR_FOOTPRINT_LIB_FILE_VERSION}) (generator "${GENERATOR.fplib}") (generator_version "${GENERATOR_VERSION}") ${inner})`);
+  if (st.lib || loaded === 0 || loaded >= SEXPR_FOOTPRINT_LIB_HEADER_VERSION) return libFile();
+  let need = minimumFileFormatVersion(inner, "pcb").version;
+  const ht = kid(st.fp, "height"); if (need < 20261017 && ht && Number(ht[1])) need = 20261017;   // (height …) is an older token elsewhere
+  if (need >= SEXPR_FOOTPRINT_LIB_HEADER_VERSION) return libFile();
+  { const t = again(Math.max(loaded, need)); if (t !== null) return t; }
+  const stamp = `(version ${Math.max(loaded, need)}) (generator "${GENERATOR.pcb}") (generator_version "${GENERATOR_VERSION}")`;
+  return prettify(head + " " + stamp + (body.length ? " " + body.join(" ") : "") + ")");
 }
 
 /** After a save: what was written is the new baseline (no '*'). */
 export function markFootprintSaved(doc: Doc, text: string): void {
   const d = doc as FpDoc; const st = d.fpState; if (!st) return;
-  const tree = parse(text); if (!tree) return;
+  const source = text; let tree = parse(text); if (!tree) return;
+  const wrapped = libFileFootprint(tree, text); if (wrapped) { tree = wrapped.tree; text = wrapped.text; }
+  st.lib = !!wrapped; { const v = wrapped ? wrapped.version : Number((kid(tree, "version") || [])[1]) || 0; if (v) d.version = v; }
   const spans = childSpans(text);
-  st.source = text; st.headerSrc = new Map(); st.itemSrc = new Map(); st.order = [];
+  st.source = source; st.headerSrc = new Map(); st.itemSrc = new Map(); st.order = [];
   // re-key the sources by the parsed children: the header nodes are matched by their text, the items by id
   const headerBySig = new Map<string, SNode[]>();
   for (const c of st.fp.slice(2)) if (isList(c)) { const k = serialize(c); const l = headerBySig.get(k) || []; l.push(c); headerBySig.set(k, l); }
@@ -504,5 +558,5 @@ export function footprintDocUrl(fields: Record<string, string>, descr: string): 
   return url || null;
 }
 
-export const footprintDocApi = { footprintDocUrl, serializeFootprintDoc, footprintModified, markFootprintSaved, footprintHeaderSexpr, footprintName, footprintFields, footprintNode,
+export const footprintDocApi = { footprintDocUrl, unwrapFootprintLib, serializeFootprintDoc, footprintModified, markFootprintSaved, footprintHeaderSexpr, footprintName, footprintFields, footprintNode,
   toFileNode, toBoardNode, fpItemKind, fieldName, fieldText, isMandatoryField, cmpPads, cmpDrawings, strNumCmp, layerOrdinal, isOwnedFileNode, headerKids, derivedUuid, applyFootprintHeader, prettify, FP_EDITOR_LAYERS, FP_TO_BOARD, BOARD_TO_FP };

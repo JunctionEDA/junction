@@ -9,9 +9,12 @@
 import type { Plain, ProjectEdit } from "../../canvas/project-file";
 import type { BoardHeader, DrillProfile, LayerRow } from "../../canvas/board-setup";
 import { BS } from "./canvas";
-import { E } from "../state";
+import { prototypeZoneFill, setPrototypeZoneFill } from "./zonefill";
 import { popupMenu } from "../../dialogs/dom";
 import { zstdDecompress } from "../../dialogs/zstd";
+import { TuningProfileCalculator, defaultStackup, newTrackRowLayers, stackupFromLayers, type StackupItem, type TrackRow } from "./tuning-profile-calc";
+import { embeddedFilesPanel } from "./fp-3d-panel";
+import { decodeEmbedded, embeddedFileNames, embeddedFileNode, fileData } from "../../library/embedded-file";
 import { box, checkField, form, grid, gridButtons, h, iconButton, bitmapButton, staticBitmap, lenField, note, numField, openDialog, put, selectField, spinField, textEntryBox, textField, unitLabel, unitName, fmtLen, errorMessage, type CellValue, type Field } from "./ui";
 
 type Obj = { [key: string]: Plain };
@@ -30,8 +33,16 @@ export interface SetupCtx {
   layerRows(): LayerRow[];
   /** the board-file edit of the Drill Chart page */
   setDrillProfile(p: DrillProfile | null): void;
+  /** the board-file edit of the Zones page's hatch offsets: the (zone_defaults …) text, null to drop it */
+  setZoneDefaults(text: string | null): void;
   /** the full text of the board file, for the embedded files */
   boardText: string;
+  /** the board's (embedded_files …) and Embed fonts as they stand now (the open board's), over boardText's */
+  embedded?: { files: SNode | null; fonts: boolean };
+  /** BOARD::GetFonts() as the font files to embed */
+  boardFonts?(): Promise<{ name: string; bytes: Uint8Array }[]>;
+  /** the Embedded Files page's edit, read when OK applies */
+  setEmbeddedFiles?(get: () => BoardEmbeddedEdit | null): void;
   /** PANEL_ASSIGN_COMPONENT_CLASSES' m_selectionRefs: the references of the footprints selected on the board, sorted */
   selectionRefs(): string[];
   /**
@@ -133,8 +144,32 @@ export function zonesPage(ctx: SetupCtx) {
       smoothLevel: numOr(z.hatch_smoothing_level, 0), smoothValue: numOr(z.hatch_smoothing_value, 0.1), cornerSmoothing: numOr(z.corner_smoothing, 0), cornerRadius: numOr(z.corner_radius, 0), islands: numOr(z.remove_islands, 0), islandArea: numOr(z.min_island_area, 10) };
     const ro = ctx.roPro;
     const panel = zoneSettingsPanel(v, ro);
-    put(el, box("Default Properties for New Zones", panel.el));
+    // PANEL_SETUP_ZONE_HATCH_OFFSETS: an X / Y offset per enabled copper layer (BOARD_DESIGN_SETTINGS::m_ZoneLayerProperties,
+    // (setup (zone_defaults …)) in the board file), and the project's local "Use solid fills for hatched zones"
+    const zd = ctx.header && ctx.header.setup ? (ctx.header.setup as SNode[]).find((c) => Array.isArray(c) && c[0] === "zone_defaults") as SNode | undefined : undefined;
+    const had = new Map<string, [number, number]>();
+    if (zd) for (const pr of zd.slice(1)) {
+      if (!Array.isArray(pr) || pr[0] !== "property") continue;
+      const l = (pr as SNode[]).find((c) => Array.isArray(c) && c[0] === "layer") as SNode | undefined, hp = (pr as SNode[]).find((c) => Array.isArray(c) && c[0] === "hatch_position") as SNode | undefined;
+      const xy = hp ? (hp as SNode[]).find((c) => Array.isArray(c) && c[0] === "xy") as SNode | undefined : undefined;
+      if (l && xy) had.set(String(l[1]), [Number(xy[1]) || 0, Number(xy[2]) || 0]);
+    }
+    const cu = ctx.layerRows().filter((r) => r.copper);   // LSET::AllCuMask().UIOrder() of the enabled layers
+    const offRows: Record<string, CellValue>[] = cu.map((r) => { const o = had.get(r.name) || [0, 0]; return { layer: r.userName || r.name, name: r.name, id: r.id, x: o[0], y: o[1] }; });
+    const offGrid = grid([{ label: "Layer", key: "layer", type: "ro" }, { label: "X Offset", key: "x", type: "len" }, { label: "Y Offset", key: "y", type: "len" }], offRows, { ro: ctx.roBoard, height: "220px", key: "hatchOffsets" });
+    const proto = checkField(prototypeZoneFill(), "Use solid fills for hatched zones", { key: "prototypeZoneFills" });
+    proto.input.title = "Prototype zone fill mode fills hatched zones as solid to improve performance on large boards. This local setting takes effect the next time zones are filled.";
+    put(el, box("Default Properties for New Zones", panel.el), box("Zone Hatched Fill Offsets", h("div", null, offGrid.el, h("div", { style: "margin-top:8px" }, proto.el))));
     ctx.register("Zones", () => {
+      // TransferDataFromWindow: the local setting, then every row into m_ZoneLayerProperties (an offset once one is set)
+      setPrototypeZoneFill(proto.get());
+      if (!ctx.roBoard) {
+        const set = offGrid.rows().filter((r) => had.has(String(r.name)) || Number(r.x) || Number(r.y)).sort((a, b) => Number(a.id) - Number(b.id));
+        const mm = (v: CellValue): string => String(+(Number(v) || 0).toFixed(6));
+        const text = `(zone_defaults${set.map((r) => ` (property (layer "${r.name}") (hatch_position (xy ${mm(r.x)} ${mm(r.y)})))`).join("")})`;
+        const old = zd ? `(zone_defaults${[...had.entries()].map(([l, o]) => ` (property (layer "${l}") (hatch_position (xy ${mm(o[0])} ${mm(o[1])})))`).join("")})` : null;
+        if (text !== old) ctx.setZoneDefaults(text);
+      }
       const n = panel.get(), P = [...DS, "defaults", "zones"];
       const m: [string, number, boolean?][] = [["min_clearance", n.clearance], ["min_thickness", n.minWidth], ["pad_connection", n.padConnection, true], ["thermal_relief_gap", n.thermalGap], ["thermal_relief_spoke_width", n.spokeWidth],
         ["border_display_style", n.outline, true], ["border_hatch_pitch", n.hatchPitch], ["fill_mode", n.fillMode, true], ["hatch_orientation", n.hatchOrientation], ["hatch_thickness", n.hatchWidth], ["hatch_gap", n.hatchGap],
@@ -227,9 +262,21 @@ export function tuningPatternsPage(ctx: SetupCtx) {
 // ------------------------------------------------------------ Design Rules > Tuning Profiles
 const PS_PER_CM = (iu: number): number => +(iu / 1e6 * 10).toFixed(6);
 const IU_FROM_PS_PER_CM = (v: number): number => Math.round(v / 10 * 1e6);
+/** BOARD::GetStackupOrDefault's list: the board's (stackup …), else BuildDefaultStackupList for its layers and thickness. */
+function boardStackupOrDefault(ctx: SetupCtx): StackupItem[] {
+  const hd = ctx.header; if (!hd) return [];
+  const layers = BS().stackupLayers(hd.setup);
+  if (layers.length) return stackupFromLayers(layers);
+  const rows = BS().layerRows(hd.layers).filter((r) => r.enabled);
+  const t = (hd.general || []).find((c): c is SNode => Array.isArray(c) && c[0] === "thickness");
+  const thick = t ? Number(t[1]) : 1.6;
+  return defaultStackup(rows.map((r) => r.name), rows.filter((r) => r.copper).length, isFinite(thick) ? thick : 1.6);
+}
 export function tuningProfilesPage(ctx: SetupCtx) {
   return (el: HTMLElement): void => {
     const ro = ctx.roPro;
+    // one PANEL_SETUP_TUNING_PROFILE_INFO per profile: its calculators keep their parameters between calculations
+    const calcs = new WeakMap<Obj, TuningProfileCalculator>();
     const profiles: Obj[] = arr(obj(ctx.pro.tuning_profiles).tuning_profiles_impedance_geometric).map((p) => JSON.parse(JSON.stringify(obj(p))) as Obj);
     const bar = h("div", { class: "pd-tabs" }), host = h("div");
     let cur = -1;
@@ -247,15 +294,34 @@ export function tuningProfilesPage(ctx: SetupCtx) {
       const td = checkField(boolOr(p.enable_time_domain_tuning, false), "Enable time domain tuning", { ro, key: "timeDomain" }), mask = checkField(boolOr(p.model_solder_mask, false), "Model solder mask", { ro, key: "modelMask" });
       const bridge = numField(PS_PER_CM(numOr(p.net_chain_bridge_prop_delay, 0)), { ro, key: "bridgeDelay" }), via = numField(PS_PER_CM(numOr(p.via_prop_delay, 0)), { ro, key: "viaDelay" });
       const layers: Record<string, CellValue>[] = arr(p.layer_entries).map(obj).map((l) => ({ signal: strOr(l.signal_layer, "F.Cu"), top: strOr(l.top_reference_layer, ""), bottom: strOr(l.bottom_reference_layer, ""), width: numOr(l.width, 0) / 1e6, gap: numOr(l.diff_pair_gap, 0) / 1e6, delay: PS_PER_CM(numOr(l.delay, 0)) }));
-      const lopts: [string, string][] = [["", ""], ...cu().map((n): [string, string] => [n, n])];
-      const gl = grid([{ label: "Signal Layer", key: "signal", type: "select", options: lopts }, { label: "Top Reference", key: "top", type: "select", options: lopts }, { label: "Bottom Reference", key: "bottom", type: "select", options: lopts },
-        { label: "Track Width", key: "width", type: "len" }, { label: "Diff Pair Gap", key: "gap", type: "len" }, { label: "Unit Delay", key: "delay", type: "num" }], layers, { ro, height: "150px" });
+      const lopts: [string, string][] = [["", "<None>"], ...cu().map((n): [string, string] => [n, n])];
+      // calculateTrackParametersForCell: the cell's button (GRID_CELL_RUN_FUNCTION_EDITOR) works the column out
+      // from the target impedance, frequency and the board stackup between the row's signal and reference layers
+      const calc = (col: "width" | "gap" | "delay") => (row: Record<string, CellValue>): void => {
+        let c = calcs.get(p); if (!c) { c = new TuningProfileCalculator(); calcs.set(p, c); }
+        const tr: TrackRow = { signal: String(row.signal), top: String(row.top), bottom: String(row.bottom), width: Number(row.width), gap: Number(row.gap) };
+        const f = freq.get() * freqU.get();
+        const out = c.calculateTrackParametersForCell(tr, col, { type: type.get(), targetImpedance: imp.get(), frequency: isFinite(f) ? f : 0, modelSolderMask: mask.get(), layerNames: cu(), stackup: boardStackupOrDefault(ctx) });
+        if (!out) return;
+        if ("error" in out) { errorMessage(out.error); return; }
+        if (out.width !== undefined) row.width = out.width / 1e6;
+        if (out.gap !== undefined) row.gap = out.gap / 1e6;
+        row.delay = PS_PER_CM(out.delay);
+        gl.refresh();
+      };
+      const runBtn = (col: "width" | "gap" | "delay") => ({ icon: "small_refresh", title: "", run: calc(col) });
+      const gl = grid([{ label: "Signal Layer", key: "signal", type: "select", options: lopts.slice(1) }, { label: "Top Reference", key: "top", type: "select", options: lopts }, { label: "Bottom Reference", key: "bottom", type: "select", options: lopts },
+        { label: "Track Width", key: "width", type: "len", button: runBtn("width") }, { label: "Diff Pair Gap", key: "gap", type: "len", button: runBtn("gap") }, { label: "Unit Delay", key: "delay", type: "num", button: runBtn("delay") }], layers, { ro, height: "150px" });
+      // onChangeProfileType: the gap column only shows for a differential profile
+      const showGap = (): void => { const g = gl.columns.find((c) => c.key === "gap"); if (g) { if (type.get() === 0) g.hidden = true; else delete g.hidden; } gl.refresh(); };
+      showGap(); type.input.addEventListener("change", showGap);
       const vias: Record<string, CellValue>[] = arr(p.via_overrides).map(obj).map((v) => ({ sf: strOr(v.signal_layer_from, ""), st: strOr(v.signal_layer_to, ""), vf: strOr(v.via_layer_from, ""), vt: strOr(v.via_layer_to, ""), delay: numOr(v.delay, 0) / 1e6 }));
-      const gv = grid([{ label: "Signal Layer From", key: "sf", type: "select", options: lopts }, { label: "Signal Layer To", key: "st", type: "select", options: lopts }, { label: "Via Layer From", key: "vf", type: "select", options: lopts }, { label: "Via Layer To", key: "vt", type: "select", options: lopts }, { label: "Delay", key: "delay", type: "num" }], vias, { ro, height: "110px" });
+      const vopts: [string, string][] = [["", ""], ...lopts.slice(1)];
+      const gv = grid([{ label: "Signal Layer From", key: "sf", type: "select", options: vopts }, { label: "Signal Layer To", key: "st", type: "select", options: vopts }, { label: "Via Layer From", key: "vf", type: "select", options: vopts }, { label: "Via Layer To", key: "vt", type: "select", options: vopts }, { label: "Delay", key: "delay", type: "num" }], vias, { ro, height: "110px" });
       const unitTxt = unitLabel("ps/cm");
       host.append(form([["Name:", name.el], ["Type:", type.el], ["Target impedance:", imp.el, unitLabel("ohms")], ["Frequency:", h("span", { class: "pd-inline" }, freq.el, freqU.el)]]), td.el, mask.el,
         box("Net Chain Bridge Propagation", form([["Global unit delay:", bridge.el, unitLabel("ps/cm")]])),
-        box("Track Propagation", gl.el, gridButtons(gl, () => ({ signal: cu()[0] || "F.Cu", top: "", bottom: "", width: NaN, gap: NaN, delay: NaN }), { ro })),
+        box("Track Propagation", gl.el, gridButtons(gl, () => { const rs = gl.rows(); return { ...newTrackRowLayers(cu(), rs.length ? String(rs[rs.length - 1].signal) : null), width: 0, gap: 0, delay: 0 }; }, { ro })),
         box("Via Propagation", form([["Global unit delay:", via.el, unitTxt]]), h("div", { class: "pd-lbl" }, "Via delay overrides:"), gv.el, gridButtons(gv, () => ({ sf: "", st: "", vf: "", vt: "", delay: NaN }), { ro })));
       name.input.addEventListener("change", () => { (bar.children[i] as HTMLElement).textContent = name.get() || "(unnamed)"; });
       commits.push(() => {
@@ -277,6 +343,12 @@ export function tuningProfilesPage(ctx: SetupCtx) {
       const names = profiles.map((p) => strOr(p.profile_name, "").trim());
       const i = names.findIndex((n, k) => !n || names.indexOf(n) !== k);
       if (i >= 0) { showProfile(i); return { msg: names[i] ? `Tuning profile name '${names[i]}' already in use.` : "Tuning profile must have a name.", ctrl: host.querySelector("[data-k=profileName]") as HTMLElement }; }
+      // ValidateProfile: one row per signal layer
+      for (let k = 0; k < profiles.length; k++) {
+        const seen = new Set<string>(), rows = arr(profiles[k].layer_entries).map(obj);
+        const dup = rows.findIndex((r) => { const l = strOr(r.signal_layer, ""); if (seen.has(l)) return true; seen.add(l); return false; });
+        if (dup >= 0) { showProfile(k); return { msg: "Duplicated signal layer configuration in tuning profile", ctrl: host.querySelector(".pd-grid") as HTMLElement, row: dup, col: 0 }; }
+      }
       return null;
     });
   };
@@ -373,16 +445,10 @@ export function componentClassesPage(ctx: SetupCtx) {
 }
 
 // ------------------------------------------------------------ Board Data > Embedded Files
-/** The (embedded_files (file (name ..) (data ..))) entries of the board file, by name, with their base64 data. */
-function boardEmbeddedFiles(text: string): { name: string; data: string }[] {
-  const at = text.indexOf("(embedded_files"); if (at < 0) return [];
-  let node: SNode | null = null;
-  try { node = (KiCadCanvas.parse(text.slice(at, sexprEnd(text, at))) as SNode) || null; } catch { node = null; }
-  if (!node) return [];
-  return (KiCadCanvas.kids(node, "file") as SNode[]).map((f) => {
-    const d = KiCadCanvas.kid(f, "data");
-    return { name: String((KiCadCanvas.kid(f, "name") || [])[1] ?? ""), data: d ? d.slice(1).map((x) => String(x)).join("").replace(/[|\s]/g, "") : "" };
-  }).filter((f) => f.name);
+/** The board file's (embedded_files …) node, or null. */
+function boardEmbeddedNode(text: string): SNode | null {
+  const at = text.indexOf("(embedded_files"); if (at < 0) return null;
+  try { return (KiCadCanvas.parse(text.slice(at, sexprEnd(text, at))) as SNode) || null; } catch { return null; }
 }
 /** End (exclusive) of the balanced list that starts at i. */
 function sexprEnd(s: string, i: number): number {
@@ -394,32 +460,25 @@ function sexprEnd(s: string, i: number): number {
   }
   return s.length;
 }
-/** EMBEDDED_FILES::DecompressAndDecode: base64, then the zstd frame. */
-function embeddedBytes(b64: string): Uint8Array | null {
-  try { const bin = atob(b64); const raw = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i); return zstdDecompress(raw); } catch { return null; }
-}
+/** What OK writes into the board's embedded files (PANEL_EMBEDDED_FILES::TransferDataFromWindow). */
+export interface BoardEmbeddedEdit { put: string[]; remove: string[]; fonts?: boolean }
+/**
+ * Board Data > Embedded Files: PANEL_EMBEDDED_FILES over the board's own files (the shared panel, fp-3d-panel.ts): add
+ * (with the Embedded File Conflict question), remove, Embed fonts (onFontEmbedClick over BOARD::GetFonts()), Export... and
+ * the grid's Copy Embedded Reference.  OK reads the edit through ctx.setEmbeddedFiles.
+ */
 export function embeddedFilesPage(ctx: SetupCtx) {
   return (el: HTMLElement): void => {
-    const all = boardEmbeddedFiles(ctx.boardText || "");
-    const files: Record<string, CellValue>[] = all.map((f) => ({ name: f.name, ref: "kicad-embed://" + f.name }));
-    const fonts = /\(embedded_fonts\s+yes\)/.test(ctx.boardText || "");
-    const g = grid([{ label: "Filename", key: "name", type: "ro" }, { label: "Embedded Reference", key: "ref", type: "ro" }], files, { height: "340px" });
-    const embed = checkField(fonts, "Embed fonts", { ro: true, key: "embedFonts", tip: "Store a copy of all fonts used" });
-    // PANEL_EMBEDDED_FILES::onExportFiles: the selected file, or every file, saved where the person chooses (a download here)
-    const exportFiles = (): void => {
-      const i = g.selected(), pick = i >= 0 && files[i] ? [String(files[i].name)] : files.map((f) => String(f.name));
-      for (const n of pick) {
-        const f = all.find((x) => x.name === n), bytes = f ? embeddedBytes(f.data) : null;
-        if (!bytes) { errorMessage(`Could not read the embedded file '${n}'.`); continue; }
-        const a = h("a", { href: URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/octet-stream" })), download: n }) as HTMLAnchorElement;
-        document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-      }
-    };
-    // m_browse_button "Add embedded file" draws BITMAPS::small_folder, m_delete_button small_trash
-    const add = bitmapButton("small_folder", "Add embedded file", () => undefined, { disabled: true, cls: "pd-iconbtn" }), del = iconButton("trash", "Remove embedded file", () => undefined, true);
-    const exp = h("button", { type: "button", class: "btn", "data-k": "efExport", disabled: !files.length, onclick: exportFiles }, "Export...");
-    put(el, g.el, h("div", { class: "pd-gridbar" }, add, del, h("span", { style: "flex:1" }), embed.el, exp), note("Files are embedded in the board file; adding and removing them is done in the desktop application."));
-    void E;
+    const st = ctx.embedded || { files: boardEmbeddedNode(ctx.boardText || ""), fonts: /\(embedded_fonts\s+yes\)/.test(ctx.boardText || "") };
+    const ro = ctx.roBoard;
+    const embed = checkField(st.fonts, "Embed fonts", { ro, key: "embedFonts", tip: "Store a copy of all fonts used" });
+    const panel = embeddedFilesPanel({ names: embeddedFileNames(st.files), ro, bytes: (n) => decodeEmbedded(fileData(embeddedFileNode(st.files, n))), embedFonts: embed, fonts: ctx.boardFonts, height: "340px" });
+    put(el, panel.el);
+    if (ctx.setEmbeddedFiles) ctx.setEmbeddedFiles(() => {
+      const putFiles = panel.added().map((a) => a.sexpr), remove = panel.removed(), fonts = embed.get();
+      if (!putFiles.length && !remove.length && fonts === st.fonts) return null;
+      return fonts === st.fonts ? { put: putFiles, remove } : { put: putFiles, remove, fonts };
+    });
   };
 }
 

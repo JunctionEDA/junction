@@ -120,6 +120,10 @@ DRC_ITEM DRC_ITEM::tracksCrossing( DRCE_TRACKS_CROSSING,
         _HKI( "Tracks crossing" ),
         wxT( "tracks_crossing" ) );
 
+DRC_ITEM DRC_ITEM::trackSelfCrossing( DRCE_TRACK_SELF_CROSSING,
+        _HKI( "Track crosses another track of its own net" ),
+        wxT( "track_self_crossing" ) );
+
 DRC_ITEM DRC_ITEM::edgeClearance( DRCE_EDGE_CLEARANCE,
         _HKI( "Board edge clearance violation" ),
         wxT( "copper_edge_clearance" ) );
@@ -409,6 +413,7 @@ std::vector<std::reference_wrapper<RC_ITEM>> DRC_ITEM::allItemTypes( {
         DRC_ITEM::heading_electrical,
         DRC_ITEM::shortingItems,
         DRC_ITEM::tracksCrossing,
+        DRC_ITEM::trackSelfCrossing,
         DRC_ITEM::clearance,
         DRC_ITEM::creepage,
         DRC_ITEM::viaDangling,
@@ -513,6 +518,7 @@ std::shared_ptr<DRC_ITEM> DRC_ITEM::Create( int aErrorCode )
     case DRCE_CLEARANCE:                     return std::make_shared<DRC_ITEM>( clearance );
     case DRCE_CREEPAGE:                      return std::make_shared<DRC_ITEM>( creepage );
     case DRCE_TRACKS_CROSSING:               return std::make_shared<DRC_ITEM>( tracksCrossing );
+    case DRCE_TRACK_SELF_CROSSING:           return std::make_shared<DRC_ITEM>( trackSelfCrossing );
     case DRCE_EDGE_CLEARANCE:                return std::make_shared<DRC_ITEM>( edgeClearance );
     case DRCE_COPPER_OUTSIDE_BOARD:          return std::make_shared<DRC_ITEM>( copperOutsideBoard );
     case DRCE_ISOLATED_COPPER:               return std::make_shared<DRC_ITEM>( isolatedCopper );

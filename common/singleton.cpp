@@ -20,7 +20,9 @@
 #include <singleton.h>
 #include <advanced_config.h>
 #include <bs_thread_pool.hpp>
+#ifndef __EMSCRIPTEN__
 #include <kicad_gl/gl_context_mgr.h>
+#endif
 #include <thread_pool.h>
 
 
@@ -51,12 +53,14 @@ void KICAD_SINGLETON::Shutdown()
         InvalidateKiCadThreadPool();
     }
 
+#ifndef __EMSCRIPTEN__
     if( m_GLContextManager )
     {
         m_GLContextManager->DeleteAll();
         delete m_GLContextManager;
         m_GLContextManager = nullptr;
     }
+#endif
 }
 
 
@@ -68,9 +72,13 @@ void KICAD_SINGLETON::Init()
                                                  []
                                                  {
                                                      // Reduce worker threadpriority to reduce lag in main (UI) thread
+#ifndef __EMSCRIPTEN__
                                                      BS::this_thread::set_os_thread_priority(
                                                              BS::os_thread_priority::below_normal );
+#endif
                                                  } );
 
+#ifndef __EMSCRIPTEN__
     m_GLContextManager = new GL_CONTEXT_MANAGER();
+#endif
 }

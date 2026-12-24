@@ -36,8 +36,12 @@ const PATHS: Record<string, string> = {
   branch: '<circle cx="7" cy="6" r="2.2"/><circle cx="7" cy="18" r="2.2"/><circle cx="17" cy="8.5" r="2.2"/><path d="M7 8.2v7.6M17 10.7c0 3.3-4.5 2.6-8 4.6"/>',
   plugin: '<path d="M9 4.5a2 2 0 014 0V6h4v4h1.5a2 2 0 010 4H17v5h-4.2v-1.2a1.8 1.8 0 00-3.6 0V19H5v-4.5h1.3a2 2 0 000-4H5V6h4z"/>',
   chart: '<path d="M4.5 4.5v15h15"/><path d="M8.5 15.5v-4M12.5 15.5v-7M16.5 15.5v-5"/>',
+  idea: '<path d="M9 17.5h6M10 20.5h4M12 3.5a6 6 0 00-3.6 10.8c.7.6 1.1 1.4 1.1 2.2h5c0-.8.4-1.6 1.1-2.2A6 6 0 0012 3.5z"/>',
+  vote: '<path d="M12 5l6 7h-4v7h-4v-7H6z"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/>',
   signout: '<path d="M10 4.5H5.5v15H10M15 8l4 4-4 4M19 12H9.5"/>',
+  library: '<path d="M5 4.5h3.5v15H5zM10.5 4.5H14v15h-3.5z"/><path d="M15.6 5.3l3.4-.9 3.4 14.6-3.4.8z" transform="translate(-2 0)"/>',
+  cube: '<path d="M12 3.5l7.5 4.2v8.6L12 20.5l-7.5-4.2V7.7z"/><path d="M4.5 7.7L12 12l7.5-4.3M12 12v8.5"/>',
 };
 export function Ic({ name, size = 16 }: { name: keyof typeof PATHS | string; size?: number }) {
   return <svg className="hp-ic" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: PATHS[name] || "" }} />;
@@ -82,7 +86,11 @@ function dismissToast(item: ToastItem) {
   item.out = true; toasts = [...toasts]; emitToasts();
   setTimeout(() => { toasts = toasts.filter((t) => t !== item); emitToasts(); }, 160);
 }
-export const toastError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), { kind: "err" });
+/** An error as a toast.  A 402 (the hosted plan's limit, src/billing.rs) offers the way to a team's plan. */
+export const toastError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), {
+  kind: "err",
+  action: (e as { status?: number } | null)?.status === 402 ? { label: "See plans", run: () => { if (window.CollabNav) window.CollabNav.navigate("/teams"); else location.href = "/teams"; } } : undefined,
+});
 export function Toasts() {
   const list = useSyncExternalStore((fn) => { toastSubs.add(fn); return () => { toastSubs.delete(fn); }; }, () => toasts, () => toasts);
   return createPortal(
@@ -219,7 +227,13 @@ export function Confirm({ title, body, action, danger, onConfirm, onClose }: {
 }
 
 // ---------------------------------------------------------------- menu
-export interface MenuItem { id: string; label: string; icon?: string; danger?: boolean; disabled?: boolean; hint?: string; run: () => void }
+export interface MenuItem {
+  id: string; label: string; icon?: string; danger?: boolean; disabled?: boolean; hint?: string; run: () => void;
+  /** a setting that is on or off: drawn with a switch (.switch) and read out as a checkbox */
+  checked?: boolean;
+  /** a second line under the label, saying what the entry does */
+  note?: string;
+}
 export type MenuEntry = MenuItem | "-";
 /** A context menu: anchored to a point or an element's rect on a desktop, a bottom sheet on a phone. */
 /** Where a menu opens: a point, or under a button (`right` = its right edge, `top` = its top edge, so the menu can open above it instead). */
@@ -274,10 +288,13 @@ export function Menu({ items, at, title, onClose }: { items: MenuEntry[]; at: Me
       <div className="hp-menu" role="menu" ref={ref} style={phone ? undefined : pos}>
         {phone && title ? <div className="hp-menu-title">{title}</div> : null}
         {items.map((it, i) => it === "-" ? <div className="hp-menu-sep" key={"s" + i} /> : (
-          <button type="button" role="menuitem" key={it.id} className={it.danger ? "danger" : undefined} disabled={it.disabled} title={it.hint}
+          <button type="button" role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={it.checked} key={it.id} data-menu-id={it.id}
+            className={it.danger ? "danger" : undefined} disabled={it.disabled} title={it.hint}
             onMouseEnter={phone ? undefined : (ev) => ev.currentTarget.focus({ preventScroll: true })}
             onClick={() => { onClose(); it.run(); }}>
-            <Ic name={it.icon || ""} /><span>{it.label}</span>
+            <Ic name={it.icon || ""} />
+            {it.note ? <span className="hp-menu-text"><span>{it.label}</span><small>{it.note}</small></span> : <span>{it.label}</span>}
+            {it.checked !== undefined ? <span className={"switch" + (it.checked ? " on" : "")} aria-hidden="true" /> : null}
           </button>
         ))}
       </div>

@@ -97,7 +97,7 @@ test("Calculator: via size, fusing current, wavelength (panel formulas)", () => 
   assert.strictEqual(v.padTooBig, false);
   assert.ok(C.viaSize({ hole: 0.4e-3, plating: 35e-6, length: 1.6e-3, pad: 1e-3, clearance: 1e-3, z0: 50, current: 1, rho: 1.72e-8, er: 4.5, deltaT: 10, riseTime: 1 }).padTooBig);
   const f = C.fusingCurrent({ ambient: 25, melting: 1084, width: 0.1e-3, thickness: 0.035e-3, current: 10, time: 0.01 }, "current");
-  const back = C.fusingCurrent({ ambient: 25, melting: 1084, width: 0.1e-3, thickness: 0.035e-3, current: f.value, time: 0 }, "time");
+  const back = C.fusingCurrent({ ambient: 25, melting: 1084, width: 0.1e-3, thickness: 0.035e-3, current: f.value, time: 1 }, "time");   // the solved field must hold a valid number too (m_onCalculateClick)
   close(back.value, 0.01, 1e-9);
   assert.ok(isNaN(C.fusingCurrent({ ambient: 2000, melting: 1084, width: 1, thickness: 1, current: 1, time: 1 }, "current").value), "melting below ambient is an Error");
   const wl = C.wavelength(1e9, 4, 1); close(wl.vacuum, 0.299792458); close(wl.medium, 0.149896229); close(wl.period, 1e-9);

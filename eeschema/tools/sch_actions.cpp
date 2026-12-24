@@ -63,6 +63,24 @@ TOOL_ACTION SCH_ACTIONS::diffSymbol( TOOL_ACTION_ARGS()
         .Tooltip( _( "Show differences between schematic symbol and its library equivalent" ) )
         .Icon( BITMAPS::library ) );
 
+TOOL_ACTION SCH_ACTIONS::requirements( TOOL_ACTION_ARGS()
+        .Name( "eeschema.InspectionTool.requirements" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Requirements..." ) )
+        .Tooltip( _( "The project's requirements, linked to parts, nets, rules and documents" ) ) );
+
+TOOL_ACTION SCH_ACTIONS::vendorBom( TOOL_ACTION_ARGS()
+        .Name( "eeschema.InspectionTool.vendorBom" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Bill of Materials with Vendor Prices..." ) )
+        .Tooltip( _( "The design's parts as order lines with vendor stock, prices, checks and supply risk" ) ) );
+
+TOOL_ACTION SCH_ACTIONS::vendorLibraries( TOOL_ACTION_ARGS()
+        .Name( "eeschema.InspectionTool.vendorLibraries" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Part Libraries..." ) )
+        .Tooltip( _( "Your saved vendor part libraries and the project's: place, add, share and export parts" ) ) );
+
 TOOL_ACTION SCH_ACTIONS::compareSchematicWithFile( TOOL_ACTION_ARGS()
         .Name( "eeschema.InspectionTool.CompareSchematicWithFile" )
         .Scope( AS_GLOBAL )
@@ -216,6 +234,13 @@ TOOL_ACTION SCH_ACTIONS::compareLibraryWithFile( TOOL_ACTION_ARGS()
         .Tooltip( _( "Diff the current symbol library against another .kicad_sym file" ) )
         .Icon( BITMAPS::library ) );
 
+TOOL_ACTION SCH_ACTIONS::upgradeTeamLibraryFormat( TOOL_ACTION_ARGS()
+        .Name( "eeschema.SymbolLibraryControl.upgradeTeamLibraryFormat" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Upgrade Team Library Format..." ) )
+        .Tooltip( _( "Save the team library in the current file format and check that in for the team" ) )
+        .Icon( BITMAPS::library ) );
+
 TOOL_ACTION SCH_ACTIONS::newSymbol( TOOL_ACTION_ARGS()
         .Name( "eeschema.SymbolLibraryControl.newSymbol" )
         .Scope( AS_GLOBAL )
@@ -223,6 +248,13 @@ TOOL_ACTION SCH_ACTIONS::newSymbol( TOOL_ACTION_ARGS()
         .FriendlyName( _( "New Symbol..." ) )
         .Tooltip( _( "Create a new symbol in an existing library" ) )
         .Icon( BITMAPS::new_component ) );
+
+TOOL_ACTION SCH_ACTIONS::newSymbolFromDatasheet( TOOL_ACTION_ARGS()
+        .Name( "eeschema.SymbolLibraryControl.newSymbolFromDatasheet" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "New Symbol from Datasheet..." ) )
+        .Tooltip( _( "Create a symbol (and its footprint) from the pin table and package drawing of a datasheet PDF" ) )
+        .Icon( BITMAPS::datasheet ) );
 
 TOOL_ACTION SCH_ACTIONS::deriveFromExistingSymbol( TOOL_ACTION_ARGS()
         .Name( "eeschema.SymbolLibraryControl.deriveFromExistingSymbol" )
@@ -1080,6 +1112,13 @@ TOOL_ACTION SCH_ACTIONS::assignNetclass( TOOL_ACTION_ARGS()
         .Tooltip( _( "Assign a netclass to nets matching a pattern" ) )
         .Icon( BITMAPS::netlist ) );
 
+TOOL_ACTION SCH_ACTIONS::createBusAlias( TOOL_ACTION_ARGS()
+        .Name( "eeschema.InteractiveEdit.createBusAlias" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Create Bus Alias..." ) )
+        .Tooltip( _( "Create a bus alias from the selected nets" ) )
+        .Icon( BITMAPS::add_bus ) );
+
 TOOL_ACTION SCH_ACTIONS::findNetInInspector( TOOL_ACTION_ARGS()
         .Name( "eeschema.InteractiveEdit.findNetInInspector" )
         .Scope( AS_GLOBAL )
@@ -1339,6 +1378,12 @@ TOOL_ACTION SCH_ACTIONS::editSymbolFields( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Bulk Edit Symbol Fields..." ) )
         .Tooltip( _( "Edit a table of fields from all symbols in the schematic" ) )
         .Icon( BITMAPS::spreadsheet ) );
+
+TOOL_ACTION SCH_ACTIONS::mdwAssignPart( TOOL_ACTION_ARGS()
+        .Name( "eeschema.MdwPartTool.assignPart" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Assign Part..." ) )
+        .Tooltip( _( "Link the selected symbol to a workspace part that uses it" ) ) );
 
 TOOL_ACTION SCH_ACTIONS::editSymbolLibraryLinks( TOOL_ACTION_ARGS()
         .Name( "eeschema.EditorControl.editSymbolLibraryLinks" )
@@ -2050,8 +2095,8 @@ TOOL_ACTION SCH_ACTIONS::copyVariant( TOOL_ACTION_ARGS()
 TOOL_ACTION SCH_ACTIONS::collabStartSession( TOOL_ACTION_ARGS()
         .Name( "eeschema.Collab.startSession" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Start Collaboration Session..." ) )
-        .Tooltip( _( "Upload this project to the collaboration server and copy a share link" ) )
+        .FriendlyName( _( "Add Collaborators..." ) )
+        .Tooltip( _( "Put this project online and copy an invite link, so others can design it with you live" ) )
         .Icon( BITMAPS::library_archive ) );
 
 TOOL_ACTION SCH_ACTIONS::collabJoinSession( TOOL_ACTION_ARGS()
@@ -2076,8 +2121,8 @@ TOOL_ACTION SCH_ACTIONS::collabHistory( TOOL_ACTION_ARGS()
 TOOL_ACTION SCH_ACTIONS::collabCopyLink( TOOL_ACTION_ARGS()
         .Name( "eeschema.Collab.copyLink" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Copy Share Link" ) )
-        .Tooltip( _( "Copy an invite link for the current collaboration session" ) ) );
+        .FriendlyName( _( "Copy Invite Link" ) )
+        .Tooltip( _( "Copy a link that lets someone join this shared project" ) ) );
 
 TOOL_ACTION SCH_ACTIONS::collabVendorParts( TOOL_ACTION_ARGS()
         .Name( "eeschema.Collab.vendorParts" )

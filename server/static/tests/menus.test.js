@@ -14,7 +14,7 @@ const CLASS = { sch: "SCH_ACTIONS", pcb: "PCB_ACTIONS" };
 let passed = 0, failed = 0;
 function test(name, fn) { try { fn(); passed++; console.log("  ok   " + name); } catch (e) { failed++; console.log("  FAIL " + name + "\n       " + String(e && e.message).split("\n").join("\n       ")); } }
 
-const meta = (ed, id) => SPEC[`${CLASS[ed]}::${id}`] || SPEC[`ACTIONS::${id}`] || null;
+const meta = (ed, id) => SPEC[`${CLASS[ed]}::${id}`] || SPEC[`ACTIONS::${id}`] || SPEC[`REOPEN_PANELS_TOOL::${id}`] || null;   // REOPEN_PANELS_TOOL: common to both editors (menuspec.ts)
 const normKey = (key) => { const parts = key.split("+"); let k = parts.pop() || ""; if (k === "" && key.endsWith("+")) { k = "+"; parts.pop(); } return [...["Ctrl", "Shift", "Alt"].filter((m) => parts.includes(m)), k.length === 1 ? k.toUpperCase() : k].join("+"); };
 const moduleKey = (k) => normKey(String(k).replace(/^Delete$/, "Del").replace(/^Insert$/, "Ins").replace(/\+Delete$/, "+Del"));
 function owners(ed) {
@@ -84,14 +84,14 @@ function flatten(entries, trail, out) {
   test("KiCad's own structure: File > Import / Export, Edit > Select, View > Panels, the board's Drawing Mode, Contrast Mode, Draw Dimensions, Fabrication Outputs", () => {
     const sub = (ed, menu, title) => { const m = T.MENUS[ed].find((x) => x[0].replace("&", "") === menu); const s = m && m[1].find((e) => Array.isArray(e) && e[0].replace("&", "") === title); assert.ok(s, `${ed}: ${menu} > ${title}`); return s[1].filter((e) => e !== "-").map((e) => (Array.isArray(e) ? e[0] : e)); };
     assert.deepStrictEqual(sub("sch", "File", "Import"), ["importNonKicadSchematic|Non-KiCad Schematic...", "importFPAssignments|Footprint Assignments...", "importGraphics|Graphics..."]);
-    assert.deepStrictEqual(sub("sch", "File", "Export"), ["drawSheetOnClipboard|Drawing to Clipboard", "exportNetlist|Netlist...", "exportSymbolsToLibrary|Symbols..."]);
-    assert.deepStrictEqual(sub("pcb", "File", "Fabrication Outputs"), ["generateGerbers", "generateDrillFiles", "generateIPC2581File", "generateODBPPFile", "generatePosFile", "generateReportFile", "generateD356File", "generateBOM", "generateBOMLegacy", "fabPackage"]);
+    assert.deepStrictEqual(sub("sch", "File", "Export"), ["drawSheetOnClipboard|Drawing to Clipboard", "exportNetlist|Netlist...", "exportSymbolsToLibrary|Symbols...", "exportForOlderVersion|For Older KiCad Version..."]);
+    assert.deepStrictEqual(sub("pcb", "File", "Fabrication Outputs"), ["generateGerbers", "generateDrillFiles", "generateIPC2581File", "generateODBPPFile", "generatePosFile", "generateReportFile", "generateD356File", "generateBOM", "generateBOMLegacy", "module:generateAssemblyDrawing", "module:drawingEditor", "module:panelize"]);
     assert.deepStrictEqual(sub("pcb", "View", "Drawing Mode"), ["zoneDisplayFilled", "zoneDisplayOutline", "padDisplayMode", "viaDisplayMode", "trackDisplayMode", "graphicsOutlines", "textOutlines"]);
     assert.deepStrictEqual(sub("pcb", "View", "Contrast Mode"), ["highContrastMode", "layerAlphaDec", "layerAlphaInc"]);
     assert.deepStrictEqual(sub("pcb", "Place", "Draw Dimensions"), ["drawOrthogonalDimension", "drawAlignedDimension", "drawCenterDimension", "drawRadialDimension", "drawLeader"]);
     assert.deepStrictEqual(sub("pcb", "Edit", "Select").slice(0, 2), ["selectAll", "unselectAll"]);
     assert.deepStrictEqual(sub("sch", "View", "Panels"), ["showProperties", "showGitCommitPane", "showSearch", "showHierarchy", "showNetNavigator", "showDesignBlockPanel|Design Blocks", "showRemoteSymbolPanel|Remote Symbols", "showPeers", "showComments"]);
-    assert.deepStrictEqual(sub("pcb", "View", "Panels"), ["showProperties", "showSearch", "showLayersManager", "showNetInspector", "showConstraintsPanel", "showGitCommitPane", "showPeers", "showComments"]);
+    assert.deepStrictEqual(sub("pcb", "View", "Panels"), ["showProperties", "showSearch", "showLayersManager", "showNetInspector", "showConstraintsPanel", "showGitCommitPane", "showDesignBlockPanel|Design Blocks", "showPeers", "showComments"]);
   });
 
   test("every module command has its place in a menu, or is declared hotkey / context-menu only (there is no catch-all sub-menu)", () => {
@@ -126,7 +126,8 @@ function flatten(entries, trail, out) {
       const toolActs = {}; for (const [act, tid] of Object.entries(T.TOOL_MAP[ed])) (toolActs[tid] = toolActs[tid] || []).push(act);
       // the module keeps these on purpose: V places a via (KiCad's router does the same; as a tool it is Ctrl+Shift+X),
       // D drags a track segment (KiCad's Drag 45 Degree Mode), ` is Highlight Net under either name
-      const same = { pcb: { via: "V", drag: "D", highlightNetSelection: "`", pack: "P" }, sch: { highlight: "`" } }[ed];
+      // and Set Spreading Distance is E inside Spread Tracks, as KiCad's AS_CONTEXT ACT_SpreadTracksSetDistance is
+      const same = { pcb: { via: "V", drag: "D", highlightNetSelection: "`", pack: "P", ACT_SpreadTracksSetDistance: "E" }, sch: { highlight: "`" } }[ed];
       const clash = [];
       for (const a of Object.values(mod.actions)) { if (!a.key) continue; const k = moduleKey(a.key), o = own.get(k) || []; if (o.length && !o.includes(a.id) && !o.includes(aliasOf[a.id]) && same[a.id] !== k && !wins[k]) clash.push(`${a.id} on ${k} (KiCad: ${o})`); }
       for (const t of mod.tools) { if (!t.key) continue; const k = moduleKey(t.key), o = own.get(k) || []; if (o.length && !(toolActs[t.id] || []).some((x) => o.includes(x)) && same[t.id] !== k && !wins[k]) clash.push(`tool ${t.id} on ${k} (KiCad: ${o})`); }

@@ -734,6 +734,27 @@ wxString COLLAB_PROJECT::ReadLocalLink( const wxString& aProjectPath,
         nlohmann::json link = nlohmann::json::parse( text );
 
         aServer = wxString::FromUTF8( link.value( "server", "" ) );
+
+        while( aServer.EndsWith( wxS( "/" ) ) )
+            aServer.RemoveLast();
+
+        // Folders linked before the default server moved to junctioneda.com still name an
+        // old host.  It is the same backend with the same projects, so such a link counts as
+        // the current default; otherwise the editors see a different server and skip sync.
+        static const wxString legacyHosts[] = {
+            wxS( "https://kicad.notaroomba.dev" ),
+            wxS( "https://kicad-collab-production.up.railway.app" ),
+        };
+
+        for( const wxString& legacy : legacyHosts )
+        {
+            if( aServer.IsSameAs( legacy, false ) )
+            {
+                aServer = wxS( "https://junctioneda.com" );
+                break;
+            }
+        }
+
         return wxString::FromUTF8( link.value( "projectId", "" ) );
     }
     catch( ... )

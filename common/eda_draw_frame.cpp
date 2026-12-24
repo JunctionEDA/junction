@@ -158,7 +158,9 @@ EDA_DRAW_FRAME::EDA_DRAW_FRAME( KIWAY* aKiway, wxWindow* aParent, FRAME_T aFrame
 
     if( ( aStyle & wxFRAME_NO_TASKBAR ) == 0 )
     {
-        CreateStatusBar( 8 )->SetDoubleBuffered( true );
+        // Field 7 is reserved for the Design Workspace status pill. It has no width on frames that
+        // do not show the pill, and the constraint field stays last so a background job label clears it
+        CreateStatusBar( 9 )->SetDoubleBuffered( true );
 
         GetStatusBar()->SetFont( KIUI::GetStatusFont( this ) );
 
@@ -721,7 +723,7 @@ void EDA_DRAW_FRAME::DisplayConstraintsMsg( const wxString& msg )
     if( m_isClosing )
         return;
 
-    SetStatusText( msg, 7 );
+    SetStatusText( msg, 8 );
 }
 
 
@@ -772,7 +774,7 @@ void EDA_DRAW_FRAME::OnSize( wxSizeEvent& SizeEv )
 
 void EDA_DRAW_FRAME::updateStatusBarWidths()
 {
-    constexpr int numLocalFields = 8;
+    constexpr int numLocalFields = 9;
 
     wxStatusBar* stsbar = GetStatusBar();
     int spacer = KIUI::GetTextSize( wxT( "M" ), stsbar ).x;
@@ -805,8 +807,11 @@ void EDA_DRAW_FRAME::updateStatusBarWidths()
         // Size for the "Current Tool" panel
         -1,
 
+        // Design Workspace status pill, which sizes its own field while shown
+        std::max( stsbar->GetStatusWidth( 7 ), 0 ),
+
         // constraint mode
-        KIUI::GetTextSize(  _( "Constrain to H, V, 45" ), stsbar).x + spacer
+        KIUI::GetTextSize( _( "Constrain to H, V, 45" ), stsbar ).x + spacer
     };
 
     for( int idx = numLocalFields; idx < totalFields; ++idx )
@@ -1271,6 +1276,9 @@ bool EDA_DRAW_FRAME::LibraryFileBrowser( const wxString& aTitle, bool doOpen, wx
 
         aFilename = dlg.GetPath();
         aFilename.SetExt( ext );
+
+        if( !doOpen && !ConfirmAddedExtensionOverwrite( this, dlg.GetPath(), aFilename.GetFullPath() ) )
+            return false;
     }
 
     SetMruPath( aFilename.GetPath() );
@@ -1374,7 +1382,7 @@ void EDA_DRAW_FRAME::setupUIConditions()
     ACTION_MANAGER*   mgr = m_toolManager->GetActionManager();
     EDITOR_CONDITIONS cond( this );
 
-    wxASSERT( mgr );
+    wxCHECK2( mgr, return );
 
     mgr->SetConditions( ACTIONS::millimetersUnits, ACTION_CONDITIONS().Check( cond.Units( EDA_UNITS::MM ) ) );
     mgr->SetConditions( ACTIONS::inchesUnits,      ACTION_CONDITIONS().Check( cond.Units( EDA_UNITS::INCH ) ) );

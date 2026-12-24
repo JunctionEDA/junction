@@ -9,7 +9,7 @@ import { messageText } from "../../../../shared/units";
 import type { Units } from "../../../../shared/store";
 import { fromDisplayAbsAxis, toDisplayAbsAxis } from "../userorigin";
 import { currentUnits, h, openDialog, parseLen, type DialogApi } from "./ui";
-import { hasEditableCorners, hasLeadingDigit, setVertex, vertexRows } from "./vertex-model";
+import { hasEditableCorners, hasLeadingDigit, paneShowsItem, setVertex, vertexRows } from "./vertex-model";
 
 type Node = (string | number | Node)[];
 const K = (): KiCadCanvasApi => KiCadCanvas;
@@ -89,7 +89,7 @@ export function openVertexEditor(): boolean {
   poll = window.setInterval(() => {
     if (!dlg || !dlg.dialog.isConnected) { stop(); return; }
     const ids = selectedIds(), it = ids.length === 1 && E.kdoc ? E.kdoc.items.get(ids[0]) : null;
-    const next = it && hasEditableCorners(it.kind, it.node as Node) ? it.id : null;
+    const next = it && paneShowsItem(it.kind) ? it.id : null;
     const editing = dlg.body.contains(document.activeElement) && next === itemId;
     if (next !== itemId) { itemId = next; render(); return; }
     if (!editing) { const cur = itemId && E.kdoc ? E.kdoc.items.get(itemId) : null; const sig = (itemId || "") + "|" + (cur ? K().serialize(cur.node as never) : "") + "|" + units(); if (sig !== shownSig) render(); }

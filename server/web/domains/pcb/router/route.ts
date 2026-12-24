@@ -1,6 +1,9 @@
 // Autorouter — the run: what to connect, in which order, with rip-up and retry, and the tracks and vias that
 // come out.  Pure: reads a parsed board and the design rules, returns item nodes; nothing is written to the board
 // here (the caller commits them as ordinary edits).
+import { copperPolys, keepoutShapes, SHAPE_HEADS } from "../canvas/keepout-layer";
+import { atOf, rotator } from "../canvas/sexpr";
+import { strokeTextBox } from "../canvas/text";
 import { bboxOf, buildClass, domainGap, DX, DY, fillPoly, Grid, growFor, growVia, Obstacle, pickGrid, pointGap, Pt, RuleClass, Shape, stamp, stampClass, viaFits } from "./grid";
 import { minCut } from "./ripcut";
 import { costOf, dirOf, Features, featuresOf, Node, probe, ProbeResult, Terminal, Win, work } from "./probe";
@@ -15,6 +18,8 @@ import { fanout, padRows, type Boxed, type Escape, type FanJob, type FanRow } fr
 import { plan as globalPlan, type Corridor, type PlanConn, type PlanResult } from "./globalplan";
 import { CLUSTER_BOX_MM, CLUSTER_MAX, emptyLadder, FEEDBACK_MAX_CONNS, Ladder, type LadderReport, type RescueRung } from "./ladder";
 import { stackupOf, traceOn, usualImpedance, RF_CONTROL, widthFor, z0, zdiff } from "./impedance";
+import { isSupply, netKind, pairName, type NetKind } from "./netkind";
+export { isSupply, netKind, pairName, type NetKind };
 /** Hole clearance is kept with this much to spare: a diagonal track on the grid can come a few microns closer to a
  *  via's hole than its grown cell says (Cyberboard: 0.2419 mm against a 0.25 mm rule). */
 export const HOLE_SLACK = 0.012;
@@ -41,7 +46,7 @@ const FAN_ROWS_MM = [0.8, 1.5, 2.2], FAN_FAR_MM = 4;
 // 75.0 / 11 / 478 / 3700 s.  The second run costs the time (+75 to 85 %).  Before, with every fine-pitch row escaped
 // up front and the spreading fan, Ledify fell 94.9 -> 74.0 (0 -> 5 open).
 const ESCAPES: Escapes = true, SPREAD = 0;   // the spreading fan (ours, not Copper's) is off unless a run asks: { spread: 1.5 }
-export type Escapes = boolean | number | { depth?: number; spread?: number };
+export type Escapes = boolean | number | { depth?: number; spread?: number; small?: boolean };   // small: every via escape at the smallest via the rules allow (the AI's Ember U9 ring), not only where the class's fits nowhere
 // Global planning before routing (globalplan.ts, after Copper): coarse paths on a tile graph with negotiated
 // congestion and layers assigned along them.  The connections the negotiation fought over are laid first in their
 // tier and taken up first when a route is blocked, and only those it moved off their direct path are steered by their
@@ -76,8 +81,27 @@ const PLAN_RIP = 0.5, PLAN_RIPS = 1;
  *  layer first (default false); open: with mask, mm round each end the corridor never closes (1); steer: which
  *  connections the corridor steers ("moved": those the negotiation moved off their direct path, the default; "all";
  *  "none"); order: false keeps the usual order instead of laying the fought-over connections first in their tier;
- *  rip: false takes routes up as without a plan instead of the fought-over ones first. */
-export type Plan = boolean | { tile?: number; iters?: number; layerCost?: number; outside?: number; mask?: boolean; vias?: boolean; open?: number; steer?: "moved" | "all" | "none"; order?: boolean; rip?: boolean };
+ *  rip: false takes routes up as without a plan instead of the fought-over ones first; strict: a connection with a
+ *  written path is laid inside its corridor (and on its layers, at a steep price per mm off them) or not at all, also
+ *  by the repair ladder, which otherwise drops the steering. */
+export type Plan = boolean | { tile?: number; iters?: number; layerCost?: number; outside?: number; mask?: boolean; vias?: boolean; open?: number; steer?: "moved" | "all" | "none"; order?: boolean; rip?: boolean; paths?: PlanPaths; ring?: number; strict?: boolean };
+/** Paths written by the routing AI (or a person), by net: each a list of points [x, y, layer] in mm that one
+ *  connection of the net runs through, in order (the track leaves a point on its layer; two points on different
+ *  layers put a via at the second).  A net with several connections takes one list per connection, matched to the
+ *  connection whose ends lie nearest the list's ends.  Each path holds its tiles in the global plan (everything else is
+ *  negotiated round it), is laid first in its tier, searched inside its corridor (the path's tiles and `ring` mm, 0.5
+ *  by default) first and on the whole board only when that finds nothing, and pays well for leaving it. */
+export type PlanPaths = Record<string, [number, number, string | number][][]>;
+/** What a written path pays for each mm outside its corridor and off its layer, in mm of track. */
+const GIVEN_OUTSIDE = 2, GIVEN_LAYER = 1, STRICT_LAYER = 12;
+/** What the router reports instead of routing when asked to look (RouteOptions.view): a chip's surroundings for the routing AI. */
+export interface ViewReport {
+  ref?: string; box: Box; tile: number; layers: string[];
+  sides: { side: string; layer: string; pitch: number; pins: [string, string, string][]; channels: Record<string, [number, number, number, Record<string, number>][]>; viaSites: number }[];
+  open: { net: string; from: string; to: string; mm: number; plan: [number, number, string][]; over: number }[];
+  hot: { at: [number, number]; layer: string; over: number; nets: string[] }[];
+  overflow: number; given: number;
+}
 /** How far (mm, pad to pad on a shared net) a small part may stand from a chip and still count as part of its cluster. */
 const GROUP_REACH = 5;
 /** A via costs this many times what the reference boards' routing says it does (4.66 mm of track): people asked for
@@ -107,26 +131,6 @@ const CLUSTER_HALF = CLUSTER_BOX_MM / 2, FINE_CELLS = 2.5e6;
 /** Nets a person routes before anything else: RF feeds, crystal lines and USB data. */
 export const isCritical = (net: string, kind: NetKind): boolean => kind === "rf" || usualImpedance(net, true) === 90
   || /(^|[\/_\-.(])(XTAL|XIN|XOUT|XI|XO|XC\d?|XL\d?|OSC(_?32K?)?_?(IN|OUT|I|O)|OSCI|OSCO|XTAL_?[PN]|X(32K?)_?[PN])\d*([_\-.)]|$)/i.test(net);
-export const isSupply = (net: string): boolean => /^\/?(.*\/)?(A|D|P)?(GND|VSS|VEE)\w*$|^\/?(.*\/)?[+-]?\d+(V\d*|\.\d+V)\w*$|^\/?(.*\/)?(VCC|VDD|VBUS|VBAT|VIN|VSYS|VPP|VAA|VREF|VOUT|V\d+V\d*|PWR|\+BATT|-BATT)\w*$/i.test(net) && !/(_|\b)(EN|SENSE|SNS|FB|PG|OK|DET|MON|ADC)\w*$/i.test(net);
-/** What a net carries, as far as its neighbours are concerned. */
-export type NetKind = "analog" | "rf" | "switching" | "fast" | "digital" | "supply";
-/** A net's kind from its name.  Analog: ADC and DAC inputs, references, audio, sense and feedback lines, crystals.
- *  RF: antenna and RF feeds.  Switching: a converter's switch node, bootstrap and gate drives.  Fast: clocks and
- *  differential pairs.  Supply: rails and ground.  Everything else is digital, and so is a general-purpose pin
- *  (GPIO26_ADC0), whatever its second function.  A net KiCad named after a pin
- *  (Net-(U3-SW)) is judged by the pin's name. */
-export function netKind(net: string, paired = /(\+|-|_P|_N)\)?$/.test(net)): NetKind {
-  if (isSupply(net)) return "supply";
-  const m = /^Net-\((.+)-([^-]+)\)$/.exec(net); const n = m ? m[2] : net.replace(/^.*\//, ""); const auto = !!m;
-  if (auto && /^(Pad)?\d+$/i.test(n)) return "digital";
-  if (/^(GPIO|GP|IO|P[A-Z]?)_?\d+([_.\-]|$)/i.test(n)) return "digital";   // a general-purpose pin broken out, whatever else it can do
-  if (usualImpedance(net, false) || (/^(ANT\d*|RF\w*|ANTENNA)$/i.test(n) && !RF_CONTROL.test(n)) || (m && /^(AE|ANT)\d+$/i.test(m[1]))) return "rf";
-  if (/(^|[_\-.])(SW|LX|PHASE|PH|BST|SWN|GATE|HG|LG|HDRV|LDRV|UGATE|LGATE)\d*([_\-.]|$)/i.test(n) && !/SW(D|O|CLK|DIO)/i.test(n) && (auto || !/^SW\d+$/i.test(n))) return "switching";
-  if (auto && /^(BOOT|CB|BS)$/i.test(n)) return "switching";
-  if (/(^|[_\-.])(AIN|ADC|DAC|VREF|AREF|REF|MIC|AUDIO|AUD|LINE_?IN|LINE_?OUT|HP_?[LR]|SENSE|SNS|ISENSE|ISNS|VSENSE|THERM|NTC|XTAL|XIN|XOUT|XI|XO|XC|XL|OSC_?IN|OSC_?OUT|OSCI|OSCO|COMP|FB|VFB|ANALOG|ANA)[A-Z]?\d*([_\-.+]|$)/i.test(n)) return "analog";
-  if ((paired && pairName(net)) || /(CLK|SCK|LRCK|CLOCK)\d*(_\w+)?$/i.test(n) || /(^|[_\-.])CK\d*$/i.test(n)) return "fast";
-  return "digital";
-}
 /** Which nets were kept apart, and where that had to give. */
 export interface DomainReport { kinds: Record<string, NetKind>; quiet: number; noisy: number; relaxed: string[] }
 /** Ground vias set beside a net's tracks (a fence) and beside its layer changes (return vias). */
@@ -136,6 +140,18 @@ export interface FenceReport { net: string; ground: string; fence: number; retur
 const RIM_MM = 1.3, RIM_FREE_MM = 4, RIM_COST = 3;
 
 export interface RouteOptions {
+  /** Board engine only (pcbnew/analysis/autoroute/ar_pours.cpp): plan ground and high-current supply pours before
+   *  routing (true, or { nets, currents: {net: amps}, tempRise, minCurrent, ground, stitchSpacing, stitch }); the
+   *  result's `zones` are the pours to add.  This TypeScript twin does not plan pours. */
+  pours?: boolean | { nets?: string[]; currents?: Record<string, number>; tempRise?: number; minCurrent?: number; ground?: boolean; stitchSpacing?: number; stitch?: boolean };
+  /** Board engine only (pcbnew/analysis/autoroute): find the pads no track can leave before routing and spend no pass on them (default on). */
+  precheck?: boolean;
+  /** Board engine only: do not run a pass that would repeat the one before (default on). */
+  earlyStop?: boolean;
+  /** When connections stay open the board is routed again, each run kept only when it leaves fewer open: once with the
+   *  copper layers held back as planes (typed "power") open to tracks, then up to twice with the nets that stayed open
+   *  first in the order (default on).  Off: one run, as given. */
+  retryOpen?: boolean;
   /** true lets tracks run along the board edge at no extra cost (by default a long run in the rim is priced up). */
   edgeRuns?: boolean;
   /** Ground vias for high-frequency nets.  A fence: vias down both sides of every track of an RF net (and of the
@@ -183,6 +199,8 @@ export interface RouteOptions {
   maxAmplitude?: number;         // how far a serpentine may swing off its track, mm; default 3
   pairs?: boolean;               // route differential pairs (D+/D-, _P/_N, DP/DM …) side by side at a constant gap; default true
   pairGap?: number;              // the gap between a pair's tracks in mm; default the nets' clearance
+  pairEscape?: boolean;          // a pair that cannot run coupled right from its pads (balls of a grid array, vias of a fan-out) leaves them as two short single tracks that meet outside and go on coupled; default true
+  maxUncoupled?: number;         // the longest such single piece at one end, mm; default 10
   fewerVias?: boolean;
   /** the most vias any one connection (pad to pad) may use; a connection that cannot be made within it is left open and reported */
   maxViasPerConnection?: number;
@@ -195,6 +213,7 @@ export interface RouteOptions {
   planarFirst?: boolean;         // lay each signal without a via first, pushing others aside; only what cannot be made on one layer changes layer; default true
   timeMs?: number;               // stop starting new connections after this long
   zones?: boolean;               // let a route end in the net's own copper zone; default true
+  joinOwn?: boolean;             // cut a route back to where it first meets its own net's track; default true
   // ---- a plan from outside (the assistant's model, or a person): the engine still does the geometry and the rules
   groups?: Record<string, string[]>;   // clusters by name: the parts of each (a chip and what serves it); connections inside one cluster are laid before any between clusters.  Parts not named are grouped from the board
   groupsFirst?: boolean;         // false turns the cluster-first order off
@@ -208,6 +227,9 @@ export interface RouteOptions {
   netOpts?: Record<string, NetPlan>;
   keepouts?: { layers?: string[]; box: Box }[];   // areas no new track or via may enter, for this run only
   explain?: boolean;             // say why each failed connection failed (default true)
+  /** Look instead of route: build the board's picture, plan the open connections (with the plan's written paths), and
+   *  report what a router would face round a part or in a box (ViewReport, in result.view); nothing is laid. */
+  view?: { ref?: string; box?: Box; depths?: number[]; margin?: number };
 }
 export type Box = [number, number, number, number];   // x0, y0, x1, y1 in mm
 export interface NetPlan {
@@ -226,10 +248,15 @@ export interface ConnReport {
   routed: boolean; length: number; vias: number; bends: number; layers: string[]; detourRatio: number;
   reason?: "blocked" | "no-room" | "rule" | "budget"; detail?: string; blockedBy?: { nets: string[]; items: string[] };
 }
-export interface Anchor { p: Pt; layers: number[]; shape: Shape | null; cluster: number; grp?: number; plane?: boolean; narrow?: number; axis?: Pt }
+/** A thermal pad KiCad's DRC would call starved on a layer (pourState): S spokes reach fill that joins something, need
+ *  the board's minimum; tips are its spokes' ends with the piece each reaches (lone: an island only this pad touches). */
+interface Starved { a: Anchor; l: number; S: number; need: number; tips: { ix: number; iy: number; d: Pt; lone: boolean; id: number }[] }
+export interface Anchor { p: Pt; layers: number[]; shape: Shape | null; cluster: number; grp?: number; plane?: boolean; narrow?: number; axis?: Pt; pad?: PadThermal }
+/** How a pad meets a pour of its net (padThermal): its size and turn, its zone connection (-1 = the zone's), spoke angle and thermal gap (-1 = the zone's). */
+export interface PadThermal { w: number; h: number; rot: number; circle: boolean; tht: boolean; conn: number; angle: number; gap: number; bw: number }
 export interface Conn {
   id: number; net: string; cls: RuleClass; a: Anchor; b: Anchor; len: number;
-  nodes: Node[] | null; shapes: Obstacle[]; viaCells: number[]; landed: number; rips: number; feat: Features | null; stubs: [Pt, Pt, number][]; zoneEnd: boolean; ends?: [Anchor, Anchor]; stitch?: boolean; planeOnly?: number; moot?: boolean; pair?: boolean;
+  nodes: Node[] | null; shapes: Obstacle[]; viaCells: number[]; landed: number; rips: number; feat: Features | null; stubs: [Pt, Pt, number][]; zoneEnd: boolean; ends?: [Anchor, Anchor]; stitch?: boolean; spoke?: boolean; planeOnly?: number; moot?: boolean; pair?: boolean;
   why?: string; pairOnly?: string;   // a differential pair's connection whose coupled run could not be laid: it is never routed alone
   partner?: Conn;                    // the other line of a pair that cannot be one coupled run (its pads change layer): routed beside it
 }
@@ -240,32 +267,34 @@ export interface RouteResult {
   grid: { pitch: number; w: number; h: number; layers: string[] }; nets: number;
   connections: ConnReport[]; domains?: DomainReport; fences?: FenceReport[];
   groups?: { clusters: number; inside: number; insideRouted: number; insideVias: number; critical: string[]; members: Record<string, string[]> };   // connections that lie inside one cluster, and how they came out
+  failedFirst?: { rounds: number; kept: boolean; open: [number, number] };   // the runs with the nets that stayed open routed first (routeRuns)
+  layersOpened?: { layers: string[]; kept: boolean; open: [number, number] };   // the second run with the plane layers open to tracks (routeRuns)
   fanout?: { escapes: number; ring: number; via: number; used: number; boxed: Boxed[]; rows?: number; kept?: boolean; open?: [number, number] };   // the escapes laid before routing, and the pins that got none; with routeRuns: the rows escaped, whether that run was kept, and the open connections without / with escapes
   ladder?: LadderReport;   // ripup "ladder": connections each rung laid (rescued, by rescue rung in rungs; mincut; permuted, and the orders tried; feedback), transactions tried and rolled back
-  plan?: { tile: number; tiles: [number, number]; conns: number; iterations: number; overflowFirst: number; overflow: number; crossings: number; relayered: number; moved: number; contested: number; viaConns: number; ms: number; inside: number; outside: number };   // the global plan: overflow (mm) before and after negotiation, how many connections it moved off their direct path (only those are steered) and had to fight for (they go first), and how many steered searches found their route inside the corridor
+  plan?: { tile: number; tiles: [number, number]; conns: number; iterations: number; overflowFirst: number; overflow: number; crossings: number; relayered: number; moved: number; contested: number; viaConns: number; ms: number; inside: number; outside: number; given?: number; givenInside?: number; givenMissed?: string[]; givenOutside?: string[] };
+  view?: ViewReport;   // the global plan: overflow (mm) before and after negotiation, how many connections it moved off their direct path (only those are steered) and had to fight for (they go first), and how many steered searches found their route inside the corridor
 }
 export interface Progress { done: number; total: number; routed: number; pass: number; net: string }
 
 export interface ImpedanceReport { nets: string[]; target: number; differential: boolean; layer: string; model: string; width: number | null; gap?: number; achieved?: number; applied: boolean; note?: string }
 export interface MatchReport { group: string; target: number; tolerance: number; members: { nets: string[]; before: number; length: number; matched: boolean; note?: string }[] }
-export interface PairReport { p: string; n: string; coupled: boolean; layer?: string; width?: number; gap?: number; lengthP?: number; lengthN?: number; skew?: number; reason?: string }
-/** The two nets of a differential pair, by name: D+/D-, X_P/X_N, DP/DM, TXP/TXN. */
-export function pairName(net: string): { base: string; pol: 1 | -1 } | null {
-  const m = /^(.*?)(\+|-|_P|_N|DP|DM|P|N)(\)?)$/.exec(net); if (!m || !m[1] || isSupply(net) || /(^|[\/_(])V$/i.test(m[1])) return null;
-  const t = m[2]; if ((t === "P" || t === "N") && !/[A-Z0-9]$/.test(m[1])) return null;
-  return { base: m[1] + (t.length === 2 && t[0] === "D" ? "D" : "") + "~" + m[3], pol: t === "+" || t === "_P" || t === "DP" || t === "P" ? 1 : -1 };
-}
-interface Pair { p: NetInfo; n: NetInfo; cp: Conn; cn: Conn; swap: boolean; laid?: { c: Pt[]; l: number; w: number; d: number; clr: number; sgn: number; lead: Lead[] } }
+export interface PairReport { p: string; n: string; coupled: boolean; layer?: string; width?: number; gap?: number; lengthP?: number; lengthN?: number; skew?: number; reason?: string; uncoupled?: number }   // uncoupled: the longest single piece (mm) by which the pair leaves pads it cannot leave coupled
+interface Pair { p: NetInfo; n: NetInfo; cp: Conn; cn: Conn; swap: boolean; laid?: { c: Pt[]; l: number; w: number; d: number; clr: number; sgn: number; lead: Lead[] }; esc?: { l: number; a: EscEnd; b: EscEnd } }
+/** One end of a pair that leaves its pads uncoupled: the two points where the lines come side by side (they stand
+ *  in for the pads from there on), and each line's own track from its pad to its point. */
+interface EscEnd { P: Anchor; N: Anchor; legP: Pt[]; legN: Pt[]; len: number }
 interface Lead { e: Pt; s: number }   // each track first leaves its pad straight, this far, before it turns in to its partner
 interface Guide { allowed: boolean[] | null; allowVias: boolean; maxVias: number; avoid: [number, number, number, number][]; viaAvoid: [number, number, number, number][]; rank: number; priority: number }
 interface Found { res: ProbeResult; owner: Map<number, number>; flip: boolean; esc?: (Pt | undefined)[] }
-interface NetInfo { key: string; obj: any; cls: RuleClass; conns: Conn[]; clusters: number; zoneCells: Node[] | null; zoneCluster: number; guide: Guide; anchors?: Anchor[]; drop?: (a: Anchor) => Anchor | null; pour?: { mask: (Uint8Array | null)[]; width: number; clr: number } }
+interface NetInfo { key: string; obj: any; cls: RuleClass; conns: Conn[]; clusters: number; zoneCells: Node[] | null; zoneCluster: number; guide: Guide; anchors?: Anchor[]; drop?: (a: Anchor) => Anchor | null; pour?: { mask: (Uint8Array | null)[]; width: number; clr: number; gap: number; conn: number; bw: number } }
 
 const r6 = (v: number) => { const x = +(+v).toFixed(6); return x === 0 ? 0 : x; };
 
 export class Router {
   G!: Grid; rim: Uint8Array | null = null; nets: NetInfo[] = []; conns: Conn[] = []; pref: number[] = []; W: Weights; allowVias: boolean; s: any;
   tight = false;   // while a fine-pitch row is laid again in pin order: each track takes the lane next to the last
+  timedOut = false;   // the time allowance ran out during run()
+  heldLayers: string[] = [];   // copper layers not routed on because the stackup types them "power"
   stopped = false; zoneCovered = 0; dropped: any[] = []; stat: Record<string, number> = { noSoft: 0, noBlockers: 0, tooMany: 0, ripped: 0, ripLimit: 0 };
   constructor(public K: any, public P: any, public doc: any, settings: any, public opts: RouteOptions = {}) {
     // the weights were fitted to how people route; a via is then charged four times over, because a board with few layer
@@ -291,8 +320,13 @@ export class Router {
       const w = nums.length ? nums[0] : p.w, h = nums.length > 1 ? nums[1] : nums.length ? nums[0] : p.h;
       push({ net: "", layers: all, shape: P.padShape({ shape: w === h ? "circle" : "oval", x: p.x, y: p.y, w, h, rot: p.rot }), clr: Math.max(s.clearance, s.holeClearance !== undefined ? s.holeClearance : 0.25) });   // Board Setup > Constraints: hole clearance
     }
+    // text on a copper layer is copper with no net: kept clear of by its box, at the board's clearance
+    for (const t of copperTexts(K, doc, copper)) { const li = copper.indexOf(t.layer), b = t.box; if (li < 0) continue; push({ net: "", layers: [li], shape: { t: "poly", pts: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], solid: true } as Shape, clr: s.clearance }); }
+    // graphic shapes on a copper layer are copper too: of their net when they have one, else of none (net ties' excepted)
+    for (const g of copperShapes(K, P, doc, copper, nl)) { const net = g.net; for (const pts of g.polys) push({ net, layers: [copper.indexOf(g.layer)], shape: { t: "poly", pts, solid: true } as Shape, clr: net ? P.netClearance(s, net) : s.clearance }); }
     for (const e of P.edgeShapes(doc).shapes) push({ net: "", layers: all, shape: e, clr: 0, edge: true });
     for (const o of this.escapeObs) push(o);   // the fan-out laid before routing stays copper of its net
+    for (const o of this.spokeObs) push(o);   // thermal spokes kept free (build)
     // Fan-out lanes.  Each pin of a fine-pitch chip (QFN, QFP, 0.5 mm pitch and finer) keeps a short straight lane
     // out from the end of its pad that only its own net may use: a neighbour's track may not jog across in front of
     // it, so every pin can still get out, as a person fans a chip out before routing anything else.
@@ -306,7 +340,7 @@ export class Router {
       const fan = this.opts.fanoutVias === true && copper.length > 1; const viaR = (s.viaDiameter || 0.5) / 2;
       const padsOf = new Map<string, Pt[]>(); const allPads: { x: number; y: number; r: number; net: string; item: any }[] = [];
       if (fan) for (const c of nl.conductors) if (c.kind === "pad" && c.pad) { allPads.push({ x: c.pad.x, y: c.pad.y, r: Math.max(c.pad.w, c.pad.h) / 2, net: c.net || "", item: c.item }); if (c.net) { let l = padsOf.get(c.net); if (!l) padsOf.set(c.net, l = []); l.push([c.pad.x, c.pad.y]); } }
-      const zoned = new Set<string>(); if (fan) for (const it of doc.items.values()) if (it.kind === "zone") { const n = nl.table.key(P.netOf(it.node)); if (n) zoned.add(n); }
+      const zoned = new Set<string>(); if (fan) for (const it of doc.items.values()) if (it.kind === "zone" && !isTeardrop(K, it.node)) { const n = nl.table.key(P.netOf(it.node)); if (n) zoned.add(n); }
       for (const cs of byPart.values()) {
         let pitch = Infinity; if (fan && cs.length >= 8) for (let i = 1; i < cs.length; i++) pitch = Math.min(pitch, Math.hypot(cs[i].pad.x - cs[i - 1].pad.x, cs[i].pad.y - cs[i - 1].pad.y) || Infinity);
         if (cs.length < 8) continue; const cx = cs.reduce((a, c) => a + c.pad.x, 0) / cs.length, cy = cs.reduce((a, c) => a + c.pad.y, 0) / cs.length;
@@ -359,7 +393,8 @@ export class Router {
     const W = Math.floor((bounds[2] - pg.ox) / pg.g) + 2, H = Math.floor((bounds[3] - pg.oy) / pg.g) + 2;
     const allow = this.opts.layers && this.opts.layers.length ? this.opts.layers : null;
     const routable = copper.map((name) => allow ? allow.includes(name) : (doc.layers.get(name) || { type: "signal" }).type !== "power");
-    if (!routable.some(Boolean)) routable.fill(true);
+    this.heldLayers = allow ? [] : copper.filter((_, i) => !routable[i]);
+    if (!routable.some(Boolean)) { routable.fill(true); this.heldLayers = []; }
     const rmin = s.clearance + s.trackWidth / 2;
     const G: Grid = this.G = { g: pg.g, ox: pg.ox, oy: pg.oy, W, H, layers: copper, routable, noVia: new Uint16Array(W * H), thru: new Uint8Array(W * H), outside: null, keep: copper.map(() => null),
       edgeClr: Math.max(s.edgeClearance || 0, 0), holeClr: Math.max(s.holeClearance || 0, 0), margin: pg.g * pg.g / (4 * Math.max(rmin, 0.05)) + 0.002, obstacles, classes: new Map(), weights: this.W };
@@ -375,9 +410,9 @@ export class Router {
     // just outside the pad's corner still puts the hole in it), so via centres keep a drill radius off those pads
     for (const sh of chip) stamp(G, G.noVia, sh, 0.15, 1);
     // rule areas
-    const zoneLayers = (n: any): number[] => { const l = K.kid(n, "layer"), ls = K.kid(n, "layers"); const names: string[] = l ? [K.str(l[1])] : ls ? ls.slice(1).map(K.str) : []; const out = new Set<number>(); for (const nm of names) { if (nm === "*.Cu" || nm === "F&B.Cu") all.forEach((i) => out.add(i)); else { const i = copper.indexOf(nm); if (i >= 0) out.add(i); } } return Array.from(out); };
+    const zoneLayers = (n: any): number[] => { const l = K.kid(n, "layer"), ls = K.kid(n, "layers"); const names: string[] = l ? [K.str(l[1])] : ls ? ls.slice(1).map(K.str) : []; const out = new Set<number>(); for (const nm of names) { if (nm === "*.Cu") all.forEach((i) => out.add(i)); else if (nm === "F&B.Cu") { out.add(0); out.add(copper.length - 1); } else { const i = copper.indexOf(nm); if (i >= 0) out.add(i); } } return Array.from(out); };
     // A zone's outline may carry holes as further polygons: inside means inside an odd number of them.
-    const zones: { net: string; layers: number[]; polys: Pt[][]; clr: number; minW: number }[] = [];
+    const zones: { net: string; layers: number[]; polys: Pt[][]; clr: number; minW: number; gap: number; conn: number; bw: number }[] = [];
     const cellsIn = (polys: Pt[][]): Uint8Array => { const t = new Uint8Array(W * H); for (const pts of polys) fillPoly(G, pts, (x0, x1, iy) => { for (let i = iy * W + x0; i <= iy * W + x1; i++) t[i] ^= 1; }); return t; };
     const ncs = Object.values(s.netclasses || {}) as { track_width?: number; via_diameter?: number }[];
     const maxTrack = Math.max(s.trackWidth || 0, ...ncs.map((c) => c.track_width || 0)), maxVia = Math.max(s.viaDiameter || 0, ...ncs.map((c) => c.via_diameter || 0));
@@ -397,7 +432,8 @@ export class Router {
       return t;
     };
     for (const it of doc.items.values()) {
-      if (it.kind !== "zone") continue; const n = it.node; const polys: Pt[][] = K.kids(n, "polygon").map((poly: any) => K.ptsOf(poly) as Pt[]).filter((pts: Pt[]) => pts.length >= 3); if (!polys.length) continue;
+      // a teardrop is part of the tracks it widens: KiCad lays it again for the new tracks before it fills (no pour)
+      if (it.kind !== "zone" || isTeardrop(K, it.node)) continue; const n = it.node; const polys: Pt[][] = K.kids(n, "polygon").map((poly: any) => K.ptsOf(poly) as Pt[]).filter((pts: Pt[]) => pts.length >= 3); if (!polys.length) continue;
       const ko = K.kid(n, "keepout"); const layers = zoneLayers(n);
       if (ko) {
         const no = (k: string) => { const c = K.kid(ko, k); return !!c && K.str(c[1]) === "not_allowed"; };
@@ -408,8 +444,26 @@ export class Router {
         const tt = band(polys, t, maxTrack / 2), tv = band(polys, t, maxVia / 2);
         if (no("tracks")) for (const l of layers) { const m = G.keep[l] || (G.keep[l] = new Uint8Array(W * H)); for (let i = 0; i < tt.length; i++) if (tt[i]) m[i] = 1; }
         if (no("vias")) for (let i = 0; i < tv.length; i++) if (tv[i]) G.noVia[i]++;
-      } else if (layers.length) { const cp = K.kid(n, "connect_pads"), cc = cp && K.kid(cp, "clearance"), mt = K.kid(n, "min_thickness"); zones.push({ net: nl.table.key(P.netOf(n)), layers, polys, clr: cc ? K.num(cc[1], 0) : 0, minW: mt ? K.num(mt[1], 0.25) : 0.25 }); }
+      } else if (layers.length) { const cp = K.kid(n, "connect_pads"), cc = cp && K.kid(cp, "clearance"), mt = K.kid(n, "min_thickness"); zones.push({ net: nl.table.key(P.netOf(n)), layers, polys, clr: cc ? K.num(cc[1], 0) : 0, minW: mt ? K.num(mt[1], 0.25) : 0.25, ...zoneThermal(K, n) }); }
     }
+    // ours: shapes on a keep-out layer (canvas/keepout-layer.ts) keep tracks, vias and pours out like such a rule area
+    for (const k of keepoutShapes({ items: doc.items, layers: doc.layers, copper } as never)) {
+      const polys = [k.pts]; const t = cellsIn(polys); const m0 = G.noPour || (G.noPour = new Uint8Array(W * H)); for (let i = 0; i < t.length; i++) if (t[i]) m0[i] = 1;
+      const tt = band(polys, t, maxTrack / 2), tv = band(polys, t, maxVia / 2);
+      for (const nm of k.layers) { const l = copper.indexOf(nm); if (l < 0) continue; const m = G.keep[l] || (G.keep[l] = new Uint8Array(W * H)); for (let i = 0; i < tt.length; i++) if (tt[i]) m[i] = 1; }
+      for (let i = 0; i < tv.length; i++) if (tv[i]) G.noVia[i]++;
+    }
+    // a via's hole keeps the board's hole-to-hole distance from every drilled pad hole, of any net
+    // (DRC_TEST_PROVIDER_HOLE_TO_HOLE): no via in or right beside a through-hole pad
+    { const maxDrill = Math.max(s.viaDrill || 0, ...ncs.map((c: any) => c.via_drill || 0)), h2h = typeof s.minHoleToHole === "number" ? s.minHoleToHole : 0.25;
+      // vias keep it from each other only where the board's DRC counts hole_to_hole as an error (KiCad's default); a
+      // board that lowers it to a warning (Ember) gets no hard spacing: it cost open pins round crowded chips
+      this.maxViaDrill = maxDrill; this.holeGap = ((s.severities && s.severities.hole_to_hole) || "error") === "error" ? h2h : 0;
+      for (const it of doc.items.values()) if (it.kind === "footprint") for (const p of P.padsOf(it)) {
+        const d = K.kid(p.node, "drill"); const nums: number[] = d ? d.slice(1).filter((v: any) => typeof v === "number") : []; if (!nums.length || !(nums[0] > 0)) continue;
+        const R = Math.max(...nums) / 2 + h2h + maxDrill / 2; const x0 = Math.max(0, Math.floor((p.x - R - G.ox) / G.g)), x1 = Math.min(W - 1, Math.ceil((p.x + R - G.ox) / G.g)), y0 = Math.max(0, Math.floor((p.y - R - G.oy) / G.g)), y1 = Math.min(H - 1, Math.ceil((p.y + R - G.oy) / G.g));
+        for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) if (Math.hypot(G.ox + ix * G.g - p.x, G.oy + iy * G.g - p.y) < R) G.noVia[iy * W + ix]++;
+      } }
     for (const ko of this.opts.keepouts || []) {
       const b = this.cellBox(ko.box); if (!b) continue; const ls = ko.layers && ko.layers.length ? ko.layers.map((nm) => copper.indexOf(nm)).filter((i) => i >= 0) : all;
       for (const l of ls) { const m = G.keep[l] || (G.keep[l] = new Uint8Array(W * H)); for (let iy = b[1]; iy <= b[3]; iy++) m.fill(1, iy * W + b[0], iy * W + b[2] + 1); }
@@ -508,15 +562,27 @@ export class Router {
       if (!net.key || (want && !want.has(net.key) && !poured.has(net.key))) continue;
       const watchOnly = !!want && !want.has(net.key);
       const clusters: Anchor[][] = [];
+      // A net this run pours: its fill as it is in the file predates these tracks and will be filled again, so the
+      // pads it joins are not counted as joined: each island is taken as its tracks, vias and pads make it, and what
+      // the new fill really joins is worked out by the pour model (pourState) and stitched where it falls short.
+      // A teardrop is laid again too: two left from tracks that are gone may still touch and seem to join their pads.
+      const refill = useZones && zones.some((z: any) => z.net === net.key); const groups: any[][] = [];
+      const stale = (c: any) => c.kind === "zone" && (refill || isTeardrop(K, c.item.node));
       for (const cl of net.clusters) {
+        if (!cl.items.some(stale)) { groups.push(cl.items); continue; }
+        const conds = cl.items.filter((c: any) => !stale(c)); const roots: number[] = P.clusterRoots(conds); const by = new Map<number, any[]>();
+        conds.forEach((c: any, i: number) => { let g = by.get(roots[i]); if (!g) by.set(roots[i], g = []); g.push(c); });
+        for (const g of by.values()) groups.push(g);
+      }
+      for (const items of groups) {
         const anchors: Anchor[] = [];
-        for (const c of cl.items) {
+        for (const c of items) {
           if (c.kind === "zone") continue;
           const layers = Array.from(c.layers as Set<string>).map((l) => copper.indexOf(l)).filter((i) => i >= 0); if (!layers.length) continue;
           for (const p of c.anchors) {
             const ix = Math.round((p[0] - G.ox) / G.g), iy = Math.round((p[1] - G.oy) / G.g);
             if (ix < 0 || iy < 0 || ix >= W || iy >= H || (G.outside && G.outside[iy * W + ix])) continue;   // off the board: nothing to route to
-            anchors.push({ p: [p[0], p[1]], layers, shape: c.kind === "pad" || c.kind === "via" ? c.shape : { t: "circle", x: p[0], y: p[1], r: (c.width || 0.2) / 2 }, cluster: 0, narrow: c.kind === "pad" && c.pad.type === "smd" ? Math.min(c.pad.w, c.pad.h) : undefined, axis: c.kind === "pad" && c.pad.type === "smd" ? padAxis(c.pad) : undefined });
+            anchors.push({ p: [p[0], p[1]], layers, shape: c.kind === "pad" || c.kind === "via" ? c.shape : { t: "circle", x: p[0], y: p[1], r: (c.width || 0.2) / 2 }, cluster: 0, narrow: c.kind === "pad" && c.pad.type === "smd" ? Math.min(c.pad.w, c.pad.h) : undefined, axis: c.kind === "pad" && c.pad.type === "smd" ? padAxis(c.pad) : undefined, pad: c.kind === "pad" ? padThermal(K, c.item, c.pad) : undefined });
           }
         }
         if (anchors.length) { for (const a of anchors) a.grp = clusters.length; clusters.push(anchors); }
@@ -548,7 +614,7 @@ export class Router {
           const merged: Anchor[] = []; for (const i of covered) merged.push(...clusters[i]);
           this.zoneCovered += covered.length - 1; clusters.length = 0; clusters.push(merged, ...rest); zoneCluster = 0;
           zoneCells = [];
-          pour = { mask: copper.map(() => null), width: Math.max(...mine.map((z) => z.minW)), clr: Math.max(P.netClearance(s, net.key), s.minClearance || 0, ...mine.map((z) => z.clr)) };
+          pour = { mask: copper.map(() => null), width: Math.max(...mine.map((z) => z.minW)), clr: Math.max(P.netClearance(s, net.key), s.minClearance || 0, ...mine.map((z) => z.clr)), gap: mine[0].gap, conn: mine[0].conn, bw: mine[0].bw };
           for (const z of mine) { const t = cellsIn(z.polys); for (const l of z.layers) { const m = pour.mask[l] || (pour.mask[l] = new Uint8Array(W * H)); const sh = this.opts.splitPlaneEnds ? shared()[l] : null; for (let i = 0; i < t.length; i++) if (t[i] && !(G.noPour && G.noPour[i])) { m[i] = 1; if (!sh || sh[i] !== 2) zoneCells.push({ ix: i % W, iy: (i / W) | 0, l }); } } }   // where pours of two nets overlap, the fill may be the other's: no end there
         }
       }
@@ -585,12 +651,32 @@ export class Router {
       }
       this.nets.push(info);
     }
+    // A thermal pad on a poured layer keeps the board's minimum of spokes (min_resolved_spokes): that many of its spokes
+    // that would reach the fill on the bare board are kept free of other nets' tracks, as copper of its net.
+    { const need = typeof s.minResolvedSpokes === "number" ? s.minResolvedSpokes : 2;
+      for (const net of this.nets) {
+        const pour = net.pour; if (!pour || !net.anchors || need <= 0) continue;
+        for (const a of net.anchors) {
+          const pd = a.pad; if (!pd || !a.shape) continue; const k0 = pd.conn >= 0 ? pd.conn : pour.conn; if ((k0 === 3 ? (pd.tht ? 1 : 2) : k0) !== 1) continue;
+          const reach = (pd.gap >= 0 ? pd.gap : pour.gap) + pour.width / 2, bw = pd.bw >= 0 ? pd.bw : pour.bw; const tips = spokeTips(pd, reach + G.g);
+          for (const l of a.layers) {
+            const m = pour.mask[l]; if (!m) continue; let n = 0;
+            for (const t of tips) {
+              if (n >= need) break; const e: Pt = [r6(a.p[0] + t[0]), r6(a.p[1] + t[1])]; const ix = Math.round((e[0] - G.ox) / G.g), iy = Math.round((e[1] - G.oy) / G.g);
+              if (ix < 0 || iy < 0 || ix >= W || iy >= H || !m[iy * W + ix]) continue;
+              const sh = { t: "seg", a: [a.p[0], a.p[1]], b: e, r: bw / 2 } as Shape; if (!this.clearOf(sh, l, net.key, pour.clr)) continue;
+              const o: Obstacle = { net: net.key, layers: [l], shape: sh, clr: pour.clr }; let lst = G.obstacles.get(o.net); if (!lst) G.obstacles.set(o.net, lst = []); lst.push(o);
+              this.spokeObs.push(o); for (const c of G.classes.values()) stampClass(G, c, o, 1, true); this.oidx = null; n++;
+            }
+          }
+        }
+      } }
     this.rows = this.fineRows(nl);
     if ((this.opts.escapes ?? ESCAPES) !== false) this.fanout();
   }
 
   // ------------------------------------------------------------------ fan-out before routing (fanout.ts)
-  escapeObs: Obstacle[] = []; private laid: { e: Escape; anchors: Anchor[]; obs: Obstacle[]; orig: Pick<Anchor, "p" | "layers" | "shape" | "narrow" | "axis">[] }[] = []; fanReport: RouteResult["fanout"]; fanNote?: Partial<NonNullable<RouteResult["fanout"]>>;   // set by routeRuns
+  escapeObs: Obstacle[] = []; spokeObs: Obstacle[] = []; private laid: { e: Escape; anchors: Anchor[]; obs: Obstacle[]; orig: Pick<Anchor, "p" | "layers" | "shape" | "narrow" | "axis">[] }[] = []; fanReport: RouteResult["fanout"]; fanNote?: Partial<NonNullable<RouteResult["fanout"]>>;   // set by routeRuns
   /** The fine-pitch rows of the board, by key: Copper's needs_fanout (fanout.py) picks the parts, those with a row
    *  where two tracks do not fit between neighbouring pads (pitch < 2 (w + clr) + pad width, at the board's own
    *  track and clearance) or with 16 pads or more; every SMD row of such a part counts. */
@@ -639,7 +725,9 @@ export class Router {
       for (const o of e.other) { const d = Math.hypot(o.p[0] - pad.p[0], o.p[1] - pad.p[1]); if (d < near) { near = d; partner = o.p; } if (o.layers.includes(pad.layer)) off = false; }
       const a = Array.from(e.anchors)[0]; const crowd = (net.anchors || []).filter((x) => x.cluster === a.cluster).length > 1;
       if (pairName(c.net) || this.kindOf(c.net) === "rf" || crowd || net.guide.allowed) near = 0;   // leaving supply pins out too cost Ember 3 (17 -> 20 open)
-      jobs.set(pad.name, { pad, net: c.net, w: Math.min(cls.width, pad.across), clr: cls.clr, viaD: cls.viaD, viaDrill: cls.viaDrill, partner, near, offLayer: off && net.guide.allowVias && this.allowVias });
+      // the smallest via the rules allow, for a pin the class's via cannot leave (0.4 / 0.2 mm beside a 0.4 mm pitch row)
+      const small = this.opts.smallVias !== false ? this.smallVia(cls.viaD, cls.viaDrill) || undefined : undefined;
+      jobs.set(pad.name, { pad, net: c.net, w: Math.min(cls.width, pad.across), clr: cls.clr, viaD: cls.viaD, viaDrill: cls.viaDrill, partner, near, offLayer: off && net.guide.allowVias && this.allowVias, small });
       at.set(pad.name, key(pad.p));
     }
     const live = new Map<Escape, Obstacle[]>();
@@ -661,13 +749,13 @@ export class Router {
       },
       place: (e: Escape) => {
         const j = jobs.get(e.pad.name)!; const obs: Obstacle[] = e.segs.map(([a, b]) => ({ net: e.net, layers: [e.pad.layer], shape: { t: "seg", a, b, r: e.w / 2 } as Shape, clr: j.clr }));
-        if (e.via) obs.push({ net: e.net, layers: all, shape: { t: "circle", x: e.via[0], y: e.via[1], r: j.viaD / 2 } as Shape, clr: Math.max(j.clr, (G.holeClr || 0) + HOLE_SLACK - (j.viaD - j.viaDrill) / 2), thru: e.via });
+        if (e.via) obs.push({ net: e.net, layers: all, shape: { t: "circle", x: e.via[0], y: e.via[1], r: j.viaD / 2 } as Shape, clr: Math.max(j.clr, (G.holeClr || 0) + HOLE_SLACK - (j.viaD - j.viaDrill) / 2), thru: e.via, drill: j.viaDrill });
         for (const o of obs) add(o); live.set(e, obs); this.oidx = null;
       },
       unplace: (e: Escape) => { const obs = live.get(e) || []; const l = G.obstacles.get(e.net); if (l) G.obstacles.set(e.net, l.filter((o) => !obs.includes(o))); live.delete(e); this.oidx = null; },
     };
-    const want = this.opts.escapes ?? ESCAPES; const o = typeof want === "object" ? want : { depth: typeof want === "number" ? want : 0 };
-    const { escapes, boxed } = fanout(rows, jobs, ctx, o.depth || 0, o.spread ?? SPREAD);
+    const want = this.opts.escapes ?? ESCAPES; const o: { depth?: number; spread?: number; small?: boolean } = typeof want === "object" ? want : { depth: typeof want === "number" ? want : 0 };
+    const { escapes, boxed } = fanout(rows, jobs, ctx, o.depth || 0, o.spread ?? SPREAD, o.small === true);
     // the escapes are board copper of their nets from here on, and their ends are where the connections start
     for (const e of escapes) {
       const obs = live.get(e)!; this.escapeObs.push(...obs); for (const c of G.classes.values()) for (const o of obs) stampClass(G, c, o, 1, true);
@@ -701,13 +789,19 @@ export class Router {
     let viaD = viaD0, viaDrill = Math.max(nc.via_drill !== undefined ? nc.via_drill : s.viaDrill, s.minThroughDrill || 0);
     // The smallest via Board Setup permits, for a connection the class's own via cannot serve (a ball in a grid
     // array has no room for it).  Only when the board states its minimums; the hole keeps its annular ring.
-    if (smallVia && s.minViaDiameter > 0 && s.minThroughDrill > 0 && s.minViaDiameter < viaD0 - 1e-6) { const d = Math.max(s.minViaDiameter, s.minThroughDrill + 2 * (s.minViaAnnular || 0.05)); if (d < viaD0 - 1e-6) { viaD = d; viaDrill = Math.min(viaDrill, s.minThroughDrill); } }
+    const sm = smallVia ? this.smallVia(viaD0, viaDrill) : null; if (sm) { viaD = sm.viaD; viaDrill = sm.viaDrill; }
     const kind = this.relax ? undefined : this.kindFor(netKey);
     const open = !G.quiet || this.xtalNets.has(netKey) || /^\/?(GND|AGND|DGND|PGND|VSS)/i.test(netKey);
     const feed = this.feedNets.has(netKey);   // an antenna's clear area takes its feed and nothing else, not even ground (no pour reaches there to join it)
     const key = `${width}/${clr}/${viaD}/${viaDrill}` + (kind ? "/" + kind : "") + (open ? "" : "/q") + (feed ? "/f" : ""); let c = G.classes.get(key);
     if (!c) { c = buildClass(G, key, width, clr, viaD, viaDrill, kind, open, feed); if (this.conns.length) for (const o of this.conns) if (o.nodes) for (const sh of o.shapes) stampClass(G, c, sh, 1, false); }
     return c;
+  }
+  /** The smallest via Board Setup's constraints permit (its hole keeps the minimum annular ring), when it is smaller
+   *  than `viaD`; null when the board states no minimums or its via is already that small. */
+  smallVia(viaD: number, viaDrill: number): { viaD: number; viaDrill: number } | null {
+    const s = this.s; if (!(s.minViaDiameter > 0 && s.minThroughDrill > 0 && s.minViaDiameter < viaD - 1e-6)) return null;
+    const d = Math.max(s.minViaDiameter, s.minThroughDrill + 2 * (s.minViaAnnular || 0.05)); return d < viaD - 1e-6 ? { viaD: d, viaDrill: Math.min(viaDrill, s.minThroughDrill) } : null;
   }
   relax = false; relaxed = new Set<string>(); pairNets = new Set<string>(); private kindMemo = new Map<string, NetKind>(); private domains: boolean | null = null;
   /** The net's kind, as planned or by name. */
@@ -796,7 +890,21 @@ export class Router {
   }
   private place(conn: Conn, sign: number): void {
     const G = this.G; for (const c of G.classes.values()) for (const o of conn.shapes) stampClass(G, c, o, sign, false);
+    // A laid via keeps the hole-to-hole distance from any other via, of its own net too (KiCad's hole_to_hole check):
+    // the cells round it are no place for a via's centre.  Its own cell stays open, so another route of the net may
+    // share the via.  The cells are kept as counted, and given back as counted.
+    if (sign > 0) {
+      const cells: number[] = [];
+      if (this.holeGap > 0) for (const gi of conn.viaCells) {
+        const R = conn.cls.viaDrill / 2 + this.holeGap + this.maxViaDrill / 2, n = Math.ceil(R / G.g), cx = gi % G.W, cy = (gi / G.W) | 0;
+        for (let iy = Math.max(0, cy - n); iy <= Math.min(G.H - 1, cy + n); iy++) for (let ix = Math.max(0, cx - n); ix <= Math.min(G.W - 1, cx + n); ix++) {
+          const d = Math.hypot(ix - cx, iy - cy) * G.g; if (d > 0 && d < R) { const i = iy * G.W + ix; G.noVia[i]++; cells.push(i); }
+        }
+      }
+      let st = this.viaHoles.get(conn); if (!st) this.viaHoles.set(conn, st = []); st.push(cells);
+    } else { const st = this.viaHoles.get(conn); const cells = st && st.pop(); if (cells) for (const i of cells) G.noVia[i]--; }
   }
+  private viaHoles = new Map<Conn, number[][]>(); private holeGap = 0; private maxViaDrill = 0;
   private mm(n: { ix: number; iy: number }): Pt { return [r6(this.G.ox + n.ix * this.G.g), r6(this.G.oy + n.iy * this.G.g)]; }
 
   /** The free cell a route starts from at an anchor: its own cell, else the nearest free one still on the pad. */
@@ -1001,7 +1109,7 @@ export class Router {
     return Math.max(floor, Math.min(w, Math.floor((pitch - clr) * 1000 - 1e-6) / 1000));
   }
   private pairTracks(pr: Pair, c: Pt[], l: number, w: number, d: number, clr: number, sgn: number, lead: Lead[]): { tp: Pt[]; tn: Pt[] } | string {
-    const P = this.P, { cp, cn } = pr; const Pa = cp.a, Pb = cp.b, Na = pr.swap ? cn.b : cn.a, Nb = pr.swap ? cn.a : cn.b;
+    const P = this.P, { cp, cn } = pr; const { Pa, Pb, Na, Nb } = this.pairEnds(pr);
     const dir = (i: number): Pt => { const x = c[i + 1][0] - c[i][0], y = c[i + 1][1] - c[i][1], h = Math.hypot(x, y); return [x / h, y / h]; };
     const off = (sg: number): Pt[] | null => {
       const out: Pt[] = [];
@@ -1015,15 +1123,133 @@ export class Router {
     const segs = (t: Pt[]) => { const o: Shape[] = []; for (let i = 0; i + 1 < t.length; i++) if (Math.hypot(t[i + 1][0] - t[i][0], t[i + 1][1] - t[i][1]) > 1e-4) o.push({ t: "seg", a: t[i], b: t[i + 1], r: this.pairWidth(pr, t, i, w, clr) / 2 } as Shape); return o; };
     const op = off(sgn), on = off(-sgn); if (!op || !on) return "a turn is too tight for the pair";
     const out = (a: Anchor, ld: Lead): Pt => [r6(a.p[0] + ld.e[0] * ld.s), r6(a.p[1] + ld.e[1] * ld.s)];
-    const tp = [Pa.p, out(Pa, lead[0]), ...op, out(Pb, lead[1]), Pb.p], tn = [Na.p, out(Na, lead[0]), ...on, out(Nb, lead[1]), Nb.p]; const sp = segs(tp), sn = segs(tn);
+    let tp = [Pa.p, out(Pa, lead[0]), ...op, out(Pb, lead[1]), Pb.p], tn = [Na.p, out(Na, lead[0]), ...on, out(Nb, lead[1]), Nb.p];
+    if (pr.esc) {   // each line's own piece from its pad to where the pair gathers, at both ends
+      const E = pr.esc; const rev = (t: Pt[]) => t.slice().reverse(); const core = [tp, tn];
+      tp = E.a.legP.slice(0, -1).concat(tp, rev(E.b.legP).slice(1)); tn = E.a.legN.slice(0, -1).concat(tn, rev(E.b.legN).slice(1));
+      // the coupled run never comes back over the pieces it started from
+      const sg = (t: Pt[]) => { const o: Shape[] = []; for (let i = 0; i + 1 < t.length; i++) o.push({ t: "seg", a: t[i], b: t[i + 1], r: w / 2 } as Shape); return o; };
+      for (const [k, legs] of [[0, [E.a.legP, E.b.legP]], [1, [E.a.legN, E.b.legN]]] as [number, Pt[][]][]) { const run = sg(core[k]).slice(2, -2); for (const leg of legs) for (const a of sg(leg).slice(0, -2)) if (run.some((b) => P.shapeGap(a, b) < clr - 1e-4)) { if ((this.opts as any).debugPairs) console.log("   back over", k, JSON.stringify(leg), JSON.stringify(core[k])); return "the pair would run back over the tracks it leaves its pads on"; } }
+    }
+    const sp = segs(tp), sn = segs(tn);
     if (sp.some((a) => sn.some((b) => P.shapeGap(a, b) < clr - 1e-4))) { if ((this.opts as any).debugPairs) { const bad: string[] = []; sp.forEach((a, i) => sn.forEach((b, j) => { const g = P.shapeGap(a, b); if (g < clr - 1e-4) bad.push(`${i}/${sp.length}-${j}/${sn.length}:${g.toFixed(3)}`); })); console.log("   clash", bad.join(" "), JSON.stringify(tp.slice(-4)), JSON.stringify(tn.slice(-4))); } return "the fan-out to the pads brings the two tracks too close"; }
     this.cur = Object.assign({}, cp); this.curSoft = false;
     if (!sp.every((sh) => this.clearOf(sh, l, pr.p.key, cp.cls.clr)) || !sn.every((sh) => this.clearOf(sh, l, pr.n.key, cn.cls.clr))) return "a piece of the pair would not keep its clearance";
     return { tp, tn };
   }
+  /** The four ends of a pair: its pads, or where it gathers after leaving them uncoupled (pr.esc). */
+  private pairEnds(pr: Pair): { Pa: Anchor; Pb: Anchor; Na: Anchor; Nb: Anchor } {
+    const { cp, cn } = pr; if (pr.esc) return { Pa: pr.esc.a.P, Pb: pr.esc.b.P, Na: pr.esc.a.N, Nb: pr.esc.b.N };
+    return { Pa: cp.a, Pb: cp.b, Na: pr.swap ? cn.b : cn.a, Nb: pr.swap ? cn.a : cn.b };
+  }
+  /**
+   * A pair that cannot run coupled right from its pads: the balls of a grid array or the vias of its fan-out stand
+   * a whole pitch apart with other balls between and round them, and two tracks and their gap do not pass between
+   * two balls.  As a person (and KiCad's pair router) does it, each line then leaves its pad as a single track,
+   * through its own channel, to the nearest place where the two can stand side by side; from there on they are one
+   * coupled run.  This finds that place for one end, on layer l, and the two single tracks to it; null when none is
+   * within reach.
+   */
+  private escapeEnd(pr: Pair, end: "a" | "b", l: number, wide: RuleClass, w: number, d: number, clr: number): EscEnd | null {
+    const G = this.G, P = this.P, { cp, cn } = pr; const nEnd = pr.swap ? (end === "a" ? "b" : "a") : end; const A = cp[end], B = cn[nEnd as "a" | "b"];
+    const oa = cp[end === "a" ? "b" : "a"], ob = cn[nEnd === "a" ? "b" : "a"];
+    const mid: Pt = [(A.p[0] + B.p[0]) / 2, (A.p[1] + B.p[1]) / 2], T: Pt = [(oa.p[0] + ob.p[0]) / 2, (oa.p[1] + ob.p[1]) / 2];
+    let ux = T[0] - mid[0], uy = T[1] - mid[1]; const hu = Math.hypot(ux, uy); if (hu < 1e-6) return null; ux /= hu; uy /= hu;
+    const maxLen = this.opts.maxUncoupled || 10; const rt = G.routable.map((_, i) => i === l);
+    const cellOf = (q: Pt) => ({ ix: Math.round((q[0] - G.ox) / G.g), iy: Math.round((q[1] - G.oy) / G.g) });
+    const inside = (k: { ix: number; iy: number }) => k.ix >= 0 && k.iy >= 0 && k.ix < G.W && k.iy < G.H;
+    const freeWide = (q: Pt) => { const k = cellOf(q); return inside(k) && !wide.full[l][k.iy * G.W + k.ix]; };
+    const point = (q: Pt): Anchor => ({ p: q, layers: [l], shape: { t: "circle", x: q[0], y: q[1], r: w / 2 } as Shape, cluster: 0 });
+    const lenOf = (t: Pt[]) => { let s = 0; for (let i = 0; i + 1 < t.length; i++) s += Math.hypot(t[i + 1][0] - t[i][0], t[i + 1][1] - t[i][1]); return s; };
+    // one line from its pad to its point: a search of its own on this layer, every piece then checked exactly
+    const leg = (conn: Conn, net: NetInfo, from: Anchor, to: Pt): Pt[] | null => {
+      this.lift(net, 1, conn.cls); this.cur = conn; this.curSoft = false;
+      try {
+        const src = this.access(from, conn.cls.full, rt), tgt = this.access({ p: to, layers: [l], shape: { t: "circle", x: to[0], y: to[1], r: G.g * 1.5 } as Shape, cluster: 0 }, conn.cls.full, rt); if (!src || !tgt) return null;
+        const pad = Math.ceil(3 / G.g); const win = { x0: Math.max(0, Math.min(src.ix, tgt.ix) - pad), y0: Math.max(0, Math.min(src.iy, tgt.iy) - pad), x1: Math.min(G.W - 1, Math.max(src.ix, tgt.ix) + pad), y1: Math.min(G.H - 1, Math.max(src.iy, tgt.iy) + pad) };
+        const res = probe({ G, maps: conn.cls.full, vmaps: conn.cls.vfull, src, tgt, term: [], win, pref: this.pref, W: this.W, allowVias: false, maxSteps: 4e5, routable: rt }); if (!res) return null;
+        let pts: Pt[] = this.mitre(simplify(res.nodes), conn.cls.full).map((n) => this.mm(n)); if (!pts.length) return null;
+        if (Math.hypot(pts[0][0] - from.p[0], pts[0][1] - from.p[1]) > Math.hypot(pts[pts.length - 1][0] - from.p[0], pts[pts.length - 1][1] - from.p[1])) pts = pts.reverse();
+        const all: Pt[] = [from.p, ...(src.esc ? [src.esc as Pt] : []), ...pts, to], out: Pt[] = [];
+        for (const q of all) if (!out.length || Math.hypot(q[0] - out[out.length - 1][0], q[1] - out[out.length - 1][1]) > 1e-4) out.push(q);
+        // the search ends on the grid point nearest the place asked for: no jog back from it
+        if (out.length > 2 && Math.hypot(out[out.length - 2][0] - to[0], out[out.length - 2][1] - to[1]) < G.g * 2.2) out.splice(out.length - 2, 1);
+        if (out.length < 2 || lenOf(out) > maxLen) return null;
+        for (let i = 0; i + 1 < out.length; i++) if (!this.clearOf({ t: "seg", a: out[i], b: out[i + 1], r: w / 2 } as Shape, l, net.key, conn.cls.clr)) return null;
+        return out;
+      } finally { this.lift(net, -1, conn.cls); }
+    };
+    const rot = (a: number): Pt => { const c = Math.cos(a), sn = Math.sin(a); return [ux * c - uy * sn, ux * sn + uy * c]; };
+    let tries = 0, found = 0, best: EscEnd | null = null;
+    // towards the other end first, however far the first free place is; then to the sides; never behind the pads
+    // (the pair would have to come back over its own escape)
+    for (const fan of [[0, 22.5, -22.5, 45, -45], [67.5, -67.5, 90, -90]]) for (const dist of [1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8]) for (const ang of fan) {
+      if (dist > maxLen) break; const r = rot(ang * Math.PI / 180); const M: Pt = this.mm(cellOf([mid[0] + r[0] * dist, mid[1] + r[1] * dist]));
+      // the pair goes on from M towards the other end, along the nearest of the eight directions
+      const o = Math.round(Math.atan2(T[1] - M[1], T[0] - M[0]) / (Math.PI / 4)) * (Math.PI / 4); const e: Pt = [Math.cos(o), Math.sin(o)], n: Pt = [-e[1], e[0]];
+      if (!freeWide(M) || !freeWide([M[0] + e[0] * 0.8, M[1] + e[1] * 0.8]) || !freeWide([M[0] + e[0] * 1.6, M[1] + e[1] * 1.6])) continue;
+      const side = (A.p[0] - B.p[0]) * n[0] + (A.p[1] - B.p[1]) * n[1];
+      for (const sg of Math.abs(side) < 1e-6 ? [1, -1] : [Math.sign(side)]) {
+        const Lp: Pt = [r6(M[0] + n[0] * d * sg), r6(M[1] + n[1] * d * sg)], Ln: Pt = [r6(M[0] - n[0] * d * sg), r6(M[1] - n[1] * d * sg)];
+        if (++tries > 60) return best;
+        // each line comes up to its point from behind, along the way the pair goes on: a straight piece `back` long
+        // (on an upright or level run both lengths are chosen so that the 45 degree piece starts on the search grid)
+        const axis = Math.abs(e[0]) < 1e-6 || Math.abs(e[1]) < 1e-6; const sp = axis ? Math.ceil((d + 2 * G.g) / G.g - 1e-6) * G.g - d : 3 * G.g;
+        const back = axis ? Math.ceil((2 * (w + clr) + sp) / G.g - 1e-6) * G.g - sp : 2 * (w + clr); const Bp: Pt = [r6(Lp[0] - e[0] * back), r6(Lp[1] - e[1] * back)], Bn: Pt = [r6(Ln[0] - e[0] * back), r6(Ln[1] - e[1] * back)];
+        // ... and reaches that piece on a 45 degree piece from the outside, so the two lines close in like a funnel
+        const Op: Pt = [r6(Bp[0] + (n[0] * sg - e[0]) * sp), r6(Bp[1] + (n[1] * sg - e[1]) * sp)], On: Pt = [r6(Bn[0] - (n[0] * sg + e[0]) * sp), r6(Bn[1] - (n[1] * sg + e[1]) * sp)];
+        const tail = (conn: Conn, net: NetInfo, t: Pt[] | null, via: Pt, to: Pt): Pt[] | null => {
+          if (!t) return null; const from = t[t.length - 1]; this.lift(net, 1, conn.cls); this.cur = conn; this.curSoft = false;
+          try { for (const [a, b] of [[from, via], [via, to]] as [Pt, Pt][]) if (!this.clearOf({ t: "seg", a, b, r: w / 2 } as Shape, l, net.key, conn.cls.clr)) return null; return t.concat([via, to]); } finally { this.lift(net, -1, conn.cls); }
+        };
+        const lp0 = leg(cp, pr.p, A, Op); const legP = tail(cp, pr.p, lp0, Bp, Lp); if (!legP) continue;
+        // the second line keeps clear of the first
+        const stamps: Obstacle[] = []; for (let i = 0; i + 1 < legP.length; i++) stamps.push({ net: pr.p.key, layers: [l], shape: { t: "seg", a: legP[i], b: legP[i + 1], r: w / 2 } as Shape, clr });
+        // (on the grid only up to its last straight piece: the other line ends right beside that one)
+        const grid = stamps.slice(0, -2); for (const ob2 of grid) stampClass(G, cn.cls, ob2, 1, false);
+        let ln0: Pt[] | null = null, legN: Pt[] | null = null; try { ln0 = leg(cn, pr.n, B, On); legN = tail(cn, pr.n, ln0, Bn, Ln); } finally { for (const ob2 of grid) stampClass(G, cn.cls, ob2, -1, false); }
+        if (!legN) continue;
+        const sn2: Shape[] = []; for (let i = 0; i + 1 < legN.length; i++) sn2.push({ t: "seg", a: legN[i], b: legN[i + 1], r: w / 2 } as Shape);
+        if (stamps.some((x) => sn2.some((y) => P.shapeGap(x.shape, y) < clr - 1e-4))) continue;
+        // the first one that is about as short as it can be; else the shortest of the first few
+        const got: EscEnd = { P: point(Lp), N: point(Ln), legP, legN, len: Math.max(lenOf(legP), lenOf(legN)) };
+        if (!best || got.len < best.len) best = got; if (got.len <= dist * 1.5 + 1 || ++found >= 6) return best;
+      }
+    }
+    return best;
+  }
   private layPair(pr: Pair): string {
+    const why = this.layPairOnce(pr); if (!why || this.opts.pairEscape === false || /too close together/.test(why)) return why;
+    const G = this.G, { cp, cn } = pr; const w = Math.min(cp.cls.width, cn.cls.width), clr = Math.max(cp.cls.clr, cn.cls.clr); const gap = Math.max(clr, this.opts.pairGap || 0, this.zGap.get(pr.p.key) || 0), d = (w + gap) / 2;
+    const key = `pair/${w}/${gap}/${clr}` + (cp.cls.open === false ? "/q" : ""); const wide = G.classes.get(key); if (!wide) return why;
+    // Each end may leave from its pad or from the net's own copper beside it: a ball inside a BGA has only the top
+    // layer, which the neighbours' dog-bones fill, while its fan-out via (same island, a ball pitch away) reaches the
+    // inner layers where there is room (the Artix-7 board's strobe pairs).  Per layer, each end takes its pad when the
+    // pad is on that layer, else the nearest via of its island that is.
+    const near = (net: NetInfo, a: Anchor): Anchor[] => [a, ...(net.anchors || []).filter((x) => x !== a && x.grp !== undefined && x.grp === a.grp && x.layers.length > a.layers.length
+      && Math.hypot(x.p[0] - a.p[0], x.p[1] - a.p[1]) <= 3).sort((x, y) => Math.hypot(x.p[0] - a.p[0], x.p[1] - a.p[1]) - Math.hypot(y.p[0] - a.p[0], y.p[1] - a.p[1]))];
+    const nA = pr.swap ? "b" : "a", nB = pr.swap ? "a" : "b";
+    const ends: [Conn, "a" | "b", Anchor[]][] = [[cp, "a", near(pr.p, cp.a)], [cp, "b", near(pr.p, cp.b)], [cn, nA, near(pr.n, cn[nA])], [cn, nB, near(pr.n, cn[nB])]];
+    const keep = ends.map(([c, e]) => c[e]);
+    const layers = G.layers.map((_, l) => l).filter((l) => G.routable[l] && ends.every(([, , alt]) => alt.some((x) => x.layers.includes(l))));
+    if (!layers.length) return why;
+    // the pads' own layers first (no via in the way), then the layers only the vias reach
+    layers.sort((x, y) => Number(!ends.every(([, , alt]) => alt[0].layers.includes(x))) - Number(!ends.every(([, , alt]) => alt[0].layers.includes(y))));
+    for (const l of layers) {
+      ends.forEach(([c, e, alt]) => { c[e] = alt.find((x) => x.layers.includes(l)) as Anchor; });
+      try {
+        this.lift(pr.n, 1, wide); this.lift(pr.p, 1, wide); let a: EscEnd | null = null, b: EscEnd | null = null;
+        try { a = this.escapeEnd(pr, "a", l, wide, w, d, clr); if (a) b = this.escapeEnd(pr, "b", l, wide, w, d, clr); } finally { this.lift(pr.p, -1, wide); this.lift(pr.n, -1, wide); }
+        if ((this.opts as any).debugPairs) console.log("escape", G.layers[l], !!a, !!b, ends.map(([c, e]) => JSON.stringify(c[e].p)).join(" "));
+        if (!a || !b) continue;
+        pr.esc = { l, a, b }; const w2 = this.layPairOnce(pr); if (!w2) return ""; pr.esc = undefined; pr.laid = undefined;
+      } finally { ends.forEach(([c, e], i) => { c[e] = keep[i]; }); }
+    }
+    return why;
+  }
+  private layPairOnce(pr: Pair): string {
     const G = this.G, P = this.P, { cp, cn } = pr; const w = Math.min(cp.cls.width, cn.cls.width), clr = Math.max(cp.cls.clr, cn.cls.clr); const gap = Math.max(clr, this.opts.pairGap || 0, this.zGap.get(pr.p.key) || 0), d = (w + gap) / 2;
-    const Pa = cp.a, Pb = cp.b, Na = pr.swap ? cn.b : cn.a, Nb = pr.swap ? cn.a : cn.b;
+    const { Pa, Pb, Na, Nb } = this.pairEnds(pr);
     const layers = G.layers.map((_, l) => l).filter((l) => G.routable[l] && [Pa, Pb, Na, Nb].every((a) => a.layers.includes(l)));
     if (!layers.length) return this.layPairVias(pr);
     const key = `pair/${w}/${gap}/${clr}` + (cp.cls.open === false ? "/q" : ""); let wide = G.classes.get(key);
@@ -1093,7 +1319,7 @@ export class Router {
       let len = 0; for (let i = 0; i + 1 < t.length; i++) len += Math.hypot(t[i + 1][0] - t[i][0], t[i + 1][1] - t[i][1]); return len;
     };
     const lp = put(cp, laid.tp), ln = put(cn, laid.tn);
-    this.pairReports.set(cp.id + "/" + cn.id, { p: pr.p.key, n: pr.n.key, coupled: true, layer: G.layers[laid.l], width: w, gap: +gap.toFixed(4), lengthP: +lp.toFixed(3), lengthN: +ln.toFixed(3), skew: +Math.abs(lp - ln).toFixed(3) });
+    this.pairReports.set(cp.id + "/" + cn.id, { p: pr.p.key, n: pr.n.key, coupled: true, layer: G.layers[laid.l], width: w, gap: +gap.toFixed(4), lengthP: +lp.toFixed(3), lengthN: +ln.toFixed(3), skew: +Math.abs(lp - ln).toFixed(3), uncoupled: pr.esc ? +Math.max(pr.esc.a.len, pr.esc.b.len).toFixed(3) : undefined });
     return "";
   }
   // ------------------------------------------------------------------ length matching
@@ -1131,19 +1357,54 @@ export class Router {
     return out;
   }
   private static lenOf(c: Conn): number { let len = 0; for (const o of c.shapes) { const sh = o.shape as any; if (sh.t === "seg") len += Math.hypot(sh.a[0] - sh.b[0], sh.a[1] - sh.b[1]); } return len; }
+  /** A serpentine keeps its distance from its own net as it does from any other: the humps `add` that replace piece
+   *  `i` of the track `keep` must stay `clr` clear of the rest of that track, of the net's other routes and of the
+   *  net's copper already on the board (an earlier serpentine among it).  Copper of the same net is not a clearance
+   *  error, so nothing else would stop a pattern being laid over another one, or over its own track.  The two lead
+   *  pieces lie on the old track and are not looked at; neither is the copper the piece itself ended on. */
+  private clearOfOwn(c: Conn, keep: Obstacle[], i: number, add: Obstacle[], layer: number, clr: number): boolean {
+    const P = this.P, old = keep[i].shape as any, need = clr - 5e-5; if (add.length < 3) return true;
+    const inner = add.slice(1, -1).map((x) => x.shape as any);
+    const bb = [Infinity, Infinity, -Infinity, -Infinity]; for (const s of inner) { bb[0] = Math.min(bb[0], s.a[0], s.b[0]) - 0; bb[1] = Math.min(bb[1], s.a[1], s.b[1]); bb[2] = Math.max(bb[2], s.a[0], s.b[0]); bb[3] = Math.max(bb[3], s.a[1], s.b[1]); }
+    const r = old.r || 0, m = need + r + 0.3; bb[0] -= m; bb[1] -= m; bb[2] += m; bb[3] += m;
+    const boxOf = (s: any): number[] | null => s.t === "circle" ? [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r] : s.t === "seg" ? [Math.min(s.a[0], s.b[0]) - s.r, Math.min(s.a[1], s.b[1]) - s.r, Math.max(s.a[0], s.b[0]) + s.r, Math.max(s.a[1], s.b[1]) + s.r] : null;
+    const far = (s: any): boolean => { const b = boxOf(s); return !!b && (b[0] > bb[2] || b[2] < bb[0] || b[1] > bb[3] || b[3] < bb[1]); };
+    const hits = (s: any): boolean => { if (far(s)) return false; for (const h of inner) if (P.shapeGap(s, h) < need) return true; return false; };
+    // the copper the old piece stood on at its ends (its pads, the via it came up through) is touched by the leads only
+    const onOld = (s: any): boolean => P.shapeGap(s, old) < 1e-6;
+    for (const cc of this.conns) { if (cc.net !== c.net || (cc !== c && !cc.nodes)) continue; const list = cc === c ? keep : cc.shapes;
+      for (let k = 0; k < list.length; k++) { if (cc === c && k === i) continue; const o = list[k]; if (!o.layers.includes(layer)) continue; if (hits(o.shape)) return false; } }
+    this.index(); const B = 2, seen = new Set<any>();
+    for (let y = Math.floor(bb[1] / B); y <= Math.floor(bb[3] / B); y++) for (let x = Math.floor(bb[0] / B); x <= Math.floor(bb[2] / B); x++) for (const e of this.oidx!.get(x + "," + y) || []) {
+      if (seen.has(e)) continue; seen.add(e); if (e.o.net !== c.net || e.o.edge || !e.o.layers.includes(layer)) continue;
+      const s = e.o.shape as any; if (s.t !== "seg" && s.t !== "circle") { if (e.bb[0] > bb[2] || e.bb[2] < bb[0] || e.bb[1] > bb[3] || e.bb[3] < bb[1]) continue; for (const h of inner) if (P.shapeGap(s, h) < need) return false; continue; }
+      if (hits(s) && !(e.o.pad && onOld(s))) return false;
+    }
+    return true;
+  }
+  /** Is this piece of a pair's track part of the serpentine the pair was lengthened with? */
+  private inPairPattern(c: Conn, o: Obstacle): boolean {
+    const pr = (this.pairList || []).find((p) => p.cp === c || p.cn === c); const Ld: any = pr && pr.laid; if (!Ld || !Ld.tuned || !Ld.tuned.length) return false;
+    const s = o.shape as any, mx = (s.a[0] + s.b[0]) / 2, my = (s.a[1] + s.b[1]) / 2;
+    for (const [a, b] of Ld.tuned as [Pt, Pt][]) { const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; const t = L2 > 0 ? Math.max(0, Math.min(1, ((mx - a[0]) * dx + (my - a[1]) * dy) / L2)) : 0; if (Math.hypot(mx - a[0] - t * dx, my - a[1] - t * dy) <= Ld.d + 0.02) return true; }
+    return false;
+  }
   /** Lengthen one track by `extra` with serpentines on its longest straight pieces; returns what is still missing. */
   private extend(c: Conn, extra: number, tol: number): number {
     const w = c.cls.width, clr = c.cls.clr, Amax = this.opts.maxAmplitude || 3; const ch = Math.max(0.1, w / 2), S = Math.max(w + 2 * clr, 3 * w, 2 * ch + 0.1), Amin = 2 * ch + 0.05, m = ch + 0.1;
     let left = extra;
     for (let round = 0; round < 6 && left > tol; round++) {
-      const cand = c.shapes.map((o, i) => ({ o, i, L: (o.shape as any).t === "seg" ? Math.hypot((o.shape as any).a[0] - (o.shape as any).b[0], (o.shape as any).a[1] - (o.shape as any).b[1]) : 0 })).filter((x) => x.L >= S + 2 * m).sort((x, y) => y.L - x.L);
+      // a piece that is already part of a serpentine (this run's, or a pair's) is never tuned again: one pattern per stretch
+      const cand = c.shapes.map((o, i) => ({ o, i, L: (o.shape as any).t === "seg" && !(o as any).tuned && !this.inPairPattern(c, o) ? Math.hypot((o.shape as any).a[0] - (o.shape as any).b[0], (o.shape as any).a[1] - (o.shape as any).b[1]) : 0 })).filter((x) => x.L >= S + 2 * m).sort((x, y) => y.L - x.L);
       let done = false;
       for (const { o, i, L } of cand) {
         const sh = o.shape as any;
-        for (const cand2 of this.meanders(sh.a, sh.b, L, left, tol, { S, ch, Amin, Amax, m, hmin: Math.max(0.1, w / 2) })) {
-          const pts = cand2.pts; const add: Obstacle[] = []; for (let k = 0; k + 1 < pts.length; k++) add.push({ net: c.net, layers: o.layers, shape: { t: "seg", a: pts[k], b: pts[k + 1], r: sh.r } as Shape, clr: o.clr });
+        // the whole piece first; where a hump at its end would stand on the pad or the bend the piece ends at, fewer humps further in
+        const tries = [m, m + 0.4, m + 0.8, m + 1.5].filter((mm) => L >= S + 2 * mm).flatMap((mm) => this.meanders(sh.a, sh.b, L, left, tol, { S, ch, Amin, Amax, m: mm, hmin: Math.max(0.1, w / 2) }));
+        for (const cand2 of tries) {
+          const pts = cand2.pts; const add: Obstacle[] = []; for (let k = 0; k + 1 < pts.length; k++) add.push(Object.assign({ net: c.net, layers: o.layers, shape: { t: "seg", a: pts[k], b: pts[k + 1], r: sh.r } as Shape, clr: o.clr }, { tuned: true }));
           this.place(c, -1); const keep = c.shapes; c.shapes = []; this.cur = c; this.curSoft = false;
-          const ok = add.every((x) => this.clearOf(x.shape, o.layers[0], c.net, clr));
+          const ok = add.every((x) => this.clearOf(x.shape, o.layers[0], c.net, clr)) && this.clearOfOwn(c, keep, i, add, o.layers[0], clr);
           c.shapes = ok ? keep.slice(0, i).concat(add, keep.slice(i + 1)) : keep; this.place(c, 1);
           if (ok) { left -= cand2.gain; c.pair = true; done = true; break; }
         }
@@ -1153,20 +1414,30 @@ export class Router {
     }
     return left;
   }
+  /** Would the pieces n0 … n0+n−2 of a pair's centre line (a serpentine just put in) come within `need` of the rest
+   *  of that centre line?  The pieces next to it are joined on and are not looked at. */
+  private centreCrosses(c: Pt[], n0: number, n: number, need: number): boolean {
+    const P = this.P; const seg = (k: number) => ({ t: "seg", a: c[k], b: c[k + 1], r: 0 });
+    for (let k = n0 + 1; k < n0 + n - 2; k++) for (let j = 0; j + 1 < c.length; j++) { if (j >= n0 - 1 && j <= n0 + n - 1) continue; if (P.shapeGap(seg(k), seg(j)) < need) return true; }
+    return false;
+  }
   /** Lengthen a coupled pair: the serpentine is put on its centre line, so the two tracks swing together. */
   private extendPair(pr: Pair, extra: number, tol: number): number {
     const Ld = pr.laid!; const { cp, cn } = pr; const w = Ld.w, d = Ld.d, Wt = 2 * d + w, Amax = this.opts.maxAmplitude || 3;
     const ch = Math.max(0.15, 0.6 * d + 0.06), S = Math.max(Wt + 2 * Ld.clr, 2 * ch + d + 0.1), Amin = 2 * ch + d + 0.05, m = ch + d + 0.1; let left = extra;
     const total = () => (Router.lenOf(cp) + Router.lenOf(cn)) / 2;
     for (let round = 0; round < 6 && left > tol; round++) {
-      const c = Ld.c; const cand: { i: number; L: number }[] = []; for (let i = 1; i + 2 < c.length; i++) { const L = Math.hypot(c[i + 1][0] - c[i][0], c[i + 1][1] - c[i][1]); if (L >= S + 2 * m) cand.push({ i, L }); }
+      const c = Ld.c; const cand: { i: number; L: number }[] = []; const done0: [Pt, Pt][] = (Ld as any).tuned || ((Ld as any).tuned = []);
+      const tunedPiece = (a: Pt, b: Pt) => done0.some(([p, q]) => Math.hypot(p[0] - a[0], p[1] - a[1]) < 1e-6 && Math.hypot(q[0] - b[0], q[1] - b[1]) < 1e-6);   // one pattern per stretch: never a serpentine on a serpentine
+      for (let i = 1; i + 2 < c.length; i++) { const L = Math.hypot(c[i + 1][0] - c[i][0], c[i + 1][1] - c[i][1]); if (L >= S + 2 * m && !tunedPiece(c[i], c[i + 1])) cand.push({ i, L }); }
       cand.sort((x, y) => y.L - x.L); let done = false;
       for (const { i, L } of cand) {
         for (const cand2 of this.meanders(c[i], c[i + 1], L, left, tol, { S, ch, Amin, Amax, m, hmin: 0.6 * d + 0.06 })) {
           const c2 = c.slice(0, i).concat(cand2.pts, c.slice(i + 2)); const before = total();
           this.place(cp, -1); this.place(cn, -1); const kp = cp.shapes, kn = cn.shapes; cp.shapes = []; cn.shapes = [];
-          const r = this.pairTracks(pr, c2, Ld.l, w, d, Ld.clr, Ld.sgn, Ld.lead);
+          const r = this.centreCrosses(c2, i, cand2.pts.length, Wt + Ld.clr) ? "the serpentine would run over the pair's own track" : this.pairTracks(pr, c2, Ld.l, w, d, Ld.clr, Ld.sgn, Ld.lead);
           if (typeof r === "string") { cp.shapes = kp; cn.shapes = kn; this.place(cp, 1); this.place(cn, 1); continue; }
+          for (let k = 0; k + 1 < cand2.pts.length; k++) done0.push([cand2.pts[k], cand2.pts[k + 1]]);
           const set = (cc: Conn, t: Pt[]) => { for (let k = 0; k + 1 < t.length; k++) if (Math.hypot(t[k + 1][0] - t[k][0], t[k + 1][1] - t[k][1]) > 1e-4) cc.shapes.push({ net: cc.net, layers: [Ld.l], shape: { t: "seg", a: t[k], b: t[k + 1], r: this.pairWidth(pr, t, k, w, Ld.clr) / 2 } as Shape, clr: cc.cls.clr }); this.place(cc, 1); };
           set(cp, r.tp); set(cn, r.tn); Ld.c = c2; left -= total() - before; done = true; break;
         }
@@ -1287,6 +1558,16 @@ export class Router {
           if (relaxed) extra = (nodes) => { let off = 0; for (let i = 0; i + 1 < nodes.length; i++) { const a = nodes[i], b = nodes[i + 1]; if (a.l === b.l && !want[a.l]) off += Math.hypot(b.ix - a.ix, b.iy - a.iy) * G.g; } return off * 4 * this.W.length; };
         }
       }
+      // A strict written path (plan.strict) keeps its corridor even in the ladder's rescue, which drops the steering,
+      // and its layers: the route may use only the layers the path names (and an end's own layer where the path has
+      // none of its layers, to leave a surface pad).
+      const cor00 = this.gplan && !collect && !net.zoneCells ? this.gplan.corridors.get(conn.id) : undefined, strict = !!(cor00 && cor00.given && this.planOpts().strict);
+      if (strict) {
+        const GT = this.gplan!.nx * this.gplan!.ny, want = G.routable.map(() => false);
+        for (const q of cor00!.path) want[(q / GT) | 0] = true;
+        for (const e of [A, B]) if (!e.layers.some((l) => want[l])) for (const l of e.layers) want[l] = true;
+        rt = rt.map((v, l) => v && want[l]);
+      }
       if (soft && !collect) {   // looking through this run's routes: prefer the way that disturbs the fewest of them
         const full = conn.cls.full, plan = extra;
         extra = (nodes) => { let hit = 0; for (let i = 0; i + 1 < nodes.length; i++) { const a = nodes[i], b = nodes[i + 1]; if (a.l !== b.l) continue; const n = Math.max(Math.abs(b.ix - a.ix), Math.abs(b.iy - a.iy)), sx = Math.sign(b.ix - a.ix), sy = Math.sign(b.iy - a.iy); const m = full[a.l]; for (let k = 0; k <= n; k++) if (m[(a.iy + sy * k) * G.W + a.ix + sx * k]) hit++; } return hit * G.g * 12 * this.W.length + (plan ? plan(nodes) : 0); };
@@ -1334,36 +1615,37 @@ export class Router {
       // on costs extra (`outside`, `layerCost`).  With `mask` the search first looks inside the corridor only, and at
       // the whole board when nothing is found there.  Not a net with a pour (it may end anywhere in it), and not a
       // one-layer try of a connection the plan sends through a via.
-      const cor0 = this.gplan && !collect && !net.zoneCells && !this.noSteer ? this.gplan.corridors.get(conn.id) : undefined, steerAs = cor0 ? this.planOpts().steer : "none", cor = cor0 && (steerAs === "all" || (steerAs === "moved" && cor0.moved)) ? cor0 : undefined;
+      const cor0 = cor00 && (!this.noSteer || strict) ? cor00 : undefined, steerAs = cor0 ? this.planOpts().steer : "none", cor = cor0 && (cor0.given || steerAs === "all" || (steerAs === "moved" && cor0.moved)) ? cor0 : undefined;
       let steer = extra;
       if (cor && !(cor.vias > 0 && maxVias <= 0)) {
-        const pl = this.gplan!, kk = pl.k, po = this.planOpts(); const lc = G.routable.filter(Boolean).length > 1 ? po.layerCost : 0, oc = po.outside, lay = cor.layer, tl = cor.tiles, before = extra;
+        const pl = this.gplan!, kk = pl.k, po = this.planOpts(); const lc = G.routable.filter(Boolean).length > 1 ? (cor.given ? Math.max(po.layerCost, strict ? STRICT_LAYER : GIVEN_LAYER) : po.layerCost) : 0, oc = cor.given ? Math.max(po.outside, GIVEN_OUTSIDE) : po.outside, lay = cor.layer, tl = cor.tiles, before = extra;
         if (lc > 0 || oc > 0) steer = (nodes) => { let off = 0, out = 0; for (let i = 0; i + 1 < nodes.length; i++) { const a = nodes[i], b = nodes[i + 1]; if (a.l !== b.l) continue; const n = Math.max(Math.abs(b.ix - a.ix), Math.abs(b.iy - a.iy)), sx = Math.sign(b.ix - a.ix), sy = Math.sign(b.iy - a.iy); const step = Math.hypot(sx, sy) * G.g;
           for (let q = 0; q < n; q++) { const r = (((a.iy + sy * q) / kk) | 0) * pl.nx + (((a.ix + sx * q) / kk) | 0); if (!tl[r]) out += step; else { const want = lay[r]; if (want >= 0 && want !== a.l) off += step; } } }
           return (off * lc + out * oc) * this.W.length + (before ? before(nodes) : 0); };
-        if (po.mask) {
+        if (po.mask || cor.given) {
           let tx0 = Infinity, ty0 = Infinity, tx1 = -Infinity, ty1 = -Infinity; for (let r = 0; r < tl.length; r++) if (tl[r]) { const tx = r % pl.nx, ty = (r / pl.nx) | 0; if (tx < tx0) tx0 = tx; if (tx > tx1) tx1 = tx; if (ty < ty0) ty0 = ty; if (ty > ty1) ty1 = ty; }
           const win: Win = { x0: Math.max(0, Math.min(tx0 * kk, x0)), y0: Math.max(0, Math.min(ty0 * kk, y0)), x1: Math.min(G.W - 1, Math.max((tx1 + 1) * kk - 1, x1)), y1: Math.min(G.H - 1, Math.max((ty1 + 1) * kk - 1, y1)) };
           const res = probe({ G, maps, vmaps, src, tgt, term, win, pref: this.pref, W: this.W, allowVias: gd.allowVias && maxVias > 0, maxSteps: 6e6, routable: rt, maxVias: maxVias === Infinity ? undefined : maxVias, extra: steer, block: this.corridorMask(cor, [A.p, B.p], po.open, win) });
-          if (res) { this.planStat.inside++; return finish(res); }
+          if (res) { this.planStat.inside++; if (cor.given) this.planStat.givenInside++; return finish(res); }
           this.planStat.outside++;
         }
       }
+      if (strict) return null;   // a strict path: inside its corridor or not at all
       const margins = [Math.max(14, Math.round(span * 0.35)), Math.max(50, Math.round(span * 1.2)), Math.max(G.W, G.H)];
       for (let i = 0; i < margins.length; i++) {
         const m = margins[i]; const win: Win = { x0: Math.max(0, x0 - m), y0: Math.max(0, y0 - m), x1: Math.min(G.W - 1, x1 + m), y1: Math.min(G.H - 1, y1 + m) };
         const res = probe({ G, maps, vmaps, src, tgt, term, win, pref: this.pref, W: this.W, allowVias: gd.allowVias && maxVias > 0, maxSteps: 6e6, collect, routable: rt, maxVias: maxVias === Infinity ? undefined : maxVias, extra: steer });
-        if (res) { if (steer !== extra) { const n = res.nodes; let inside = true; for (const x of n) if (!cor!.tiles[((x.iy / this.gplan!.k) | 0) * this.gplan!.nx + ((x.ix / this.gplan!.k) | 0)]) { inside = false; break; } this.planStat[inside ? "inside" : "outside"]++; } return finish(res); }
+        if (res) { if (steer !== extra) { const n = res.nodes; let inside = true; for (const x of n) if (!cor!.tiles[((x.iy / this.gplan!.k) | 0) * this.gplan!.nx + ((x.ix / this.gplan!.k) | 0)]) { inside = false; break; } this.planStat[inside ? "inside" : "outside"]++; if (!inside && cor!.given) this.givenOut.add(conn.net); } return finish(res); }
         if (win.x0 === 0 && win.y0 === 0 && win.x1 === G.W - 1 && win.y1 === G.H - 1) break;
       }
       return null;
     } finally { this.lift(net, -1, conn.cls); }
   }
   // ------------------------------------------------------------------ global plan (globalplan.ts)
-  private gplan: PlanResult | null = null; private planRef: RuleClass | null = null; private planBlk: Uint8Array | null = null; private planStat = { inside: 0, outside: 0 };
-  private planOpts(): { tile: number; iters: number; layerCost: number; outside: number; mask: boolean; vias: boolean; open: number; steer: "moved" | "all" | "none"; order: boolean; rip: boolean } {
+  private gplan: PlanResult | null = null; private planRef: RuleClass | null = null; private planBlk: Uint8Array | null = null; private planStat = { inside: 0, outside: 0, givenInside: 0 }; private givenMissed: string[] = []; private givenOut = new Set<string>();
+  private planOpts(): { tile: number; iters: number; layerCost: number; outside: number; mask: boolean; vias: boolean; open: number; steer: "moved" | "all" | "none"; order: boolean; rip: boolean; paths: PlanPaths | null; ring: number; strict: boolean } {
     const o = this.opts.plan ?? PLAN; const q = typeof o === "object" ? o : {};
-    return { tile: q.tile || 0, iters: q.iters || 16, layerCost: q.layerCost ?? 0.5, outside: q.outside ?? 0.5, mask: !!q.mask, vias: !!q.vias, open: q.open ?? 1, steer: q.steer || "moved", order: q.order !== false, rip: q.rip !== false };
+    return { tile: q.tile || 0, iters: q.iters || 16, layerCost: q.layerCost ?? 0.5, outside: q.outside ?? 0.5, mask: !!q.mask, vias: !!q.vias, open: q.open ?? 1, steer: q.steer || "moved", order: q.order !== false, rip: q.rip !== false, paths: q.paths && typeof q.paths === "object" ? q.paths : null, ring: q.ring ?? 0.5, strict: !!q.strict };
   }
   /** How many rounds of the plan's negotiation fought over the connection (0: the plan never had to move it). */
   private contested(c: Conn): number { const cor = this.gplan && this.gplan.corridors.get(c.id); return cor && this.planOpts().rip ? cor.contest : 0; }
@@ -1385,13 +1667,123 @@ export class Router {
     const count = new Map<RuleClass, number>(); for (const c of conns) count.set(c.cls, (count.get(c.cls) || 0) + 1);
     let ref = conns[0].cls; for (const [cls, n] of count) if (n > count.get(ref)!) ref = cls;
     const end = (a: Anchor) => ({ p: a.p, layers: a.layers, box: a.shape && !a.plane ? bboxOf(a.shape) : undefined }); this.planRef = ref;
-    this.gplan = globalPlan({ G, maps: ref.fixed, vmaps: ref.vfixed, pitch: ref.width + ref.clr, viaPitch: ref.viaD + ref.clr, need: ref.clr + ref.width / 2, pref: this.pref, viaMm: this.W.via / Math.max(1e-6, this.W.length), minPitch: this.minPadPitch(), tile: po.tile || undefined, iters: po.iters },
-      conns.map((c) => ({ id: c.id, net: c.net, a: end(c.a), b: end(c.b), demand: c.cls.width + c.cls.clr })));
+    const pcs = conns.map((c) => ({ id: c.id, net: c.net, a: end(c.a), b: end(c.b), demand: c.cls.width + c.cls.clr }));
+    this.gplan = globalPlan({ G, maps: ref.fixed, vmaps: ref.vfixed, pitch: ref.width + ref.clr, viaPitch: ref.viaD + ref.clr, need: ref.clr + ref.width / 2, pref: this.pref, viaMm: this.W.via / Math.max(1e-6, this.W.length), minPitch: this.minPadPitch(), tile: po.tile || undefined, iters: po.iters, given: this.givenPaths(conns, pcs, po) },
+      pcs);
+  }
+  /** The plan's written paths matched to the open connections: per net, each list of points goes to the connection
+   *  whose ends lie nearest its ends (the sum of the two distances, the list either way round). */
+  private givenPaths(conns: Conn[], pcs: PlanConn[], po: ReturnType<Router["planOpts"]>): { conn: PlanConn; pts: [number, number, number][]; ring: number }[] {
+    const out: { conn: PlanConn; pts: [number, number, number][]; ring: number }[] = []; this.givenMissed = []; if (!po.paths) return out;
+    const G = this.G; const lay = (v: string | number) => typeof v === "number" ? v : G.layers.indexOf(String(v));
+    const byNet = new Map<string, number[]>(); conns.forEach((c, i) => { let l = byNet.get(c.net); if (!l) byNet.set(c.net, l = []); l.push(i); });
+    const bare = (n: string) => n.replace(/^\//, "");
+    for (const [net0, lists] of Object.entries(po.paths)) {
+      const hit = this.nets.find((n) => n.key === net0) || this.nets.find((n) => bare(n.key) === bare(net0)); const net = hit ? hit.key : net0;
+      const idx = (byNet.get(net) || []).slice(); if (!Array.isArray(lists)) continue;
+      for (const raw of lists) {
+        if (!Array.isArray(raw)) continue;
+        const pts = raw.filter((q) => Array.isArray(q) && q.length >= 3 && isFinite(+q[0]) && isFinite(+q[1])).map((q) => [+q[0], +q[1], lay(q[2])] as [number, number, number]).filter((q) => q[2] >= 0 && G.routable[q[2]]);
+        if (!pts.length) { this.givenMissed.push(bare(net) + ": no point on a routing layer"); continue; }
+        let best = -1, bd = Infinity; const a0 = pts[0], a1 = pts[pts.length - 1]; const d = (p: Pt, q: number[]) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+        for (const i of idx) { const c = conns[i]; const v = Math.min(d(c.a.p, a0) + d(c.b.p, a1), d(c.a.p, a1) + d(c.b.p, a0)); if (v < bd) { bd = v; best = i; } }
+        if (best < 0) { this.givenMissed.push(bare(net) + ": no open connection"); continue; }
+        idx.splice(idx.indexOf(best), 1); out.push({ conn: pcs[best], pts, ring: Math.max(0, po.ring) });
+      }
+    }
+    return out;
   }
   private planReport(): RouteResult["plan"] {
     const pl = this.gplan; if (!pl) return undefined; const r3 = (v: number) => +v.toFixed(3);
     let viaConns = 0; for (const c of pl.corridors.values()) if (c.vias > 0) viaConns++;
-    return { tile: r3(pl.T), tiles: [pl.nx, pl.ny], conns: pl.corridors.size, iterations: pl.iterations, overflowFirst: r3(pl.overflowFirst), overflow: r3(pl.overflow), crossings: pl.crossings, relayered: pl.relayered, moved: pl.moved, contested: pl.contested, viaConns, ms: pl.ms, inside: this.planStat.inside, outside: this.planStat.outside };
+    let given = 0; for (const c of pl.corridors.values()) if (c.given) given++;
+    return { tile: r3(pl.T), tiles: [pl.nx, pl.ny], conns: pl.corridors.size, iterations: pl.iterations, overflowFirst: r3(pl.overflowFirst), overflow: r3(pl.overflow), crossings: pl.crossings, relayered: pl.relayered, moved: pl.moved, contested: pl.contested, viaConns, ms: pl.ms, inside: this.planStat.inside, outside: this.planStat.outside,
+      ...(given || this.givenMissed.length ? { given, givenInside: this.planStat.givenInside, givenMissed: this.givenMissed.length ? this.givenMissed : undefined, givenOutside: this.givenOut.size ? Array.from(this.givenOut).map((n) => n.replace(/^\//, "")) : undefined } : {}) };
+  }
+  /** The routing AI's look at a part before it writes a plan (RouteOptions.view): for each pin row of the part, its
+   *  pins (net, and whether a connection from it is open), and per routing layer how many reference tracks still
+   *  cross a line parallel to the row at each depth past the pads (the free gaps, as the global plan counts them)
+   *  with the nets whose copper lies on that line; the via sites in front of the row; every open connection with an
+   *  end in the box and its coarse plan (corners and layer changes only); and the tile borders the plan still
+   *  overflows there.  Nothing is routed. */
+  viewReport(): ViewReport {
+    const G = this.G, v = this.opts.view || {}; this.planGlobal(); const pl = this.gplan;
+    const ref: RuleClass = this.planRef || G.classes.values().next().value || this.classFor(this.nets[0] ? this.nets[0].key : "");
+    const key = (p: Pt) => p[0].toFixed(3) + "," + p[1].toFixed(3); const r2 = (x: number) => Math.round(x * 100) / 100;
+    const rows = v.ref ? Array.from(this.rows.values()).filter((r) => r.pads.length && r.pads[0].name.startsWith(v.ref + ".")) : [];
+    let box: Box;
+    if (v.box) box = v.box;
+    else if (rows.length) { const m = v.margin ?? 4; box = [Infinity, Infinity, -Infinity, -Infinity]; for (const r of rows) for (const q of r.pads) box = [Math.min(box[0], q.p[0] - m), Math.min(box[1], q.p[1] - m), Math.max(box[2], q.p[0] + m), Math.max(box[3], q.p[1] + m)]; }
+    else box = [G.ox, G.oy, G.ox + G.W * G.g, G.oy + G.H * G.g];
+    const inBox = (p: Pt) => p[0] >= box[0] && p[0] <= box[2] && p[1] >= box[1] && p[1] <= box[3];
+    const nameOf = (p: Pt) => this.padNames.get(key(p)) || `(${r2(p[0])}, ${r2(p[1])})`;
+    const bare = (n: string) => n.replace(/^\//, "");
+    // open ends by pad position
+    // the pins an open connection ends at (by name: an end may sit at the end of the pin's lane), and each pad's net
+    const openAt = new Set<string>(); for (const c of this.conns) if (!c.nodes && !c.moot) for (const a of [c.a, c.b]) { const nm = this.padNames.get(key(a.p)); if (nm) openAt.add(nm); }
+    const netAt = new Map<string, string>(); for (const [net, l] of G.obstacles) for (const o of l) if (o.pad && net) { const b = bboxOf(o.shape); netAt.set(key([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]), net); }
+    const depths = (v.depths && v.depths.length ? v.depths : [0.3, 1, 2, 3]).slice(0, 6);
+    // a row by the way it faces (y down): one of eight, so a chip turned 45 degrees has NE, SE, SW and NW sides
+    const compass = (n: Pt) => ["E", "SE", "S", "SW", "W", "NW", "N", "NE"][((Math.round(Math.atan2(n[1], n[0]) / (Math.PI / 4)) % 8) + 8) % 8];
+    const rt = G.routable.map((r, l) => r ? l : -1).filter((l) => l >= 0); const g = G.g;
+    const cellAt = (x: number, y: number) => { const ix = Math.round((x - G.ox) / g), iy = Math.round((y - G.oy) / g); return ix < 0 || iy < 0 || ix >= G.W || iy >= G.H ? -1 : iy * G.W + ix; };
+    const obs: Obstacle[] = []; for (const l of G.obstacles.values()) for (const o of l) obs.push(o);
+    const padOf = (o: Obstacle) => { const sh = o.shape as any; const b = bboxOf(sh); const nm = this.padNames.get(key([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])); return nm ? nm.replace(/\.[^.]*$/, "") + " pads" : "pads"; };
+    const sides: ViewReport["sides"] = [];
+    for (const r of rows) {
+      const dot = (p: Pt, d: Pt) => p[0] * d[0] + p[1] * d[1];
+      const edge = Math.max(...r.pads.map((q) => dot(q.p, r.n) + q.len / 2)); const ss = r.pads.map((q) => dot(q.p, r.t)); const s0 = Math.min(...ss), s1 = Math.max(...ss);
+      let pitch = Infinity; for (let i = 1; i < ss.length; i++) pitch = Math.min(pitch, Math.abs(ss[i] - ss[i - 1]));
+      const pins: [string, string, string][] = r.pads.map((q) => [q.name.replace(/^[^.]*\./, ""), bare(netAt.get(key(q.p)) || ""), openAt.has(q.name) ? "open" : ""]);
+      const channels: Record<string, [number, number, number, Record<string, number>][]> = {};
+      for (const l of rt) {
+        const out: [number, number, number, Record<string, number>][] = [];
+        for (const d of depths) {
+          const dd = edge + d, a = s0 - d - 0.5, b = s1 + d + 0.5; const n = Math.max(2, Math.ceil((b - a) / g)); const step = (b - a) / n;
+          const pt = (i: number): Pt => { const s = a + step * i; return [r.n[0] * dd + r.t[0] * s, r.n[1] * dd + r.t[1] * s]; };
+          let free = 0, run = 0, tracks = 0; const nets: Record<string, number> = {}; let last = "";
+          const lo = pt(0), hi = pt(n); const bx = [Math.min(lo[0], hi[0]) - 1, Math.min(lo[1], hi[1]) - 1, Math.max(lo[0], hi[0]) + 1, Math.max(lo[1], hi[1]) + 1];
+          const near = obs.filter((o) => { if (!o.layers.includes(l)) return false; const q = bboxOf(o.shape); return q[2] >= bx[0] && q[0] <= bx[2] && q[3] >= bx[1] && q[1] <= bx[3]; });
+          const tr = (cells: number) => cells > 0 ? Math.floor(((cells - 1) * step) / (ref.width + ref.clr) + 1e-9) + 1 : 0;
+          for (let i = 0; i <= n; i++) {
+            const p = pt(i), c = cellAt(p[0], p[1]); const blocked = c < 0 || !!ref.fixed[l][c] || !!(G.keep[l] && G.keep[l]![c]) || !!(G.outside && G.outside[c]);
+            if (!blocked) { run++; free++; last = ""; continue; }
+            if (run) { tracks += tr(run); run = 0; }
+            let who = c < 0 || (G.outside && G.outside[c]) ? "edge" : G.keep[l] && G.keep[l]![c] ? "keep-out" : "";
+            if (!who) for (const o of near) if (pointGap(o.shape, p[0], p[1]) < Math.max(o.clr, ref.clr) + ref.width / 2 + g) { who = o.edge ? "edge" : o.pad ? padOf(o) : bare(o.net || "hole"); break; }
+            if (who && who !== last) nets[who] = (nets[who] || 0) + 1; last = who;
+          }
+          if (run) tracks += tr(run);
+          out.push([d, tracks, r2(free * step), nets]);
+        }
+        channels[G.layers[l]] = out;
+      }
+      // via sites in front of the row: spots a via of the reference class fits on, one per via pitch
+      let vc = 0; const vp = ref.viaD + ref.clr; const dmax = depths[depths.length - 1];
+      for (let d = 0.2; d <= dmax + 1e-9; d += vp) for (let s = s0 - d; s <= s1 + d + 1e-9; s += vp) { const c = cellAt(r.n[0] * (edge + d) + r.t[0] * s, r.n[1] * (edge + d) + r.t[1] * s); if (c >= 0 && !(G.outside && G.outside[c]) && viaFits(G, ref.vfixed, c)) vc++; }
+      sides.push({ side: compass(r.n), layer: G.layers[r.pads[0].layer], pitch: r2(pitch), pins, channels, viaSites: vc });
+    }
+    const open: ViewReport["open"] = [];
+    for (const c of this.conns) {
+      if (c.nodes || c.moot || !(inBox(c.a.p) || inBox(c.b.p))) continue; const cor = pl && pl.corridors.get(c.id); const pts: [number, number, string][] = [];
+      if (cor && pl) {
+        // the coarse path's corners and layer changes, at tile centres
+        const GT = pl.nx * pl.ny; const q = cor.path; const at = (n: number): [number, number, string] => { const rr = n % GT; return [r2(G.ox + ((rr % pl.nx) + 0.5) * pl.T), r2(G.oy + (((rr / pl.nx) | 0) + 0.5) * pl.T), G.layers[(n / GT) | 0]]; };
+        for (let i = 0; i < q.length; i++) {
+          const via = i + 1 < q.length && Math.abs(q[i + 1] - q[i]) >= GT, wasVia = i > 0 && Math.abs(q[i] - q[i - 1]) >= GT;
+          const turn = i > 0 && i + 1 < q.length && !via && !wasVia && q[i + 1] - q[i] !== q[i] - q[i - 1];
+          if (i === 0 || i === q.length - 1 || via || turn) pts.push(at(q[i]));
+        }
+      }
+      open.push({ net: bare(c.net), from: nameOf(c.a.p), to: nameOf(c.b.p), mm: r2(c.len), plan: pts.length > 16 ? pts.slice(0, 8).concat(pts.slice(-8)) : pts, over: cor ? r2(cor.overflow) : 0 });
+    }
+    const hot: ViewReport["hot"] = [];
+    if (pl) for (const h of pl.hot) {
+      const x = G.ox + (h.tx + (h.side === 0 ? 1 : 0.5)) * pl.T, y = G.oy + (h.ty + (h.side === 1 ? 1 : 0.5)) * pl.T; if (!inBox([x, y])) continue;
+      hot.push({ at: [r2(x), r2(y)], layer: h.l >= 0 ? G.layers[h.l] : "via", over: r2(h.over), nets: h.nets.map(bare) }); if (hot.length >= 20) break;
+    }
+    let given = 0; if (pl) for (const c of pl.corridors.values()) if (c.given) given++;
+    return { ref: v.ref, box: box.map(r2) as Box, tile: pl ? pl.T : 0, layers: rt.map((l) => G.layers[l]), sides, open, hot, overflow: pl ? r2(pl.overflow) : 0, given };
   }
   /** The grid cells a search inside the corridor may not enter, outside its tiles except near the ends (a shared
    *  buffer, written only inside the search window: the search reads nothing beyond it). */
@@ -1618,9 +2010,9 @@ export class Router {
     // a slow one and a busy server.  STEPS_PER_MS is what an ordinary machine does; the clock only stops a run that
     // takes four times its allowance.
     const w0 = work.steps; const budget = this.opts.timeMs ? this.opts.timeMs * STEPS_PER_MS : 0;
-    const timeUp = () => this.stopped || (!!budget && (work.steps - w0 > budget || Date.now() - t0 > 4 * this.opts.timeMs!));
+    const timeUp = () => { if (this.stopped) return true; if (!!budget && (work.steps - w0 > budget || Date.now() - t0 > 4 * this.opts.timeMs!)) { this.timedOut = true; return true; } return false; };
     const later = new Set<number>();   // connections found to need a layer change: in the next pass they go first and may take it at once
-    if (planned && this.gplan && this.planOpts().vias) for (const [id, cor] of this.gplan.corridors) if (cor.vias > 0) later.add(id);
+    if (planned && this.gplan) for (const [id, cor] of this.gplan.corridors) if (cor.vias > 0 && (cor.given || this.planOpts().vias)) later.add(id);   // a written path through a via is laid with it at once
     for (; pass < passes; pass++) {
       for (const c of conns) if (c.nodes) this.rip(c);
       for (const c of conns) c.rips = 0;
@@ -1696,6 +2088,7 @@ export class Router {
     if (this.opts.zones !== false && !this.stopped && this.opts.matchLengths !== false) this.stitch(timeUp);
     this.unsquare();
     this.validate();
+    if (this.opts.joinOwn !== false) this.joinOwn();
     if (this.opts.fence !== false && !this.stopped) this.fence();
     if (this.opts.explain !== false) this.explain();
     this.ms = Date.now() - t0; this.passes = pass;
@@ -1918,7 +2311,7 @@ export class Router {
     const pl = this.gplan, ref = this.planRef; if (!pl || !ref) return null; const G = this.G, k = pl.k, nx = pl.nx, ny = pl.ny;
     const book: [number, number, number, number, number][] = []; const pairs: [number, number][] = []; const affected: Conn[] = [];
     for (const c of failed) {
-      const cor = pl.corridors.get(c.id); if (!cor) continue; const { p } = this.whereOf(c);
+      const cor = pl.corridors.get(c.id); if (!cor || (cor.given && this.planOpts().strict)) continue; const { p } = this.whereOf(c);   // a strict written path is never planned again
       const tx = Math.min(nx - 1, Math.max(0, Math.floor((p[0] - G.ox) / G.g / k))), ty = Math.min(ny - 1, Math.max(0, Math.floor((p[1] - G.oy) / G.g / k))), t = ty * nx + tx;
       const layers = cor.layer[t] >= 0 ? [cor.layer[t]] : G.routable.map((r, l) => r ? l : -1).filter((l) => l >= 0); let any = false;
       for (const [ex, ey, side, bx, by] of [[tx, ty, 0, tx + 1, ty], [tx - 1, ty, 0, tx - 1, ty], [tx, ty, 1, tx, ty + 1], [tx, ty - 1, 1, tx, ty - 1]]) {
@@ -1960,6 +2353,7 @@ export class Router {
    *  tees and lengths; the copper itself is exact). */
   private fineLay(conn: Conn): boolean {
     const G = this.G, net = this.netOf(conn.net), cls = conn.cls, gd = net.guide, h = G.g / 2; if (conn.planeOnly !== undefined) return false;
+    const gc = this.gplan && this.gplan.corridors.get(conn.id); if (gc && gc.given && this.planOpts().strict) return false;   // a strict written path is laid in its corridor (find) or not at all
     const comp = this.components(net); if (comp[conn.a.cluster] === comp[conn.b.cluster]) return false;
     const span = Math.max(Math.abs(conn.a.p[0] - conn.b.p[0]), Math.abs(conn.a.p[1] - conn.b.p[1])), m = Math.max(2, 0.3 * span);
     const ix0 = Math.max(0, Math.floor((Math.min(conn.a.p[0], conn.b.p[0]) - m - G.ox) / G.g)), ix1 = Math.min(G.W - 1, Math.ceil((Math.max(conn.a.p[0], conn.b.p[0]) + m - G.ox) / G.g));
@@ -2046,6 +2440,7 @@ export class Router {
     const conns = this.conns; const todo = conns.filter((c) => c.nodes && c.viaCells.length && !c.zoneEnd).sort((a, b) => b.viaCells.length - a.viaCells.length);
     for (const c of todo) {
       if (timeUp()) break; if (!c.nodes || this.netOf(c.net).guide.allowed || conns.some((o) => o.nodes && o.landed === c.id)) continue;   // a plan that names the net's layers stands
+      if (this.gplan && this.gplan.corridors.get(c.id)?.given) continue;   // and so does a path the routing AI wrote
       const old = { nodes: c.nodes, shapes: c.shapes, viaCells: c.viaCells, landed: c.landed, feat: c.feat, stubs: c.stubs, zoneEnd: c.zoneEnd, ends: c.ends, a: c.a, b: c.b };
       const n = old.viaCells.length, len = old.feat ? old.feat.length : c.len; this.rip(c); let done = false;
       for (const cap of n > 2 ? [0, n - 2] : [0]) {
@@ -2107,46 +2502,85 @@ export class Router {
   /** How a net's pour really falls once it is filled: the pour is cut into pieces by the other nets' copper, and a pad
    *  or a track end that sits in a piece is joined only to what else sits in that piece.  Returns which of the net's
    *  original islands end up joined (through pour pieces and this run's tracks), and the pieces of the main body. */
-  private pourState(net: NetInfo): { root: (g: number) => number; main: number; cells: Node[]; connRoot: (c: Conn) => number } | null {
+  private pourState(net: NetInfo, strict = false): { root: (g: number) => number; main: number; cells: Node[]; connRoot: (c: Conn) => number; starved: Starved[] } | null {
     const G = this.G, W = G.W, H = G.H, pour = net.pour!; const nc = net.cls;
     const key = `pour/${pour.width}/${pour.clr}`; let cls = G.classes.get(key);
     if (!cls) { cls = buildClass(G, key, pour.width, pour.clr, nc.viaD, nc.viaDrill); for (const o of this.conns) if (o.nodes) for (const sh of o.shapes) stampClass(G, cls, sh, 1, false); }
     const label: (Int32Array | null)[] = pour.mask.map(() => null); let pieces = 0;
+    // A pad the pour meets with a thermal relief (or not at all) keeps the fill a thermal gap away: its copper and the
+    // ring round it are no pour, so the pad joins only what its four spokes reach (ZONE_FILLER::buildThermalSpokes),
+    // not every piece that comes near it.  A pad connected solidly is pour like the net's tracks and vias.
+    const anchors = net.anchors || []; const reach = (a: Anchor) => (a.pad!.gap >= 0 ? a.pad!.gap : pour.gap) + pour.width / 2;
+    const connOf = (a: Anchor): number => { const pd = a.pad; if (!pd || !a.shape) return 2; const k = pd.conn >= 0 ? pd.conn : pour.conn; return k === 3 ? (pd.tht ? 1 : 2) : k; };
+    const block: (Uint8Array | null)[] = pour.mask.map(() => null);
+    for (const a of anchors) {
+      if (connOf(a) === 2) continue; const pd = a.pad!, rr = reach(a), R0 = Math.hypot(pd.w, pd.h) / 2 + rr;
+      const x0 = Math.max(0, Math.floor((a.p[0] - R0 - G.ox) / G.g)), x1 = Math.min(W - 1, Math.ceil((a.p[0] + R0 - G.ox) / G.g)), y0 = Math.max(0, Math.floor((a.p[1] - R0 - G.oy) / G.g)), y1 = Math.min(H - 1, Math.ceil((a.p[1] + R0 - G.oy) / G.g));
+      for (const l of a.layers) { if (!pour.mask[l]) continue; const b = block[l] || (block[l] = new Uint8Array(W * H));
+        for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) if (pointGap(a.shape!, G.ox + ix * G.g, G.oy + iy * G.g) < rr) b[iy * W + ix] = 1; }
+    }
     this.lift(net, 1, cls);
     try {
       for (let l = 0; l < pour.mask.length; l++) {
-        const mask = pour.mask[l]; if (!mask) continue; const free = cls.full[l]; const lab = label[l] = new Int32Array(W * H); const stack: number[] = [];
+        const mask = pour.mask[l]; if (!mask) continue; const free = cls.full[l]; const lab = label[l] = new Int32Array(W * H); const stack: number[] = []; const blk = block[l];
+        let ok = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) ok[i] = mask[i] && !free[i] && !(blk && blk[i]) ? 1 : 0;
+        if (strict) {   // KiCad's fill drops necks narrower than its minimum width: a grid's one-cell channel joins nothing
+          const nb = (a: Uint8Array, i: number) => { const x = i % W; return [x > 0 ? a[i - 1] : 0, x < W - 1 ? a[i + 1] : 0, i >= W ? a[i - W] : 0, i + W < W * H ? a[i + W] : 0]; };
+          const er = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) er[i] = ok[i] && nb(ok, i).every((v) => v) ? 1 : 0;
+          const op = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) op[i] = ok[i] && (er[i] || nb(er, i).some((v) => v)) ? 1 : 0; ok = op;
+        }
         for (let i0 = 0; i0 < W * H; i0++) {
-          if (!mask[i0] || free[i0] || lab[i0]) continue; lab[i0] = ++pieces; stack.push(i0);
+          if (!ok[i0] || lab[i0]) continue; lab[i0] = ++pieces; stack.push(i0);
           while (stack.length) { const i = stack.pop()!; const x = i % W;
-            for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < W * H && mask[j] && !free[j] && !lab[j]) { lab[j] = pieces; stack.push(j); } }
+            for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < W * H && ok[j] && !lab[j]) { lab[j] = pieces; stack.push(j); } }
         }
       }
     } finally { this.lift(net, -1, cls); }
-    const anchors = net.anchors || []; let ng = 0; for (const a of anchors) ng = Math.max(ng, (a.grp || 0) + 1);
+    let ng = 0; for (const a of anchors) ng = Math.max(ng, (a.grp || 0) + 1);
     const routed = net.conns.filter((c) => c.nodes); const parent = Array.from({ length: ng + pieces + 1 + routed.length }, (_, i) => i);
     const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }; const join = (a: number, b: number) => { parent[find(a)] = find(b); };
     const at = (l: number, ix: number, iy: number) => { const lab = label[l]; return lab && ix >= 0 && iy >= 0 && ix < W && iy < H ? lab[iy * W + ix] : 0; };
-    for (const a of anchors) {   // a pad joins the piece its copper lies in
+    const minSpokes = typeof this.s.minResolvedSpokes === "number" ? this.s.minResolvedSpokes : 2;
+    // what touches each piece of fill (pads by index, routes by id): a piece only one pad touches is what KiCad's DRC
+    // calls an isolated island, and spokes into it do not count
+    const touch = new Map<number, Set<number>>(); const touched = (id: number, who: number) => { let t = touch.get(id); if (!t) touch.set(id, t = new Set()); t.add(who); };
+    const thermal: { a: Anchor; i: number; l: number; tips: [number, number, number, Pt][] }[] = [];
+    anchors.forEach((a, ai) => {   // a pad joins the piece its copper lies in, or the pieces its thermal spokes reach
+      const k = connOf(a); if (k === 0) return;
+      // on each layer, as KiCad's DRC counts them, fewer spokes than the board's minimum (min_resolved_spokes) are a
+      // starved thermal: the pad is not taken as joined there, so it gets a track instead
+      if (k === 1) { const tips = spokeTips(a.pad!, reach(a) + G.g).map(([tx, ty]) => [Math.round((a.p[0] + tx - G.ox) / G.g), Math.round((a.p[1] + ty - G.oy) / G.g), tx, ty]);
+        for (const l of a.layers) { const ids = tips.map(([ix, iy]) => at(l, ix, iy)).filter((id) => id); if (ids.length >= minSpokes) for (const id of ids) join(a.grp || 0, ng + id);
+          if (pour.mask[l]) { for (const id of ids) touched(id, ai); thermal.push({ a, i: ai, l, tips: tips.map(([ix, iy, tx, ty]) => [ix, iy, at(l, ix, iy), [tx, ty] as Pt]) }); } }
+        return; }
       const sh = a.shape as any; const r = sh ? (sh.t === "circle" ? sh.r : Math.min(sh.w || 0, sh.h || 0) / 2 || sh.r || 0) : 0; const n = Math.max(0, Math.floor(r / G.g));
       const cx = Math.round((a.p[0] - G.ox) / G.g), cy = Math.round((a.p[1] - G.oy) / G.g);
-      for (const l of a.layers) for (let dy = -n; dy <= n; dy++) for (let dx = -n; dx <= n; dx++) { if (dx * dx + dy * dy > n * n) continue; const id = at(l, cx + dx, cy + dy); if (id) join(a.grp || 0, ng + id); }
-    }
+      for (const l of a.layers) for (let dy = -n; dy <= n; dy++) for (let dx = -n; dx <= n; dx++) { if (dx * dx + dy * dy > n * n) continue; const id = at(l, cx + dx, cy + dy); if (id) { join(a.grp || 0, ng + id); touched(id, ai); } }
+    });
     const node = new Map<Conn, number>(); routed.forEach((c, i) => node.set(c, ng + pieces + 1 + i)); const owner = new Map<number, number>();
     for (const c of routed) {
       const me = node.get(c)!; const first = this.mm(c.nodes![0]), last = this.mm(c.nodes![c.nodes!.length - 1]);
       for (const e of c.ends || [c.a, c.b]) if (c.stubs.some((st) => st[0] === e.p) || [first, last].some((q) => Math.hypot(q[0] - e.p[0], q[1] - e.p[1]) < 1e-3)) join(me, e.grp || 0);
       if (c.landed >= 0 && node.has(this.conns[c.landed])) join(me, node.get(this.conns[c.landed])!);
       const cells: Node[] = []; this.cellsOf(c, cells, owner); for (const n of c.nodes!) cells.push(n);
-      for (const n of cells) { const id = at(n.l, n.ix, n.iy); if (id) join(me, ng + id); }
-      for (const gi of c.viaCells) for (let l = 0; l < label.length; l++) { const id = at(l, gi % W, (gi / W) | 0); if (id) join(me, ng + id); }
+      for (const n of cells) { const id = at(n.l, n.ix, n.iy); if (id) { join(me, ng + id); touched(id, -1 - c.id); } }
+      for (const gi of c.viaCells) for (let l = 0; l < label.length; l++) { const id = at(l, gi % W, (gi / W) | 0); if (id) { join(me, ng + id); touched(id, -1 - c.id); } }
+    }
+    // the pads KiCad's DRC would call starved: fewer spokes into fill that joins something than the minimum.  Spokes
+    // into an isolated island count only when nothing else does, and any track that leaves the pad (on any layer) with
+    // its far end over this layer's fill counts as a spoke first, so a pad whose spokes reach only such an island is
+    // starved as soon as it has a track: it gets one along a spoke, which joins the island to more than the pad.
+    const starved: Starved[] = [];
+    for (const t of thermal) {
+      const lone = (id: number) => (touch.get(id) || new Set()).size <= 1; let S = 0, I = 0; for (const [, , id] of t.tips) if (id) { if (lone(id)) I++; else S++; }
+      if ((S > 0 && S < minSpokes) || (S === 0 && I > 0)) starved.push({ a: t.a, l: t.l, S, need: minSpokes, tips: t.tips.filter(([, , id]) => id).map(([ix, iy, id, d]) => ({ ix, iy, d, lone: lone(id), id })) });
     }
     const count = new Map<number, number>(); const hasPiece = new Set<number>(); for (let i = 1; i <= pieces; i++) hasPiece.add(find(ng + i));
     for (const a of anchors) { const r = find(a.grp || 0); count.set(r, (count.get(r) || 0) + 1); }
     let main = -1; for (const [r, n] of count) if (hasPiece.has(r) && (main < 0 || n > count.get(main)!)) main = r;
     if (main < 0) return null;
     const cells: Node[] = []; for (let l = 0; l < label.length; l++) { const lab = label[l]; if (!lab) continue; for (let i = 0; i < W * H; i++) if (lab[i] && find(ng + lab[i]) === main) cells.push({ ix: i % W, iy: (i / W) | 0, l }); }
-    return { root: (g) => find(g), main, cells, connRoot: (c) => node.has(c) ? find(node.get(c)!) : -1 };
+    return { root: (g) => find(g), main, cells, connRoot: (c) => node.has(c) ? find(node.get(c)!) : -1, starved };
   }
   /** Tracks cut a pour into pieces.  Whatever the pour was counted on to join but that ends up in a cut-off piece is
    *  joined to the main body with a track of its own; a route that ended in a cut-off piece is taken out again. */
@@ -2184,17 +2618,60 @@ export class Router {
         const comp = this.components(net); for (const c of net.conns) c.moot = !c.nodes && comp[c.a.cluster] === comp[c.b.cluster];
         if (!gained) break;
       }
+      this.feedThermals(net);
       // A drop into the pour that no longer joins anything (its pad has since been tied to the main body another way,
       // or it ended in a piece nothing else is in) is a stub: take out each one the net stays whole without.
       const loose = () => { const st = this.pourState(net); if (!st) return Infinity; let n = 0; for (const a of net.anchors!) if (st.root(a.grp || 0) !== st.main) n++; return n; };
       let base = -1;
       for (const c of net.conns) {
-        if (timeUp()) break; if (!c.nodes || !c.zoneEnd || this.conns.some((o) => o.nodes && o.landed === c.id)) continue; if (base < 0) base = loose();
+        if (timeUp()) break; if (!c.nodes || !c.zoneEnd || c.spoke || this.conns.some((o) => o.nodes && o.landed === c.id)) continue; if (base < 0) base = loose();
         const old = { nodes: c.nodes, shapes: c.shapes, viaCells: c.viaCells, landed: c.landed, feat: c.feat, stubs: c.stubs, zoneEnd: c.zoneEnd, ends: c.ends, a: c.a, b: c.b };
         this.rip(c);
         if (loose() > base) { Object.assign(c, old); this.place(c, 1); } else { c.moot = true; this.stat.stubsRemoved = (this.stat.stubsRemoved || 0) + 1; }
       }
     }
+  }
+  /** A thermal pad whose spokes reach too little live fill on a layer (tracks fenced the fill round it into an island,
+   *  or took most of its spokes' room) gets short tracks out along its spokes into the fill: KiCad's DRC counts each as
+   *  a spoke (DRC_TEST_PROVIDER_ZONE_CONNECTIONS), and one into an island joins the island to more than the pad. */
+  private feedThermals(net: NetInfo): void {
+    const st = this.pourState(net, true); if (!st || !st.starved.length) return; const G = this.G, pour = net.pour!;
+    for (const sv of st.starved) {
+      const a = sv.a, pd = a.pad!; let S = sv.S; const opened = new Set<number>();
+      const cls = (net.conns.find((c) => c.nodes) || net.conns[0] || { cls: this.classFor(net.key, Infinity) }).cls;
+      const bw = pd.bw >= 0 ? pd.bw : pour.bw, w = Math.max(cls.width, bw);
+      for (const t of [...sv.tips.filter((q) => !q.lone), ...sv.tips.filter((q) => q.lone)]) {
+        if (S >= sv.need) break;
+        const e: Pt = [r6(a.p[0] + t.d[0]), r6(a.p[1] + t.d[1])]; const sh = { t: "seg", a: [a.p[0], a.p[1]], b: e, r: w / 2 } as Shape;
+        if (!this.clearOf(sh, sv.l, net.key, cls.clr) || this.crossesOwn(net, sv.l, a.p, e)) continue;
+        const cx = Math.round((a.p[0] - G.ox) / G.g), cy = Math.round((a.p[1] - G.oy) / G.g);
+        const c: Conn = { id: this.conns.length, net: net.key, cls, a, b: a, len: 0, nodes: [{ ix: cx, iy: cy, l: sv.l }, { ix: t.ix, iy: t.iy, l: sv.l }], shapes: [{ net: net.key, layers: [sv.l], shape: sh, clr: cls.clr }],
+          viaCells: [], landed: -1, rips: 0, feat: null, stubs: [], zoneEnd: true, stitch: true, spoke: true };
+        this.conns.push(c); net.conns.push(c); this.place(c, 1); this.stat.thermalTracks = (this.stat.thermalTracks || 0) + 1;
+        S++; if (t.lone && !opened.has(t.id)) { opened.add(t.id); S += sv.tips.filter((q) => q.id === t.id).length; }   // the island now joins the track too
+      }
+    }
+  }
+  /** Would a straight track p-q on layer l cross one of the net's own tracks anywhere but at p (KiCad's DRC flags a
+   *  track crossing another of its own net: track_self_crossing)? */
+  private crossesOwn(net: NetInfo, l: number, p: Pt, q: Pt): boolean {
+    const cr = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); const at = (u: Pt, v: Pt) => Math.hypot(u[0] - v[0], u[1] - v[1]) < 1e-6;
+    for (const c of net.conns) {
+      if (!c.nodes) continue;
+      for (const o of c.shapes) {
+        const sh = o.shape as any; if (sh.t !== "seg" || o.layers[0] !== l) continue; const a: Pt = sh.a, b: Pt = sh.b;
+        const d1 = cr(a, b, p), d2 = cr(a, b, q), d3 = cr(p, q, a), d4 = cr(p, q, b), eps = 1e-9;
+        if (Math.abs(d1) < eps && Math.abs(d2) < eps) {   // on one line: any shared stretch past p is a crossing
+          const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L;
+          const ta = (a[0] - p[0]) * ux + (a[1] - p[1]) * uy, tb = (b[0] - p[0]) * ux + (b[1] - p[1]) * uy;
+          if (Math.max(ta, tb) > 1e-6 && Math.min(ta, tb) < L - 1e-6) return true; continue;
+        }
+        if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) return true;
+        if (Math.abs(d2) < eps && Math.min(a[0], b[0]) - 1e-9 <= q[0] && q[0] <= Math.max(a[0], b[0]) + 1e-9 && Math.min(a[1], b[1]) - 1e-9 <= q[1] && q[1] <= Math.max(a[1], b[1]) + 1e-9 && !at(q, a) && !at(q, b)) return true;   // ends on its side
+        if ((Math.abs(d3) < eps && !at(a, p)) || (Math.abs(d4) < eps && !at(b, p))) { const w = Math.abs(d3) < eps ? a : b; const L2 = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2, t = ((w[0] - p[0]) * (q[0] - p[0]) + (w[1] - p[1]) * (q[1] - p[1])) / (L2 || 1); if (t > 1e-6 && t < 1 - 1e-6) return true; }
+      }
+    }
+    return false;
   }
   /** Supply tracks are routed at the class width, so they never cost a connection, and then fattened piece by
    *  piece wherever the exact clearances leave the room — wide along the run, necked down at tight pads. */
@@ -2238,6 +2715,71 @@ export class Router {
   }
 
   fenceVias: { p: Pt; net: string; cls: RuleClass; obj: any }[] = []; fenceReports: FenceReport[] = [];
+  /**
+   * The search runs from one pad to the other and takes the way with the fewest corners, not the first place it meets
+   * its own net.  So a route can reach its pad by running along a track that pad already has (copper laid twice), or
+   * back across it (a track crossing its own net).  Once everything is laid and checked, each route is cut back to
+   * where it first meets the tree of the pad it goes to, and to where it last leaves the tree of the pad it comes
+   * from: the rest of it joins nothing that is not joined already.  Only copper is taken away, so no rule can break.
+   */
+  joinOwn(): void {
+    const byNet = new Map<string, Conn[]>(); for (const c of this.conns) if (c.nodes) { let l = byNet.get(c.net); if (!l) byNet.set(c.net, l = []); l.push(c); }
+    const key = (p: Pt) => p[0].toFixed(4) + "," + p[1].toFixed(4); const same = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3;
+    const orient = (a: Pt, b: Pt, c: Pt) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    // a route cut back to end on another one hangs on it from then on, like one laid to land on it: the other may not
+    // be cut back past that place (two routes sharing their last stretch into a pad would each leave it to the other)
+    const hungOn = new Map<Conn, Set<Conn>>();
+    for (const [netKey, list] of byNet) {
+      const net = this.netOf(netKey); if (list.length < 2 || net.zoneCells || this.kindOf(netKey) === "rf") continue;
+      for (const c of list) {
+        if (c.pair || c.zoneEnd || c.stitch || c.planeOnly !== undefined || c.ends || !c.nodes) continue;
+        // the net without this route falls into two sides
+        const parent = new Map<number, number>(); const find = (i: number): number => { let r = i; while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!; return r; };
+        for (const d of net.conns) if (d.nodes && d !== c) { const x = find(d.a.cluster), y = find(d.b.cluster); if (x !== y) parent.set(x, y); }
+        const sideA = find(c.a.cluster), sideB = find(c.b.cluster); if (sideA === sideB) continue;
+        // its tracks in order, from one end to the other
+        type Seg = { a: Pt; b: Pt; r: number }; const segs = c.shapes.filter((o) => o.shape.t === "seg"); if (!segs.length) continue;
+        const inc = new Map<string, number[]>(); segs.forEach((o, i) => { for (const q of [(o.shape as Seg).a, (o.shape as Seg).b]) { const k = key(q); const l = inc.get(k); if (l) l.push(i); else inc.set(k, [i]); } });
+        const tips = [...inc.entries()].filter(([, l]) => l.length === 1); if (tips.length !== 2 || [...inc.values()].some((l) => l.length > 2)) continue;
+        const chain: { o: Obstacle; from: Pt; to: Pt; l: number; t0: number; len: number }[] = []; const used = new Set<number>(); let at = tips[0][0], t = 0;
+        for (;;) { const i = (inc.get(at) || []).find((x) => !used.has(x)); if (i === undefined) break; used.add(i); const sh = segs[i].shape as Seg; const fwd = key(sh.a) === at; const from = fwd ? sh.a : sh.b, to = fwd ? sh.b : sh.a; const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
+          chain.push({ o: segs[i], from, to, l: segs[i].layers[0], t0: t, len }); t += len; at = key(to); }
+        if (used.size !== segs.length) continue; const total = t; const E0 = chain[0].from, E1 = chain[chain.length - 1].to;
+        const side0 = same(E0, c.a.p) ? sideA : same(E0, c.b.p) ? sideB : same(E1, c.a.p) ? sideB : same(E1, c.b.p) ? sideA : -1; if (side0 < 0) continue; const side1 = side0 === sideA ? sideB : sideA;
+        // where it touches the other routes of its net, and where another route ends on it (that one hangs on it)
+        let head = 0, tail = total, headAt: Pt | null = null, tailAt: Pt | null = null, headBy: Conn | null = null, tailBy: Conn | null = null; const holds: number[] = []; let unknown = false;
+        for (const d of list) {
+          if (d === c || !d.nodes) continue; const sd = find(d.a.cluster); const hangs = d.landed === c.id || !!(hungOn.get(d) && hungOn.get(d)!.has(c)); let seen = false;
+          if (d.pair) { if (hangs) unknown = true; continue; }
+          for (const q0 of d.shapes) { if (q0.shape.t !== "seg") continue; const q = q0.shape as Seg; const line = { ...q, t: "seg", r: 0 } as unknown as Shape;
+            for (let i = 0; i < chain.length; i++) { const pc = chain[i]; if (pc.l !== q0.layers[0] || pc.len < 1e-6) continue; const hits: { t: number; p: Pt }[] = [];
+              if (orient(pc.from, pc.to, q.a) * orient(pc.from, pc.to, q.b) < -1e-12 && orient(q.a, q.b, pc.from) * orient(q.a, q.b, pc.to) < -1e-12) {   // they cross
+                const d1 = orient(q.a, q.b, pc.from), d2 = orient(q.a, q.b, pc.to), f = d1 / (d1 - d2); hits.push({ t: pc.t0 + f * pc.len, p: [r6(pc.from[0] + (pc.to[0] - pc.from[0]) * f), r6(pc.from[1] + (pc.to[1] - pc.from[1]) * f)] }); }
+              if (i + 1 < chain.length && pointGap(line, pc.to[0], pc.to[1]) <= 1e-4) hits.push({ t: pc.t0 + pc.len, p: pc.to });   // a bend of it lies on the other track
+              const mine = { t: "seg", a: pc.from, b: pc.to, r: 0 } as unknown as Shape;
+              for (const e of [q.a, q.b]) if (pointGap(mine, e[0], e[1]) <= 1e-4 && !same(e, pc.from) && !same(e, pc.to)) hits.push({ t: pc.t0 + Math.hypot(e[0] - pc.from[0], e[1] - pc.from[1]), p: e });   // the other track ends on it
+              for (const h of hits) { if (h.t < 1e-3 || h.t > total - 1e-3) continue; if (hangs) { holds.push(h.t); seen = true; continue; }
+                if (sd === side1 && h.t < tail) { tail = h.t; tailAt = h.p; tailBy = d; } if (sd === side0 && h.t > head) { head = h.t; headAt = h.p; headBy = d; } } } }
+          if (hangs && !seen) unknown = true;
+        }
+        if (unknown || (!headAt && !tailAt)) continue;
+        if (headAt && holds.some((h) => h < head + 1e-4)) { head = 0; headAt = null; } if (tailAt && holds.some((h) => h > tail - 1e-4)) { tail = total; tailAt = null; }
+        if ((!headAt && !tailAt) || head >= tail - 1e-3) continue;
+        // keep what lies between the two places
+        const kept: Obstacle[] = [];
+        for (const pc of chain) { const a = Math.max(head, pc.t0), b = Math.min(tail, pc.t0 + pc.len); if (b - a < 1e-4) continue;
+          const at2 = (tt: number): Pt => tt <= pc.t0 + 1e-9 ? pc.from : tt >= pc.t0 + pc.len - 1e-9 ? pc.to : tt === head && headAt ? headAt : tt === tail && tailAt ? tailAt : [r6(pc.from[0] + (pc.to[0] - pc.from[0]) * (tt - pc.t0) / pc.len), r6(pc.from[1] + (pc.to[1] - pc.from[1]) * (tt - pc.t0) / pc.len)];
+          kept.push({ ...pc.o, shape: { ...(pc.o.shape as Seg), t: "seg", a: at2(a), b: at2(b) } as unknown as Shape }); }
+        const viaAt = new Map<string, number>(); for (let i = 0; i + 1 < chain.length; i++) if (chain[i].l !== chain[i + 1].l) viaAt.set(key(chain[i].to), chain[i].t0 + chain[i].len);
+        const stays = (x: number, y: number) => { const tv = viaAt.get(key([x, y])); return tv === undefined || (tv > head + 1e-4 && tv < tail - 1e-4); };
+        this.place(c, -1);
+        c.shapes = [...kept, ...c.shapes.filter((o) => o.shape.t !== "seg" && (o.shape.t !== "circle" || stays((o.shape as { x: number }).x, (o.shape as unknown as { y: number }).y)))];
+        c.viaCells = c.viaCells.filter((gi) => { const p = this.mm({ ix: gi % this.G.W, iy: (gi / this.G.W) | 0 }); return stays(p[0], p[1]); });
+        this.place(c, 1); this.stat.joinedOwn = (this.stat.joinedOwn || 0) + 1;
+        for (const by of [headAt ? headBy : null, tailAt ? tailBy : null]) if (by) { let h = hungOn.get(c); if (!h) hungOn.set(c, h = new Set()); h.add(by); }
+      }
+    }
+  }
   /** Ground vias beside high-frequency tracks and their layer changes.  Each one sits in the ground pour on at least
    *  two layers (else it would join nothing), keeps every clearance in the exact check, and stays a hole's width from
    *  the other ground vias. */
@@ -2329,6 +2871,52 @@ export class Router {
     for (const n of this.G.obstacles.keys()) if (n) { const k = this.kindOf(n); if (k !== "digital" && k !== "supply") kinds[n] = k; }
     return { kinds, quiet: this.sepGaps.quiet, noisy: this.sepGaps.noisy, relaxed: Array.from(this.relaxed) };
   }
+  /**
+   * Last pieces of routes too short to count: a piece shorter than its width that leads from a joint of its route to a
+   * free end lying on other copper of its net (a route landed on another one), when the joint already touches all
+   * that copper.  KiCad takes such a piece, both of whose ends touch the same track, for a track with an unconnected
+   * end (CONNECTIVITY_DATA::TestTrackEndpointDangling); without it the route still meets the same copper.
+   */
+  /** Two tracks of one net that cross on a layer (routes laid at different times may) are each cut where they cross,
+   *  so they meet there end to end instead: KiCad's DRC warns of a track crossing another of its own net. */
+  crossCuts(dropped: Set<Obstacle>): Map<Obstacle, Pt[]> {
+    const by = new Map<string, Obstacle[]>(); const out = new Map<Obstacle, Pt[]>();
+    for (const c of this.conns) { if (!c.nodes) continue; for (const o of c.shapes) { const sh = o.shape as any; if (sh.t !== "seg" || dropped.has(o) || Math.hypot(sh.a[0] - sh.b[0], sh.a[1] - sh.b[1]) < 1e-6) continue; const k = c.net + "\n" + o.layers[0]; let l = by.get(k); if (!l) by.set(k, l = []); l.push(o); } }
+    const cr = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); const eps = 1e-9; const near = (u: Pt, v: Pt) => Math.hypot(u[0] - v[0], u[1] - v[1]) < 1e-6;
+    for (const list of by.values()) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const A = list[i].shape as any, B = list[j].shape as any; const a: Pt = A.a, b: Pt = A.b, p: Pt = B.a, q: Pt = B.b;
+      const d1 = cr(p, q, a), d2 = cr(p, q, b), d3 = cr(a, b, p), d4 = cr(a, b, q);
+      if (!(((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps)))) continue;
+      const t = d1 / (d1 - d2); const x: Pt = [r6(a[0] + (b[0] - a[0]) * t), r6(a[1] + (b[1] - a[1]) * t)];
+      if ([a, b, p, q].some((e) => near(e, x))) continue;
+      for (const o of [list[i], list[j]]) { let l = out.get(o); if (!l) out.set(o, l = []); l.push(x); }
+    }
+    return out;
+  }
+  danglingStubs(): Set<Obstacle> {
+    type Seg = { a: Pt; b: Pt; r: number }; const G = this.G; const out = new Set<Obstacle>(); const same = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6;
+    const by = new Map<string, { o: Obstacle; c: Conn }[]>(); const vias = new Set<string>(); const k3 = (p: Pt) => p[0].toFixed(3) + "," + p[1].toFixed(3);
+    for (const c of this.conns) {
+      if (!c.nodes) continue;
+      for (const o of c.shapes) if (o.shape.t === "seg") { const k = c.net + "\n" + o.layers[0]; let l = by.get(k); if (!l) by.set(k, l = []); l.push({ o, c }); }
+      for (const gi of c.viaCells) vias.add(c.net + "\n" + k3(this.mm({ ix: gi % G.W, iy: (gi / G.W) | 0 })));
+    }
+    for (const [k, list] of by) {
+      const net = k.slice(0, k.indexOf("\n"));
+      for (const { o: x, c } of list) {
+        const X = x.shape as Seg; if (Math.hypot(X.a[0] - X.b[0], X.a[1] - X.b[1]) >= 2 * X.r) continue;
+        for (const [F, J] of [[X.a, X.b], [X.b, X.a]] as [Pt, Pt][]) {
+          if (this.padNames.has(k3(F)) || vias.has(net + "\n" + k3(F))) continue;
+          if (list.some((e) => e.o !== x && !out.has(e.o) && (same((e.o.shape as Seg).a, F) || same((e.o.shape as Seg).b, F)))) continue;   // F is a joint too
+          const adj = list.find((e) => e.o !== x && e.c === c && !out.has(e.o) && (same((e.o.shape as Seg).a, J) || same((e.o.shape as Seg).b, J))); if (!adj) continue;
+          const reach = Math.min(X.r, (adj.o.shape as Seg).r);
+          const hit = list.filter((e) => e.o !== x && e !== adj && !out.has(e.o) && pointGap(e.o.shape, F[0], F[1]) <= X.r);
+          if (hit.length && hit.every((e) => pointGap(e.o.shape, J[0], J[1]) <= reach)) { out.add(x); break; }
+        }
+      }
+    }
+    return out;
+  }
   ms = 0; passes = 0;
   result(): RouteResult {
     const ms = this.ms, passes = this.passes;
@@ -2336,9 +2924,13 @@ export class Router {
     const span = [G.layers[0], G.layers[G.layers.length - 1]];
     const connections: ConnReport[] = []; const end = (p: Pt) => { const pad = this.padNames.get(p[0].toFixed(3) + "," + p[1].toFixed(3)); return pad ? { x: r6(p[0]), y: r6(p[1]), pad } : { x: r6(p[0]), y: r6(p[1]) }; };
     const viaSeen = new Set<string>();   // two connections of a net may each hold a via at the same spot: one is laid
+    // two routes of a net may run along the same stretch (a stitch between two pads along a row, over a third): the
+    // stretch is laid once, as KiCad flags a track lying along another of its own net (track_self_crossing)
+    const laidSegs = new Map<string, [Pt, Pt, number][]>();
+    const dropped = this.danglingStubs(); const cuts = this.crossCuts(dropped);
     for (const c of this.conns) {
       if (c.moot && !c.nodes) continue;
-      const ea = c.ends ? c.ends[0] : c.a, eb = c.ends ? c.ends[1] : c.b; const rep: ConnReport = { net: c.net, from: end(ea.p), to: end(eb.p), routed: !!c.nodes, length: 0, vias: 0, bends: 0, layers: [], detourRatio: 0 }; connections.push(rep);
+      const ea = c.ends ? c.ends[0] : c.a, eb = c.ends ? c.ends[1] : c.b; const rep: ConnReport = { net: c.net, from: end(ea.p), to: end(eb.p), routed: !!c.nodes, length: 0, vias: 0, bends: 0, layers: [], detourRatio: 0 }; if (!c.spoke) connections.push(rep);
       if (!c.nodes) {
         failed.push({ net: c.net, a: ea.p, b: eb.p }); Object.assign(rep, this.reports.get(c.id) || {});
         const bx = this.fanReport && this.fanReport.boxed.find((b) => b.pad === rep.from.pad || b.pad === rep.to.pad);   // the fan-out found no way out of the pin
@@ -2348,8 +2940,14 @@ export class Router {
       { let len = 0; const ls = new Set<number>(); for (const o of c.shapes) { const sh = o.shape as any; if (sh.t === "seg") { len += Math.hypot(sh.a[0] - sh.b[0], sh.a[1] - sh.b[1]); ls.add(o.layers[0]); } }
         rep.length = +len.toFixed(3); rep.vias = c.viaCells.length; rep.bends = c.feat ? c.feat.b45 + c.feat.b90 : 0; rep.layers = Array.from(ls).sort().map((l) => G.layers[l]); rep.detourRatio = c.len > 1e-6 ? +(len / c.len).toFixed(2) : 1; }
       const net = this.netOf(c.net).obj; if (c.zoneEnd) zoneEnds++;
-      const seg = (a: Pt, b: Pt, l: number, w: number) => { if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6) return; items.push({ kind: "segment", node: P.segmentNode(doc, a, b, w, G.layers[l], net), net, netName: c.net, conn: c.id }); segments++; length += Math.hypot(a[0] - b[0], a[1] - b[1]); };
-      for (const o of c.shapes) { const sh = o.shape as any; if (sh.t === "seg") seg(sh.a, sh.b, o.layers[0], +(sh.r * 2).toFixed(4)); }   // stubs and runs, each at its own width
+      const seg = (a0: Pt, b0: Pt, l: number, w: number) => {
+        if (Math.hypot(a0[0] - b0[0], a0[1] - b0[1]) < 1e-6) return; const k = c.net + "\n" + l; let kept = laidSegs.get(k); if (!kept) laidSegs.set(k, kept = []);
+        for (const [a, b] of uncovered(a0, b0, w, kept)) { kept.push([a, b, w]); items.push({ kind: "segment", node: P.segmentNode(doc, a, b, w, G.layers[l], net), net, netName: c.net, conn: c.id }); segments++; length += Math.hypot(a[0] - b[0], a[1] - b[1]); }
+      };
+      for (const o of c.shapes) { const sh = o.shape as any; if (sh.t !== "seg" || dropped.has(o)) continue;   // stubs and runs, each at its own width
+        const w = +(sh.r * 2).toFixed(4), at = cuts.get(o); if (!at) { seg(sh.a, sh.b, o.layers[0], w); continue; }
+        const pts: Pt[] = [sh.a, ...at.slice().sort((p, q) => Math.hypot(p[0] - sh.a[0], p[1] - sh.a[1]) - Math.hypot(q[0] - sh.a[0], q[1] - sh.a[1])), sh.b];
+        for (let i = 0; i + 1 < pts.length; i++) seg(pts[i], pts[i + 1], o.layers[0], w); }
       for (const gi of c.viaCells) { const vk = c.net + "\n" + gi; if (viaSeen.has(vk)) continue; viaSeen.add(vk); const p = this.mm({ ix: gi % G.W, iy: (gi / G.W) | 0 }); items.push({ kind: "via", node: P.viaNode(doc, p[0], p[1], c.cls.viaD, c.cls.viaDrill, net, span), net, netName: c.net, conn: c.id }); vias++; }
     }
     // an escape is laid with the first route that starts from it; one nothing was routed from stays off the board
@@ -2357,14 +2955,169 @@ export class Router {
     for (const { e, anchors, obs } of this.laid) {
       const c = this.conns.find((c) => c.nodes && [c.a, c.b, ...(c.ends || [])].some((a) => anchors.includes(a))); if (!c) continue; used++; const net = this.netOf(e.net).obj;
       for (const o of obs) { const sh = o.shape as any; if (sh.t === "seg") { items.push({ kind: "segment", node: P.segmentNode(doc, sh.a, sh.b, +(sh.r * 2).toFixed(4), G.layers[o.layers[0]], net), net, netName: e.net, conn: c.id }); segments++; length += Math.hypot(sh.a[0] - sh.b[0], sh.a[1] - sh.b[1]); }
-        else { items.push({ kind: "via", node: P.viaNode(doc, sh.x, sh.y, +(sh.r * 2).toFixed(4), c.cls.viaDrill, net, span), net, netName: e.net, conn: c.id }); vias++; } }
+        else { items.push({ kind: "via", node: P.viaNode(doc, sh.x, sh.y, +(sh.r * 2).toFixed(4), o.drill ?? c.cls.viaDrill, net, span), net, netName: e.net, conn: c.id }); vias++; } }
     }
     if (this.fanReport) this.fanReport.used = used;
     for (const v of this.fenceVias) { items.push({ kind: "via", node: P.viaNode(doc, v.p[0], v.p[1], v.cls.viaD, v.cls.viaDrill, v.obj, span), net: v.obj, netName: v.net, conn: -1 }); vias++; }
-    const total = this.conns.filter((c) => c.nodes || !c.moot).length;
+    const total = this.conns.filter((c) => !c.spoke && (c.nodes || !c.moot)).length;
     return { items, total, routed: total - failed.length, failed, segments, vias, length, ms, passes, zoneEnds, zoneCovered: this.zoneCovered,
       grid: { pitch: G.g, w: G.W, h: G.H, layers: G.layers.filter((_, i) => G.routable[i]) }, nets: this.nets.length, connections, pairs: Array.from(this.pairReports.values()), impedance: this.zReports, matched: this.matchReports, domains: this.domainReport(), fences: this.fenceReports, groups: this.groupReport(), fanout: (this.fanReport ? Object.assign({}, this.fanReport, this.fanNote) : this.fanNote) as RouteResult["fanout"], plan: this.planReport(), ladder: this.ladderRep || ((this.opts.ripup ?? RIPUP) === "ladder" ? emptyLadder() : undefined) };
   }
+}
+
+/** A zone KiCad made as a teardrop ((attr (teardrop …)), ZONE::IsTeardropArea). */
+export function isTeardrop(K: any, n: any): boolean { const a = K.kid(n, "attr"); return !!(a && K.kid(a, "teardrop")); }
+/** The parts of the track a-b that no track in `kept` (of the same net and layer, at least as wide) lies along. */
+export function uncovered(a: Pt, b: Pt, w: number, kept: [Pt, Pt, number][]): [Pt, Pt][] {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); let iv: [number, number][] = [[0, L]];
+  for (const [p, q, tw] of kept) {
+    if (tw < w - 1e-9) continue;
+    if (Math.abs(dx * (p[1] - a[1]) - dy * (p[0] - a[0])) / L > 1e-6 || Math.abs(dx * (q[1] - a[1]) - dy * (q[0] - a[0])) / L > 1e-6) continue;
+    const s0 = (dx * (p[0] - a[0]) + dy * (p[1] - a[1])) / L, s1 = (dx * (q[0] - a[0]) + dy * (q[1] - a[1])) / L; const lo = Math.min(s0, s1), hi = Math.max(s0, s1);
+    const next: [number, number][] = []; for (const [u, v] of iv) { if (hi <= u || lo >= v) { next.push([u, v]); continue; } if (lo > u) next.push([u, lo]); if (hi < v) next.push([hi, v]); } iv = next;
+  }
+  const at = (t: number): Pt => t <= 0 ? a : t >= L ? b : [r6(a[0] + dx * t / L), r6(a[1] + dy * t / L)];
+  return iv.filter(([u, v]) => v - u > 1e-6).map(([u, v]) => [at(u), at(v)]);
+}
+/** cos and sin of a whole number of degrees, exact at the quarter turns (EDA_ANGLE::Cos / Sin). */
+function cosSin(deg: number): [number, number] {
+  const d = ((deg % 360) + 360) % 360;
+  if (d === 0) return [1, 0]; if (d === 90) return [0, 1]; if (d === 180) return [-1, 0]; if (d === 270) return [0, -1];
+  const r = d * Math.PI / 180; return [Math.cos(r), Math.sin(r)];
+}
+/** RotatePoint: (x, y) turned by deg the way KiCad turns a pad. */
+function turn(x: number, y: number, deg: number): Pt { const [c, s] = cosSin(deg); return [x * c + y * s, -x * s + y * c]; }
+/**
+ * The test points of a pad's four thermal spokes, from its centre (ZONE_FILLER::buildThermalSpokes): where each spoke
+ * leaves the pad's unturned box grown by `grow`, the box turned with the pad.  A round pad's spokes are laid at 0 and
+ * turned by the spoke angle; any other pad's run at the spoke angle and its quarter turns, cut by the box.
+ */
+export function spokeTips(pd: PadThermal, grow: number): Pt[] {
+  const hx = pd.w / 2 + grow, hy = pd.h / 2 + grow; const out: Pt[] = [];
+  for (let k = 0; k < 4; k++) {
+    let t: Pt;
+    if (pd.circle) { const [c, s] = cosSin(k * 90); t = turn(c * hx, s * hy, pd.angle); }
+    else { const [dx, dy] = cosSin(k * 90 + pd.angle);
+      if (dx === 0) t = [0, dy * hy]; else if (dy === 0) t = [dx * hx, 0];
+      else { const d = Math.min(hx / Math.abs(dx), hy / Math.abs(dy)); t = [dx * d, dy * d]; } }
+    out.push(turn(t[0], t[1], pd.rot));
+  }
+  return out;
+}
+/** How a pad meets its net's pours: (zone_connect) of the pad, else of its footprint (-1: the zone's), (thermal_bridge_angle) or the shape's default, (thermal_gap). */
+export function padThermal(K: any, fp: any, p: any): PadThermal {
+  const n = p.node; const zc = K.kid(n, "zone_connect") || (fp && fp.node && K.kid(fp.node, "zone_connect"));
+  const ang = K.kid(n, "thermal_bridge_angle"), tg = K.kid(n, "thermal_gap"), tb = K.kid(n, "thermal_bridge_width"); const opt = K.kid(n, "options"), anc = opt && K.kid(opt, "anchor");
+  const base = p.shape === "custom" ? (anc ? K.str(anc[1]) : "circle") : p.shape; const circle = base === "circle";
+  return { w: p.w, h: p.h, rot: p.rot || 0, circle, tht: p.type === "thru_hole", conn: zc ? K.num(zc[1], -1) : -1, angle: ang ? K.num(ang[1], circle ? 45 : 90) : circle ? 45 : 90, gap: tg ? K.num(tg[1], -1) : -1, bw: tb ? K.num(tb[1], -1) : -1 };
+}
+/** A zone's thermal gap and pad connection (ZONE_CONNECTION: 0 none, 1 thermal, 2 solid, 3 thermal for through-hole pads only). */
+export function zoneThermal(K: any, n: any): { gap: number; conn: number; bw: number } {
+  const cp = K.kid(n, "connect_pads"); const mode = cp ? cp.slice(1).find((x: any) => !Array.isArray(x)) : undefined; const m = mode === undefined ? "" : K.str(mode);
+  const fl = K.kid(n, "fill"), tg = fl && K.kid(fl, "thermal_gap"), tb = fl && K.kid(fl, "thermal_bridge_width");
+  return { bw: tb ? K.num(tb[1], 0.5) : 0.5, gap: tg ? K.num(tg[1], 0.5) : 0.5, conn: m === "yes" ? 2 : m === "no" ? 0 : m === "thru_hole_only" ? 3 : 1 };
+}
+/** A text box rounded outward to whole micrometres (10 nm slack), so the web and desktop engines' last-digit differences cannot move it. */
+const textBoxMicrons = (b: number[]): [number, number, number, number] =>
+  [Math.floor(b[0] * 1000 + 0.01) / 1000, Math.floor(b[1] * 1000 + 0.01) / 1000, Math.ceil(b[2] * 1000 - 0.01) / 1000, Math.ceil(b[3] * 1000 - 0.01) / 1000];
+/**
+ * Text on a copper layer: board texts, text boxes and the shown texts and fields of footprints, each by its box
+ * (PCB_TEXT::GetBoundingBox: EDA_TEXT::GetTextBox turned with the text), sorted by layer (top first) and box.  It is
+ * copper with no net, so the router keeps clear of it.  The desktop twin is ar_model.cpp (MDoc::copperText).
+ */
+export function copperTexts(K: any, doc: any, copper: string[]): { layer: string; box: [number, number, number, number] }[] {
+  const out: { layer: string; box: [number, number, number, number] }[] = [];
+  for (const it of doc.items.values()) {
+    if (it.kind === "gr_text_box") {
+      const l = K.kid(it.node, "layer"); const layer = l ? K.str(l[1]) : ""; if (!copper.includes(layer)) continue;
+      const b = textBoxBounds(K, it.node); if (b) out.push({ layer, box: textBoxMicrons(b) });
+    } else if (it.kind === "gr_text" || it.kind === "footprint") {
+      // one box per text, as PCB_TEXT::GetBoundingBox makes it: EDA_TEXT::GetTextBox (the whole block of a multi-line
+      // text, unturned), grown by the knockout margin (GetKnockoutTextMargin) when it is a knockout text, then turned
+      // with the text about its first line's place and its corners' extent taken.  An outline-face text has its own
+      // block box (outlineBoxCorners).
+      type Open = { layer: string; g: any; loc: number[] | null; box: number[] | null };
+      let open: Open | null = null;
+      const flush = () => {
+        if (!open) return; const o = open; open = null; let b = o.box;
+        if (o.loc) {
+          const g = o.g, l = o.loc.slice(); if (g.knockout) { const m = Math.max(Math.round(g.w * 1e6 / 2), Math.round(g.size * 1e6 / 9)) / 1e6; l[0] -= m; l[1] -= m; l[2] += m; l[3] += m; }
+          const R = rotator(g.rot || 0); b = [Infinity, Infinity, -Infinity, -Infinity];
+          for (const [px, py] of [[l[0], l[1]], [l[2], l[1]], [l[0], l[3]], [l[2], l[3]]]) { const [rx, ry] = R(px, py); b = [Math.min(b[0], g.x + rx), Math.min(b[1], g.y + ry), Math.max(b[2], g.x + rx), Math.max(b[3], g.y + ry)]; }
+        }
+        if (b) out.push({ layer: o.layer, box: textBoxMicrons(b) });
+      };
+      for (const g of it.geom || []) {
+        if (g.t !== "text" || g.padText || !copper.includes(g.layer)) continue;
+        const cont = !!(g.lineNo && open && open.layer === g.layer); if (!cont) flush();
+        if (K.outlineBoxCorners(g)) {   // an outline face: its box as the canvas has it
+          const b = K.geomBox(g); if (!b) continue;
+          if (cont && open!.box) { const o = open!.box; open!.box = [Math.min(o[0], b[0]), Math.min(o[1], b[1]), Math.max(o[2], b[2]), Math.max(o[3], b[3])]; } else open = { layer: g.layer, g, loc: null, box: b.slice() };
+          continue;
+        }
+        // this line's box in the frame of the block's first line (unturned, mirrored as the text is)
+        const [x0, y0, x1, y1] = strokeTextBox(g); const mx = (v: number) => g.mirror ? -v : v;
+        const lx = [mx(x0), mx(x1)], first: any = cont ? open!.g : g; const [ox, oy] = rotator(-(first.rot || 0))(g.x - first.x, g.y - first.y);
+        const lb = [Math.min(...lx) + ox, y0 + oy, Math.max(...lx) + ox, y1 + oy];
+        if (cont && open!.loc) { const o = open!.loc; open!.loc = [Math.min(o[0], lb[0]), Math.min(o[1], lb[1]), Math.max(o[2], lb[2]), Math.max(o[3], lb[3])]; }
+        else open = { layer: g.layer, g, loc: lb, box: null };
+      }
+      flush();
+    }
+  }
+  const ix = (l: string) => copper.indexOf(l);
+  return out.sort((a, b) => ix(a.layer) - ix(b.layer) || a.box[0] - b.box[0] || a.box[1] - b.box[1] || a.box[2] - b.box[2] || a.box[3] - b.box[3]);
+}
+/**
+ * Graphic shapes on a copper layer (the board's, and footprints' but for net ties, whose copper joins their pads), each
+ * as the solid polygons of its copper (keepout-layer.ts copperPolys) on the board to the nanometre, with its net (one it
+ * touches when it has none), sorted by layer (top first) and box.  The desktop twin is ar_model.cpp (MDoc::copperShapes).
+ */
+export function copperShapes(K: any, P: any, doc: any, copper: string[], nl: any): { layer: string; net: string; polys: Pt[][] }[] {
+  const out: { layer: string; node: any; polys: Pt[][]; box: number[] }[] = [];
+  const take = (n: any) => {
+    const lc = K.kid(n, "layer"); const layer = lc ? K.str(lc[1]) : ""; if (!copper.includes(layer)) return;
+    const polys = copperPolys(n); if (!polys || !polys.length) return;
+    const ps = polys.map((q) => { const r = q.map((p) => [r6(p[0]), r6(p[1])] as Pt); return r.length > 3 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] && String(n[0]).endsWith("poly") ? r.slice(0, -1) : r; });
+    const all = ps.flat(); out.push({ layer, node: n, polys: ps, box: [Math.min(...all.map((p) => p[0])), Math.min(...all.map((p) => p[1])), Math.max(...all.map((p) => p[0])), Math.max(...all.map((p) => p[1]))] });
+  };
+  for (const it of doc.items.values()) {
+    if (it.kind.startsWith("gr_") && SHAPE_HEADS.has(it.kind.slice(3))) take(it.node);
+    else if (it.kind === "footprint" && !K.kid(it.node, "net_tie_pad_groups")) {
+      // a footprint's shape on the board, as KiCad places it (EDA_SHAPE::rotate): its points turned and moved, a
+      // rectangle turned off the quarter turns becoming a polygon
+      const [fx, fy, frot] = atOf(it.node); const r = (-frot * Math.PI) / 180, cs = Math.cos(r), sn = Math.sin(r); const cardinal = ((frot % 90) + 90) % 90 === 0;
+      const tf = (p: Pt): Pt => [fx + p[0] * cs - p[1] * sn, fy + p[0] * sn + p[1] * cs];
+      const xy = (c: any): any[] => { const q = tf([K.num(c[1], 0), K.num(c[2], 0)]); return [c[0], r6(q[0]), r6(q[1])]; };   // KiCad keeps whole nanometres
+      for (const g of it.node) {
+        if (!Array.isArray(g) || typeof g[0] !== "string" || !g[0].startsWith("fp_") || !SHAPE_HEADS.has(g[0].slice(3))) continue;
+        let n: any[] = g.map((c: any) => Array.isArray(c) && ["start", "end", "center", "mid"].includes(c[0]) ? xy(c) : Array.isArray(c) && c[0] === "pts" ? [c[0], ...c.slice(1).map((x: any) => Array.isArray(x) && x[0] === "xy" ? xy(x) : x)] : c);
+        if (g[0] === "fp_rect" && !cardinal) { const a = K.kid(g, "start"), b = K.kid(g, "end"); if (!a || !b) continue; const [x0, y0, x1, y1] = [a[1], a[2], b[1], b[2]].map((v) => K.num(v, 0));
+          n = ["fp_poly", ["pts", ...[[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((p) => { const q = tf(p as Pt); return ["xy", r6(q[0]), r6(q[1])]; })], ...g.slice(1).filter((c: any) => !(Array.isArray(c) && (c[0] === "start" || c[0] === "end")))]; }
+        take(n);
+      }
+    }
+  }
+  // by layer (top first), then by the box of the copper (the same whichever corner a polygon is written from)
+  const ix = (l: string) => copper.indexOf(l);
+  return out.sort((a, b) => ix(a.layer) - ix(b.layer) || a.box[0] - b.box[0] || a.box[1] - b.box[1] || a.box[2] - b.box[2] || a.box[3] - b.box[3] || a.polys.length - b.polys.length).map(({ layer, node, polys }) => ({ layer, net: nl.table.key(P.netOf(node)) || (String(node[0]).startsWith("gr_") ? shapeNet(layer, polys) : ""), polys }));
+  // A board shape with no net that touches copper of one net takes that net, as KiCad gives it on loading the board
+  // (CN_CONNECTIVITY_ALGO::propagateConnections; touching two nets, it keeps none; a footprint's shape keeps none).
+  function shapeNet(layer: string, pp: Pt[][]): string {
+    const nets = new Set<string>(); const polys = pp.map((pts) => ({ t: "poly", pts, solid: true } as Shape)); const boxes = polys.map(bboxOf);
+    for (const c of nl.conductors) { if (!c.net || c.kind === "zone" || !(c.layers as Set<string>).has(layer)) continue; const cb = bboxOf(c.shape);
+      if (polys.some((q, i) => { const b = boxes[i]; return cb[0] <= b[2] && cb[2] >= b[0] && cb[1] <= b[3] && cb[3] >= b[1] && P.shapeGap(c.shape, q) <= 0; })) nets.add(c.net); }
+    return nets.size === 1 ? nets.values().next().value! : "";
+  }
+}
+/** PCB_TEXTBOX::GetBoundingBox: the corners' extent ((start)/(end) or (pts …) when turned), grown by half the border's pen. */
+function textBoxBounds(K: any, n: any): number[] | null {
+  const pts: number[][] = []; const st = K.kid(n, "start"), en = K.kid(n, "end"), ps = K.kid(n, "pts");
+  if (st && en) pts.push([K.num(st[1], 0), K.num(st[2], 0)], [K.num(en[1], 0), K.num(en[2], 0)]); else if (ps) for (const q of K.ptsOf(n)) pts.push(q);
+  if (!pts.length) return null;
+  const bd = K.kid(n, "border"); const border = !bd || K.str(bd[1]) !== "no"; const stroke = K.kid(n, "stroke"); const sw = stroke && K.kid(stroke, "width");
+  const w = border && sw ? Math.max(0, K.num(sw[1], 0)) / 2 : 0;
+  return [Math.min(...pts.map((p) => p[0])) - w, Math.min(...pts.map((p) => p[1])) - w, Math.max(...pts.map((p) => p[0])) + w, Math.max(...pts.map((p) => p[1])) + w];
 }
 
 /** A footprint's reference designator. */
@@ -2401,8 +3154,9 @@ export { DX, DY };
  *  then less track (Copper's second opinion and via-frugal ladder compare the same way); otherwise the first stands,
  *  so a board that routes cleanly without escapes comes out exactly as it would with them off.  `onRouter` hears of
  *  each Router as it starts (the editor stops the one running). */
-export function* routeRuns(K: any, P: any, doc: any, settings: any, opts: RouteOptions = {}, onRouter?: (r: Router) => void): Generator<Progress, { router: Router; result: RouteResult }> {
+function* routeEscapes(K: any, P: any, doc: any, settings: any, opts: RouteOptions = {}, onRouter?: (r: Router) => void): Generator<Progress, { router: Router; result: RouteResult }> {
   const run = function* (o: RouteOptions) { const r = new Router(K, P, doc, settings, o); if (onRouter) onRouter(r); const result: RouteResult = yield* r.run(); return { router: r, result }; };
+  if (opts.view) { const r = new Router(K, P, doc, settings, opts); if (onRouter) onRouter(r); const view = r.viewReport(); const result = r.result(); result.view = view; return { router: r, result }; }
   const want = opts.escapes ?? ESCAPES;
   if (want === false || opts.escapeRows) return yield* run(opts);
   const first = yield* run(Object.assign({}, opts, { escapes: false }));
@@ -2414,6 +3168,44 @@ export function* routeRuns(K: any, P: any, doc: any, settings: any, opts: RouteO
   // the first run laid no escape: it reports the second's, as tried and not kept
   kept.router.fanNote = better ? note : Object.assign({}, second.result.fanout, { used: 0 }, note); kept.result.fanout = (kept.router.fanReport ? Object.assign({}, kept.router.fanReport, kept.router.fanNote) : kept.router.fanNote) as RouteResult["fanout"];
   return kept;
+}
+
+/** Route a board; zero open connections come first.
+ *  - A layer the stackup types "power" is left to its planes, but a board whose connections stay open that way is
+ *    routed once more with those layers open to tracks, and that run is kept when it leaves fewer open.
+ *  - Connections still open are mostly shut in by routes laid before them: the board is routed again with the nets
+ *    that stayed open first in the order, up to twice, each kept only when it leaves fewer open.  (A differential
+ *    pair with no room for a coupled run stays open: it is never laid as two lone tracks unless splitPairs asks.)
+ *  A board that routes fully the first time comes out exactly as before. */
+export function* routeRuns(K: any, P: any, doc: any, settings: any, opts: RouteOptions = {}, onRouter?: (r: Router) => void): Generator<Progress, { router: Router; result: RouteResult }> {
+  let best = yield* routeEscapes(K, P, doc, settings, opts, onRouter); let used = opts;
+  if (opts.view || opts.retryOpen === false || !best.result.failed.length || best.router.stopped || best.router.timedOut) return best;   // stopped, or out of time: no more is spent
+  const adopt = (next: { router: Router; result: RouteResult }) => { next.result.ms += best.result.ms; next.result.layersOpened = best.result.layersOpened; next.result.failedFirst = best.result.failedFirst; best = next; };
+  const held = best.router.heldLayers;
+  if (!(opts.layers && opts.layers.length) && held.length) {
+    const o = Object.assign({}, opts, { layers: best.router.G.layers.slice() });
+    const second = yield* routeEscapes(K, P, doc, settings, o, onRouter);
+    const better = second.result.failed.length < best.result.failed.length && !second.router.stopped;
+    const was = best.result.failed.length, now = second.result.failed.length;
+    if (better) { adopt(second); used = o; } else best.result.ms += second.result.ms;
+    best.result.layersOpened = { layers: held.slice(), kept: better, open: [was, now] };
+    if (second.router.stopped || best.router.timedOut) return best;
+  }
+  // an order the caller gave is kept: the nets that stayed open are put first only when none was asked for
+  for (let round = 0; round < 2 && best.result.failed.length && !(opts.order && opts.order.length); round++) {
+    const o: RouteOptions = Object.assign({}, used);
+    const first: string[] = [];
+    for (const f of best.result.failed) if (!first.includes(f.net)) first.push(f.net);
+    for (const n of used.order || []) if (!first.includes(n)) first.push(n);
+    o.order = first;
+    const next = yield* routeEscapes(K, P, doc, settings, o, onRouter);
+    const better = next.result.failed.length < best.result.failed.length && !next.router.stopped; const halt = next.router.stopped;
+    const was = best.result.failed.length; const before = best.result.failedFirst;
+    if (better) { adopt(next); used = o; } else best.result.ms += next.result.ms;
+    best.result.failedFirst = { rounds: round + 1, kept: better || !!(before && before.kept), open: [round === 0 || !before ? was : before.open[0], best.result.failed.length] };
+    if (halt || !better || best.router.timedOut) break;
+  }
+  return best;
 }
 
 /** Route a board in one go (the editor drives routeRuns() in slices instead, to stay responsive). */

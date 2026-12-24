@@ -1,9 +1,13 @@
 // pcb-tools/select-move.ts — the select tool's move (EDIT_TOOL::doMoveSelection) and the stage's pointer handlers.
+import { beginMoveConstraints, diagnoseAfterMove, moveSnapFeasibility, moveSolveFrame } from "./constraint-tool";
+import type { LiveConstraintEdit } from "./constraint-tool";
+import { applyAxisLock, axisLockKey, keyboardCursorKey, newAxisLock } from "../axis-lock";
+import { isPastDragThreshold } from "../drag-threshold";
 import type { BoardDoc, Obstacle, PadInfo, PcbChange, PcbCtx, PendingDrag, Pt, SelectMove } from "./types";
 
 /** Where the obstacles a component drag hit were first met. */
 export type DragHits = Obstacle[] & { at?: Pt | null };
-import { unlockedIds } from "./actions";
+import { flipDirection, unlockedIds } from "./actions";
 import { isBoardLikeDoc } from "./app-state";
 import { cancelOps } from "./assistants";
 import { deleteChanges, replacedChange } from "./changes";
@@ -11,16 +15,22 @@ import { cursorPoint } from "./clipboard";
 import { settingsOf } from "./dialogs";
 import { shapeBBox, shapeGap } from "./distances";
 import { dragChanges } from "./drag-optimize";
-import { assembleLine, dragCorner45, rp } from "./dragger";
+import { assembleArcLine, assembleLine, dragCorner45, restoreArcTags, rp } from "./dragger";
 import { netClearance } from "./drc";
 import { routableItems } from "./edit-commands";
-import { angleSnapDirections, beginSelectDrag, bestDragOrigin, snapCursor } from "./grid-helper";
+import { angleSnapDirections, beginSelectDrag, bestDragOrigin, clearSnapFeedback, snapCursor } from "./grid-helper";
+import { clearConstruction, snapLineClear } from "./construction";
 import { MOVE_SNAP_MSG, angleSnapMode, displayConstraintsMsg } from "./draw-modes";
+import { finishMoveIndividually } from "./ref-move";
 import { applySelection, expandGroups, selectionIds, topParentOf } from "./groups";
 import { beginInlineDrag, dragMove, finishDrag } from "./inline-drag";
 import { editHandleMove, editHandleUp } from "./point-editor";
+import { blockPointerMove, blockPointerUp } from "./block-drag";
 import { padCovers, padsOf } from "./route-geom";
 import { showViolations } from "./route-tool";
+import { smartMoveFrame } from "./smart-move";
+import { shoveCommit, shoveFrame, shoveRestore } from "./fp-shove";
+import { RM_MARK } from "./router-settings";
 import { K, S, lastCtx } from "./state";
 import { bboxUnion, flipNode, mirrorNode, rotateNode, translateNode } from "./transforms";
 import { clone, layerOf, pt, r6, samePt } from "./util";
@@ -66,15 +76,18 @@ export function moveTransform(ctx: PcbCtx, how: string, arg?: number | string) {
   if (m.gen) return true;   // PCB_TUNING_PATTERN::Rotate / Flip do nothing while IN_EDIT
   if ((m.conns && m.conns.length) || m.ends.length) return true;   // a drag keeps its tracks attached: they cannot follow a turn
   if (!m.base) m.base = new Map(Array.from(m.orig, ([id, n]) => [id, clone(n)]));
-  let cx = m.start[0], cy = m.start[1];
-  if (how === "flip" && m.ids.length > 1) {
+  let cx = (m.aux || m.start)[0], cy = (m.aux || m.start)[1];   // the reference point: dragOrigin (m.start is the cursor when the warp is off)
+  // EDIT_TOOL::Flip while moving: several items, or a lone rectangle or table, flip about the middle of their box
+  // (selection.GetCenter()); any other lone item about the move's reference point
+  const lone = m.ids.length === 1 ? ctx.doc.items.get(m.ids[0]) : null;
+  if (how === "flip" && (m.ids.length > 1 || (lone && (lone.kind === "gr_rect" || lone.kind === "table")))) {
     const b = bboxUnion(m.ids.map((id: string) => ctx.doc.items.get(id)).filter(Boolean) as KItem[]);
     if (b) { cx = (b[0] + b[2]) / 2 - m.last[0]; cy = (b[1] + b[3]) / 2 - m.last[1]; }
   }
   for (const id of m.ids) {
     const n = m.orig.get(id); if (!n) continue;
     if (how === "rotate") rotateNode(n, cx, cy, arg as number);
-    else if (how === "flip") flipNode(n, cx, ctx.doc);
+    else if (how === "flip") flipNode(n, cx, ctx.doc, cy, flipDirection());
     else mirrorNode(n, cx, cy, arg as string);
   }
   m.xformed = true; moveApply(ctx, m, m.last[0], m.last[1]); ctx.requestRender(); return true;
@@ -85,14 +98,28 @@ export function selectMoveTo(ctx: PcbCtx, mm: Pt, mods?: SelectMove["mods"]) {
   // then the grid; Shift: grid only, Ctrl: no grid) less the drag origin
   // configureAngleSnap: in the 45 and 90 modes the cursor also holds to lines through the drag origin
   const dirs = angleSnapDirections(angleSnapMode());
-  const sn = snapCursor(ctx, [mm[0], mm[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, dirs.length ? { origin: m.start, dirs } : null); m.snapAt = sn.anchor;
+  // (SetAuxAxes( true, dragOrigin ) when the move has no reference point: the drag origin's x / y beat a farther grid line)
+  const csF = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;   // the move session judges each snap candidate
+  const sn = snapCursor(ctx, [mm[0], mm[1]], m.skip || new Set(m.orig.keys()), mods || m.mods, { origin: m.aux || m.start, dirs, aux: m.aux || null }, csF ? moveSnapFeasibility(csF.live) : null, [m.start[0] + m.last[0], m.start[1] + m.last[1]]); m.snapAt = sn.anchor;   // aMovingReferencePoint: prevPos, where the moving bounds stand now
   const guide = sn.guide || null; if (!sameGuide(m.guide, guide)) { m.guide = guide; ctx.requestRender(); }
   if (S.moveSeq && S.popup) S.popup.at = [mm[0], mm[1]];   // Move Individually's popup stays by the cursor
-  const sN = sn.p; const dx = r6(sN[0] - m.start[0]), dy = r6(sN[1] - m.start[1]);
+  // an arrow key locks the move to its axis, for the mouse too, until the opposite key (tools/axis-lock.ts)
+  const key = keyboardCursorKey(); if (key) m.axis = axisLockKey(m.axis || newAxisLock(), key);
+  // smart guides (tools/smart-guides.ts): pads, edges, courtyards, centres and equal spacing of the parts around
+  const sp = smartMoveFrame(ctx, m, mm, sn.p, false, mods || m.mods, m.axis ? m.axis.lock : "");   // a guide beats a magnetic anchor on its axis
+  if (m.smart) m.snapAt = null;
+  const sN = applyAxisLock(m.axis ? m.axis.lock : "", sp, [m.start[0] + m.last[0], m.start[1] + m.last[1]]);
+  const dx = r6(sN[0] - m.start[0]), dy = r6(sN[1] - m.start[1]);
   if (dx === m.last[0] && dy === m.last[1]) return;
-  m.last = [dx, dy]; m.moved = true;
+  const prev = m.last; m.last = [dx, dy]; m.moved = true;
   if (m.gen) { genMoveStep(ctx, dx, dy); return; }
-  moveApply(ctx, m, dx, dy); ctx.requestRender();
+  moveApply(ctx, m, dx, dy);
+  // the constrained neighbours follow every frame (BOARD_CONSTRAINT_MOVE_SESSION::Solve, or ReSolveShapeClustersHoldingEdited
+  // for Move Individually); a frame the cluster cannot follow is undone and the cursor stays where it was
+  const cs = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;
+  if (cs && !moveSolveFrame(cs.live, cs.shapes, new Set(m.orig.keys()), [dx, dy])) { m.last = prev; moveApply(ctx, m, prev[0], prev[1]); m.snapAt = null; m.guide = null; m.smart = null; clearSnapFeedback(); }
+  shoveFrame(ctx, m);   // ours (fp-shove.ts): the footprints in the way pushed aside, as a preview
+  ctx.requestRender();
 }
 const sameGuide = (a: [Pt, Pt] | null | undefined, b: [Pt, Pt] | null) => (!a && !b) || (!!a && !!b && samePt(a[0], b[0]) && samePt(a[1], b[1]));
 export function finishSelectMove(ctx: PcbCtx, commit: boolean, force?: boolean) {
@@ -103,12 +130,15 @@ export function finishSelectMove(ctx: PcbCtx, commit: boolean, force?: boolean) 
 }
 /** finishSelectMove's body: true when a step was committed. */
 function finishMove(ctx: PcbCtx, m: SelectMove, commit: boolean, force?: boolean): boolean {
-  S.move = null; moveCursor(ctx, false);
+  S.move = null; moveCursor(ctx, false); clearSnapFeedback();
   if (m.gen) {   // genFinishEdit with the move's commit, genCancelEdit on Escape
     if (commit && m.moved && (m.last[0] || m.last[1])) genFinishEdit(ctx); else genCancelEdit(ctx);
     if (m.hover) applySelection(ctx, []); ctx.requestRender(); return false;
   }
+  const pushed = commit ? shoveCommit(ctx, m) : (shoveRestore(ctx, m), []);   // the shoved footprints back first too (fp-shove.ts)
   const [dx, dy] = m.last; moveRestore(ctx, m);            // originals back first, so commit() records a true inverse
+  const cs = m.constraints as { live: LiveConstraintEdit; shapes: string[] } | undefined;
+  const solved = cs ? cs.live.takeBack() : null;          // the neighbours the solver moved, back too (commit.Revert on a cancel)
   const unhover = () => { if (m.hover) applySelection(ctx, []); };   // a hover selection does not outlive the move
   if (!commit && m.placing) {   // Escape on a paste / duplicate that still follows the cursor takes the new items out again
     const gone = m.placing.filter((id: string) => ctx.doc.items.has(id)).map((id: string) => ctx.doc.items.get(id)!);
@@ -117,13 +147,16 @@ function finishMove(ctx: PcbCtx, m: SelectMove, commit: boolean, force?: boolean
     applySelection(ctx, []); ctx.requestRender(); return false;
   }
   if (!commit || (!m.xformed && (!m.moved || (!dx && !dy)))) { unhover(); ctx.requestRender(); return false; }
-  if (m.conns && !force) {   // COMPONENT_DRAGGER::FixRoute: refused while the dragged items collide (Ctrl+click forces)
+  if (m.conns && !force && !(S.rs.mode === RM_MARK && S.rs.can_violate_drc)) {   // COMPONENT_DRAGGER::FixRoute: refused while the dragged items collide (Ctrl+click forces, AllowDRCViolations lets it through)
     moveApply(ctx, m, dx, dy); const hits = componentDragHits(ctx, m, dx, dy); moveApply(ctx, m, 0, 0); S.rworld = null; S.sworld = null;
-    if (hits.length) { showViolations(hits, hits.at || cursorPoint(ctx)); ctx.toast("Track violates DRC."); ctx.requestRender(); return false; }
+    if (hits.length) { showViolations(hits, hits.at || cursorPoint(ctx)); ctx.requestRender(); return false; }
   }
   const changes = moveNodesAt(m, dx, dy).map(({ id, node }) => replacedChange(ctx.doc.items.get(id)!, node));
+  if (solved && cs) changes.push(...cs.live.changes(solved, new Set(m.orig.keys())));   // the last frame's constrained cluster, in the same step
   if (m.conns && m.conns.length) changes.push(...dragChanges(ctx, { sol: { lines: connLines(m, dx, dy) } }));
-  ctx.commit(changes, m.conns && m.conns.length ? "drag" : "move", m.placing || m.amend ? { amend: true } : undefined);
+  changes.push(...pushed);
+  ctx.commit(changes, m.conns && m.conns.length ? "Routing" : m.label || "Move", m.placing || m.amend ? { amend: true } : undefined);
+  if (cs) diagnoseAfterMove(ctx, cs.shapes);   // EDIT_TOOL::Move: CONSTRAINT_EDIT_TOOL::DiagnoseAfterMove
   unhover(); ctx.requestRender(); return true;
 }
 /**
@@ -141,12 +174,20 @@ export function beginCarryMove(ctx: PcbCtx, opts?: { placing?: string[]; ids?: s
   // the drag origin (BestDragOrigin): the moved items' anchor nearest the mouse; a paste keeps its reference point,
   // which already sits under the cursor
   const mouse = opts.at ? opts.at.slice() : (ctx.cursor ? ctx.cursor.slice() : cursorPoint(ctx));
-  // which already sits under the cursor.  A browser cannot warp the mouse onto the origin (GetMoveWarpsCursor), so a
-  // drag made with the button held keeps KiCad's no-warp behaviour: the reference is the cursor where the drag began.
+  // A drag made with the button held keeps KiCad's no-warp behaviour: the reference is the cursor where the drag began.
   // D/G on one footprint (ROUTER_TOOL::InlineDrag) takes the same no-warp branch: the reference is the grid-snapped
   // cursor where D was pressed, so the footprint moves by whole grid steps and never jumps on the first motion.
-  const at = opts.origin ? opts.origin.slice() : opts.placing && !opts.restore ? cursorPoint(ctx) : opts.sticky === false || (opts.drag && free.length === 1 && doc.items.get(free[0]!)?.kind === "footprint") ? snapCursor(ctx, mouse, new Set(free), {}).p : bestDragOrigin(doc, free, mouse, ctx.gridPitch);
-  const m: SelectMove = { ids: free, start: at.slice(), orig: new Map(), ends: [], last: [0, 0], moved: false, sticky: opts.sticky !== false, placing: opts.placing || null, restore: opts.restore || null, hover: !!opts.hover };
+  const noWarp = opts.sticky === false || (opts.drag && free.length === 1 && doc.items.get(free[0]!)?.kind === "footprint");
+  const useBdo = !opts.origin && !(opts.placing && !opts.restore) && !noWarp;
+  const at = opts.origin ? opts.origin.slice() : opts.placing && !opts.restore ? cursorPoint(ctx) : noWarp ? snapCursor(ctx, mouse, new Set(free), {}).p : bestDragOrigin(doc, free, mouse, ctx.gridPitch, { filter: ctx.selFilter, gridY: ctx.gridPitchY, mmPerPx: 1 / Math.max(1e-6, ctx.pxPerMm || 4) });
+  // GetMoveWarpsCursor: m_cursor = dragOrigin, the cursor warped onto it (the software crosshair: a page cannot move the pointer)
+  // turned off, m_cursor = originalCursorPos (the grid-snapped cursor) while the reference point and the aux axes stay on dragOrigin
+  const warp = useBdo && S.moveWarpsCursor !== false;
+  const wc = (ctx as { warpCursor?: (p: Pt) => void }).warpCursor; if (warp && typeof wc === "function") wc.call(ctx, at.slice() as Pt);
+  const start = useBdo && !warp ? snapCursor(ctx, mouse, new Set(free), {}).p : at;
+  const m: SelectMove = { ids: free, start: start.slice(), orig: new Map(), ends: [], last: [0, 0], moved: false, sticky: opts.sticky !== false, placing: opts.placing || null, restore: opts.restore || null, hover: !!opts.hover };
+  if (!opts.origin && !opts.placing) m.aux = at.slice();   // doMoveSelection: no reference point, so SetAuxAxes( true, dragOrigin )
+  snapLineClear(); clearConstruction();   // a new move's grid helper: no snap line or construction geometry yet
   for (const id of free) m.orig.set(id, clone(doc.items.get(id)!.node));
   const gen = !opts.placing && !opts.drag ? selectedTuningPattern(ctx, free) : null;
   if (gen) {   // doMoveSelection with one PCB_GENERATOR: genStartEdit, then each step moves its origin and end and re-tunes
@@ -154,6 +195,8 @@ export function beginCarryMove(ctx: PcbCtx, opts?: { placing?: string[]; ids?: s
     genStartEdit(ctx, gen, "Move"); S.move = m; moveCursor(ctx, true); displayConstraintsMsg(MOVE_SNAP_MSG[angleSnapMode()]!); ctx.requestRender(); return true;
   }
   if (opts.drag) dragEnds(doc, m);
+  // doMoveSelection's aConstraintShapes and buildConstraintMoveSession (a paste or a component drag has none)
+  if (!opts.placing && !(m.conns && m.conns.length)) { const cs = beginMoveConstraints(ctx, free, !!S.moveSeq, m.start); if (cs) m.constraints = cs; }
   m.skip = new Set(m.orig.keys()); S.move = m; moveCursor(ctx, true); displayConstraintsMsg(MOVE_SNAP_MSG[angleSnapMode()]!); ctx.requestRender(); return true;
 }
 /** KICURSOR::MOVING on the canvas while a move runs (the tool's own cursor comes back afterwards). */
@@ -179,13 +222,15 @@ export function dragEnds(doc: BoardDoc, m: SelectMove) {
   const padAtEnd = (q: Pt, l: string) => pads.some((p) => onLayer(p.layers, l) && (samePt(q, [p.x, p.y]) || padCovers(p, q[0], q[1])));
   const seen = new Set<string>(); m.conns = [];
   for (const sg of Array.from(doc.items.values())) {
-    if (sg.kind !== "segment" || m.ids.includes(sg.id) || seen.has(sg.id)) continue;
+    if ((sg.kind !== "segment" && sg.kind !== "arc") || m.ids.includes(sg.id) || seen.has(sg.id)) continue;   // links of kind SEGMENT_T | ARC_T
     const l = layerOf(sg.node);
     for (const key of ["start", "end"]) {
       const q = pt(sg.node, key); if (!q) continue;
-      if (vias.some((v) => samePt(q, v))) { m.ends.push({ id: sg.id, key }); if (!m.orig.has(sg.id)) m.orig.set(sg.id, clone(sg.node)); continue; }
+      if (sg.kind === "segment" && vias.some((v) => samePt(q, v))) { m.ends.push({ id: sg.id, key }); if (!m.orig.has(sg.id)) m.orig.set(sg.id, clone(sg.node)); continue; }
       if (!padAtEnd(q, l) || seen.has(sg.id)) continue;
-      const ln = assembleLine(doc, sg); if (!ln) continue; ln.ids.forEach((id) => seen.add(id));
+      // NODE::AssembleLine: a line that holds arcs keeps them (the arcs between two moving pads are moved whole, SHAPE_ARC::Move)
+      const al = assembleArcLine(doc, sg); const ln = al && al.arcs && al.arcs.seg.some((k) => k >= 0) ? al : sg.kind === "segment" ? assembleLine(doc, sg) : al;
+      if (!ln) continue; ln.ids.forEach((id) => seen.add(id));
       const first = ln.pts[0], last = ln.pts[ln.pts.length - 1];
       const atFirst = Math.hypot(first[0] - q[0], first[1] - q[1]) <= Math.hypot(last[0] - q[0], last[1] - q[1]);
       if (padAtEnd(first, l) && padAtEnd(last, l)) { for (const id of ln.ids) { if (!m.ids.includes(id)) m.ids.push(id); if (!m.orig.has(id)) m.orig.set(id, clone(doc.items.get(id)!.node)); } break; }   // between two moving pads: carried whole
@@ -234,16 +279,30 @@ export function componentDragHits(ctx: PcbCtx, m: SelectMove, dx: number, dy: nu
   const out: DragHits = Array.from(hits); out.at = at; return out;
 }
 /** The attached lines at a component drag's offset (LINE::DragCorner of the attached end, 45°). */
-export function connLines(m: SelectMove, dx: number, dy: number) { return (m.conns || []).map((c) => { const p = c.l.pts[c.vertex]; return { l: c.l, pts: dragCorner45(c.l.pts, c.vertex, rp([p[0] + dx, p[1] + dy]), 0) }; }); }
+export function connLines(m: SelectMove, dx: number, dy: number) {
+  return (m.conns || []).map((c) => {
+    const p = c.l.pts[c.vertex]; const pts = dragCorner45(c.l.pts, c.vertex, rp([p[0] + dx, p[1] + dy]), 0);
+    return c.l.arcs ? { l: c.l, pts, arcs: restoreArcTags(pts, c.l.pts, c.l.arcs) } : { l: c.l, pts };   // the arcs the drag leaves alone stay arcs
+  });
+}
 /** A press while the selection follows the cursor: the left button drops it there (and the click goes no further). */
 export function onStickyPointerDown(ev: PointerEvent) {
   const ctx = lastCtx; const m = S.move; if (!m || !m.sticky || !ctx || !isBoardLikeDoc()) return;
   if ((ev.target as Element).closest && ((ev.target as Element).closest("#pcbChip") || (ev.target as Element).closest("#cmtPanel"))) return;
-  ev.stopImmediatePropagation(); ev.preventDefault();
+  // the middle and right buttons go on to the view (gestures.ts): a middle drag pans and a right drag pans or opens
+  // the move's context menu while the selection keeps following the cursor, as in KiCad
   if (ev.button !== 0) return;
+  ev.stopImmediatePropagation(); ev.preventDefault();
+  // the second press of a double-click (a pointerdown carries no click count: the time and place of the last one do)
+  const now = typeof ev.timeStamp === "number" ? ev.timeStamp : Date.now(), was = lastStickyDown;
+  lastStickyDown = { t: now, x: ev.clientX, y: ev.clientY };
+  const dbl = ev.detail === 2 || (!!was && now - was.t <= DBLCLICK_MS && Math.hypot(ev.clientX - was.x, ev.clientY - was.y) <= DRAG_PX);
+  if (dbl && S.moveSeq) { lastStickyDown = null; S.stickyUp = true; finishMoveIndividually(ctx); return; }
   selectMoveTo(ctx, ctx.worldMm(ev)); S.stickyUp = true; finishSelectMove(ctx, true, !!(ev.ctrlKey || ev.metaKey));
 }
 export const DRAG_PX = 5;
+const DBLCLICK_MS = 500;
+let lastStickyDown: { t: number; x: number; y: number } | null = null;
 /**
  * PCB_SELECTION_TOOL::Main on a left-drag that started on the selection: a routable selection (tracks, or one via) runs
  * the router's drag (drag45Degree or dragFreeAngle, per the Editing Options' track mouse-drag mode), anything else is moved.
@@ -253,17 +312,19 @@ export function startPendingDrag(ctx: PcbCtx, pd: PendingDrag) {
   // m_TrackDragAction: DRAG -> drag45Degree, DRAG_FREE_ANGLE -> dragFreeAngle, MOVE -> the move tool
   const mode = S.trackDragAction || "drag";
   const its = mode === "move" ? null : routableItems(ctx.doc, ids);
-  if (its) return beginInlineDrag(ctx, its, pd.mm, mode === "dragFree", pd.app ? "app" : "select");
+  if (its && beginInlineDrag(ctx, its, pd.mm, mode === "dragFree", pd.app ? "app" : "select")) return true;
+  if (its && its.some((it) => it.kind === "arc")) return true;   // ROUTER_TOOL::InlineDrag: an arc the router refuses (DRAGGER::startDragArc) is left where it is
   if (ids.length > 1) return beginCarryMove(ctx, { at: pd.mm, sticky: false });
   return beginSelectDrag(ctx, ctx.doc.items.get(ids[0])!, pd.mm);
 }
 export function onStagePointerMove(ev: PointerEvent) {
   const ctx = lastCtx; if (!ctx || !isBoardLikeDoc()) return;
-  if (S.pedit) { ev.stopImmediatePropagation(); editHandleMove(ctx, ctx.worldMm(ev)); return; }
+  if (S.pedit) { ev.stopImmediatePropagation(); editHandleMove(ctx, ctx.worldMm(ev), ev); return; }
+  if (blockPointerMove(ctx, ev)) { ev.stopImmediatePropagation(); return; }   // block anchor editing: the drag, the area pick or its press
   if (S.pending) {
     const pd = S.pending;
-    // the drag starts past KiCad's drag threshold in screen pixels (gestures.ts DRAG_THRESHOLD_PX)
-    if (Math.hypot(ev.clientX! - pd.client[0], ev.clientY! - pd.client[1]) <= DRAG_PX) return;
+    // the drag starts past KiCad's drag threshold in screen pixels (TOOL_DISPATCHER::IsPastDragThreshold)
+    if (!isPastDragThreshold(ev.clientX! - pd.client[0], ev.clientY! - pd.client[1])) return;
     S.pending = null; startPendingDrag(ctx, pd);
   }
   if (S.drag && S.drag.bySelect) { dragMove(ctx, ctx.worldMm(ev)); ctx.requestRender(); }
@@ -273,11 +334,12 @@ export function onStagePointerUp(ev?: PointerEvent | null) {
   const ctx = lastCtx; const pd = S.pending; S.pending = null; if (!ctx) return;
   // IsClick on an item of a multi-selection (the press only armed a drag): selectPoint clears the selection and
   // selects what was clicked (its top-level group with it)
-  if (pd && !pd.app && pd.item && ev && ev.type === "pointerup" && ctx.doc && S.sel.size > 1 && Math.hypot(ev.clientX - pd.client[0], ev.clientY - pd.client[1]) <= DRAG_PX) {
+  if (pd && !pd.app && pd.item && ev && ev.type === "pointerup" && ctx.doc && S.sel.size > 1 && !isPastDragThreshold(ev.clientX - pd.client[0], ev.clientY - pd.client[1])) {
     const pick = topParentOf(ctx.doc, pd.item.id) ? Array.from(expandGroups(ctx.doc, [pd.item.id])) : [pd.item.id];
     S.sel = new Set(pick); if (ctx.setSelection) ctx.setSelection([]); ctx.requestRender();
   }
-  if (S.pedit) { if (ev) { ev.stopImmediatePropagation(); editHandleMove(ctx, ctx.worldMm(ev)); } editHandleUp(ctx, !!ev && ev.type === "pointerup"); return; }
+  if (S.pedit) { if (ev) { ev.stopImmediatePropagation(); editHandleMove(ctx, ctx.worldMm(ev), ev); } editHandleUp(ctx, !!ev && ev.type === "pointerup"); return; }
+  if (blockPointerUp(ctx, ev || null)) { if (ev) ev.stopImmediatePropagation(); return; }
   if (S.stickyUp) { S.stickyUp = false; if (ev) { ev.stopImmediatePropagation(); ev.preventDefault(); } return; }   // the release of the click that dropped a Move
   if (S.drag && S.drag.bySelect) { if (ev) dragMove(ctx, ctx.worldMm(ev)); finishDrag(ctx, true, !!(ev && (ev.ctrlKey || ev.metaKey))); }   // Ctrl on release commits a drag in violation
   else if (S.move && !S.move.sticky) finishSelectMove(ctx, true);

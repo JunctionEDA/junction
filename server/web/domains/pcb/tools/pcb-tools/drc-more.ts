@@ -8,12 +8,13 @@ import type { BoardDoc, CopperShape, DesignSettings, DrcMarker, PadInfo, Pt } fr
 import { pointInPoly } from "./hit";
 import { DRC_ITEMS } from "../../canvas/drc-items";
 import { arcPoints, boxesTouch, coreDist, padShape, shapeBBox, shapeGap, shapeOffset } from "./distances";
-import { chainLoops, marker, mm4, netClearance, withKiids } from "./drc";
+import { chainLoops, marker, mm4, mmPair, netClearance, netTieExcluded, ruled, withKiids } from "./drc";
 import { conductors } from "./netlist";
 import { unflashedLayers } from "./drc-flash";
 import type { DruRule, RuleHit } from "./dru";
 import { evalRuleConstraint } from "./dru";
 import { zoneLayers } from "./nodes";
+import { keepoutShapes } from "../../canvas/keepout-layer";
 import { padsOf } from "./route-geom";
 import { K } from "./state";
 import { DRC_EPS } from "./transforms";
@@ -30,8 +31,8 @@ const kindOf = (n: SNode) => String(n[0]);
 
 // ---------------------------------------------------------------- holes
 /** A drilled hole as PAD / PCB_VIA::GetEffectiveHoleShape: a segment between the slot ends and its width. */
-interface Hole { id: string; kind: "pad" | "via"; a: Pt; b: Pt; w: number; layers: Set<string> | null; micro: boolean; pad?: PadInfo; fp?: KItem; uuid: string }
-function padHole(fp: KItem, p: PadInfo): Hole | null {
+export interface Hole { id: string; kind: "pad" | "via"; a: Pt; b: Pt; w: number; layers: Set<string> | null; micro: boolean; pad?: PadInfo; fp?: KItem; uuid: string }
+export function padHole(fp: KItem, p: PadInfo): Hole | null {
   if (p.type !== "thru_hole" && p.type !== "np_thru_hole") return null;
   const d = K.kid(p.node, "drill"); if (!d) return null;
   let w: number, h: number;
@@ -40,13 +41,13 @@ function padHole(fp: KItem, p: PadInfo): Hole | null {
   const half = Math.abs(w - h) / 2; const [dx, dy] = rotator(p.rot)(w >= h ? half : 0, w >= h ? 0 : half);
   return { id: fp.id, kind: "pad", a: [p.x - dx, p.y - dy], b: [p.x + dx, p.y + dy], w: Math.min(w, h), layers: null, micro: false, pad: p, fp, uuid: K.uuidOf(p.node) || fp.id + ":" + p.index };
 }
-function viaHole(it: KItem): Hole | null {
+export function viaHole(it: KItem): Hole | null {
   const a = pt(it.node, "at"); if (!a) return null; const d = K.kid(it.node, "drill"); const w = d ? K.num(d[1], 0) : 0; if (!(w > 0)) return null;
   const ls = K.kid(it.node, "layers"); const pair = ls ? [K.str(ls[1]), K.str(ls[2])] : ["F.Cu", "B.Cu"];
   const typed = it.node.includes("blind") || it.node.includes("micro") || it.node.includes("buried");
   return { id: it.id, kind: "via", a, b: a, w, layers: typed ? new Set(pair) : null, micro: it.node.includes("micro"), uuid: it.id };
 }
-const holeShape = (h: Hole): CopperShape => ({ t: "seg", a: h.a, b: h.b, r: h.w / 2 });
+export const holeShape = (h: Hole): CopperShape => ({ t: "seg", a: h.a, b: h.b, r: h.w / 2 });
 const holeCentre = (h: Hole): Pt => [(h.a[0] + h.b[0]) / 2, (h.a[1] + h.b[1]) / 2];
 /** The copper layers a via spans, in stack order (PCB_VIA::GetLayerSet for a blind / buried / micro via). */
 function viaSpan(doc: BoardDoc, h: Hole) {
@@ -80,7 +81,7 @@ export function holeToHoleMarkers(doc: BoardDoc, s: DesignSettings, ruleOf: Rule
     const actual = Math.max(0, coreDist(holeShape(a), holeShape(b)) - a.w / 2 - b.w / 2);
     const hit = ruleOf("hole_to_hole", ri(a), ri(b)); if (hit && hit.severity === "ignore") return;
     const min = hit && hit.min != null ? hit.min : min0, name = hit ? hit.name : "board setup constraints";
-    if (min >= 0 && actual < Math.max(0, min - DRC_EPS)) out.push(withKiids(marker("hole_to_hole", defaultSeverity("hole_to_hole"), ca[0], ca[1], `Drilled hole too close to other hole (${name} min ${mm4(min)}; actual ${mm4(actual)})`, [p.id, q.id]), [holeKiid(doc, p), holeKiid(doc, q)]));
+    if (min >= 0 && actual < Math.max(0, min - DRC_EPS)) { const [tn, ta] = mmPair(min, actual); out.push(ruled(withKiids(marker("hole_to_hole", defaultSeverity("hole_to_hole"), ca[0], ca[1], `Drilled hole too close to other hole (${name} min ${tn}; actual ${ta})`, [p.id, q.id]), [holeKiid(doc, p), holeKiid(doc, q)]), hit && hit.severity)); }
   };
   const reach = Math.max(min0, worstRule, 0.01); const boxes = holes.map(box);   // QueryWorstConstraint( HOLE_TO_HOLE_CONSTRAINT )
   // the via pass (microvias are laser-drilled and only collided with), then the pad pass; one test per pair
@@ -128,6 +129,8 @@ export function holeClearanceMarkers(doc: BoardDoc, s: DesignSettings, ruleOf: R
       else if (hNet && c.net === hNet) continue;
       const hit = ruleOf("hole_clearance", { kind: h.kind, node: h.kind === "pad" ? h.pad!.node : (doc.items.get(h.id) as KItem).node, layer: [...c.layers][0] }, { kind: c.kind, node: c.kind === "pad" ? c.pad.node : c.item.node, layer: [...c.layers][0] });
       if (hit && hit.severity === "ignore") continue;
+      // DRC_ENGINE::IsNetTieExclusion( hole's net, layer, hole centre, copper item ): a net-tie pad of the hole's net there
+      { const hc = holeCentre(h); if ([...c.layers].some((l) => netTieExcluded(conds, hNet || "", l, hc as Pt, c))) continue; }
       const clr = hit && hit.min != null ? hit.min : min0, name = hit ? hit.name : "board setup constraints hole";
       if (c.kind === "pad" && !(clr > 0)) continue;
       const gap = shapeGap(c.shape, shape); if (gap >= clr - DRC_EPS && !(clr === 0 && gap === 0 && coreDist(c.shape, shape) < shapeOffset(c.shape) + shapeOffset(shape) - DRC_EPS)) continue;
@@ -139,7 +142,8 @@ export function holeClearanceMarkers(doc: BoardDoc, s: DesignSettings, ruleOf: R
       }
       const ids = [c.id, h.id]; const key = condKiid(c) + "|" + (c.kind === "pad" ? c.index : "") + "|" + h.uuid; if (seen.has(key)) continue; seen.add(key);
       const [cx, cy] = holeCentre(h);
-      out.push(withKiids(marker("hole_clearance", defaultSeverity("hole_clearance"), cx, cy, clr ? `Hole clearance violation (${name} clearance ${mm4(clr)}; actual ${mm4(gap)})` : `Hole clearance violation (${name} clearance ${mm4(clr)}; actual < 0)`, ids), [condKiid(c), holeKiid(doc, h)]));
+      const [tc, tg] = mmPair(clr, gap);
+      out.push(ruled(withKiids(marker("hole_clearance", defaultSeverity("hole_clearance"), cx, cy, clr ? `Hole clearance violation (${name} clearance ${tc}; actual ${tg})` : `Hole clearance violation (${name} clearance ${mm4(clr)}; actual < 0)`, ids), [condKiid(c), holeKiid(doc, h)]), hit && hit.severity));
     }
   }
   return out;
@@ -186,8 +190,8 @@ export function textDimsMarkers(doc: BoardDoc, s: DesignSettings, ruleOf: RuleOf
       const hit = ruleOf(type, A, null); if (hit && hit.severity === "ignore") return;
       const min = hit ? hit.min : silk ? implicit : null, max = hit ? hit.max : null, name = hit ? hit.name : implicitName;
       const title = type === "text_height" ? "Text height out of range" : "Line width out of range";
-      if (min != null && min > 0 && actual < min - 1e-9) out.push(marker(type, defaultSeverity(type), t.pos[0], t.pos[1], `${title} (${name} min ${what} ${mm4(min)}; actual ${mm4(actual)})`, [t.id]));
-      if (max != null && actual > max + 1e-9) out.push(marker(type, defaultSeverity(type), t.pos[0], t.pos[1], `${title} (${name} max ${what} ${mm4(max)}; actual ${mm4(actual)})`, [t.id]));
+      if (min != null && min > 0 && actual < min - 1e-9) { const [tn, ta] = mmPair(min, actual); out.push(ruled(marker(type, defaultSeverity(type), t.pos[0], t.pos[1], `${title} (${name} min ${what} ${tn}; actual ${ta})`, [t.id]), hit && hit.severity)); }
+      if (max != null && actual > max + 1e-9) { const [tn, ta] = mmPair(max, actual); out.push(ruled(marker(type, defaultSeverity(type), t.pos[0], t.pos[1], `${title} (${name} max ${what} ${tn}; actual ${ta})`, [t.id]), hit && hit.severity)); }
     };
     // an outline (TrueType) font's stroke weight is the glyphs' business; its thickness is not checked here
     if (!ef.face) check("line_width", minT, "board setup constraints silk line width", effectivePenWidth(t.node, (doc as { version?: number }).version || 0), "thickness");
@@ -270,7 +274,60 @@ export function textOnEdgeCutsMarkers(doc: BoardDoc): DrcMarker[] {
   return out;
 }
 
-interface Keepout { id: string; name: string; layers: Set<string>; pts: Pt[]; fp: KItem | null; tracks: boolean; vias: boolean; pads: boolean }
+/**
+ * DRC_TEST_PROVIDER_MISC::testTextVars: a ${DRC_WARNING …} / ${DRC_ERROR …} in a field, text, text box, table cell or
+ * dimension is a generic warning / error with its message; any other whose shown text (GetShownText( FOR_ERC_DRC ))
+ * still holds an unescaped ${…} is an unresolved variable.  Then the drawing sheet's texts, built as DRC builds them
+ * (page 1 of 1, "dummyFilename", "dummySheet", "dummyLayer").  ${DRILL_OPERATIONS} / ${DRILL_SITES} / ${DRILL_GROUPS},
+ * which BOARD::ResolveTextVar always answers from its drill chart model, are not reported.
+ */
+export function textVarMarkers(doc: BoardDoc): DrcMarker[] {
+  const out: DrcMarker[] = [];
+  const varRef = /(^|[^\\])\$\{.*\}.*/, drill = /\$\{DRILL_(OPERATIONS|SITES|GROUPS)\}/g;
+  const assertion = (id: string | null, text: string, p: Pt, layer: string): boolean => {
+    let found = false;
+    for (const [re, code] of [[/(^|[^\\])\$\{DRC_WARNING\s*([^}]*)\}/, "generic_warning"], [/(^|[^\\])\$\{DRC_ERROR\s*([^}]*)\}/, "generic_error"]] as [RegExp, string][]) {
+      let rest = text;
+      for (let m = re.exec(rest); m; m = re.exec(rest)) {
+        found = true;
+        const mk = marker(code, defaultSeverity(code), p[0], p[1], id ? m[2] : m[2] + " (in drawing sheet)", id ? [id] : []); mk.layer = layer; out.push(mk);
+        if (!m[0].length) break;
+        rest = rest.slice(m.index + m[0].length);
+      }
+    }
+    return found;
+  };
+  const check = (id: string, raw: string, shown: () => string, p: Pt, layer: string): void => {
+    if (assertion(id, raw, p, layer)) return;
+    if (varRef.test(shown().replace(drill, ""))) { const mk = marker("unresolved_variable", defaultSeverity("unresolved_variable"), p[0], p[1], "Unresolved text variable", [id]); mk.layer = layer; out.push(mk); }
+  };
+  const ERC = { erc: true };
+  for (const t of boardTexts(doc)) {
+    const raw = K.str(t.node[t.kind === "property" ? 2 : t.kind === "fp_text" ? 2 : 1]);
+    const field = t.kind === "property" ? K.str(t.node[1]) : t.kind === "fp_text" ? (K.str(t.node[1]) === "reference" ? "Reference" : K.str(t.node[1]) === "value" ? "Value" : null) : null;
+    const text = t.kind.endsWith("text_box") ? (K.unescapeText as (s: string) => string)(raw) : raw;
+    check(t.id, raw, () => K.pcbTextShown(doc as unknown as KDoc, text, t.layer, t.fp ? t.fp.node : null, field, ERC), t.pos, t.layer);
+  }
+  // PCB_TABLECELL: ${ROW} ${COL} ${ADDR} ${LAYER}, then the board's
+  for (const it of doc.items.values()) {
+    if (it.kind !== "table") continue;
+    const cells = K.kid(it.node, "cells"), list = cells ? K.kids(cells, "table_cell") : [], layer = layerOf(it.node, "Dwgs.User");
+    list.forEach((c, i) => {
+      const raw = K.str(c[1]); const p = pt(c, "start") || (K.ptsOf(c)[0] as Pt | undefined) || [0, 0];
+      check(it.id, raw, () => K.tableCellShownText(doc as unknown as KDoc, it.node, i, true), p as Pt, layer);
+    });
+  }
+  // the drawing sheet
+  const ds = Object.assign({}, doc, { pageNumber: "1", sheetCount: 1, fileName: "dummyFilename", filePath: "", fileRoot: "", sheetName: "dummySheet", sheetLayer: "dummyLayer" }) as unknown as KDoc;
+  if ((doc as unknown as { page?: number[] }).page) for (const t of K.drawingSheetTextChecks(ds, "DRC")) {
+    if (t.assertions.length) {
+      for (const a of t.assertions) { const code = a.warning ? "generic_warning" : "generic_error"; out.push(marker(code, defaultSeverity(code), t.pos[0], t.pos[1], a.message + " (in drawing sheet)", [])); }
+    } else if (varRef.test(t.shown.replace(drill, ""))) out.push(marker("unresolved_variable", defaultSeverity("unresolved_variable"), t.pos[0], t.pos[1], "Unresolved text variable", []));
+  }
+  return out;
+}
+
+interface Keepout { id: string; name: string; layers: Set<string>; pts: Pt[]; fp: KItem | null; tracks: boolean; vias: boolean; pads: boolean; /** ours: a shape on a keep-out layer (canvas/keepout-layer.ts) */ shapeLayer?: string }
 function keepouts(doc: BoardDoc): Keepout[] {
   const copper = doc.copper.length ? doc.copper : ["F.Cu", "B.Cu"]; const out: Keepout[] = [];
   const take = (z: SNode, id: string, tf: Tf, fp: KItem | null) => {
@@ -286,11 +343,14 @@ function keepouts(doc: BoardDoc): Keepout[] {
     if (it.kind === "zone") take(it.node, it.id, ident, null);
     else if (it.kind === "footprint") { const tf = fpTf(it); for (const g of it.node) if (isList(g) && g[0] === "zone") take(g, it.id, tf, it); }
   }
+  // ours: the shapes on a layer named Keep-Out keep tracks, vias and pads out (Altium's Keep-Out layer)
+  for (const k of keepoutShapes(doc as never)) out.push({ id: k.id, name: "", layers: k.layers, pts: k.pts, fp: k.fpId ? (doc.items.get(k.fpId) as KItem | undefined) || null : null, tracks: true, vias: true, pads: true, shapeLayer: k.layer });
   return out;
 }
 /** DRC_ENGINE's implicit keepout rule names: keepout area, keepout area 'name', … of R1. */
 function keepoutRuleName(k: Keepout) {
   const ref = k.fp ? k.fp.ref || "" : "";
+  if (k.shapeLayer) return ref ? `keep-out shape on ${k.shapeLayer} of ${ref}` : `keep-out shape on ${k.shapeLayer}`;
   if (k.name) return ref ? `keepout area '${k.name}' of ${ref}` : `keepout area '${k.name}'`;
   return ref ? `keepout area of ${ref}` : "keepout area";
 }
@@ -366,8 +426,8 @@ export function lineWidthMarkers(doc: BoardDoc, s: DesignSettings, ruleOf: RuleO
     else if (/_(poly|curve)$/.test(kind)) { const q = K.ptsOf(g); p0 = q.length ? q[0] : null; }
     else p0 = pt(g, "start") || pt(g, "center") || (K.ptsOf(g)[0] || null);
     const P = p0 ? tf(p0[0], p0[1]) : [0, 0];
-    if (min != null && min > 0 && w < min - 1e-9) out.push(marker("line_width", defaultSeverity("line_width"), P[0], P[1], `Line width out of range (${name} min width ${mm4(min)}; actual ${mm4(w)})`, [id]));
-    if (max != null && w > max + 1e-9) out.push(marker("line_width", defaultSeverity("line_width"), P[0], P[1], `Line width out of range (${name} max width ${mm4(max)}; actual ${mm4(w)})`, [id]));
+    if (min != null && min > 0 && w < min - 1e-9) { const [tn, ta] = mmPair(min, w); out.push(ruled(marker("line_width", defaultSeverity("line_width"), P[0], P[1], `Line width out of range (${name} min width ${tn}; actual ${ta})`, [id]), hit && hit.severity)); }
+    if (max != null && w > max + 1e-9) { const [tn, ta] = mmPair(max, w); out.push(ruled(marker("line_width", defaultSeverity("line_width"), P[0], P[1], `Line width out of range (${name} max width ${tn}; actual ${ta})`, [id]), hit && hit.severity)); }
   };
   const id = (x: number, y: number): Pt => [x, y];
   for (const it of doc.items.values()) {
@@ -380,6 +440,6 @@ export function lineWidthMarkers(doc: BoardDoc, s: DesignSettings, ruleOf: RuleO
 /** The providers above as one pass, with the project's severities applied (ignored rules drop out). */
 export function moreDrcMarkers(doc: BoardDoc, s: DesignSettings, rules: DruRule[]): DrcMarker[] {
   const ruleOf: RuleOf = (type, A, B) => (rules.length ? evalRuleConstraint(rules, type, doc, s, A as never, B as never) : null);
-  const all = [...disabledLayerMarkers(doc), ...courtyardMarkers(doc), ...holeToHoleMarkers(doc, s, ruleOf, Math.max(0, ...rules.flatMap((r) => r.constraints.filter((c) => c.type === "hole_to_hole").map((c) => c.min || 0)))), ...holeClearanceMarkers(doc, s, ruleOf, Math.max(0, ...rules.flatMap((r) => r.constraints.filter((c) => c.type === "hole_clearance").map((c) => c.min || 0)))), ...textOnEdgeCutsMarkers(doc), ...keepoutMarkers(doc), ...textDimsMarkers(doc, s, ruleOf), ...lineWidthMarkers(doc, s, ruleOf), ...textMirroringMarkers(doc)];
+  const all = [...disabledLayerMarkers(doc), ...courtyardMarkers(doc), ...holeToHoleMarkers(doc, s, ruleOf, Math.max(0, ...rules.flatMap((r) => r.constraints.filter((c) => c.type === "hole_to_hole").map((c) => c.min || 0)))), ...holeClearanceMarkers(doc, s, ruleOf, Math.max(0, ...rules.flatMap((r) => r.constraints.filter((c) => c.type === "hole_clearance").map((c) => c.min || 0)))), ...textOnEdgeCutsMarkers(doc), ...keepoutMarkers(doc), ...textDimsMarkers(doc, s, ruleOf), ...lineWidthMarkers(doc, s, ruleOf), ...textMirroringMarkers(doc), ...(s.severities.unresolved_variable === "ignore" ? [] : textVarMarkers(doc))];
   return all.filter((m) => (s.severities[m.code] || m.severity) !== "ignore");
 }

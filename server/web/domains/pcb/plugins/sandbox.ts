@@ -133,7 +133,9 @@ h3{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-
 p{margin:0 0 8px}a{color:var(--blue)}code,pre,.mono{font-family:var(--mono);font-size:11px}
 button,.btn{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:4px 10px;cursor:pointer}
 button:hover,.btn:hover{border-color:var(--blue)}button:disabled{opacity:.5;cursor:default}
-button.primary,.btn.primary{background:var(--copper);border-color:var(--copper-2,var(--copper));color:#fff}
+button.primary,.btn.primary{background:var(--accent,var(--ink));border-color:var(--accent-2,var(--accent,var(--ink)));color:var(--on-accent,var(--paper))}
+button.primary:hover:not(:disabled),.btn.primary:hover:not(:disabled){background:var(--accent-2,var(--accent,var(--ink)))}
+button.primary:disabled,.btn.primary:disabled{background:var(--panel);border-color:var(--line);color:var(--ink)}
 input,select,textarea{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:4px 6px}
 input:focus,select:focus,textarea:focus,button:focus-visible{outline:1px solid var(--blue);outline-offset:0}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line)}

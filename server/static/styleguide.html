@@ -6,7 +6,7 @@
 <title>Style guide — Junction</title>
 <link rel="icon" type="image/svg+xml" href="/brand/j2/icon.svg"><link rel="icon" type="image/png" sizes="192x192" href="/brand/j2/icon-192.png"><link rel="alternate icon" href="/brand/j2/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/brand/j2/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-<script>try { var t = localStorage.getItem("kui.theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<script>/* the theme before the first paint (web/shared/theme.ts) */try{var s=localStorage,t=s.getItem("kui.theme");if(t!=="light"&&t!=="dark"&&t!=="system")t=s.getItem("kui.cad")==="1"?"light":"system";document.documentElement.setAttribute("data-theme",t)}catch(e){document.documentElement.setAttribute("data-theme","system")}</script>
 <style>
 {{THEME}}
   /* Everything above is static/theme.css, as every page gets it.  Below is only this page's layout. */
@@ -202,7 +202,7 @@
     <div class="demo col">
       <input class="input" placeholder="Search projects" aria-label="Text field">
       <input class="input mono" value="R_0603_1608Metric" aria-label="Mono field">
-      <select class="input" aria-label="Select"><option>All unlocked footprints (15)</option><option>Selected footprints</option></select>
+      <k-select class="input" aria-label="Select"><option>All unlocked footprints (15)</option><option>Selected footprints</option></k-select>
       <input class="input bad" value="0,5 mm" aria-label="Invalid field">
       <textarea class="input" rows="2" placeholder="What is this board?" aria-label="Text area"></textarea>
     </div>
@@ -210,6 +210,7 @@
       <div class="demo"><label class="row"><input type="checkbox" checked> Place vias</label><label class="row"><input type="checkbox"> Override locks</label></div>
       <div class="demo"><label class="row"><input type="radio" name="r" checked> Schematic</label><label class="row"><input type="radio" name="r"> Board</label></div>
       <div class="demo"><div class="seg"><button class="on">All</button><button>Owned by me</button><button>Shared with me</button></div></div>
+      <div class="demo"><label class="row"><span class="switch on"></span> Mechanical CAD</label><label class="row"><span class="switch"></span> Off</label></div>
       <div class="demo"><span class="pill owner">Owner</span><span class="pill editor">Editor</span><span class="pill">Viewer</span><span class="pill info">Public</span><span class="pill ok">Synced</span><span class="pill warn">Conflict</span><span class="pill err">Failed</span></div>
       <div class="demo"><span class="kbd">Ctrl</span><span class="kbd">S</span> <span class="kbd">R</span> <span class="kbd">Del</span> <span class="spinner"></span> <span class="muted">Comparing…</span></div>
     </div>
@@ -231,7 +232,7 @@
         <div class="kd-dialog">
           <div class="kd-title">Auto Place Footprints<span class="kd-x"><svg class="kclose" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.4" fill="none"/></svg></span></div>
           <div class="kd-body">
-            <div class="kv"><label>Place</label><select><option>All unlocked footprints (15)</option></select><label>Spacing (mm)</label><input type="text" value="0.5"></div>
+            <div class="kv"><label>Place</label><k-select><option>All unlocked footprints (15)</option></k-select><label>Spacing (mm)</label><input type="text" value="0.5"></div>
             <p class="kd-note" style="margin-top:10px">Parts are kept inside the board outline.</p>
           </div>
           <div class="kd-foot"><button class="btn sm">Cancel</button><button class="btn sm primary">Place</button></div>

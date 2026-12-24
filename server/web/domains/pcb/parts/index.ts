@@ -6,14 +6,16 @@
 //     menus, through the modules' own action tables so the menus need no change,
 //   * and offers the vendors as a source to the editor's symbol and footprint choosers
 //     (window.KiCadLibrary) when that module is present.
-import { api, type Part } from "./api";
+import { api, type Part, type PartInfo } from "./api";
 import { placePart } from "./place";
+import { listingPrice } from "./price-chip";
 import { closeParts, isOpen, openParts, setCtxSource } from "./ui";
 
 interface LibrarySource {
   id: string; label: string; kinds: ("symbol" | "footprint")[];
-  search(query: string, kind: "symbol" | "footprint"): Promise<{ id: string; name: string; description?: string; keywords?: string; library?: string }[]>;
+  search(query: string, kind: "symbol" | "footprint", partial?: (results: { id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: unknown }[]) => void): Promise<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: unknown }[]>;
   fetch(item: { id: string }, kind: "symbol" | "footprint"): Promise<Record<string, unknown>>;
+  accepted?(item: { id: string; name: string }, kind: "symbol" | "footprint"): void;
 }
 const W = window as unknown as {
   CollabTools?: CollabToolsApi; KiCadLibrary?: { registerSource?(s: LibrarySource): void };
@@ -46,11 +48,31 @@ function registerSource(): boolean {
   const split = (id: string): [string, string] => { const i = id.indexOf(":"); return [id.slice(0, i), id.slice(i + 1)]; };
   lib.registerSource({
     id: "vendors", label: "Vendors (LCSC, Mouser, DigiKey, Farnell)", kinds: ["symbol", "footprint"],
-    async search(query) {
-      if (query.trim().length < 2) return [];
-      const r = await api.search(query.trim(), "all");
-      return r.results.map((p) => ({ id: `${p.vendor}:${p.vendor_id}`, name: p.mpn || p.vendor_id, description: [p.manufacturer, p.description].filter(Boolean).join(" — "), keywords: `${p.vendor_id} ${p.package}`, library: p.vendor_name }));
+    async search(query, _kind, partial) {
+      const q = query.trim();
+      // the row leads with the unit price and stock (Description column); the details pane lists the price breaks
+      const row = (p: PartInfo) => ({ id: `${p.vendor}:${p.vendor_id}`, name: p.mpn || p.vendor_id, description: [listingPrice(p.prices, p.stock).text, p.manufacturer, p.description].filter(Boolean).join(" — "), keywords: `${p.vendor_id} ${p.package}`, library: p.vendor_name, origin: p.vendor,
+        listing: { vendor_name: p.vendor_name, vendor_id: p.vendor_id, prices: p.prices, stock: p.stock, url: p.url, lead_weeks: (p as PartInfo & { lead_weeks?: number | null }).lead_weeks ?? null } });
+      // An empty search box lists the vendor parts this person placed lately (also in the desktop choosers)
+      if (!q) { try { return (await api.recent()).map(row); } catch { return []; } }
+      if (q.length < 2) return [];
+      // Each vendor is asked on its own and its parts show as soon as it answers (LCSC first); only parts
+      // with a symbol and footprint are listed, since only those can be placed from here.  An LCSC number
+      // names one LCSC part: the others' keyword search would only find noise.
+      const vendors = /^c\d+$/i.test(q) ? ["lcsc"] : ["lcsc", "mouser", "digikey", "farnell"];
+      const got: PartInfo[][] = vendors.map(() => []);
+      const failures: string[] = [];
+      const flat = () => got.flat().map(row);
+      await Promise.all(vendors.map((v, i) => api.search(q, v, { drawn: true }).then((r) => {
+        got[i] = r.results;
+        for (const e of r.errors || []) if (e.code !== "vendor_not_configured") failures.push(e.message);
+        if (partial) partial(flat());
+      }, (e: unknown) => { const err = e as { code?: string; message?: string }; if (err.code !== "vendor_not_configured") failures.push(err.message || String(e)); })));
+      const all = flat();
+      if (!all.length && failures.length) throw new Error(failures[0]);
+      return all;
     },
+    accepted(item) { const [vendor, id] = split(item.id); void api.remember(vendor, id).catch(() => { /* the list is a convenience */ }); },
     async fetch(item, kind) {
       const [vendor, id] = split(item.id); const p = await api.part(vendor, id);
       const fields = { ...p.fields, ...(p.datasheet ? { Datasheet: p.datasheet } : {}) };
@@ -69,7 +91,7 @@ W.KiCadParts = {
   close: closeParts,
   isOpen,
   /** Fetch a part by reference and put it on the cursor: the same thing the dialog's Place button does. */
-  async place(ctx: ToolCtx, vendor: string, id: string, lib?: string): Promise<boolean> { const p: Part = await api.part(vendor, id, { lib }); return placePart(ctx, p); },
+  async place(ctx: ToolCtx, vendor: string, id: string, lib?: string): Promise<boolean> { const p: Part = await api.part(vendor, id, { lib }); const ok = await placePart(ctx, p); if (ok) void api.remember(vendor, id).catch(() => undefined); return ok; },
   api,
 };
 

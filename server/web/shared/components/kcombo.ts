@@ -151,7 +151,13 @@ export function comboBox(input: HTMLInputElement, options: string[] | (() => str
   btn.addEventListener("pointerdown", (ev) => ev.preventDefault());
   btn.addEventListener("click", () => { if (pop) { close(); input.focus(); } else { input.focus(); open(); } });
   input.addEventListener("keydown", (ev) => {
-    if (!pop) { if ((ev.key === "ArrowDown" && (ev.altKey || !ev.ctrlKey)) || ev.key === "F4") { all = read(); if (all.length) { ev.preventDefault(); open(); } } return; }
+    if (!pop) {
+      // FILTER_COMBOBOX::onKeyDown: Shift+Return accepts the dialog (left to bubble to it); Return, Down and Space open
+      // the popup
+      if (filtered && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ((ev.key === "Enter" && !ev.shiftKey) || ev.key === " ")) { all = read(); if (all.length) { ev.preventDefault(); ev.stopPropagation(); open(); } return; }
+      if ((ev.key === "ArrowDown" && (ev.altKey || !ev.ctrlKey)) || ev.key === "F4") { all = read(); if (all.length) { ev.preventDefault(); open(); } }
+      return;
+    }
     popKey(ev);
   });
   input.addEventListener("blur", () => { setTimeout(() => { if (document.activeElement !== input && !(pop && pop.contains(document.activeElement))) close(); }, 0); });

@@ -2,7 +2,7 @@
 import { SCH, SCH_LAYERS, pcbColor, pcbZ } from "./colors";
 import { boxUnion } from "./geom";
 import { kids, pointInPoly, rotator } from "./sexpr";
-import { textWidth } from "./text";
+import { strokeTextBox } from "./text";
 import { outlineBoxCorners, outlineLayout } from "./outline-text";
 import type { Box, CircleGeom, Doc, Geom, Item, PadGeom, PolyGeom, Pt } from "./types";
 
@@ -11,7 +11,7 @@ export interface MovableInfo { id: string; kind: string; x?: number; y?: number;
 /** hitTestDetail's answer: the item, whether its own geometry was hit, the rank class, the layer hit and the visible box. */
 export interface HitDetail { id: string; onGeom: boolean; cls: number; layer: string | null; box: Box; score: number }
 /** padAt's answer. */
-export interface PadHit { item: Item; index: number; pad: SNode | null; number?: string; net?: number; netName?: string; x: number; y: number }
+export interface PadHit { item: Item; index: number; pad: SNode | null; number?: string; net?: number; netName?: string; x: number; y: number; /** the pad's copper area, mm² */ area?: number }
 // ---------------------------------------------------------------- queries
 export function movableItems(doc: Doc): MovableInfo[] {
   const out: MovableInfo[] = [];
@@ -35,7 +35,11 @@ export function geomBox(g: Geom): Box | null {
   case "text": {
     const oc = outlineBoxCorners(g);   // an outline face: its own text box (EDA_TEXT::GetTextBox)
     if (oc) { const xs = oc.map((p) => p[0]), ys = oc.map((p) => p[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; }
-    const tw = textWidth(g.text || "", g.size || 1, g.w || 0), th = g.size || 1; const r = Math.max(tw, th); return [g.x - r, g.y - r, g.x + r, g.y + r];
+    // the box of EDA_TEXT::GetTextBox turned with the text: its corners' extent
+    const [x0, y0, x1, y1] = strokeTextBox(g), R = rotator(g.rot || 0);
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (const [px, py] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) { const [rx, ry] = R(g.mirror ? -px : px, py); bx0 = Math.min(bx0, g.x + rx); by0 = Math.min(by0, g.y + ry); bx1 = Math.max(bx1, g.x + rx); by1 = Math.max(by1, g.y + ry); }
+    return [bx0, by0, bx1, by1];
   }
   default: return null;
   }
@@ -73,10 +77,9 @@ export function geomHit(g: Geom, x: number, y: number, tol: number): boolean {
       let lx = dx * c - dy * sn; const ly = dx * sn + dy * c; if (OL.mirror) lx = -lx;
       const [x0, y0, x1, y1] = OL.box; return lx >= x0 - tol && lx <= x1 + tol && ly >= y0 - tol && ly <= y1 + tol;
     }
-    const tw = textWidth(g.text || "", g.sizeX || g.size || 1, g.w || 0), th = g.size || 1;
-    const x0 = g.h === "left" ? 0 : g.h === "right" ? -tw : -tw / 2, y0 = g.v === "top" ? 0 : g.v === "bottom" ? -th : -th / 2;
+    const [x0, y0, x1, y1] = strokeTextBox(g);
     let [lx, ly] = rotator(-(g.rot || 0))(x - g.x, y - g.y); if (g.mirror) lx = -lx;
-    return lx >= x0 - tol && lx <= x0 + tw + tol && ly >= y0 - tol && ly <= y0 + th + tol;
+    return lx >= x0 - tol && lx <= x1 + tol && ly >= y0 - tol && ly <= y1 + tol;
   }
   case "image": { const b = geomBox(g); return !!b && x >= b[0] - tol && x <= b[2] + tol && y >= b[1] - tol && y <= b[3] + tol; }
   default: return false;
@@ -129,9 +132,12 @@ export function geomTouchesRect(g: Geom, x0: number, y0: number, x1: number, y1:
  * reach into it?  A zone counts by its outline only, as in ZONE::HitTest — a box inside a pour does not take
  * the pour — and a diagonal track by its copper, not by the rectangle around it.
  */
+/** eeschema's show_hidden_fields as last drawn: a hidden net label can be picked only while it shows */
+export const hitPrefs = { hiddenLabels: true };
+
 export function itemTouchesRect(it: Pick<Item, "geom">, x0: number, y0: number, x1: number, y1: number, hidden?: Set<string> | null): boolean {
   for (const g of it.geom || []) {
-    if (g.zoneFill || g.padText || g.padNum || g.noBox) continue;
+    if (g.zoneFill || g.padText || g.padNum || g.noBox || (g.hiddenLabel && !hitPrefs.hiddenLabels)) continue;
     if (hidden && g.layer && hidden.has(g.layer)) continue;
     if (geomTouchesRect(g, x0, y0, x1, y1)) return true;
   }
@@ -166,6 +172,7 @@ export function hitTestDetail(doc: Doc, x: number, y: number, slopMm?: number, o
     const grow = (b: Box | null, gb: Box): Box => { if (!b) return gb.slice(); if (gb[0] < b[0]) b[0] = gb[0]; if (gb[1] < b[1]) b[1] = gb[1]; if (gb[2] > b[2]) b[2] = gb[2]; if (gb[3] > b[3]) b[3] = gb[3]; return b; };
     for (const g of it.geom) {
       if (hidden && g.layer && hidden.has(g.layer)) continue;
+      if (g.hiddenLabel && !hitPrefs.hiddenLabels) continue;
       const gb = geomBox(g); if (!gb) continue;
       vis = grow(vis, gb);
       if (g.padText || g.padNum || g.noBox) continue;                       // pad numbers / net names are labels, not selectable geometry
@@ -250,7 +257,7 @@ export function padAt(doc: Doc, x: number, y: number): PadHit | null {
       if (area >= bestArea) continue;
       bestArea = area;
       const cx = g.t === "poly" ? g.pts.reduce((a, p) => a + p[0], 0) / g.pts.length : g.x, cy = g.t === "poly" ? g.pts.reduce((a, p) => a + p[1], 0) / g.pts.length : g.y;
-      best = { item: it, index: g.padIndex, pad: kids(it.node, "pad")[g.padIndex] || null, number: g.padNumber, net: g.net, netName: g.netName, x: cx, y: cy };
+      best = { item: it, index: g.padIndex, pad: kids(it.node, "pad")[g.padIndex] || null, number: g.padNumber, net: g.net, netName: g.netName, x: cx, y: cy, area };
     }
   }
   return best;

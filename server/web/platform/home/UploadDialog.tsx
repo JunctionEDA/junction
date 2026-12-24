@@ -1,8 +1,12 @@
-// UploadDialog.tsx — put a KiCad project online from the browser: pick or drop a project folder,
-// its files, or a .zip.  Only KiCad project files are sent; everything else is listed as left out.
+// UploadDialog.tsx — start a project: put a KiCad project online from the browser (pick or drop a project
+// folder, its files, or a .zip; only KiCad project files are sent, everything else is listed as left out),
+// import one from another EDA tool, or start a blank project: an empty schematic and board, or with Mechanical CAD
+// on (shared/cad.ts) an empty project that opens on its Home tab (the server decides by the setting).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { addProjectFile, createBlank, DEFAULT_LIMITS, NONKICAD_ACCEPT, getLimits, isNonKicadFile, isLocalState, isProjectFile, uploadProject, type MissingFile, type UploadFile, type UploadResult } from "./api";
 import { Ic, Modal, PHONE, useMedia } from "./ui";
+import { cadEnabled } from "../../shared/cad";
+import { useApp } from "../../shared/store";
 
 export type NewMode = "upload" | "import" | "blank";
 
@@ -61,11 +65,14 @@ const KIND: Record<MissingFile["kind"], string> = { symbol_library: "symbol libr
 
 export function UploadDialog({ initial, start, onClose, onDone, onBlank, onBusy }: { initial?: UploadFile[]; start?: NewMode; onClose: () => void; onDone: (r: UploadResult) => void; onBlank: (r: UploadResult) => void; onBusy?: (busy: boolean) => void }) {
   // Dropped files that hold no KiCad design but another tool's open on the import.
-  const easyOnly = (list: UploadFile[]) => list.length > 0 && !list.some((f) => /\.kicad_(pro|sch|pcb)$/i.test(f.path)) && list.some((f) => /\.(epro|epro2|eprj|elibz|elibz2|esch|epcb|pcbdoc|schdoc|cmpcbdoc|cspcbdoc|swpcbdoc|cmschdoc|csschdoc|prjpcb|brd|mdd|dsn|sch|cpa|csa|dip|dch|lay6|lay|t3001|fab|pcb|prj|asc|cvg)$/i.test(f.path));
+  const easyOnly = (list: UploadFile[]) => list.length > 0 && !list.some((f) => /\.kicad_(pro|sch|pcb)$/i.test(f.path)) && list.some((f) => /\.(epro|epro2|eprj|eprj2|eprj3|elibz|elibz2|esch|epcb|pcbdoc|schdoc|cmpcbdoc|cspcbdoc|swpcbdoc|cmschdoc|csschdoc|prjpcb|brd|mdd|dsn|sch|cpa|csa|dip|dch|lay6|lay|t3001|fab|pcb|prj|asc|cvg)$/i.test(f.path));
   const [mode, setMode] = useState<NewMode>(initial && initial.length ? (easyOnly(initial) ? "import" : "upload") : start || "upload");
+  const cad = useApp(cadEnabled);
   // A phone has no drag and drop, and iOS cannot pick a folder: one "choose files" button, worded for that.
   const touch = useMedia(PHONE) || !("webkitdirectory" in HTMLInputElement.prototype);
   const [blankName, setBlankName] = useState("");
+  // New projects are public (listed in Explore, visitors can only view) unless this is ticked.
+  const [priv, setPriv] = useState(false);
   const [creating, setCreating] = useState(false);
   const [files, setFiles] = useState<UploadFile[]>(initial || []);
   const [name, setName] = useState("");
@@ -131,13 +138,13 @@ export function UploadDialog({ initial, start, onClose, onDone, onBlank, onBusy 
   const createEmpty = async () => {
     if (creating || !blankName.trim()) return;
     setCreating(true); setError(null);
-    try { onBlank(await createBlank(blankName.trim())); } catch (e) { setCreating(false); setError(e instanceof Error ? e.message : String(e)); }
+    try { onBlank(await createBlank(blankName.trim(), priv)); } catch (e) { setCreating(false); setError(e instanceof Error ? e.message : String(e)); }
   };
   const go = () => {
     if (mode === "blank") { createEmpty(); return; }
     if (busy || problem || !kept.length) return;
     setError(null); setProgress(0);
-    const up = uploadProject(name, kept, setProgress);
+    const up = uploadProject(name, kept, setProgress, priv);
     abort.current = up.abort;
     up.promise.then((r) => { if (r.missing?.length || r.converted?.notes?.length) { setProgress(null); setLeft(r.missing || []); setDone(r); } else onDone(r); }).catch((e) => { setProgress(null); setError(e instanceof Error ? e.message : String(e)); });
   };
@@ -197,16 +204,18 @@ export function UploadDialog({ initial, start, onClose, onDone, onBlank, onBusy 
       {mode === "blank" ? (
         <>
           <label className="hp-field"><span>Project name</span>
-            <input className="hp-input" autoFocus value={blankName} maxLength={120} placeholder="My board" disabled={creating} onChange={(ev) => setBlankName(ev.target.value)}
+            <input className="hp-input" autoFocus value={blankName} maxLength={120} placeholder={cad ? "My project" : "My board"} disabled={creating} onChange={(ev) => setBlankName(ev.target.value)}
               onKeyDown={(ev) => { if (ev.key === "Enter") createEmpty(); }} /></label>
-          <p className="hp-note">Starts an empty schematic and board, the same files KiCad makes for File &gt; New Project, and opens it in the editor. You can share it straight away.</p>
+          <p className="hp-note">{cad
+            ? "Starts an empty project and opens its Home tab. From there you add what it needs, as many as you like: PCBs (each a schematic and a board), part studios and assemblies. You can share it straight away."
+            : <>Starts an empty schematic and board, the same files KiCad makes for File &gt; New Project, and opens it in the editor. You can share it straight away.</>}</p>
         </>
       ) : (<>
       <div className={"hp-drop" + (over ? " over" : "") + (files.length ? " has" : "")}
         onDragOver={(ev) => { ev.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={async (ev) => { ev.preventDefault(); ev.stopPropagation(); setOver(false); take(await filesFromDrop(ev.dataTransfer)); }}>
         <Ic name="upload" size={26} />
-        {eda ? <p><b>{touch ? "Choose a design from another EDA tool" : "Drop a design from another EDA tool here"}</b><br /><span className="hp-dim">EasyEDA Std and Pro (.json, .epro, .eprj, .epro2, .zip) · Altium (.PrjPcb, .PcbDoc, .SchDoc) · Eagle (.brd, .sch) · OrCAD / Allegro (.dsn, .brd) · CADSTAR · PADS · DipTrace · Easy-PC · P-CAD · TARGET 3001! · Sprint Layout · IPC-2581 and ODB++ (Flux and others export these). Choose the schematic and the board together.</span></p>
+        {eda ? <p><b>{touch ? "Choose a design from another EDA tool" : "Drop a design from another EDA tool here"}</b><br /><span className="hp-dim">EasyEDA Std and Pro (.json, .epro, .eprj, .eprj2, .epro2, an .eprj3 project folder, .zip) · Altium (.PrjPcb, .PcbDoc, .SchDoc) · Eagle (.brd, .sch) · OrCAD / Allegro (.dsn, .brd) · CADSTAR · PADS · DipTrace · Easy-PC · P-CAD · TARGET 3001! · Sprint Layout · IPC-2581 and ODB++ (Flux and others export these). Choose the schematic and the board together.</span></p>
           : touch ? <p><b>Choose your KiCad project files</b><br /><span className="hp-dim">the .kicad_pro, .kicad_sch and .kicad_pcb files together, or a .zip of the project folder</span></p>
           : <p><b>Drop a KiCad project here</b><br /><span className="hp-dim">a project folder, its files, or a .zip</span></p>}
         <div className="hp-drop-btns">
@@ -239,6 +248,10 @@ export function UploadDialog({ initial, start, onClose, onDone, onBlank, onBusy 
       ) : eda ? <p className="hp-note">The files are converted on the server with KiCad's own importers (the desktop's File &gt; Import Non-KiCad Project), into a KiCad schematic, board and the libraries they use. Nothing on your {touch ? "device" : "computer"} changes.</p>
       : <p className="hp-note">Your files are copied to the server; nothing on your {touch ? "device" : "computer"} changes. You can also publish straight from the desktop app with File &gt; Publish Project Online, or <a href="/github">import a repository from GitHub</a>.</p>}
       </>)}
+      {mode === "blank" || files.length ? (
+        <label className="hp-private"><input type="checkbox" checked={priv} disabled={busy || creating} onChange={(ev) => setPriv(ev.target.checked)} />
+          <span><b>Private</b><small>{priv ? "Only you and the people you share it with can open it." : "Unticked, the project is public: it is listed in Explore and anyone can view it, but only people you share it with can edit. You can change this later in Share."}</small></span></label>
+      ) : null}
       {mode === "upload" && problem ? <p className="hp-note err" role="alert">{problem}</p> : null}
       {error ? <p className="hp-note err" role="alert">{error}</p> : null}
       {busy ? <div className="hp-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((progress || 0) * 100)}><i style={{ width: `${Math.round((progress || 0) * 100)}%` }} /></div> : null}

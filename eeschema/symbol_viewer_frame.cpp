@@ -109,7 +109,7 @@ SYMBOL_VIEWER_FRAME::SYMBOL_VIEWER_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
         m_libList( nullptr ),
         m_symbolList( nullptr )
 {
-    m_aboutTitle = _HKI( "KiCad Symbol Library Browser" );
+    m_aboutTitle = _HKI( "Junction Symbol Library Browser" );
 
     // Force the frame name used in config. the lib viewer frame has a name
     // depending on aFrameType (needed to identify the frame by wxWidgets),
@@ -215,8 +215,8 @@ SYMBOL_VIEWER_FRAME::SYMBOL_VIEWER_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
     // Perspectives are sometimes saved with panes marked hidden, and this frame offers no way to
     // bring one back, so a single bad save would leave the browser permanently blank
-    for( const wchar_t* pane : { wxS( "Libraries" ), wxS( "Symbols" ), wxS( "MsgPanel" ),
-                                 wxS( "DrawFrame" ) } )
+    for( const wchar_t* pane : { wxT( "Libraries" ), wxT( "Symbols" ), wxT( "MsgPanel" ),
+                                 wxT( "DrawFrame" ) } )
     {
         m_auimgr.GetPane( pane ).Show( true );
     }
@@ -308,7 +308,7 @@ void SYMBOL_VIEWER_FRAME::setupUIConditions()
     ACTION_MANAGER*   mgr = m_toolManager->GetActionManager();
     EDITOR_CONDITIONS cond( this );
 
-    wxASSERT( mgr );
+    wxCHECK2( mgr, return );
 
 #define ENABLE( x ) ACTION_CONDITIONS().Enable( x )
 #define CHECK( x )  ACTION_CONDITIONS().Check( x )

@@ -4,17 +4,19 @@
 // The same cache gives the Search pane its other sheets.  Rename / Edit Page Number edit the sheet symbol in
 // the PARENT sheet — where KiCad keeps the Sheetname field and the instance's page — as an ordinary op.
 import type { HierNode, PanelAction } from "../../panels-api";
+import { GENERATOR_VERSION, SEXPR_SCHEMATIC_FILE_VERSION } from "../../canvas/format-version";
 import { store } from "../appstore";
 import { requestRender } from "../view";
-import { enterSheet, openDoc, publishDocs, rootSchematic, topLevelSchematics, topLevelSheetsChanged } from "../doc";
+import { enterSheet, findSheetDoc, readSavedSchematic, openDoc, publishDocs, rootSchematic, topLevelSchematics, topLevelSheetsChanged } from "../doc";
 import { E } from "../state";
+import { scopeKey } from "../pcbscope";
 import { api, toast } from "../util";
 import { selectionIds } from "../gestures";
-import { applyHighlight, preferInstance } from "../schnets";
+import { applyHighlight, currentInstance, preferInstance } from "../schnets";
 import { loadProject, onProjectChanged, projectJson, saveProject, sub } from "../../dialogs/project";
 import { confirmBox } from "../../dialogs/dom";
 import { commitRootPage } from "../../dialogs/page-settings";
-import { repairPageNumbers, type PageSheet } from "../../sim/sheet-pages";
+import { repairPageNumbers, sheetsByPage, sortTreeByPage, type PageSheet } from "../../sim/sheet-pages";
 import { KC, currentDocId, isSchDoc, kdoc, openDocs, panelStore, projectId, projectName, textEntry, type DocEntryLite, tctx } from "./core";
 
 interface SheetRef { id: string; name: string; file: string; page: string }
@@ -22,7 +24,7 @@ interface SheetDoc { doc: KDoc; sheets: SheetRef[]; page: string }
 
 const cache = new Map<string, SheetDoc>();   // docId -> parsed sheet (not the open one: that is always read live)
 let cacheProject = "";
-let loading: Promise<void> | null = null;
+const pending = new Map<string, Promise<void>>();
 let live: { docId: string; doc: KDoc } | null = null;   // the sheet on screen, as last read: kept when another sheet opens
 
 function sheetsOf(doc: KDoc): SheetRef[] {
@@ -39,30 +41,33 @@ export function sheetDoc(docId: string): KDoc | null { const e = entry(docId); r
 export function schDocs(): DocEntryLite[] { return openDocs().filter((d) => d.docType === "kicad_sch"); }
 
 /** Read the sheets that are not open (again after `stale`), then rebuild the tree. */
-export function loadSheets(stale?: string | null): Promise<void> {
-  if (cacheProject !== projectId()) { cache.clear(); cacheProject = projectId(); }
-  if (stale) {   // the sheet that was just left: what was on screen is newer than what the server would send back right now
-    if (live && live.docId === stale && stale !== currentDocId()) cache.set(stale, { doc: live.doc, sheets: sheetsOf(live.doc), page: String((live.doc as unknown as { pageNumber?: string }).pageNumber || "1") });
+export async function loadSheets(stale?: string | null, remote = false): Promise<void> {
+  if (cacheProject !== scopeKey(projectId())) { cache.clear(); pending.clear(); cacheProject = scopeKey(projectId()); }
+  if (stale) {
+    pending.delete(stale);
+    if (!remote && live && live.docId === stale && stale !== currentDocId()) cache.set(stale, { doc: live.doc, sheets: sheetsOf(live.doc), page: String((live.doc as unknown as { pageNumber?: string }).pageNumber || "1") });
     else cache.delete(stale);
   }
+  const pid = scopeKey(projectId());
   const want = schDocs().filter((d) => d.docId !== currentDocId() && !cache.has(d.docId));
-  if (!want.length) { publishHierarchy(); return Promise.resolve(); }
-  if (loading) return loading;
-  const pid = projectId();
-  loading = Promise.all(want.map(async (d) => {
-    try {
-      const r = await fetch(`/api/docs/${d.docId}/content?v=${Date.now()}`); if (!r.ok) return;
-      const doc = KC().parseDoc(await r.text(), "kicad_sch");
-      if (pid === projectId()) cache.set(d.docId, { doc, sheets: sheetsOf(doc), page: String((doc as unknown as { pageNumber?: string }).pageNumber || "1") });
-    } catch (e) { /* unreadable sheet: it shows without children */ }
-  })).then(() => { loading = null; publishHierarchy(); });
-  return loading;
+  await Promise.all(want.map(({ docId }) => {
+    const inFlight = pending.get(docId);
+    if (inFlight) return inFlight;
+    const request = readSavedSchematic(docId).then((doc) => {
+      if (doc && pid === scopeKey(projectId()) && pending.get(docId) === request) {
+        cache.set(docId, { doc, sheets: sheetsOf(doc), page: String((doc as KDoc & { pageNumber?: string }).pageNumber || "1") });
+      }
+    }).catch(() => { /* unreadable sheet: it shows without children */ }).finally(() => {
+      if (pending.get(docId) === request) pending.delete(docId);
+    });
+    pending.set(docId, request);
+    return request;
+  }));
+  publishHierarchy();
 }
 
 function resolveChild(parent: DocEntryLite, file: string): DocEntryLite | null {
-  const dir = parent.path.split("/").slice(0, -1).join("/"), rel = dir ? `${dir}/${file}` : file, base = file.split("/").pop();
-  const docs = schDocs();
-  return docs.find((d) => d.path === rel || d.path === file) || docs.find((d) => d.path.split("/").pop() === base) || null;
+  return findSheetDoc(file, parent.path) || null;
 }
 
 /** The pages eeschema shows once the schematic is loaded (RepairPageNumbers: a page stored twice, like the "#" every
@@ -76,6 +81,8 @@ function repairPages(tree: HierNode, topUuid: (n: HierNode) => string): HierNode
   for (const top of tree.virtual ? tree.children : [tree]) walk(top, [topUuid(top)], { n: 1 });
   const { pages } = repairPageNumbers(list);
   nodes.forEach((n, i) => { n.page = pages[i]; });
+  // HIERARCHY_PANE::buildHierarchyTree: m_tree->SortChildren( aParent ) under every sheet (OnCompareItems)
+  sortTreeByPage(tree);
   return tree;
 }
 const fileUuid = (docId: string | null): string => { const e = docId ? entry(docId) : null; return String((e && (e.doc as unknown as { uuid?: string }).uuid) || ""); };
@@ -136,6 +143,23 @@ function find(path: string): HierNode | null {
   return walk(panelStore.get().hierarchy.root);
 }
 
+/** One sheet instance of the hierarchy (a SCH_SHEET_PATH): its tree node, its KIID path as the symbol instances name
+ *  it ("/<top-level sheet uuid>/<sheet symbol uuid>/…") and its human path ("/", "/Sub/Inner/"). */
+export interface SheetInstanceRow { node: HierNode; instPath: string; human: string }
+/** SCH_SCREENS::BuildClientSheetPathList: every sheet path of the hierarchy, in the tree's order.  A schematic file
+ *  that no sheet of the hierarchy uses has none. */
+export function sheetInstances(): SheetInstanceRow[] {
+  const root = panelStore.get().hierarchy.root, out: SheetInstanceRow[] = []; if (!root) return out;
+  const tops = root.virtual ? topLevelSchematics() : [];
+  const walk = (n: HierNode, uuids: string[], names: string[]): void => {
+    out.push({ node: n, instPath: "/" + uuids.join("/"), human: "/" + names.map((x) => x + "/").join("") });
+    for (const c of n.children) walk(c, uuids.concat(c.sheetId || ""), names.concat(c.name));
+  };
+  if (root.virtual) for (const top of root.children) { const t = tops.find((x) => x.doc.docId === top.docId); walk(top, [(t && t.uuid) || fileUuid(top.docId)], [top.name]); }
+  else walk(root, [fileUuid(root.docId)], []);
+  return out;
+}
+
 /** The page number each hierarchy path carries, by document id (the Search pane's Page column). */
 export function pageOfDoc(docId: string): string {
   const walk = (n: HierNode | null): string | null => { if (!n) return null; if (n.docId === docId) return n.page; for (const c of n.children) { const r = walk(c); if (r) return r; } return null; };
@@ -180,14 +204,14 @@ function topLevelEntry(file: string, pro: Record<string, unknown> = projectJson(
   return list.find((e) => e && (e.filename === file || e.filename === base)) || null;
 }
 /**
- * HIERARCHY_PANE's Rename, then renameSheet: a sub-sheet's Sheetname field in its parent sheet; a top-level sheet's
+ * HIERARCHY_PANE's Rename (the row's label edited in place, Hierarchy.tsx), then onTreeEditFinished and renameSheet: a sub-sheet's Sheetname field in its parent sheet; a top-level sheet's
  * name, which SCH_EDIT_FRAME::SaveProjectLocalSettings keeps in the project file's schematic.top_level_sheets.
  */
-async function rename(path: string): Promise<void> {
+async function rename(path: string, nm: string): Promise<void> {
   const node = find(path); if (!node) return;
-  const name = await textEntry("Rename", "Change name of this sheet", node.name); if (name === null) return;
-  const nm = name.trim(); if (!nm || nm === node.name) return;
-  if (node.sheetId) { await editSheetSymbol(node, "renaming sheet", (n) => setSheetName(n, nm)); return; }
+  // onTreeEditFinished: the label typed in the row, as typed (not trimmed); an empty or unchanged name changes nothing
+  if (!nm || nm === node.name) return;
+  if (node.sheetId) { await editSheetSymbol(node, "Rename Sheet", (n) => setSheetName(n, nm)); return; }
   if (E.viewOnly) { toast("View-only access"); return; }
   // the top-level sheet renamed: the one this row stands for (one of several), else the root sheet
   const root = ((node.docId && schDocs().find((d) => d.docId === node.docId)) || (store.get().project ? rootSchematic() : null)) as DocEntryLite | null; if (!root) return;
@@ -205,14 +229,16 @@ async function rename(path: string): Promise<void> {
 }
 async function editPage(path: string): Promise<void> {
   const node = find(path); if (!node) return;
-  // SCH_SHEET_PATH::PathHumanReadable( false ): the root file's stem, then each sheet name, each closed by '/'
-  // (with several top-level sheets: the stem of the top-level sheet's file, then the names below it)
+  // SCH_SHEET_PATH::PathHumanReadable( false, true ): the root file's stem, then each sheet name, each closed by '/',
+  // the last separator stripped (with several top-level sheets: the stem of the top-level sheet's file, then the
+  // names below it)
   const root = panelStore.get().hierarchy.root, top = root && root.virtual ? root.children.find((c) => path.startsWith(c.path)) : root;
   const stem = top ? top.file.replace(/\.kicad_sch$/, "") : "", names = namesTo(path);
-  const human = stem + "/" + (root && root.virtual ? names.slice(1) : names).map((n) => n + "/").join("");
+  const human = (stem + "/" + (root && root.virtual ? names.slice(1) : names).map((n) => n + "/").join("")).replace(/\/$/, "");
   if (E.viewOnly) { toast("View-only access"); return; }
-  const page = await textEntry("Edit Sheet Page Number", `Enter page number for sheet path${human.length > 20 ? "\n" + human : " " + human}`, node.page, { alnum: true }); if (page === null) return;
-  const pg = page.trim(); if (!pg || pg === node.page) return;
+  const page = await textEntry("Edit Sheet Page Number", `Enter page number for sheet path ${human.length > 20 ? "   \n" + human + ":   " : human + ":   "}`, node.page, { alnum: true }); if (page === null) return;
+  // dlg.GetValue() != GetPageNumber(): any other value is taken, an empty one included
+  const pg = page; if (pg === node.page) return;
   if (!node.sheetId) {
     // the root sheet has no sheet symbol: its page is the root file's own (sheet_instances (path "/" (page …)))
     if (!node.docId) return;
@@ -220,7 +246,7 @@ async function editPage(path: string): Promise<void> {
     if (currentDocId() === node.docId && commitRootPage(pg)) publishHierarchy();
     return;
   }
-  await editSheetSymbol(node, "change sheet page number", (n) => setSheetPage(n, pg));
+  await editSheetSymbol(node, "Change Page Number", (n) => setSheetPage(n, pg));
 }
 /**
  * SCH_EDIT_TOOL::EditPageNumber (Edit > Edit Sheet Page Number..., the sheet context menu): RequestSelection( {
@@ -261,7 +287,7 @@ export function hierarchyDispatch(a: PanelAction): boolean {
       else applyHighlight();   // the same file as another instance: the net map's listeners take the new instance
       return true;
     }
-    case "hierRename": void rename(a.path); return true;
+    case "hierRename": void rename(a.path, a.name); return true;
     case "hierPage": void editPage(a.path); return true;
     case "hierNewTop": void newTopLevelSheet(); return true;
     case "hierDeleteTop": void deleteTopLevelSheet(a.path); return true;
@@ -304,6 +330,23 @@ export function sheetOfPage(page: string): { docId: string; human: string } | nu
   return h && h.docId ? { docId: h.docId, human: "/" + names.map((x) => x + "/").join("") } : null;
 }
 
+/**
+ * SCH_NAVIGATE_TOOL::Previous / Next: the sheet instance one virtual page before / after the one shown.  At the
+ * first / last page nothing happens (KiCad only rings the bell).  True when a sheet was opened.
+ */
+export function stepSheetPage(dir: number): boolean {
+  let tree: HierNode | null = null; try { tree = build(); } catch { tree = null; }
+  const order = sheetsByPage(tree || panelStore.get().hierarchy.root), cur = currentDocId();
+  let inst: { human?: string } | null = null; try { inst = currentInstance(); } catch { inst = null; }
+  let i = inst && inst.human ? order.findIndex((o) => o.node.docId === cur && o.human === inst!.human) : -1;
+  if (i < 0) i = order.findIndex((o) => o.node.docId === cur);
+  const to = i < 0 ? null : order[i + dir]; if (!to || !to.node.docId) return false;
+  preferInstance(to.human);
+  if (to.node.docId !== cur) { const d = schDocs().find((x) => x.docId === to.node.docId); if (!d) return false; void openDoc(d); }
+  else applyHighlight();   // the same file as another instance
+  return true;
+}
+
 // ---------------------------------------------------------------- top-level sheets (HIERARCHY_PANE::onContextMenu)
 const NIL = "00000000-0000-0000-0000-000000000000";
 interface TopEntry { uuid: string; name: string; filename: string }
@@ -334,12 +377,13 @@ async function newTopLevelSheet(): Promise<void> {
   const project = store.get().project as { projectId?: string; docs?: DocEntryLite[] } | null;
   if (!project || !project.projectId) return;
   const uuid = KC().newUuid();
+  // SCH_IO_KICAD_SEXPR::preservableVersion: a sheet never loaded is written at the project's (the open sheet's) version
   try {
     await loadProject();
     const res = await api(`/api/projects/${project.projectId}/docs`, { method: "POST", body: JSON.stringify({ path, docType: "kicad_sch" }) }) as { docId?: string; path?: string; existing?: boolean };
     if (!res || !res.docId) throw new Error("no document id returned");
     if (!res.existing) await api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" },
-      body: `(kicad_sch (version 20250114) (generator "eeschema") (generator_version "10.99") (uuid "${uuid}") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "${n}"))) (embedded_fonts no))\n` });
+      body: `(kicad_sch (version ${(E.kdoc && E.kdoc.type === "sch" && Number((E.kdoc as { version?: number }).version)) || SEXPR_SCHEMATIC_FILE_VERSION}) (generator "eeschema") (generator_version "${GENERATOR_VERSION}") (uuid "${uuid}") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "${n}"))) (embedded_fonts no))\n` });
     const docEntry: DocEntryLite = { docId: res.docId, path: res.path || path, docType: "kicad_sch" };
     for (const list of [openDocs(), project.docs]) if (Array.isArray(list) && !list.some((d) => d.docId === docEntry.docId)) list.push(docEntry);
     await saveProject((pro) => { topEntries(pro as never).push({ uuid, name, filename: relToPro(docEntry.path) }); }, "new top-level sheet");

@@ -104,7 +104,7 @@ void MaybeShowModelPreviewSetupPrompt( wxWindow* aParent )
         return;
     }
 
-    wxMessageDialog dialog( aParent, _( "3D model previews require setup for this KiCad version." ),
+    wxMessageDialog dialog( aParent, _( "3D model previews require setup for this version of Junction." ),
                             _( "3D Model Previews" ), wxYES_NO | wxICON_INFORMATION );
     dialog.SetYesNoLabels( _( "Set Up Previews" ), _( "Skip This Version" ) );
 

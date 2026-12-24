@@ -3,6 +3,7 @@
 // SCH_SHEET_LIST::SetInitialPageNumbers / RepairPageNumbers (files-io.cpp, eeschema_helpers.cpp).  A file that stores
 // the same page twice ("#" on every top-level sheet of an Altium import) is shown with the duplicates renumbered.
 import { comparePageNum } from "./netlist-kicad";
+import { kid, kids, str } from "../canvas/sexpr";
 
 /** One sheet instance: the uuids of its path (top-level sheet first, then each sheet symbol), the page number the files
  *  give it and its virtual page number (1 for a top-level sheet, then the depth-first walk below it). */
@@ -39,4 +40,46 @@ export function repairPageNumbers(list: PageSheet[]): { pages: string[]; order: 
     pages[i] = String(next); assigned.add(pages[i]); next++;
   }
   return { pages, order };
+}
+
+/** A node of the sheet tree (the hierarchy navigator's): its name, page number and children; `virtual` marks the hidden project root. */
+export interface PageTreeNode<T> { name: string; page: string; children: T[]; virtual?: boolean }
+/**
+ * SCHEMATIC::Hierarchy(): every sheet instance in the walk's order, sorted by page number
+ * (SCH_SHEET_LIST::SortByPageNumbers: ComparePageNum, then the virtual page number).  `human` is the instance's path.
+ */
+export function sheetsByPage<T extends PageTreeNode<T>>(tree: T | null): { node: T; human: string }[] {
+  const list: { node: T; human: string }[] = [], chain: string[] = [];
+  const walk = (n: T): void => {
+    if (!n.virtual) list.push({ node: n, human: "/" + chain.map((x) => x + "/").join("") });
+    for (const c of n.children) { chain.push(c.name); walk(c); chain.pop(); }
+  };
+  if (tree) walk(tree);
+  return list.map((x, i) => ({ x, i })).sort((a, b) => comparePageNum(a.x.node.page || "", b.x.node.page || "") || a.i - b.i).map((e) => e.x);
+}
+
+/**
+ * HIERARCHY_TREE::OnCompareItems under HIERARCHY_PANE::buildHierarchyTree's SortChildren: the sub-sheets of every sheet
+ * in page order (SCH_SHEET_PATH::ComparePageNum: integers numerically and before any other page, the rest by
+ * StrNumCmp), sheets on the same page keeping the order of the file.  The top-level sheets under the hidden project
+ * root are not sorted (UpdateHierarchyTree appends them in the project's order).  Sorts in place.
+ */
+export function sortTreeByPage<T extends PageTreeNode<T>>(tree: T | null): T | null {
+  const walk = (n: T): void => {
+    if (!n.virtual && n.children.length > 1) n.children = n.children.map((c, i) => ({ c, i })).sort((a, b) => comparePageNum(a.c.page || "", b.c.page || "") || a.i - b.i).map((e) => e.c);
+    for (const c of n.children) walk(c);
+  };
+  if (tree) walk(tree);
+  return tree;
+}
+
+/** The page a sheet symbol gives the instance of its sheet below `parentPath` (its (instances (project (path
+ *  "<parent path>" (page …))))), SCH_SHEET::getPageNumber; null when it has no entry for that path. */
+export function instancePage(node: unknown, parentPath: string): string | null {
+  const inst = Array.isArray(node) ? kid(node as SNode, "instances") : null; if (!inst) return null;
+  for (const proj of kids(inst, "project")) for (const path of kids(proj, "path")) {
+    if (str(path[1]) !== parentPath) continue;
+    const pg = kid(path, "page"); return pg ? str(pg[1]) : "";
+  }
+  return null;
 }

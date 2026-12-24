@@ -453,6 +453,7 @@ function CatalogTab() {
       <p className="plg-muted plg-source-note">{note}</p>
       {err ? <p className="plg-err" id="pluginCatalogErr">{err}</p> : null}
       {s.officialError && showsKicad ? <p className="plg-err" id="pluginKicadErr">KiCad's repository could not be read: {s.officialError} <button type="button" className="btn sm" onClick={() => void loadOfficial(true)}>Try again</button></p> : null}
+      {s.officialStale && !s.officialError && showsKicad ? <p className="plg-muted" id="pluginKicadStale">KiCad's repository is not answering right now ({s.officialStale}), so this is its list as of {s.officialUpdated ? new Date(s.officialUpdated).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "the last time it answered"}. <button type="button" className="btn sm" onClick={() => void loadOfficial(true)}>Check again</button></p> : null}
       {shownRepos.filter((r) => r.error).map((r) => <p className="plg-err" key={`e${r.id}`} data-repo-error={r.id}>The repository "{r.name}" could not be read: {r.error} <button type="button" className="btn sm" onClick={() => void loadRepoPlugins(r.id)}>Try again</button></p>)}
       {loadingKicad ? <p className="plg-muted plg-loading" id="pluginKicadLoading"><span className="plg-spin" aria-hidden="true" />Loading KiCad's repository…</p> : null}
       {loadingRepos.map((r) => <p className="plg-muted plg-loading" key={`l${r.id}`}><span className="plg-spin" aria-hidden="true" />Loading {r.name}…</p>)}

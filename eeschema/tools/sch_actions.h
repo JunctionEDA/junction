@@ -171,6 +171,7 @@ public:
     static TOOL_ACTION annotate;
     static TOOL_ACTION incrementAnnotations;
     static TOOL_ACTION editSymbolFields;
+    static TOOL_ACTION mdwAssignPart;
     static TOOL_ACTION editSymbolLibraryLinks;
     static TOOL_ACTION showLibFieldsTable;
     static TOOL_ACTION showRelatedLibFieldsTable;
@@ -187,11 +188,15 @@ public:
     static TOOL_ACTION clearVariantSymbol;
     static TOOL_ACTION assignFootprints;
     static TOOL_ACTION assignNetclass;
+    static TOOL_ACTION createBusAlias;
     static TOOL_ACTION findNetInInspector;
     static TOOL_ACTION schematicSetup;
     static TOOL_ACTION editPageNumber;
     static TOOL_ACTION checkSymbol;
     static TOOL_ACTION diffSymbol;
+    static TOOL_ACTION requirements;
+    static TOOL_ACTION vendorBom;
+    static TOOL_ACTION vendorLibraries;
     static TOOL_ACTION compareSchematicWithFile;
     static TOOL_ACTION compareSchematicWithHistory;
     static TOOL_ACTION showBusSyntaxHelp;
@@ -243,9 +248,11 @@ public:
     static TOOL_ACTION saveLibraryAsPacked;
     static TOOL_ACTION saveLibraryAsUnpacked;
     static TOOL_ACTION compareLibraryWithFile;
+    static TOOL_ACTION upgradeTeamLibraryFormat;
     static TOOL_ACTION saveSymbolAs;
     static TOOL_ACTION saveSymbolCopyAs;
     static TOOL_ACTION newSymbol;
+    static TOOL_ACTION newSymbolFromDatasheet;
     static TOOL_ACTION deriveFromExistingSymbol;
     static TOOL_ACTION editSymbol;
     static TOOL_ACTION duplicateSymbol;

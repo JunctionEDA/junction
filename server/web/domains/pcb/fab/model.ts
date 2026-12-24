@@ -236,10 +236,12 @@ function readFootprint(item: KItem, copper: string[], nets: Map<number, string>)
 export interface Track {
   layer: string; w: number; x1: number; y1: number; x2: number; y2: number;
   /** a track arc: centre, radius, the canvas-convention angles and direction */
-  arc: { cx: number; cy: number; r: number; a0: number; a1: number; acw: boolean } | null;
+  arc: { cx: number; cy: number; r: number; a0: number; a1: number; acw: boolean; /** the (mid …) point as the file holds it */ mx: number; my: number } | null;
   /** the mask layer a track is opened on ((layers "F.Cu" "F.Mask")) and its margin */
   maskLayer: string | null; maskMargin: number | null;
   net?: string;
+  /** the document item it was read from */
+  id?: string;
 }
 export interface Via {
   x: number; y: number; size: number; drill: number;
@@ -254,6 +256,8 @@ export interface Via {
   /** (covering …) (plugging …) (capping …) (filling …) on the via: null follows the board's setup */
   coverFront: boolean | null; coverBack: boolean | null; plugFront: boolean | null; plugBack: boolean | null;
   capped: boolean | null; filled: boolean | null;
+  /** the document item it was read from */
+  id?: string;
 }
 export interface ZoneFill { layer: string; pts: Pt[]; net?: string; /** the (zone …) the fill belongs to */ zone?: Node }
 
@@ -280,12 +284,12 @@ function readTrack(n: Node, kind: string, nets?: Map<number, string>): Track | n
   if (kind === "arc") {
     const m = K(n, "mid");
     const a = m ? arcFrom3([t.x1, t.y1], [num(m[1]), num(m[2])], [t.x2, t.y2]) as { x: number; y: number; r: number; a0: number; a1: number; anticlockwise: boolean } | null : null;
-    if (a) t.arc = { cx: a.x, cy: a.y, r: a.r, a0: a.a0, a1: a.a1, acw: a.anticlockwise };
+    if (a && m) t.arc = { cx: a.x, cy: a.y, r: a.r, a0: a.a0, a1: a.a1, acw: a.anticlockwise, mx: num(m[1]), my: num(m[2]) };
   }
   return t;
 }
 
-function readVia(n: Node, copper: string[], nets: Map<number, string>): Via {
+function readVia(n: Node, copper: string[], nets: Map<number, string>, fileVersion = 0): Via {
   const [x, y] = atOf(n) as [number, number, number];
   const sz = K(n, "size"), dr = K(n, "drill");
   const type = has(n, "blind") ? "blind" : has(n, "buried") ? "blind" : has(n, "micro") ? "micro" : "through";
@@ -308,9 +312,12 @@ function readVia(n: Node, copper: string[], nets: Map<number, string>): Via {
   }
   const ru = K(n, "remove_unused_layers"), ke = K(n, "keep_end_layers"), zl = K(n, "zone_layer_connections");
   const [tf, tb] = frontBack(K(n, "tenting"));
-  const [cf, cb] = frontBack(K(n, "covering")), [pf, pb] = frontBack(K(n, "plugging"));
+  let [cf, cb] = frontBack(K(n, "covering")), [pf, pb] = frontBack(K(n, "plugging"));
   const opt = (k: Node | null): boolean | null => (k && k.length > 1 && str(k[1]) !== "none" ? str(k[1]) !== "no" : null);
-  return { coverFront: cf, coverBack: cb, plugFront: pf, plugBack: pb, capped: opt(K(n, "capping")), filled: opt(K(n, "filling")), x, y, size, drill: dr ? num(dr[1], 0.4) : 0.4, type, layers, sizes, net: netName(n, nets),
+  let capped = opt(K(n, "capping")), filled = opt(K(n, "filling"));
+  // "Versions before 10.0 had no protection features other than tenting": a board before 20250228 reads them as off
+  if (fileVersion > 0 && fileVersion < 20250228) { cf = cf ?? false; cb = cb ?? false; pf = pf ?? false; pb = pb ?? false; capped = capped ?? false; filled = filled ?? false; }
+  return { coverFront: cf, coverBack: cb, plugFront: pf, plugBack: pb, capped, filled, x, y, size, drill: dr ? num(dr[1], 0.4) : 0.4, type, layers, sizes, net: netName(n, nets),
     removeUnused: ru ? (ru.length < 2 || str(ru[1]) !== "no") : has(n, "remove_unused_layers"), keepEnds: ke ? (ke.length < 2 || str(ke[1]) !== "no") : has(n, "keep_end_layers"),
     zoneLayers: new Set(zl ? zl.slice(1).map(str) : []), tentFront: tf, tentBack: tb };
 }
@@ -320,7 +327,8 @@ function readZone(n: Node, copper: string[], tf: ((x: number, y: number) => Pt) 
   const single = K(n, "layer"), multi = K(n, "layers");
   const layers = expandLayers(single ? [str(single[1])] : multi ? multi.slice(1).map(str) : ["F.Cu"], copper);
   const fills = kids(n, "filled_polygon") as Node[];
-  if (!fills.length) { if (layers.some(isCopper)) out.unfilledZones++; return; }
+  // a zone KiCad filled to nothing (every island removed) is written "(fill yes ...)" with no filled_polygon: filled
+  if (!fills.length) { const fl = K(n, "fill"); if (layers.some(isCopper) && !(fl && str(fl[1]) === "yes")) out.unfilledZones++; return; }
   for (const f of fills) {
     const l = K(f, "layer"); const pts = (polyPtsOf(f) as Pt[]); if (pts.length < 3) continue;
     out.fills.push({ layer: l ? str(l[1]) : layers[0], pts: tf ? pts.map((p) => tf(p[0], p[1])) : pts, net: nets ? netName(n, nets) : undefined, zone: n });
@@ -339,8 +347,8 @@ export function boardModel(doc: FabDoc, setup: Node | null, variant?: string): B
       m.footprints.push(fp);
       // a zone inside a footprint is kept in the footprint's frame
       for (const z of kids(n, "zone") as Node[]) readZone(z, copper, fp.tf, m, doc.nets);
-    } else if (item.kind === "segment" || item.kind === "arc") { const t = readTrack(n, item.kind, doc.nets); if (t) m.tracks.push(t); }
-    else if (item.kind === "via") m.vias.push(readVia(n, copper, doc.nets));
+    } else if (item.kind === "segment" || item.kind === "arc") { const t = readTrack(n, item.kind, doc.nets); if (t) { t.id = item.id; m.tracks.push(t); } }
+    else if (item.kind === "via") { const v = readVia(n, copper, doc.nets, Number((doc as FabDoc).version) || 0); v.id = item.id; m.vias.push(v); }
     else if (item.kind === "zone") readZone(n, copper, null, m, doc.nets);
   }
   return m;

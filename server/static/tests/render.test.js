@@ -102,7 +102,7 @@ test("hierarchical label uses the template shape and text width offset", () => {
 test("sheet pins swap input/output shapes and read into the sheet", () => {
   const doc = K.parseDoc('(kicad_sch (version 20250114) (generator "t") (paper "A4") (sheet (at 50 50) (size 20 10) (stroke (width 0.1524)) (fill (color 0 0 0 0)) (uuid "s1") (property "Sheetname" "sub" (at 50 49 0) (effects (font (size 1.27 1.27)) (justify left bottom))) (property "Sheetfile" "sub.kicad_sch" (at 50 61 0) (effects (font (size 1.27 1.27)) (justify left top))) (pin "P" input (at 70 55 0) (effects (font (size 1.27 1.27)) (justify right)) (uuid "p1"))))');
   const it = doc.items.get("s1");
-  const file = texts(it, (g) => g.text.startsWith("File: "))[0]; assert(file, "sheet file field gets the File: prefix");
+  const file = texts(it, (g) => g.field === "Sheetfile")[0]; assert(file && !file.text.startsWith("File: "), "the sheet file field is its value alone (SCH_FIELD::GetShownText adds no prefix)");
   const pin = texts(it, (g) => g.text === "P")[0]; assert.strictEqual(pin.h, "right"); near(pin.x, 70 - (0.15 * 1.27 + 1.27), 1e-6);
   const shape = it.geom.find((g) => g.t === "poly" && g.pts.length === 6); const hs = 0.635;
   assert.deepStrictEqual(shape.pts.map((p) => [+((p[0] - 70) / hs).toFixed(6), +((p[1] - 55) / hs).toFixed(6)]), [[-2, 0], [-1, 1], [0, 1], [0, -1], [-1, -1], [-2, 0]]);   // input pin draws the OUTPUT_HN template
@@ -158,7 +158,9 @@ test("board dimension, target, chamfered and trapezoid pads, blind via, keepout"
   const [cx, cy] = R(3, 0); near(trap.pts.reduce((a, p) => a + p[0], 0) / 4, cx, 1e-6); near(trap.pts.reduce((a, p) => a + p[1], 0) / 4, cy, 1e-6);
   const widths = [Math.hypot(trap.pts[1][0] - trap.pts[0][0], trap.pts[1][1] - trap.pts[0][1]), Math.hypot(trap.pts[3][0] - trap.pts[2][0], trap.pts[3][1] - trap.pts[2][1])]; near(Math.abs(widths[0] - widths[1]), 1, 1e-6, "rect_delta skews the two parallel sides by the delta");
   const thr = fp.geom.filter((g) => g.t === "pad" && g.layer !== "holes" && /\.Cu$/.test(g.layer)).map((g) => g.layer); assert.deepStrictEqual(thr.sort(), ["B.Cu", "F.Cu", "In1.Cu"]);
-  const hole = fp.geom.find((g) => g.layer === "holes" && g.fill === "#001023"); assert(hole && hole.shape === "oval"); const [hx, hy] = R(6.1, 0); near(hole.x, hx, 1e-6); near(hole.y, hy, 1e-6);
+  // PAD::ShapePos: the drill offset moves the copper, the hole stays at the pad's position
+  const hole = fp.geom.find((g) => g.layer === "holes" && g.fill === "#001023"); assert(hole && hole.shape === "oval"); const [hx, hy] = R(6, 0); near(hole.x, hx, 1e-6); near(hole.y, hy, 1e-6);
+  const cu3 = fp.geom.find((g) => g.t === "pad" && g.layer === "F.Cu" && g.padIndex === 2); const [sx, sy] = R(6.1, 0); near(cu3.x, sx, 1e-6); near(cu3.y, sy, 1e-6);
   const ref = texts(fp, (g) => g.text === "R9")[0]; assert.strictEqual(ref.rot, 90); assert.strictEqual(ref.mirror, false);
 });
 test("board text: keep-upright only for locked footprint text, mirror only from the file", () => {
@@ -280,10 +282,10 @@ class FakeImage { constructor() { FakeImage.made.push(this); this.naturalWidth =
 FakeImage.made = [];
 
 test("image headers: PNG IHDR/pHYs and JPEG SOF/JFIF give pixel size and PPI (300 by default)", () => {
-  const png = K.imageInfo(K.base64Bytes(pngB64(4, 2, 3780))); assert.deepStrictEqual(png, { mime: "image/png", w: 4, h: 2, ppi: 96 });
-  assert.deepStrictEqual(K.imageInfo(K.base64Bytes(pngB64(7, 3, 0))), { mime: "image/png", w: 7, h: 3, ppi: 300 });
-  assert.deepStrictEqual(K.imageInfo(K.base64Bytes(JPEG_B64)), { mime: "image/jpeg", w: 20, h: 10, ppi: 150 });
-  assert.deepStrictEqual(K.imageInfo(K.base64Bytes("AAAA")), { mime: "image/png", w: 0, h: 0, ppi: 300 });
+  const png = K.imageInfo(K.base64Bytes(pngB64(4, 2, 3780))); assert.deepStrictEqual(png, { mime: "image/png", w: 4, h: 2, ppi: 96, legacyPpi: 94 });   // GetLegacyPPI: 37.8 px/cm truncated to 37
+  assert.deepStrictEqual(K.imageInfo(K.base64Bytes(pngB64(7, 3, 0))), { mime: "image/png", w: 7, h: 3, ppi: 300, legacyPpi: 300 });
+  assert.deepStrictEqual(K.imageInfo(K.base64Bytes(JPEG_B64)), { mime: "image/jpeg", w: 20, h: 10, ppi: 150, legacyPpi: 150 });
+  assert.deepStrictEqual(K.imageInfo(K.base64Bytes("AAAA")), { mime: "image/png", w: 0, h: 0, ppi: 300, legacyPpi: 300 });
   assert.strictEqual(K.base64Bytes("").length, 0);
 });
 test("schematic image: base64 atoms join, size = px × 25.4/PPI × scale centred on `at`, placeholder until loaded, onAssetLoaded hook, cache", () => {
@@ -294,8 +296,9 @@ test("schematic image: base64 atoms join, size = px × 25.4/PPI × scale centred
   try {
     const doc = K.parseDoc(SCH_HEAD + body + ")"); const it = doc.items.get("im1"); assert(it && it.kind === "image");
     const g = it.geom.find((x) => x.t === "image"); assert(g, "image geometry record");
-    const pxMm = 25.4 / 96; near(g.w, 4 * pxMm * 2, 1e-9); near(g.h, 2 * pxMm * 2, 1e-9); near(g.x + g.w / 2, 100, 1e-9); near(g.y + g.h / 2, 50, 1e-9);
-    assert.strictEqual(g.layer, "Images"); assert(g.z < -6, "bitmaps draw under everything"); assert.strictEqual(g.color, K.SCH.notes);
+    // a 20250114 file: the parser rescales by PPI / legacy PPI (96 / 94) before 20260623
+    const pxMm = 25.4 / 96 * 96 / 94; near(g.w, 4 * pxMm * 2, 1e-9); near(g.h, 2 * pxMm * 2, 1e-9); near(g.x + g.w / 2, 100, 1e-9); near(g.y + g.h / 2, 50, 1e-9);
+    assert.strictEqual(g.layer, "Images"); assert(g.z < 0 && g.z > K.SCH_Z.shapesBg && g.z < K.SCH_Z.sheet, "LAYER_DRAW_BITMAPS: over every background fill, under the items"); assert.strictEqual(g.color, K.SCH.notes);
     assert.strictEqual(g.entry.url, "data:image/png;base64," + b64); assert.strictEqual(FakeImage.made.length, 1); assert.strictEqual(FakeImage.made[0].src, g.entry.url);
     assert(!g.entry.loaded);
     // movable + hit-testable, listed on the Images layer
@@ -350,7 +353,7 @@ test("sheet pins: every side reads into the sheet with the swapped input/output 
     pin("R", "input", 70, 55, 0, "p1") + pin("T", "output", 60, 50, 90, "p2") + pin("L", "bidirectional", 50, 55, 180, "p3") + pin("B", "tri_state", 60, 60, 270, "p4") + pin("P", "passive", 65, 60, 270, "p5") + "))");
   const it = doc.items.get("s1"); const d = 0.15 * 1.27 + 1.27, hs = 0.635;
   const pins = { R: [70, 55], T: [60, 50], L: [50, 55], B: [60, 60], P: [65, 60] };
-  const shapes = it.geom.filter((g) => g.t === "poly" && g.layer === "Sheets" && g.color === K.SCH.sheetLabel && (g.pts.length === 5 || g.pts.length === 6));
+  const shapes = it.geom.filter((g) => g.t === "poly" && g.layer === "Sheets" && g.color === K.SCH.hlabel && (g.pts.length === 5 || g.pts.length === 6));
   assert.strictEqual(shapes.length, 5);
   const shapeOf = (name) => shapes.find((g) => g.pts.every((p) => Math.hypot(p[0] - pins[name][0], p[1] - pins[name][1]) <= 3 * hs));   // templates reach at most √5·hs from the pin
   const tR = texts(it, (g) => g.text === "R")[0], tT = texts(it, (g) => g.text === "T")[0], tL = texts(it, (g) => g.text === "L")[0], tB = texts(it, (g) => g.text === "B")[0];
@@ -537,11 +540,13 @@ test("drawing sheet: title-block rules and text land on KiCad's anchors, with it
   assert.deepStrictEqual(place("Acme"), [178.0022, 180.0072, 1.5, 0.3, "left", "middle", true, false]);
   assert.deepStrictEqual(place("one"), [178.0022, 177.0072, 1.5, 0.15, "left", "middle", false, false]);
   assert.deepStrictEqual(place("four"), [178.0022, 168.0072, 1.5, 0.15, "left", "middle", false, false]);
-  // ${KICAD_VERSION} is `productName + " " + GetBaseVersion()` (ds_painter.cpp:40,119-121) — the cell
-  // at wks (pos 109 4.1), bottom-left of the title block.  The base version is baked in from the KiCad
-  // this tree builds (canvas/version.ts) so the desktop and the web read the same string.
-  assert.deepStrictEqual(place("KiCad E.D.A. 9.9.9"), [178.0022, 195.9072, 1.5, 0.15, "left", "middle", false, false]);
-  assert.strictEqual(K.PRODUCT_NAME, "KiCad E.D.A.");
+  // ${KICAD_VERSION} is the product's name and version, "Junction 2.4.1" (ds_painter.cpp:40,119-121) — the
+  // cell at wks (pos 109 4.1), bottom-left of the title block.  The version is packaging/VERSION
+  // (generated/product-version.ts) so the desktop and the web read the same string.
+  const productCell = texts.find((g) => /^Junction \d+\.\d+\.\d+$/.test(g.text));
+  assert(productCell, "the version cell reads Junction and the product version");
+  assert.deepStrictEqual(place(productCell.text), [178.0022, 195.9072, 1.5, 0.15, "left", "middle", false, false]);
+  assert.strictEqual(K.PRODUCT_NAME, "Junction");
   assert(!texts.some((t) => t.text.indexOf("KICAD_VERSION") >= 0 || t.text.indexOf("${") >= 0), "no unresolved references");
 });
 
@@ -549,7 +554,7 @@ test("drawing sheet: empty title-block fields keep their labels, as KiCad's reso
   const bare = K.parseDoc('(kicad_sch (version 20250114) (generator "e") (paper "A4"))');
   const { texts } = sheetOf(bare);
   for (const t of ["Date: ", "Rev: ", "Title: ", "File: ", "Sheet: ", "Size: A4", "Id: 1/1"]) assert(texts.some((g) => g.text === t), "expected " + JSON.stringify(t));
-  assert(texts.some((g) => g.text.startsWith("KiCad E.D.A. ")), "the version cell is drawn on every page");
+  assert(texts.some((g) => g.text.startsWith("Junction ")), "the version cell is drawn on every page");
   assert(!texts.some((t) => t.text === ""), "an empty ${COMPANY} / ${COMMENTn} draws nothing at all");
   assert.strictEqual(K.parseDoc(A4_SCH).pageNumber, "3");
   assert.deepStrictEqual(K.parseDoc(A4_SCH).titleBlock, { title: "My Board", date: "2026-01-02", rev: "B", company: "Acme", comment1: "one", comment4: "four" });
@@ -722,6 +727,17 @@ const NET_HEAD = '(kicad_pcb (version 20240108) (generator "t") (layers (0 "F.Cu
 const V40 = { ppm: 40, zoom: 1, panX: 0, panY: 0, x0: -5, y0: -5, dpr: 1 };   // 40 css px per mm, 1000×800 shows x −5..20, y −5..15
 const textOps = (ctx, t) => ctx.ops.filter((o) => o.op === "fillText" && (t === undefined || o.args[0] === t));
 
+test("net patterns (ours): a striped net's track gets a second dashed stroke across its full width; other tracks stay solid", () => {
+  const pcb = K.parseDoc(NET_HEAD + '(segment (start 0 0) (end 10 0) (width 0.5) (layer "F.Cu") (net 1) (uuid "s1")) (segment (start 0 3) (end 10 3) (width 0.5) (layer "F.Cu") (net 2) (uuid "s2")))');
+  const plain = fullCtx(1000, 800); K.render(pcb, plain, V40, { frame: false });
+  assert.strictEqual(plain.ops.filter((o) => o.op === "stroke" && o.dash.length).length, 0, "no pattern: nothing dashed");
+  for (const [pat, wf] of [["stripes", 1], ["dashes", 0.34], ["dots", 0.45]]) {
+    const ctx = fullCtx(1000, 800); K.render(pcb, ctx, V40, { frame: false, netPatterns: new Map([["s1", pat]]) });
+    const dashed = ctx.ops.filter((o) => o.op === "stroke" && o.dash.length);
+    assert.strictEqual(dashed.length, 1, pat + ": one patterned stroke");
+    near(dashed[0].lw, 0.5 * wf, 1e-6, pat + " width");
+  }
+});
 test("stroke types: dash / dot / dash_dot / dash_dot_dot records, KiCad's ISO 128-2 dash pattern, solid geometry untouched", () => {
   const sch = K.parseDoc(SCH_HEAD + '(polyline (pts (xy 0 0) (xy 10 0)) (stroke (width 0.2) (type dash)) (uuid "p1")) (rectangle (start 0 0) (end 5 5) (stroke (width 0.1) (type dot)) (fill (type none)) (uuid "r1")) (wire (pts (xy 0 5) (xy 10 5)) (stroke (width 0) (type default)) (uuid "w1")) (circle (center 20 20) (radius 2) (stroke (width 0) (type dash_dot_dot)) (fill (type none)) (uuid "c1")))');
   const p1 = sch.items.get("p1").geom[0]; assert.strictEqual(p1.dash, true); assert.strictEqual(p1.dashType, "dash");
@@ -824,7 +840,7 @@ test("netNames: track labels sized to the track, skipped when short or too thin 
   assert.strictEqual(K.trackNameColor("#C83434"), "rgba(255,255,255,0.7)"); assert.strictEqual(K.trackNameColor("#F2EDA1"), "rgba(0,0,0,0.7)", "dark labels on bright copper");
   ctx = fullCtx(1000, 800); K.render(doc, ctx, { ppm: 10, zoom: 1, panX: 0, panY: 0, x0: -5, y0: -5, dpr: 1 }, { netNames: true });
   assert(!textOps(ctx).some((o) => o.args[0] === "GND"), "zoomed out (1 mm = 10 px < 4 mm at zoom 1): no track or via names");
-  ctx = fullCtx(1000, 800); K.render(doc, ctx, V40, { netNames: true, hidden: new Set(["F.Cu"]) }); assert(!textOps(ctx).some((o) => o.args[0] === "GND" && Math.abs(o.tf[1]) < 1e-9), "hidden layer hides its labels");
+  ctx = fullCtx(1000, 800); K.render(doc, ctx, V40, { netNames: true, hidden: new Set(["F.Cu"]) }); assert(!textOps(ctx).some((o) => o.args[0] === "GND" && o.fill === "rgba(255,255,255,0.7)" && Math.abs(o.tf[1]) < 1e-9), "hidden layer hides its track labels (the through via still flashes on B.Cu and keeps its name)");
   ctx = fullCtx(1000, 800); K.render(doc, ctx, V40, { netNames: true, highContrast: true, activeLayer: "B.Cu" }); assert.strictEqual(textOps(ctx, "GND").filter((o) => o.fill === "rgba(255,255,255,0.7)").length, 1, "no names on dimmed tracks");
   ctx = fullCtx(1000, 800); K.render(doc, ctx, V40, { netNames: true, outlineTracks: true }); assert(!textOps(ctx).some((o) => o.args[0] === "GND" && o.fill === "rgba(255,255,255,0.7)"), "sketch tracks carry no names");
 });
@@ -1225,7 +1241,7 @@ test("KiCad 10 boards name nets instead of numbering them: codes are assigned pe
   const net = (id) => doc.items.get(id).net;
   assert(net("s1") > 0 && net("s1") === net("s3") && net("s2") > 0 && net("s2") !== net("s1") && net("v1") === net("s2"));
   assert.strictEqual(doc.nets.get(net("s1")), "VCC"); assert.strictEqual(doc.nets.get(net("s2")), "GND");
-  const fp = doc.items.get("fp"); const lbl = texts(fp, (g) => g.padNet);
+  const fp = doc.items.get("fp"); const lbl = texts(fp, (g) => g.padNet && K.padLabelShown(g, true, true));
   assert.deepStrictEqual(lbl.map((g) => g.text), ["VPP/MCLR"], "the pad shows the short, unescaped net name; a pad without a net shows none");
   assert(fp.geom.find((g) => g.pad && g.padNumber === "1" && g.t === "pad").net > 0);
   // old files keep their numbers
@@ -1240,7 +1256,7 @@ test("pad labels follow PCB_PAINTER: box-based size and direction, netname colou
     pad(3, '(pad "12" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu") (net 2 "VCC") (uuid "p3"))') +
     pad(4, '(pad "1" smd rect (at 0 0) (size 2 2) (layers "B.Cu") (net 0 "") (pintype "passive+no_connect") (uuid "p4"))') +
     pad(5, '(pad "7" smd rect (at 0 0 45) (size 2 2) (layers "F.Cu") (uuid "p5"))'));
-  const lab = (n, tag) => texts(doc.items.get("fp" + n), (g) => g[tag])[0];
+  const lab = (n, tag) => texts(doc.items.get("fp" + n), (g) => g[tag] && K.padLabelShown(g, true, true))[0];   // the layout with numbers and net names on
   // 2×4 pad: the box is taller than wide → read along the long side, sized from the short one
   const n1 = lab(1, "padNum"), t1 = lab(1, "padNet");
   assert.strictEqual(n1.rot, 90); assert.strictEqual(t1.rot, 90);
@@ -1251,7 +1267,7 @@ test("pad labels follow PCB_PAINTER: box-based size and direction, netname colou
   assert.strictEqual(lab(2, "padNum").rot, 0); near(lab(2, "padNum").y, -size / 1.7, 1e-9);
   // through-hole: white @ 0.7 above the holes; round pads shrink the net name by 0.9
   const n3 = lab(3, "padNum"), t3 = lab(3, "padNet");
-  assert.strictEqual(n3.color, "rgba(255,255,255,0.7)"); assert.strictEqual(n3.z, K.pcbZ("holes") + 1);
+  assert.strictEqual(n3.color, "rgba(255,255,255,0.7)"); assert.strictEqual(n3.z, K.pcbZ("Dwgs.User") + 21, "LAYER_PAD_NETNAMES over every board layer");
   near(t3.size, Math.min(1.5 * 2 / 5, 2 / 2.5) * 0.85 * 0.9, 1e-9);
   assert.deepStrictEqual(n3.padLayers, ["F.Cu", "In1.Cu", "B.Cu"]);
   // SMD: on its copper layer, just above the pads; a no-connect pad shows "x"
@@ -1263,7 +1279,7 @@ test("pad labels follow PCB_PAINTER: box-based size and direction, netname colou
   const shown = (ppm, opts) => { const c = fullCtx(1600, 600); K.render(doc, c, view(ppm), Object.assign({ frame: false }, opts)); return textOps(c).map((o) => o.args[0]).sort(); };
   assert.deepStrictEqual(shown(20), ["1", "1", "1", "12", "7", "GND", "GND", "VCC", "x"]);
   assert.deepStrictEqual(shown(0.5), [], "far out: nothing");
-  assert.deepStrictEqual(shown(20, { netNames: false }), ["1", "1", "1", "12", "7"]);
+  assert.deepStrictEqual(shown(20, { netNames: false }), ["1", "1", "1", "12", "7", "x"], "the no-connect \"x\" does not follow the net-name option (PCB_PAINTER::draw( PAD ))");
   assert.deepStrictEqual(shown(20, { padNumbers: false }), ["GND", "GND", "VCC", "x"]);
   assert.deepStrictEqual(shown(20, { hidden: new Set(["F.Cu"]) }), ["1", "12", "VCC", "x"], "a through-hole pad keeps its label while any of its layers shows");
   assert.deepStrictEqual(shown(20, { hidden: new Set(["F.Cu", "In1.Cu", "B.Cu"]) }), []);

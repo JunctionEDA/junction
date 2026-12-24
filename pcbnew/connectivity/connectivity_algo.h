@@ -163,6 +163,18 @@ private:
 class CN_CONNECTIVITY_ALGO
 {
 public:
+    /**
+     * Hosts that mirror a document (the wasm engine applying collab changes) turn net
+     * propagation off for the push: the board keeps the nets the document gave it.
+     */
+    static void SetNetPropagation( bool aEnable ) { s_propagateNets = aEnable; }
+
+    /**
+     * Where the ids of the items whose net a propagation changed are noted (nullptr: nowhere).
+     * A host that reports a commit as changes reads them after the push.
+     */
+    static void SetPropagationLog( std::vector<KIID>* aLog ) { s_propagationLog = aLog; }
+
     enum CLUSTER_SEARCH_MODE
     {
         CSM_PROPAGATE,
@@ -264,7 +276,8 @@ public:
     bool Remove( BOARD_ITEM* aItem );
     bool Add( BOARD_ITEM* aItem );
 
-    const CLUSTERS SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZones, int aSingleNet );
+    const CLUSTERS SearchClusters( CLUSTER_SEARCH_MODE aMode, bool aExcludeZones,
+                                   const BOARD_CONNECTED_ITEM* aSingleNetSource );
     const CLUSTERS SearchClusters( CLUSTER_SEARCH_MODE aMode );
 
     /**
@@ -277,7 +290,7 @@ public:
      * Fill in the isolated islands map with copper islands that are not connected to a net.
      */
     void FillIsolatedIslandsMap( std::map<ZONE*, std::map<PCB_LAYER_ID, ISOLATED_ISLANDS>>& aMap,
-                                 bool aConnectivityAlreadyRebuilt );
+                                 bool aConnectivityAlreadyRebuilt, COMMIT* aCommit = nullptr );
 
     const CLUSTERS& GetClusters();
 
@@ -309,7 +322,11 @@ public:
     void SetProgressReporter( PROGRESS_REPORTER* aReporter );
 
 private:
-    void searchConnections();
+    static bool               s_propagateNets;
+    static std::vector<KIID>* s_propagationLog;
+
+
+    void searchConnections( COMMIT* aCommit = nullptr );
 
     void propagateConnections( BOARD_COMMIT* aCommit = nullptr );
 
@@ -346,11 +363,10 @@ private:
 class CN_VISITOR
 {
 public:
-    CN_VISITOR( CN_ITEM* aItem, std::vector<std::pair<CN_ITEM*, int>>* aDeferredNetCodes,
-                std::mutex* aDeferredNetCodesMutex ) :
+    CN_VISITOR( CN_ITEM* aItem, std::vector<CN_ITEM*>* aZoneVias, std::mutex* aZoneViasMutex ) :
         m_item( aItem ),
-        m_deferredNetCodes( aDeferredNetCodes ),
-        m_deferredNetCodesMutex( aDeferredNetCodesMutex )
+        m_zoneVias( aZoneVias ),
+        m_zoneViasMutex( aZoneViasMutex )
     {}
 
     bool operator()( CN_ITEM* aCandidate );
@@ -363,10 +379,10 @@ protected:
 protected:
     CN_ITEM* m_item;        ///< The item we are looking for connections to.
 
-    /// Deferred net code changes collected during parallel connectivity search. Thread-safe
-    /// collection via mutex. Processed after parallel search completes.
-    std::vector<std::pair<CN_ITEM*, int>>* m_deferredNetCodes;
-    std::mutex* m_deferredNetCodesMutex;
+    /// Vias found touching a zone during parallel connectivity search. Thread-safe
+    /// collection via mutex. Their net codes are resolved after parallel search completes.
+    std::vector<CN_ITEM*>* m_zoneVias;
+    std::mutex*            m_zoneViasMutex;
 };
 
 #endif

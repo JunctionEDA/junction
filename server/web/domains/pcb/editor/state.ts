@@ -44,6 +44,8 @@ export const E: any = {
   applyFailed: false,
   lastLiveMove: 0,
   followPeer: null,
+  /** a collaborator to follow as soon as they appear in the document being opened (Collaborators' Go to) */
+  pendingFollow: null as string | null,
   followCursor: false,
   followPresentation: false,
   presenting: false,
@@ -71,6 +73,8 @@ export const E: any = {
   crosshairMode: "small",
   renderOpts: {},
   measure: null,
+  measureCursor: null,   // MeasureTool's resolved (snapped) cursor, forced as the crosshair position
+  measureSnap: null,     // the anchor it snapped to: { p, t } for the snap indicator
   zoomRect: null,
   activeLayer: "",
   markers: [],
@@ -84,6 +88,7 @@ export const E: any = {
   escClearsHighlight: true,     // PCBNEW_SETTINGS m_ESCClearsNetHighlight (Preferences > PCB Editor > Editing Options)
   ctrlClickHighlight: false,    // PCBNEW_SETTINGS m_CtrlClickHighlight: Ctrl+click highlights the net instead of toggling the selection
   selField: null,
+  selFields: [],  // more schematic fields picked with E.selField by Shift / Ctrl+click ({id, name}); only read while selField is set
   selPins: [],    // bare symbol pins [{id, number}] (SCH_PIN_T selected on their own; Shift / Ctrl+click adds and toggles)
   fdrag: null,
   renderReq: 0,

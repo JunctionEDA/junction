@@ -39,7 +39,7 @@ export function schSeedShapeOf(it: KItem): SeedShape | null {
   if (it.kind === "polyline") {
     // a two-point polyline is a graphic SCH_LINE; more points are an SCH_SHAPE POLY (an open chain in a schematic)
     const ps = ptsOf(n).map(toNm); if (ps.length === 2) return { t: "seg", start: ps[0], end: ps[1] };
-    return ps.length > 2 ? { t: "poly", pts: ps } : null;
+    return ps.length > 2 ? { t: "poly", pts: ps, closed: false } : null;
   }
   return null;
 }
@@ -52,25 +52,10 @@ export function findSchTangentSeed(ctx: SchCtx, pos: Pt): ArcSeed | null {
     if (b && (pos[0] / NM < b[0] - t || pos[0] / NM > b[2] + t || pos[1] / NM < b[1] - t || pos[1] / NM > b[3] + t)) continue;
     const sh = schSeedShapeOf(it); if (!sh) continue;
     // an open polyline of more than two points seeds along its segments and at its two ends
-    const seed = sh.t === "poly" ? polySeed(sh.pts, pos, tol) : arcTangentSeedAt(sh, pos, tol); if (seed) return seed;
+    const seed = arcTangentSeedAt(sh, pos, tol); if (seed) return seed;
   }
   return null;
 }
-function polySeed(pts: Pt[], pos: Pt, tol: number) {
-  // ArcTangentSeedAt( EDA_SHAPE POLY ): the contour's chain, open (a schematic polyline is not closed)
-  let best: ArcSeed | null = null, bestD = 0;
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const s = arcTangentSeedAt({ t: "seg", start: pts[i], end: pts[i + 1] }, pos, tol);
-    if (!s) continue;
-    // an inner vertex is not an end of the chain: along the segment instead
-    const inner = (i > 0 && same(s.start, pts[i])) || (i + 2 < pts.length && same(s.start, pts[i + 1]));
-    const seed = inner ? { start: s.start, dir: s.dir, axis: true } : s;
-    const d = Math.hypot(seed.start[0] - pos[0], seed.start[1] - pos[1]);
-    if (!best || d < bestD) { best = seed; bestD = d; }
-  }
-  return best;
-}
-const same = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
 
 /** S.draw for an arc on the cursor: the construction, and whether its start came from a tangent seed. */
 export function newSchArc(chainSeed: ArcSeed | null): SchDraw {

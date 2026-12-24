@@ -67,6 +67,7 @@
 #include <iterator>
 #include <limits>
 #include <queue>
+#include <type_traits>
 #include <vector>
 
 #ifdef DEBUG
@@ -116,6 +117,7 @@ template <class DATATYPE, class ELEMTYPE, int NUMDIMS,
 class RTree
 {
 protected:
+    using VolumeType = std::conditional_t<std::is_integral_v<ELEMTYPEREAL>, double, ELEMTYPEREAL>;
 
     struct Node; // Fwd decl.  Used by other internal structs and iterator
 
@@ -510,12 +512,12 @@ protected:
         bool            m_taken[MAXNODES + 1];
         int             m_count[2];
         Rect            m_cover[2];
-        ELEMTYPEREAL    m_area[2];
+        VolumeType      m_area[2];
 
         Branch          m_branchBuf[MAXNODES + 1];
         int             m_branchCount;
         Rect            m_coverSplit;
-        ELEMTYPEREAL    m_coverSplitArea;
+        VolumeType      m_coverSplitArea;
     };
 
     /// Data structure used for Nearest Neighbor search implementation
@@ -548,9 +550,9 @@ protected:
     int             PickBranch( const Rect* a_rect, Node* a_node ) const;
     Rect            CombineRect( const Rect* a_rectA, const Rect* a_rectB ) const;
     void            SplitNode( Node* a_node, const Branch* a_branch, Node** a_newNode ) const;
-    ELEMTYPEREAL    RectSphericalVolume( const Rect* a_rect ) const;
-    ELEMTYPEREAL    RectVolume( const Rect* a_rect ) const;
-    ELEMTYPEREAL    CalcRectVolume( const Rect* a_rect ) const;
+    VolumeType      RectSphericalVolume( const Rect* a_rect ) const;
+    VolumeType      RectVolume( const Rect* a_rect ) const;
+    VolumeType      CalcRectVolume( const Rect* a_rect ) const;
     void            GetBranches( Node* a_node, const Branch* a_branch, PartitionVars* a_parVars ) const;
     void            ChoosePartition( PartitionVars* a_parVars, int a_minFill ) const;
     void            LoadNodes( Node* a_nodeA, Node* a_nodeB, PartitionVars* a_parVars ) const;
@@ -618,7 +620,7 @@ protected:
     bool    LoadRec( const Node* a_node, RTFileStream& a_stream ) const;
 
     Node*           m_root;                         ///< Root of tree
-    ELEMTYPEREAL    m_unitSphereVolume;             ///< Unit sphere constant for required number of dimensions
+    VolumeType      m_unitSphereVolume;             ///< Unit sphere constant for required number of dimensions
 };
 
 
@@ -727,7 +729,7 @@ RTREE_TEMPLATE RTREE_QUAL::RTree()
 
     m_root = AllocNode();
     m_root->m_level     = 0;
-    m_unitSphereVolume  = (ELEMTYPEREAL) UNIT_SPHERE_VOLUMES[NUMDIMS];
+    m_unitSphereVolume  = (VolumeType) UNIT_SPHERE_VOLUMES[NUMDIMS];
 }
 
 
@@ -1415,10 +1417,10 @@ int RTREE_QUAL::PickBranch( const Rect* a_rect, Node* a_node ) const
     ASSERT( a_rect && a_node );
 
     bool            firstTime = true;
-    ELEMTYPEREAL    increase;
-    ELEMTYPEREAL    bestIncr = (ELEMTYPEREAL) -1;
-    ELEMTYPEREAL    area;
-    ELEMTYPEREAL    bestArea = 0;
+    VolumeType      increase;
+    VolumeType      bestIncr = (VolumeType) -1;
+    VolumeType      area;
+    VolumeType      bestArea = 0;
     int             best = 0;
     Rect            tempRect;
 
@@ -1499,18 +1501,18 @@ void RTREE_QUAL::SplitNode( Node* a_node, const Branch* a_branch, Node** a_newNo
 
 // Calculate the n-dimensional volume of a rectangle
 RTREE_TEMPLATE
-ELEMTYPEREAL RTREE_QUAL::RectVolume( const Rect* a_rect ) const
+typename RTREE_QUAL::VolumeType RTREE_QUAL::RectVolume( const Rect* a_rect ) const
 {
     ASSERT( a_rect );
 
-    ELEMTYPEREAL volume = (ELEMTYPEREAL) 1;
+    VolumeType volume = (VolumeType) 1;
 
     for( int index = 0; index<NUMDIMS; ++index )
     {
-        volume *= a_rect->m_max[index] - a_rect->m_min[index];
+        volume *= VolumeType( a_rect->m_max[index] ) - VolumeType( a_rect->m_min[index] );
     }
 
-    ASSERT( volume >= (ELEMTYPEREAL) 0 );
+    ASSERT( volume >= (VolumeType) 0 );
 
     return volume;
 }
@@ -1518,16 +1520,16 @@ ELEMTYPEREAL RTREE_QUAL::RectVolume( const Rect* a_rect ) const
 
 // The exact volume of the bounding sphere for the given Rect
 RTREE_TEMPLATE
-ELEMTYPEREAL RTREE_QUAL::RectSphericalVolume( const Rect* a_rect ) const
+typename RTREE_QUAL::VolumeType RTREE_QUAL::RectSphericalVolume( const Rect* a_rect ) const
 {
     ASSERT( a_rect );
 
-    ELEMTYPEREAL sumOfSquares = (ELEMTYPEREAL) 0;
+    VolumeType sumOfSquares = (VolumeType) 0;
 
     for( int index = 0; index < NUMDIMS; ++index )
     {
-        ELEMTYPEREAL halfExtent =
-            ( (ELEMTYPEREAL) a_rect->m_max[index] - (ELEMTYPEREAL) a_rect->m_min[index] ) * 0.5f;
+        VolumeType halfExtent =
+            ( (VolumeType) a_rect->m_max[index] - (VolumeType) a_rect->m_min[index] ) * 0.5f;
         sumOfSquares += halfExtent * halfExtent;
     }
 
@@ -1538,22 +1540,22 @@ ELEMTYPEREAL RTREE_QUAL::RectSphericalVolume( const Rect* a_rect ) const
     }
     else if( NUMDIMS == 3 )
     {
-        ELEMTYPEREAL radius = (ELEMTYPEREAL) std::sqrt( sumOfSquares );
+        VolumeType radius = (VolumeType) std::sqrt( sumOfSquares );
 
         return radius * radius * radius * m_unitSphereVolume;
     }
     else
     {
-        ELEMTYPEREAL radius = (ELEMTYPEREAL) std::sqrt( sumOfSquares );
+        VolumeType radius = (VolumeType) std::sqrt( sumOfSquares );
 
-        return (ELEMTYPEREAL) (std::pow( radius, NUMDIMS ) * m_unitSphereVolume);
+        return (VolumeType) (std::pow( radius, NUMDIMS ) * m_unitSphereVolume);
     }
 }
 
 
 // Use one of the methods to calculate retangle volume
 RTREE_TEMPLATE
-ELEMTYPEREAL RTREE_QUAL::CalcRectVolume( const Rect* a_rect ) const
+typename RTREE_QUAL::VolumeType RTREE_QUAL::CalcRectVolume( const Rect* a_rect ) const
 {
 #ifdef RTREE_USE_SPHERICAL_VOLUME
     return RectSphericalVolume( a_rect );   // Slower but helps certain merge cases
@@ -1612,7 +1614,7 @@ void RTREE_QUAL::ChoosePartition( PartitionVars* a_parVars, int a_minFill ) cons
 {
     ASSERT( a_parVars );
 
-    ELEMTYPEREAL    biggestDiff;
+    VolumeType      biggestDiff;
     int             group, chosen = 0, betterGroup = 0;
 
     InitParVars( a_parVars, a_parVars->m_branchCount, a_minFill );
@@ -1622,7 +1624,7 @@ void RTREE_QUAL::ChoosePartition( PartitionVars* a_parVars, int a_minFill ) cons
            && ( a_parVars->m_count[0] < (a_parVars->m_total - a_parVars->m_minFill) )
            && ( a_parVars->m_count[1] < (a_parVars->m_total - a_parVars->m_minFill) ) )
     {
-        biggestDiff = (ELEMTYPEREAL) -1;
+        biggestDiff = (VolumeType) -1;
 
         for( int index = 0; index<a_parVars->m_total; ++index )
         {
@@ -1631,9 +1633,9 @@ void RTREE_QUAL::ChoosePartition( PartitionVars* a_parVars, int a_minFill ) cons
                 const Rect*     curRect = &a_parVars->m_branchBuf[index].m_rect;
                 const Rect      rect0   = CombineRect( curRect, &a_parVars->m_cover[0] );
                 const Rect      rect1   = CombineRect( curRect, &a_parVars->m_cover[1] );
-                ELEMTYPEREAL    growth0 = CalcRectVolume( &rect0 ) - a_parVars->m_area[0];
-                ELEMTYPEREAL    growth1 = CalcRectVolume( &rect1 ) - a_parVars->m_area[1];
-                ELEMTYPEREAL    diff    = growth1 - growth0;
+                VolumeType      growth0 = CalcRectVolume( &rect0 ) - a_parVars->m_area[0];
+                VolumeType      growth1 = CalcRectVolume( &rect1 ) - a_parVars->m_area[1];
+                VolumeType      diff    = growth1 - growth0;
 
                 if( diff >= 0 )
                 {
@@ -1721,7 +1723,7 @@ void RTREE_QUAL::InitParVars( PartitionVars* a_parVars, int a_maxRects, int a_mi
     ASSERT( a_parVars );
 
     a_parVars->m_count[0]   = a_parVars->m_count[1] = 0;
-    a_parVars->m_area[0]    = a_parVars->m_area[1] = (ELEMTYPEREAL) 0;
+    a_parVars->m_area[0]    = a_parVars->m_area[1] = (VolumeType) 0;
     a_parVars->m_total      = a_maxRects;
     a_parVars->m_minFill    = a_minFill;
 
@@ -1737,8 +1739,8 @@ RTREE_TEMPLATE
 void RTREE_QUAL::PickSeeds( PartitionVars* a_parVars ) const
 {
     int             seed0 = 0, seed1 = 0;
-    ELEMTYPEREAL    worst, waste;
-    ELEMTYPEREAL    area[MAXNODES + 1];
+    VolumeType      worst, waste;
+    VolumeType      area[MAXNODES + 1];
 
     for( int index = 0; index<a_parVars->m_total; ++index )
     {

@@ -1,7 +1,9 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
-import { updateMsgPanel } from "./msgpanel";
+import { peerActivityText } from "./presence-activity";
+import { minimapFrame } from "./minimap";
+import { scheduleMsgPanel } from "./msgpanel";
 import { state, store } from "./appstore";
-import { drawCursorLayer, refreshCrosshair } from "./crosshair";
+import { drawCursorLayer, placeCrosshair, refreshCrosshair } from "./crosshair";
 import { drawComments } from "./comments";
 import { refreshPreview } from "../ai/proposals";
 import { loadBase } from "./doc";
@@ -9,16 +11,23 @@ import { $, NS } from "./dom";
 import { drawHover } from "./gestures";
 import { pcbTools } from "./panels/core";
 import { anchorMm, breakFollow, followAction, peerName, sendPresence } from "./peers";
-import { drawSelection, selectedSet } from "./selection";
+import { drawsSession, personColor } from "./peer-groups";
+import { drawSelection, selectedFields, selectedSet } from "./selection";
+import { boardChainPaint, schNetChainPaint } from "./netchains";
+import { schNetStyles } from "./schnets";
 import { E } from "./state";
-import { paintConfig, paintDocument, settledFrame, stats as paintStats } from "./paint";
+import { docDeltaToView, docToView, screenBoxQuad, screenLeftToRight, viewDeltaToDoc, viewRotation, viewToDoc, viewTurn } from "./viewturn";
+export { docDeltaToView, docToView, screenBoxQuad, screenLeftToRight, viewDeltaToDoc, viewRotation, viewToDoc, viewTurn };
+import { glStats, paintConfig, paintDocument, settledFrame, stats as paintStats } from "./paint";
 import { variantView } from "./variant";
 import { activeModule, toolCtx } from "./tools";
 import { drawAppOverlays } from "./overlays";
 import { toast } from "./util";
 import { ZOOM_LIST, fitMargin, nextZoomPreset } from "./zoomlist";
+import { focusScreenPoint } from "../dialogs/erc-rules";
 import type { PeerEntry, PeerGhost } from "./types";
 import { initPeerCursors, syncPeerCursors, type PeerCursorSpec } from "./peercursors";
+import { updateScrollbars } from "./scrollbars";
 // ================================================================ EDITOR
 export const stage = $("#stage"), world = $("#world"), base = $("#base"), overlay = $("#overlay");
 
@@ -55,10 +64,21 @@ export const canvas = $<HTMLCanvasElement>("#canvas"), cctx = canvas.getContext(
 export function requestRender() { E.renderFull = true; requestRepaint(); }
 /** The last frame of a wheel zoom: the view changed, nothing else did, so the zoom levels (paint.ts) are kept. */
 export function requestZoomEnd() { if (E.renderFull !== true && E.renderFull !== "rest") E.renderFull = "zoomEnd"; requestRepaint(); }
+/**
+ * A wheel or pinch zoom in progress, for the paint (paint.ts zoom levels): where the next notch is heading (one more
+ * notch the same way) and its anchor in stage px.  It lapses WHEEL_HINT_MS after the last notch.
+ */
+const WHEEL_HINT_MS = 200;
+export function noteWheelZoom(factor: number, cx: number, cy: number) { E.wheelZoomHint = { to: E.zoom * factor, cx, cy, t: performance.now() }; }
+function wheelZoomHint(): { to: number; cx: number; cy: number } | null {
+  const h = E.wheelZoomHint as { to: number; cx: number; cy: number; t: number } | null | undefined;
+  return h && performance.now() - h.t < WHEEL_HINT_MS ? { to: h.to, cx: h.cx, cy: h.cy } : null;
+}
 /** The full pass once the view rests after a zoom or pan stand-in (the zoom levels are kept). */
 function requestRestRender() { if (E.renderFull !== true) E.renderFull = "rest"; requestRepaint(); }
 E.paintStats = paintStats;   // frame counters (full passes, strip pans, blits, scaled zoom frames) for the perf tests
 E.paintConfig = paintConfig;   // paint tuning the perf tests flip (paint.ts)
+E.glStats = glStats;   // the WebGL board: on, recordings, record / draw ms, why it is off (paint.ts, gl-board.ts)
 /** Repaint on the next frame, re-rendering the document only when it, the options or the view changed (paint.ts). */
 export function requestRepaint() { if (E.renderReq || !E.kdoc) return; E.renderReq = requestAnimationFrame(() => { E.renderReq = 0; drawCanvas(); }); }
 E.requestRepaint = requestRepaint;
@@ -81,7 +101,7 @@ export function canvasSelection(): Set<string> | null {
     const S = CollabTools.sch && (CollabTools.sch.state as unknown as { sel?: string | null; drag?: { items?: { item?: { id?: string } }[] } | null });
     const extra: string[] = []; if (S && S.sel) extra.push(S.sel);
     // a field or pins selected on their own: that part of the symbol alone ("id#field:Name", "id#pin:N")
-    if (E.selField) extra.push(E.selField.id + "#field:" + E.selField.name);
+    for (const f of selectedFields()) extra.push(f.id + "#field:" + f.name);
     for (const p of (E.selPins || []) as { id: string; number: string }[]) extra.push(p.id + "#pin:" + p.number);
     if (S && S.drag && S.drag.items) for (const e of S.drag.items) if (e && e.item && e.item.id) extra.push(e.item.id);
     if (!extra.length && !base) return base;
@@ -105,10 +125,15 @@ E.drawCanvasSettled = drawCanvasSettled;
  * What the schematic painter needs from the tools besides the selection: the dangling local labels (a selected
  * one shows no anchor) and the items moved whole (their fields show no anchor, SCH_PAINTER's parentMoving).
  */
-function schPaintState(selected: Set<string> | null): { dangling?: Set<string>; moving?: Set<string> } {
+function schPaintState(selected: Set<string> | null): { dangling?: Set<string>; moving?: Set<string>; schNetStyle?: ReturnType<typeof schNetStyles>; schEnteredGroup?: string | null; schNetChain?: ReturnType<typeof schNetChainPaint> } {
   if (!isSch() || !E.kdoc || !CollabTools.sch) return {};
   const tools = CollabTools.sch as unknown as { _?: { danglingLabelIds?: (d: KDoc) => Set<string> }; state?: { drag?: { items?: { item?: { id?: string } }[] } | null } };
-  const out: { dangling?: Set<string>; moving?: Set<string> } = {};
+  const out: { dangling?: Set<string>; moving?: Set<string>; schNetStyle?: ReturnType<typeof schNetStyles>; schEnteredGroup?: string | null; schNetChain?: ReturnType<typeof schNetChainPaint> } = {};
+  // each connected item's net class style (colour, wire / bus width, line style), and the entered group's id
+  try { out.schNetStyle = schNetStyles(); } catch (e) { /* no net map yet */ }
+  // the highlighted net chain's wire colour and terminal pin circles (SCH_PAINTER)
+  try { out.schNetChain = schNetChainPaint(); } catch (e) { /* no net map yet */ }
+  const eg = (CollabTools.sch as unknown as { enteredGroupId?: () => string | null }).enteredGroupId; if (eg) { try { out.schEnteredGroup = eg(); } catch (e) { /* older module */ } }
   if (selected && selected.size && tools._ && tools._.danglingLabelIds) { try { out.dangling = tools._.danglingLabelIds(E.kdoc); } catch (e) { /* no tools yet */ } }
   const d = tools.state && tools.state.drag;
   if (d && d.items && d.items.length) out.moving = new Set(d.items.map((e) => (e && e.item && e.item.id) || "").filter((id) => id));
@@ -121,7 +146,7 @@ function schPaintState(selected: Set<string> | null): { dangling?: Set<string>; 
 function boardBrightened(): Set<string> | null {
   if (isSch()) return null;
   const out = new Set<string>();
-  if (E.hoverPinned && E.hoverId) out.add(E.hoverId as string);
+  if (E.hoverPinned && E.hoverId) { out.add(E.hoverId as string); for (const id of (E.hoverExtra || []) as string[]) out.add(id); }
   // a dialog's row brightens its item (DIALOG_FP_EDIT_PAD_TABLE::OnSelectCell)
   const dlg = (E as { dialogBrightened?: Set<string> | null }).dialogBrightened; if (dlg) for (const id of dlg) out.add(id);
   const pcb = CollabTools.pcb; if (pcb && pcb.brightenedIds) { try { for (const id of pcb.brightenedIds()) out.add(id); } catch (e) { /* older module */ } }
@@ -132,6 +157,22 @@ function boardEnteredGroup(): Set<string> | null {
   if (isSch() || !E.kdoc) return null; const pcb = CollabTools.pcb;
   try { return pcb && pcb.enteredGroupIds ? pcb.enteredGroupIds(E.kdoc) || null : null; } catch (e) { return null; }
 }
+type RatsPaint = { batches: unknown[] } | null;
+/** The board items moving under this person's hand, with the ratsnest split into static lines and the moving ones; null when nothing moves. */
+function movingNow(): { ids: Set<string>; rats: { static: RatsPaint; dynamic: RatsPaint } } | null {
+  if (isSch() || !E.kdoc || E.DOC_TYPE === "footprint") return null;
+  const pcb = CollabTools.pcb as (ToolModule & { movingIds?(): Set<string>; ratsnestPaintSplit?(ctx: ToolCtx): { static: RatsPaint; dynamic: RatsPaint } }) | undefined;
+  if (!pcb || !pcb.movingIds || !pcb.ratsnestPaintSplit) return null;
+  try {
+    const ids = pcb.movingIds(); if (!ids || !ids.size) return null;
+    return { ids, rats: pcb.ratsnestPaintSplit(toolCtx()) };
+  } catch (e) { console.warn(e); return null; }
+}
+/** The board's live ratsnest for the document pass (LAYER_RATSNEST's slot): the board module's RATSNEST_VIEW_ITEM lines. */
+function boardRatsnest(): unknown {
+  if (isSch() || !E.kdoc) return null; const pcb = CollabTools.pcb as (ToolModule & { ratsnestPaint?(ctx: ToolCtx): unknown }) | undefined;
+  try { return pcb && pcb.ratsnestPaint ? pcb.ratsnestPaint(toolCtx()) : null; } catch (e) { console.warn(e); return null; }
+}
 export function drawCanvas() {
   if (!E.kdoc) return; sizeCanvas();
   const ppm = stage.clientWidth / mmW();
@@ -140,19 +181,28 @@ export function drawCanvas() {
   const m0 = activeModule() as { hiddenIds?: () => Set<string> | null } | null;
   const own = m0 && m0.hiddenIds ? m0.hiddenIds() : null;   // the board module's items drawn elsewhere (a router drag's lines)
   // a dialog's pending edit on the canvas (DIALOG_FP_EDIT_PAD_TABLE: pads added to and removed from the view)
-  const dlgE = E as { dialogGhosts?: { ids: Set<string>; dx: number; dy: number; bright?: boolean }[] | null; dialogHidden?: Set<string> | null };
+  const dlgE = E as { dialogGhosts?: { ids: Set<string>; dx: number; dy: number; bright?: boolean | Set<string>; doc?: KDoc }[] | null; dialogHidden?: Set<string> | null };
   const dlgGhosts = !isSch() && dlgE.dialogGhosts ? dlgE.dialogGhosts : [], dlgHidden = !isSch() && dlgE.dialogHidden ? dlgE.dialogHidden : null;
-  const skip = ghosts.length || own || dlgHidden ? new Set([...ghosts.flatMap((g) => [...g.ids]), ...(own || []), ...(dlgHidden || [])]) : null;
+  // what is moving under this person's hand (a drag, M / G / D): left out of the document pass and drawn over it each frame,
+  // as GAL draws a move's items in its overlay (the cached pass of everything else is then reused while they move)
+  const mv = movingNow();
+  const skip = ghosts.length || own || dlgHidden || mv ? new Set([...ghosts.flatMap((g) => [...g.ids]), ...(own || []), ...(dlgHidden || []), ...(mv ? mv.ids : [])]) : null;
   const force: boolean | "rest" | "zoomEnd" = E.renderFull === "rest" || E.renderFull === "zoomEnd" ? E.renderFull : E.renderFull !== false; E.renderFull = false;
   // pinned comment threads sit on their part or net: a full render means items may have moved (a local move
   // updates the item's box only when it lands, after the document version was bumped)
   if (force && E.comments && E.comments.length) drawComments();
-  updateMsgPanel();
+  scheduleMsgPanel();
   const localSelection = canvasSelection();
   const peers = peerPaintIds(E.kdoc);
   const selected = peers.selected.size ? new Set([...(localSelection || []), ...peers.selected]) : localSelection;
   const highlight = E.highlightIds || (peers.highlight.size ? peers.highlight : null);
-  paintDocument(variantView(E.kdoc) as KDoc, cctx, view, Object.assign({ hidden: E.hiddenLayers, grid: E.gridOn ? E.gridPitch : 0, selected, highlight, brightened: boardBrightened(), enteredGroup: boardEnteredGroup(), skip: skip || undefined, rollover: E.hyperHover ? E.hyperHover.id : undefined, rolloverGeom: E.hyperHover && E.hyperHover.geom || null, rolloverRun: E.hyperHover && E.hyperHover.run || null }, schPaintState(selected), E.renderOpts), force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : null, requestRestRender);
+  const passOpts = Object.assign({ hidden: E.hiddenLayers, grid: E.gridOn ? E.gridPitch : 0, gridY: E.gridOn ? E.gridPitchY : 0, selected, highlight, brightened: boardBrightened(), enteredGroup: boardEnteredGroup(), pcbNetChain: boardChainPaint(), liveRatsnest: mv ? mv.rats.static : boardRatsnest(), skip: skip || undefined, rollover: E.hyperHover ? E.hyperHover.id : undefined, rolloverGeom: E.hyperHover && E.hyperHover.geom || null, rolloverRun: E.hyperHover && E.hyperHover.run || null }, schPaintState(selected), E.renderOpts);
+  const kd = variantView(E.kdoc) as KDoc;
+  paintDocument(kd, cctx, view, passOpts, force, E.zoomAnim ? { to: E.zoomAnim.to, cx: E.zoomAnim.cx, cy: E.zoomAnim.cy } : wheelZoomHint(), requestRestRender);
+  if (mv) {
+    // the moving items (and the ratsnest lines that move with them) in their own colours and layers, over the pass
+    try { KiCadCanvas.render(kd, cctx, view, Object.assign({}, passOpts, { ids: mv.ids, skip: undefined, grid: 0, gridY: 0, frame: false, background: false, overlay: true, markers: null, ratsnest: null, liveRatsnest: mv.rats.dynamic })); } catch (e) { console.warn(e); }
+  }
   // A peer's items mid-drag: drawn where the peer has them (presence `at`), translucent, over everything else.
   if (ghosts.length) {
     const off: HTMLCanvasElement = E.ghostCanvas || (E.ghostCanvas = document.createElement("canvas"));
@@ -161,7 +211,8 @@ export function drawCanvas() {
     for (const g of ghosts) {
       if (g.hideOnly) continue;   // a wire whose stretched shape the overlay draws instead
       octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, off.width, off.height);
-      KiCadCanvas.render(E.kdoc, octx, Object.assign({}, view, { panX: view.panX + g.dx * sc, panY: view.panY + g.dy * sc }),
+      const gd = docDeltaToView(g.dx, g.dy);   // the peer's offset is in document mm: as this (flipped / turned) view draws it
+      KiCadCanvas.render(E.kdoc, octx, Object.assign({}, view, { panX: view.panX + gd[0] * sc, panY: view.panY + gd[1] * sc }),
         Object.assign({}, E.renderOpts, { hidden: E.hiddenLayers, grid: 0, frame: false, background: false, ids: g.ids, markers: null, ratsnest: null, highlight: null, selected: g.ids }));
       cctx.setTransform(1, 0, 0, 1, 0, 0); cctx.globalAlpha = 0.6; cctx.drawImage(off, 0, 0); cctx.globalAlpha = 1;
     }
@@ -172,24 +223,29 @@ export function drawCanvas() {
     const octx = off.getContext("2d")!; const sc = view.ppm * view.zoom;
     for (const g of dlgGhosts) {
       octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, off.width, off.height);
-      KiCadCanvas.render(E.kdoc, octx, Object.assign({}, view, { panX: view.panX + g.dx * sc, panY: view.panY + g.dy * sc }),
-        Object.assign({}, E.renderOpts, { hidden: E.hiddenLayers, grid: 0, frame: false, background: false, ids: g.ids, markers: null, ratsnest: null, highlight: null, selected: null, brightened: g.bright ? g.ids : null }));
+      // a ghost of items not on the board (the Repeat Layout preview's copies) brings its own scratch document
+      const gd = docDeltaToView(g.dx, g.dy);
+      KiCadCanvas.render(g.doc || E.kdoc, octx, Object.assign({}, view, { panX: view.panX + gd[0] * sc, panY: view.panY + gd[1] * sc }),
+        Object.assign({}, E.renderOpts, { hidden: E.hiddenLayers, grid: 0, frame: false, background: false, ids: g.ids, markers: null, ratsnest: null, highlight: null, selected: null, brightened: g.bright instanceof Set ? g.bright : g.bright ? g.ids : null }));
       cctx.setTransform(1, 0, 0, 1, 0, 0); cctx.drawImage(off, 0, 0);
     }
   }
   const m = activeModule();
-  if (m && m.drawOverlay) { try { cctx.save(); KiCadCanvas.setViewTransform(cctx, view); m.drawOverlay(cctx, view, toolCtx()); } catch (e) { console.warn(e); } finally { cctx.restore(); } }
-  try { cctx.save(); KiCadCanvas.setViewTransform(cctx, view); drawAppOverlays(cctx, view, isSch()); } catch (e) { console.warn(e); } finally { cctx.restore(); }
+  if (m && m.drawOverlay) { try { cctx.save(); KiCadCanvas.setViewTransform(cctx, view, viewFlipped() ? E.kdoc : null, viewTurn()); m.drawOverlay(cctx, view, toolCtx()); } catch (e) { console.warn(e); } finally { cctx.restore(); } }
+  try { cctx.save(); KiCadCanvas.setViewTransform(cctx, view, viewFlipped() ? E.kdoc : null, viewTurn()); drawAppOverlays(cctx, view, isSch()); } catch (e) { console.warn(e); } finally { cctx.restore(); }
   drawHover(cctx, view);
   if (E.selPins.length && CollabTools.sch && CollabTools.sch._) {
     // the selected pins drawn in the selection colour over their symbols
     const of = (CollabTools.sch._ as unknown as { pinOf?: (d: KDoc, r: unknown) => { pin: { x: number; y: number; root: [number, number] } } | null }).pinOf;
-    const found = E.selPins.map((p: unknown) => (of ? of(E.kdoc, p) : null));
+    // a sheet pin (SCH_SHEET_PIN) is held as { sheet id, pin name }: it stays while its sheet has a pin of that name
+    const sheetPin = (p: { id: string; number: string }) => { const it = E.kdoc.items.get(p.id); return !!it && it.kind === "sheet" && (KiCadCanvas.kids(it.node, "pin") as SNode[]).some((q) => KiCadCanvas.str(q[1]) === p.number); };
+    const found = E.selPins.map((p: { id: string; number: string }) => (sheetPin(p) ? true : of ? of(E.kdoc, p) : null));
     if (found.some((h: unknown) => !h)) E.selPins = E.selPins.filter((_p: unknown, i: number) => !!found[i]);
     // their selection shadow is drawn by the canvas pass (canvasSelection adds "id#pin:N")
   }
   if (E.selField) { const it = E.kdoc.items.get(E.selField.id); if (!it) E.selField = null; }   // its shadow and anchor come from the canvas pass
   drawCursorLayer();   // GAL draws the cursor last, over everything (its own layer: crosshair.ts)
+  minimapFrame(force !== false);   // ours: the bird's-eye view's frame, and its picture after a change (minimap.ts)
 }
 
 
@@ -205,7 +261,7 @@ export function applyView() {
   // Everything on the overlay is sized in screen pixels, so a zoom or fit
   // must redraw peers too (they otherwise keep the previous scale until the
   // next presence message).
-  drawComments(); drawSelection(); drawPeers(E.peerState); refreshCrosshair(); refreshPreview();
+  drawComments(); drawSelection(false); drawPeers(E.peerState); refreshCrosshair(); refreshPreview(); updateScrollbars();
   requestRepaint();
   if (E.presenting) sendPresence(null);
 }
@@ -268,25 +324,40 @@ export function zoomStep(zoomIn: boolean, cx?: number, cy?: number) {
 }
 
 export function fitBox(box: number[], margin?: number) {
+  // a design box: as the flipped or turned view draws it (the box round its corners)
+  if (viewTurn()) {
+    const c = [docToView(box[0], box[1]), docToView(box[0] + box[2], box[1]), docToView(box[0], box[1] + box[3]), docToView(box[0] + box[2], box[1] + box[3])];
+    const x0 = Math.min(...c.map((p) => p[0])), y0 = Math.min(...c.map((p) => p[1]));
+    box = [x0, y0, Math.max(...c.map((p) => p[0])) - x0, Math.max(...c.map((p) => p[1])) - y0];
+  }
+  fitViewBox(box, margin);
+}
+/** fitBox for a box already in view mm (as drawn). */
+export function fitViewBox(box: number[], margin?: number) {
   if (E.zoomAnim) { cancelAnimationFrame(E.zoomAnim.raf); E.zoomAnim = null; }
   const sw = stage.clientWidth, sh = stage.clientHeight;
   if (!sw || !sh) { setTimeout(fitView, 100); return; }
   world.style.width = sw + "px";
   const ppm = sw / mmW();                       // px per mm at zoom 1
   const [bx, by, bw, bh] = box;
-  // a fit may go below the manual zoom-out limit (a very large board still has to fit), never above the zoom-in one
-  E.zoom = Math.min(zoomLimits()[1], Math.max(1e-4, Math.min(sw / (bw * ppm), sh / (bh * ppm)) * (margin || 1)));
+  // ZoomToFit goes through VIEW::SetScale, which clamps to the view's scale limits like every other zoom
+  const [zlo, zhi] = zoomLimits();
+  E.zoom = Math.min(zhi, Math.max(zlo, Math.min(sw / (bw * ppm), sh / (bh * ppm)) * (margin || 1)));
   E.panX = sw / 2 - ((bx - mmX0()) + bw / 2) * ppm * E.zoom;
   E.panY = sh / 2 - ((by - mmY0()) + bh / 2) * ppm * E.zoom;
   E.lastStageW = sw; E.lastStageH = sh;   // the resize observer must not rescale pans computed at this size
   applyView();
 }
 
-/** The zoom range as E.zoom values: KiCad's zoom-factor range for the editor (include/zoom_defines.h, 0.05–100 / 0.13–300). */
+/**
+ * The zoom range as E.zoom values: the view's scale limits (VIEW::SetScaleLimits from sch_draw_panel.cpp:73 /
+ * pcb_draw_panel_gal.cpp:250, include/zoom_defines.h ZOOM_MIN/MAX_LIMIT_EESCHEMA 0.01–100, _PCBNEW 0.1–50000), which
+ * differ from the zoom list's ends.
+ */
 export function zoomLimits() {
   const ppm = stage.clientWidth / mmW(); if (!(ppm > 0)) return [0.2, 400];
   const z1 = Number(KiCadCanvas.PX_PER_MM_ZOOM1) || 3.58;   // css px per mm at KiCad zoom factor 1
-  const [lo, hi] = isSch() ? [0.05, 100] : [0.13, 300];
+  const [lo, hi] = isSch() ? [0.01, 100] : [0.1, 50000];
   return [(lo * z1) / ppm, (hi * z1) / ppm];
 }
 
@@ -294,7 +365,7 @@ export function zoomBy(factor: number, cx?: number, cy?: number) {
   E.viewTouched = true;
   if (cx === undefined) { cx = stage.clientWidth / 2; cy = stage.clientHeight / 2; }
   const [lo, hi] = zoomLimits();
-  const next = Math.min(Math.max(hi, E.zoom), Math.max(Math.min(lo, E.zoom), E.zoom * factor));   // a view outside the range (a fit) can still zoom back in
+  const next = Math.min(hi, Math.max(lo, E.zoom * factor));   // VIEW::SetScale clamps to m_minScale / m_maxScale
   E.panX = cx! - (cx! - E.panX) * (next / E.zoom);
   E.panY = cy! - (cy! - E.panY) * (next / E.zoom);
   E.zoom = next; breakFollow(); applyView();
@@ -304,13 +375,64 @@ export function zoomBy(factor: number, cx?: number, cy?: number) {
 }
 
 
+/**
+ * EDA_DRAW_FRAME::FocusOnLocation( aPos ) (common/eda_draw_frame.cpp:1114-1158): the view is centred on the point
+ * only when it lies off the viewport or within 10 % (of the viewport's width) of its edge, or behind one of the open
+ * dialogs or within 10 % of it; then VIEW::SetCenter( aPos, dialog rectangles ) puts it in the middle of the largest
+ * part of the canvas the dialogs leave free.  The zoom never changes.  The crosshair always goes to the point
+ * (SetCrossHairCursorPosition).
+ */
+export function focusOnLocation(x: number, y: number): void {
+  const s = stage.getBoundingClientRect();
+  if (s.width > 0) {
+    const v = docToView(x, y), w = world.getBoundingClientRect(), p: [number, number] = [w.left - s.left + ((v[0] - mmX0()) / mmW()) * w.width, w.top - s.top + ((v[1] - mmY0()) / mmH()) * w.height];
+    const to = focusScreenPoint(p, { w: s.width, h: s.height }, openDialogRects().map((r) => ({ x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height })));
+    if (to) { E.viewTouched = true; E.panX += to[0] - p[0]; E.panY += to[1] - p[1]; applyView(); }
+  }
+  setCrossHairCursorPosition(x, y);
+}
+/** findDialogs(): the dialogs open over the frame (their screen rectangles). */
+export function openDialogRects(): DOMRect[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(".kd-dialog")).filter((d) => d.offsetParent !== null).map((d) => d.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+}
+/** VIEW_CONTROLS::SetCrossHairCursorPosition: the crosshair (and the status bar's X / Y) at a design point. */
+export function setCrossHairCursorPosition(x: number, y: number): void {
+  E.lastCursorMm = [x, y]; placeCrosshair([x, y], [x, y]); store.slice("viewport", { cursor: [x, y] });
+}
+
+/** Flip Board View is on: the canvas draws the board mirrored in X about its centre (KiCadCanvas.flipCentre). */
+export function viewFlipped(): boolean { return !isSch() && !!E.kdoc && !!(E.renderOpts && E.renderOpts.flip); }
+/** Document x <-> x as drawn in a flipped (not turned) view; kept for the callers that only move along X. */
+export function flipMmX(x: number): number { return viewFlipped() ? (KiCadCanvas.unflipX as (d: unknown, x: number) => number)(E.kdoc, x) : x; }
+/** A client point as a document point (the pointer, a screen corner): the view's flip and turn undone. */
 export function worldMm(ev: { clientX: number; clientY: number }): [number, number] {
   const r = world.getBoundingClientRect();
-  return [mmX0() + ((ev.clientX - r.left) / r.width) * mmW(), mmY0() + ((ev.clientY - r.top) / r.height) * mmH()];
+  // the pointer in document coordinates: the flipped view's mirror (and our turn) is undone, as KiCad's view transform does
+  return viewToDoc(mmX0() + ((ev.clientX - r.left) / r.width) * mmW(), mmY0() + ((ev.clientY - r.top) / r.height) * mmH());
+}
+/** A document point as a client point (docToView, then the world's placement on screen). */
+export function clientOfMm(x: number, y: number): [number, number] {
+  const v = docToView(x, y), r = world.getBoundingClientRect();
+  return [r.left + ((v[0] - mmX0()) / mmW()) * r.width, r.top + ((v[1] - mmY0()) / mmH()) * r.height];
+}
+/** The four corners of a client rectangle as document points (a turned view makes it a turned quad). */
+export function clientRectDocQuad(r: { left: number; top: number; right: number; bottom: number }): [number, number][] {
+  return [worldMm({ clientX: r.left, clientY: r.top }), worldMm({ clientX: r.right, clientY: r.top }), worldMm({ clientX: r.right, clientY: r.bottom }), worldMm({ clientX: r.left, clientY: r.bottom })];
 }
 
 export function pxPerMm() { const r = world.getBoundingClientRect(); return r.width > 0 ? r.width / mmW() : 4; }
 
+/**
+ * The visible rectangle in document coordinates (nm): VIEW::GetViewport, whose world box is unmirrored in a flipped
+ * board view (the mirror is part of the view matrix).  What peers are told and follow.
+ */
+export function visibleRectDocNm() {
+  const r = visibleRectNm(); if (!r || !viewTurn()) return r;
+  // the same width and height about the view centre's document point: a follower sees the same area, turned or not
+  const c = viewToDoc((r[0] + r[2] / 2) / E.IU, (r[1] + r[3] / 2) / E.IU);
+  const w = viewRotation() % 180 !== 0 && Math.abs(Math.abs(viewRotation()) - 90) < 1e-6 ? [r[3], r[2]] : [r[2], r[3]];
+  return [Math.round(c[0] * E.IU - w[0] / 2), Math.round(c[1] * E.IU - w[1] / 2), w[0], w[1]];
+}
 export function visibleRectNm() {
   const wr = world.getBoundingClientRect(), sr = stage.getBoundingClientRect();
   if (wr.width <= 0) return null;
@@ -341,9 +463,9 @@ function peerPaintIds(doc: KDoc) {
       if (!omit?.has(owner) && doc.items.has(owner)) into.add(key);
     }
   };
-  for (const peer of Object.values(E.peerState) as PeerEntry[]) {
+  for (const [cid, peer] of Object.entries(E.peerState) as [string, PeerEntry][]) {
     const st = peer.state;
-    if (!st) continue;
+    if (!st || !drawsSession(cid, E.peerState)) continue;   // a stale background tab of somebody looking from another (peer-groups.ts)
     const dragAdded = new Set(Array.isArray(st.dragAdded) ? st.dragAdded : []);
     add(st.selection, st.ai ? highlight : selected, dragAdded);
     add(st.selectionParts, selected, dragAdded);
@@ -370,11 +492,11 @@ function peerPaintIds(doc: KDoc) {
 /** A peer's pointer as the pointer layer draws it, or null when the peer has not said where it is. */
 function peerCursorSpec(cid: string, p: PeerEntry): PeerCursorSpec | null {
   const st = p.state || {};
-  if (!Array.isArray(st.cursor)) return null;
+  if (!Array.isArray(st.cursor) || !drawsSession(cid, E.peerState)) return null;
   const ai = st.ai && typeof st.ai === "object" ? st.ai : null;
   const note = ai && typeof ai.note === "string" ? ai.note.trim().slice(0, 140) : "";
   const say = typeof st.say === "string" ? st.say.trim().slice(0, 200) : "";
-  return { cid, name: peerName(p), color: (p.user && p.user.color) || "#4477ee", note, say, following: E.followPeer === cid, at: [st.cursor[0] / E.IU, st.cursor[1] / E.IU], ts: typeof st.ts === "number" ? st.ts : 0 };
+  return { cid, name: peerName(p), color: personColor(cid, E.peerState), note, say, activity: peerActivityText(st), away: st.away === true, following: E.followPeer === cid, at: docToView(st.cursor[0] / E.IU, st.cursor[1] / E.IU), ts: typeof st.ts === "number" ? st.ts : 0 };
 }
 
 /** Only pointers moved: move them, and leave the rest of the peer overlay (and the canvas) alone. */
@@ -390,7 +512,8 @@ export function drawPeers(peers: Record<string, PeerEntry>) {
   const ghosts: PeerGhost[] = [], cursorSpecs: PeerCursorSpec[] = [];
   initPeerCursors(peersG, pxPerMm, (cid) => { followAction(E.followPeer === cid && E.followCursor ? null : cid, true); drawPeers(E.peerState); });
   for (const [cid, p] of Object.entries(peers)) {
-    const st = p.state || {}, color = (p.user && p.user.color) || "#4477ee";
+    if (!drawsSession(cid, peers)) continue;
+    const st = p.state || {}, color = personColor(cid, peers);
     // Items the peer is dragging: `at[i]` is where they hold selection[i]; a displacement from our copy's own
     // anchor is a live drag, drawn by drawCanvas as a ghost (one render per distinct offset).
     if (E.kdoc && Array.isArray(st.at) && Array.isArray(st.selection)) {
@@ -416,7 +539,8 @@ export function drawPeers(peers: Record<string, PeerEntry>) {
     }
     for (const g of st.ghost || []) {
       const line = document.createElementNS(NS, "line");
-      line.setAttribute("x1", mm(g[0])); line.setAttribute("y1", mm(g[1])); line.setAttribute("x2", mm(g[2])); line.setAttribute("y2", mm(g[3]));
+      const ga = docToView(mm(g[0]), mm(g[1])), gb = docToView(mm(g[2]), mm(g[3]));   // drawn where the flipped or turned view shows that place
+      line.setAttribute("x1", ga[0]); line.setAttribute("y1", ga[1]); line.setAttribute("x2", gb[0]); line.setAttribute("y2", gb[1]);
       line.setAttribute("stroke", color); line.setAttribute("stroke-opacity", "0.55");
       line.setAttribute("stroke-width", Math.max(mm(g[4] || 0), 2 / s)); line.setAttribute("stroke-linecap", "round");
       peersG.appendChild(line);

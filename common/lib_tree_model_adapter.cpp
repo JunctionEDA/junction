@@ -20,13 +20,22 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <core/kicad_algo.h>
 #include <eda_base_frame.h>
 #include <eda_pattern_match.h>
 #include <kiface_base.h>
 #include <kiplatform/ui.h>
 #include <lib_tree_model_adapter.h>
+#include <libraries/library_manager.h>
+#include <mdw/client/mdw_baseline_design.h>
+#include <mdw/client/mdw_library.h>
+#include <mdw/client/mdw_library_sources.h>
+#include <mdw/client/mdw_source.h>
+#include <pgm_base.h>
 #include <project/project_file.h>
 #include <settings/app_settings.h>
+#include <widgets/mdw_member_index.h>
+#include <widgets/mdw_part_state.h>
 #include <widgets/ui_common.h>
 #include <widgets/wx_dataviewctrl.h>
 #include <wx/tokenzr.h>
@@ -34,6 +43,10 @@
 #include <wx/settings.h>
 #include <wx/dc.h>
 #include <wx/log.h>
+#include <wx/time.h>
+#include <wx/timer.h>
+#include <math/util.h>
+#include <cmath>
 #include <string_utils.h>
 
 
@@ -117,6 +130,50 @@ public:
 
         aRect.Deflate( 1 );
 
+        wxString text = m_text;
+
+        bool   busyRow = false;
+        wxFont oldFont = dc->GetFont();
+        wxColour oldText = dc->GetTextForeground();
+
+        // A tag in front of the name says where the part comes from (see GetValue)
+        if( text.StartsWith( wxS( "\x1F" ) ) )
+        {
+            wxString origin = text.Mid( 1 ).BeforeFirst( '\x1F' );
+            bool     selected = ( aState & wxDATAVIEW_CELL_SELECTED ) != 0;
+            int      used = 0;
+
+            text = text.Mid( 1 ).AfterFirst( '\x1F' );
+
+            // A source group still searching, and its "Searching..." row (web chooser's spinner)
+            if( origin == LIB_TREE_MODEL_ADAPTER::BusyGroupOrigin() )
+            {
+                used = drawSpinner( dc, aRect, 0, selected );
+            }
+            else if( origin == LIB_TREE_MODEL_ADAPTER::BusyRowOrigin() )
+            {
+                used = drawSpinner( dc, aRect, drawOriginTag( dc, aRect, wxEmptyString, selected, false ), selected );
+                busyRow = true;
+            }
+            else
+            {
+                used = drawOriginTag( dc, aRect, origin, selected );
+            }
+
+            aRect.x += used;
+            aRect.width -= used;
+        }
+
+        if( busyRow )
+        {
+            wxFont italic = oldFont;
+            italic.MakeItalic();
+            dc->SetFont( italic );
+
+            if( !( aState & wxDATAVIEW_CELL_SELECTED ) )
+                dc->SetTextForeground( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+        }
+
 #ifdef __WXOSX__
         // We should be able to pass wxDATAVIEW_CELL_SELECTED into RenderText() and have it do
         // the right thing -- but it picks wxSYS_COLOUR_HIGHLIGHTTEXT on MacOS (instead
@@ -124,14 +181,150 @@ public:
         if( aState & wxDATAVIEW_CELL_SELECTED )
             dc->SetTextForeground( wxSystemSettings::GetColour( wxSYS_COLOUR_LISTBOXHIGHLIGHTTEXT ) );
 
-        RenderText( m_text, 0, aRect, dc, 0 );
+        RenderText( text, 0, aRect, dc, 0 );
 #else
-        RenderText( m_text, 0, aRect, dc, aState );
+        RenderText( text, 0, aRect, dc, aState );
 #endif
+        dc->SetFont( oldFont );
+        dc->SetTextForeground( oldText );
         return true;
     }
 
 private:
+    /**
+     * A spinning arc, as the web chooser shows while a source is searching.  The tree redraws
+     * itself while a source group is busy (LIB_TREE_MODEL_ADAPTER's busy timer) to turn it.
+     *
+     * @param aSlot the width to centre it in (an origin tag's, gap included), or 0 for its own.
+     * @return the width it takes, gap included.
+     */
+    int drawSpinner( wxDC* aDC, const wxRect& aRect, int aSlot, bool aSelected )
+    {
+        int gap = aDC->GetTextExtent( wxS( "M" ) ).x / 2;
+        int d = std::max( 8, std::min( aRect.height - 2, aDC->GetTextExtent( wxS( "M" ) ).y * 3 / 4 ) );
+        int slot = aSlot > 0 ? aSlot : d + gap;
+        int cx = aRect.x + ( slot - gap ) / 2;
+        int cy = aRect.y + aRect.height / 2;
+        double r = d / 2.0;
+
+        wxColour colour = aSelected ? wxSystemSettings::GetColour( wxSYS_COLOUR_LISTBOXHIGHLIGHTTEXT )
+                                    : wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT );
+
+        // A full turn every 0.9 s, three quarters of the ring drawn
+        double start = 2.0 * M_PI * double( wxGetLocalTimeMillis().GetValue() % 900 ) / 900.0;
+        const int steps = 24;
+        wxPoint   pts[steps + 1];
+
+        for( int i = 0; i <= steps; ++i )
+        {
+            double a = start + 1.5 * M_PI * i / steps;
+            pts[i] = wxPoint( cx + KiROUND( r * std::cos( a ) ), cy + KiROUND( r * std::sin( a ) ) );
+        }
+
+        aDC->SetBrush( *wxTRANSPARENT_BRUSH );
+        aDC->SetPen( wxPen( colour, std::max( 1, d / 6 ) ) );
+        aDC->DrawLines( steps + 1, pts );
+
+        return slot;
+    }
+
+    /**
+     * Draw the origin tag of the web chooser (chooser.ts ORIGINS): a vendor's colored tag with
+     * white text, or an outlined grey one for KiCad's, the project's and database libraries.
+     * All tags are as wide as the widest label so the names line up.
+     *
+     * @return the width it takes, gap included.
+     */
+    int drawOriginTag( wxDC* aDC, const wxRect& aRect, const wxString& aOrigin, bool aSelected,
+                       bool aDraw = true )
+    {
+        struct TAG
+        {
+            const wxChar* key;
+            const wxChar* label;
+            wxColour      colour;
+        };
+
+        static const TAG tags[] = {
+            { wxS( "lcsc" ),     wxS( "LCSC" ),     wxColour( 0x0b, 0x72, 0xc9 ) },
+            { wxS( "mouser" ),   wxS( "Mouser" ),   wxColour( 0x1d, 0x3f, 0x8f ) },
+            { wxS( "digikey" ),  wxS( "DigiKey" ),  wxColour( 0xc8, 0x10, 0x2e ) },
+            { wxS( "farnell" ),  wxS( "Farnell" ),  wxColour( 0xe0, 0x65, 0x0f ) },
+            { wxS( "official" ), wxS( "KiCad" ),    wxNullColour },
+            { wxS( "project" ),  wxS( "Project" ),  wxNullColour },
+            { wxS( "dblib" ),    wxS( "Database" ), wxNullColour },
+        };
+
+        wxString label = aOrigin;
+        wxColour fill;
+
+        for( const TAG& tag : tags )
+        {
+            if( aOrigin == tag.key )
+            {
+                label = tag.label;
+                fill = tag.colour;
+                break;
+            }
+        }
+
+        if( label == aOrigin && !label.IsEmpty() )
+            label = label.Left( 1 ).Upper() + label.Mid( 1 );
+
+        wxFont font = GetOwner() && GetOwner()->GetOwner() ? GetOwner()->GetOwner()->GetFont()
+                                                           : aDC->GetFont();
+        font.SetFractionalPointSize( font.GetFractionalPointSize() * 0.78 );
+        font.MakeBold();
+
+        wxFont oldFont = aDC->GetFont();
+        aDC->SetFont( font );
+
+        int    width = 0;
+        wxSize extent;
+
+        for( const TAG& tag : tags )
+            width = std::max( width, aDC->GetTextExtent( tag.label ).x );
+
+        extent = aDC->GetTextExtent( label );
+        width = std::max( width, extent.x ) + aDC->GetTextExtent( wxS( "MM" ) ).x / 2;
+
+        int    height = std::min( aRect.height, extent.y + 2 );
+        wxRect box( aRect.x, aRect.y + ( aRect.height - height ) / 2, width, height );
+
+        // Only the room a tag takes (a busy row's spinner sits in the same slot)
+        if( !aDraw )
+        {
+            aDC->SetFont( oldFont );
+            return width + aDC->GetTextExtent( wxS( "M" ) ).x / 2;
+        }
+
+        wxColour text;
+
+        if( fill.IsOk() )
+        {
+            aDC->SetBrush( wxBrush( fill ) );
+            aDC->SetPen( aSelected ? wxPen( *wxWHITE ) : wxPen( fill ) );
+            text = *wxWHITE;
+        }
+        else
+        {
+            text = aSelected ? wxSystemSettings::GetColour( wxSYS_COLOUR_LISTBOXHIGHLIGHTTEXT )
+                             : wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT );
+            aDC->SetBrush( *wxTRANSPARENT_BRUSH );
+            aDC->SetPen( wxPen( text ) );
+        }
+
+        aDC->DrawRoundedRectangle( box, std::max( 2, height / 5 ) );
+
+        wxColour oldText = aDC->GetTextForeground();
+        aDC->SetTextForeground( text );
+        aDC->DrawText( label, box.x + ( box.width - extent.x ) / 2, box.y + ( box.height - extent.y ) / 2 );
+        aDC->SetTextForeground( oldText );
+        aDC->SetFont( oldFont );
+
+        return width + aDC->GetTextExtent( wxS( "M" ) ).x / 2;
+    }
+
     bool     m_canvasItem;
     wxString m_text;
 };
@@ -171,8 +364,28 @@ LIB_TREE_MODEL_ADAPTER::LIB_TREE_MODEL_ADAPTER( EDA_BASE_FRAME* aParent, const w
 }
 
 
+/// Redraws the tree while a source group searches, so its spinners turn
+class LIB_TREE_MODEL_ADAPTER::BUSY_TIMER : public wxTimer
+{
+public:
+    explicit BUSY_TIMER( LIB_TREE_MODEL_ADAPTER& aAdapter ) : m_adapter( aAdapter ) {}
+
+    void Notify() override
+    {
+        if( m_adapter.m_widget )
+            m_adapter.m_widget->Refresh( false );
+    }
+
+private:
+    LIB_TREE_MODEL_ADAPTER& m_adapter;
+};
+
+
 LIB_TREE_MODEL_ADAPTER::~LIB_TREE_MODEL_ADAPTER()
-{}
+{
+    if( m_busyTimer )
+        m_busyTimer->Stop();
+}
 
 
 LIB_TREE_MODEL_ADAPTER::ResetTreeView::ResetTreeView( LIB_TREE_MODEL_ADAPTER& aAdapter ) :
@@ -319,6 +532,91 @@ LIB_TREE_NODE_LIBRARY& LIB_TREE_MODEL_ADAPTER::DoAddLibrary( const wxString& aNo
 void LIB_TREE_MODEL_ADAPTER::RemoveGroup( bool aRecentGroup, bool aPlacedGroup )
 {
     m_tree.RemoveGroup( aRecentGroup, aPlacedGroup );
+}
+
+
+LIB_TREE_NODE_LIBRARY& LIB_TREE_MODEL_ADAPTER::AddSourceGroup( const wxString& aName, const wxString& aDesc )
+{
+    LIB_TREE_NODE_LIBRARY& group = m_tree.AddLib( aName, aDesc );
+    group.m_IsSourceGroup = true;
+    return group;
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::SetSourceGroupItems( LIB_TREE_NODE_LIBRARY& aGroup, const wxString& aDesc,
+                                                  const std::vector<LIB_TREE_ITEM*>& aItems,
+                                                  const std::vector<wxString>& aOrigins, bool aBusy )
+{
+    // The rows of the old items are freed: nothing may stay selected on them
+    if( m_widget )
+        m_widget->UnselectAll();
+
+    ResetTreeView reset( *this );
+
+    aGroup.m_Desc = aDesc;
+    aGroup.m_Origin = aBusy ? BusyGroupOrigin() : wxString();
+    aGroup.m_Children.clear();
+
+    if( aBusy )
+    {
+        if( !m_busyTimer )
+            m_busyTimer = std::make_unique<BUSY_TIMER>( *this );
+
+        if( !m_busyTimer->IsRunning() )
+            m_busyTimer->Start( 75 );
+    }
+    else if( m_busyTimer )
+    {
+        m_busyTimer->Stop();
+    }
+
+    for( size_t i = 0; i < aItems.size(); ++i )
+    {
+        if( !aItems[i] )
+            continue;
+
+        LIB_TREE_NODE_ITEM& node = aGroup.AddItem( aItems[i] );
+
+        if( i < aOrigins.size() )
+            node.m_Origin = aOrigins[i];
+    }
+
+    // The order the source gave (best match first)
+    aGroup.AssignIntrinsicRanks( m_shownColumns, true );
+}
+
+
+wxString LIB_TREE_MODEL_ADAPTER::OriginOf( const LIB_TREE_NODE* aNode ) const
+{
+    if( !aNode || aNode->m_Type != LIB_TREE_NODE::TYPE::ITEM )
+        return wxEmptyString;
+
+    if( !aNode->m_Origin.IsEmpty() )
+        return aNode->m_Origin;
+
+    if( m_libOrigins.empty() )
+        return wxEmptyString;
+
+    auto it = m_libOrigins.find( wxString( aNode->m_LibId.GetLibNickname().wx_str() ) );
+    return it != m_libOrigins.end() ? it->second : wxString();
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::RefillGroup( LIB_TREE_NODE_LIBRARY&                               aGroup,
+                                          const std::function<void( LIB_TREE_NODE_LIBRARY& )>& aFill )
+{
+    wxCHECK( aGroup.m_IsExternalResultsGroup, /* void */ );
+
+    // The selection may be a row about to be deleted; see UpdateSearchString
+    m_widget->UnselectAll();
+
+    ResetTreeView reset( *this );
+
+    aGroup.m_Children.clear();
+    aFill( aGroup );
+    aGroup.AssignIntrinsicRanks( m_shownColumns );
+    aGroup.UpdateScore( {}, m_filter );
+    aGroup.SortNodes( m_sort_mode == BEST_MATCH );
 }
 
 
@@ -520,8 +818,13 @@ wxDataViewColumn* LIB_TREE_MODEL_ADAPTER::doAddColumn( const wxString& aHeader, 
 
     int index = (int) m_columns.size();
 
-    wxDataViewColumn* col = new wxDataViewColumn( translatedHeader, new LIB_TREE_RENDERER(), index,
-                                                  m_colWidths[aHeader], wxALIGN_NOT,
+    LIB_TREE_RENDERER* renderer = new LIB_TREE_RENDERER();
+
+    // A clipped state reads by its start, as "Pending R..."
+    if( aHeader == _HKI( "Lifecycle" ) )
+        renderer->EnableEllipsize( wxELLIPSIZE_END );
+
+    wxDataViewColumn* col = new wxDataViewColumn( translatedHeader, renderer, index, m_colWidths[aHeader], wxALIGN_NOT,
                                                   wxDATAVIEW_CELL_INERT | (int) wxDATAVIEW_COL_RESIZABLE );
     m_widget->AppendColumn( col );
 
@@ -537,12 +840,480 @@ wxDataViewColumn* LIB_TREE_MODEL_ADAPTER::doAddColumn( const wxString& aHeader, 
 
 void LIB_TREE_MODEL_ADAPTER::addColumnIfNecessary( const wxString& aHeader )
 {
-    if( m_colNameMap.count( aHeader ) )
-        return;
+    // A column shown from the settings is created before its data is offered, yet must stay pickable once hidden
+    if( !alg::contains( m_availableColumns, aHeader ) )
+        m_availableColumns.emplace_back( aHeader );
 
     // Columns will be created later
-    m_colNameMap[aHeader] = nullptr;
-    m_availableColumns.emplace_back( aHeader );
+    if( !m_colNameMap.count( aHeader ) )
+        m_colNameMap[aHeader] = nullptr;
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::offerColumn( const wxString& aHeader, const wxString& aAfter )
+{
+    if( !alg::contains( m_cfg.offered_columns, aHeader ) )
+    {
+        m_cfg.offered_columns.push_back( aHeader );
+
+        if( !alg::contains( m_shownColumns, aHeader ) )
+        {
+            std::vector<wxString> shown = m_shownColumns;
+            auto                  after = std::find( shown.begin(), shown.end(), aAfter );
+
+            // Appended last, a new column starts off-screen in a narrow tree pane
+            shown.insert( after == shown.end() ? shown.end() : after + 1, aHeader );
+            SetShownColumns( shown );
+        }
+    }
+
+    auto after = std::find( m_shownColumns.begin(), m_shownColumns.end(), aAfter );
+
+    // Each tree fits again while the saved width is still the last fit's, so only a width the user set sticks
+    if( !m_armedFits.contains( aHeader ) && isAutoWidth( aHeader ) && after != m_shownColumns.end()
+        && after + 1 != m_shownColumns.end() && *( after + 1 ) == aHeader )
+    {
+        m_armedFits.insert( aHeader );
+        m_fitOffered = std::make_pair( aHeader, aAfter );
+    }
+}
+
+
+bool LIB_TREE_MODEL_ADAPTER::isAutoWidth( const wxString& aHeader ) const
+{
+    auto saved = m_cfg.column_widths.find( aHeader );
+
+    if( saved == m_cfg.column_widths.end() )
+        return true;
+
+    if( auto fitted = m_cfg.auto_widths.find( aHeader ); fitted != m_cfg.auto_widths.end() )
+        return saved->second == fitted->second;
+
+    // Builds before the record fitted Lifecycle without keeping it, where any other saved width is the user's
+    return aHeader == _HKI( "Lifecycle" );
+}
+
+
+bool LIB_TREE_MODEL_ADAPTER::mayNarrow( const wxString& aHeader, const wxString& aAfter ) const
+{
+    // A column offered for the first time ever would start out of sight behind any saved width
+    return isAutoWidth( aAfter )
+           || ( !m_cfg.column_widths.contains( aHeader ) && !m_cfg.auto_widths.contains( aHeader ) );
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::FitOfferedColumn()
+{
+    // Only a tree on screen has the width its pane gives it
+    if( !m_widget || !m_widget->IsShownOnScreen() )
+        return;
+
+    if( m_fitOffered )
+    {
+        const auto [header, after] = *std::exchange( m_fitOffered, std::nullopt );
+        m_autoFit = AUTO_FIT{ header, after, 0, 0, mayNarrow( header, after ) };
+        m_cellsChanged = false;
+    }
+    else if( !m_autoFit || !std::exchange( m_cellsChanged, false ) )
+    {
+        return;
+    }
+
+    auto before = m_colNameMap.find( m_autoFit->after );
+    auto offered = m_colNameMap.find( m_autoFit->header );
+
+    if( before == m_colNameMap.end() || offered == m_colNameMap.end() || !before->second || !offered->second )
+    {
+        m_autoFit.reset();
+        return;
+    }
+
+    wxDataViewColumn* beforeCol = before->second;
+    wxDataViewColumn* offeredCol = offered->second;
+
+    auto shownWidth = [&]( const wxString& aHeader, const wxDataViewColumn* aColumn )
+    {
+        return KIPLATFORM::UI::GetColumnWidth( aColumn ) - redrawNudge( aHeader );
+    };
+
+    if( m_autoFit->width != 0
+        && ( shownWidth( m_autoFit->header, offeredCol ) != m_autoFit->width
+             || shownWidth( m_autoFit->after, beforeCol ) != m_autoFit->afterWidth ) )
+    {
+        // The fit follows states as they land until the user sizes either column
+        m_autoFit.reset();
+        return;
+    }
+
+    // Recently Used and Already Placed can bring in a scrollbar after the fit, which must not clip the column
+    const int           scrollbar = wxSystemSettings::GetMetric( wxSYS_VSCROLL_X, m_widget );
+    const int           shownAfter = shownWidth( m_autoFit->after, beforeCol );
+    const FITTED_WIDTHS fitted = FitWidths( m_widget->GetClientSize().x, scrollbar, widestCell( m_autoFit->header ),
+                                            offeredCol->GetMinWidth(), shownAfter, beforeCol->GetMinWidth(),
+                                            m_autoFit->narrowAfter );
+
+    m_colWidths[m_autoFit->header] = fitted.offered;
+    m_cfg.auto_widths[m_autoFit->header] = fitted.offered;
+    offeredCol->SetWidth( fitted.offered + redrawNudge( m_autoFit->header ) );
+
+    if( m_autoFit->narrowAfter )
+    {
+        if( fitted.after != shownAfter )
+        {
+            m_colWidths[m_autoFit->after] = fitted.after;
+            beforeCol->SetWidth( fitted.after + redrawNudge( m_autoFit->after ) );
+        }
+
+        // Once saved, a default width the fit left alone would otherwise read as the user's
+        m_cfg.auto_widths[m_autoFit->after] = fitted.after;
+    }
+
+    m_autoFit->width = fitted.offered;
+    m_autoFit->afterWidth = fitted.after;
+}
+
+
+LIB_TREE_MODEL_ADAPTER::FITTED_WIDTHS LIB_TREE_MODEL_ADAPTER::FitWidths( int aClient, int aScrollbar, int aWidest,
+                                                                         int aOfferedMin, int aAfter, int aAfterMin,
+                                                                         bool aNarrowAfter )
+{
+    const int room = aClient - aScrollbar;
+
+    // A long state may take more than half the pane, but names stay readable in the third left to them
+    const int     keep = std::max( aAfterMin, room / 3 );
+    FITTED_WIDTHS fitted;
+
+    fitted.offered = std::max( aOfferedMin, std::min( aWidest, room - keep ) );
+    fitted.after = aAfter;
+
+    // A default Item column alone fills a narrow pane, which pushes the column after it out of sight
+    if( aNarrowAfter && room - fitted.offered < aAfter )
+        fitted.after = std::max( aAfterMin, room - fitted.offered );
+
+    return fitted;
+}
+
+
+int LIB_TREE_MODEL_ADAPTER::cellWidth( const wxString& aText ) const
+{
+    // Errs wide of any platform's cell padding, so an ellipsized state always gets its tooltip
+    return KIUI::GetTextSize( aText, m_widget ).x + m_widget->FromDIP( 16 );
+}
+
+
+wxString LIB_TREE_MODEL_ADAPTER::cellText( const wxString& aField )
+{
+    // As GetValue draws it
+    wxString text = UnescapeString( aField );
+    text.Replace( wxS( "\n" ), wxS( " " ) );
+    return text;
+}
+
+
+int LIB_TREE_MODEL_ADAPTER::widestCell( const wxString& aHeader ) const
+{
+    // Cells repeat a handful of states, so each distinct text is measured once
+    std::set<wxString> texts;
+
+    for( const std::unique_ptr<LIB_TREE_NODE>& lib : m_tree.m_Children )
+    {
+        for( const std::unique_ptr<LIB_TREE_NODE>& node : lib->m_Children )
+            texts.insert( fieldText( *node, aHeader ) );
+    }
+
+    int widest = 0;
+
+    for( const wxString& text : texts )
+    {
+        if( !text.IsEmpty() )
+            widest = std::max( widest, cellWidth( cellText( text ) ) );
+    }
+
+    return widest;
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::RefreshLifecycle()
+{
+    for( std::unique_ptr<LIB_TREE_NODE>& lib : m_tree.m_Children )
+        RefreshLifecycle( static_cast<LIB_TREE_NODE_LIBRARY&>( *lib ) );
+}
+
+
+std::optional<MDW_LIBRARY_TYPE> LIB_TREE_MODEL_ADAPTER::libraryType()
+{
+    switch( getLibType() )
+    {
+    case PROJECT::LIB_TYPE_T::SYMBOL_LIB:    return MDW_LIBRARY_TYPE::SYMBOL;
+    case PROJECT::LIB_TYPE_T::FOOTPRINT_LIB: return MDW_LIBRARY_TYPE::FOOTPRINT;
+    default:                                 return std::nullopt;
+    }
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::RefreshLifecycle( LIB_TREE_NODE_LIBRARY& aLibNode )
+{
+    std::optional<MDW_LIBRARY_TYPE> type = libraryType();
+
+    if( !type )
+        return;
+
+    const LIBRARY_TABLE_TYPE tableType =
+            *type == MDW_LIBRARY_TYPE::SYMBOL ? LIBRARY_TABLE_TYPE::SYMBOL : LIBRARY_TABLE_TYPE::FOOTPRINT;
+
+    if( std::optional<LIBRARY_TABLE_ROW*> row = Pgm().GetLibraryManager().GetRow( tableType, aLibNode.m_Name ) )
+        showLifecycle( aLibNode, *type, **row );
+
+    showInGroups( aLibNode );
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::showInGroups( const LIB_TREE_NODE_LIBRARY& aLibNode )
+{
+    const wxString lifecycle = _HKI( "Lifecycle" );
+
+    for( std::unique_ptr<LIB_TREE_NODE>& group : m_tree.m_Children )
+    {
+        if( !group->m_IsRecentlyUsedGroup && !group->m_IsAlreadyPlacedGroup )
+            continue;
+
+        for( std::unique_ptr<LIB_TREE_NODE>& node : group->m_Children )
+        {
+            if( node->m_LibId.GetUniStringLibNickname() != aLibNode.m_Name )
+                continue;
+
+            auto item = std::ranges::find_if( aLibNode.m_Children,
+                                              [&]( const std::unique_ptr<LIB_TREE_NODE>& aItem )
+                                              {
+                                                  return aItem->m_LibId == node->m_LibId;
+                                              } );
+            const wxString* state = nullptr;
+
+            if( item != aLibNode.m_Children.end() )
+            {
+                if( auto field = ( *item )->m_Fields.find( lifecycle ); field != ( *item )->m_Fields.end() )
+                    state = &field->second;
+            }
+
+            setLifecycle( *node, state );
+        }
+    }
+}
+
+
+wxString LIB_TREE_MODEL_ADAPTER::lifecycleInfo( const LIB_ID& aLibId )
+{
+    std::optional<MDW_LIBRARY_TYPE> type = libraryType();
+
+    if( !type )
+        return wxEmptyString;
+
+    std::optional<MDW_PART_FACTS> facts = MDW_MEMBER_INDEX::Get().LatestFacts( *type, aLibId );
+
+    if( !facts )
+        return wxEmptyString;
+
+    return wxS( "<p><b>" ) + _( "Lifecycle" ) + wxS( ":</b> " ) + EscapeHTML( MdwPlacedStatusText( *facts ) )
+           + wxS( "</p>" );
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::FollowLifecycle()
+{
+    if( m_lifecycleListener || !libraryType() || !MDW_LIBRARY_SOURCES::TeamLibrariesEnabled() )
+        return;
+
+    m_lifecycleListener = MDW_MEMBER_INDEX::Get().Listen(
+            [this]( const MDW_MEMBER_CHANGES& aChanges )
+            {
+                RefreshLifecycle( aChanges );
+
+                if( m_widget )
+                {
+                    createMissingColumns();
+                    m_widget->Refresh();
+                }
+            } );
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::RefreshLifecycle( const MDW_MEMBER_CHANGES& aChanges )
+{
+    std::set<std::pair<wxString, wxString>> bound;
+    std::set<wxString>                      boundLocators;
+
+    for( const auto& [name, team] : m_teamLibs )
+    {
+        bound.insert( team );
+        boundLocators.insert( team.first );
+    }
+
+    auto unbound = [&]( const std::pair<wxString, wxString>& aLib )
+    {
+        return aLib.second.IsEmpty() ? !boundLocators.contains( aLib.first ) : !bound.contains( aLib );
+    };
+
+    // A plain row binds only when its source connects, which notifies all, or to a library another tree listed
+    // Walking every plain row on each listing would make a refetch quadratic
+    const bool mayBind = aChanges.all || std::ranges::any_of( aChanges.libraries, unbound );
+
+    for( std::unique_ptr<LIB_TREE_NODE>& lib : m_tree.m_Children )
+    {
+        auto team = m_teamLibs.find( lib->m_Name );
+
+        if( team == m_teamLibs.end() ? mayBind : aChanges.Has( team->second.first, team->second.second ) )
+            RefreshLifecycle( static_cast<LIB_TREE_NODE_LIBRARY&>( *lib ) );
+    }
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::UpdateItem( LIB_TREE_NODE_ITEM& aNode, LIB_TREE_ITEM* aItem )
+{
+    aNode.Update( aItem );
+
+    // The item's own Lifecycle field just replaced its source's state
+    if( LIB_TREE_NODE_LIBRARY* lib = dynamic_cast<LIB_TREE_NODE_LIBRARY*>( aNode.m_Parent ) )
+        RefreshLifecycle( *lib );
+
+    // The lifecycle pass rebuilds only parts whose state changed, and this one's text changed regardless
+    aNode.RebuildSearchTerms( m_shownColumns );
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::showLifecycle( LIB_TREE_NODE_LIBRARY& aLibNode, MDW_LIBRARY_TYPE aType,
+                                            const LIBRARY_TABLE_ROW& aRow )
+{
+    std::optional<MDW_TEAM_LIBRARY> binding = MdwTeamLibrary( aType, aRow );
+
+    if( binding )
+        m_teamLibs[aLibNode.m_Name] = { binding->source->Info().locator, binding->library_id };
+    else
+        m_teamLibs.erase( aLibNode.m_Name );
+
+    if( !binding || !binding->source->Has( MDW_CAPABILITY_GROUP::LIFECYCLE ) )
+    {
+        applyLifecycle( aLibNode, binding.has_value(), false, nullptr );
+        return;
+    }
+
+    std::map<wxString, wxString> states;
+
+    if( const std::map<wxString, MDW_MEMBER_ENTRY>* members = MDW_MEMBER_INDEX::Get().Members( *binding ) )
+    {
+        // Each call copies the source's capabilities
+        const MDW_CAPABILITIES capabilities = binding->source->Capabilities();
+
+        for( const auto& [name, entry] : *members )
+        {
+            states[name] = MDW_PART_STATE::TreeCell( MDW_MEMBER_INDEX::StateName( capabilities, entry.member.state ),
+                                                     entry.lock, false );
+        }
+
+        applyLifecycle( aLibNode, true, true, &states );
+    }
+    else
+    {
+        applyLifecycle( aLibNode, true, true, nullptr );
+    }
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::applyLifecycle( LIB_TREE_NODE_LIBRARY& aLibNode, bool aTeamRow, bool aHasLifecycle,
+                                             const std::map<wxString, wxString>* aStates )
+{
+    const wxString lifecycle = _HKI( "Lifecycle" );
+
+    bool wasManaged = m_lifecycleLibs.erase( aLibNode.m_Name );
+
+    // An unmanaged library's own Lifecycle field is user data
+    if( !aTeamRow && !wasManaged )
+        return;
+
+    if( aTeamRow && aHasLifecycle )
+    {
+        m_lifecycleLibs.insert( aLibNode.m_Name );
+
+        // Released and revising parts otherwise look the same until opened
+        addColumnIfNecessary( lifecycle );
+        offerColumn( lifecycle, wxT( "Item" ) );
+    }
+
+    // Only the source's state counts, so drop any state shown while managed or written into a part's file
+    for( std::unique_ptr<LIB_TREE_NODE>& node : aLibNode.m_Children )
+    {
+        const wxString* state = nullptr;
+
+        if( aTeamRow && aHasLifecycle && aStates )
+        {
+            if( auto it = aStates->find( node->m_LibId.GetUniStringLibItemName() ); it != aStates->end() )
+                state = &it->second;
+        }
+
+        setLifecycle( *node, state );
+    }
+}
+
+
+void LIB_TREE_MODEL_ADAPTER::setLifecycle( LIB_TREE_NODE& aNode, const wxString* aState )
+{
+    const wxString lifecycle = _HKI( "Lifecycle" );
+
+    auto field = aNode.m_Fields.find( lifecycle );
+    bool shown = field != aNode.m_Fields.end();
+
+    // A refresh mostly finds every state as it was, and rebuilding search terms is its main cost
+    if( aState ? shown && field->second == *aState : !shown )
+        return;
+
+    if( aState )
+        aNode.m_Fields[lifecycle] = *aState;
+    else
+        aNode.m_Fields.erase( field );
+
+    // Searching matches the shown fields, so it follows the states
+    aNode.RebuildSearchTerms( m_shownColumns );
+    m_cellsChanged = true;
+}
+
+
+wxString LIB_TREE_MODEL_ADAPTER::fieldText( const LIB_TREE_NODE& aNode, const wxString& aKey ) const
+{
+    auto field = aNode.m_Fields.find( aKey );
+
+    if( field == aNode.m_Fields.end() )
+        return wxEmptyString;
+
+    // Edits change with every keystroke, so they join a team part's state only as it is drawn
+    if( aKey == _HKI( "Lifecycle" ) && aNode.m_Parent && m_lifecycleLibs.contains( aNode.m_Parent->m_Name )
+        && isModified( aNode ) )
+    {
+        return MDW_PART_STATE::TreeCell( field->second, MDW_LOCK_INFO(), true );
+    }
+
+    return field->second;
+}
+
+
+wxString LIB_TREE_MODEL_ADAPTER::ClippedLifecycle( const wxDataViewItem& aItem, const wxDataViewColumn* aColumn ) const
+{
+    const wxString       lifecycle = _HKI( "Lifecycle" );
+    const LIB_TREE_NODE* node = aItem.IsOk() ? ToNode( aItem ) : nullptr;
+    auto                 column = m_colNameMap.find( lifecycle );
+
+    if( !node || !m_widget || column == m_colNameMap.end() || !aColumn || column->second != aColumn )
+        return wxEmptyString;
+
+    auto field = node->m_Fields.find( lifecycle );
+
+    if( field == node->m_Fields.end() || field->second.IsEmpty() )
+        return wxEmptyString;
+
+    wxString state = cellText( field->second );
+
+    if( cellWidth( state ) <= aColumn->GetWidth() )
+        return wxEmptyString;
+
+    return state;
 }
 
 
@@ -593,6 +1364,9 @@ int LIB_TREE_MODEL_ADAPTER::GetItemCount() const
 
     for( const std::unique_ptr<LIB_TREE_NODE>& lib: m_tree.m_Children )
     {
+        if( lib->m_IsExternalResultsGroup )
+            continue;
+
         if( m_filter )
         {
             for( const std::unique_ptr<LIB_TREE_NODE>& child : lib->m_Children )
@@ -613,6 +1387,24 @@ int LIB_TREE_MODEL_ADAPTER::GetItemCount() const
 
 wxDataViewItem LIB_TREE_MODEL_ADAPTER::FindItem( const LIB_ID& aLibId )
 {
+    // Source group items (vendor parts) sit in a group named for the source, not their nickname
+    if( IsSourceLibId( aLibId ) )
+    {
+        for( std::unique_ptr<LIB_TREE_NODE>& lib: m_tree.m_Children )
+        {
+            if( !lib->m_IsSourceGroup )
+                continue;
+
+            for( std::unique_ptr<LIB_TREE_NODE>& item: lib->m_Children )
+            {
+                if( item->m_LibId == aLibId )
+                    return ToItem( item.get() );
+            }
+        }
+
+        return wxDataViewItem();
+    }
+
     for( std::unique_ptr<LIB_TREE_NODE>& lib: m_tree.m_Children )
     {
         if( lib->m_Name != aLibId.GetLibNickname().wx_str() )
@@ -674,12 +1466,12 @@ void LIB_TREE_MODEL_ADAPTER::FinishTreeInitialization()
 
     for( ; idx < m_columns.size() - 1; idx++ )
     {
-        wxASSERT( m_colIdxMap.count( idx ) );
+        wxCHECK2( m_colIdxMap.count( idx ), continue );
 
         col    = m_columns[idx];
         header = m_colIdxMap[idx];
 
-        wxASSERT( m_colWidths.count( header ) );
+        wxCHECK2( m_colWidths.count( header ), continue );
 
         col->SetWidth( m_colWidths[header] );
         totalWidth += col->GetWidth();
@@ -699,7 +1491,7 @@ void LIB_TREE_MODEL_ADAPTER::RefreshTree()
     // user's scroll position (which re-attaching or deleting/re-inserting columns does).
     static int walk = 1;
 
-    wxASSERT( !m_columns.empty() );
+    wxCHECK( !m_columns.empty(), /* void */ );
 
     // Only use the widths read back if they are non-zero.
     // GTK returns the displayed width of the column, which is not calculated immediately
@@ -729,7 +1521,7 @@ void LIB_TREE_MODEL_ADAPTER::RefreshTree()
         if( colPtr == m_columns[0] || colPtr == nullptr )
             continue;
 
-        wxASSERT( m_colWidths.count( colName ) );
+        wxCHECK2( m_colWidths.count( colName ), continue );
 
         if( colName == first->first )
             m_redrawNudge[colName] = walk;
@@ -804,6 +1596,10 @@ void LIB_TREE_MODEL_ADAPTER::GetValue( wxVariant& aVariant, const wxDataViewItem
         else
             valueStr = UnescapeString( node->m_Name );
 
+        // LIB_TREE_RENDERER draws the origin tag in front of the name
+        if( wxString origin = OriginOf( node ); !origin.IsEmpty() )
+            valueStr = wxS( "\x1F" ) + origin + wxS( "\x1F" ) + valueStr;
+
         break;
 
     default:
@@ -813,10 +1609,8 @@ void LIB_TREE_MODEL_ADAPTER::GetValue( wxVariant& aVariant, const wxDataViewItem
 
             if( key == wxT( "Description" ) )
                 valueStr = UnescapeString( node->m_Desc );
-            else if( node->m_Fields.count( key ) )
-                valueStr = UnescapeString( node->m_Fields.at( key ) );
             else
-                valueStr = wxEmptyString;
+                valueStr = UnescapeString( fieldText( *node, key ) );
         }
 
         break;
@@ -836,6 +1630,12 @@ bool LIB_TREE_MODEL_ADAPTER::GetAttr( const wxDataViewItem& aItem, unsigned int 
 
     LIB_TREE_NODE* node = ToNode( aItem );
     wxCHECK( node, false );
+
+    if( node->m_Unavailable )
+    {
+        aAttr.SetColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+        return true;
+    }
 
     if( node->m_Type == LIB_TREE_NODE::TYPE::ITEM )
     {
