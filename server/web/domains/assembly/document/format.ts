@@ -14,6 +14,10 @@
 //   { kind: "assembly", docId }        another assembly, as a rigid sub-assembly
 //   { kind: "file", docId }            a model file of the project (STEP)
 // `version` (optional, on any source) pins the instance to a kept version of that document; absent means "live".
+// `configuration` (optional, on a part or an assembly source) is the configuration of that document the instance
+// uses: a choice by input id with the defaults left out (mechanical document/configurations.ts), so two
+// instances in the same configuration store the same value; absent means the default configuration.
+// `configurationName` beside it is that choice in words ("Large"), for readers that do not have the source.
 //
 // `transform` places the instance in the assembly: twelve numbers, the rows of a 3 × 4 matrix (a rotation and a
 // translation in millimetres), so [1,0,0,0, 0,1,0,0, 0,0,1,0] is "where the source put it".  It is what the mate
@@ -26,7 +30,7 @@
 // axis; a vertex: the point).  `mateType` names a registered mate (mates/*.ts); `params` is that mate's own data
 // (an offset, limits).  Unknown item types, mate types and keys are kept as they are.
 import { byOrder, newItemDoc, serializeItemDoc, type Item, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
-import type { GeomRef } from "../../mechanical/api";
+import { chosenValues, hasConfigurations, type GeomRef } from "../../mechanical/api";
 
 export const ASSEMBLY_KIND = "assembly";
 export const ASSEMBLY_EXT = ".jasm";
@@ -36,11 +40,29 @@ export const ASSEMBLY_ITEM_ID = "assembly";
 export type Transform = [number, number, number, number, number, number, number, number, number, number, number, number];
 export const IDENTITY: Transform = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
+/** A choice of configuration, by input id (mechanical document/configurations.ts ConfigChoice). */
+export type SourceConfiguration = { [input: string]: string | boolean | number };
 export type InstanceSource =
-  | { kind: "part"; docId: string; body: string; version?: string }
+  | { kind: "part"; docId: string; body: string; version?: string; configuration?: SourceConfiguration; configurationName?: string }
   | { kind: "board"; docId: string; version?: string }
-  | { kind: "assembly"; docId: string; version?: string }
+  | { kind: "assembly"; docId: string; version?: string; configuration?: SourceConfiguration; configurationName?: string }
   | { kind: "file"; docId: string; version?: string };
+
+/** The configuration a source uses, or null for the default one. */
+export function configurationOf(source: InstanceSource | undefined): SourceConfiguration | null {
+  const c = source && (source as { configuration?: unknown }).configuration;
+  return c && typeof c === "object" && !Array.isArray(c) && Object.keys(c).length ? (c as SourceConfiguration) : null;
+}
+/** What tells one configuration of a source from another: "" for the default one, else "@<the choice, keys in order>". */
+export function configurationKey(source: InstanceSource | undefined): string {
+  const c = configurationOf(source);
+  return c ? "@" + Object.keys(c).sort().map((k) => `${k}=${String(c[k])}`).join("&") : "";
+}
+/** The configuration in words, as it was when the instance was given it ("" for the default one). */
+export function configurationName(source: InstanceSource | undefined): string {
+  const n = source && (source as { configurationName?: unknown }).configurationName;
+  return configurationOf(source) ? (typeof n === "string" && n ? n : "configured") : "";
+}
 
 export interface InstanceItem extends Item {
   type: "instance";
@@ -92,6 +114,32 @@ export const isMate = (i: Item | undefined): i is MateItem => !!i && i.type === 
 
 export function instancesOf(doc: ItemDoc): InstanceItem[] { const out: InstanceItem[] = []; for (const i of doc.items.values()) if (isInstance(i)) out.push(i); return byOrder(out); }
 export function matesOf(doc: ItemDoc): MateItem[] { const out: MateItem[] = []; for (const i of doc.items.values()) if (isMate(i)) out.push(i); return byOrder(out); }
+
+/**
+ * The instances and mates as a configuration of the ASSEMBLY leaves them.  An assembly has configuration inputs
+ * like a part studio (items of type "config-input", mechanical document/configurations.ts); a row's cells set
+ *   { target: "suppress", instance }        true: the instance is left out
+ *   { target: "configuration", instance }   the configuration of its part the instance uses (a choice, or null for the default)
+ *   { target: "mate", mate, key }           a number of a mate's params (an offset, a limit)
+ * `choice` is by input id; left out, it is the one in view (`setViewConfiguration`), else the defaults.  The
+ * document is not changed.  With no inputs these are `instancesOf` and `matesOf`.
+ */
+export function configuredAssembly(doc: ItemDoc, choice?: SourceConfiguration | null): { instances: InstanceItem[]; mates: MateItem[] } {
+  let instances = instancesOf(doc), mates = matesOf(doc);
+  if (!hasConfigurations(doc)) return { instances, mates };
+  for (const { column, value } of chosenValues(doc, choice === null ? {} : choice)) {
+    if (column.target === "suppress" && column.instance) instances = instances.map((i) => { if (i.id !== column.instance) return i; const n = { ...i }; if (value === true) n.suppressed = true; else delete n.suppressed; return n; });
+    else if (column.target === "configuration") instances = instances.map((i) => {
+      if (i.id !== column.instance || (i.source.kind !== "part" && i.source.kind !== "assembly")) return i;
+      const source = { ...i.source } as InstanceItem["source"];
+      if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length) source.configuration = value as SourceConfiguration; else delete source.configuration;
+      delete source.configurationName;
+      return { ...i, source };
+    });
+    else if (column.target === "mate") mates = mates.map((m) => (m.id === column.mate ? { ...m, params: { ...m.params, [column.key]: value } } : m));
+  }
+  return { instances, mates };
+}
 
 /** A transform as stored is twelve finite numbers; anything else reads as "where the source put it". */
 export function transformOf(i: InstanceItem): Transform {

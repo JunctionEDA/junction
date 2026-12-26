@@ -36,14 +36,75 @@ export const VARIABLE_TYPE = "variable";
 /** The params key that holds the expressions a feature's numbers were typed as. */
 export const EXPR_KEY = "$expr";
 
-export interface VariableItem extends Item { type: "variable"; name: string; expr: string; order: string }
+export interface VariableItem extends Item {
+  type: "variable"; name: string; expr: string; order: string;
+  /** not an item of this document: a variable of the project (document/project-variables.ts), usable in every part studio of it */
+  project?: true;
+  /** a project variable that a variable of the document itself hides (the document's own wins) */
+  shadowed?: true;
+  /** not an item of this document: the value of a configuration input, or a variable the configuration gives another value (document/configurations.ts) */
+  config?: true;
+}
 
 export const isVariable = (i: Item | undefined): i is VariableItem => !!i && i.type === VARIABLE_TYPE && typeof i.name === "string";
 
-export function variablesOf(doc: ItemDoc): VariableItem[] {
+/** The variables that are items of the document itself, in order: what its Variables panel edits. */
+export function localVariablesOf(doc: ItemDoc): VariableItem[] {
   const out: VariableItem[] = [];
   for (const i of doc.items.values()) if (isVariable(i)) out.push(i);
   return byOrder(out);
+}
+
+// ---------------------------------------------------------------- the scope: what an expression of a document may name
+
+/** The item type of a project variable, in the project's own document (project.jproj). */
+export const PROJECT_VARIABLE_TYPE = "project-variable";
+/** The project's variables among the items of its own document, in order, as variables of a scope (`project: true`). */
+export function projectVariablesOf(items: Iterable<Item>): VariableItem[] {
+  const mine: (Item & { order?: string })[] = [];
+  for (const it of items) if (it.type === PROJECT_VARIABLE_TYPE && typeof it.name === "string" && typeof it.expr === "string") mine.push(it as Item & { order?: string });
+  return byOrder(mine).map((it) => ({ id: it.id, type: "variable", name: it.name as string, expr: it.expr as string, order: typeof it.order === "string" ? it.order : "", project: true as const }));
+}
+
+const boundProject = new WeakMap<ItemDoc, readonly VariableItem[]>();
+/**
+ * Say which project variables a document sees, where there is no page to ask (the assistant's host, a test):
+ * `projectVariablesOf(the project document's items)`.  It holds for that document object; null takes it back.
+ */
+export function bindProjectVariables(doc: ItemDoc, vars: readonly VariableItem[] | null): void { if (vars) boundProject.set(doc, vars); else boundProject.delete(doc); }
+
+/** A copy of a document (a plan worked out on the side) sees the project variables its original does. */
+export function inheritScope(from: ItemDoc, to: ItemDoc): void { const v = boundProject.get(from); if (v) boundProject.set(to, v); }
+
+interface ShellLike { getState(): { items: Item[] } }
+let shellItems: Item[] | null = null, shellVars: VariableItem[] = [];
+/** The project variables a document sees: the ones bound to it, else the open project's (window.JunctionShell, platform/doctabs/shell.ts). */
+export function projectVariablesFor(doc: ItemDoc | null | undefined): readonly VariableItem[] {
+  const bound = doc ? boundProject.get(doc) : undefined;
+  if (bound) return bound;
+  const shell = typeof window !== "undefined" ? (window as unknown as { JunctionShell?: ShellLike }).JunctionShell : undefined;
+  if (!shell) return [];
+  const items = shell.getState().items;
+  if (items !== shellItems) { shellItems = items; shellVars = items.length ? projectVariablesOf(items) : []; }
+  return shellVars;
+}
+
+/** How a configuration changes the document's own variables (document/configurations.ts registers itself here). */
+let configure: ((doc: ItemDoc, locals: VariableItem[], configuration: unknown) => VariableItem[]) | null = null;
+export function setVariableConfigurer(fn: typeof configure): void { configure = fn; }
+
+/**
+ * Every variable an expression of the document may name, in order: the project's (`project`; `shadowed` when the
+ * document has one of the same name, which wins), then the document's own as the configuration in view leaves
+ * them (`config` marks what it adds).  `configuration` is a choice to use in place of the one in view.
+ */
+export function variablesOf(doc: ItemDoc, o: { configuration?: unknown } = {}): VariableItem[] {
+  let locals = localVariablesOf(doc);
+  if (configure) locals = configure(doc, locals, o.configuration);
+  const project = projectVariablesFor(doc);
+  if (!project.length) return locals;
+  const names = new Set(locals.map((v) => v.name));
+  return [...project.map((v) => (names.has(v.name) ? { ...v, shadowed: true as const } : v)), ...locals];
 }
 
 // ---------------------------------------------------------------- expressions
@@ -303,24 +364,35 @@ export interface VariableValues {
 
 /** Every variable's value.  A variable may use any other; a cycle is an error on each variable in it. */
 export function variableValues(vars: readonly VariableItem[]): VariableValues {
-  const byName = new Map<string, VariableItem>();
   const errors = new Map<string, string>();
-  for (const v of vars) { if (byName.has(v.name)) errors.set(v.id, `There is already a variable called “${v.name}”.`); else byName.set(v.name, v); }
-  const values = new Map<string, number>();
-  const dims = new Map<string, 0 | 1>();
-  const visiting = new Set<string>();
-  const value = (name: string): Dimensioned | undefined => {
-    if (values.has(name)) return { v: values.get(name)!, dim: dims.get(name) || 0 };
-    const v = byName.get(name);
-    if (!v) return undefined;
-    if (errors.has(v.id)) throw new ExprError(`“${name}” has no value.`);
-    if (visiting.has(name)) throw new ExprError(`“${name}” is defined in terms of itself.`);
-    visiting.add(name);
-    try { const x = evaluateDim(v.expr, value, 1); values.set(name, x.v); dims.set(name, x.dim); return x; }
-    catch (e) { errors.set(v.id, e instanceof Error ? e.message : String(e)); throw new ExprError(`“${name}” has no value.`); }
-    finally { visiting.delete(name); }
+  // one level of the scope: its variables may use each other, and what the level below it (`base`) holds
+  const level = (list: readonly VariableItem[], base: { values: Map<string, number>; dims: Map<string, 0 | 1> } | null) => {
+    const byName = new Map<string, VariableItem>();
+    for (const v of list) { if (byName.has(v.name)) errors.set(v.id, `There is already a variable called “${v.name}”.`); else byName.set(v.name, v); }
+    const values = new Map<string, number>();
+    const dims = new Map<string, 0 | 1>();
+    const visiting = new Set<string>();
+    const value = (name: string): Dimensioned | undefined => {
+      if (values.has(name)) return { v: values.get(name)!, dim: dims.get(name) || 0 };
+      const v = byName.get(name);
+      if (!v) return base && base.values.has(name) ? { v: base.values.get(name)!, dim: base.dims.get(name) || 0 } : undefined;
+      if (errors.has(v.id)) throw new ExprError(`“${name}” has no value.`);
+      if (visiting.has(name)) throw new ExprError(`“${name}” is defined in terms of itself.`);
+      visiting.add(name);
+      try { const x = evaluateDim(v.expr, value, 1); values.set(name, x.v); dims.set(name, x.dim); return x; }
+      catch (e) { errors.set(v.id, e instanceof Error ? e.message : String(e)); throw new ExprError(`“${name}” has no value.`); }
+      finally { visiting.delete(name); }
+    };
+    for (const v of byName.values()) { try { value(v.name); } catch (e) { /* recorded */ } }
+    return { values, dims };
   };
-  for (const v of byName.values()) { try { value(v.name); } catch (e) { /* recorded */ } }
+  // the project's variables have their values among themselves, whatever a document calls its own
+  if (!vars.some((v) => v.project)) return { ...level(vars, null), errors };
+  const project = level(vars.filter((v) => v.project), null);
+  const own = level(vars.filter((v) => !v.project), project);
+  const values = new Map(project.values), dims = new Map(project.dims);
+  for (const [k, v] of own.values) values.set(k, v);
+  for (const [k, d] of own.dims) dims.set(k, d);
   return { values, dims, errors };
 }
 
@@ -373,14 +445,14 @@ export function resolveInputs(inputs: FeatureInput[], values: ReadonlyMap<string
 
 /** Changes that add a variable at the end of the list. */
 export function addVariable(doc: ItemDoc, name: string, expr: string): { changes: ItemChange[]; variable: VariableItem } {
-  const vars = variablesOf(doc);
+  const vars = localVariablesOf(doc);
   const variable: VariableItem = { id: newId(), type: "variable", name, expr, order: orderBetween(vars.length ? vars[vars.length - 1].order : null, null) };
   return { changes: [addedChange(variable)], variable };
 }
 
 /** A name not taken yet: "v1", "v2", … */
 export function freeName(doc: ItemDoc, stem = "v"): string {
-  const taken = new Set(variablesOf(doc).map((v) => v.name));
+  const taken = new Set(localVariablesOf(doc).map((v) => v.name));
   for (let n = 1; ; n++) if (!taken.has(`${stem}${n}`)) return `${stem}${n}`;
 }
 
@@ -413,9 +485,10 @@ export function setVariable(doc: ItemDoc, id: string, patch: { name?: string; ex
   out.push({ id, kind: "MODIFIED", typeName: VARIABLE_TYPE, props });
   const renamed = name !== v.name;
   // the variables as they will be, with the rename carried into the others' expressions
-  const vars = variablesOf(doc).map((x) => {
+  // (what is stored follows the default configuration, whichever one is in view: every reader works the rest out)
+  const vars = variablesOf(doc, { configuration: {} }).map((x) => {
     if (x.id === id) return { ...x, name, expr };
-    if (renamed && namesIn(x.expr).includes(v.name)) {
+    if (renamed && !x.project && !x.config && namesIn(x.expr).includes(v.name)) {
       const next = renameIn(x.expr, v.name, name);
       out.push({ id: x.id, kind: "MODIFIED", typeName: VARIABLE_TYPE, props: [{ path: ["expr"], value: next }] });
       return { ...x, expr: next };

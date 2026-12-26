@@ -10,6 +10,7 @@
 import type { BoardDelta, BoardReader, BodyMesh, KernelClient } from "../../mechanical/api";
 import type { ItemDoc } from "../../../shared/itemdoc/itemdoc";
 import type { InstanceSource, Transform } from "../document/format";
+import type { StudioConnector } from "../connectors/studio";
 
 /** One rigid piece of geometry a source offers: a body of a part studio, a part inside a sub-assembly. */
 export interface SourcePiece {
@@ -34,6 +35,8 @@ export interface SourceSnapshot {
   /** why it failed, or what it is waiting for */
   message?: string;
   pieces: SourcePiece[];
+  /** a part studio: the mate connectors made in it that sit on a body (connectors/studio.ts), offered on its instances */
+  connectors?: StudioConnector[];
   /** goes up whenever `pieces` or `status` change */
   version: number;
 }

@@ -24,6 +24,7 @@ import { SketchPainter, imageBox, relatedEntities, type Box, type Preview, type 
 import { findRegions } from "./planar";
 import type { Regions } from "./profiles";
 import { ORIGIN, entitiesOf, isDimension, measure, pointAt, pointsOf, resolveEntity } from "./refs";
+import { needsFollow } from "./follow";
 import { loadSolver } from "./solver/load";
 import type { DragTarget, SketchSolver, SolveResult } from "./solver/solve";
 
@@ -98,6 +99,9 @@ export class SketchEditor {
   /** the sketch that could not follow its variables, and the variables it could not follow: not tried again as long as both stand */
   private stuck: { data: SketchData; variables: string } | null = null;
   private following = 0;
+  /** the sketch the kernel was last asked to bring up to the model, and the loss last said */
+  private followed: SketchData | null = null;
+  private lostSaid = "";
   /** the last pointer event over the viewport, for tools that redraw on a key */
   lastPointer: PointerEvent | null = null;
 
@@ -247,6 +251,7 @@ export class SketchEditor {
     const id = this.state.featureId, doc = this.studio.doc;
     if (!this.solver || !this.state.open || !id || !doc || this.dragData || !this.studio.getState().canEdit) return;
     const data = this.state.data;
+    this.followModel(data);
     const next = dimensionValues(data, this.variables(), factorsOf(doc));
     if (next === data) { this.stuck = null; return; }
     const variables = JSON.stringify(variablesOf(doc).map((v) => [v.name, v.expr]));
@@ -263,6 +268,24 @@ export class SketchEditor {
     if (!change) return;
     this.expected = { json: JSON.stringify(r.data), result: r };
     this.studio.commit([change]);
+  }
+
+  /**
+   * Entities that follow the model (Use, Intersection, Pierce: sketch/follow.ts) are worked out again by the
+   * kernel on every rebuild; the document only catches up here, when the sketch is open: the kernel is asked
+   * where they are now, and a sketch that is behind is solved round them and stored, as one undo step.
+   */
+  private followModel(data: SketchData): void {
+    const id = this.state.featureId, frame = this.frame;
+    if (!id || !frame || this.followed === data || !needsFollow(data)) return;
+    this.followed = data;
+    void this.studio.kernel.call("sketch-follow", { data, frame, feature: id } as never).then((answer) => {
+      const a = answer as unknown as { data: SketchData; changed: boolean; lost: string[]; unsolved: boolean };
+      if (this.disposed || !this.state.open || this.state.featureId !== id || this.state.data !== data || this.dragData) return;
+      if (a.lost.length && this.lostSaid !== a.lost[0]) { this.lostSaid = a.lost[0]; this.studio.host.toast(a.lost[0], 7000); }
+      if (!a.changed || !this.studio.getState().canEdit) return;
+      this.commit(a.data, { quiet: true });
+    }, () => { /* the kernel is not running: the sketch stays as stored */ });
   }
 
   /** `follow`, once the part studio has finished telling everybody what changed (a commit from inside that would nest). */

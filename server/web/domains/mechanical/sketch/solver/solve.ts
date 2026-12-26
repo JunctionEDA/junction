@@ -14,7 +14,8 @@
 import type { Vec2 } from "../../core/geometry";
 import type { SketchConstraint, SketchData, SketchEntity } from "../format";
 import { curvaturePoint, directionPoint, eccentric, endsOf, knotsAndMults, nearestOnPiece, pieceAt, pieceTangent } from "../curves";
-import { ORIGIN, angleFrame, arcSweep, dist, measure, pointAt, pointLineDistance, pointsOf, resolve, resolveEntity, type Resolved } from "../refs";
+import { isPattern, patternError } from "../pattern";
+import { ORIGIN, angleFrame, arcSweep, dist, entitiesOf, measure, pointAt, pointLineDistance, pointsOf, resolve, resolveEntity, rimDistance, type Resolved } from "../refs";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -171,12 +172,13 @@ export class SketchSolver {
       // nothing ties down: they are not freedoms of the sketch
       dof = g.gcs.dof() - 4 * new Set(prims.filter((p: any) => p.type === "point_on_bspline").map((p: any) => p.b_id)).size;
       conflicting = unique((g.get_gcs_conflicting_constraints() as string[]).filter(Boolean).map(owner));
-      redundant = unique((g.get_gcs_redundant_constraints() as string[]).filter(Boolean).map(owner)).filter((id) => !conflicting.includes(id));
+      redundant = unique((g.get_gcs_redundant_constraints() as string[]).filter(Boolean).map(owner)).filter((id) => !conflicting.includes(id) && !id.startsWith(HELD));
     } catch (err) {
       g.clear_data();
       return fail(0, [], [], true);
     }
-    if (conflicting.length) { g.clear_data(); return fail(dof, conflicting, redundant, true); }
+    // (what holds a projected entity is not a constraint a person made: it is never the one named)
+    if (conflicting.length) { g.clear_data(); const named = conflicting.filter((id) => !id.startsWith(HELD)); return fail(dof, named, redundant, named.length > 0); }
     // 0 is a solution.  1 is the nearest the solver got to one: that is what it says of a sketch with
     // constraints that repeat each other, which is solved all the same, and of a drag to a place the constraints
     // do not allow; and it is what it says when it is stuck short of a solution, so the answer is checked below
@@ -233,6 +235,22 @@ export class SketchSolver {
     for (;;) { const s = steps.next(); if (s.done) return s.value; }
   }
 
+  /**
+   * How every entity stands: "full" (its place is settled), "under" (it can still move) or "over" (a constraint
+   * on it conflicts with another or says what others already say).  Several solves: for a sketch at rest.
+   */
+  definedness(data: SketchData): { ok: boolean; dof: number; states: { [id: string]: Definedness }; conflicting: string[]; redundant: string[] } {
+    const r = this.solve(data), at = r.ok ? r.data : data;
+    const states: { [id: string]: Definedness } = {};
+    const settled = r.ok ? this.defined(at, r.dof) : new Set<string>();
+    for (const id of Object.keys(at.entities)) states[id] = settled.has(id) ? "full" : "under";
+    for (const cid of [...r.conflicting, ...r.redundant]) {
+      const c = data.constraints[cid]; if (!c) continue;
+      for (const id of entitiesOf(at, c)) if (id in states) states[id] = "over";
+    }
+    return { ok: r.ok, dof: r.dof, states, conflicting: r.conflicting, redundant: r.redundant };
+  }
+
   /** `defined` a solve at a time, so a caller can spread a large sketch over several frames. */
   *definedSteps(data: SketchData, dof: number): Generator<void, Set<string>, void> {
     const out = new Set<string>();
@@ -265,7 +283,19 @@ export class SketchSolver {
   }
 }
 
+/** How one entity stands: its place is settled, it can still move, or constraints on it conflict or repeat each other. */
+export type Definedness = "full" | "under" | "over";
+
 let started: SketchSolver | null = null;
+let loader: (() => Promise<SketchSolver>) | null = null;
+/** Say how the solver is started where it is not started by itself (the worker, a test): solver/load.ts `loadSolver`. */
+export function setSolverLoader(load: (() => Promise<SketchSolver>) | null): void { loader = load; }
+/** The solver for code that can wait: the one already started, else the loader's; null when there is neither. */
+export async function solverWhenNeeded(): Promise<SketchSolver | null> {
+  if (started) return started;
+  if (!loader) return null;
+  try { return await loader(); } catch (e) { return null; }
+}
 /**
  * The solver, if one has been started (solver/load.ts), else null.  For code that must answer at once and can
  * do without (document/variables.ts): asking here starts nothing, so a page that never opens a sketch never
@@ -282,6 +312,19 @@ const CULPRIT_MS = 300;
 const RETRY_MS = 60;
 /** How far (mm) a constraint may be from holding and still be kept: the solver stops at about a hundredth of this. */
 const KEPT = 1e-4;
+/** The id of what holds a projected entity where the model puts it (sketch/follow.ts): "$held:<entity>". */
+const HELD = "$held:";
+/** What holds the entities that follow the model: each is fixed where it is, unless a "fix" already says so. */
+function held(data: SketchData): [string, SketchConstraint][] {
+  const out: [string, SketchConstraint][] = [];
+  let pinned: Set<string> | null = null;
+  for (const id of Object.keys(data.entities).sort()) {
+    if (data.entities[id].projected !== true || data.entities[id].pending === true) continue;
+    if (!pinned) { pinned = new Set(); for (const c of Object.values(data.constraints || {})) if (c && c.type === "fix") for (const r of c.refs || []) if (r && !r.at) pinned.add(r.entity); }
+    if (!pinned.has(id)) out.push([HELD + id, { type: "fix", refs: [{ entity: id }] }]);
+  }
+  return out;
+}
 /** A line this short (mm) has been folded to a point. */
 const FOLDED = 1e-5;
 
@@ -323,6 +366,15 @@ function shortfall(before: SketchData, after: SketchData, c: SketchConstraint): 
     return (Math.abs(square ? u[0] * v[0] + u[1] * v[1] : u[0] * v[1] - u[1] * v[0]) / (lu * lv)) * Math.max(lu, lv);
   };
   const toCurve = (p: Vec2, on: Resolved): number | null => (on.kind === "line" ? pointLineDistance(p, on.a, on.b) : isCirc(on) ? Math.abs(dist(p, on.c) - on.r) : null);
+  if (c.type === "pattern") return patternError(before, after, c);
+  if (c.type === "arclength") { const m = measure(after, c); return m === null || value === null ? null : Math.abs(m - value); }
+  if (c.type === "quadrant") {
+    if (r.length !== 2 || points.length !== 1 || circs.length !== 1 || w.length !== 2) return null;
+    const p = points[0].p, k = circs[0], was0 = w.find((x) => x.kind === "point") as Extract<Resolved, { kind: "point" }> | undefined, k0 = w.find(isCirc);
+    if (!was0 || !k0) return null;
+    const level = Math.abs(was0.p[1] - k0.c[1]) <= Math.abs(was0.p[0] - k0.c[0]);
+    return Math.max(Math.abs(dist(p, k.c) - k.r), Math.abs(level ? p[1] - k.c[1] : p[0] - k.c[0]));
+  }
   switch (c.type) {
     case "fix": {
       let most = 0;
@@ -419,6 +471,7 @@ function notKept(before: SketchData, after: SketchData, opts: SolveOptions, skip
   const ids: string[] = [], unread: string[] = [];
   const all: [string, SketchConstraint][] = Object.keys(before.constraints || {}).sort().map((id) => [id, before.constraints[id]]);
   for (const [id, c] of Object.entries(opts.extra || {})) all.push([id, c]);
+  all.push(...held(before));
   for (const [id, c] of all) {
     if (!c || c.driving === false || skipped.includes(id)) continue;
     const off = shortfall(before, after, c);
@@ -453,7 +506,9 @@ function primitives(data: SketchData, opts: SolveOptions, skipped: string[]): an
   const have = new Set<string>([ORIGIN]);
   for (const id of ids) {
     const e = data.entities[id];
-    if (e.type === "point" && Number.isFinite(e.x) && Number.isFinite(e.y)) { out.push({ id, type: "point", x: e.x, y: e.y, fixed: false }); have.add(id); }
+    // (an entity that follows the model and has not been drawn yet, sketch/follow.ts `pending`, is not there
+    // for the solver: what refers to it waits for the rebuild that draws it)
+    if (e.type === "point" && Number.isFinite(e.x) && Number.isFinite(e.y) && e.pending !== true) { out.push({ id, type: "point", x: e.x, y: e.y, fixed: false }); have.add(id); }
   }
   const rules: any[] = [];
   for (const id of ids) {
@@ -503,6 +558,7 @@ function primitives(data: SketchData, opts: SolveOptions, skipped: string[]): an
   out.push(...rules);
   const all: [string, SketchConstraint][] = Object.keys(data.constraints || {}).sort().map((id) => [id, data.constraints[id]]);
   for (const [id, c] of Object.entries(opts.extra || {})) all.push([id, c]);
+  all.push(...held(data));
   for (const [id, c] of all) {
     if (!c || c.driving === false) continue;
     const made = translate(data, id, c, have);
@@ -535,6 +591,7 @@ const isCirc = (r: Resolved): r is Circ => r.kind === "circle" || r.kind === "ar
 
 /** The solver constraints for one sketch constraint, or null when it cannot be expressed. */
 function translate(data: SketchData, id: string, c: SketchConstraint, have: Set<string>): any[] | null {
+  if (c.type === "pattern") return pattern(data, id, c, have);
   const refs = (c.refs || []).map((ref) => resolve(data, ref));
   if (!refs.length || refs.some((r) => !r || !have.has(r.id))) return null;
   const r = refs as Resolved[];
@@ -601,6 +658,15 @@ function translate(data: SketchData, id: string, c: SketchConstraint, have: Set<
       return null;
     }
     case "tangent": return r.length === 2 ? tangent(a, b) : null;
+    case "quadrant": {
+      // a point on a circle, level with its centre or straight above or below it: whichever it is nearer now
+      if (r.length !== 2 || points.length !== 1 || circs.length !== 1 || points[0].id === circs[0].e.center) return null;
+      const p = points[0], k = circs[0], level = Math.abs(p.p[1] - k.c[1]) <= Math.abs(p.p[0] - k.c[0]);
+      const out: any[] = [{ type: level ? "horizontal_pp" : "vertical_pp", p1_id: k.e.center, p2_id: p.id }];
+      if (!curveUses(k, p.id)) out.unshift(k.kind === "circle" ? { type: "point_on_circle", p_id: p.id, c_id: k.id } : { type: "point_on_arc", p_id: p.id, a_id: k.id });
+      return out;
+    }
+    case "arclength": return value !== null && value > 0 && r.length === 1 && a.kind === "arc" ? [{ type: "arc_length", a_id: a.id, dist: value }] : null;
     case "pierce": {
       // a point held where a curve of the model crosses the sketch plane (`x`, `y`: worked out by the
       // sketch-pierce service when the constraint was made; `from` names the curve)
@@ -624,6 +690,7 @@ function translate(data: SketchData, id: string, c: SketchConstraint, have: Set<
     }
     case "distance": {
       if (value === null || value < 0) return null;
+      if (r.length === 2 && circs.length) return rim(id, a, b, c.mode === "max", value);
       const axis = c.axis === "x" || c.axis === "y" ? c.axis : null;
       let p1: { id: string; p: Vec2 } | null = null, p2: { id: string; p: Vec2 } | null = null;
       if (r.length === 1 && a.kind === "line") { p1 = { id: a.e.a, p: a.a }; p2 = { id: a.e.b, p: a.b }; }
@@ -651,6 +718,89 @@ function translate(data: SketchData, id: string, c: SketchConstraint, have: Set<
     }
   }
   return null;
+}
+
+/**
+ * A distance to the edge of a circle or arc: the nearest gap to another circle, a line or a point, or the
+ * farthest reach.  The distance D between the centres (or from the centre to the line or point) is an unknown
+ * of the solver's own; the value is D less, or plus, the radii (refs.ts `rimDistance` says which).
+ */
+function rim(id: string, a: Resolved, b: Resolved, max: boolean, value: number): any[] | null {
+  const now = rimDistance(a, b, max); if (!now) return null;
+  const c = (isCirc(a) ? a : b) as Circ, o = c === a ? b : a;
+  const rad = (k: Circ) => ({ o_id: k.id, prop: "radius" });
+  // two circles on one centre point: the radii differ by the value
+  if (isCirc(o) && now.same) {
+    if (max) return null;
+    const [small, big] = c.r <= o.r ? [c, o] : [o, c];
+    return [{ type: "difference", param1: rad(small), param2: rad(big), difference: value }];
+  }
+  const D = id + "$D", E = id + "$E";
+  const centre = isCirc(o) ? dist(c.c, o.c) : o.kind === "point" ? dist(c.c, o.p) : o.kind === "line" ? pointLineDistance(c.c, o.a, o.b) : -1;
+  if (centre < 0 || (o.kind === "point" && o.id === c.e.center)) return null;
+  const out: any[] = [{ type: "$param", name: D, value: centre }];
+  if (isCirc(o)) out.push({ type: "p2p_distance", p1_id: c.e.center, p2_id: o.e.center, distance: D });
+  else if (o.kind === "point") out.push({ type: "p2p_distance", p1_id: c.e.center, p2_id: o.id, distance: D });
+  else out.push({ type: "p2l_distance", p_id: c.e.center, l_id: o.id, distance: D });
+  // `difference` is param2 − param1 = difference
+  if (!isCirc(o)) {
+    if (max) out.push({ type: "difference", param1: D, param2: value, difference: rad(c) });           // value − D = r
+    else if (now.nested) out.push({ type: "difference", param1: D, param2: rad(c), difference: value }); // r − D = value
+    else out.push({ type: "difference", param1: rad(c), param2: D, difference: value });                 // D − r = value
+    return out;
+  }
+  if (max) {            // D + r1 + r2 = value
+    out.push({ type: "$param", name: E, value: centre + c.r }, { type: "difference", param1: D, param2: E, difference: rad(c) }, { type: "difference", param1: E, param2: value, difference: rad(o) });
+  } else if (!now.nested) {   // D − r1 − r2 = value
+    out.push({ type: "$param", name: E, value: centre - c.r }, { type: "difference", param1: rad(c), param2: D, difference: E }, { type: "difference", param1: rad(o), param2: E, difference: value });
+  } else {              // big − small − D = value
+    const [small, big] = c.r <= o.r ? [c, o] : [o, c];
+    out.push({ type: "$param", name: E, value: big.r - small.r }, { type: "difference", param1: rad(small), param2: rad(big), difference: E }, { type: "difference", param1: D, param2: E, difference: value });
+  }
+  return out;
+}
+
+/**
+ * A pattern (sketch/pattern.ts): every copy of a point is its original moved by the step (linear), or turned
+ * about the centre by the step angle at the original's distance from it (circular); a copied circle keeps its
+ * original's radius.  A copy that has been deleted is left out.
+ */
+function pattern(data: SketchData, id: string, c: SketchConstraint, have: Set<string>): any[] | null {
+  if (!isPattern(c)) return null;
+  const out: any[] = [];
+  const linear = c.kind === "linear", about = String(c.about || ORIGIN), o = linear ? null : pointAt(data, about);
+  if (!linear && (!o || !have.has(about))) return null;
+  let n = 0;
+  for (const src of Object.keys(c.map).sort()) {
+    const p = pointAt(data, src); if (!p || !have.has(src)) continue;
+    const copies = c.map[src].map((q, i) => ({ q, i: i + 1 })).filter((x) => x.q !== src && have.has(x.q) && pointAt(data, x.q));
+    if (!copies.length) continue;
+    if (linear) {
+      for (const { q, i } of copies) out.push({ type: "difference", param1: { o_id: src, prop: "x" }, param2: { o_id: q, prop: "x" }, difference: Number(c.dx || 0) * i }, { type: "difference", param1: { o_id: src, prop: "y" }, param2: { o_id: q, prop: "y" }, difference: Number(c.dy || 0) * i });
+      continue;
+    }
+    if (src === about) continue;
+    const R = `${id}$r${n++}`, d = dist(o!, p);
+    if (d < 1e-9) { for (const { q } of copies) out.push({ type: "p2p_coincident", p1_id: src, p2_id: q }); continue; }
+    out.push({ type: "$param", name: R, value: d }, { type: "p2p_distance", p1_id: about, p2_id: src, distance: R });
+    for (const { q, i } of copies) {
+      let t = (Number(c.angle || 0) * DEG * i) % (2 * Math.PI); if (t > Math.PI) t -= 2 * Math.PI; if (t < -Math.PI) t += 2 * Math.PI;
+      // half a turn is a straight line through the centre, where an angle between lines cannot tell the two sides
+      // apart: there the copy is the original mirrored in the centre (which says its distance too)
+      if (Math.abs(Math.abs(t) - Math.PI) < 1e-9) out.push({ type: "p2p_symmetric_ppp", p1_id: src, p2_id: q, p_id: about });
+      else if (Math.abs(t) < 1e-9) out.push({ type: "p2p_coincident", p1_id: src, p2_id: q });
+      else out.push({ type: "p2p_distance", p1_id: about, p2_id: q, distance: R }, { type: "l2l_angle_pppp", l1p1_id: about, l1p2_id: src, l2p1_id: about, l2p2_id: q, angle: t });
+    }
+  }
+  for (const src of Object.keys(c.curves || {}).sort()) {
+    const e = data.entities[src]; if (!e || !have.has(src)) continue;
+    for (const q of c.curves[src]) {
+      const k = data.entities[q]; if (!k || !have.has(q) || q === src) continue;
+      if (e.type === "circle" && k.type === "circle") out.push({ type: "equal_radius_cc", c1_id: src, c2_id: q });
+      else if ((e.type === "ellipse" || e.type === "ellipticalArc") && (k.type === "ellipse" || k.type === "ellipticalArc")) out.push({ type: "equal", param1: { o_id: src, prop: "radmin" }, param2: { o_id: q, prop: "radmin" } });
+    }
+  }
+  return out;
 }
 
 function curveUses(curve: Resolved, pointId: string): boolean {

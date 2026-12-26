@@ -66,16 +66,27 @@ export function addRigid(doc: ItemDoc, ids: readonly string[], poses?: ReadonlyM
 }
 
 // ---------------------------------------------------------------- instance patterns
-export interface PatternFrame extends JsonObject { d?: number[]; o?: number[]; z?: number[] }
+export interface PatternFrame extends JsonObject { d?: number[]; o?: number[]; z?: number[]; /** the second direction of a linear pattern */ d2?: number[]; /** a feature pattern: each copy's place in the seed's space */ places?: number[][] }
 export interface PatternItem extends Item {
-  type: "pattern"; patternType: "linear" | "circular"; name: string; order: string; seeds: string[]; count: number;
+  type: "pattern"; patternType: "linear" | "circular" | "feature"; name: string; order: string; seeds: string[]; count: number;
   spacing?: number; angle?: number; frames: { [seed: string]: PatternFrame }; suppressed?: boolean;
+  /** a linear pattern's second direction: rows of the first, `spacing2` apart along `frames[seed].d2` */
+  count2?: number; spacing2?: number;
+  /** a feature pattern: the instance whose part has the feature pattern, and that feature's id */
+  host?: string; feature?: string;
 }
 export const isPattern = (i: Item | undefined): i is PatternItem => !!i && i.type === "pattern" && Array.isArray(i.seeds) && !!i.frames && typeof i.count === "number";
 export const patternsOf = (doc: ItemDoc): PatternItem[] => ofType(doc, isPattern);
 export const MAX_PATTERN = 200;
 
 /** What makes an instance a copy of a pattern, or null. */
+/** How many rows a linear pattern has in its second direction (1: it has none). */
+export const patternRows = (p: PatternItem): number => (p.patternType === "linear" && typeof p.count2 === "number" && p.count2 >= 2 ? Math.min(MAX_PATTERN, Math.floor(p.count2)) : 1);
+/** How many places a pattern has for each seed, the seed's own included. */
+export function patternTotal(p: PatternItem): number {
+  if (p.patternType === "feature") { const f = Object.values(p.frames)[0]; return 1 + (f && Array.isArray(f.places) ? Math.min(MAX_PATTERN, f.places.length) : 0); }
+  return Math.min(MAX_PATTERN * 4, Math.max(1, Math.min(MAX_PATTERN, Math.floor(p.count))) * patternRows(p));
+}
 export function memberOf(i: InstanceItem): { pattern: string; seed: string; index: number } | null {
   return typeof i.pattern === "string" && typeof i.seed === "string" && typeof i.index === "number" && i.index >= 1 ? { pattern: i.pattern, seed: i.seed, index: i.index } : null;
 }
@@ -84,10 +95,18 @@ export function memberOf(i: InstanceItem): { pattern: string; seed: string; inde
 export function patternOffset(p: PatternItem, seed: string, k: number): Pose | null {
   const f = p.frames[seed];
   if (!f) return null;
+  if (p.patternType === "feature") {
+    // the places a part studio's feature pattern gave, each already in the seed's own space
+    const t = Array.isArray(f.places) ? (f.places as unknown[])[k - 1] : undefined;
+    return Array.isArray(t) && t.length === 12 && t.every((x) => typeof x === "number" && Number.isFinite(x)) ? poseOf(t as number[]) : null;
+  }
   if (p.patternType === "linear") {
     const d = vec(f.d); if (!d) return null;
-    const s = (typeof p.spacing === "number" ? p.spacing : 0) * k, u = unit(d);
-    return { p: [u[0] * s, u[1] * s, u[2] * s], q: [0, 0, 0, 1] };
+    // a second direction: copy k is column k mod count of row ⌊k / count⌋
+    const n = Math.max(1, Math.floor(p.count)), d2 = patternRows(p) > 1 ? vec(f.d2) : null;
+    const s = (typeof p.spacing === "number" ? p.spacing : 0) * (d2 ? k % n : k), u = unit(d);
+    const s2 = d2 ? (typeof p.spacing2 === "number" ? p.spacing2 : 0) * Math.floor(k / n) : 0, u2 = d2 ? unit(d2) : [0, 0, 0];
+    return { p: [u[0] * s + u2[0] * s2, u[1] * s + u2[1] * s2, u[2] * s + u2[2] * s2], q: [0, 0, 0, 1] };
   }
   const o = vec(f.o), z = vec(f.z); if (!o || !z) return null;
   const q = qaxis(unit(z), ((typeof p.angle === "number" ? p.angle : 0) * k * Math.PI) / 180), ro = qrot(q, o);
@@ -109,7 +128,7 @@ export function patternFrames(doc: ItemDoc, seeds: readonly string[], at: { dire
 function patternMembers(doc: ItemDoc, p: PatternItem): { changes: ItemChange[]; items: InstanceItem[] } {
   const changes: ItemChange[] = [], items: InstanceItem[] = [];
   const all = instancesOf(doc), names = all.map((i) => i.name);
-  const count = Math.max(1, Math.min(MAX_PATTERN, Math.floor(p.count)));
+  const count = patternTotal(p);
   const have = new Map<string, InstanceItem>();
   for (const i of all) { const m = memberOf(i); if (m && m.pattern === p.id) have.set(`${m.seed}|${m.index}`, i); }
   let order = last(all);
@@ -137,23 +156,26 @@ function patternMembers(doc: ItemDoc, p: PatternItem): { changes: ItemChange[]; 
   return { changes, items };
 }
 
-export interface NewPattern { patternType: "linear" | "circular"; seeds: string[]; count: number; spacing?: number; angle?: number; frames: { [seed: string]: PatternFrame }; name?: string }
+export interface NewPattern { patternType: "linear" | "circular" | "feature"; seeds: string[]; count: number; spacing?: number; angle?: number; frames: { [seed: string]: PatternFrame }; name?: string; count2?: number; spacing2?: number; host?: string; feature?: string }
 export function addPattern(doc: ItemDoc, n: NewPattern): { changes: ItemChange[]; item: PatternItem; members: InstanceItem[] } {
   const all = patternsOf(doc);
   const item: PatternItem = {
     id: newId(), type: "pattern", patternType: n.patternType, name: n.name || numberedName(all.map((x) => x.name), n.patternType === "linear" ? "Linear pattern" : "Circular pattern"),
     order: orderBetween(last(all), null), seeds: n.seeds.filter((id) => { const i = doc.items.get(id); return isInstance(i) && !memberOf(i); }), count: Math.max(2, Math.min(MAX_PATTERN, Math.floor(n.count))), frames: n.frames,
   };
-  if (n.patternType === "linear") item.spacing = n.spacing ?? 0; else item.angle = n.angle ?? 0;
+  if (n.patternType === "linear") item.spacing = n.spacing ?? 0; else if (n.patternType === "circular") item.angle = n.angle ?? 0;
+  if (n.patternType === "linear" && n.count2 !== undefined && n.count2 >= 2) { item.count2 = Math.min(MAX_PATTERN, Math.floor(n.count2)); item.spacing2 = n.spacing2 ?? 0; }
+  if (n.patternType === "feature") { item.name = n.name || numberedName(all.map((x) => x.name), "Feature pattern"); if (n.host) item.host = n.host; if (n.feature) item.feature = n.feature; }
   const made = patternMembers(doc, item);
   return { changes: [addedChange(item), ...made.changes], item, members: made.items };
 }
 /** Change a pattern's numbers: copies are added, taken away and moved to match. */
-export function updatePattern(doc: ItemDoc, id: string, patch: { count?: number; spacing?: number; angle?: number; name?: string }): ItemChange[] {
+export function updatePattern(doc: ItemDoc, id: string, patch: { count?: number; spacing?: number; angle?: number; name?: string; count2?: number; spacing2?: number; frames?: { [seed: string]: PatternFrame } }): ItemChange[] {
   const p = doc.items.get(id);
   if (!isPattern(p)) return [];
   const next: PatternItem = { ...p, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) } as PatternItem;
-  next.count = Math.max(2, Math.min(MAX_PATTERN, Math.floor(next.count)));
+  next.count = Math.max(next.patternType === "linear" && patternRows(next) > 1 ? 1 : 2, Math.min(MAX_PATTERN, Math.floor(next.count)));
+  if (next.count2 !== undefined && !(next.count2 >= 2)) { delete next.count2; delete next.spacing2; }
   const c = modifiedChange(p, next);
   return [...(c ? [c] : []), ...patternMembers(doc, next).changes];
 }
@@ -202,6 +224,36 @@ export function moveInstances(doc: ItemDoc, ids: readonly string[], before: stri
     const order: string = orderBetween(prev, next ? next.order : null);
     prev = order;
     out.push(...modify<InstanceItem>(doc, id, (i) => { const o = { ...i, order } as InstanceItem; if (into) o.group = into; else delete o.group; return o; }));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- patterns from a part studio's feature pattern
+/**
+ * The places of a feature pattern's copies (the original left out), in the space of the part that has it: what a
+ * part studio's linear or circular pattern feature says, as numbers.  `linear`: direction, spacing, count and a
+ * second direction; `circular`: a point and direction of the axis, the angle between two copies, count.
+ */
+export function featurePatternPlaces(f: { type: "linear"; direction: Vec3; spacing: number; count: number; direction2?: Vec3; spacing2?: number; count2?: number } | { type: "circular"; origin: Vec3; axis: Vec3; angle: number; count: number }): number[][] {
+  const out: number[][] = [];
+  if (f.type === "linear") {
+    const u = unit(f.direction), u2 = f.direction2 ? unit(f.direction2) : ([0, 0, 0] as Vec3), rows = f.direction2 && f.count2 && f.count2 > 1 ? Math.floor(f.count2) : 1;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < Math.floor(f.count); i++) { if (!i && !j) continue; const a = f.spacing * i, b = (f.spacing2 || 0) * j; out.push(transformOf({ p: [u[0] * a + u2[0] * b, u[1] * a + u2[1] * b, u[2] * a + u2[2] * b], q: [0, 0, 0, 1] }).map(clean)); }
+  } else for (let k = 1; k < Math.floor(f.count); k++) { const q = qaxis(unit(f.axis), (f.angle * k * Math.PI) / 180), ro = qrot(q, f.origin); out.push(transformOf({ p: [f.origin[0] - ro[0], f.origin[1] - ro[1], f.origin[2] - ro[2]], q }).map(clean)); }
+  return out.slice(0, MAX_PATTERN);
+}
+/**
+ * The frames of a feature pattern: `places` are in the HOST instance's space (featurePatternPlaces, or the
+ * kernel's own); each seed gets them in its own space, as it stands now, so its copies follow it as one rigid thing.
+ */
+export function featurePatternFrames(doc: ItemDoc, seeds: readonly string[], host: string, places: readonly (readonly number[])[], poses?: ReadonlyMap<string, Pose>): { [seed: string]: PatternFrame } {
+  const out: { [seed: string]: PatternFrame } = {}, h = doc.items.get(host);
+  if (!isInstance(h)) return out;
+  const hp = poses?.get(host) || poseOf(storedTransform(h));
+  for (const id of seeds) {
+    const i = doc.items.get(id); if (!isInstance(i)) continue;
+    const sp = poses?.get(id) || poseOf(storedTransform(i)), rel = compose(inverse(sp), hp), back = inverse(rel);
+    out[id] = { places: places.map((t) => transformOf(compose(compose(rel, poseOf(t as number[])), back)).map(clean)) };
   }
   return out;
 }

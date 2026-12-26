@@ -39,6 +39,7 @@ import * as library from "../ai/library";
 import { simulinkScript } from "../sim/simulink";
 import { buildProposal, getPath, setPath, staleReason, writeRules } from "../ai/proposals";
 import { planFixes } from "./fixes";
+import { installEnclosurePlanner } from "./enclosure-studio";
 import { eng, fftOf, findVector, measurements, plotOf, runKibisDeckNode, runSpice, stepValues, summarize, type SimRun, type Vector } from "./simulate";
 import { monteCarloRuns, optimizeRuns, smokeOf } from "./simulate-advanced";
 import { simulateEm, EmError } from "../sim/em-run";
@@ -1426,6 +1427,12 @@ function drawingDeps(req: Request): DrawingDeps {
       const r = await W.fetch(`/api/projects/${p.projectId}/exports?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data });
       if (!r.ok) throw new ToolError("The PDF was written but could not be stored on the server. Try again."); return r.json();
     },
+    // a drawing of a part studio or an assembly: the model as this host builds it (mechanical/mcp/drawing-model.ts)
+    model: async (entry) => {
+      const M = await import("../../mechanical/mcp/drawing-model");
+      const bomTool = DOMAIN_TOOLS.map((d) => d.tools.cad_get_bom).find(Boolean);
+      return (await M.drawingModelFor(req as any, entry, { bom: bomTool ? async (e) => (((await bomTool({ ...(req as any), tool: "cad_get_bom", args: { document: e.path } })).result as any).rows || []) : undefined })) as any;
+    },
     create: async (path, text) => {
       const made = await post(`/api/projects/${p.projectId}/docs`, { path, docType: "drawing" });
       await api(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text });
@@ -2799,8 +2806,11 @@ async function designAssertionsTool(req: Request): Promise<Reply> {
  * enclosure_from_board: Tools > Enclosure from Board (editor/pcbdialogs/enclosure.ts, pcbnew/analysis/enclosure.cpp) on the
  * board engine here.  The plan always; with format step or stl the case itself, built by the part studio's kernel
  * (the board-enclosure feature) and stored as a download; with part_studio a .jpart holding it in the project:
- * the same one on every call (mcp/enclosure-studio.ts), brought up to date; it is a copy and does not follow the board.
+ * the same one on every call (mcp/enclosure-studio.ts), brought up to date (an undo record is left).  The part studio
+ * holds the board, the enclosure with the plan's options and a Board fit check; the enclosure follows the board
+ * (mechanical/board/enclosure-follow.ts), planned again by the engine here whenever a cad_ tool builds the studio.
  */
+installEnclosurePlanner();
 async function enclosureTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
   if (!nodeEngineAvailable()) throw new ToolError("The enclosure planner runs on KiCad's board engine, which is not available on this server.");
@@ -2816,7 +2826,8 @@ async function enclosureTool(req: Request): Promise<Reply> {
     if (doc.type !== "pcb") throw new ToolError("enclosure_from_board works on a board; name the board document.");
     const pro = await projectFile(p), dru = await rulesFile(p);
     const need = format !== "plan" || a.part_studio === true || a.recipe === true;
-    const plan: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, { kind: "enclosure", options, recipe: need });
+    const boardText = engineBoardText(sess, doc);
+    const plan: any = await nodeEngineAnalysis({ pcb: boardText, pro, dru }, { kind: "enclosure", options, recipe: need });
     if (!plan) throw new ToolError("This server's board engine has no enclosure planner yet; it comes with the next engine build.");
     if (plan.error) throw new ToolError(plan.error);
     const stem = (sess.entry.path.split("/").pop() || "board").replace(/\.kicad_pcb$/, "") + "-enclosure";
@@ -2832,23 +2843,41 @@ async function enclosureTool(req: Request): Promise<Reply> {
         note: format === "stl" ? "Laid out to print: the base on its floor, the lid beside it turned over onto its top." : "Base and Lid as named parts, in the frame of the board's own STEP export (z = 0 at the board's back face)." };
     }
     if (a.part_studio === true) {
-      const M = await import("../../mechanical/mcp/api");
+      const M = await import("../../mechanical/mcp/api"), A = await import("../../mechanical/api");
       // one part studio per board (or per `name`): a second call brings it up to date instead of adding another
       const S = await import("./enclosure-studio");
       const where = S.enclosureStudio(p.docs, stem, a.name);
-      const follows = "The part studio is a copy of the plan as the board is now; it does not follow the board. Call enclosure_from_board with part_studio: true again after the board changes to bring it up to date.";
-      if (where.existing && await M.setFeatureParamsByType(req as never, where.existing as never, "board-enclosure", { ...params, printable: false, spread: 0 } as never)) {
-        out.part_studio = { path: where.existing.path, updated: true, note: `The enclosure in this part studio was replaced by the new plan (features added after it are rebuilt on it). ${follows} Give name to make a second enclosure beside it.` };
+      // which board the recipe was planned for: kept in the feature, so a version of the part studio says so
+      const builtFor = { board: sess.entry.docId, path: sess.entry.path, seq: Number((sess as any).seq ?? (sess as any).lastSeq) || 0, fingerprint: A.fingerprint(boardText), at: new Date().toISOString() };
+      const follows = "The enclosure in the part studio follows the board: it is planned again when the board's outline, mounting holes or parts change, in an open part studio and whenever a cad_ tool builds it. Its options (wall, gap, lip, vents, ...) are the feature's parameters (cad_edit_features). The Board fit feature there reports parts that run into the case or come too close (cad_get_features shows its note).";
+      const fresh = A.enclosureParams(plan, sess.entry.docId, builtFor);
+      let studioEntry: any = null, record: any;
+      const updated = where.existing ? await M.setFeatureParamsByType(req as never, where.existing as never, "board-enclosure", fresh as never) : false;
+      if (where.existing && updated) {
+        studioEntry = where.existing;
+        if (updated.changes) record = { docId: where.existing.docId, title: `Enclosure from board in ${where.existing.path}`, edits: ["replaced the enclosure's plan"], undo: { domain: "mechanical", inverse: updated.inverse } };
+        out.part_studio = { path: where.existing.path, updated: true, note: `The enclosure in this part studio was replaced by the new plan (features added after it are rebuilt on it; undo_changes takes it back). ${follows} Give name to make a second enclosure beside it.` };
       } else {
-      const path = where.existing ? S.freeEnclosurePath(p.docs, where.path) : where.path;
-      const sorted = (v: unknown): string => Array.isArray(v) ? "[" + v.map(sorted).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
-      const items = [{ featureType: "board-enclosure", id: "enclosure", name: "Enclosure from board", order: "V", params: { ...params, printable: false, spread: 0 }, type: "feature" }, { id: "studio", rollback: null, type: "studio", units: "mm" }];
-      const made = await M.createDocument(req as never, p as never, path, '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n", "part-studio");
-      out.part_studio = { path: made.path, updated: false, note: `Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it. ${follows}${where.existing ? ` ${where.existing.path} has no enclosure feature any more, so a new part studio was made.` : ""}` };
+        const path = where.existing ? S.freeEnclosurePath(p.docs, where.path) : where.path;
+        const sorted = (v: unknown): string => Array.isArray(v) ? "[" + v.map(sorted).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
+        const items = [...A.enclosureStudioItems(plan, sess.entry.docId, builtFor), { id: "studio", rollback: null, type: "studio", units: "mm" }].sort((x: any, y: any) => (x.id < y.id ? -1 : 1));
+        const made = await M.createDocument(req as never, p as never, path, '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n", "part-studio");
+        studioEntry = made;
+        out.part_studio = { path: made.path, updated: false, note: `Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it. ${follows}${where.existing ? ` ${where.existing.path} has no enclosure feature any more, so a new part studio was made.` : ""}` };
       }
+      out.part_studio.built_for = { board: builtFor.path, change: builtFor.seq, fingerprint: builtFor.fingerprint };
+      // the Board fit check of that part studio, on the board as it is now
+      try {
+        const st = M.studioOf(req as never, studioEntry as never), built = await st.regen(await st.doc());
+        const fit = Object.values(((built.engine.state as any).extras || {})["board-fit"] || {})[0] as any;
+        if (fit) out.part_studio.board_fit = { fits: !fit.findings.length, clearance_mm: fit.clearance, parts_checked: fit.parts, problems: fit.findings.slice(0, 20).map((x: any) => ({ part: x.part, body: x.body, problem: x.kind, distance_mm: x.distance, ...(x.overlap ? { overlap_mm3: x.overlap } : {}) })), tightest: fit.nearest };
+        else out.part_studio.board_fit = { note: "This part studio has no Board fit feature (it was made before the check existed); add one with cad_edit_features { add: { type: \"board-fit\" } } after a Board feature." };
+      } catch (e) { out.part_studio.board_fit = { note: `The fit could not be checked now: ${e instanceof Error ? e.message : String(e)} cad_get_features on the part studio shows the Board fit feature's note.` }; }
+      if (record) out.__record = record;
     }
     out.summary = `Outside ${plan.size.map((v: number) => Math.round(v * 10) / 10).join(" x ")} mm; ${plan.holes.length} standoff${plan.holes.length === 1 ? "" : "s"} ${plan.standoffHeight} mm high; ${plan.openings.length} opening${plan.openings.length === 1 ? "" : "s"} (${plan.openings.map((o: any) => `${o.ref} ${o.side}`).join(", ") || "none"})${plan.screws.size ? `; ${plan.screws.count} x ${plan.screws.size} x ${plan.screws.length || "?"} mm screws` : ""}.`;
-    return { result: out };
+    const record = out.__record; delete out.__record;
+    return record ? { result: out, record } : { result: out };
   });
 }
 

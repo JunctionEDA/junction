@@ -8,7 +8,7 @@
 // sketch is opened, never for a part studio that is only looked at.
 import { Algorithm, GcsWrapper, init_planegcs_module } from "@salusoft89/planegcs";
 import wasmBase64 from "../../generated/planegcs-wasm";
-import { SketchSolver } from "./solve";
+import { SketchSolver, setSolverLoader } from "./solve";
 
 function bytes(b64: string): Uint8Array {
   const bin = atob(b64), out = new Uint8Array(bin.length);
@@ -42,6 +42,10 @@ export function loadSolver(): Promise<SketchSolver> {
   }
   return loading;
 }
+
+// Whatever carries this file can start the solver, so code that only knows solve.ts (the Sketch feature, when a
+// sketch that follows the model has to be solved round what moved: kernel/ops/sketch-follow.ts) can ask for it.
+setSolverLoader(loadSolver);
 
 /** The solver if it has started, else null (and it is started for next time). */
 export function solverNow(): SketchSolver | null {

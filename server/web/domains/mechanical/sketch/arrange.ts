@@ -2,16 +2,22 @@
 // (translate, rotate, copy).  Select first, then take the tool: it is a ShapeSpec for the engine in
 // sketch/draw.ts, so the measures can be typed while the pointer shows the result.
 //
-// A copy keeps the constraints that lie wholly inside what was copied (a rectangle's copies are rectangles);
-// what ties it to the rest of the sketch (a fix, a dimension to the origin) stays with the original.
+// A pattern stays a pattern (sketch/pattern.ts): one "pattern" constraint owns the copies and keeps them in step
+// with the original.  A transform's copy (sketch/transform.ts) keeps the constraints that lie wholly inside what
+// was copied; what ties it to the rest of the sketch (a fix, a dimension to the origin) stays with the original.
 import type { Vec2 } from "../core/geometry";
 import type { PartStudio } from "../ui/studio";
 import { startDrawTool, type ShapeSpec } from "./draw";
 import { sketchEditor } from "./editor";
 import { curvePolylines, type SketchData, type SketchEntity } from "./format";
 import type { Draft } from "./model";
-import { ORIGIN, mapPoints, pointAt, pointsOf } from "./refs";
+import { ORIGIN, pointAt, pointsOf } from "./refs";
 import { imageBox } from "./paint";
+import { circularPattern, linearPattern } from "./pattern";
+import { copyEntities, moveEntities } from "./transform";
+import type { Snap } from "./infer";
+
+export { copyEntities, moveEntities };
 
 type Xform = (p: Vec2) => Vec2;
 const TAU = Math.PI * 2;
@@ -20,7 +26,6 @@ const len = (a: Vec2): number => Math.hypot(a[0], a[1]);
 const deg = (r: number) => (r * 180) / Math.PI, rad = (d: number) => (d * Math.PI) / 180;
 const rotate = (c: Vec2, t: number): Xform => (p) => { const x = p[0] - c[0], y = p[1] - c[1]; return [c[0] + x * Math.cos(t) - y * Math.sin(t), c[1] + x * Math.sin(t) + y * Math.cos(t)]; };
 const translate = (v: Vec2): Xform => (p) => [p[0] + v[0], p[1] + v[1]];
-const round = (v: Vec2): Vec2 => [Math.round(v[0] * 1e9) / 1e9, Math.round(v[1] * 1e9) / 1e9];
 
 /** The entities a selection stands for: its curves and loose points (constraints are not copied by selection). */
 function selected(data: SketchData, ids: readonly string[]): string[] {
@@ -44,42 +49,6 @@ function ghost(data: SketchData, ids: readonly string[], f: Xform): Vec2[][] {
     for (const poly of curvePolylines(data, e)) out.push(poly.map(f));
   }
   return out;
-}
-
-/**
- * Copy entities (and the points they are built on) through `f`, with the constraints wholly among them.
- * Returns the new id of each copied entity.
- */
-export function copyEntities(d: Draft, ids: readonly string[], f: Xform): Map<string, string> {
-  const data = d.data, map = new Map<string, string>();
-  const points = new Set<string>();
-  for (const id of ids) { const e = data.entities[id]; if (!e) continue; if (e.type === "point") points.add(id); else for (const p of pointsOf(e)) points.add(p); }
-  for (const p of points) { const q = pointAt(data, p); if (q) map.set(p, d.point(round(f(q)))); }
-  for (const id of ids) {
-    const e = data.entities[id]; if (!e || e.type === "point") continue;
-    const copy = mapPoints(e, (p) => map.get(p) || p) as SketchEntity;
-    const nid = d.id(id.replace(/[^a-z].*$/i, "") || "e");
-    d.set(nid, copy);
-    map.set(id, nid);
-  }
-  for (const c of Object.values({ ...data.constraints })) {
-    if (c.type === "fix" || c.type === "pierce" || !(c.refs || []).length) continue;
-    if (!c.refs.every((r) => r.entity !== ORIGIN && map.has(r.entity))) continue;
-    const { type, refs, ...rest } = c;
-    const label = rest.label as { x: number; y: number } | undefined;
-    if (label && Number.isFinite(label.x) && Number.isFinite(label.y)) { const q = round(f([label.x, label.y])); rest.label = { x: q[0], y: q[1] }; }
-    d.constrain(type, refs.map((r) => ({ ...r, entity: map.get(r.entity)! })), rest.value === undefined ? {} : (rest as never));
-  }
-  return map;
-}
-
-/** Move entities (their points) through `f`. */
-export function moveEntities(d: Draft, ids: readonly string[], f: Xform): void {
-  const points = new Set<string>();
-  for (const id of ids) { const e = d.data.entities[id]; if (!e) continue; if (e.type === "point") points.add(id); else for (const p of pointsOf(e)) points.add(p); }
-  for (const p of points) { if (p === ORIGIN) continue; const q = pointAt(d.data, p); if (q) d.move(p, round(f(q))); }
-  // a fix holds a point where it was: it moves with it
-  for (const [cid, c] of Object.entries(d.data.constraints)) if (c.type === "fix" && c.refs.some((r) => ids.includes(r.entity) || points.has(r.entity))) d.unconstrain(cid);
 }
 
 /** Start a tool that needs a selection; with none, say so. */
@@ -115,7 +84,8 @@ export function runLinearPattern(studio: PartStudio, toolId: string): void {
         if (typed.count !== undefined) linearCount = Math.max(2, Math.min(100, Math.round(typed.count)));
         const v = offset(pts, pts[1].p);
         if (len(v) < 1e-9) return false;
-        for (let i = 1; i < linearCount; i++) copyEntities(d, ids, translate([v[0] * i, v[1] * i]));
+        // the copies stay a pattern: one constraint owns them, so the count and the step can be changed later
+        if (typeof linearPattern(d, ids, linearCount, v[0], v[1]) === "string") return false;
         return {};
       },
     };
@@ -151,7 +121,11 @@ export function runCircularPattern(studio: PartStudio, toolId: string): void {
         if (typed.count !== undefined) circularCount = Math.max(2, Math.min(360, Math.round(typed.count)));
         const total = sweep(pts, pts[1].p, typed), full = Math.abs(total - TAU) < 1e-6, step = total / (full ? circularCount : circularCount - 1);
         if (!(Math.abs(step) > 1e-9)) return false;
-        for (let i = 1; i < circularCount; i++) copyEntities(d, ids, rotate(pts[0].p, step * i));
+        // the copies stay a pattern about the centre (a point of the sketch, the origin, or a new construction point)
+        const c = pts[0] as Snap;
+        let about = c.origin ? ORIGIN : c.point;
+        if (!about) { about = d.point(c.p); d.set(about, { ...d.data.entities[about], construction: true } as SketchEntity); }
+        if (typeof circularPattern(d, ids, circularCount, about, deg(step)) === "string") return false;
         return {};
       },
     };

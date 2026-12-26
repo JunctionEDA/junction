@@ -183,6 +183,30 @@ test("studioInputs: the one way a part studio becomes worker input: variables ap
   assert.deepEqual([draft.features.length, draft.rollback], [1, 1]);
 });
 
+test("configurations and project variables: a configuration changes the worker input and never the document; a local variable hides the project's", () => {
+  // one bundle, because the scope of a document (its project's variables, the configuration on show) is module state
+  const IN = load("domains/mechanical/document/inputs.ts"), C = load("domains/mechanical/document/configurations.ts");
+  const { doc, add, apply } = studio();
+  const ex = add(EXTRUDE, { depth: 10 }), hole = add(EXTRUDE, { depth: 2 });
+  const ok = (r) => { assert.ok(r.ok, r.error); apply(r.changes); return r.id; };
+  const input = ok(C.addConfigInput(doc, { name: "Size", kind: "list", options: ["Small", "Large"] }));
+  const large = C.optionsOf(doc.items.get(input))[1].id;
+  apply(C.setConfigCell(doc, input, large, ok(C.configColumn(doc, input, { target: "param", feature: ex.id, key: "depth" })), 25));
+  apply(C.setConfigCell(doc, input, large, ok(C.configColumn(doc, input, { target: "suppress", feature: hole.id })), true));
+  const depths = (choice) => IN.studioInputs(doc, { configuration: choice }).features.map((f) => [f.params.depth, !!f.suppressed]);
+  assert.deepEqual(depths({}), [[10, false], [2, false]]);
+  assert.deepEqual(depths({ [input]: large }), [[25, false], [2, true]]);
+  assert.deepEqual(F.featuresOf(doc).map((f) => [f.params.depth, !!f.suppressed]), [[10, false], [2, false]], "the document is not touched");
+  // the table is one item whose cells are paths of their own, and it survives the text
+  const again = D.parseItemDoc(D.serializeItemDoc(doc), F.PART_STUDIO_KIND);
+  const label = (t) => `${t.target}:${t.feature}`;
+  assert.deepEqual(C.configurationsJson(again, label), C.configurationsJson(doc, label));
+  assert.deepEqual(depths.call(null, { [input]: large }), IN.studioInputs(again, { configuration: { [input]: large } }).features.map((f) => [f.params.depth, !!f.suppressed]));
+  assert.equal(F.featuresOf(again).length, 2, "an input is no feature");
+  assert.equal(C.choiceKey(doc, {}), ""); assert.equal(C.choiceLabel(doc, { [input]: large }), "Large");
+  assert.deepEqual(C.parseChoice(doc, "Size=Large").choice, { [input]: large });
+});
+
 // ---------------------------------------------------------------- the toolbar's keys and sections
 test("tools: no two tools outside a sketch share a key, nor two inside one; every feature names a known toolbar section", () => {
   const fs = require("node:fs"), path = require("node:path");
@@ -210,7 +234,7 @@ test("tools: no two tools outside a sketch share a key, nor two inside one; ever
   // the families a person finds under one button and its caret: variants of one thing, nothing else (Fillet,
   // Chamfer and Draft, Sweep and Loft, Boolean and Split each have a button of their own, as in Onshape)
   // (sheet metal: Make joint with Modify joint and Rip, Corner with Bend relief and Corner break)
-  assert.deepEqual(Object.fromEntries([...menus].sort()), { Board: 3, Corner: 3, Curve: 8, Fillet: 3, "Geometry & utilities": 14, "Make joint": 3, Pattern: 3, "Patterns & texture": 12, Reference: 4, Surface: 7, Transform: 2 });
+  assert.deepEqual(Object.fromEntries([...menus].sort()), { Board: 4, Corner: 3, Curve: 8, Fillet: 3, "Geometry & utilities": 14, "Make joint": 3, Pattern: 3, "Patterns & texture": 12, Reference: 4, Surface: 7, Transform: 2 });
   // every tool and feature whose words the tool search knows is one that exists
   const ids = new Set();
   for (const file of fs.readdirSync(path.join(root, "tools"))) { const m = /\bid: "([^"]+)"/.exec(fs.readFileSync(path.join(root, "tools", file), "utf8")); if (m) ids.add(m[1]); }

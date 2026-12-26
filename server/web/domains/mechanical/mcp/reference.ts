@@ -3,7 +3,7 @@
 // cad_reference tool and the MCP resources (junction://cad/guide, …) both answer from here, so there is one text.
 //
 // Another domain adds its own pages with `addReference` (the assembly domain's are mates and assemblies).
-import { CONSTRAINT_TYPES, EXTRA_SHAPES } from "./sketch";
+import { CONSTRAINT_TYPES, EXTRA_SHAPES, SKETCH_TOOLS_PAGE } from "./sketch";
 import { PICK_HELP } from "./select";
 import { STARTER_MATERIALS } from "../document/mass-materials";
 
@@ -77,6 +77,8 @@ In cad_edit_features a sketch is added or changed with these keys beside op/type
   Any shape takes construction: true (drawn, encloses nothing).
 - define: true adds the constraints and dimensions that hold the shapes as drawn (sides square to the axes, sizes
   and positions as dimensions, the rest pinned), so the sketch is fully defined for a person who opens it.
+- tools: [{ tool, ... }] projects model edges into the sketch (they follow the model) and runs fillet, chamfer,
+  offset, mirror, patterns, transform, trim: cad_reference topic "sketch-tools".
 - constraints: [{ type, refs, value?, axis? }] by hand. Types: ${CONSTRAINT_TYPES.join(", ")}.
   refs are entity ids, or { entity, at: "start" | "end" | "center" } for a point of a curve; "$origin" is the
   sketch origin. A distance takes one line (its length), two points (axis: "x" | "y" for the horizontal or vertical
@@ -166,6 +168,48 @@ const VARIABLES = `# Variables, expressions, parts and materials
   With a material cad_get_bodies and cad_describe give the mass.
 `;
 
+const REUSE = `# Reuse: project variables, derived parts, configurations
+
+Project variables are defined once for the project and usable in every part studio of it.
+- { op: "set_variable", name: "wall", value: "2.4 mm", project: true } (cad_edit_features, on any part studio of
+  the project) adds or changes one; rename works as for a variable; { op: "delete_variable", name, project: true }.
+  Every part studio that uses it follows. A variable of a part studio with the same name hides the project's
+  there (cad_get_features marks it hides_project_variable). cad_get_features lists them as project_variables.
+  The change_id of the call does not take a project variable back: set it again.
+
+Derived: geometry of another part studio of the project, following it as it changes.
+- { op: "add", type: "derived", params: { source: "Base.jpart", parts: "", sketches: "", references: "" } }.
+  source is a part studio's path or name. parts: names separated by commas (a part's name, its body id, or the
+  feature that made it); "" is every part, "none" no part. surfaces: true takes surfaces too. sketches and
+  references (planes, mate connectors, axes, points, curves): names of the source's features, or "all".
+  x y z (mm) and rx ry rz (degrees, about X then Y then Z) place what is brought in. configuration:
+  { <input id>: <value> } takes another configuration of the source. at: n pins it to the source as it was
+  after n edits (0: live).
+- A derived body's id is "<derived feature id>:<body id in the source>" and its faces are named
+  "<derived feature id>:d(<name in the source>)", so picks and references survive edits of the source. The first
+  sketch brought in is the Derived feature's own: profile: "$ref" of the Derived feature extrudes it.
+- A part studio cannot derive from itself, directly or through others: the feature fails and names the circle.
+
+Configurations: one part studio, several variants.
+- { op: "configure", input: "Size", options: ["Small", "Large"] } adds a list input (kind: "list"); kind:
+  "checkbox" a checkbox; kind: "number" with min, max, unit ("mm", "deg", "") a number. default: an option's
+  name, true/false, or a number. rename, remove_option: "name", delete: true change it.
+- A list's or checkbox's table says what each option sets: set: { "Large": { "Extrude 1.depth": 12,
+  "Rib.suppressed": false, "#ribHeight": "30 mm", "Sketch 1.<dimension id>": 70 }, "Small": { … } }. A target is
+  "<feature>.<parameter>" (a number, an expression string, or any value the parameter takes),
+  "<feature>.suppressed" (true: not built), "<sketch>.<dimension id>" (cad_get_features { feature } lists a
+  sketch's constraints) or "#<variable>". A cell set to null is emptied: the part studio's own value shows
+  through. A checkbox's options are "true" and "false".
+- Every input is also a variable in expressions: a number's value, a checkbox 1 or 0, a list the place of the
+  chosen option (1 first). Its name is the input's (cad_get_features gives it as variable).
+- configuration on cad_get_bodies, cad_render_view and cad_export builds that one: "Size=Large, Ribs=false"
+  (an option's name alone, "Large", also does). Left out: the default (each input's default). An export's file name says the configuration. Nothing is stored by choosing one.
+- In an assembly an instance uses a configuration of its part: { op: "insert", part, configuration: "Size=Large" },
+  or { op: "replace", instance, part, configuration: "Size=Small" } to change it (name the part again). cad_get_bom lists each configuration
+  in a row of its own.
+- cad_get_features lists a part studio's configurations (inputs, defaults, what they drive, the rows).
+`;
+
 const READING = `# Reading the model back
 
 - cad_describe: every body's size and place in a line; cheap. cad_get_bodies: volume, area, mass, exact box.
@@ -190,8 +234,10 @@ const READING = `# Reading the model back
 const PAGES = new Map<string, { title: string; text: () => string }>([
   ["guide", { title: "How to model in Junction", text: () => GUIDE }],
   ["sketch", { title: "Sketch shapes, entities and constraints", text: () => SKETCH }],
+  ["sketch-tools", { title: "Sketch tools: project, pattern, fillet, offset, more dimensions", text: () => SKETCH_TOOLS_PAGE }],
   ["references", { title: "Naming and picking faces, edges and vertices", text: () => REFERENCES }],
   ["variables", { title: "Variables, expressions, parts and materials", text: () => VARIABLES }],
+  ["reuse", { title: "Project variables, derived parts and configurations", text: () => REUSE }],
   ["reading", { title: "Reading planes, axes, curves, sketches and tables back", text: () => READING }],
 ]);
 

@@ -1,4 +1,5 @@
-// ops.ts — the sketch tools that change what is drawn: fillet, trim, extend, offset, mirror.  Each is a
+// ops.ts — the sketch tools that change what is drawn: fillet, chamfer, trim, extend, split, offset, mirror, a
+// slot round a line or an arc.  Each is a
 // function on a `Draft` (sketch/model.ts) that returns null when it did its work, or a sentence saying why it
 // could not.  They add the constraints that keep the result what it was meant to be (a fillet stays tangent,
 // a trimmed end stays on the curve that cut it, a mirror stays a mirror).  Pure: no pointer, no solver.
@@ -94,11 +95,15 @@ function dropIfLoose(d: Draft, point: string): void {
   d.remove([point]);
 }
 
+/** Why a curve that follows the model cannot be cut about: it would be put back whole on the next rebuild. */
+const followsModel = (d: Draft, id: string): string | null => (d.data.entities[id]?.projected === true ? "That curve follows the model, so it cannot be cut or lengthened. Make it construction and draw over it, or delete it." : null);
+
 // ---------------------------------------------------------------- trim
 /** Remove the stretch of a curve under `click`, up to the curves that cross it on either side. */
 export function trim(d: Draft, id: string, click: Vec2): string | null {
   const k = resolveEntity(d.data, id);
   if (!k || k.kind === "point") return "Click a curve to trim.";
+  { const why = followsModel(d, id); if (why) return why; }
   if (k.kind === "curve") return "Trim works on lines, arcs and circles.";
   const e = d.data.entities[id];
   const [lo, hi] = extent(k), tc = paramOf(k, click);
@@ -141,6 +146,7 @@ export function trim(d: Draft, id: string, click: Vec2): string | null {
 export function split(d: Draft, id: string, click: Vec2): string | null {
   const k = resolveEntity(d.data, id);
   if (!k || (k.kind !== "line" && k.kind !== "arc")) return "Click a line or an arc to split it.";
+  { const why = followsModel(d, id); if (why) return why; }
   const [lo, hi] = extent(k), t = paramOf(k, click);
   const eps = (hi - lo) * 1e-6;
   if (!(t > lo + eps && t < hi - eps)) return "Click inside the curve, away from its ends.";
@@ -170,6 +176,7 @@ export function split(d: Draft, id: string, click: Vec2): string | null {
 export function extend(d: Draft, id: string, click: Vec2): string | null {
   const k = resolveEntity(d.data, id);
   if (!k || k.kind === "point" || k.kind === "circle" || k.kind === "curve") return "Click near the end of a line or an arc to extend it.";
+  { const why = followsModel(d, id); if (why) return why; }
   const e = d.data.entities[id] as unknown as { [key: string]: string };
   const [lo, hi] = extent(k);
   const atEnd = k.kind === "line" ? dist(click, k.b) < dist(click, k.a) : dist(click, k.en) < dist(click, k.s);
@@ -232,6 +239,76 @@ export function fillet(d: Draft, corner: string, r: number): string | null {
   return null;
 }
 
+// ---------------------------------------------------------------- chamfer
+/**
+ * Cut the corner where two lines meet at `corner` with a straight line, `distance` back along the first line
+ * and `distance2` (the same when not given) along the second.  The corner stays as a point the two lines still
+ * aim at, and each setback is a dimension from it, so the chamfer can be resized.
+ */
+export function chamfer(d: Draft, corner: string, distance: number, distance2: number = distance): string | null {
+  if (!(distance > 0) || !(distance2 > 0)) return "The chamfer distance must be more than zero.";
+  const p = pointAt(d.data, corner);
+  const lines = curvesAt(d.data, corner).filter((id) => d.data.entities[id].type === "line");
+  if (!p || lines.length !== 2 || curvesAt(d.data, corner).length !== 2) return "Click a corner where two lines meet.";
+  const far = lines.map((id) => { const e = d.data.entities[id] as { a: string; b: string }; return e.a === corner ? e.b : e.a; });
+  const a = pointAt(d.data, far[0]), b = pointAt(d.data, far[1]);
+  if (!a || !b) return "Click a corner where two lines meet.";
+  const u = unit(sub(a, p)), v = unit(sub(b, p));
+  if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-9) return "Those lines do not make a corner.";
+  if (distance > dist(a, p) - 1e-9 || distance2 > dist(b, p) - 1e-9) return "That chamfer is too large for this corner.";
+  const q1 = d.point([p[0] + u[0] * distance, p[1] + u[1] * distance]), q2 = d.point([p[0] + v[0] * distance2, p[1] + v[1] * distance2]);
+  // what was said about the lines up to the corner is still meant up to the corner (as for a fillet)
+  lines.forEach((id, i) => {
+    const e = d.data.entities[id] as { a: string; b: string };
+    const end = e.a === corner ? "start" : "end";
+    for (const cid of d.constraintsOn(id)) {
+      const k = d.data.constraints[cid];
+      if (k.type === "distance" && k.refs.length === 1 && !k.refs[0].at) d.data.constraints[cid] = { ...k, refs: [{ entity: far[i] }, { entity: corner }] };
+      else if (k.refs.some((r) => r.entity === id && r.at === end)) d.data.constraints[cid] = { ...k, refs: k.refs.map((r) => (r.entity === id && r.at === end ? { entity: corner } : r)) };
+    }
+  });
+  const swap = (id: string, to: string) => { const e = d.data.entities[id] as { type: "line"; a: string; b: string }; d.set(id, { ...e, a: e.a === corner ? to : e.a, b: e.b === corner ? to : e.b }); };
+  swap(lines[0], q1); swap(lines[1], q2);
+  d.line(q1, q2, false);
+  d.constrain("coincident", [corner, lines[0]]); d.constrain("coincident", [corner, lines[1]]);
+  d.constrain("distance", [corner, q1], { value: distance }); d.constrain("distance", [corner, q2], { value: distance2 });
+  return null;
+}
+
+// ---------------------------------------------------------------- slot round a curve
+/**
+ * A slot of `width` round a line or an arc: the curve becomes the slot's centre line (construction), with a
+ * side on either hand and a round end on each of its ends.  The sides stay parallel to (or on one centre with)
+ * the curve, the ends tangent to the sides, and one dimension holds the width.
+ */
+export function slotAround(d: Draft, id: string, width: number): string | null {
+  if (!(width > 0)) return "The slot's width must be more than zero.";
+  const k = resolveEntity(d.data, id);
+  if (!k || (k.kind !== "line" && k.kind !== "arc")) return "Pick a line or an arc to make a slot round.";
+  const r = width / 2, e = d.data.entities[id];
+  if (k.kind === "line") {
+    const l = dist(k.a, k.b); if (l < 1e-9) return "That line has no length.";
+    const n: Vec2 = [-(k.b[1] - k.a[1]) / l, (k.b[0] - k.a[0]) / l];
+    const at = (p: Vec2, s: number): string => d.point([p[0] + n[0] * r * s, p[1] + n[1] * r * s]);
+    const a = at(k.a, -1), b = at(k.b, -1), c = at(k.b, 1), f = at(k.a, 1);
+    const bottom = d.line(a, b, false), right = d.arc(k.e.b, b, c, false), top = d.line(c, f, false), left = d.arc(k.e.a, f, a, false);
+    d.constrain("tangent", [bottom, right]); d.constrain("tangent", [right, top]); d.constrain("tangent", [top, left]); d.constrain("tangent", [left, bottom]);
+    d.constrain("parallel", [id, bottom]);
+    d.constrain("distance", [bottom, top], { value: width });
+  } else {
+    if (r >= k.r - 1e-9) return "That slot is too wide for the arc it follows.";
+    const on = (p: Vec2, rad: number): string => { const u = unit(sub(p, k.c)); return d.point([k.c[0] + u[0] * rad, k.c[1] + u[1] * rad]); };
+    const is = on(k.s, k.r - r), ie = on(k.en, k.r - r), os = on(k.s, k.r + r), oe = on(k.en, k.r + r);
+    // counter-clockwise: the outer side from start to end, the inner the same way; the caps the short way round each end
+    const outer = d.arc(k.e.center, os, oe, false), inner = d.arc(k.e.center, is, ie, false);
+    const capEnd = d.arc(k.e.end, oe, ie, false), capStart = d.arc(k.e.start, is, os, false);
+    d.constrain("tangent", [outer, capEnd]); d.constrain("tangent", [capEnd, inner]); d.constrain("tangent", [inner, capStart]); d.constrain("tangent", [capStart, outer]);
+    d.constrain("distance", [inner, outer], { value: width });
+  }
+  if (!e.construction) d.set(id, { ...e, construction: true } as SketchEntity);
+  return null;
+}
+
 // ---------------------------------------------------------------- offset
 /** The curves joined end to end with `id`, in order, each with whether the chain runs along its own direction. */
 export function chainOf(data: SketchData, id: string, among?: ReadonlySet<string>): { id: string; forward: boolean }[] {
@@ -276,7 +353,8 @@ export function offset(d: Draft, ids: readonly string[], distance: number, towar
       const k = resolveEntity(data, id) as Extract<Curve, { kind: "circle" }>;
       const r = dist(toward, k.c) < k.r ? k.r - distance : k.r + distance;
       if (!(r > 1e-9)) return "That offset would shrink a circle to nothing.";
-      d.circle(e.center, r, !!e.construction); made++;
+      const copy = d.circle(e.center, r, !!e.construction); made++;
+      d.constrain("distance", [id, copy], { value: distance });   // the gap between the two rims: the offset stays an offset
       continue;
     }
     const chain = chainOf(data, id, among);
@@ -360,8 +438,8 @@ export function mirror(d: Draft, ids: readonly string[], axis: string): string |
     if (e.type === "line") d.line(twinOf(e.a), twinOf(e.b), !!e.construction);
     else if (e.type === "circle") { const c = d.circle(twinOf(e.center), e.r, !!e.construction); d.constrain("equal", [id, c]); }
     else if (e.type === "arc") d.arc(twinOf(e.center), twinOf(e.end), twinOf(e.start), !!e.construction);   // a mirror turns the arc the other way round
-    else if (e.type === "ellipticalArc") d.set(d.id("e"), { ...e, center: twinOf(e.center), major: twinOf(e.major), start: twinOf(e.end), end: twinOf(e.start) });
-    else d.set(d.id(e.type === "image" ? "i" : e.type === "text" ? "t" : "e"), mapPoints(e, twinOf));
+    else if (e.type === "ellipticalArc") d.set(d.id("e"), { type: "ellipticalArc", minor: e.minor, ...(e.construction ? { construction: true } : {}), center: twinOf(e.center), major: twinOf(e.major), start: twinOf(e.end), end: twinOf(e.start) });
+    else { const { from: _f, projected: _p, via: _v, part: _n, pending: _w, ...plain } = e as SketchEntity & { [k: string]: unknown }; d.set(d.id(e.type === "image" ? "i" : e.type === "text" ? "t" : "e"), mapPoints(plain as SketchEntity, twinOf)); }
     made++;
   }
   return made ? null : "Select what to mirror, then click the line to mirror about.";

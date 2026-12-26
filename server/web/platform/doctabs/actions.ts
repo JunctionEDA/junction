@@ -266,7 +266,7 @@ export interface IncomingFile { path: string; file: File }
 const KICAD_DESIGN = /\.(kicad_pro|kicad_sch|kicad_pcb)$/i;
 const ext = (name: string): string => (/\.([^./]+)$/.exec(name) || ["", ""])[1].toLowerCase();
 /** The file types a project stores (server/src/http.rs allowed_file). */
-const STORED = new Set(["kicad_pro", "kicad_sch", "kicad_pcb", "kicad_prl", "kicad_sym", "kicad_mod", "kicad_dru", "kicad_wks", "step", "stp", "wrl", "wrz", "lib", "sub", "cir", "mod", "model", "sp", "spice", "ibs", "in", "equ", "wbk", "jpart", "jasm", "jdrw", "jsys", "jhar"]);
+const STORED = new Set(["kicad_pro", "kicad_sch", "kicad_pcb", "kicad_prl", "kicad_sym", "kicad_mod", "kicad_dru", "kicad_wks", "step", "stp", "stl", "obj", "3mf", "wrl", "wrz", "lib", "sub", "cir", "mod", "model", "sp", "spice", "ibs", "in", "equ", "wbk", "jpart", "jasm", "jdrw", "jsys", "jhar"]);
 const storable = (name: string): boolean => STORED.has(ext(name)) || /^(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(baseOf(name))
   || /(^|\/)[^/]+\.kicad_block\/[^/]+\.json$/i.test(name);   // a design block's metadata (server/src/http.rs design_block_file)
 
@@ -297,13 +297,13 @@ export function planImport(files: readonly IncomingFile[], into: string, intoPcb
     if (ext(f.path) === "kicad_prl") continue;   // a person's own window state: never part of a project
     rest.push(f);
   }
-  const kicad = rest.filter((f) => !/\.(step|stp)$/i.test(f.path) || rest.some((x) => KICAD_DESIGN.test(x.path) && inDir(f.path, dirOf(x.path))));
+  const kicad = rest.filter((f) => !/\.(step|stp|stl|obj|3mf)$/i.test(f.path) || rest.some((x) => KICAD_DESIGN.test(x.path) && inDir(f.path, dirOf(x.path))));
   const hasDesign = kicad.some((f) => KICAD_DESIGN.test(f.path));
   for (const f of rest) if (!kicad.includes(f)) plan.models.push(f);
   if (!hasDesign || intoPcb) {
     // nothing that makes a PCB (or a PCB to join): the files go where they were dropped, STEP files as part studios
     for (const f of kicad) {
-      if (/\.(step|stp)$/i.test(f.path) && !intoPcb) { plan.models.push(f); continue; }
+      if (/\.(step|stp|stl|obj|3mf)$/i.test(f.path) && !intoPcb) { plan.models.push(f); continue; }
       const sub = dirOf(f.path).split("/").slice(norm.every((x) => x.path.includes("/")) ? 1 : 0).join("/");
       plan.loose.push({ folder: [into, sub].filter(Boolean).join("/"), file: f.file, name: baseOf(f.path) });
     }

@@ -19,7 +19,7 @@ interface Deletable { delete(): void }
 interface Entry { json: string; state: ModelState; owned: Deletable[]; report: FeatureReport }
 
 /** Features that bring geometry in as it is: a file from elsewhere is shown as it came, sound or not. */
-const UNCHECKED = new Set(["import"]);
+const UNCHECKED = new Set(["import", "import-mesh"]);
 const BROKEN = "This would not make a sound part: its faces would cross each other or leave it open. Try a smaller size, or fewer edges or faces at once.";
 const EMPTY: ModelState = { bodies: [], sketches: {}, datums: {} };
 let nextRev = 1;
@@ -49,6 +49,8 @@ export class RegenEngine {
   private readonly defs = new Map<string, FeatureDefinition>();
   /** the model after the last regeneration, for services (measure, export) */
   state: ModelState = EMPTY;
+  /** engines of other feature lists a feature of this one builds (`ctx.build`: a Derived feature's source), by that feature's id */
+  private readonly nested = new Map<string, { engine: RegenEngine; busy: boolean }>();
 
   /** `quality`: one tolerance for every body (a test, an export preview); by default each body gets what suits its size (tessellate.ts qualityFor). */
   constructor(readonly k: Kernel, defs: readonly FeatureDefinition[], private quality?: MeshQuality) {
@@ -58,7 +60,23 @@ export class RegenEngine {
   private drop(from: number): void {
     for (const e of this.entries.splice(from)) for (const o of e.owned.reverse()) { try { o.delete(); } catch (x) { /* already gone */ } }
   }
-  dispose(): void { this.drop(0); this.state = EMPTY; }
+  dispose(): void { this.drop(0); this.state = EMPTY; for (const n of this.nested.values()) n.engine.dispose(); this.nested.clear(); }
+  /**
+   * Build another feature list for the feature `key` and return its model: `ctx.build`.  The engine is kept, so
+   * the next time only what changed in that list is built again; no meshes are made.  The model belongs to the
+   * nested engine: a feature copies what it takes from it.
+   */
+  private async buildNested(key: string, features: readonly FeatureInput[], rollback: number): Promise<{ state: ModelState; reports: FeatureReport[] }> {
+    let n = this.nested.get(key);
+    // a list that is being built already (two engines' worth of the same feature at once) gets an engine of its own
+    const spare = !!n && n.busy;
+    if (!n || spare) { n = { engine: new RegenEngine(this.k, Array.from(this.defs.values()), this.quality), busy: false }; if (!spare) this.nested.set(key, n); }
+    const scope = this.k.scope;
+    n.busy = true;
+    try { const r = await n.engine.regenerate(features, rollback, "none"); return { state: n.engine.state, reports: r.features }; }
+    finally { n.busy = false; this.k.scope = scope; if (spare) n.engine.dispose(); }
+  }
+
   /** The model just before a feature was built, as the last regeneration has it (null: no such feature built). */
   before(featureId: string): ModelState | null {
     const i = this.entries.findIndex((e) => e.report.id === featureId);
@@ -69,7 +87,7 @@ export class RegenEngine {
    * Build `features[0 .. rollback)`.  `have` lists the body revisions the caller already holds meshes for.
    * `progress` is called before each feature that is evaluated.
    */
-  async regenerate(features: readonly FeatureInput[], rollback: number, have: readonly number[] = [], progress?: (index: number, featureId: string) => void): Promise<RegenResult> {
+  async regenerate(features: readonly FeatureInput[], rollback: number, have: readonly number[] | "none" = [], progress?: (index: number, featureId: string) => void): Promise<RegenResult> {
     const t0 = Date.now();
     const built = Math.max(0, Math.min(rollback, features.length));
     const jsons = features.map((f) => stableJson({ id: f.id, type: f.type, suppressed: !!f.suppressed, params: f.suppressed ? null : f.params }));
@@ -90,16 +108,18 @@ export class RegenEngine {
 
     const state = built ? this.entries[built - 1].state : EMPTY;
     this.state = state;
+    // a nested engine whose feature is gone from the list is let go
+    if (this.nested.size) { const ids = new Set(features.map((f) => f.id)); for (const [key, n] of Array.from(this.nested)) if (!ids.has(key) && !n.busy) { n.engine.dispose(); this.nested.delete(key); } }
     const reports: FeatureReport[] = features.map((f, i) => {
       if (i >= built) return { id: f.id, status: "rolled-back" };
       const r = this.entries[i].report;
       return i < valid ? { ...r, cached: true, ms: undefined } : r;
     });
 
-    const haveSet = new Set(have);
+    const haveSet = new Set(have === "none" ? [] : have);
     const bodies: BodyResult[] = state.bodies.map((b) => {
       const out: BodyResult = { id: b.id, name: b.name, createdBy: b.createdBy, rev: b.rev, ...(b.reference ? { reference: true as const } : {}), ...(b.sheet ? { sheet: true as const } : {}) };
-      if (!haveSet.has(b.rev)) out.mesh = this.k.withScope(() => tessellate(this.k, b, this.quality || qualityFor(this.k, b)));
+      if (have !== "none" && !haveSet.has(b.rev)) out.mesh = this.k.withScope(() => tessellate(this.k, b, this.quality || qualityFor(this.k, b)));
       return out;
     });
     const sketches = Object.values(state.sketches).map(sketchView);
@@ -172,6 +192,7 @@ export class RegenEngine {
       warn: (m) => { notes.push(m); },
       info: (m) => { infos.push(m); },
       handle: (h) => { handles.push(h); },
+      build: (features, rollback) => this.buildNested(f.id, features, rollback),
     };
     let report: FeatureReport;
     let result = state;

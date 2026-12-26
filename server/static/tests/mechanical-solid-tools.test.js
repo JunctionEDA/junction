@@ -71,7 +71,7 @@ async function run(features) {
 test("the new features are registered, each with an icon, a hint and a place on the toolbar", () => {
   const byType = new Map(K.FEATURES.map((f) => [f.type, f]));
   for (const t of ["thicken", "enclose", "rib", "wrap", "variable-fillet", "face-blend", "modify-fillet", "delete-face", "move-face", "replace-face", "curve-pattern", "composite-part", "mate-connector",
-    "fit-spline", "projected-curve", "bridging-curve", "composite-curve", "intersection-curve", "trim-curve", "isocline", "routing-curve"]) {
+    "fit-spline", "projected-curve", "bridging-curve", "composite-curve", "intersection-curve", "offset-curve", "trim-curve", "iso-curve", "isocline", "edit-curve", "routing-curve"]) {
     const f = byType.get(t);
     assert.ok(f, t);
     assert.ok(f.icon && f.hint && f.keywords && f.toolbarSection && f.toolbarOrder, `${t} lacks an icon, a hint, keywords or a place`);
@@ -80,7 +80,7 @@ test("the new features are registered, each with an icon, a hint and a place on 
   const menu = (m) => K.FEATURES.filter((f) => f.toolbarMenu === m).sort((a, b) => a.toolbarOrder - b.toolbarOrder).map((f) => f.type);
   assert.deepEqual(menu("Fillet"), ["fillet", "variable-fillet", "face-blend"]);
   assert.deepEqual(menu("Pattern"), ["linear-pattern", "circular-pattern", "curve-pattern"]);
-  assert.deepEqual(menu("Curve"), ["fit-spline", "projected-curve", "bridging-curve", "composite-curve", "intersection-curve", "trim-curve", "isocline", "routing-curve"]);
+  assert.deepEqual(menu("Curve"), ["fit-spline", "projected-curve", "bridging-curve", "composite-curve", "intersection-curve", "offset-curve", "trim-curve", "iso-curve", "isocline", "edit-curve", "routing-curve"]);
 });
 
 // ---------------------------------------------------------------- thicken, enclose

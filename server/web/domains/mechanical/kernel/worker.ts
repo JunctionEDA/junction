@@ -4,6 +4,7 @@
 import { loadKernel } from "./load";
 import { FEATURES, SERVICES, RegenEngine, resultBuffers, type FromWorker, type ToWorker } from "./index";
 import { transferables } from "./ops/exchange-export";
+import "../sketch/solver/load";   // brings the sketch solver's loader with it (it starts the first time a sketch that follows the model needs solving)
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const scope = self as any;

@@ -20,3 +20,5 @@ export { bindingsOf, chordOf, chordProblem, cleanOverrides, commandFor, rebind, 
 export type { KeymapStore } from "./ui/keymap-store";
 export { KeymapSheet } from "./ui/KeymapDialog";
 export { Sheet } from "./ui/Sheet";
+// The file tools' dialog frame and the browser download, for another editor's own Export (the assembly's tools/export.tsx).
+export { download, formatBytes, openDialog, type DialogHandle } from "./tools/_dialog";

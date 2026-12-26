@@ -153,17 +153,18 @@ export function revolveSurface(ctx: EvalContext, p: Any): void {
 }
 
 /** Sweep: the sketch's curves carried along the path. */
-export function sweepSurface(ctx: EvalContext, p: Any): void {
+export function sweepSurface(ctx: EvalContext, p: Any, mode?: (pipeShell: Any, origin: Vec3, normal: Vec3) => void): void {
   const oc = ctx.oc as Any, k = ctx.k;
   const sid = profileSketch(p.profile);
   const path: RefTarget[] = Array.isArray(p.path) ? p.path : [];
   if (sid && path.some((t) => t.kind === "sketch" && t.feature === sid)) throw ctx.fail("The path must be in a different sketch from the profile.");
-  const curves = profileGroups(ctx, p, "sweep").flatMap((g) => g.curves);
+  const groups = profileGroups(ctx, p, "sweep");
+  const curves = groups.flatMap((g) => g.curves);
   const spine = pathWire(ctx, path);
   // a smooth path: each curve is carried along it on its own, so its faces are known by the curve
   const id = ctx.feature.id;
   const smooth: NamedShape[] = [];
-  try {
+  if (!mode) try {
     for (const c of curves) {
       const mk = ctx.own(new oc.BRepOffsetAPI_MakePipe(oc.TopoDS.Wire(spine), c.edge));
       mk.Build(ctx.tmp(new oc.Message_ProgressRange()));
@@ -175,15 +176,15 @@ export function sweepSurface(ctx: EvalContext, p: Any): void {
   } catch (e) { smooth.length = 0; }
   if (smooth.length) { addSheets(ctx, sewNamed(ctx, smooth)); return; }
   // a path with sharp corners: each chain of the profile on its own, with a transition at the corners
-  const mode = p.corners === "sharp" ? oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner : oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RoundCorner;
+  const transition = p.corners === "sharp" ? oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner : oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RoundCorner;
   const faces: NamedShape[] = [];
   const entityOf = new ShapeIndex<string>(k);
   for (const c of curves) entityOf.add(c.edge, c.entity);
   for (const chain of chains(ctx, curves.map((c) => c.edge))) {
     const wire = wireOf(ctx, chain.edges);
     const ps = ctx.own(new oc.BRepOffsetAPI_MakePipeShell(oc.TopoDS.Wire(spine)));
-    ps.SetMode(false);
-    ps.SetTransitionMode(mode);
+    if (mode) mode(ps, groups[0].frame.origin, groups[0].frame.normal); else ps.SetMode(false);
+    ps.SetTransitionMode(transition);
     ps.Add(wire, false, false);
     ps.Build(ctx.tmp(new oc.Message_ProgressRange()));
     if (!ps.IsDone()) throw ctx.fail("The curves could not be swept along the path. Try a smoother path.");
@@ -197,7 +198,7 @@ export function sweepSurface(ctx: EvalContext, p: Any): void {
 }
 
 /** One wire through a sketch for a loft: its first region's outline, or else the chain of curves it holds. */
-function loftWire(ctx: EvalContext, sketchId: string): Shape {
+export function loftWire(ctx: EvalContext, sketchId: string): Shape {
   const oc = ctx.oc as Any;
   const s = ctx.sketch(sketchId);
   if (s.regions.length) return oc.BRepTools.OuterWire(s.regions[0].face);

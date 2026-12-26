@@ -7,7 +7,7 @@
 //
 // The rules are those of shared/itemdoc/sync.ts, minus everything about our own edits: a gap in the sequence
 // asks for a fresh copy, a dropped socket reconnects and asks only for what it missed.
-import { applyBoardChanges, parseBoard, type BoardChange } from "../../pcb/exports/board-geometry";
+import { applyBoardChanges, boardText, parseBoard, type BoardChange } from "../../pcb/exports/board-geometry";
 import { BoardReader, type BoardDelta } from "./model";
 
 export type BoardSourceState = "connecting" | "live" | "offline" | "error";
@@ -33,6 +33,8 @@ export class BoardSource {
   status: BoardSourceStatus = { state: "connecting", text: "connecting…" };
   /** ops applied since the board was loaded */
   opsSeen = 0;
+  /** the stored file the document was last read from: its header is what `text()` writes the board out with */
+  private file = "";
   private ws: WebSocket | null = null;
   private gen = 0;
   private retries = 0;
@@ -50,6 +52,11 @@ export class BoardSource {
     clearTimeout(this.retryTimer);
     if (this.ws) { this.ws.onclose = null; this.ws.onmessage = null; try { this.ws.close(); } catch (e) { /* already gone */ } this.ws = null; }
   }
+
+  /** The number of the board's last change on the server: which change of the board something was made for. */
+  get seq(): number { return this.lastSeq; }
+  /** The board as a .kicad_pcb file as it is now (for KiCad's engine: enclosure-follow.ts); "" before it is read. */
+  text(): string { return this.reader && this.file ? boardText(this.reader.doc, this.file) : ""; }
 
   private setStatus(state: BoardSourceState, text: string): void { this.status = { state, text }; this.opts.onStatus?.(this.status); }
 
@@ -117,6 +124,7 @@ export class BoardSource {
         let delta: BoardDelta;
         try {
           const doc = parseBoard(msg.file);
+          this.file = msg.file;
           const then = (msg.thenOps as Op[]) || [];
           for (const op of then) applyBoardChanges(doc, op.changes || []);
           this.lastSeq = then.length ? Number(then[then.length - 1].seq) || Number(msg.seq) || 0 : Number(msg.seq) || 0;

@@ -9,19 +9,27 @@
 // leaves the freedoms out.
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import type { SketchConstraint, SketchData, SketchEntity, SketchRef } from "../sketch/format";
+import { readDxf } from "../sketch/import-dxf";
+import { DRAWING_UNIT_MM, placeShapes, sketchEntities, type DrawingUnit } from "../sketch/import-shapes";
+import { readSvg } from "../sketch/import-svg";
 import { findRegions } from "../sketch/planar";
-import { ORIGIN, constraintText, measure } from "../sketch/refs";
+import { ORIGIN, constraintText, measure, pointsOf } from "../sketch/refs";
 import type { SketchSolver } from "../sketch/solver/solve";
+import type { Vec2 } from "../core/geometry";
+import { Draft } from "../sketch/model";
+import { chamfer, extend, fillet, mirror, offset, slotAround, split, trim } from "../sketch/ops";
+import { circularPattern, editPattern, isPattern, linearPattern } from "../sketch/pattern";
+import { transformEntities } from "../sketch/transform";
 
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-export const EXTRA_SHAPES = "{ type: \"center_rectangle\", cx, cy, width, height }, { type: \"rounded_rectangle\", x1, y1, x2, y2, radius }, { type: \"slot\", x1, y1, x2, y2, width } (the two end centres), { type: \"arc\", cx, cy, r, start, end } (degrees, counter-clockwise), { type: \"polyline\", points: [[x, y], ...], closed? } (an open path unless closed), { type: \"point\", x, y } (a hole position)";
-export const SHAPE_TYPES = ["rectangle", "center_rectangle", "rounded_rectangle", "circle", "slot", "polygon", "polyline", "regular_polygon", "line", "arc", "ellipse", "spline", "bezier", "text", "point"];
+export const EXTRA_SHAPES = "{ type: \"center_rectangle\", cx, cy, width, height }, { type: \"rounded_rectangle\", x1, y1, x2, y2, radius }, { type: \"slot\", x1, y1, x2, y2, width } (the two end centres), { type: \"arc\", cx, cy, r, start, end } (degrees, counter-clockwise), { type: \"polyline\", points: [[x, y], ...], closed? } (an open path unless closed), { type: \"point\", x, y } (a hole position), { type: \"dxf\" | \"svg\", content, unit?, scale?, anchor?, x?, y? } (a drawing file's text as lines, arcs, circles and curves; unit mm, cm, m, in or px, the file's own when omitted; anchor \"corner\" or \"center\" puts that of the drawing on x, y), { type: \"arc\", through: [[x, y], [x, y], [x, y]] } (start, a point on it, end), { type: \"arc_slot\", cx, cy, r, start, end, width }, { type: \"conic\", x1, y1, ax, ay, x2, y2, rho? } (ax, ay: where the end tangents meet)";
+export const SHAPE_TYPES = ["rectangle", "center_rectangle", "rounded_rectangle", "circle", "slot", "polygon", "polyline", "regular_polygon", "line", "arc", "ellipse", "spline", "bezier", "text", "point", "dxf", "svg", "arc_slot", "conic"];
 
 /** The constraint types the sketcher knows (CONTRACT.md); a dimension has a value. */
-export const CONSTRAINT_TYPES = ["coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal", "midpoint", "concentric", "collinear", "symmetric", "fix", "distance", "radius", "diameter", "angle"];
-const DIMENSIONS = ["distance", "radius", "diameter", "angle"];
+export const CONSTRAINT_TYPES = ["coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal", "midpoint", "concentric", "collinear", "symmetric", "fix", "normal", "curvature", "quadrant", "pierce", "distance", "radius", "diameter", "angle", "arclength"];
+const DIMENSIONS = ["distance", "radius", "diameter", "angle", "arclength"];
 
 export interface ShapeIds extends JsonObject { shape: number; type: string; points: string[]; curves: string[] }
 export interface Builder {
@@ -67,6 +75,34 @@ export function extraShape(s: JsonObject, where: string, id: (prefix: string) =>
     out[id("l")] = { type: "line", a: c, b: d }; out[id("a")] = { type: "arc", center: c1, start: d, end: a };
     return true;
   }
+  if (type === "arc" && Array.isArray(s.through)) {
+    const t = s.through as unknown[];
+    if (t.length !== 3 || !t.every((p) => Array.isArray(p) && p.length === 2 && num(p[0]) && num(p[1]))) { problems.push(`${where}: an arc through points needs through: [[x, y], [x, y], [x, y]] (its start, a point on it, its end)`); return true; }
+    const [a, m, b] = t as number[][];
+    const dd = 2 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
+    if (Math.abs(dd) < 1e-9) { problems.push(`${where}: the three points of the arc are in one line`); return true; }
+    const sq = (p: number[]) => p[0] * p[0] + p[1] * p[1];
+    const cx = (sq(a) * (m[1] - b[1]) + sq(m) * (b[1] - a[1]) + sq(b) * (a[1] - m[1])) / dd, cy = (sq(a) * (b[0] - m[0]) + sq(m) * (a[0] - b[0]) + sq(b) * (m[0] - a[0])) / dd;
+    // stored counter-clockwise from start to end: the ends change places when the middle point lies the other way
+    const ccw = (m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0]) > 0;
+    const pa = point(a[0], a[1]), pb = point(b[0], b[1]);
+    out[id("a")] = { type: "arc", center: point(cx, cy), start: ccw ? pa : pb, end: ccw ? pb : pa };
+    return true;
+  }
+  if (type === "arc_slot") {
+    if (![s.cx, s.cy, s.r, s.start, s.end, s.width].every(num) || !((s.width as number) > 0) || !((s.r as number) > (s.width as number) / 2)) { problems.push(`${where}: an arc_slot needs cx, cy, r (of its centre line), start and end angles in degrees (counter-clockwise) and a width above zero and less than 2 r`); return true; }
+    const [cx, cy, r] = [s.cx, s.cy, s.r] as number[], h = (s.width as number) / 2, a0 = ((s.start as number) * Math.PI) / 180, a1 = ((s.end as number) * Math.PI) / 180;
+    const at = (rad: number, t: number) => point(cx + rad * Math.cos(t), cy + rad * Math.sin(t));
+    const c = point(cx, cy), es = at(r, a0), ee = at(r, a1), is = at(r - h, a0), ie = at(r - h, a1), os = at(r + h, a0), oe = at(r + h, a1);
+    out[id("a")] = { type: "arc", center: c, start: os, end: oe }; out[id("a")] = { type: "arc", center: ee, start: oe, end: ie };
+    out[id("a")] = { type: "arc", center: c, start: is, end: ie }; out[id("a")] = { type: "arc", center: es, start: is, end: os };
+    return true;
+  }
+  if (type === "conic") {
+    if (![s.x1, s.y1, s.ax, s.ay, s.x2, s.y2].every(num) || (s.rho !== undefined && !(num(s.rho) && s.rho > 0 && s.rho < 1))) { problems.push(`${where}: a conic needs x1, y1 (start), ax, ay (where its end tangents meet), x2, y2 (end) and rho between 0 and 1 (0.5 when left out)`); return true; }
+    out[id("k")] = { type: "conic", start: point(s.x1 as number, s.y1 as number), apex: point(s.ax as number, s.ay as number), end: point(s.x2 as number, s.y2 as number), rho: num(s.rho) ? s.rho : 0.5 };
+    return true;
+  }
   if (type === "arc") {
     if (![s.cx, s.cy, s.r, s.start, s.end].every(num) || !((s.r as number) > 0)) { problems.push(`${where}: an arc needs cx, cy, a radius r above zero, and start and end angles in degrees (counter-clockwise from start to end)`); return true; }
     const [cx, cy, r] = [s.cx, s.cy, s.r] as number[], a0 = ((s.start as number) * Math.PI) / 180, a1 = ((s.end as number) * Math.PI) / 180;
@@ -79,6 +115,20 @@ export function extraShape(s: JsonObject, where: string, id: (prefix: string) =>
     const ids = (pts as number[][]).map((p) => point(p[0], p[1]));
     for (let i = 0; i + 1 < ids.length; i++) out[id("l")] = { type: "line", a: ids[i], b: ids[i + 1] };
     if (s.closed && ids.length >= 3) out[id("l")] = { type: "line", a: ids[ids.length - 1], b: ids[0] };
+    return true;
+  }
+  if (type === "dxf" || type === "svg") {
+    // a drawing file's text, read into lines, arcs, circles, ellipses and curves (sketch/import-*.ts)
+    if (typeof s.content !== "string" || !s.content.trim()) { problems.push(`${where}: a ${type} shape needs content (the file's text); unit ("mm", "cm", "m", "in", "px"), scale, anchor ("file", "corner", "center") and x, y are optional`); return true; }
+    try {
+      const drawing = type === "dxf" ? readDxf(s.content) : readSvg(s.content);
+      const unit = typeof s.unit === "string" && s.unit in DRAWING_UNIT_MM ? DRAWING_UNIT_MM[s.unit as DrawingUnit] : drawing.unitMm || 1;
+      const anchor = s.anchor === "corner" || s.anchor === "center" ? s.anchor : "file";
+      const placed = placeShapes(drawing.shapes, { unitMm: unit, scale: num(s.scale) && (s.scale as number) > 0 ? (s.scale as number) : 1, anchor, x: num(s.x) ? (s.x as number) : 0, y: num(s.y) ? (s.y as number) : 0 });
+      const made = sketchEntities(placed, id);
+      if (!made.curves.length && !made.points.length) { problems.push(`${where}: the ${type} has nothing with a size in it`); return true; }
+      Object.assign(out, made.entities);
+    } catch (e) { problems.push(`${where}: ${e instanceof Error ? e.message : String(e)}`); }
     return true;
   }
   if (type === "point") {
@@ -173,6 +223,13 @@ export function userConstraints(data: SketchData, given: unknown, evaluate: (tex
     }
     const c: SketchConstraint = { type: raw.type, refs };
     if (raw.axis === "x" || raw.axis === "y") c.axis = raw.axis;
+    if (raw.type === "distance" && raw.mode === "max") c.mode = "max";
+    if (raw.type === "pierce") {
+      // the point is held where an edge of the model passes through the sketch plane: worked out on every rebuild
+      const from = geomRef(raw.from);
+      if (!from || from.kind !== "edge") { problems.push(`${where}: a pierce needs from: { kind: "edge", body, name } (the edge of the model that passes through the sketch plane) and refs: [a point]`); return; }
+      c.from = from; c.projected = true;
+    }
     if (DIMENSIONS.includes(raw.type)) {
       const v = raw.value !== undefined ? raw.value : raw.expr;
       if (typeof v === "string" && v.trim()) { try { c.value = round(evaluate(v)); c.expr = v.trim(); } catch (e) { problems.push(`${where}: "${v}" has no value: ${e instanceof Error ? e.message : String(e)}`); return; } }
@@ -183,6 +240,160 @@ export function userConstraints(data: SketchData, given: unknown, evaluate: (tex
     for (;;) { const id = (DIMENSIONS.includes(c.type) ? "d" : "k") + ++n; if (!(id in data.constraints) && !(id in out)) { out[id] = c; break; } }
   });
   return out;
+}
+
+// ---------------------------------------------------------------- sketch tools
+
+const geomRef = (v: unknown): JsonObject | null => (isObject(v) && (v.kind === "edge" || v.kind === "vertex" || v.kind === "face") && typeof v.body === "string" && typeof v.name === "string" ? { kind: v.kind, body: v.body, name: v.name } : null);
+
+export const SKETCH_TOOLS = ["add", "delete", "construction", "project", "intersect", "silhouette", "fillet", "chamfer", "offset", "slot", "mirror", "linear_pattern", "circular_pattern", "edit_pattern", "transform", "trim", "extend", "split"];
+
+/** The page of cad_reference topic "sketch-tools". */
+export const SKETCH_TOOLS_PAGE = `# Sketch tools
+
+A sketch edit (cad_edit_features op "add" or "set" on a sketch) takes tools: [{ tool, ... }], run in order after
+shapes, entities and define, and before constraints. Steps name entities by id; the result lists what each
+made under sketches.<name>.tools. The sketch is solved afterwards.
+
+Following the model: the entity is worked out again from its source on every rebuild and is fixed in the
+sketch; a source that is gone leaves a warning on the sketch feature.
+- { tool: "project", refs: [{ kind: "edge" | "vertex", body, name }, ...], ids?, construction? }: each edge or
+  vertex projected onto the sketch plane (a line, arc, circle, ellipse or spline). A Board's outline too.
+- { tool: "intersect", ref: { kind: "face", body, name } | body: "<body id>", count? }: where the sketch plane
+  cuts a face or a whole body; count is how many curves the cut has (default 1).
+- { tool: "silhouette", ref: <cylindrical face> }: the two outline lines of a cylinder lying along the plane.
+- constraint { type: "pierce", refs: [point], from: <edge> }: the point where an edge passes through the plane.
+Names come from cad_find_geometry. ids names the new entities (else u1, u2 … are made and reported).
+Until the first rebuild a followed entity is stored as a point at 0,0; constraints may name its id at once.
+
+Changing what is drawn:
+- { tool: "add", shapes: [...] }: more shapes without replacing the sketch (shapes as in topic "sketch").
+- { tool: "delete", ids } (entities or constraints); { tool: "construction", ids, value?: false }.
+- { tool: "fillet", corner: <point>, radius }, { tool: "chamfer", corner, distance, distance2? }: a corner where
+  two lines meet. Each keeps its dimensions, so it can be resized (constraints: [{ id, value }]).
+- { tool: "offset", curves, distance, toward: [x, y] }: joined curves offset as one outline to the side toward
+  lies on; one distance dimension drives it.
+- { tool: "slot", curve: <line or arc>, width }: a slot round it; the curve becomes its construction centre line.
+- { tool: "mirror", ids, about: <line> }: copies kept symmetric.
+- { tool: "linear_pattern", ids, count, dx, dy }, { tool: "circular_pattern", ids, count, angle, about?: <point>,
+  center?: [x, y] } (angle: the step in degrees; about the origin by default): the copies are owned by one
+  "pattern" constraint that keeps them in step. { tool: "edit_pattern", id: <it>, count?, dx?, dy?, angle? }.
+- { tool: "transform", ids, move?: [dx, dy], rotate?: degrees, scale?, about?: [x, y], copy? }.
+- { tool: "trim" | "extend" | "split", curve, at: [x, y] }: at is on the stretch to cut away, near the end to
+  lengthen, or where to split.
+
+More dimensions: arclength (one arc); a distance whose refs are whole circles or arcs (no at) is to their edge
+(to another circle, a line or a point): the nearest gap, or the farthest with mode: "max"; driving: false makes
+any dimension a reference. More constraints: normal (line, curve), curvature, quadrant (point, circle).
+The result's under_defined and over_defined list the entities still free to move and those whose constraints
+conflict or repeat; fully_defined is true when nothing is free.
+`;
+
+/**
+ * The tool steps of a sketch edit, run in order on the sketch.  New ids are short and in sequence (p7, l5), as
+ * the shapes' are.  `shapes` turns shapes into entities (mcp/model.ts `shapesToEntities`), for the "add" step.
+ */
+export function sketchTools(data: SketchData, given: unknown, shapes: (list: unknown, into: { [id: string]: SketchEntity }) => { entities: { [id: string]: SketchEntity }; problems: string[] }): { data: SketchData; done: string[]; problems: string[] } {
+  const problems: string[] = [], done: string[] = [];
+  if (!Array.isArray(given)) return { data, done, problems: ["tools must be a list of { tool, ... } (cad_reference topic \"sketch-tools\")"] };
+  const d = new Draft(data);
+  const counters: { [prefix: string]: number } = {};
+  d.id = (prefix: string): string => { for (;;) { const n = (counters[prefix] = (counters[prefix] || 0) + 1), i = prefix + n; if (!(i in d.data.entities) && !(i in d.data.constraints)) return i; } };
+  const ids = (v: unknown, where: string, what = "ids"): string[] | null => {
+    const list = typeof v === "string" ? [v] : v;
+    if (!Array.isArray(list) || !list.length || !list.every((x) => typeof x === "string")) { problems.push(`${where}: ${what} must be a list of entity ids`); return null; }
+    const missing = (list as string[]).filter((x) => !(x in d.data.entities) && !(x in d.data.constraints));
+    if (missing.length) { problems.push(`${where}: there is no "${missing[0]}" in the sketch. Its entities are: ${Object.keys(d.data.entities).slice(0, 60).join(", ") || "(none)"}`); return null; }
+    return list as string[];
+  };
+  const xy = (v: unknown): Vec2 | null => (Array.isArray(v) && v.length === 2 && num(v[0]) && num(v[1]) ? [v[0], v[1]] : null);
+  given.forEach((raw, i) => {
+    const where = `tool ${i + 1}`;
+    if (problems.length) return;
+    if (!isObject(raw) || typeof raw.tool !== "string" || !SKETCH_TOOLS.includes(raw.tool)) { problems.push(`${where} needs a tool (${SKETCH_TOOLS.join(", ")})`); return; }
+    const before = new Set([...Object.keys(d.data.entities), ...Object.keys(d.data.constraints)]);
+    const t = raw.tool;
+    let why: string | null = null;
+    const one = (key: string, kinds: string[]): string | null => {
+      const v = raw[key], e = typeof v === "string" ? d.data.entities[v] : undefined;
+      if (!e || !kinds.includes(e.type)) { problems.push(`${where}: ${key} must be the id of a ${kinds.join(" or ")} in the sketch`); return null; }
+      return v as string;
+    };
+    if (t === "add") {
+      const made = shapes(raw.shapes, d.data.entities);
+      if (made.problems.length) { problems.push(...made.problems.map((p) => `${where}: ${p}`)); return; }
+      Object.assign(d.data.entities, made.entities);
+    } else if (t === "delete") { const list = ids(raw.ids, where); if (!list) return; d.remove(list); }
+    else if (t === "construction") {
+      const list = ids(raw.ids, where); if (!list) return;
+      for (const id of list) { const e = d.data.entities[id]; if (!e) continue; const { construction: _c, ...rest } = e; d.set(id, (raw.value === false ? rest : { ...rest, construction: true }) as SketchEntity); }
+    } else if (t === "project" || t === "intersect" || t === "silhouette") {
+      const refs = t === "project" ? (Array.isArray(raw.refs) ? raw.refs : [raw.ref]).map(geomRef) : [typeof raw.body === "string" ? { kind: "face", body: raw.body, name: "" } : geomRef(raw.ref)];
+      if (!refs.length || refs.some((r) => !r) || (t === "project" && refs.some((r) => r!.kind === "face")) || (t !== "project" && refs.some((r) => r!.kind !== "face"))) { problems.push(`${where}: ${t === "project" ? 'project needs refs: [{ kind: "edge" | "vertex", body, name }, ...]' : `${t} needs ref: { kind: "face", body, name }${t === "intersect" ? ' or body: "<body id>"' : ""}`} (names from cad_find_geometry)`); return; }
+      const count = t === "silhouette" ? 2 : t === "intersect" ? Math.max(1, Math.min(64, Math.round(Number(raw.count) || 1))) : 1;
+      const names = Array.isArray(raw.ids) ? (raw.ids as unknown[]).filter((x): x is string => typeof x === "string" && /^[A-Za-z][A-Za-z0-9_]{0,23}$/.test(x)) : [];
+      for (const from of refs) for (let part = 0; part < count; part++) {
+        let id = names.shift();
+        if (id && (id in d.data.entities || id in d.data.constraints)) { problems.push(`${where}: the sketch already has "${id}"`); return; }
+        if (!id) id = d.id("u");
+        // a point until the first rebuild puts the real curve under this id (sketch/follow.ts)
+        d.set(id, { type: "point", x: 0, y: 0, from: from as never, projected: true, pending: true, ...(t === "silhouette" ? { via: "silhouette" } : {}), ...(part ? { part } : {}), ...(raw.construction === true ? { construction: true } : {}) } as SketchEntity);
+      }
+    } else if (t === "fillet" || t === "chamfer") {
+      const corner = one("corner", ["point"]); if (!corner) return;
+      const size = t === "fillet" ? raw.radius : raw.distance;
+      if (!num(size)) { problems.push(`${where}: ${t} needs ${t === "fillet" ? "radius" : "distance"}`); return; }
+      why = t === "fillet" ? fillet(d, corner, size) : chamfer(d, corner, size, num(raw.distance2) ? raw.distance2 : size);
+    } else if (t === "offset") {
+      const list = ids(raw.curves, where, "curves"), toward = xy(raw.toward);
+      if (!list) return;
+      if (!num(raw.distance) || !toward) { problems.push(`${where}: offset needs distance and toward: [x, y] (a point on the side to offset to)`); return; }
+      why = offset(d, list, raw.distance, toward);
+    } else if (t === "slot") {
+      const curve = one("curve", ["line", "arc"]); if (!curve) return;
+      if (!num(raw.width)) { problems.push(`${where}: slot needs width`); return; }
+      why = slotAround(d, curve, raw.width);
+    } else if (t === "mirror") {
+      const list = ids(raw.ids, where), about = list ? one("about", ["line"]) : null; if (!list || !about) return;
+      why = mirror(d, list, about);
+    } else if (t === "linear_pattern" || t === "circular_pattern") {
+      const list = ids(raw.ids, where); if (!list) return;
+      const count = Math.round(Number(raw.count));
+      let made: { id: string } | string;
+      if (t === "linear_pattern") {
+        if (!num(raw.dx) && !num(raw.dy)) { problems.push(`${where}: linear_pattern needs count and the step dx, dy`); return; }
+        made = linearPattern(d, list, count, num(raw.dx) ? raw.dx : 0, num(raw.dy) ? raw.dy : 0);
+      } else {
+        if (!num(raw.angle)) { problems.push(`${where}: circular_pattern needs count and angle (the step between instances, degrees)`); return; }
+        let about = typeof raw.about === "string" ? raw.about : ORIGIN;
+        const centre = xy(raw.center);
+        if (centre) { about = d.point(centre); d.set(about, { ...d.data.entities[about], construction: true } as SketchEntity); }
+        else if (about !== ORIGIN && d.data.entities[about]?.type !== "point") { problems.push(`${where}: about must be the id of a point in the sketch (or give center: [x, y])`); return; }
+        made = circularPattern(d, list, count, about, raw.angle);
+      }
+      if (typeof made === "string") why = made;
+    } else if (t === "edit_pattern") {
+      if (typeof raw.id !== "string" || !isPattern(d.data.constraints[raw.id])) { problems.push(`${where}: id must be a pattern constraint of the sketch (${Object.keys(d.data.constraints).filter((k) => isPattern(d.data.constraints[k])).join(", ") || "it has none"})`); return; }
+      const change: { count?: number; dx?: number; dy?: number; angle?: number } = {};
+      if (raw.count !== undefined) change.count = Math.round(Number(raw.count));
+      for (const key of ["dx", "dy", "angle"] as const) if (num(raw[key])) change[key] = raw[key] as number;
+      why = editPattern(d, raw.id, change);
+    } else if (t === "transform") {
+      const list = ids(raw.ids, where); if (!list) return;
+      const r = transformEntities(d, list, { move: xy(raw.move) || undefined, rotate: num(raw.rotate) ? raw.rotate : undefined, scale: num(raw.scale) ? raw.scale : undefined, about: xy(raw.about) || undefined, copy: raw.copy === true });
+      if (typeof r === "string") why = r;
+    } else {
+      const curve = typeof raw.curve === "string" && d.data.entities[raw.curve] ? raw.curve : null, at = xy(raw.at);
+      if (!curve || !at) { problems.push(`${where}: ${t} needs curve (an entity id) and at: [x, y]`); return; }
+      why = t === "trim" ? trim(d, curve, at) : t === "extend" ? extend(d, curve, at) : split(d, curve, at);
+    }
+    if (why) { problems.push(`${where} (${t}): ${why}`); return; }
+    const made = [...Object.keys(d.data.entities), ...Object.keys(d.data.constraints)].filter((k) => !before.has(k));
+    const curves = made.filter((k) => d.data.entities[k] && (d.data.entities[k].type !== "point" || d.data.entities[k].projected === true)), cons = made.filter((k) => k in d.data.constraints);
+    const points = made.filter((k) => d.data.entities[k] && !curves.includes(k) && !curves.some((c) => pointsOf(d.data.entities[c]).includes(k)));
+    done.push(`${t}: ${[curves.length ? curves.join(" ") : "", points.length ? `points ${points.join(" ")}` : "", cons.length ? `constraints ${cons.map((k) => `${k} (${d.data.constraints[k].type})`).join(" ")}` : ""].filter(Boolean).join(" | ") || "done"}`);
+  });
+  return { data: problems.length ? data : d.data, done, problems };
 }
 
 // ---------------------------------------------------------------- what a sketch is
@@ -201,6 +412,11 @@ export interface SketchReport extends JsonObject {
   redundant?: string[];
   /** the constraints the entities as they are stored do not meet (entities written by hand that contradict a dimension) */
   not_met?: string[];
+  /** the curves and loose points that can still move, and the ones whose constraints conflict or repeat each other */
+  under_defined?: string[];
+  over_defined?: string[];
+  /** entities that follow the model (Use, Intersection): worked out again on every rebuild */
+  following?: number;
 }
 
 /**
@@ -224,5 +440,18 @@ export function sketchReport(data: SketchData, solver?: SketchSolver | null, sto
   if (r.conflicting.length) report.conflicting = r.conflicting.map((id) => constraintText(data, id));
   if (r.redundant.length) report.redundant = r.redundant;
   if (unmet.length) report.not_met = unmet.map((id) => constraintText(data, id));
+  // how each entity stands (a solve per point: for sketches of an ordinary size)
+  const at = r.ok ? r.data : data;
+  if (r.ok && r.dof > 0 && Object.keys(at.entities).length <= 600) {
+    const settled = solver.defined(at, r.dof), used = new Set<string>();
+    for (const e of Object.values(at.entities)) for (const p of pointsOf(e)) used.add(p);
+    const free = Object.keys(at.entities).filter((id) => !settled.has(id) && (at.entities[id].type !== "point" || !used.has(id)));
+    if (free.length) report.under_defined = free.length > 40 ? [...free.slice(0, 40), `… ${free.length - 40} more`] : free;
+  }
+  const over = new Set<string>();
+  for (const cid of [...r.conflicting, ...r.redundant]) for (const ref of (data.constraints[cid]?.refs || [])) if (ref.entity !== ORIGIN) over.add(ref.entity);
+  if (over.size) report.over_defined = Array.from(over).slice(0, 40);
+  const following = Object.values(data.entities).filter((e) => e.projected === true).length;
+  if (following) report.following = following;
   return { report, solved: r.ok ? r.data : null, ok: r.ok, conflicting: r.conflicting, unmet };
 }

@@ -77,8 +77,11 @@ export function partStudioImporting(file: StoredFile, featureId: string): string
     : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
   const stem = file.name.replace(/\.[^.]+$/, "");
   const format = /\.(brep|brp)$/i.test(file.path) ? "brep" : "step";
+  // a mesh (STL, OBJ, 3MF) is read by the Import mesh feature (web/domains/mechanical/features/import-mesh.ts)
+  const mesh = /\.(stl|obj|3mf)$/i.exec(file.path);
   const items = [
-    { featureType: "import", id: featureId, name: stem, order: "V", params: { file: { ...file, format }, split: "solids" }, type: "feature" },
+    mesh ? { featureType: "import-mesh", id: featureId, name: stem, order: "V", params: { as: "mesh", file: { ...file, format: mesh[1].toLowerCase() }, scale: 1, split: "solids", unit: "file" }, type: "feature" }
+      : { featureType: "import", id: featureId, name: stem, order: "V", params: { file: { ...file, format }, split: "solids" }, type: "feature" },
     { id: "studio", rollback: null, type: "studio", units: "mm" },
   ].sort((a, b) => (a.id < b.id ? -1 : 1));
   return '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n";
@@ -140,7 +143,7 @@ export const DOMAINS: readonly DomainDescriptor[] = [
         // the same text as web/domains/mechanical/document/format.ts newPartStudioText() (a test compares them)
         newText: '{"junction":"part-studio","version":1,"items":[\n{"id":"studio","rollback":null,"type":"studio","units":"mm"}\n]}\n',
         // a STEP file opens as a part studio that imports it (web/domains/mechanical/features/import-file.ts)
-        fromFile: { title: "STEP file", accept: [".step", ".stp"], folder: "models", text: (f) => partStudioImporting(f, crypto.randomUUID()) },
+        fromFile: { title: "STEP or mesh file", accept: [".step", ".stp", ".stl", ".obj", ".3mf"], folder: "models", text: (f) => partStudioImporting(f, crypto.randomUUID()) },
       },
     ],
   },

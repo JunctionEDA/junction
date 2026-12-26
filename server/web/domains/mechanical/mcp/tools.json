@@ -7,7 +7,7 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "topic": { "type": "string", "enum": ["guide", "sketch", "references", "variables", "reading", "mates", "features"], "description": "Which page." }
+        "topic": { "type": "string", "enum": ["guide", "sketch", "sketch-tools", "references", "variables", "reading", "mates", "features"], "description": "Which page." }
       },
       "required": ["topic"],
       "additionalProperties": false
@@ -79,7 +79,8 @@
         "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
         "document": { "type": "string", "description": "Which part studio: its path as listed by get_project. May be left out when the project has only one." },
         "body": { "type": "string", "description": "Only this body: its id, its part name, or the name of the feature that made it." },
-        "names": { "type": "boolean", "description": "List the names of the faces and edges." }
+        "names": { "type": "boolean", "description": "List the names of the faces and edges." },
+        "configuration": { "type": "string", "description": "\"Size=Large\" (cad_reference \"reuse\")." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -111,7 +112,7 @@
     "title": "Edit a part studio",
     "write": true,
     "destructive": true,
-    "description": "Change a part studio: add, set parameters, rename, delete, suppress, reorder features, move the rollback bar, set variables, name parts and give them materials. The edits are checked against the feature registry and applied together as one change through the same collaboration pipeline as a person's own edits, so everyone who has the part studio open sees it rebuild at once. If any edit is invalid nothing is applied and each problem is listed. Afterwards the model is rebuilt and the result says what every feature reports (a feature that fails says why, with a hint) and the bodies it made or changed (the rest counted), with a change_id that undo_changes takes to revert the whole call. dry_run: nothing is applied and the result is the part studio as it would be, with would_fail listing features that would newly fail. atomic: true applies nothing if any feature would newly fail to build. Each edit is one of: { op: \"add\", type, name?, params?, ref?, after? | before? | index? } (a new feature at the rollback bar unless placed; ref names it so later edits in the same call can use \"$ref\" wherever a feature or body goes); for a sketch also plane (\"top\", \"front\", \"right\", a face reference or pick, or a plane feature's name), shapes (rectangle, center_rectangle, rounded_rectangle, circle, slot, polygon, polyline, regular_polygon, line, arc, ellipse, spline, bezier, text, point), define: true (constrain and dimension the shapes so the sketch is fully defined) and constraints; { op: \"set\", feature, params } (each key given replaces that parameter; for a sketch shapes replaces its geometry and entities: { id: entity | null } changes single points and curves); { op: \"rename\", feature, name }; { op: \"delete\", feature }; { op: \"suppress\", feature, suppressed }; { op: \"move\", feature, index | before | after }; { op: \"rollback\", before: feature | null }; { op: \"set_variable\", name, value } and { op: \"delete_variable\", name }; { op: \"set_part\", body, name?, material?, color?, description? }. feature is a feature's id or exact name. A number parameter may be an expression string that uses variables (\"width / 2\"). A reference to a face, edge or vertex is { kind, body, name }, or a pick resolved against the model as built at that edit: { kind: \"face\", body: \"$box\", pick: \"top\" }, { kind: \"edge\", body, pick: { of_face: \"top\", all: true } } (cad_reference topics \"references\" and \"sketch\"). Example, a 40 x 20 x 10 block with a pocket in its top: [{ op: \"add\", type: \"sketch\", ref: \"s\", plane: \"top\", shapes: [{ type: \"rectangle\", x1: 0, y1: 0, x2: 40, y2: 20 }] }, { op: \"add\", type: \"extrude\", ref: \"b\", params: { profile: \"$s\", depth: 10 } }, { op: \"add\", type: \"sketch\", ref: \"p\", plane: { kind: \"face\", body: \"$b\", pick: \"top\" }, shapes: [{ type: \"circle\", cx: 20, cy: 10, r: 4 }] }, { op: \"add\", type: \"extrude\", params: { profile: \"$p\", operation: \"remove\", depth: 5, flip: true } }]. Millimetres and degrees. Only make changes the person asked for.",
+    "description": "Change a part studio: add, set parameters, rename, delete, suppress, reorder features, move the rollback bar, set variables, name parts and give them materials. The edits are checked against the feature registry and applied together as one change through the same collaboration pipeline as a person's own edits, so everyone who has the part studio open sees it rebuild at once. If any edit is invalid nothing is applied and each problem is listed. Afterwards the model is rebuilt and the result says what every feature reports (a feature that fails says why, with a hint) and the bodies it made or changed (the rest counted), with a change_id that undo_changes takes to revert the whole call. dry_run: nothing is applied and the result is the part studio as it would be, with would_fail listing features that would newly fail. atomic: true applies nothing if any feature would newly fail to build. Each edit is one of: { op: \"add\", type, name?, params?, ref?, after? | before? | index? } (a new feature at the rollback bar unless placed; ref names it so later edits in the same call can use \"$ref\" wherever a feature or body goes); for a sketch also plane (\"top\", \"front\", \"right\", a face reference or pick, or a plane feature's name), shapes (rectangle, center_rectangle, rounded_rectangle, circle, slot, polygon, polyline, regular_polygon, line, arc, ellipse, spline, bezier, text, point, dxf or svg from a file's text), define: true (constrain and dimension the shapes so the sketch is fully defined) and constraints; { op: \"set\", feature, params } (each key given replaces that parameter; for a sketch shapes replaces its geometry and entities: { id: entity | null } changes single points and curves); { op: \"rename\", feature, name }; { op: \"delete\", feature }; { op: \"suppress\", feature, suppressed }; { op: \"move\", feature, index | before | after }; { op: \"rollback\", before: feature | null }; { op: \"set_variable\", name, value } and { op: \"delete_variable\", name }; { op: \"set_part\", body, name?, material?, color?, description? }; { op: \"configure\" } (cad_reference \"reuse\"). feature is a feature's id or exact name. A number parameter may be an expression string that uses variables (\"width / 2\"). A reference to a face, edge or vertex is { kind, body, name }, or a pick resolved against the model as built at that edit: { kind: \"face\", body: \"$box\", pick: \"top\" }, { kind: \"edge\", body, pick: { of_face: \"top\", all: true } } (cad_reference topics \"references\" and \"sketch\"). Example, a 40 x 20 x 10 block with a pocket in its top: [{ op: \"add\", type: \"sketch\", ref: \"s\", plane: \"top\", shapes: [{ type: \"rectangle\", x1: 0, y1: 0, x2: 40, y2: 20 }] }, { op: \"add\", type: \"extrude\", ref: \"b\", params: { profile: \"$s\", depth: 10 } }, { op: \"add\", type: \"sketch\", ref: \"p\", plane: { kind: \"face\", body: \"$b\", pick: \"top\" }, shapes: [{ type: \"circle\", cx: 20, cy: 10, r: 4 }] }, { op: \"add\", type: \"extrude\", params: { profile: \"$p\", operation: \"remove\", depth: 5, flip: true } }]. Millimetres and degrees. Only make changes the person asked for.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -124,7 +125,7 @@
           "items": {
             "type": "object",
             "properties": {
-              "op": { "type": "string", "enum": ["add", "set", "rename", "delete", "suppress", "move", "rollback", "set_variable", "delete_variable", "set_part"] },
+              "op": { "type": "string", "enum": ["add", "set", "rename", "delete", "suppress", "move", "rollback", "set_variable", "delete_variable", "set_part", "configure"] },
               "type": { "type": "string", "description": "add: the feature type, from cad_feature_types." },
               "feature": { "type": "string", "description": "The feature to change: its id, its exact name, or \"$ref\" of an add earlier in this call." },
               "name": { "type": "string", "description": "add, rename: the feature's name. set_variable, delete_variable: the variable. set_part: the part's new name." },
@@ -178,15 +179,19 @@
     "name": "cad_check",
     "title": "Check a part studio or assembly",
     "write": false,
-    "description": "Run checks on a part studio or an assembly and list what is wrong in plain sentences (findings; ok is true when there are none). checks, any of: \"validity\" (features that failed, with the reason and a hint; in an assembly also mates that conflict or lost their geometry), \"interference\" (which bodies or instances overlap and by how many mm3, exact), \"clearance\" (the smallest gaps between neighbours, nearest first; with min_clearance, the pairs closer than that are findings), \"thickness\" (each part's thinnest wall, estimated by sampling; with min_wall, thinner ones are findings). Validity and interference when checks is left out. Millimetres.",
+    "description": "Run checks on a part studio or an assembly and list what is wrong in plain sentences (findings; ok is true when there are none). checks, any of: \"validity\" (features that failed, with the reason and a hint; in an assembly also mates that conflict or lost their geometry), \"interference\" (which bodies or instances overlap and by how many mm3, exact), \"clearance\" (the smallest gaps between neighbours; under min_clearance is a finding), \"thickness\" (each part's thinnest wall, sampled; under min_wall is a finding). \"draft\" (each face's lean from pull_direction, \"z\" or \"1,0,0\"; under min_draft is a finding), \"curvature\" (tightest radius; min_radius), \"continuity\" (edges sharp, tangent or smooth; edge: one edge's name, for its curvature too). Validity and interference when checks is left out. Millimetres.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
         "document": { "type": "string", "description": "The part studio or assembly: its path as listed by get_project. May be left out when the project has only one." },
-        "checks": { "type": "array", "items": { "type": "string", "enum": ["validity", "interference", "clearance", "thickness"] }, "description": "Which checks to run." },
-        "min_clearance": { "type": "number", "description": "clearance: gaps under this many millimetres are findings." },
-        "min_wall": { "type": "number", "description": "thickness: walls under this many millimetres are findings." }
+        "checks": { "type": "array", "items": { "type": "string", "enum": ["validity", "interference", "clearance", "thickness", "draft", "curvature", "continuity"] }, "description": "Which checks to run." },
+        "min_clearance": { "type": "number", "description": "Millimetres." },
+        "min_wall": { "type": "number", "description": "Millimetres." },
+        "pull_direction": { "type": "string" },
+        "min_draft": { "type": "number", "description": "Degrees." },
+        "min_radius": { "type": "number", "description": "mm." },
+        "edge": { "type": "string" }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -213,6 +218,7 @@
         "drive": { "type": "object", "description": "Assembly: { mate, values: [..up to 6..], key? }: a cell per value (degrees or mm) of that mate; nothing is stored." },
         "width_px": { "type": "number", "description": "Width of the picture in pixels, 300 to 1600 (2000 for several cells); 900 when omitted, 1200 for several cells." },
         "edges": { "type": "boolean", "description": "false leaves the edge lines out." },
+        "configuration": { "type": "string" },
         "show": { "type": "array", "items": { "type": "string" }, "description": "Part studio: also draw \"sketches\" and \"reference\" (planes, axes, points, curves)." }
       },
       "required": ["project"],
@@ -224,7 +230,7 @@
     "title": "Export a model file",
     "write": false,
     "idempotent": false,
-    "description": "Write a part studio's bodies or a whole assembly (every instance where it stands) as a file: step (exact, named parts with colours; AP214 or AP242), brep, stl, 3mf, obj or glb (meshes; resolution coarse, medium or fine), or dxf / svg (the flat outline of one face, or a sketch, of a part studio). The file is stored with the project for two weeks and returned as a download link for the person and as an MCP resource (junction://exports/<id>) the client can read; a small dxf or svg is also returned as text. bodies / instances limits it to some parts. Millimetres unless unit says otherwise.",
+    "description": "Write a part studio's bodies or a whole assembly (every instance where it stands) as a file: step (exact, named parts with colours), brep, stl, 3mf, obj or glb (meshes), or dxf / svg (the outline of one flat face, or a sketch; dxf also a sheet metal flat pattern). Stored with the project for two weeks; returned as a download link and an MCP resource (junction://exports/<id>); a small dxf or svg also as text. bodies / instances limits it to some parts. Millimetres unless unit says otherwise.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -233,13 +239,18 @@
         "format": { "type": "string", "enum": ["step", "brep", "stl", "3mf", "obj", "glb", "dxf", "svg"], "description": "step when omitted." },
         "bodies": { "type": "array", "items": { "type": "string" }, "description": "Part studio: only these bodies (ids, part names or the features that made them)." },
         "instances": { "type": "array", "items": { "type": "string" }, "description": "Assembly: only these instances." },
-        "face": { "description": "dxf, svg: the flat face to outline, { kind: \"face\", body, name } or a pick such as \"top\" or { body, pick }." },
-        "sketch": { "type": "string", "description": "dxf, svg: the sketch to draw instead of a face, by name or id." },
+        "face": { "description": "dxf, svg: the flat face to outline, { kind: \"face\", body, name } or a pick such as \"top\"." },
+        "sketch": { "type": "string", "description": "dxf, svg: a sketch instead, by name or id." },
         "unit": { "type": "string", "enum": ["mm", "cm", "m", "in"], "description": "The file's length unit; mm when omitted." },
-        "schema": { "type": "string", "enum": ["AP214", "AP242"], "description": "step: the application protocol; AP214 when omitted." },
-        "resolution": { "type": "string", "enum": ["coarse", "medium", "fine"], "description": "Meshes: how finely curves are faceted; medium when omitted." },
-        "name": { "type": "string", "description": "The file's name without extension; the document's name when omitted." },
-        "inline": { "type": "boolean", "description": "false leaves a small dxf or svg's text out of the result." }
+        "schema": { "type": "string", "enum": ["AP214", "AP242"], "description": "step: AP214 when omitted." },
+        "resolution": { "type": "string", "enum": ["coarse", "medium", "fine"], "description": "Meshes: coarse, medium (default) or fine." },
+        "name": { "type": "string", "description": "File name without extension; the document's when omitted." },
+        "configuration": { "type": "string" },
+        "inline": { "type": "boolean", "description": "false leaves a small dxf or svg's text out." },
+        "deflection": { "type": "number", "description": "Meshes, instead of resolution: largest gap to the surface, mm." },
+        "angle": { "type": "number", "description": "Meshes: largest angle between neighbouring triangles, degrees." },
+        "ascii": { "type": "boolean", "description": "stl: text instead of binary." },
+        "flat_pattern": { "description": "dxf: true (or its name) lays a sheet metal part flat." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -247,17 +258,21 @@
   },
   {
     "name": "cad_import",
-    "title": "Import a STEP file",
+    "title": "Import a STEP or mesh file",
     "write": true,
-    "description": "Bring a STEP file into the project as a new part studio whose first feature imports its solids as bodies (exact geometry: later features can cut, fillet and sketch on them, and an assembly can place them). file: the path of a .step or .stp file already in the project (get_project lists them; a person can drop one on the project's Home tab). content: the text of a STEP file instead (up to 8 MB), which is stored in models/. split \"one\" makes the whole file one body (a supplier's part that is several solids). Returns the part studio's path and its bodies.",
+    "description": "Bring a file into the project as a new part studio whose first feature imports it. STEP: its solids as exact bodies. STL, OBJ or 3MF mesh (up to 60,000 triangles): each triangle a flat face; a closed mesh is a solid, an open one a surface. Later features can cut, fillet and sketch on the bodies; an assembly can place them. file: a path in the project (get_project). content: the file's text (STEP, ASCII STL, OBJ; up to 8 MB), or base64 of a binary STL or 3MF with format. Returns the part studio's path and its bodies.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "file": { "type": "string", "description": "A STEP file of the project, by its path; or an earlier STEP export: its junction://exports/<id> resource or link." },
-        "content": { "type": "string", "description": "The text of a STEP file (starts with ISO-10303-21;)." },
+        "file": { "type": "string", "description": "A STEP or mesh file of the project, by path; or an earlier STEP export: its junction://exports/<id> resource or link." },
+        "content": { "type": "string", "description": "The file's text, or base64 with format." },
         "name": { "type": "string", "description": "The new part studio's name; the file's name when omitted." },
-        "split": { "type": "string", "enum": ["solids", "one"], "description": "solids (each solid a body) when omitted; one for a single body." }
+        "split": { "type": "string", "enum": ["solids", "one"], "description": "solids (each solid or piece a body) when omitted; one for a single body." },
+        "format": { "type": "string", "enum": ["stl", "obj", "3mf"], "description": "content's mesh format (needed for base64)." },
+        "as": { "type": "string", "enum": ["mesh", "solid"], "description": "Mesh: solid merges coplanar triangles (closed meshes only)." },
+        "unit": { "type": "string", "enum": ["mm", "cm", "m", "in"], "description": "Mesh: the file's unit; its own, else mm, when omitted." },
+        "scale": { "type": "number", "description": "Mesh: a factor on every length." }
       },
       "required": ["project"],
       "additionalProperties": false

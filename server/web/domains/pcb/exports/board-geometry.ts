@@ -16,6 +16,7 @@
 //   footprintCourtyard(item, side)                        the courtyard's extent on a side
 //   localPads(item.node)                                  the pads in the footprint's own frame
 //   ruleAreas(doc)                                        keep-out areas
+//   boardText(doc, file)                                  the board as a .kicad_pcb file again, for KiCad's engine
 //
 // The mechanical domain's reader of this is web/domains/mechanical/board/model.ts.
 import { arcPoints, type Pt } from "../viewer3d/outline";
@@ -52,6 +53,29 @@ export function applyBoardChanges(doc: BoardDoc, changes: readonly BoardChange[]
     catch (e) { touched.add(String(c.id)); }   // a change the reader could not apply: let the caller look at the item again
   }
   return touched;
+}
+
+/**
+ * The board as a .kicad_pcb file as it is now: the header of the stored `file` (the text the document was parsed
+ * from) with the sections edited since (thickness, layers, setup), the nets, then every item.  It is what KiCad's
+ * engine is given to plan an enclosure for a board somebody is editing (mechanical/board/enclosure-follow.ts).
+ */
+export function boardText(doc: BoardDoc, file: string): string {
+  const k = canvas(), base = k.parse(file) as unknown[] | null;
+  if (!Array.isArray(base)) return file;
+  const header = ["version", "generator", "generator_version", "general", "paper", "layers", "setup", "uuid", "title_block"];
+  const setup = ((doc as unknown as { boardSetup?: Record<string, unknown> }).boardSetup || {}) as Record<string, unknown>;
+  const out: unknown[] = [base[0]];
+  for (const n of base.slice(1)) {
+    if (!Array.isArray(n) || !header.includes(n[0] as string)) continue;
+    out.push((n[0] === "general" || n[0] === "layers" || n[0] === "setup") && setup[n[0] as string] ? setup[n[0] as string] : n);
+  }
+  const declared = new Map<number, unknown[]>();
+  for (const n of base.slice(1)) if (Array.isArray(n) && n[0] === "net") declared.set(Number(n[1]), n);
+  if (doc.nets) for (const [code, name] of doc.nets) { if (code < 0) continue; const was = declared.get(code); out.push(was && String(was[2]) === name ? was : ["net", code, name]); }
+  for (const it of doc.items.values()) out.push(it.node);
+  for (const n of base.slice(1)) if (Array.isArray(n) && (n[0] === "embedded_fonts" || n[0] === "embedded_files")) out.push(n);
+  return k.serialize(out as never) + "\n";
 }
 
 /** One primitive of the board outline, with the graphic it came from. */

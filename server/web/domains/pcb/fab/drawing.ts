@@ -31,6 +31,9 @@ import {
   BOM_COLUMN_TITLES, CAVITY_COLUMN_TITLES, DRILL_COLUMN_TITLES, TABLE_ROW, STACK_COLUMN_TITLES, anchorText, isAnchor, num, objectProblem, objectsOn, pageSize, scaleText, settingsOf, sheetsOf, strOf,
   type Anchor, type SheetItem,
 } from "../drawing/format";
+import { isMechType } from "../drawing/mech/format";
+import type { MechData } from "../drawing/mech/generate";
+import { drawMechObject, drawProjectionSymbol, sheetScale, titleFields, type PageHelpers } from "../drawing/mech/render";
 
 const INK = "#000000", FAB = "#1F2937", GREY = "#C9CDD3", LIGHT = "#E3E6EA", FAINT = "#6B7280", ACCENT = "#1D4ED8";
 const LAYER_COLORS: Record<string, string> = { "F.Cu": "#C83434", "B.Cu": "#4D7FC4", "F.SilkS": "#3F3F46", "B.SilkS": "#3F3F46", "F.Mask": "#2F8F46", "B.Mask": "#2F8F46", "F.Paste": "#8A8F98", "B.Paste": "#8A8F98",
@@ -716,6 +719,8 @@ export interface RenderOptions {
   sheet?: string;
   /** leave the page frame and title block out */
   noFrame?: boolean;
+  /** what the drawing's views, dimensions and tables of a part studio or an assembly read from the model (drawing/mech/generate.ts) */
+  mech?: MechData | null;
 }
 
 /** The KiCad drawing sheet (frame and title block) for a page of the drawing. */
@@ -733,8 +738,10 @@ export function renderDrawing(dd: ItemDoc, m: BoardModel, info: DrawingInfo = {}
   const set = settingsOf(dd);
   const date = strOf(set.date) || info.date || new Date().toISOString().slice(0, 10);
   const btb = ((m.doc as { titleBlock?: Record<string, string> }).titleBlock) || {};
-  const title = strOf(set.title) || btb.title || info.projectName || "Board";
-  const tbv = { title, revision: strOf(set.revision) || btb.rev || "", date };
+  // a drawing of a part or an assembly: the title block reads the model where the drawing does not say
+  const mech = o.mech || null, mtf = mech ? titleFields(dd, mech) : { lines: [] as string[] } as ReturnType<typeof titleFields>;
+  const title = strOf(set.title) || mtf.title || btb.title || info.projectName || "Board";
+  const tbv = { title, revision: strOf(set.revision) || mtf.revision || btb.rev || "", date };
   const sheets = sheetsOf(dd);
   const pages: PlotPage[] = [], rsheets: RenderedSheet[] = [], objects: RenderedObject[] = [], problems: string[] = [];
   const plog = new PlotLog();
@@ -748,7 +755,15 @@ export function renderDrawing(dd: ItemDoc, m: BoardModel, info: DrawingInfo = {}
       const comments: Record<string, string> = {};
       const c = [strOf(set.drawnBy) ? `Drawn: ${strOf(set.drawnBy)}` : "", strOf(set.checkedBy) ? `Checked: ${strOf(set.checkedBy)}` : "", s.name];
       c.forEach((v, i) => { if (v) comments[`comment${i + 1}`] = v; });
+      if (mech) {
+        // KiCad's title block has four comment lines, the fourth on top: the model's facts take the free ones
+        const k = sheetScale(dd, s.id), facts = [...mtf.lines, k ? `Scale ${scaleText(k)}` : ""].filter(Boolean);
+        const free = [4, 2, 1].filter((n) => !comments[`comment${n}`]);
+        const per = Math.max(1, Math.ceil(facts.length / Math.max(1, free.length)));
+        free.forEach((n, i) => { const v = facts.slice(i * per, (i + 1) * per).join("   "); if (v) comments[`comment${n}`] = v; });
+      }
       items.push(...frameItems(m, s, size, si + 1, sheets.length, { title, rev: tbv.revision, date, company: strOf(set.company) || btb.company || "", ...comments }));
+      if (mech && [...dd.items.values()].some((x) => isMechType(x.type))) drawProjectionSymbol(HELPERS, dd, items, size[0] - 10 - 110 - 22, size[1] - 10 - 9);
     }
     for (const it of objectsOn(dd, s.id)) {
       const problem = objectProblem(dd, it);
@@ -759,7 +774,8 @@ export function renderDrawing(dd: ItemDoc, m: BoardModel, info: DrawingInfo = {}
       let d: Drawn = { box: null };
       const i0 = items.length;
       try {
-        if (it.type === "board_view" || it.type === "detail_view") d = drawView(it, m, doc, facts, items, log, plog);
+        if (isMechType(it.type)) { if (mech) d = drawMechObject(HELPERS, dd, it, mech, items, log); else log.push(`${ro.name} is drawn from a part studio or an assembly, which was not read here.`); }
+        else if (it.type === "board_view" || it.type === "detail_view") d = drawView(it, m, doc, facts, items, log, plog);
         else if (it.type === "section_view") d = drawSection(it, m, doc, facts, items);
         else if (it.type === "drill_table") d = drawDrillTable(it, m, doc, items, log);
         else if (it.type === "layer_stack") d = drawStack(it, doc, facts, items);
@@ -788,6 +804,8 @@ export function renderDrawing(dd: ItemDoc, m: BoardModel, info: DrawingInfo = {}
   return { pages, sheets: rsheets, objects, problems: [...new Set(problems)], facts };
 }
 const pendingMarks: { view: Item; mark: Item }[] = [];
+/** The page helpers the mechanical items draw with (drawing/mech/render.ts). */
+const HELPERS: PageHelpers = { text, textWidth, line, arrow, itemsBox, table, scaleText, INK, FAINT };
 function sheetOf2(dd: ItemDoc, it: Item): string { return typeof it.sheet === "string" ? it.sheet : ""; }
 
 export function drawingDocument(dd: ItemDoc, m: BoardModel, info: DrawingInfo = {}): PlotDocument {

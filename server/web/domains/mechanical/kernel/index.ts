@@ -8,3 +8,6 @@ export { FeatureError } from "./types";
 export type * from "./types";
 export type * from "./protocol";
 export { FEATURES, SERVICES } from "../generated/worker";
+// sketches that follow the model are solved round what moved, by a solver whoever runs the engine brings
+// (the worker: worker.ts; the engine itself carries none)
+export { setSolverLoader } from "../sketch/solver/solve";

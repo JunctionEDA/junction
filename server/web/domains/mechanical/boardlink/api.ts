@@ -8,3 +8,7 @@ export {
 export { NM_PER_MM, boardToModel, directionToBoard3D, mmToNm, modelToBoard, modelToBoard3D, nmToMm, type BoardPoint, type Placement } from "./transform";
 export { DRIVEN_PREFIX, drivenId, isDrivenId } from "./ids";
 export { leaveHint, takeHint, type FocusHint } from "./hint";
+// an enclosure made from a board (board/enclosure-plan.ts): what the board editor's dialog and MCP tool store, and
+// the planner seam the assistant's host fills with the engine of its own process (board/enclosure-follow.ts)
+export { ENCLOSURE_FEATURE, enclosureOptions, enclosureParams, enclosureStudioItems, fingerprint, type EnclosureBuiltFor } from "../board/enclosure-plan";
+export { setEnclosurePlanner, type EnclosurePlanAnswer, type EnclosurePlanner } from "../board/enclosure-follow";

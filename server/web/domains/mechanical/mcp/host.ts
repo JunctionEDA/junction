@@ -16,21 +16,28 @@
 // it unchanged.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { McpToolError, type McpDocEntry, type McpDomainTools, type McpProject, type McpReply, type McpRequest } from "../../../platform/mcp/host";
-import { newId, newItemDoc, serializeItemDoc, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
+import { applyChanges, newId, newItemDoc, parseItemDoc, serializeItemDoc, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { ItemDocSession } from "../../../shared/itemdoc/sync";
 import { BOARD_FEATURE_TYPE, BoardFeed } from "../board/feed";
 import { looksOf } from "../document/appearance-items";
 import { PART_STUDIO_KIND, featuresOf, newPartStudioText } from "../document/format";
 import { setParams } from "../document/edits";
+import { choiceKey, choiceLabel, configurationsJson, hasConfigurations, parseChoice, type ConfigChoice, type ConfigColumn } from "../document/configurations";
+import { DerivedFeed } from "../document/derived-sources";
 import { studioInputs } from "../document/inputs";
+import { projectVariablesJson } from "../document/project-variables";
+import { bindProjectVariables, localVariablesOf, projectVariablesOf, sketchesFollow } from "../document/variables";
+import { SHELL_DOC_TYPE, SHELL_KIND } from "../../../platform/doctabs/elements";
 import { densities, materialOf } from "../document/mass-materials";
 import { partNamesOf } from "../document/part-items";
 import { FEATURES, SERVICES, RegenEngine, resolveRef, type Kernel, type RegenResult } from "../kernel/index";
 import { loadKernel } from "../kernel/load";
 import { exactBox } from "../kernel/tessellate";
 import { faceOutline, sketchDrawing, writeDxf, writeSvg } from "../kernel/ops/exchange-2d";
-import { RESOLUTIONS, meshOf, triangleCount, write3mf, writeGlb, writeObj, writeStlBinary, type MeshPart } from "../kernel/ops/exchange-mesh";
-import { writeBrep, writeStep, type ExportPart } from "../kernel/ops/exchange-step";
+import { RESOLUTIONS, meshOf, triangleCount, write3mf, writeGlb, writeObj, writeStlAscii, writeStlBinary, type MeshPart, type MeshResolution } from "../kernel/ops/exchange-mesh";
+import { meshFormat, readMeshFile, type MeshFormat } from "../kernel/ops/exchange-meshread";
+import { MAX_FACETS } from "../kernel/ops/exchange-meshsolid";
+import { UNIT_MM, writeBrep, writeStep, type ExportPart, type LengthUnit } from "../kernel/ops/exchange-step";
 import type { BodyMesh, DatumView, FeatureInput, SketchView } from "../kernel/protocol";
 import { measuredChanges, type MeasuredValue } from "../features/_cf-geo-measured";
 import type { Shape } from "../kernel/types";
@@ -40,6 +47,7 @@ import { loadSolver } from "../sketch/solver/load";
 import type { SketchSolver } from "../sketch/solver/solve";
 import { catalogText, featureCatalog } from "./catalog";
 import { bodyChanges, bodyStamp, datumJson, describeFeature, describePart, minThickness, placedBox, sketchPlacement } from "./describe";
+import { ANALYSIS_CHECKS, analysisChecks } from "./analysis-checks";
 import { applyRecorded, bodiesNamed, definitionFor, documentNamed, featureTypes, findBody, planStaged, treeOf, variablesJson, type KnownBody } from "./model";
 import { addReference, reference, referenceTopics } from "./reference";
 import { VIEWS, encodePng, renderMeshes, renderSheet, type RenderOptions, type ViewName } from "./render";
@@ -101,14 +109,15 @@ export async function api(req: McpRequest, url: string, init: any = {}): Promise
 /**
  * Replace the parameters of a part studio's first feature of a type (another domain's tool bringing up to date
  * what it made: the board editor's enclosure).  False when the studio has no such feature; nothing is changed then.
+ * Otherwise what takes the change back, for the caller's undo record ({ domain: "mechanical", inverse }).
  */
-export async function setFeatureParamsByType(req: McpRequest, entry: McpDocEntry, featureType: string, params: JsonObject): Promise<boolean> {
+export async function setFeatureParamsByType(req: McpRequest, entry: McpDocEntry, featureType: string, params: JsonObject): Promise<false | { featureId: string; inverse: ItemChange[]; changes: number }> {
   const s = studioOf(req, entry), doc = await s.doc();
   const f = featuresOf(doc).find((x) => x.featureType === featureType);
   if (!f) return false;
-  const changes = setParams(doc, f.id, params);
-  if (changes.length) await s.commit(changes);
-  return true;
+  const { applied, inverse } = applyRecorded(doc, setParams(doc, f.id, params));
+  if (applied.length) await s.commit(applied);
+  return { featureId: f.id, inverse, changes: applied.length };
 }
 
 /** Add a document to the project with its first content; returns its entry (also added to the request's project). */
@@ -229,8 +238,41 @@ export async function regenerateUntil(engine: RegenEngine, features: readonly Fe
   return engine.regenerate(features, rollback, [], deadline ? (i) => { if (Date.now() > deadline) throw new RebuildPending(i, Math.min(rollback, features.length), path); } : undefined);
 }
 
+// ---------------------------------------------------------------- the project's own document (project variables)
+
+const projectDocs = new Map<string, OpenDoc>();
+type Conn = { base: string; token: string; agent: string };
+/** The items of the project's own document (project.jproj): its variables are among them.  None when the project has no such document. */
+export async function projectItemsOf(conn: Conn, docs: readonly McpDocEntry[]): Promise<Item[]> {
+  const entry = docs.find((d) => d.docType === SHELL_DOC_TYPE);
+  if (!entry) return [];
+  let d = projectDocs.get(entry.docId);
+  if (!d) { d = new OpenDoc(entry, conn as unknown as McpRequest, SHELL_KIND); projectDocs.set(entry.docId, d); }
+  d.conn = conn; d.lastUsed = Date.now();
+  try { return Array.from((await d.doc()).items.values()); } catch (e) { projectDocs.delete(entry.docId); d.close(); return []; }
+}
+/** Change the project's own document (it is made first when the project has none yet). */
+async function commitProject(req: McpRequest, p: McpProject, changes: ItemChange[]): Promise<void> {
+  let entry = p.docs.find((d) => d.docType === SHELL_DOC_TYPE);
+  if (!entry) {
+    const made = await api(req, `/api/projects/${p.projectId}/shell`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    entry = { docId: made.docId, path: "project.jproj", docType: SHELL_DOC_TYPE };
+    p.docs.push(entry);
+  }
+  await projectItemsOf({ base: req.base, token: req.token, agent: req.agent }, p.docs);
+  const d = projectDocs.get(entry.docId);
+  if (!d) throw new McpToolError("The project's own document could not be opened, so its variables were not changed.");
+  await d.commit(changes);
+}
+
 export class OpenStudio extends OpenDoc {
   engine: RegenEngine | null = null;
+  /** the configuration the call in hand names (cad_get_bodies { configuration: "Size=Large" }); undefined: the default one */
+  wanted: unknown = undefined;
+  /** engines of the configurations assembly instances use, by their key, most recently used last */
+  private readonly variants = new Map<string, RegenEngine>();
+  /** the part studios its Derived features follow, read over the same socket route (document/derived-sources.ts) */
+  private readonly derived: DerivedFeed;
   /** when the call in hand must stop rebuilding (0: no limit); `studioOf` sets it from the request */
   deadline = 0;
   /** the boards of the studio's Board features, read over the same socket route (board/feed.ts) */
@@ -248,35 +290,84 @@ export class OpenStudio extends OpenDoc {
     const hit = documentNamed(this.projectDocs, ["kicad_pcb"], board);
     return { ...f, params: { ...f.params, board: "docId" in hit ? hit.docId : null } };
   });
-  private get filters(): ((inputs: FeatureInput[]) => FeatureInput[])[] { return [this.ownBoards, this.boards.filter]; }
+  /** As for boards: a Derived feature's source given by its path or name is found; one that is no part studio of the project is built without. */
+  private readonly ownSources = (inputs: FeatureInput[]): FeatureInput[] => inputs.map((f) => {
+    const source = f.type === "derived" ? f.params.source : null;
+    if (typeof source !== "string" || !source || this.projectDocs.some((d) => d.docId === source && d.docType === DOC_TYPE)) return f;
+    const hit = documentNamed(this.projectDocs, [DOC_TYPE], source);
+    return { ...f, params: { ...f.params, source: "docId" in hit ? hit.docId : null } };
+  });
+  private get filters(): ((inputs: FeatureInput[]) => FeatureInput[])[] { return [this.ownBoards, this.boards.filter, this.ownSources, this.derived.filter]; }
+
+  /** The choice the call's `configuration` names in this document; the default one when it names none. */
+  choiceOf(doc: ItemDoc): ConfigChoice {
+    if (this.wanted === undefined || this.wanted === null || this.wanted === "") return {};
+    const r = parseChoice(doc, this.wanted);
+    if (r.errors.length) throw new McpToolError(`${this.entry.path}: ${r.errors.join(" ")}`);
+    return r.choice;
+  }
+  /** The configuration the call names, in words, or undefined when it is the default one. */
+  configurationLabel(doc: ItemDoc): string | undefined { const c = this.choiceOf(doc); return choiceKey(doc, c) ? choiceLabel(doc, c) : undefined; }
+  /** The live document sees the project's variables as they are now (a planned copy keeps the ones its plan left it). */
+  private async scope(doc: ItemDoc): Promise<void> {
+    if (doc !== this.session.doc) return;
+    bindProjectVariables(doc, projectVariablesOf(await projectItemsOf(this.conn, this.projectDocs)));
+  }
+  private async input(doc: ItemDoc, o: { features?: ReturnType<typeof featuresOf>; rollback?: number; configuration?: ConfigChoice } = {}): Promise<ReturnType<typeof studioInputs>> {
+    await this.scope(doc);
+    const { configuration, ...rest } = o;
+    // sketches whose dimensions follow a variable or a configuration are solved as they are built
+    const opts = { ...rest, filters: this.filters, configuration: configuration || this.choiceOf(doc), ...(sketchesFollow(doc) ? { solver: await solver() } : {}) };
+    studioInputs(doc, opts);   // opens the boards and the source part studios it names
+    await Promise.all([this.boards.settled(15000), this.derived.settled(15000)]);
+    return studioInputs(doc, opts);
+  }
 
   constructor(entry: McpDocEntry, req: McpRequest) {
     super(entry, req, PART_STUDIO_KIND);
     this.projectDocs = req.project ? req.project.docs : [];
-    this.boards = new BoardFeed({ signedIn: true, changed: () => {}, socket: { socketUrl: req.base.replace(/^http/, "ws") + "/ws", fetchTicket: async () => this.conn.token, WebSocketImpl: this.socket() } });
+    const socket = { socketUrl: req.base.replace(/^http/, "ws") + "/ws", fetchTicket: async () => this.conn.token, WebSocketImpl: this.socket() };
+    this.boards = new BoardFeed({ signedIn: true, changed: () => {}, socket });
+    this.derived = new DerivedFeed({
+      self: entry.docId, signedIn: true, changed: () => {}, socket,
+      nameOf: (id) => this.projectDocs.find((d) => d.docId === id)?.path || "a part studio that is not in the project",
+      fetchAt: async (docId, seq) => {
+        const r = await W.fetch(`${this.conn.base}/api/docs/${encodeURIComponent(docId)}/at/${seq}`, { headers: { authorization: `Bearer ${this.conn.token}` } });
+        if (!r.ok) throw new Error(`the server answered ${r.status}`);
+        const at = await r.json(), doc = parseItemDoc(at.file, PART_STUDIO_KIND);
+        for (const op of at.ops || []) if (op.seq <= at.seq) applyChanges(doc, op.changes);
+        return doc;
+      },
+    });
   }
 
   /** Rebuild a document (the live one, or a planned one for a dry run) and say what came of it. */
-  async regen(doc: ItemDoc): Promise<Built> {
+  async regen(doc: ItemDoc, o: { configuration?: ConfigChoice } = {}): Promise<Built> {
     const k = await kernel();
     if (!this.engine) this.engine = new RegenEngine(k, FEATURES);
     acting = { base: this.conn.base, token: this.conn.token };
-    // as the studio's own page builds it (document/inputs.ts): variables applied, the Board features' boards supplied
-    studioInputs(doc, { filters: this.filters });   // opens the boards it names
-    await this.boards.settled(15000);
-    const input = studioInputs(doc, { filters: this.filters });
-    const result = await regenerateUntil(this.engine, input.features, input.rollback, this.deadline, this.entry.path);
-    return { k, engine: this.engine, result };
+    // as the studio's own page builds it (document/inputs.ts): the configuration, the project's and its own
+    // variables, the Board features' boards and the Derived features' sources supplied
+    const input = await this.input(doc, o);
+    // a configuration that an assembly instance uses keeps an engine of its own: its shapes stay while another
+    // configuration of the same studio is built for the same picture.  A call's own choice uses the studio's engine.
+    let engine = this.engine;
+    const key = o.configuration ? choiceKey(doc, o.configuration) : "";
+    if (key) {
+      engine = this.variants.get(key) || new RegenEngine(k, FEATURES);
+      this.variants.delete(key); this.variants.set(key, engine);
+      while (this.variants.size > 8) { const old = this.variants.keys().next().value as string; this.variants.get(old)!.dispose(); this.variants.delete(old); }
+    }
+    const result = await regenerateUntil(engine, input.features, input.rollback, this.deadline, this.entry.path);
+    return { k, engine, result };
   }
 
   /** A feature list of this studio as the worker's input, the boards its Board features name supplied (what `regen` builds from). */
   async inputs(doc: ItemDoc, o: { features?: ReturnType<typeof featuresOf>; rollback?: number } = {}): Promise<ReturnType<typeof studioInputs>> {
-    studioInputs(doc, { ...o, filters: this.filters });   // opens the boards it names
-    await this.boards.settled(15000);
-    return studioInputs(doc, { ...o, filters: this.filters });
+    return this.input(doc, o);
   }
 
-  override close(): void { super.close(); this.boards.close(); if (this.engine) this.engine.dispose(); this.engine = null; }
+  override close(): void { super.close(); this.boards.close(); this.derived.close(); if (this.engine) this.engine.dispose(); this.engine = null; for (const e of this.variants.values()) e.dispose(); this.variants.clear(); }
 }
 
 const open = new Map<string, OpenStudio>();
@@ -315,9 +406,11 @@ export function studioOf(req: McpRequest, entry: McpDocEntry): OpenStudio {
   s.conn = { base: req.base, token: req.token, agent: req.agent }; s.lastUsed = Date.now();
   if (req.project) s.projectDocs = req.project.docs;
   s.deadline = deadlineOf(req);
+  s.wanted = undefined;
   return s;
 }
-export async function studio(req: McpRequest): Promise<OpenStudio> { return studioOf(req, findStudio(needProject(req), req.args && req.args.document)); }
+/** The part studio a call names, in the configuration it names (`configuration`; none: the default one). */
+export async function studio(req: McpRequest): Promise<OpenStudio> { const s = studioOf(req, findStudio(needProject(req), req.args && req.args.document)); s.wanted = req.args && req.args.configuration; return s; }
 
 // ---------------------------------------------------------------- what the kernel says
 
@@ -518,6 +611,8 @@ export interface Scene {
   notes: string[];
   /** how a part is named in an argument: "body" in a part studio, "instance" in an assembly */
   partWord: string;
+  /** the configuration the scene was built in, in words, when the call named one that is not the default */
+  configuration?: string;
   /** a face, edge or vertex of a part as this kind of document refers to it */
   refOf(part: ScenePart, kind: GeoKind, name: string): any;
   /** exact quantities of named geometry from the kernel (the "measure" service), where the document has one model */
@@ -553,13 +648,15 @@ export function studioParts(doc: ItemDoc, b: Built): ScenePart[] {
 
 addSceneKind({
   docType: DOC_TYPE, what: "part studio",
-  async scene(req, entry) {
-    const s = studioOf(req, entry), doc = await s.doc(), built = await s.regen(doc);
+  async scene(req, entry, o) {
+    const s = studioOf(req, entry); s.wanted = o.args.configuration;
+    const doc = await s.doc(), built = await s.regen(doc);
     const features = featuresOf(doc), by = new Map(built.result.features.map((r) => [r.id, r]));
     const datums = Object.values(built.engine.state.datums || {}) as (DatumView & { shape?: unknown })[];
     const nameOf = (id: string): string => features.find((f) => f.id === id)?.name || id;
     return {
       document: entry.path, kind: "part studio", k: built.k, parts: studioParts(doc, built), problems: problemsOf(doc, built.result), partWord: "body",
+      configuration: s.configurationLabel(doc),
       notes: [`Features (${features.length}), in build order: ` + (features.map((f) => describeFeature(definitionFor(FEATURES, f), f, by.get(f.id)?.status, by.get(f.id)?.message)).join("; ") || "none yet"),
         ...(datums.length ? ["Reference geometry: " + datums.slice(0, 30).map((d) => datumLine(nameOf(d.featureId), d, built.k)).join("; ") + (datums.length > 30 ? `; … and ${datums.length - 30} more` : "") + ". cad_get_features { feature } gives one in full."] : []),
         ...(variablesJson(doc).length ? ["Variables: " + variablesJson(doc).map((v) => `${v.name} = ${v.expr}${v.value !== undefined && String(v.value) !== v.expr ? ` (${v.value})` : ""}`).join(", ")] : [])],
@@ -570,6 +667,12 @@ addSceneKind({
     };
   },
 });
+
+/** The scene of a document a caller already found (a drawing's model: mcp/drawing-model.ts), or null when its kind has none. */
+export function sceneFor(req: McpRequest, entry: McpDocEntry, args: any = {}): Promise<Scene> | null {
+  const kind = SCENE_KINDS.find((k) => k.docType === entry.docType);
+  return kind ? kind.scene(req, entry, { args }) : null;
+}
 
 async function sceneOf(req: McpRequest): Promise<Scene> {
   const p = needProject(req);
@@ -753,7 +856,16 @@ async function getFeatures(req: McpRequest): Promise<McpReply> {
   const r = await report(s, doc, { entities: a.entities === true, compact, offset: Number(a.offset) || 0, limit: Number(a.limit) || 0, bodies: a.bodies !== false, brief: compact });
   if (compact && a.compact === undefined) r.note = "The tree is long, so parameters are left out. Ask for one feature with feature, or a page with offset and limit.";
   r.features = pickFields(r.features, a.fields, "feature", ["status", "message", "info", "suppressed", "params"]);
-  return { result: { document: s.entry.path, ...r } };
+  // what the part studio can be built as, and the variables every part studio of the project shares
+  const reuse: any = {};
+  if (hasConfigurations(doc)) {
+    const names = new Map(featuresOf(doc).map((f) => [f.id, f.name])), vars = new Map(localVariablesOf(doc).map((v) => [v.id, v.name]));
+    reuse.configurations = configurationsJson(doc, (c: ConfigColumn) => c.target === "variable" ? `#${vars.get(c.variable) || "?"}` : c.target === "suppress" ? `${names.get(c.feature || "") || "?"}.suppressed` : c.target === "param" ? `${names.get(c.feature) || "?"}.${c.key}` : c.target === "dimension" ? `${names.get(c.feature) || "?"}.${c.constraint}` : c.target);
+    if (s.configurationLabel(doc)) reuse.configuration = s.configurationLabel(doc);
+  }
+  const pv = projectVariablesJson(await projectItemsOf(s.conn, s.projectDocs));
+  if (pv.length) reuse.project_variables = pv;
+  return { result: { document: s.entry.path, ...r, ...reuse } };
 }
 
 async function getBodies(req: McpRequest): Promise<McpReply> {
@@ -766,7 +878,7 @@ async function getBodies(req: McpRequest): Promise<McpReply> {
     bodies = bodies.filter((b) => b.id === hit.id);
   }
   const total = bodies.reduce((n, b) => n + (b.volume_mm3 || 0), 0);
-  const out: any = { document: s.entry.path, units: "mm", count: bodies.length, total_volume_mm3: round(total, 3), bodies, problems: problemsOf(doc, built.result) };
+  const out: any = { document: s.entry.path, ...(s.configurationLabel(doc) ? { configuration: s.configurationLabel(doc) } : {}), units: "mm", count: bodies.length, total_volume_mm3: round(total, 3), bodies, problems: problemsOf(doc, built.result) };
   if (bodies.length && bodies.every((b) => typeof b.mass_g === "number")) out.total_mass_g = round(bodies.reduce((n, b) => n + b.mass_g, 0), 3);
   if (req.args.names === true) out.note = "Names are opaque. cad_find_geometry says what each face and edge is and finds them by description.";
   return { result: out };
@@ -823,7 +935,7 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
     failedBefore = new Set(live ? live.result.features.filter((r) => r.status === "error").map((r) => r.id) : []);
     // the bodies as they are now: the result lists the ones this call makes or changes, and counts the rest
     before = a.report === "full" || !live ? undefined : bodyStamps(doc, live);
-    plan = await planStaged(doc, FEATURES, a.edits, { solver: await solver(), bodies: live ? knownBodies(doc, live) : [], documents: p.docs }, async (d) => {
+    plan = await planStaged(doc, FEATURES, a.edits, { solver: await solver(), bodies: live ? knownBodies(doc, live) : [], documents: p.docs, projectItems: await projectItemsOf(s.conn, p.docs) }, async (d) => {
       const built = await s.regen(d), features = featuresOf(d);
       return { bodies: knownBodies(d, built), failed: built.result.features.filter((r) => r.status === "error").map((r) => ({ name: features.find((f) => f.id === r.id)?.name || r.id, message: r.message || "" })) };
     });
@@ -839,6 +951,8 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
     if (e instanceof RebuildPending) throw new McpToolError(`Nothing was changed. ${e.message}`);
     throw e;
   }
+  // the project's variables first: they are the project's own document's, and the change_id does not take them back
+  if (plan.project && plan.project.length) await commitProject(req, p, plan.project);
   await s.commit(plan.changes);
   // From here on the edit IS applied: whatever happens to the rebuild, the reply says so and carries the record
   // (the change_id undo_changes takes).
@@ -1011,7 +1125,7 @@ async function measure(req: McpRequest): Promise<McpReply> {
 
 async function check(req: McpRequest): Promise<McpReply> {
   const scene = await sceneOf(req), a = req.args || {};
-  const all = ["validity", "interference", "clearance", "thickness"];
+  const all = ["validity", "interference", "clearance", "thickness", ...ANALYSIS_CHECKS];
   const want: string[] = Array.isArray(a.checks) && a.checks.length ? a.checks.map((c: any) => String(c).toLowerCase()) : ["validity", "interference"];
   const odd = want.filter((c) => !all.includes(c));
   if (odd.length) throw new McpToolError(`checks are any of ${all.join(", ")} (validity and interference when left out).`);
@@ -1051,6 +1165,7 @@ async function check(req: McpRequest): Promise<McpReply> {
     });
     out.thickness_note = "An estimate by sampling straight through the material from points of the surface (in the part's own space); it finds thin walls, not every sliver.";
   }
+  analysisChecks(scene.k, scene.parts, scene.partWord, a, want, out, findings, (m) => new McpToolError(m));
   out.ok = findings.length === 0;
   out.findings = findings;
   return { result: out };
@@ -1242,6 +1357,23 @@ async function exportTool(req: McpRequest): Promise<McpReply> {
   if (format === "dxf" || format === "svg") {
     const s = await studio(req), doc = await s.doc(), built = await s.regen(doc);
     let drawing;
+    const unit0: LengthUnit = ["mm", "cm", "m", "in"].includes(a.unit) ? a.unit : "mm";
+    if (a.flat_pattern) {
+      // a sheet metal part laid flat: outline on CUT, bend lines on BEND_UP and BEND_DOWN (kernel/ops/sheetmetal-ops.ts)
+      if (format !== "dxf") throw new McpToolError("A flat pattern is written as dxf.");
+      let r: any;
+      try { r = await service(built, "sm-flat-pattern", { dxf: true, scale: 1 / UNIT_MM[unit0], insunits: { mm: 4, cm: 5, m: 6, in: 1 }[unit0] }); }
+      catch (e) { throw new McpToolError(`The flat pattern could not be made: ${e instanceof Error ? e.message : String(e)}`); }
+      const pieces: any[] = ((r && r.models) || []).flatMap((m: any) => m.pieces || []);
+      if (!pieces.length) throw new McpToolError(`${s.entry.path} has no sheet metal model to lay flat (cad_feature_types { family: "sheetmetal" }).`);
+      const low = typeof a.flat_pattern === "string" ? a.flat_pattern.toLowerCase() : "";
+      const piece = low ? pieces.find((x) => String(x.name).toLowerCase() === low) : pieces[0];
+      if (!piece || !piece.dxf) throw new McpToolError(`There is no flat pattern "${a.flat_pattern}". The flat patterns are: ${pieces.map((x) => x.name).join(", ")}.`);
+      const text: string = piece.dxf;
+      data = new W.TextEncoder().encode(text); stem = `${piece.name} flat`;
+      extra = { flat_pattern: piece.name, size_mm: [round(piece.bbox[2] - piece.bbox[0], 3), round(piece.bbox[3] - piece.bbox[1], 3)], ...(pieces.length > 1 ? { others: pieces.filter((x) => x !== piece).map((x) => x.name) } : {}) };
+      if (text.length <= 12000 && a.inline !== false) extra.content = text;
+    } else {
     if (typeof a.sketch === "string" && a.sketch) {
       const features = featuresOf(doc), low = a.sketch.toLowerCase();
       const f = features.find((x) => x.id === a.sketch) || features.find((x) => x.name.toLowerCase() === low);
@@ -1258,19 +1390,21 @@ async function exportTool(req: McpRequest): Promise<McpReply> {
         drawing = faceOutline(k, r.shape, frame);
       } finally { k.scope = null; for (const o of mine.reverse()) { try { o.delete(); } catch (x) { /* gone */ } } }
       stem = `${baseName(s.entry.path).replace(/\.jpart$/, "")} face`;
-    } else throw new McpToolError(`A ${format} is the outline of one flat face or of a sketch: give face ({ kind: "face", body, name } or a pick such as "top") or sketch (a sketch's name).`);
-    const unit = ["mm", "cm", "m", "in"].includes(a.unit) ? a.unit : "mm";
-    const text = format === "dxf" ? writeDxf(drawing, unit) : writeSvg(drawing, unit);
+    } else throw new McpToolError(`A ${format} is the outline of one flat face or of a sketch, or a sheet metal part's flat pattern: give face ({ kind: "face", body, name } or a pick such as "top"), sketch (a sketch's name) or flat_pattern: true.`);
+    const text = format === "dxf" ? writeDxf(drawing, unit0, 1 / UNIT_MM[unit0]) : writeSvg(drawing, unit0, 1 / UNIT_MM[unit0]);
     data = new W.TextEncoder().encode(text);
     extra = { curves: drawing.curves.length };
     if (text.length <= 12000 && a.inline !== false) extra.content = text;
+    }
   } else {
     const scene = await sceneOf(req);
     const key = a[scene.partWord === "body" ? "bodies" : "instances"] ?? a.only;
     const parts = (key === undefined || key === null || (Array.isArray(key) && !key.length) ? scene.parts : partsNamed(scene, key)).filter((x) => x.shape);
     const k = scene.k;
     if (!k || !parts.length) throw new McpToolError(scene.parts.length ? "None of those parts has a solid this host can write." : `There is nothing to export yet in ${scene.document}.`);
-    stem = baseName(scene.document).replace(/\.(jpart|jasm)$/, "");
+    // a file of another configuration than the default says which
+    stem = baseName(scene.document).replace(/\.(jpart|jasm)$/, "") + (scene.configuration ? ` (${scene.configuration})` : "");
+    if (scene.configuration) extra.configuration = scene.configuration;
     const mine: { delete(): void }[] = []; k.scope = mine;
     const made: Shape[] = [];
     try {
@@ -1286,10 +1420,15 @@ async function exportTool(req: McpRequest): Promise<McpReply> {
       if (format === "step") data = writeStep(k, list, { schema: a.schema === "AP242" ? "AP242" : "AP214", unit });
       else if (format === "brep") data = writeBrep(k, list);
       else {
-        const res = RESOLUTIONS[(["coarse", "medium", "fine"].includes(a.resolution) ? a.resolution : "medium") as keyof typeof RESOLUTIONS];
+        // resolution: a name, or the largest gap to the true surface (deflection, mm) and the largest angle between neighbours
+        const named = RESOLUTIONS[(["coarse", "medium", "fine"].includes(a.resolution) ? a.resolution : "medium") as keyof typeof RESOLUTIONS];
+        const res: MeshResolution = typeof a.deflection === "number" || typeof a.angle === "number" ? { deflection: typeof a.deflection === "number" ? a.deflection : named.deflection, angleDeg: typeof a.angle === "number" ? a.angle : named.angleDeg } : named;
         const meshes: MeshPart[] = list.map((x) => meshOf(k, x.shape, res, x.name, x.color));
         extra.triangles = triangleCount(meshes);
-        data = format === "stl" ? writeStlBinary(meshes) : format === "3mf" ? await write3mf(meshes, unit) : format === "obj" ? writeObj(meshes) : writeGlb(meshes);
+        // the file's unit: millimetres are divided by it (glTF is always metres)
+        const scale = 1 / UNIT_MM[unit as LengthUnit];
+        if (format !== "glb" && unit !== "mm") extra.unit = unit;
+        data = format === "stl" ? (a.ascii === true ? writeStlAscii(meshes, scale) : writeStlBinary(meshes, scale)) : format === "3mf" ? await write3mf(meshes, unit, scale) : format === "obj" ? writeObj(meshes, scale) : writeGlb(meshes);
       }
       extra.parts = list.map((x) => x.name);
     } catch (e) { if (e instanceof McpToolError) throw e; throw new McpToolError(`The ${format.toUpperCase()} file could not be written: ${e instanceof Error && e.message ? e.message : k.describe(e)}`); }
@@ -1338,6 +1477,48 @@ async function importTool(req: McpRequest): Promise<McpReply> {
     let path = `models/${stem}.step`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `models/${stem} ${n}.step`;
     file = await createDocument(req, p, path, text, "model3d"); bytes = text.length;
   };
+  // a mesh (STL, OBJ, 3MF): stored as it is and read by the Import mesh feature
+  const meshOptions = (): JsonObject => ({ as: a.as === "solid" ? "solid" : "mesh", unit: ["mm", "cm", "m", "in"].includes(a.unit) ? a.unit : "file", scale: typeof a.scale === "number" && a.scale > 0 ? a.scale : 1, split: a.split === "one" ? "one" : "solids" });
+  const meshStudio = async (stored: McpDocEntry, format: MeshFormat, size: number): Promise<McpReply> => {
+    const stem = baseName(stored.path).replace(/\.[^.]+$/, "");
+    const path = freePath(p, typeof a.name === "string" && a.name.trim() ? a.name : uniqueStem(p, stem, ".jpart"), ".jpart", "Part Studio");
+    const items: Item[] = [
+      { id: "studio", type: "studio", units: "mm", rollback: null },
+      { id: newId(), type: "feature", featureType: "import-mesh", name: stem, order: "V", params: { file: { docId: stored.docId, path: stored.path, name: baseName(stored.path), ...(size ? { bytes: size } : {}), format }, ...meshOptions() } } as Item,
+    ];
+    const entry = await createDocument(req, p, path, serializeItemDoc(newItemDoc(PART_STUDIO_KIND, items)), DOC_TYPE);
+    const s = studioOf(req, entry);
+    const after = await report(s, await s.doc(), { compact: true });
+    return { result: { created: path, document: path, from: stored.path, ...after, note: "Every triangle is a flat face; a closed mesh is a solid that features can cut and an assembly can place, an open one a surface. as: \"solid\" (or cad_edit_features set params { as: \"solid\" }) merges the triangles in one plane into one face. Lengths are millimetres." } };
+  };
+  if (typeof a.file === "string" && /\.(stl|obj|3mf)$/i.test(a.file.trim())) {
+    const q = a.file.trim().toLowerCase();
+    const meshes = p.docs.filter((d) => /\.(stl|obj|3mf)$/i.test(d.path));
+    const found = meshes.find((d) => d.path.toLowerCase() === q) || meshes.find((d) => baseName(d.path).toLowerCase() === q);
+    if (!found) throw new McpToolError(`There is no mesh file "${a.file}" in ${p.name}. The mesh files are: ${meshes.map((d) => d.path).join(", ") || "(none)"}. Pass a file's text (ASCII STL, OBJ) or its base64 (binary STL, 3MF; with format) as content, or the person can drop the file on the project's Home tab.`);
+    return meshStudio(found, /\.([a-z0-9]+)$/i.exec(found.path)![1].toLowerCase() as MeshFormat, 0);
+  }
+  if (typeof a.content === "string" && a.content.trim() && !/^\s*ISO-10303-21/.test(a.content)) {
+    const want = ["stl", "obj", "3mf"].includes(String(a.format || "").toLowerCase()) ? (String(a.format).toLowerCase() as MeshFormat) : null;
+    const enc = new W.TextEncoder();
+    let data: Uint8Array = enc.encode(a.content), format = want === "3mf" ? null : meshFormat("", data.subarray(0, 256));
+    if (!format || (want && format !== want)) {
+      // not text of a mesh file: base64 of a binary one
+      const b64 = a.content.replace(/\s+/g, "");
+      if (!want || !/^[A-Za-z0-9+/]+=*$/.test(b64)) throw new McpToolError("content must be the text of a STEP file (it starts with ISO-10303-21;), of an ASCII STL or an OBJ file, or the base64 of a binary STL or 3MF file with format: \"stl\" or \"3mf\".");
+      data = Uint8Array.from(W.Buffer.from(b64, "base64")); format = want;
+    }
+    if (data.length > 8 * 1024 * 1024) throw new McpToolError("That mesh file is over 8 MB. The person can add it to the project themselves (drop it on the Home tab); then pass its path as file.");
+    try { const read = await readMeshFile(data, format, "mesh"); const n = read.parts.reduce((t, m) => t + m.indices.length / 3, 0); if (n > MAX_FACETS) throw new Error(`The mesh has ${n} triangles; up to ${MAX_FACETS} can be imported. Reduce it first.`); }
+    catch (e) { throw new McpToolError(`content is not a file that can be imported: ${e instanceof Error ? e.message : String(e)} The text of a STEP file starts with ISO-10303-21; a mesh is the text of an ASCII STL or OBJ file, or base64 with format.`); }
+    const stem = (typeof a.name === "string" && a.name.trim() ? a.name.trim() : "mesh").replace(/[\\/:*?"<>|]/g, "-").replace(/\.(stl|obj|3mf)$/i, "");
+    const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
+    let path = `models/${stem}.${format}`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `models/${stem} ${n}.${format}`;
+    let stored: McpDocEntry;
+    try { stored = await createDocument(req, p, path, data, "other"); }
+    catch (e) { throw new McpToolError(`The mesh could not be stored with the project: ${e instanceof Error ? e.message : String(e)}`); }
+    return meshStudio(stored, format, data.length);
+  }
   if (typeof a.file === "string" && a.file.trim()) {
     const q = a.file.trim().toLowerCase();
     const models = p.docs.filter((d) => /\.(step|stp)$/i.test(d.path));

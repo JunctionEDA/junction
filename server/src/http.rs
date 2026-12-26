@@ -63,6 +63,8 @@ pub(crate) fn allowed_file(name: &str) -> bool {
         ext.to_ascii_lowercase().as_str(),
         "kicad_pro" | "kicad_sch" | "kicad_pcb" | "kicad_prl" | "kicad_sym" | "kicad_mod"
             | "kicad_dru" | "kicad_wks" | "step" | "stp" | "wrl" | "wrz"
+            // triangle meshes a part studio imports (web/domains/mechanical/features/import-mesh.ts)
+            | "stl" | "obj" | "3mf"
             // SPICE / IBIS simulation model libraries (DIALOG_SIM_MODEL's "Browse Models" filter, and the
             // other names KiCad's demos include: amplifier-ac's 2n2222.model, Simulation_SPICE.sp)
             | "lib" | "sub" | "cir" | "mod" | "model" | "sp" | "spice" | "ibs"

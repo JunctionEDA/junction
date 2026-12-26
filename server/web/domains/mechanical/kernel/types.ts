@@ -139,6 +139,12 @@ export interface EvalContext {
   info(message: string): void;
   /** Say where a number of the feature can be dragged in the model (protocol.ts DragHandle).  Say it before building, so that a value that fails can still be dragged back. */
   handle(h: import("./protocol").DragHandle): void;
+  /**
+   * Build another feature list (a part studio this feature derives from, as `studioInputs` made it) with this
+   * engine's feature types, and get its model.  It is kept for this feature, so the next call builds only what
+   * changed.  The model is the nested engine's: copy what you take (a moved copy is one), never add its shapes.
+   */
+  build(features: readonly import("./protocol").FeatureInput[], rollback: number): Promise<{ state: ModelState; reports: import("./protocol").FeatureReport[] }>;
 }
 
 export type { Frame, GeomRef, PlaneRef, Vec3 };

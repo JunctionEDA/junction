@@ -1,4 +1,5 @@
-// sweep-pipe.ts — one closed sketch region swept along a path, with its faces named.
+// sweep-pipe.ts — one closed sketch region swept along a path, with its faces named.  `mode` sets how the
+// profile is held as it travels (kernel/ops/sweep-sections.ts applyMode); without it the profile follows the path.
 //
 // A smooth path goes through MakePipe, which sweeps the region's face in one go.  A path with sharp corners (a
 // polyline drawn with the line tool) makes MakePipe fail, so it falls back to MakePipeShell, which sweeps each
@@ -13,7 +14,7 @@ import type { EvalContext, NamedShape, Shape, SketchRegion } from "../types";
 
 const solidOk = (ctx: EvalContext, s: Shape | null) => !!s && !s.IsNull() && ctx.k.volume(s) > 1e-9;
 
-export function sweepRegion(ctx: EvalContext, spine: Shape, r: SketchRegion, corners: "round" | "sharp"): NamedResult {
+export function sweepRegion(ctx: EvalContext, spine: Shape, r: SketchRegion, corners: "round" | "sharp", mode?: (pipeShell: any) => void): NamedResult {
   const oc = ctx.oc as any, k = ctx.k, id = ctx.feature.id;
   const named = new ShapeIndex<string>(k);
   const sideNames = (history: any) => { for (const e of r.edges) for (const side of k.list(history.Generated(e.edge))) if (!named.has(side)) named.add(side, `${id}:side:${e.entity}`); };
@@ -24,7 +25,7 @@ export function sweepRegion(ctx: EvalContext, spine: Shape, r: SketchRegion, cor
   // smooth paths: one pipe of the whole face.  Not for a path with a sharp corner: MakePipe may "succeed" there
   // with the profile not turned at the corner, so the legs past it are flat sheets with no volume.
   let pipe: any = null;
-  if (!hasCorner(ctx, spine)) try {
+  if (!mode && !hasCorner(ctx, spine)) try {
     pipe = ctx.tmp(new oc.BRepOffsetAPI_MakePipe(oc.TopoDS.Wire(spine), r.face));
     pipe.Build(ctx.tmp(new oc.Message_ProgressRange()));
   } catch (e) { pipe = null; }
@@ -39,13 +40,13 @@ export function sweepRegion(ctx: EvalContext, spine: Shape, r: SketchRegion, cor
   }
 
   // paths with corners: each loop on its own, with a transition at the corners
-  const mode = corners === "sharp" ? oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner : oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RoundCorner;
+  const transition = corners === "sharp" ? oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner : oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RoundCorner;
   const outer = oc.BRepTools.OuterWire(r.face);
   const loops = k.sub(r.face, "wire");
   const sweepLoop = (wire: Shape): Shape => {
     const ps = ctx.tmp(new oc.BRepOffsetAPI_MakePipeShell(oc.TopoDS.Wire(spine)));
-    ps.SetMode(false);
-    ps.SetTransitionMode(mode);
+    if (mode) mode(ps); else ps.SetMode(false);
+    ps.SetTransitionMode(transition);
     ps.Add(wire, false, false);
     ps.Build(ctx.tmp(new oc.Message_ProgressRange()));
     if (!ps.IsDone() || !ps.MakeSolid()) throw ctx.fail("The profile could not be swept along the path. Try a smaller profile, or round the path's corners.");

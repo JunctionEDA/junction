@@ -6,6 +6,8 @@
 // For a check, each source document's bodies are read once as BRep text from the worker that built it
 // ("body-brep"); the worker is asked to build first when the editor drew the part from its cache and no worker
 // holds it yet.  One of those workers also does the checking.
+import type { BomPartProps } from "./bom";
+import { partPropertiesOf } from "./partslist";
 import type { ItemDoc } from "../../../shared/itemdoc/itemdoc";
 import { KernelClient, materialOf } from "../../mechanical/api";
 import { instancesOf, isInstance, type InstanceItem } from "../document/format";
@@ -134,15 +136,16 @@ export class PartSources {
   }
 
   /** What each body of the part studios in use is called and made of (for the bill of materials): no kernel needed. */
-  bodyNames(): { [docId: string]: { [bodyId: string]: { name: string; material?: string } } } {
-    const out: { [docId: string]: { [bodyId: string]: { name: string; material?: string } } } = {};
+  bodyNames(): { [docId: string]: { [bodyId: string]: { name: string; material?: string; props?: BomPartProps } } } {
+    const out: { [docId: string]: { [bodyId: string]: { name: string; material?: string; props?: BomPartProps } } } = {};
     for (const { kind, docId, handle } of this.handles()) {
       if (kind !== "part" || out[docId]) continue;
       const doc: ItemDoc | null = handle.doc ? handle.doc() : null;
       out[docId] = {};
+      const props = partPropertiesOf(doc);
       const pieces = handle.snapshot().pieces, entry = this.a.host.docs.find((d) => d.docId === docId);
       const docName = entry ? (entry.path.split("/").pop() || entry.path).replace(/\.[^.]+$/, "") : "";
-      for (const piece of pieces) { const m = doc ? materialOf(doc, piece.id)?.name : undefined; out[docId][piece.id] = { name: docName ? soleName(pieces, piece, docName) : piece.name, ...(m ? { material: m } : {}) }; }
+      for (const piece of pieces) { const m = doc ? materialOf(doc, piece.id)?.name : undefined; out[docId][piece.id] = { name: docName ? soleName(pieces, piece, docName) : piece.name, ...(m ? { material: m } : {}), ...(props[piece.id] ? { props: props[piece.id] } : {}) }; }
     }
     return out;
   }

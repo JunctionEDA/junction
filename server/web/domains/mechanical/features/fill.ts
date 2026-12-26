@@ -3,7 +3,9 @@
 //
 // A flat loop is filled with a plane.  Anything else gets a smooth patch through the edges; with Tangency or
 // Curvature the patch also leaves each edge in the direction of the face beside it (an edge that has no face
-// beside it, a sketch curve, is only passed through).  Guide vertices and points pull the patch through them.
+// beside it, a sketch curve, is only passed through; so is an edge listed under "Position only").  Guides pull
+// the patch through them: vertices and points, and curves (an edge, a sketch curve or a reference curve inside
+// the loop, followed along its whole length).
 // Merge sews the patch to the surfaces whose edges it was made from.
 //
 // Faces: `<id>:fill` (`~2`, … for several loops).
@@ -20,6 +22,8 @@ export interface FillParams {
   edges: RefTarget[];
   continuity: "position" | "tangent" | "curvature";
   guides: RefTarget[];
+  /** edges of the loop the patch only passes through, whatever `continuity` says */
+  positionOnly?: RefTarget[];
   /** sew the patch to the surfaces its edges are on */
   merge: boolean;
 }
@@ -31,11 +35,12 @@ export default defineFeature<FillParams>({
   toolbarOrder: 30, toolbarSection: "surface", toolbarMenu: "Surface", toolbarKeep: 60,
   hint: "Close a loop of edges or curves with a surface: flat when the loop is, a smooth patch otherwise.",
   keywords: "surface patch cap close hole planar boundary n-sided",
-  defaults: () => ({ edges: [], continuity: "position", guides: [], merge: false }),
+  defaults: () => ({ edges: [], continuity: "position", positionOnly: [], guides: [], merge: false }),
   schema: [
     { key: "edges", label: "Edges", kind: "refs", of: ["edge"], sketch: true, datums: ["curve"], hint: "Edges and curves that make a closed loop. A sketch curve brings the curves joined to it." },
     { key: "continuity", label: "Continuity", kind: "enum", options: [{ value: "position", label: "Position" }, { value: "tangent", label: "Tangency" }, { value: "curvature", label: "Curvature" }], hint: "How the patch leaves the faces beside its edges." },
-    { key: "guides", label: "Guides", kind: "refs", of: ["vertex"], datums: ["point"], sketch: true, hint: "Optional: vertices and points the patch must pass through." },
+    { key: "positionOnly", label: "Position only", kind: "refs", of: ["edge"], hint: "Edges of the loop the patch only passes through, without following the face beside them.", visible: (p) => p.continuity === "tangent" || p.continuity === "curvature" },
+    { key: "guides", label: "Guides", kind: "refs", of: ["vertex", "edge"], datums: ["point", "curve"], sketch: true, hint: "Optional: vertices, points and curves inside the loop that the patch must pass through." },
     { key: "merge", label: "Merge with the surfaces", kind: "boolean", hint: "Sew the patch to the surfaces whose edges it closes." },
   ],
 
@@ -46,11 +51,18 @@ export default defineFeature<FillParams>({
     const byEdge = new Map<Shape, PickedEdge>(picked.map((e) => [e.edge, e]));
     const loops = chains(ctx, picked.map((e) => e.edge));
     if (loops.some((l) => !l.closed)) throw ctx.fail("The edges do not make a closed loop. Pick every edge around the opening.");
-    const guides: [number, number, number][] = [];
+    const guides: [number, number, number][] = [], guideCurves: Shape[] = [];
     for (const g of Array.isArray(p.guides) ? p.guides : []) {
-      if (g && g.kind === "sketch") guides.push(...sketchEntityPoints(ctx, g.feature, g.entity));
+      if (g && g.kind === "sketch") {
+        // a sketch point is a point to pass through; a sketch curve is followed
+        const e = (ctx.sketch(g.feature).data.entities as any)[g.entity];
+        if (e && e.type !== "point") guideCurves.push(...pickedEdges(ctx, [g], false).map((x) => x.edge));
+        else guides.push(...sketchEntityPoints(ctx, g.feature, g.entity));
+      } else if (g && (g.kind === "edge" || (g.kind === "datum" && ctx.datum(g.feature).kind === "curve"))) guideCurves.push(...pickedEdges(ctx, [g], false).map((x) => x.edge));
       else guides.push(pointOf(ctx, g, "guide"));
     }
+    const plainEdges = pickedEdges(ctx, Array.isArray(p.positionOnly) ? p.positionOnly : [], false).map((x) => x.edge);
+    const positionOnly = (e: Shape) => plainEdges.some((x) => x.IsSame(e));
     const order = p.continuity === "curvature" ? oc.GeomAbs_Shape.GeomAbs_G2 : p.continuity === "tangent" ? oc.GeomAbs_Shape.GeomAbs_G1 : oc.GeomAbs_Shape.GeomAbs_C0;
     const smooth = p.continuity === "tangent" || p.continuity === "curvature";
 
@@ -58,7 +70,7 @@ export default defineFeature<FillParams>({
     loops.forEach((loop) => {
       let face: Shape | null = null;
       // a flat loop with nothing to bend it: a plane
-      if (!guides.length && (!smooth || loop.edges.every((e) => !byEdge.get(e)!.faces.length))) {
+      if (!guides.length && !guideCurves.length && (!smooth || loop.edges.every((e) => !byEdge.get(e)!.faces.length))) {
         try {
           const mf = ctx.tmp(new oc.BRepBuilderAPI_MakeFace(oc.TopoDS.Wire(wireOf(ctx, loop.edges)), true));
           if (mf.IsDone()) face = ctx.own(mf.Face());
@@ -67,11 +79,13 @@ export default defineFeature<FillParams>({
       if (!face) {
         const mk = ctx.own(new oc.BRepOffsetAPI_MakeFilling(3, 15, 2, false, 1e-5, 1e-4, 1e-2, 0.1, 8, 9));
         for (const e of loop.edges) {
-          const support = smooth ? byEdge.get(e)!.faces[0] : undefined;
+          const support = smooth && !positionOnly(e) ? byEdge.get(e)!.faces[0] : undefined;
           if (support) mk.Add(oc.TopoDS.Edge(e), oc.TopoDS.Face(support.shape), order, true);
           else mk.Add(oc.TopoDS.Edge(e), oc.GeomAbs_Shape.GeomAbs_C0, true);
         }
         for (const g of guides) mk.Add(ctx.tmp(k.pnt(g)));
+        // a curve inside the loop: a constraint that is not part of the boundary
+        for (const g of guideCurves) mk.Add(oc.TopoDS.Edge(g), oc.GeomAbs_Shape.GeomAbs_C0, false);
         try { mk.Build(ctx.tmp(new oc.Message_ProgressRange())); } catch (e) { throw ctx.fail("The opening could not be filled. Try Position, or fewer guides."); }
         if (!mk.IsDone()) throw ctx.fail("The opening could not be filled. Try Position, or fewer guides.");
         face = ctx.own(mk.Shape());

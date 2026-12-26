@@ -1,11 +1,23 @@
-// mcp/enclosure-studio.ts — which part studio enclosure_from_board (part_studio: true) writes.  Pure.
+// mcp/enclosure-studio.ts — which part studio enclosure_from_board (part_studio: true) writes, and the planner the
+// part studios built in this process follow their boards with.
 //
 // The case of a board lives in one part studio, Enclosure/<board>-enclosure.jpart: a second call puts the new plan
 // into that same part studio instead of adding "… enclosure 2" beside it.  A `name` chooses another part studio
 // (Enclosure/<name>.jpart): the one of that name when there is one, a new one otherwise.
 //
-// The part studio is a copy of the plan at the time of the call (the solids of the board-enclosure feature); it
-// does not follow the board.  After the board has changed, the same call brings it up to date.
+// The part studio follows the board: its enclosure feature names the board and keeps the plan's options, and is
+// planned again whenever the part studio is built after the board changed (mechanical/board/enclosure-follow.ts).
+// In this process the planner is the board engine here: `installEnclosurePlanner` hands it to the follower.
+import { nodeEngineAnalysis, nodeEngineAvailable } from "../engine/node";
+import { setEnclosurePlanner } from "../../mechanical/api";
+
+/** Plan enclosures for the part studios this process builds with the board engine of this process (none: they stay as stored). */
+export function installEnclosurePlanner(): void {
+  setEnclosurePlanner(nodeEngineAvailable()
+    ? (board, options) => nodeEngineAnalysis({ pcb: board.text, pro: null, dru: null }, { kind: "enclosure", options, recipe: true })
+    : null);
+}
+
 export interface EnclosureDoc { docId: string; path: string; docType: string }
 
 /** A name a person gives a part studio, as a file name: no folders, no extension, nothing a path cannot hold. */

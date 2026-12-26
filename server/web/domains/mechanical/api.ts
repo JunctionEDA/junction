@@ -8,6 +8,15 @@
 export { PART_STUDIO_EXT, PART_STUDIO_KIND, featureInputs, featuresOf, rollbackIndex, studioOf, type FeatureItem, type StudioItem } from "./document/format";
 export { studioInputs, type InputFilter, type StudioInput, type StudioInputOptions } from "./document/inputs";
 export { BoardFeed, BOARD_FEATURE_TYPE, type BoardFeedOptions } from "./board/feed";
+// reuse: a Derived feature's source part studios (a filter, like the boards'), the project's variables, and
+// configurations (a choice goes to studioInputs as `configuration`); document/derived-sources.ts,
+// project-variables.ts, configurations.ts
+export { DerivedFeed, DERIVED_FEATURE_TYPE, type DerivedFeedOptions } from "./document/derived-sources";
+export { projectVariablesFor, watchProjectVariables } from "./document/project-variables";
+export { bindProjectVariables, projectVariablesOf, sketchesFollow } from "./document/variables";
+export { CONFIG_INPUT_TYPE, choiceKey, choiceLabel, chosenValues, configInputsOf, configurationsJson, hasConfigurations, minimalChoice, parseChoice, resolveChoice, type ConfigChoice, type ConfigColumn, type ConfigInput } from "./document/configurations";
+// (the sketch solver, for a builder that must solve such sketches itself, is in api-solver.ts: it carries the solver's WebAssembly)
+export { startedSolver as startedSketchSolver } from "./sketch/solver/solve";
 // a board as it looks, for another 3D editor that places one (an assembly): board/README.md
 export { BoardDisplay } from "./board/display";
 export type { BoardDelta, BoardReader } from "./board/model";
@@ -29,3 +38,5 @@ export type { Collab, CollabHost, CollabState, LocalPresence } from "./collab/co
 export type { CadPresence, Collaborator, SelRef } from "./collab/presence";
 // The view cube, for another 3D editor's React frame, is in api-ui.ts (kept apart so that importing this file pulls
 // in no React).
+// A ZIP archive of files (pure), for an export of several files at once.
+export { zip } from "./kernel/ops/exchange-zip";

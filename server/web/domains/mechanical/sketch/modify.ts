@@ -9,10 +9,10 @@ import { tryEvaluate } from "./expr";
 import { curvePoints, type SketchData } from "./format";
 import { gridStep, nearestOn } from "./infer";
 import { Draft } from "./model";
-import { chainOf, extend, fillet, mirror, offset, split, trim } from "./ops";
+import { chainOf, chamfer, extend, fillet, mirror, offset, slotAround, split, trim } from "./ops";
 import { pointAt, resolveEntity } from "./refs";
 import type { Projected } from "../services/sketch-project";
-import type { SketchEntity } from "./format";
+import { addFollowing, type Via } from "./follow";
 
 /** Run an operation as one edit; a sentence back from it is shown and nothing changes. */
 function apply(ed: SketchEditor, op: (d: Draft) => string | null): boolean {
@@ -87,6 +87,41 @@ export function runFillet(studio: PartStudio, toolId: string): void {
   ed.useTool(toolId, {
     move(ev) { const t = ed.hit(ev, { boxes: false, curves: false }); ed.setHover(t ? t.id : null); },
     down(ev) { const t = ed.hit(ev, { boxes: false, curves: false }); if (t) { ed.setHover(null); apply(ed, (d) => fillet(d, t.id, filletRadius)); } },
+    key: entry.key,
+    stop() { ed.setHover(null); },
+  });
+  entry.show();
+}
+
+// ---------------------------------------------------------------- chamfer
+let chamferDistance = 2;
+export function runChamfer(studio: PartStudio, toolId: string): void {
+  const ed = sketchEditor(studio);
+  const entry = numberEntry(ed, (typing) => `Click a corner to cut it straight. Distance ${typing ? typing + "▏" : lenText(chamferDistance)} (type a number and press Enter to change it).`, (v) => { chamferDistance = v; });
+  const pre = ed.getState().selection.filter((id) => ed.getState().data.entities[id]?.type === "point");
+  ed.select([]);
+  for (const id of pre) apply(ed, (d) => chamfer(d, id, chamferDistance));
+  ed.useTool(toolId, {
+    move(ev) { const t = ed.hit(ev, { boxes: false, curves: false }); ed.setHover(t ? t.id : null); },
+    down(ev) { const t = ed.hit(ev, { boxes: false, curves: false }); if (t) { ed.setHover(null); apply(ed, (d) => chamfer(d, t.id, chamferDistance)); } },
+    key: entry.key,
+    stop() { ed.setHover(null); },
+  });
+  entry.show();
+}
+
+// ---------------------------------------------------------------- slot round a line or an arc
+let slotWidth = 6;
+export function runSlotAround(studio: PartStudio, toolId: string): void {
+  const ed = sketchEditor(studio);
+  const entry = numberEntry(ed, (typing) => `Click a line or an arc to make a slot round it. Width ${typing ? typing + "▏" : lenText(slotWidth)} (type a number and press Enter to change it).`, (v) => { slotWidth = v; });
+  const fits = (id: string) => { const t = ed.getState().data.entities[id]?.type; return t === "line" || t === "arc"; };
+  const pre = ed.getState().selection.filter(fits);
+  ed.select([]);
+  for (const id of pre) apply(ed, (d) => slotAround(d, id, slotWidth));
+  ed.useTool(toolId, {
+    move(ev) { const t = ed.hit(ev, { boxes: false, points: false }); ed.setHover(t && fits(t.id) ? t.id : null); },
+    down(ev) { const t = ed.hit(ev, { boxes: false, points: false }); if (t && fits(t.id)) { ed.setHover(null); apply(ed, (d) => slotAround(d, t.id, slotWidth)); } },
     key: entry.key,
     stop() { ed.setHover(null); },
   });
@@ -174,18 +209,20 @@ export function runMirror(studio: PartStudio, toolId: string): void {
 
 // ---------------------------------------------------------------- using the model's edges
 /**
- * Use: click an edge or a vertex of the model and it is drawn in the sketch, projected onto the sketch plane
- * and pinned there.  The copy does not follow the model if the model later changes (the source is recorded on
- * the entity as `from`, for when it can).
+ * Use: click an edge or a vertex of the model and it is drawn in the sketch, projected onto the sketch plane.
+ * It follows the model: the entity records its source (`from`, `projected: true`) and is worked out again on
+ * every rebuild (sketch/follow.ts).  A click on a cylindrical face, where there is no edge, draws its outline.
  */
 export function runUse(studio: PartStudio, toolId: string): void {
   const ed = sketchEditor(studio);
   const view = studio.view;
   const pickAt = (ev: PointerEvent): Extract<Pick, { body: string }> | null => {
     view.setFilter(["edge", "vertex"]);
-    const p = view.pick(ev);
+    let p = view.pick(ev);
+    // no edge there: a round face gives its silhouette
+    if (!p || (p.kind !== "edge" && p.kind !== "vertex")) { view.setFilter(["face"]); p = view.pick(ev); }
     view.setFilter(["sketch"]);
-    return p && (p.kind === "edge" || p.kind === "vertex") ? p : null;
+    return p && (p.kind === "edge" || p.kind === "vertex" || p.kind === "face") ? p : null;
   };
   let busy = false;
   ed.select([]);
@@ -194,43 +231,33 @@ export function runUse(studio: PartStudio, toolId: string): void {
     down(ev) {
       const p = pickAt(ev), frame = ed.frame;
       if (!p || !frame || busy) { if (!p) studio.host.toast("Click an edge or a corner of the model. There is nothing there to use.", 2500); return; }
-      const ref: GeomRef = { kind: p.kind, body: p.body, name: p.name };
+      const ref: GeomRef = { kind: p.kind as GeomRef["kind"], body: p.body, name: p.name };
+      const via: Via = p.kind === "face" ? "silhouette" : "project";
       busy = true;
       void studio.kernel.call("sketch-project", { refs: [ref], frame } as never).then((answer) => {
         busy = false;
         const a = answer as unknown as { curves: Projected[]; skipped: { why: string }[] };
         if (a.skipped.length) studio.host.toast(a.skipped[0].why, 4500);
         if (!a.curves.length || !ed.getState().open) return;
-        ed.edit((d) => { drawCurves(d, a.curves); });
+        ed.edit((d) => { drawCurves(d, a.curves, via); });
       }, (err) => { busy = false; studio.host.toast(String((err && (err as Error).message) || err), 4500); });
     },
     stop() { view.setSelection([]); },
-  }, "Click an edge or a corner of the model to draw it in the sketch.");
+  }, "Click an edge or a corner of the model to draw it in the sketch; it follows the model. A round face gives its outline.");
 }
 
-/** Add curves the kernel worked out (Use edge, Intersection) to a sketch, each pinned where it is. */
-export function drawCurves(d: Draft, curves: readonly Projected[]): string[] {
-  const out: string[] = [];
-  for (const c of curves) {
-    let id: string;
-    if (c.type === "point") id = d.point(c.p);
-    else if (c.type === "line") id = d.line(d.point(c.a), d.point(c.b));
-    else if (c.type === "circle") id = d.circle(d.point(c.c), c.r);
-    else if (c.type === "arc") id = d.arc(d.point(c.c), d.point(c.s), d.point(c.e));
-    else if (c.type === "ellipse") { id = d.id("e"); d.set(id, { type: "ellipse", center: d.point(c.c), major: d.point(c.m), minor: c.minor } as SketchEntity); }
-    else if (c.type === "ellipticalArc") { id = d.id("e"); d.set(id, { type: "ellipticalArc", center: d.point(c.c), major: d.point(c.m), minor: c.minor, start: d.point(c.s), end: d.point(c.e) } as SketchEntity); }
-    else { id = d.id("s"); d.set(id, { type: "spline", points: c.points.map((p) => d.point(p)), ...(c.closed ? { closed: true } : {}) } as SketchEntity); }
-    d.set(id, { ...d.data.entities[id], from: c.from });
-    d.constrain("fix", [id]);
-    out.push(id);
-  }
-  return out;
+/**
+ * Add curves the kernel worked out (Use edge, Intersection, Silhouette) to a sketch.  Each follows its source:
+ * it is held by the model, not by a "fix" (sketch/follow.ts).
+ */
+export function drawCurves(d: Draft, curves: readonly Projected[], via: Via = "project"): string[] {
+  return addFollowing(d.data.entities, curves, via, (prefix) => d.id(prefix), { construction: d.construction });
 }
 
 // ---------------------------------------------------------------- intersection
 /**
  * Intersection: click a face of the model and the curves where the sketch plane cuts it are drawn in the
- * sketch, pinned; Shift and a click takes the whole part.  As with Use edge, the curves are a copy.
+ * sketch; Shift and a click takes the whole part.  As with Use edge, the curves follow the model.
  */
 export function runIntersection(studio: PartStudio, toolId: string): void {
   const ed = sketchEditor(studio);
@@ -254,7 +281,7 @@ export function runIntersection(studio: PartStudio, toolId: string): void {
         busy = false;
         const a = answer as unknown as { curves: Projected[]; skipped: { why: string }[] };
         if (!a.curves.length) { studio.host.toast(a.skipped.length ? a.skipped[0].why : "The sketch plane does not cut that.", 4000); return; }
-        if (ed.getState().open) ed.edit((d) => { drawCurves(d, a.curves); });
+        if (ed.getState().open) ed.edit((d) => { drawCurves(d, a.curves, "intersect"); });
       }, (err) => { busy = false; studio.host.toast(String((err && (err as Error).message) || err), 4500); });
     },
     stop() { view.setSelection([]); },
@@ -264,8 +291,8 @@ export function runIntersection(studio: PartStudio, toolId: string): void {
 // ---------------------------------------------------------------- pierce
 /**
  * Pierce: a point of the sketch where an edge of the model (a path, an edge of a part) passes through the
- * sketch plane.  Click the point (or select it first), then the edge.  Like Use edge, the place is worked out
- * when the constraint is made and kept.
+ * sketch plane.  Click the point (or select it first), then the edge.  Like Use edge, it follows the model:
+ * the place is worked out again on every rebuild (`projected: true` on the constraint).
  */
 export function runPierce(studio: PartStudio, toolId: string): void {
   const ed = sketchEditor(studio);
@@ -303,7 +330,7 @@ export function runPierce(studio: PartStudio, toolId: string): void {
         if (!a.points.length) { studio.host.toast(a.why || "That edge does not pass through the sketch plane.", 4000); return; }
         const at = pointAt(ed.getState().data, target) || [0, 0];
         const best = a.points.reduce((x, y) => (Math.hypot(y[0] - at[0], y[1] - at[1]) < Math.hypot(x[0] - at[0], x[1] - at[1]) ? y : x));
-        if (ed.edit((d) => { d.constrain("pierce", [target], { x: best[0], y: best[1], from: ref } as never); })) { point = null; ed.select([]); view.setSelection([]); hint(); }
+        if (ed.edit((d) => { d.constrain("pierce", [target], { x: best[0], y: best[1], from: ref, projected: true } as never); })) { point = null; ed.select([]); view.setSelection([]); hint(); }
       }, (err) => { busy = false; studio.host.toast(String((err && (err as Error).message) || err), 4500); });
     },
     key(ev) { if (ev.key === "Escape" && point && !pre.length) { point = null; ed.select([]); hint(); return true; } return false; },

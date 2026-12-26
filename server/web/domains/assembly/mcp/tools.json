@@ -3,12 +3,12 @@
     "name": "cad_create_assembly",
     "title": "Create an assembly",
     "write": true,
-    "description": "Add a new, empty assembly (a .jasm document) to a project: the place where bodies of part studios are put together as instances and tied with mates. Returns its path, which is what the document parameter of the other cad_ tools takes. Use it only when the person asks for an assembly. A name that is taken is refused, so calling it twice with a name does not make two.",
+    "description": "Add a new, empty assembly (.jasm) to a project: where bodies of part studios are placed as instances and tied with mates. Returns its path, the document of the other cad_ tools. Use it only when the person asks for an assembly. A name that is taken is refused.",
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "name": { "type": "string", "description": "The assembly's name, for example \"Hinged box\". \"Assembly N\" when omitted." }
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "name": { "type": "string", "description": "Its name (\"Assembly N\" when omitted)." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -18,14 +18,15 @@
     "name": "cad_get_assembly",
     "title": "Read an assembly",
     "write": false,
-    "description": "An assembly as it stands: its instances (id, name, the part studio and body each comes from, where its origin is in millimetres and how it is turned, fixed, hidden or suppressed, its folder, the pattern it is a copy of, and the freedoms its mates leave it), its mates (id, name, type, the two connectors, parameters, the state after solving: ok, conflict or error with the reason and the mates a conflict is with, and the mate's values in degrees or millimetres), then any relations (the two mate values tied, the ratio, the state), groups, patterns, folders, positions and exploded_views, and the solve report: whether everything holds, the freedoms the whole assembly is left, and hints. compact: true leaves out sources' bodies and parameters. Call it before changing an assembly.",
+    "description": "An assembly as it stands: its instances (id, name, source and body, origin in millimetres and rotation, fixed, hidden, suppressed, flexible, folder, the pattern it copies, the freedoms its mates leave it), its mates (id, name, type, connectors, parameters, state after solving: ok, conflict or error with the reason and the mates a conflict is with, values in degrees or millimetres), then any relations, groups, patterns, folders, positions, exploded_views, connectors, display_states, views and inner_mates (of flexible sub-assemblies), and the solve report: whether everything holds, the freedoms left, hints. Call it before changing an assembly.",
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "Which assembly: its path as listed by get_project (for example \"Hinge.jasm\"). May be left out when the project has only one." },
-        "compact": { "type": "boolean", "description": "Leave out what is rarely needed (bodies, mate parameters)." },
-        "fields": { "type": "array", "items": { "type": "string" }, "description": "Keep only these keys of each instance and mate (name always stays), for example [\"position\", \"freedoms\", \"state\", \"values\"]." }
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "The assembly's path (get_project), e.g. \"Hinge.jasm\"; optional when the project has one." },
+        "compact": { "type": "boolean", "description": "Leave out bodies and mate parameters." },
+        "mass": { "type": "boolean", "description": "Also mass, centre, inertia tensor, principal axes." },
+        "fields": { "type": "array", "items": { "type": "string" }, "description": "Keep only these keys of each instance and mate (and name), e.g. [\"position\", \"freedoms\", \"state\"]." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -36,12 +37,12 @@
     "title": "Edit an assembly",
     "write": true,
     "destructive": true,
-    "description": "Change an assembly. The edits are applied in order as one change, the mates solved after each, as a person's own edits are (everyone who has the assembly open sees the parts move). If any edit is invalid nothing is applied and each problem is listed. The result is the assembly as it then stands with the solve report and a change_id that undo_changes takes; dry_run changes nothing. Read cad_reference topic \"mates\" once first: it has every key of every edit, what a connector gives, each mate type's parameters and a hinge in one call. The edits, by op: insert (part: <a part studio's path>, body?, at?, rotate?, fixed?, ref?; or assembly, standard: \"M5x20 socket head\", model from cad_search_models in place of part), replace (instance, then what as for insert), move, fix, copy, rename, suppress, hide, delete; mate (type: fastened, revolute, slider, planar, cylindrical, pin-slot, ball, parallel, tangent or width; a and b are connectors { instance, face | edge | vertex: <name or pick>, flip? }, or { instance, faces: [<face>, <face>] } for the middle of two faces, which width needs; b is brought to a), set_mate, drive (a mate's angle in degrees or distance in millimetres); relation (gear, rack, screw or linear, between two mates' values); group (instances that move as one); pattern (linear or circular copies that follow their seed); replicate (a part mated in a hole goes in every hole like it); position (keep where the parts stand under a name, or go back to it); folder; explode (keep an exploded view). \"$ref\" names what an earlier edit of the call made. Millimetres and degrees. Only make changes the person asked for.",
+    "description": "Change an assembly. The edits are applied in order as one change, the mates solved after each (everyone who has it open sees the parts move). If any edit is invalid nothing is applied and each problem is listed. The result is the assembly as it then stands with the solve report and a change_id for undo_changes; dry_run changes nothing. Read cad_reference topic \"mates\" once first: every key of every edit, what a connector gives, each mate type's parameters and a hinge in one call. The edits, by op: insert (part: <a part studio's path>, body?, at?, rotate?, fixed?, ref?; or assembly, standard: \"M5x20 socket head\", model from cad_search_models in place of part), replace (instance, then what as for insert), move, fix, copy, rename, suppress, hide, delete; mate (type: fastened, revolute, slider, planar, cylindrical, pin-slot, ball, parallel, tangent or width; a and b are connectors { instance, face | edge | vertex: <name or pick>, flip? }, or { instance, faces: [<face>, <face>] } for the middle of two faces, which width needs; b is brought to a), set_mate, drive (a mate's angle in degrees or distance in millimetres); relation (gear, rack, screw or linear, between two mates' values); group (instances that move as one); pattern (linear or circular copies that follow their seed); replicate (a part mated in a hole goes in every hole like it); position (keep where the parts stand, or go back); folder; explode (an exploded view, also in steps); flexible (a sub-assembly whose own mates move here), dissolve, subassembly (instances into a new one); connector (a mate connector: an end may be { instance, connector }); mirror; snap; display, view; properties (part number, revision…). \"$ref\" names what an earlier edit of the call made. Millimetres and degrees. Only make changes the person asked for.",
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "Which assembly: its path as listed by get_project. May be left out when the project has only one." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "The assembly's path (get_project); optional when the project has one." },
         "edits": {
           "type": "array",
           "minItems": 1,
@@ -49,18 +50,18 @@
           "items": {
             "type": "object",
             "properties": {
-              "op": { "type": "string", "enum": ["insert", "move", "fix", "rename", "suppress", "hide", "delete", "copy", "mate", "set_mate", "drive", "relation", "group", "pattern", "replicate", "position", "folder", "replace", "explode"] },
+              "op": { "type": "string", "enum": ["insert", "move", "fix", "rename", "suppress", "hide", "delete", "copy", "mate", "set_mate", "drive", "relation", "group", "pattern", "replicate", "position", "folder", "replace", "explode", "flexible", "dissolve", "subassembly", "connector", "mirror", "snap", "display", "view", "properties"] },
               "part": { "type": "string", "description": "insert, replace: a part studio, by path or name." },
-              "body": { "type": "string", "description": "Which body of the part studio (id, name, or the feature that made it); insert: every solid when omitted." },
+              "body": { "type": "string", "description": "Which body (id, name, or the feature that made it); insert: every solid when omitted." },
               "assembly": { "type": "string", "description": "insert, replace: another assembly, as one rigid instance." },
-              "standard": { "type": "string", "description": "insert, replace: a standard part in words (\"M4x12 socket head\", \"M4 hex nut\", \"608 bearing\")." },
+              "standard": { "type": "string", "description": "insert, replace: a standard part in words (\"M4x12 socket head\", \"608 bearing\")." },
               "model": { "type": "object", "description": "insert, replace: a result's model from cad_search_models." },
               "instance": { "type": "string", "description": "An instance: its name, its id, or \"$ref\"." },
               "instances": { "type": "array", "items": { "type": "string" }, "description": "group, pattern, folder: instances, as instance." },
               "mate": { "type": "string", "description": "A mate: its name, its id, or \"$ref\"." },
               "relation": { "type": "string", "description": "A relation by name; so too group, pattern, position, folder, exploded_view." },
               "name": { "type": "string" },
-              "ref": { "type": "string", "description": "A name for what this edit makes, for later edits of the call." },
+              "ref": { "type": "string", "description": "Names what this edit makes, for later edits." },
               "at": { "type": "array", "items": { "type": "number" }, "description": "insert: where the origin goes, [x, y, z]." },
               "to": { "type": "array", "items": { "type": "number" }, "description": "move: where the origin goes, [x, y, z]." },
               "by": { "type": "array", "items": { "type": "number" }, "description": "move: a displacement, [dx, dy, dz]." },
@@ -76,7 +77,7 @@
               "type": { "type": "string", "description": "The mate type; relation: gear, rack, screw, linear; pattern: linear, circular." },
               "a": { "type": "object", "description": "mate: the connector that stays. relation: a mate's name, or { mate, key }." },
               "b": { "type": "object", "description": "mate: the connector brought to a. relation: the other mate." },
-              "params": { "type": "object", "description": "mate: offset (mm), rotation (degrees), reorient, limits with <value>Min / <value>Max. relation: its numbers." },
+              "params": { "type": "object", "description": "mate: offset, rotation, reorient, limits with <value>Min / <value>Max. relation: its numbers." },
               "value": { "type": "number", "description": "drive: degrees or millimetres." },
               "key": { "type": "string", "description": "drive: which value of the mate when it has several." }
             },
@@ -94,12 +95,12 @@
     "title": "Find hardware and suppliers' models",
     "write": false,
     "open_world": true,
-    "description": "Search for 3D models to place in an assembly: standard hardware the server draws from the standard's dimensions (\"M5x20 socket head\", \"M4 hex nut\", \"M3 washer\", \"608 bearing\") and parts of the suppliers this server is set up for, by part number. Each result has a title, the supplier and part number, its size in millimetres, whether it can be placed, and a model to hand to cad_edit_assembly { op: \"insert\", model }. Nothing is added to the project by searching.",
+    "description": "Search for 3D models to place in an assembly: standard hardware the server draws from the standard's dimensions (\"M5x20 socket head\", \"M4 hex nut\", \"608 bearing\") and the server's suppliers' parts by part number. Each result has a title, supplier and part number, size in millimetres, whether it can be placed, and a model for cad_edit_assembly { op: \"insert\", model }. Searching adds nothing to the project.",
     "input_schema": {
       "type": "object",
       "properties": {
         "query": { "type": "string", "description": "A standard size in words, or a supplier's part number." },
-        "limit": { "type": "number", "description": "How many results to list, 10 when omitted (30 at most)." }
+        "limit": { "type": "number", "description": "Results to list (10; 30 at most)." }
       },
       "required": ["query"],
       "additionalProperties": false
@@ -109,13 +110,14 @@
     "name": "cad_get_bom",
     "title": "Bill of materials of an assembly",
     "write": false,
-    "description": "The bill of materials of an assembly: one line per distinct part with its quantity (how many unsuppressed instances place it), the part studio it comes from (from), its material, and for standard hardware or a supplier's part its part_number (with the supplier and its page). The parts inside a sub-assembly follow its line as 2.1, 2.2, times the number of sub-assemblies. format \"csv\" returns the table as CSV text instead.",
+    "description": "The bill of materials of an assembly: one line per distinct part with its quantity (unsuppressed instances), the part studio it comes from (from), its material, part_number, revision and state (the part's properties, or the supplier's number and page), and balloons (item number per instance). The parts inside a sub-assembly follow its line as 2.1, 2.2, times the number of sub-assemblies. format \"csv\" returns CSV text.",
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "Which assembly: its path as listed by get_project. May be left out when the project has only one." },
-        "format": { "type": "string", "enum": ["json", "csv"], "description": "json when omitted." }
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "The assembly's path (get_project); optional when the project has one." },
+        "format": { "type": "string", "enum": ["json", "csv"], "description": "json when omitted." },
+        "view": { "type": "string", "enum": ["structured", "flattened"], "description": "flattened: every part once, quantities added up (default structured)." }
       },
       "required": ["project"],
       "additionalProperties": false

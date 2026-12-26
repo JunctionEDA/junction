@@ -9,6 +9,7 @@ import { defineFeature } from "../core/feature";
 import { toWorld, type PlaneRef } from "../core/geometry";
 import { isFreeform } from "../sketch/curves";
 import { freeformEdges } from "../kernel/ops/sketch-curves";
+import { followModel } from "../kernel/ops/sketch-follow";
 import { emptySketch, pointOf, type SketchData } from "../sketch/format";
 import { findRegions, type SpanEdge } from "../sketch/planar";
 import type { Loop } from "../sketch/profiles";
@@ -26,10 +27,12 @@ export default defineFeature<SketchParams>({
   defaults: () => ({ plane: { kind: "plane", plane: "top" }, sketch: emptySketch() }),
   schema: [{ key: "plane", label: "Sketch plane", kind: "plane" }],
 
-  evaluate(ctx: EvalContext, params: SketchParams) {
+  async evaluate(ctx: EvalContext, params: SketchParams) {
     const oc = ctx.oc as any, k = ctx.k;
-    const data: SketchData = params.sketch && params.sketch.entities ? params.sketch : emptySketch();
     const frame = ctx.frameOf(params.plane);
+    // entities that follow the model (Use, Intersection, Pierce) are put where the model now has them, and the
+    // rest of the sketch is solved round them, before anything is made of it (sketch/follow.ts)
+    const data: SketchData = await followModel(ctx, frame, params.sketch && params.sketch.entities ? params.sketch : emptySketch());
     const found = findRegions(data);
     const normal = ctx.tmp(k.dir(frame.normal)), xdir = ctx.tmp(k.dir(frame.x));
     const origin = ctx.tmp(k.pnt(frame.origin));

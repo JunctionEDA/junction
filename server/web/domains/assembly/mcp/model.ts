@@ -17,10 +17,16 @@ import * as edits from "../document/edits";
 import { connectorsOf, groupsOf, numberedName, positionsOf } from "../document/edits";
 import * as extras from "../document/extras";
 import { explodesOf, memberOf, patternsOf, relationsOf, rigidsOf } from "../document/extras";
-import { IDENTITY, instancesOf, isInstance, isMate, matesOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type MateConnector, type MateItem, type Transform } from "../document/format";
+import { displaysOf, viewsOf } from "../document/display";
+import { innerMates, innerName, moreJson, overlayGeo } from "./more";
+import { configurationName, IDENTITY, instancesOf, isInstance, isMate, matesOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type MateConnector, type MateItem, type Transform } from "../document/format";
 import { buildProblem, measureMates, reachOf, solveProblem, type Geometry, type MateInfo, type Solved as ProblemSolved } from "../model/problem";
 import { RELATIONS, relationDef } from "../model/relations";
 import { planReplicate, replicateChoices } from "../model/replicate";
+import { flexChildOf, isFlexible, setInner, type FlexProvider } from "../model/flexible";
+import { multiTurn } from "../model/problem";
+import { isStudioRef, studioFrameOf, studioRef, type StudioConnector } from "../connectors/studio";
+import { planMore, MORE_OPS, type MoreEnv, type PlanCreated } from "./more";
 import { frameInWorld } from "../solver/frames";
 import { applyPose, poseOf, qconj, qmul, qnorm, transformOf, type Pose, type Quat } from "../solver/math";
 
@@ -31,8 +37,12 @@ const r3 = (v: number): number => { const x = Math.round(v * 1e3) / 1e3; return 
 
 /** One rigid piece of an instance's source: a body of a part studio, a part inside a sub-assembly. */
 export interface Piece { id: string; name: string; mesh: BodyMesh; /** where it sits in the source's own space; null: as the mesh is */ local: Transform | null }
-export interface SourcePieces { status: "ready" | "error"; message?: string; pieces: Piece[] }
+export interface SourcePieces { status: "ready" | "error"; message?: string; pieces: Piece[]; /** a part studio's own mate connectors (connectors/studio.ts) */ connectors?: StudioConnector[] }
 export interface AssemblyGeometry {
+  /** a sub-assembly's own document and the geometry of its instances: what a flexible instance is solved from */
+  assembly?(docId: string): { doc: ItemDoc; geo: AssemblyGeometry } | null;
+  /** a part studio's document: its parts' properties are read from it, and written to it */
+  studio?(docId: string): ItemDoc | null;
   /** the pieces an instance with this source shows */
   pieces(source: InstanceSource): SourcePieces;
 }
@@ -40,12 +50,17 @@ export interface AssemblyGeometry {
 /** A mesh carried by a placement, for picking where the instance stands.  The host caches it; tests need not. */
 export type Standing = (mesh: BodyMesh, t: Transform) => BodyMesh;
 
-function solverGeometry(geo: AssemblyGeometry): Geometry {
+export function solverGeometry(geo: AssemblyGeometry): Geometry {
   const centres = new Map<string, Vec3 | null>();
   return {
+    connector: (instance, ref) => {
+      const src = geo.pieces(instance.source);
+      return src.status === "ready" ? studioFrameOf(src.connectors, ref, (body) => src.pieces.find((p) => p.id === body)?.mesh || null) : null;
+    },
     frame: (instance, ref) => {
       const src = geo.pieces(instance.source);
       if (src.status !== "ready") return null;
+      if (isStudioRef(ref)) return studioFrameOf(src.connectors, ref, (body) => src.pieces.find((p) => p.id === body)?.mesh || null);
       let piece = src.pieces.find((p) => p.id === ref.body);
       let f = piece ? connectorOf(piece.mesh, ref) : null;
       if (!f) for (const p of src.pieces) { f = connectorOf(p.mesh, ref); if (f) { piece = p; break; } }
@@ -104,16 +119,25 @@ export interface SolveOptions {
 }
 
 /** What the document holds besides instances and mates that the solver takes: relations, patterns, rigid groups. */
-const extrasOf = (doc: ItemDoc) => ({ relations: relationsOf(doc), patterns: patternsOf(doc), rigids: rigidsOf(doc) });
+const extrasOf = (doc: ItemDoc, geo?: AssemblyGeometry) => ({ relations: relationsOf(doc), patterns: patternsOf(doc), rigids: rigidsOf(doc), ...(geo && geo.assembly && instancesOf(doc).some((i) => isFlexible(i)) ? { flexible: flexProvider(geo) } : {}) });
+/** What a flexible instance is solved from, read from the sub-assembly's document (and its own flexible ones the same way). */
+export function flexProvider(geo: AssemblyGeometry): FlexProvider {
+  return (i) => { const sub = geo.assembly ? geo.assembly(i.source.docId) : null; return sub ? flexChildOf(sub.doc, solverGeometry(sub.geo), flexProvider(sub.geo)) : null; };
+}
+/** The changes that store what a solve found: placements, mate values, and where the parts inside flexible instances stand. */
+export function storeSolved(doc: ItemDoc, s: Solved): ItemChange[] {
+  const own = new Map(Array.from(s.values).filter(([id]) => !id.includes("/")));
+  return [...edits.setTransforms(doc, s.transforms), ...edits.setMateValues(doc, own), ...setInner(doc, s.transforms, s.values)];
+}
 
 /** Solve the document's mates from its stored placements.  The other mates keep their stored values when they can. */
 export function solveAssembly(doc: ItemDoc, defs: readonly MateDefinition[], geo: AssemblyGeometry, o: SolveOptions = {}): Solved {
   const instances = instancesOf(doc), mates = matesOf(doc);
   const connectors = new Map(connectorsOf(doc).map((c) => [c.id, c]));
-  const problem = buildProblem(instances, mates, connectors, defs, solverGeometry(geo), undefined, extrasOf(doc));
+  const problem = buildProblem(instances, mates, connectors, defs, solverGeometry(geo), undefined, extrasOf(doc, geo));
   const reach = reachOf(problem.mates);
   const rad = (mate: string, key: string, value: number): { mate: string; key: string; value: number } => {
-    const m = mates.find((x) => x.id === mate), v = m && defs.find((d) => d.type === m.mateType)?.solve?.values?.find((x) => x.key === key);
+    const v = problem.mates.find((x) => x.id === mate)?.solve.values?.find((x) => x.key === key);
     return { mate, key, value: v && v.unit === "deg" ? (value * Math.PI) / 180 : value };
   };
   const asked = (o.drives || []).map((d) => rad(d.mate, d.key, d.value));
@@ -124,7 +148,10 @@ export function solveAssembly(doc: ItemDoc, defs: readonly MateDefinition[], geo
     for (const m of problem.mates) {
       if (m.id === o.seed) continue;
       const item = doc.items.get(m.id);
-      const was = isMate(item) && item.values && typeof item.values === "object" ? item.values : null;
+      // a mate inside a flexible instance keeps the value the parent stored for it
+      const cut = m.id.indexOf("/"), host = cut > 0 ? doc.items.get(m.id.slice(0, cut)) : undefined;
+      const inner = host && host.innerValues && typeof host.innerValues === "object" ? (host.innerValues as JsonObject)[m.id.slice(cut + 1)] : null;
+      const was = isMate(item) && item.values && typeof item.values === "object" ? item.values : isObject(inner) ? (inner as { [k: string]: number }) : null;
       if (!was) continue;
       for (const v of m.solve.values || []) { const x = was[v.key]; if (typeof x === "number" && !asked.some((d) => d.mate === m.id && d.key === v.key)) kept.push({ mate: m.id, key: v.key, value: v.unit === "deg" ? (x * Math.PI) / 180 : x }); }
     }
@@ -199,10 +226,13 @@ export function assemblyJson(doc: ItemDoc, defs: readonly MateDefinition[], geo:
     const s = i.source;
     row.source = (o.docName ? o.docName(s.docId) : s.docId) + (s.kind === "part" ? "" : ` (${s.kind})`);
     if (s.kind === "part" && !o.compact) row.body = src.pieces.find((p) => p.id === s.body)?.name || s.body;
+    if (configurationName(s)) row.configuration = configurationName(s);
     Object.assign(row, placementJson(solved.transforms.get(i.id) || storedTransform(i)));
     if (i.fixed) row.fixed = true;
     if (i.suppressed) row.suppressed = true;
     if (i.hidden) row.hidden = true;
+    if (isFlexible(i)) row.flexible = true;
+    if (typeof i.mirrorOf === "string") row.mirror_of = nameOf(i.mirrorOf);
     const folder = typeof i.group === "string" ? doc.items.get(i.group) : undefined, copy = memberOf(i);
     if (folder && typeof folder.name === "string") row.folder = folder.name;
     if (copy) { const p = doc.items.get(copy.pattern); row.copy_of = `${nameOf(copy.seed)} (${p && typeof p.name === "string" ? p.name : "pattern"})`; }
@@ -247,6 +277,11 @@ export function assemblyJson(doc: ItemDoc, defs: readonly MateDefinition[], geo:
   if (folders.length) more.folders = folders;
   const positions = positionsOf(doc).map((p) => ({ id: p.id, name: p.name, instances: Object.keys(p.transforms).map(nameOf) }));
   if (positions.length) more.positions = positions;
+  // the mates inside flexible sub-assemblies, as "<instance>/<mate>": they can be driven from here
+  const innerRows: JsonObject[] = [];
+  for (const [id, v] of solved.values) { if (!id.includes("/")) continue; const info = solved.mates.get(id); innerRows.push({ name: innerName(doc, geo, id), values: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, r3(x)])), ...(info && info.state !== "ok" ? { state: info.state } : {}) }); }
+  if (innerRows.length) more.inner_mates = innerRows;
+  Object.assign(more, moreJson(doc, o.compact));
   const explodes = explodesOf(doc).map((x) => ({ id: x.id, name: x.name, ...(o.compact ? {} : { offsets: Object.fromEntries(Object.entries(x.offsets).map(([id, v]) => [nameOf(id), v])) }) }));
   if (explodes.length) more.exploded_views = explodes;
   const active = instances.filter((i) => !i.suppressed);
@@ -298,6 +333,9 @@ export function mateTypesText(defs: readonly MateDefinition[], fieldDoc: (f: Par
 export interface AssemblyPlan {
   changes: ItemChange[]; inverse: ItemChange[]; done: string[]; problems: string[]; after: ItemDoc;
   notes: string[];
+  /** what the plan needs written OUTSIDE this assembly: new sub-assembly documents, parts' properties in their part studios */
+  created?: PlanCreated[];
+  studioChanges?: Map<string, ItemChange[]>;
 }
 
 /** What an insert places, worked out before planning (the host builds the source and asks the suppliers). */
@@ -306,6 +344,8 @@ export interface ResolvedInsert { offers: { source: InstanceSource; name: string
 export interface PlanContext {
   defs: readonly MateDefinition[];
   geo: AssemblyGeometry;
+  /** the ids of the documents a "subassembly" edit will fill, by its index in the list (absent: a dry run) */
+  newDocs?: ReadonlyMap<number, string>;
   /** what each insert edit places, by its index in the list */
   inserts: ReadonlyMap<number, ResolvedInsert>;
   standing?: Standing;
@@ -313,9 +353,9 @@ export interface PlanContext {
 
 const copyDoc = (doc: ItemDoc): ItemDoc => ({ ...doc, head: { ...doc.head }, items: new Map(doc.items) });
 
-export const ASSEMBLY_OPS = ["insert", "move", "fix", "rename", "suppress", "hide", "delete", "copy", "mate", "set_mate", "drive", "relation", "group", "pattern", "replicate", "position", "folder", "replace", "explode"];
+export const ASSEMBLY_OPS = ["insert", "move", "fix", "rename", "suppress", "hide", "delete", "copy", "mate", "set_mate", "drive", "relation", "group", "pattern", "replicate", "position", "folder", "replace", "explode", ...MORE_OPS];
 /** what rename, suppress and delete take besides an instance or a mate, by the key that names it */
-const OTHER_KINDS = ["relation", "group", "pattern", "position", "folder", "exploded_view"] as const;
+const OTHER_KINDS = ["relation", "group", "pattern", "position", "folder", "exploded_view", "display", "view", "connector"] as const;
 const RELATION_NAMES: { [k: string]: string } = { "rack and pinion": "rack", "rack-and-pinion": "rack", "rack_and_pinion": "rack" };
 
 function move(mesh: BodyMesh, t: Transform): BodyMesh {
@@ -366,9 +406,12 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
   /** solve, and write the placements and mate values the solver found into the working document */
   const settle = (o: SolveOptions = {}): Solved => {
     const s = solveAssembly(work, ctx.defs, ctx.geo, { ...o, analyze: false });
-    take([...edits.setTransforms(work, s.transforms), ...edits.setMateValues(work, s.values)]);
+    take(storeSolved(work, s));
     return s;
   };
+  const created: PlanCreated[] = [], studioChanges = new Map<string, ItemChange[]>();
+  // sub-assemblies made by this plan are read from what the plan put in them
+  ctx = { ...ctx, geo: overlayGeo(ctx.geo, created) };
   const standing = ctx.standing || move;
 
   list.forEach((raw, n) => {
@@ -388,16 +431,30 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
     const mate = (v: unknown): MateItem | null => {
       if (typeof v !== "string" || !v) { bad("mate is required: a mate's name or id"); return null; }
       const k = key(v), low = k.toLowerCase();
-      const hit = mates.find((m) => m.id === k) || mates.find((m) => m.name === k) || mates.find((m) => m.name.toLowerCase() === low);
+      let hit = mates.find((m) => m.id === k) || mates.find((m) => m.name === k) || mates.find((m) => m.name.toLowerCase() === low);
+      // a mate inside a flexible sub-assembly, "<instance>/<mate>": it can be driven, not edited, from here
+      if (!hit && k.includes("/") && e.op === "drive") hit = innerMates(work, ctx.geo).find((m) => m.id === k || m.name.toLowerCase() === low);
       if (!hit) bad(`there is no mate "${v}". The mates are: ${mates.map((m) => m.name).join(", ") || "(none)"}`);
       return hit || null;
     };
     /** one end of a mate from what the edit says: the geometry is picked on the instance where it stands */
     const connector = (v: unknown, side: string): { end: MateConnector; surface: string; explicit: boolean } | null => {
       if (!isObject(v)) { bad(`${side} is a connector: { instance, face | edge | vertex: <name or pick>, flip? }`); return null; }
-      const odd = Object.keys(v).filter((k) => !["instance", "face", "edge", "vertex", "faces", "flip", "ref", "kind", "name", "pick"].includes(k));
+      const odd = Object.keys(v).filter((k) => !["instance", "face", "edge", "vertex", "faces", "flip", "ref", "kind", "name", "pick", "connector"].includes(k));
       if (odd.length) { bad(`${side} has no key ${odd.map((k) => `"${k}"`).join(", ")}: a connector is { instance, face | edge | vertex: <name or pick>, flip? }, or { instance, faces: [<face>, <face>] } for the middle of two faces`); return null; }
       const inst = instance(v.instance, `${side}.instance`); if (!inst) return null;
+      if (typeof v.connector === "string") {
+        // a mate connector by name: one made in this assembly on the instance, or one made in its part studio
+        const low = v.connector.toLowerCase(), k = key(v.connector);
+        const own = connectorsOf(work).filter((c) => c.instance === inst.id).find((c) => c.id === k || c.name.toLowerCase() === low);
+        if (own) return { end: { instance: inst.id, ref: own.ref, connector: own.id, ...(v.flip === true ? { flip: true } : {}) }, surface: `Mate connector ${own.name}`, explicit: true };
+        const src2 = ctx.geo.pieces(inst.source), body = inst.source.kind === "part" ? inst.source.body : "";
+        const studio = (src2.connectors || []).filter((c) => !body || c.owner === body);
+        const sc = studio.find((c) => c.id === k || c.name.toLowerCase() === low);
+        if (sc) return { end: { instance: inst.id, ref: studioRef(sc), ...(v.flip === true ? { flip: true } : {}) }, surface: `Mate connector ${sc.name}`, explicit: true };
+        bad(`${side}: ${inst.name} has no mate connector "${v.connector}". It has: ${[...connectorsOf(work).filter((c) => c.instance === inst.id).map((c) => c.name), ...studio.map((c) => c.name + " (part studio)")].join(", ") || "(none; { op: \"connector\", instance, face | edge | vertex } makes one)"}`);
+        return null;
+      }
       const two = v.faces !== undefined;
       if (two && (!Array.isArray(v.faces) || v.faces.length !== 2)) { bad(`${side}.faces is two faces of ${inst.name}: [<name or pick>, <name or pick>]; the connector is the plane half-way between them`); return null; }
       let kind: GeoKind | null = null, what: unknown;
@@ -449,10 +506,10 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
       const info = s.relations.get(id);
       if (info && info.state !== "ok") notes.push(`Relation "${name}" is ${info.state}${info.message ? ": " + info.message : ""}`);
     };
-    const lists = { relation: () => relationsOf(work), group: () => rigidsOf(work), pattern: () => patternsOf(work), position: () => positionsOf(work), folder: () => groupsOf(work), exploded_view: () => explodesOf(work) };
+    const lists = { relation: () => relationsOf(work), group: () => rigidsOf(work), pattern: () => patternsOf(work), position: () => positionsOf(work), folder: () => groupsOf(work), exploded_view: () => explodesOf(work), display: () => displaysOf(work), view: () => viewsOf(work), connector: () => connectorsOf(work) };
     /** a relation, rigid group, pattern, named position, folder or exploded view, by name, id or "$ref" */
     const other = (kind: (typeof OTHER_KINDS)[number], v: unknown): { id: string; name: string } | null => {
-      const all = lists[kind]() as { id: string; name: string }[], word = kind.replace("_", " ");
+      const all = lists[kind]() as { id: string; name: string }[], word = kind === "display" ? "display state" : kind.replace("_", " ");
       if (typeof v !== "string" || !v) { bad(`${kind} is required: its name or id`); return null; }
       const k = key(v), low = k.toLowerCase();
       const hit = all.find((x) => x.id === k) || all.find((x) => x.name === k) || all.find((x) => x.name.toLowerCase() === low);
@@ -475,6 +532,8 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
     const axisOf = (v: unknown): Vec3 | null => (typeof v === "string" ? AXES[v.toLowerCase()] || null : vec(v) && Math.hypot(v[0], v[1], v[2]) > 1e-9 ? v : null);
     const remember = (id: string): void => { if (typeof e.ref === "string" && e.ref) refs.set(e.ref.replace(/^\$/, ""), id); };
 
+    const env: MoreEnv = { e, n, work, ctx, bad, take, settle, done, notes, instance, mate, several, other: other as MoreEnv["other"], connector, remember, key, created, studioChanges, told, solve: (o) => solveAssembly(work, ctx.defs, ctx.geo, o), store: (x) => take(storeSolved(work, x)), geometry: () => solverGeometry(ctx.geo) };
+    if (planMore(env)) return;
     switch (e.op) {
       case "insert": {
         const got = ctx.inserts.get(n);
@@ -624,10 +683,16 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
           const lo = m.params[v.key + "Min"], hi = m.params[v.key + "Max"];
           const min = Math.min(num(lo) ? lo : -Infinity, num(hi) ? hi : Infinity), max = Math.max(num(lo) ? lo : -Infinity, num(hi) ? hi : Infinity);
           const inside = (x: number): boolean => x >= min - 1e-9 && x <= max + 1e-9;
-          if (!(v.unit === "deg" ? inside(e.value) || inside(e.value - 360) || inside(e.value + 360) : inside(e.value))) {
+          if (!(v.unit === "deg" && !multiTurn(m.params, v.key, v.unit) ? inside(e.value) || inside(e.value - 360) || inside(e.value + 360) : inside(e.value))) {
             bad(`"${m.name}" cannot be at ${v.key} ${e.value}${unit}: its limits are ${Number.isFinite(min) ? min + unit : "none"} to ${Number.isFinite(max) ? max + unit : "none"}. Stay inside them, or change them with { op: "set_mate", mate, params: { ${v.key}Min, ${v.key}Max } } (limits: false turns them off)`);
             return;
           }
+        }
+        if (multiTurn(m.params || {}, v.key, v.unit)) {
+          // limits wider than a turn: the angle is counted through whole turns, so it is taken there a quarter turn at a time
+          const from = solveAssembly(work, ctx.defs, ctx.geo, { analyze: false }).values.get(m.id)?.[v.key] ?? 0;
+          const steps = Math.max(1, Math.ceil(Math.abs(e.value - from) / 90));
+          for (let k = 1; k < steps; k++) { const part = solveAssembly(work, ctx.defs, ctx.geo, { drives: [{ mate: m.id, key: v.key, value: from + ((e.value - from) * k) / steps }], analyze: false }); if (part.mates.get(m.id)?.state !== "ok") break; take(storeSolved(work, part)); }
         }
         let s = solveAssembly(work, ctx.defs, ctx.geo, { drives: [{ mate: m.id, key: v.key, value: e.value }], analyze: false });
         let info = s.mates.get(m.id);
@@ -635,7 +700,7 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
         const off = (x: number, y: number): number => (v.unit === "deg" ? Math.abs(((x - y + 540) % 360) - 180) : Math.abs(x - y));
         // a mate that held before and does not now is what this value would break (one that was already in conflict is not)
         const was = solveAssembly(work, ctx.defs, ctx.geo, { analyze: false }).mates;
-        const broken = (x: Solved): string[] => Array.from(x.mates).filter(([id, y]) => id !== m.id && y.state === "conflict" && was.get(id)?.state !== "conflict").map(([id]) => `"${(work.items.get(id) as MateItem | undefined)?.name || id}"`);
+        const broken = (x: Solved): string[] => Array.from(x.mates).filter(([id, y]) => id !== m.id && y.state === "conflict" && was.get(id)?.state !== "conflict").map(([id]) => `"${(work.items.get(id) as MateItem | undefined)?.name || innerName(work, ctx.geo, id)}"`);
         if (!info || info.state !== "ok" || broken(s).length || got === undefined || off(got, e.value) > 1e-3) {
           // which mates stop it: the solver names them when asked to analyse
           if (info && info.state === "conflict") { s = solveAssembly(work, ctx.defs, ctx.geo, { drives: [{ mate: m.id, key: v.key, value: e.value }] }); info = s.mates.get(m.id) || info; }
@@ -644,7 +709,7 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
           bad(`"${m.name}" cannot be at ${v.key} ${e.value}${unit}: ${why}`);
           return;
         }
-        take([...edits.setTransforms(work, s.transforms), ...edits.setMateValues(work, s.values)]);
+        take(storeSolved(work, s));
         done.push(`moved "${m.name}" to ${v.key} ${e.value}${unit}`);
         return;
       }
@@ -830,5 +895,8 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
     }
   });
   if (problems.length) return empty();
-  return { changes, inverse, done, problems, after: work, notes };
+  // `source.version` was stored and never honoured (every instance follows its source live): it is taken out
+  const pinned = instancesOf(work).filter((i) => (i.source as JsonObject).version !== undefined);
+  if (pinned.length && changes.length) { take(pinned.map((i) => ({ id: i.id, kind: "MODIFIED" as const, typeName: "instance", props: [{ path: ["source", "version"], del: true }] }))); notes.push(`${pinned.length} instance${pinned.length === 1 ? "" : "s"} carried a version that was never applied (instances follow their source live): it was removed.`); }
+  return { changes, inverse, done, problems, after: work, notes, ...(created.length ? { created } : {}), ...(studioChanges.size ? { studioChanges } : {}) };
 }

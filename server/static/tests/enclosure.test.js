@@ -108,4 +108,214 @@ const near = (a, b, eps = 1e-3) => assert.ok(Math.abs(a - b) <= eps, `${a} is no
     const step = new TextDecoder().decode(X.writeStep(k, open.state.bodies.map((b) => ({ id: b.id, name: b.name, shape: b.shape, color: null })), { schema: "AP214", unit: "mm" }));
     assert.match(step, /ISO-10303-21/); assert.match(step, /'Base'/); assert.match(step, /'Lid'/);
   });
+
+  // ---- the part studio's enclosure follows the board (mechanical/board/enclosure-follow.ts, board/feed.ts) ----
+  require(path.join(__dirname, "..", "kicad-canvas.js"));
+  const C = globalThis.KiCadCanvas;
+  const A = load("domains/mechanical/api.ts");
+  const K = load("domains/mechanical/kernel/index.ts");
+  const init = (await import("replicad-opencascadejs")).default;
+  const oc = await init({ wasmBinary: fs.readFileSync(path.join(server, "node_modules", "replicad-opencascadejs", "dist", "replicad_single.wasm")) });
+  const k = new K.Kernel(oc);
+  // the planner the follower asks: this process's engine, as the MCP host installs it (pcb/mcp/enclosure-studio.ts)
+  let planned = 0;
+  const enginePlanner = async (board, options) => {
+    planned++;
+    E.load({ "board.kicad_pcb": board.text, "board.kicad_pro": null, "board.kicad_dru": null });
+    return JSON.parse(E.M.ccall("jx_analysis", "string", ["string"], [JSON.stringify({ kind: "enclosure", options, recipe: true })]));
+  };
+  // a collaboration server of one board, as far as BoardSource talks to it: hello, join, then the ops we push
+  const far = C.parseDoc(BOARD, "pcb");
+  let seq = 5; const sockets = new Set();
+  class FakeSocket {
+    constructor() { this.readyState = 1; sockets.add(this); setTimeout(() => this.onopen && this.onopen(), 0); }
+    send(text) {
+      const m = JSON.parse(text), say = (o) => setTimeout(() => this.onmessage && this.onmessage({ data: JSON.stringify(o) }), 0);
+      if (m.type === "hello") say({ type: "hello_ok", clientId: "t" });
+      if (m.type === "join_doc") { say({ type: "doc_info", docId: m.docId }); say({ type: "snapshot", docId: m.docId, file: BOARD, seq: 5, thenOps: [] }); }
+    }
+    close() { sockets.delete(this); }
+  }
+  const push = (changes) => { seq++; for (const s of sockets) s.onmessage({ data: JSON.stringify({ type: "op", docId: "board-doc", seq, changes }) }); };
+  const idOf = (ref) => Array.from(far.items.values()).find((it) => it.kind === "footprint" && JSON.stringify(it.node).includes(`"Reference","${ref}"`) || (it.ref === ref)).id;
+  const moveOnBoard = (ref, x, y) => { const item = far.items.get(idOf(ref)); C.moveItem(far, item, x, y, 1e6); push([C.replaceChange(far, item)]); };
+  const inputsOf = (items) => items.filter((it) => it.type === "feature").sort((a, b) => (a.order < b.order ? -1 : 1)).map((it) => ({ id: it.id, type: it.featureType, name: it.name, suppressed: false, params: it.params }));
+  const until = async (fn, what, ms = 20000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error("timed out waiting for " + what); await new Promise((r) => setTimeout(r, 20)); } };
+  const reportOf = (r, id) => r.features.find((f) => f.id === id);
+  const opOf = (input, role, ref) => input.find((f) => f.id === "enclosure").params.bodies.flatMap((b) => b.ops).find((op) => op.role === role && op.ref === ref);
+
+  await test("a part studio made for a board follows it: a moved mounting hole, a moved connector and a grown outline replan the case; a silkscreen text does not", async () => {
+    A.setEnclosurePlanner(enginePlanner);
+    let changed = 0;
+    const feed = new A.BoardFeed({ signedIn: false, changed: () => { changed++; }, socket: { socketUrl: "ws://test/ws", WebSocketImpl: FakeSocket } });
+    const engine = new K.RegenEngine(k, K.FEATURES);
+    // the stored recipe is an old one (no openings, thick walls): what a part studio holds before its board is read
+    const stale = plan({ wall: 4, skip: ["J1"] });
+    const items = A.enclosureStudioItems({ ...stale, options: P.options }, "board-doc", null);
+    assert.deepEqual(items.map((it) => it.featureType), ["board-reference", "board-enclosure", "board-fit"]);
+    const stored = inputsOf(items);
+    try {
+      feed.filter(stored);                       // opens the board
+      await feed.settled();                      // waits for the board and for the plan
+      let input = feed.filter(stored);
+      assert.equal(input[1].params.$follow.state, "following");
+      assert.equal(input[1].params.$follow.seq, 5, "the board change the plan was made for");
+      assert.equal(JSON.stringify(input[1].params.bodies), JSON.stringify(P.bodies), "the fresh plan, not the stored recipe");
+      let r = await engine.regenerate(input, input.length);
+      assert.deepEqual(r.features.map((f) => f.status), ["ok", "ok", "ok"], JSON.stringify(r.features));
+      assert.match(reportOf(r, "enclosure").info, /Follows the board \(planned for its change 5\)/);
+      assert.match(reportOf(r, "fit").info, /The board fits: \d+ parts clear/);
+      const volume = (name) => k.volume(engine.state.bodies.find((b) => b.name === name).shape);
+      const base0 = volume("Base");
+
+      // a mounting hole is moved in the board editor: its standoff goes with it
+      let was = changed, asked = planned;
+      moveOnBoard("H1", 8, 8);
+      await until(() => changed > was, "the plan after the hole moved");
+      input = feed.filter(stored);
+      const post = opOf(input, "standoff", "H1");
+      near(post.shape.x, 8); near(post.shape.y, 8);
+      assert.equal(input[1].params.$follow.seq, 6);
+      r = await engine.regenerate(input, input.length);
+      assert.deepEqual(r.features.map((f) => f.status), ["ok", "ok", "ok"], JSON.stringify(r.features));
+
+      // the connector is moved along the edge: the opening follows
+      was = changed;
+      moveOnBoard("J1", 48.5, 20);
+      await until(() => changed > was, "the plan after the connector moved");
+      input = feed.filter(stored);
+      const opening = input[1].params.bodies.flatMap((b) => b.ops).find((op) => op.role === "opening" && op.ref === "J1");
+      const ys = opening.shape.pts.map((q) => q[1]);
+      near((Math.min(...ys) + Math.max(...ys)) / 2, 20, 0.01);
+
+      // the outline grows by 10 mm: so does the case
+      was = changed;
+      const edge = Array.from(far.items.values()).find((it) => JSON.stringify(it.node).includes("Edge.Cuts") && it.kind !== "footprint");
+      const grown = C.parseDoc(BOARD.replace("(end 50 30)", "(end 60 30)"), "pcb").items.get(edge.id);
+      far.items.set(edge.id, grown); push([C.replaceChange(far, grown)]);
+      await until(() => changed > was, "the plan after the outline grew");
+      input = feed.filter(stored);
+      r = await engine.regenerate(input, input.length);
+      assert.deepEqual(r.features.slice(0, 2).map((f) => f.status), ["ok", "ok"], JSON.stringify(r.features));
+      // the connector now stands beside the lid's post over H3, and the fit check says so, live
+      assert.match(reportOf(r, "fit").message, /The board does not fit .*J1 runs into Lid/);
+      assert.ok(volume("Base") > base0 + 10 * 2, `the base grew: ${volume("Base")} from ${base0}`);
+
+      // an edit that changes nothing a case is made of (a text on the silkscreen) asks the engine for nothing
+      asked = planned; was = changed;
+      const text = C.parseDoc(BOARD.replace(/\)\s*$/, `(gr_text "hello" (at 10 10) (layer "F.SilkS") (uuid "${uuid(9001)}") (effects (font (size 1 1) (thickness 0.15))))\n)`), "pcb").items.get(uuid(9001));
+      assert.ok(text, "the test's text item");
+      push([{ id: text.id, kind: "ADDED", sexpr: C.serializeItem(far, text) }]);
+      await new Promise((res) => setTimeout(res, 500));
+      assert.equal(planned, asked, "no plan for a silkscreen text");
+      assert.equal(changed, was);
+    } finally { feed.close(); engine.dispose(); }
+  });
+
+  await test("the feature's own options are the plan's: a thicker wall is planned for, and the plan says which board change it fits", async () => {
+    const F = load("domains/mechanical/board/enclosure-follow.ts");
+    F.setEnclosurePlanner(enginePlanner);
+    const got = [];
+    const follower = new F.EnclosureFollower({ board: () => ({ text: () => BOARD, seq: 41, path: "main.kicad_pcb" }), changed: (id) => got.push(id) });
+    const feature = (params) => [{ id: "enc", type: "board-enclosure", name: "Enclosure", suppressed: false, params: { ...A.enclosureParams(P, "board-doc", null), ...params } }];
+    let out = follower.filter(feature({}));
+    assert.equal(out[0].params.$follow.state, "planning");
+    await until(() => got.length === 1, "the first plan");
+    out = follower.filter(feature({}));
+    assert.equal(out[0].params.$follow.state, "following");
+    const good = follower.planOf("enc");
+    assert.equal(good.builtFor.board, "board-doc"); assert.equal(good.builtFor.seq, 41); assert.equal(good.builtFor.path, "main.kicad_pcb");
+    assert.match(good.builtFor.fingerprint, /^[0-9a-f]{8}$/);
+    // the person makes the wall 3 mm in the feature's dialog: the case is planned again with it
+    follower.filter(feature({ wall: 3, gap: 1 }));
+    await until(() => got.length === 2, "the plan with the new wall");
+    out = follower.filter(feature({ wall: 3, gap: 1 }));
+    const shell = out[0].params.bodies[0].ops.find((op) => op.role === "shell");
+    const xs = shell.shape.pts.map((q) => q[0]);
+    near(Math.max(...xs) - Math.min(...xs), 50 + 2 * 4, 0.02);
+    // Follow the board off: the feature is left as stored
+    out = follower.filter(feature({ follow: false, bodies: [] }));
+    assert.equal(out[0].params.$follow, undefined);
+    follower.close();
+  });
+
+  await test("where the engine cannot run the last plan is built and the feature says it is not following, and why", async () => {
+    const F = load("domains/mechanical/board/enclosure-follow.ts");
+    const stored = [{ id: "enc", type: "board-enclosure", name: "Enclosure", suppressed: false, params: A.enclosureParams(P, "board-doc", { board: "board-doc", seq: 12, fingerprint: "00000000" }) }];
+    const build = async (input) => { const engine = new K.RegenEngine(k, K.FEATURES); try { return (await engine.regenerate(input, 1)).features[0]; } finally { engine.dispose(); } };
+    // no engine in this process
+    F.setEnclosurePlanner(null);
+    let follower = new F.EnclosureFollower({ board: () => ({ text: () => BOARD, seq: 1 }), changed: () => {} });
+    let rep = await build(follower.filter(stored));
+    assert.notEqual(rep.status, "error", rep.message);
+    assert.match(rep.message, /Not following the board: the board engine is not available here\. The case is as it was planned for the board's change 12\./);
+    // the board cannot be read
+    F.setEnclosurePlanner(enginePlanner);
+    follower = new F.EnclosureFollower({ board: () => null, why: () => "no access to this board", changed: () => {} });
+    rep = await build(follower.filter(stored));
+    assert.match(rep.message, /Not following the board: no access to this board\./);
+    // the planner refuses the board (no outline)
+    let told = 0;
+    follower = new F.EnclosureFollower({ board: () => ({ text: () => BOARD.replace(/\(gr_rect \(start 0 0\) \(end 50 30\)[^\n]*\n/, "\n"), seq: 2 }), changed: () => { told++; } });
+    follower.filter(stored);
+    await until(() => told === 1, "the planner's refusal");
+    rep = await build(follower.filter(stored));
+    assert.notEqual(rep.status, "error", rep.message);
+    assert.match(rep.message, /Not following the board: /);
+    // built without any follower (an old page, a plain kernel call): the stored recipe, and it says so
+    rep = await build(stored);
+    assert.match(rep.message, /Not following the board/);
+    // a plain copy without a board says nothing, as before
+    rep = await build([{ ...stored[0], params: { bodies: P.bodies, bottom: P.z.bottom, top: P.z.top, printable: false } }]);
+    assert.equal(rep.status, "ok"); assert.equal(rep.message, undefined);
+  });
+
+  await test("Board fit: a part moved into the wall, and one too close to it, are reported; the note clears when they are moved back", async () => {
+    const R = load("domains/mechanical/board/model.ts"), G = load("domains/pcb/exports/board-geometry.ts");
+    const reader = new R.BoardReader(G.parseBoard(BOARD));
+    const snapshot = () => reader.snapshot({ origin: [0, 0], minHole: 1.5, minHeight: 0.5 });
+    const move = (ref, x, y) => { const item = Array.from(reader.doc.items.values()).find((it) => it.id === idOf(ref)); C.moveItem(reader.doc, item, x, y, 1e6); reader.update([item.id]); };
+    // the case stays as planned (Follow the board off), so the board can be moved against it
+    const items = A.enclosureStudioItems(P, "board-doc", null);
+    const input = (fit = {}) => inputsOf(items).map((f) => (f.type === "board-reference" ? { ...f, params: { ...f.params, $board: snapshot() } }
+      : f.type === "board-enclosure" ? { ...f, params: { ...f.params, follow: false } } : { ...f, params: { ...f.params, ...fit } }));
+    const engine = new K.RegenEngine(k, K.FEATURES);
+    try {
+      let r = await engine.regenerate(input(), 3);
+      assert.equal(reportOf(r, "fit").status, "ok", JSON.stringify(reportOf(r, "fit")));
+      assert.match(reportOf(r, "fit").info, /The board fits/);
+      assert.deepEqual(engine.state.extras["board-fit"].fit.findings, []);
+      // the tall capacitor is dragged to the left edge: its body stands in the wall
+      move("C1", 1, 15);
+      r = await engine.regenerate(input(), 3);
+      assert.notEqual(reportOf(r, "fit").status, "error");
+      assert.match(reportOf(r, "fit").message, /The board does not fit .*C1 runs into (Base|Lid)/);
+      const found = engine.state.extras["board-fit"].fit.findings;
+      assert.ok(found.some((x) => x.part === "C1" && x.kind === "collides" && x.overlap > 1), JSON.stringify(found));
+      // just inside the wall: no clash, but closer than the clearance asked for
+      move("C1", 3.3, 15);
+      r = await engine.regenerate(input({ clearance: 1 }), 3);
+      assert.match(reportOf(r, "fit").message, /C1 is 0\.\d+ mm from (Base|Lid)/);
+      // and back in the middle
+      move("C1", 20, 15);
+      r = await engine.regenerate(input(), 3);
+      assert.match(reportOf(r, "fit").info, /The board fits/);
+      assert.equal(reportOf(r, "fit").message, undefined);
+    } finally { engine.dispose(); }
+  });
+
+  await test("the board editor's part studio holds the board, the following enclosure with the dialog's numbers, and the fit check", () => {
+    const text = load("domains/pcb/mcp/enclosure-studio.ts");
+    assert.equal(typeof text.installEnclosurePlanner, "function");
+    E.load({ "board.kicad_pcb": BOARD, "board.kicad_pro": null, "board.kicad_dru": null });
+    const items = A.enclosureStudioItems(plan({ wall: 3, vents: true, skip: ["J1"] }), "board-doc", { board: "board-doc", seq: 9, fingerprint: "abcdef01" });
+    const enc = items.find((it) => it.featureType === "board-enclosure").params;
+    assert.equal(enc.board, "board-doc"); assert.equal(enc.follow, true); assert.equal(enc.wall, 3); assert.equal(enc.vents, true); assert.equal(enc.skip, "J1");
+    assert.deepEqual(enc.builtFor, { board: "board-doc", seq: 9, fingerprint: "abcdef01" });
+    assert.deepEqual(A.enclosureOptions(enc).skip, ["J1"]);
+    const board = items.find((it) => it.featureType === "board-reference").params;
+    assert.deepEqual(board.origin, [0, 0], "the board lies where the case's recipe has it");
+    // without a board (a download, an old caller) it is the plain copy
+    assert.deepEqual(A.enclosureStudioItems(P, null, null).map((it) => it.featureType), ["board-enclosure"]);
+  });
 })().then(() => { console.log(`\n${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0); }, (e) => { console.error(e); process.exit(1); });

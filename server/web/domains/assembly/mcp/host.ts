@@ -14,17 +14,23 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { McpToolError, type McpDocEntry, type McpDomainTools, type McpProject, type McpReply, type McpRequest } from "../../../platform/mcp/host";
 import { newId, newItemDoc, serializeItemDoc, type Item, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
-import { densities, featuresOf, materialOf, namedBodies, partNamesOf, type BodyMesh } from "../../mechanical/api";
+import { choiceLabel, densities, featuresOf, materialOf, minimalChoice, namedBodies, parseChoice, partNamesOf, type BodyMesh, type ConfigChoice } from "../../mechanical/api";
 import {
   OpenDoc, addReference, addSceneKind, api, createDocument, fieldDoc, findDocument, freePath, kernel, looksOf, needProject, needWrite, pickFields, placedBox, standingMesh, studioOf, undoRecorded,
   type Scene, type ScenePart,
 } from "../../mechanical/mcp/api";
 import { multiply } from "../core/transform";
-import { ASSEMBLY_KIND, instancesOf, matesOf, newAssemblyText, transformOf as storedTransform, type InstanceItem, type InstanceSource, type Transform } from "../document/format";
+import { ASSEMBLY_KIND, configurationKey, configurationOf, instancesOf, matesOf, newAssemblyText, transformOf as storedTransform, type InstanceItem, type InstanceSource, type Transform } from "../document/format";
 import { MATES } from "../generated/mates";
 import { bomCsv, bomRowJson, combinedBom, partCount } from "../services/bom";
 import { existingStudio, fileStem, supplierOf, type ModelHit, type ModelSearch } from "../suppliers/model";
 import { assemblyJson, assemblyPath, mateTypesText, planAssemblyEdits, solveAssembly, type AssemblyGeometry, type Piece, type ResolvedInsert, type SourcePieces } from "./model";
+import { overlayGeo } from "./more";
+import { studioConnectorsOf, type StudioConnector } from "../connectors/studio";
+import { flexibleLocal, isFlexible } from "../model/flexible";
+import { massProperties } from "../services/inertia";
+import { balloons, flattenedBom, partPropertiesOf } from "../services/partslist";
+import type { BomPartProps } from "../services/bom";
 
 const W = globalThis as any;
 const DOC_TYPE = "assembly";
@@ -54,7 +60,10 @@ interface Gathered {
   extras: Map<string, PieceExtra>;   // by `${kind}:${docId}:${piece id}`
   problems: string[];
   /** what a part studio's bodies are called and made of, for the bill of materials */
-  parts: { [docId: string]: { [bodyId: string]: { name: string; material?: string } } };
+  parts: { [docId: string]: { [bodyId: string]: { name: string; material?: string; props?: BomPartProps } } };
+  /** the documents that were read: sub-assemblies (with the geometry of their instances) and part studios */
+  subs: Map<string, { doc: ItemDoc; geo: AssemblyGeometry }>;
+  studios: Map<string, ItemDoc>;
   /** the instances each sub-assembly places (the nested ones too), for the bill of materials */
   assemblies: { [docId: string]: InstanceItem[] };
 }
@@ -62,31 +71,35 @@ const hex = (c: unknown): number | undefined => (typeof c === "string" && /^#[0-
 
 /** Build every source the instances (and the sources about to be inserted) name. */
 async function gather(req: McpRequest, p: McpProject, doc: ItemDoc, more: readonly InstanceSource[] = [], ancestry: readonly string[] = []): Promise<Gathered> {
-  const all = new Map<string, { status: "ready" | "error"; message?: string; pieces: Piece[] }>();
+  const all = new Map<string, { status: "ready" | "error"; message?: string; pieces: Piece[]; connectors?: StudioConnector[] }>();
+  const subs: Gathered["subs"] = new Map(), studios: Gathered["studios"] = new Map();
   const extras = new Map<string, PieceExtra>(), problems: string[] = [], parts: Gathered["parts"] = {}, assemblies: Gathered["assemblies"] = {};
   const sources = [...instancesOf(doc).filter((i) => !i.suppressed).map((i) => i.source as InstanceSource), ...more];
   for (const s of sources) {
-    const key = `${s.kind}:${s.docId}`;
+    // each configuration of a part studio that an instance uses is a source of its own
+    const key = `${s.kind}:${s.docId}${configurationKey(s)}`;
     if (all.has(key)) continue;
     const entry = p.docs.find((d) => d.docId === s.docId);
     const fail = (message: string) => { all.set(key, { status: "error", message, pieces: [] }); problems.push(message); };
     if (!entry) { fail(`A document an instance comes from is no longer in the project (${s.docId}).`); continue; }
     if (s.kind === "part") {
       try {
-        const studio = studioOf(req, entry), sdoc = await studio.doc(), built = await studio.regen(sdoc);
+        const studio = studioOf(req, entry), sdoc = await studio.doc(), built = await studio.regen(sdoc, { configuration: configurationOf(s) || undefined });
         const dens = densities(sdoc), names = partNamesOf(sdoc), looks = looksOf(sdoc), pieces: Piece[] = [];
         parts[s.docId] = {};
+        studios.set(s.docId, sdoc);
+        const props = partPropertiesOf(sdoc);
         for (const b of namedBodies(sdoc, built.result.bodies)) {
           if (!b.mesh) continue;
           const body = built.engine.state.bodies.find((x) => x.id === b.id);
           const mat = materialOf(sdoc, b.id);
           pieces.push({ id: b.id, name: names[b.id] || b.name, mesh: b.mesh, local: null });
           extras.set(`${key}:${b.id}`, { shape: body ? body.shape : null, color: hex(looks[b.id]?.color), density: dens[b.id] ?? null, material: mat?.name });
-          parts[s.docId][b.id] = { name: names[b.id] || b.name, ...(mat ? { material: mat.name } : {}) };
+          parts[s.docId][b.id] = { name: names[b.id] || b.name, ...(mat ? { material: mat.name } : {}), ...(props[b.id] ? { props: props[b.id] } : {}) };
         }
         const failed = built.result.features.filter((f) => f.status === "error").length;
         if (failed) problems.push(`${entry.path}: ${failed} feature${failed === 1 ? "" : "s"} failed to build (cad_get_features says which).`);
-        all.set(key, { status: "ready", pieces });
+        all.set(key, { status: "ready", pieces, connectors: studioConnectorsOf(sdoc) });
       } catch (e) { fail(`${entry.path} could not be built: ${e instanceof Error ? e.message : String(e)}`); }
     } else if (s.kind === "assembly") {
       if (ancestry.includes(s.docId)) { fail(`${entry.path} contains itself.`); continue; }
@@ -100,11 +113,14 @@ async function gather(req: McpRequest, p: McpProject, doc: ItemDoc, more: readon
           for (const piece of src.pieces) {
             const id = `${i.id}/${piece.id}`;
             pieces.push({ id, name: i.name, mesh: piece.mesh, local: piece.local ? multiply(place, piece.local) : place });
-            const x = inner.extras.get(`${i.source.kind}:${i.source.docId}:${piece.id}`);
+            const x = inner.extras.get(`${i.source.kind}:${i.source.docId}${configurationKey(i.source)}:${piece.id}`);
             if (x) extras.set(`${key}:${id}`, x);
           }
         }
         problems.push(...inner.problems);
+        subs.set(s.docId, { doc: subDoc, geo: inner.geo });
+        for (const [id, x] of inner.subs) if (!subs.has(id)) subs.set(id, x);
+        for (const [id, x] of inner.studios) if (!studios.has(id)) studios.set(id, x);
         assemblies[s.docId] = instancesOf(subDoc);
         for (const [id, list] of Object.entries(inner.assemblies)) if (!assemblies[id]) assemblies[id] = list;
         for (const [id, bodies] of Object.entries(inner.parts)) if (!parts[id]) parts[id] = bodies;
@@ -114,14 +130,16 @@ async function gather(req: McpRequest, p: McpProject, doc: ItemDoc, more: readon
   }
   const geo: AssemblyGeometry = {
     pieces(source): SourcePieces {
-      const got = all.get(`${source.kind}:${source.docId}`);
+      const got = all.get(`${source.kind}:${source.docId}${configurationKey(source)}`);
       if (!got) return { status: "error", message: "Its source was not built.", pieces: [] };
       if (got.status !== "ready" || source.kind !== "part") return got;
       const mine = got.pieces.filter((x) => x.id === source.body);
-      return mine.length ? { status: "ready", pieces: mine } : { status: "error", message: "The body it showed no longer exists in its part studio.", pieces: [] };
+      return mine.length ? { status: "ready", pieces: mine, connectors: got.connectors } : { status: "error", message: "The body it showed no longer exists in its part studio.", pieces: [] };
     },
   };
-  return { geo, extras, problems: Array.from(new Set(problems)), parts, assemblies };
+  geo.assembly = (docId) => subs.get(docId) || null;
+  geo.studio = (docId) => studios.get(docId) || null;
+  return { geo, extras, problems: Array.from(new Set(problems)), parts, assemblies, subs, studios };
 }
 
 const standingOf = (mesh: BodyMesh, t: Transform): BodyMesh => standingMesh({ mesh, transform: t });
@@ -133,8 +151,11 @@ function partsOf(doc: ItemDoc, g: Gathered, transforms: ReadonlyMap<string, Tran
   for (const i of instancesOf(doc)) {
     if (i.suppressed || (skipHidden && i.hidden)) continue;
     const src = g.geo.pieces(i.source), place = transforms.get(i.id) || storedTransform(i);
-    for (const piece of src.pieces) {
-      const x = g.extras.get(`${i.source.kind}:${i.source.docId}:${piece.id}`);
+    // a flexible sub-assembly's parts stand where this assembly keeps them (or where this solve just put them)
+    const flex = isFlexible(i) ? ({ ...i, inner: { ...((i.inner as object) || {}), ...innerOf(i, place, transforms) } } as InstanceItem) : null;
+    for (const piece0 of src.pieces) {
+      const piece = flex ? { ...piece0, local: flexibleLocal(flex, piece0.id, piece0.local, (id) => g.subs.get(id)?.doc || null) } : piece0;
+      const x = g.extras.get(`${i.source.kind}:${i.source.docId}${configurationKey(i.source)}:${piece.id}`);
       parts.push({
         id: i.id, name: src.pieces.length > 1 ? `${i.name} / ${piece.name}` : i.name, body: piece.id, mesh: piece.mesh, shape: x ? x.shape : null,
         transform: piece.local ? multiply(place, piece.local) : place, owner: i.id, color: x?.color, density: x ? x.density : null, material: x?.material, createdBy: i.name,
@@ -143,6 +164,22 @@ function partsOf(doc: ItemDoc, g: Gathered, transforms: ReadonlyMap<string, Tran
     }
   }
   return { parts, owners };
+}
+
+/** Where the parts inside a flexible instance stand relative to it, from a solve's placements (keys `<instance>/<path>`). */
+function innerOf(i: InstanceItem, place: Transform, transforms: ReadonlyMap<string, Transform>): { [path: string]: number[] } {
+  const out: { [path: string]: number[] } = {}, lead = i.id + "/";
+  for (const [id, t] of transforms) {
+    if (!id.startsWith(lead)) continue;
+    const carrier = id.lastIndexOf("/") === i.id.length ? place : transforms.get(id.slice(0, id.lastIndexOf("/")));
+    if (carrier) out[id.slice(lead.length)] = multiply(inverseOf(carrier), t);
+  }
+  return out;
+}
+/** The inverse of a placement (a rotation and a translation). */
+function inverseOf(t: readonly number[]): Transform {
+  const r = [t[0], t[4], t[8], t[1], t[5], t[9], t[2], t[6], t[10]];
+  return [r[0], r[1], r[2], -(r[0] * t[3] + r[1] * t[7] + r[2] * t[11]), r[3], r[4], r[5], -(r[3] * t[3] + r[4] * t[7] + r[5] * t[11]), r[6], r[7], r[8], -(r[6] * t[3] + r[7] * t[7] + r[8] * t[11])];
 }
 
 /** A placement pushed out by an exploded view's offset for its instance (none: as it is). */
@@ -215,6 +252,13 @@ async function getAssembly(req: McpRequest): Promise<McpReply> {
     const keep = (list: any[]) => list.map((r) => { const o: any = { name: r.name }; for (const k of req.args.fields as string[]) if (k in r) o[k] = r[k]; return o; });
     out.instances = keep(out.instances as any[]); out.mates = keep(out.mates as any[]);
   }
+  if (req.args.mass === true) {
+    // mass properties of the whole assembly where it stands, from the meshes: sub-assemblies are weighed too
+    const solved = solveAssembly(doc, MATES, g.geo), { parts } = partsOf(doc, g, solved.transforms, false);
+    const m = massProperties(parts.map((x) => ({ mesh: x.mesh, transform: x.transform as number[], density: x.density ?? null })));
+    const r = (v: number) => Number(v.toPrecision(6));
+    out.mass = { volume_mm3: r(m.volume), area_mm2: r(m.area), mass_g: m.mass ? r(m.mass) : null, centre: m.centre.map(r), inertia_g_mm2: m.inertia.map(r), principal_moments: m.principal.moments.map(r), principal_axes: m.principal.axes.map((ax) => ax.map((v) => Math.round(v * 1e6) / 1e6)), ...(m.unweighed ? { note: m.mass ? `${m.unweighed} piece${m.unweighed === 1 ? " has" : "s have"} no material: counted in volume and area, not in mass, centre or inertia.` : "No part has a material: centre and inertia are for a uniform density of 1 (mm5)." } : {}) };
+  }
   return { result: { document: a.entry.path, ...out, problems: g.problems.length ? g.problems : undefined } };
 }
 
@@ -224,9 +268,13 @@ async function getBom(req: McpRequest): Promise<McpReply> {
   const boards: { [docId: string]: { error: string } } = {};
   for (const i of instancesOf(doc)) if (i.source.kind === "board") boards[i.source.docId] = { error: "The board's own parts are listed by get_bom (the electronics tool) on the board." };
   for (const list of Object.values(g.assemblies)) for (const i of list) if (i.source.kind === "board" && !i.suppressed) boards[i.source.docId] = { error: "The board's own parts are listed by get_bom (the electronics tool) on the board." };
-  const rows = combinedBom({ instances: instancesOf(doc), docs: p.docs, parts: g.parts, boards, assemblies: g.assemblies });
+  const structured = combinedBom({ instances: instancesOf(doc), docs: p.docs, parts: g.parts, boards, assemblies: g.assemblies });
+  const rows = req.args.view === "flattened" ? flattenedBom(structured) : structured;
   if (req.args.format === "csv") return { result: bomCsv(rows) };
-  return { result: { document: a.entry.path, lines: rows.length, parts: partCount(rows), rows: rows.map(bomRowJson) } };
+  // the balloon of each top-level instance: the item number of the line it is counted in
+  const names = new Map(instancesOf(doc).map((i) => [i.id, i.name])), marks: { [name: string]: string } = {};
+  for (const [id, item] of balloons(rows)) marks[names.get(id) || id] = item;
+  return { result: { document: a.entry.path, view: req.args.view === "flattened" ? "flattened" : "structured", lines: rows.length, parts: partCount(rows), rows: rows.map((r) => ({ ...bomRowJson(r), ...(r.item.includes(".") ? {} : { instances: r.instances.map((id) => names.get(id) || id) }) })), balloons: marks } };
 }
 
 // ---------------------------------------------------------------- suppliers' models and standard parts
@@ -303,7 +351,16 @@ async function resolveInsert(req: McpRequest, p: McpProject, self: McpDocEntry, 
       entry = await modelStudio(req, p, hit); supplier = supplierOf(hit); title = hit.title;
     } else if (e.part !== undefined) entry = findDocument(p, e.part, ["part_studio"], "part studio", "(none; cad_create_part_studio makes one)");
     else return { offers: [] };
-    const studio = studioOf(req, entry), sdoc = await studio.doc(), built = await studio.regen(sdoc);
+    const studio = studioOf(req, entry), sdoc = await studio.doc();
+    // the configuration of the part studio the instance uses: stored with the defaults left out, and in words
+    let configured: { configuration?: ConfigChoice; configurationName?: string } = {};
+    if (e.configuration !== undefined && e.configuration !== null && e.configuration !== "") {
+      const c = parseChoice(sdoc, e.configuration);
+      if (c.errors.length) return { offers: [], problem: `${entry.path}: ${c.errors.join(" ").replace(/\.$/, "")}` };
+      const least = minimalChoice(sdoc, c.choice);
+      if (least) configured = { configuration: least, configurationName: choiceLabel(sdoc, least) };
+    }
+    const built = await studio.regen(sdoc, { configuration: configured.configuration });
     const names = partNamesOf(sdoc);
     const bodies = built.engine.state.bodies.filter((b) => !b.reference && !b.sheet).map((b) => ({ id: b.id, name: names[b.id] || b.name, createdBy: b.createdBy }));
     if (!bodies.length) {
@@ -318,7 +375,8 @@ async function resolveInsert(req: McpRequest, p: McpProject, self: McpDocEntry, 
       if (!chosen.length) return { offers: [], problem: `${entry.path} has no body "${e.body}". Its bodies are: ${bodies.map((b) => b.name).join(", ")}` };
     }
     const stem = title || stemOf(entry.path);
-    return { offers: chosen.map((b) => ({ source: { kind: "part", docId: entry.docId, body: b.id }, name: bodies.length === 1 ? stem : supplier ? `${stem} ${b.name}` : b.name })), supplier };
+    const says = configured.configurationName ? ` (${configured.configurationName})` : "";
+    return { offers: chosen.map((b) => ({ source: { kind: "part", docId: entry.docId, body: b.id, ...configured }, name: (bodies.length === 1 ? stem : supplier ? `${stem} ${b.name}` : b.name) + says })), supplier };
   } catch (err) {
     if (err instanceof McpToolError) return { offers: [], problem: err.message.replace(/\.$/, "") };
     throw err;
@@ -336,13 +394,27 @@ async function editAssembly(req: McpRequest): Promise<McpReply> {
   for (let n = 0; n < list.length; n++) if (list[n] && (list[n].op === "insert" || list[n].op === "replace")) inserts.set(n, await resolveInsert(req, p, a.entry, list[n]));
   const more = Array.from(inserts.values()).flatMap((r) => r.offers.map((o) => o.source));
   const g = await gather(req, p, doc, more);
-  const plan = planAssemblyEdits(doc, list, { defs: MATES, geo: g.geo, inserts, standing: standingOf });
+  // a "subassembly" edit fills a new assembly document: it is planned first without one, then made, then planned for real
+  const ctx = { defs: MATES, geo: g.geo, inserts, standing: standingOf };
+  let plan = planAssemblyEdits(doc, list, ctx);
   if (plan.problems.length) throw new McpToolError(`Nothing was changed. ${plan.problems.join("; ")}.`);
-  const say = (d: ItemDoc) => assemblyJson(d, MATES, g.geo, { compact: true, docName: (id) => p.docs.find((x) => x.docId === id)?.path || id });
+  const made: string[] = [];
+  if (!dry && plan.created && plan.created.length) {
+    const newDocs = new Map<number, string>(), entries = new Map<string, McpDocEntry>();
+    for (const c of plan.created) { const entry = await createDocument(req, p, freePath(p, c.name, ".jasm", "Assembly"), newAssemblyText(), DOC_TYPE); newDocs.set(c.edit, entry.docId); entries.set(entry.docId, entry); made.push(entry.path); }
+    plan = planAssemblyEdits(doc, list, { ...ctx, newDocs });
+    if (plan.problems.length) throw new McpToolError(`Nothing was changed in the assembly (the new sub-assembly ${made.join(", ")} is empty). ${plan.problems.join("; ")}.`);
+    for (const c of plan.created || []) { const entry = entries.get(c.docId); if (entry) await assemblyOf(req, entry).commit(c.items.map((item) => ({ id: item.id, kind: "ADDED" as const, typeName: item.type, item }))); }
+  }
+  if (!dry && plan.studioChanges) for (const [docId, cs] of plan.studioChanges) { const entry = p.docs.find((d) => d.docId === docId); if (entry && cs.length) await studioOf(req, entry).commit(cs); }
+  // what the reply reads through: a dry run sees the sub-assemblies it would make; a real one reads them back
+  const after = dry ? overlayGeo(g.geo, plan.created || []) : made.length ? null : g.geo;
+  if (!dry) await a.commit(plan.changes);
+  const geo2 = after || (await gather(req, p, await a.doc())).geo;
+  const say = (d: ItemDoc) => assemblyJson(d, MATES, geo2, { compact: true, docName: (id) => p.docs.find((x) => x.docId === id)?.path || id });
   if (dry) return { result: { document: a.entry.path, dry_run: true, would: plan.done, ...say(plan.after), notes: plan.notes.length ? plan.notes : undefined, note: "Nothing was changed in the assembly. This is how it would stand." } };
-  await a.commit(plan.changes);
   const title = plan.done.length === 1 ? plan.done[0] : `${plan.done.length} edits to ${baseName(a.entry.path)}`;
-  const reply: McpReply = { result: { document: a.entry.path, applied: plan.done, ...say(await a.doc()), notes: plan.notes.length ? plan.notes : undefined, problems: g.problems.length ? g.problems : undefined } };
+  const reply: McpReply = { result: { document: a.entry.path, applied: plan.done, ...say(await a.doc()), notes: plan.notes.length ? plan.notes : undefined, problems: g.problems.length ? g.problems : undefined, ...(made.length ? { created: made } : {}), ...(plan.studioChanges ? { note: "Part properties were written to the part studios; undo_changes of this change does not take them back (set them again)." } : {}) } };
   if (plan.changes.length) reply.record = { docId: a.entry.docId, title: title.slice(0, 200), edits: plan.done, undo: { domain: "assembly", inverse: plan.inverse } };
   return reply;
 }
@@ -378,7 +450,7 @@ its designation as part_number); cad_search_models finds standard hardware and s
 - { op: "insert", part: "Box.jpart", body?, name?, at?: [x, y, z], rotate?: { axis, angle }, fixed?, ref? }
   A part keeps the place its part studio gave it unless at says otherwise, so parts designed in position assemble in
   position; a second instance of the same body is set beside the first. Without body every solid of the studio is
-  inserted. Also assembly: "Sub.jasm" (a rigid sub-assembly), standard: "M5x20 socket head" (a standard part the
+  inserted. Also assembly: "Sub.jasm" (a sub-assembly, rigid until { op: "flexible" }), standard: "M5x20 socket head" (a standard part the
   server draws: socket head, button head and countersunk screws, hex nuts, washers, bearings, …), or
   model: { provider, id, title } from cad_search_models. The model is added to the project as a part studio.
 - { op: "fix", instance, fixed? }: pin an instance. Fix the base part first, or everything floats.
@@ -415,6 +487,45 @@ its designation as part_number); cad_search_models finds standard hardware and s
   { op: "suppress", instance | mate | relation | group | pattern, suppressed? }, { op: "hide", instance, hidden? },
   { op: "delete", instance | mate | relation | group | pattern | position | folder | exploded_view } (an instance takes
   its mates; a pattern its copies; a folder leaves its instances).
+- { op: "flexible", instance, flexible? }: an instance of another assembly is rigid until this: then its own mates are
+  solved with this assembly's, so its parts can move here (a hinge inside it opens). Where they stand is kept in THIS
+  assembly, per instance; the sub-assembly's document is not written. Its mates are listed as inner_mates, named
+  "<instance>/<mate>", and { op: "drive", mate: "<instance>/<mate>", value } drives one. A mate of this assembly on a
+  part inside ({ instance: <the sub-assembly>, face: … }) moves that part.
+- { op: "dissolve", instance }: the sub-assembly's parts become instances of this assembly where they stand, with its
+  mates; mates that were on it now name the part inside. { op: "subassembly", instances, name? }: the reverse: the
+  instances, the mates between them and their places go to a new assembly document (flexible when mates went with them).
+- { op: "connector", instance, face | edge | vertex, name?, flip?, offset?: [x, y, z], rotation?, between?, primary?,
+  secondary? }: a mate connector kept on the instance. between: { face | edge | vertex } puts its origin half-way to
+  that geometry; primary realigns its main axis along that geometry's axis, secondary its second axis.
+  { op: "connector", connector: <name>, … } changes one (null takes between, primary or secondary away). A mate end may
+  be { instance, connector: <name> }: a connector made here, or one made in the part studio (a Mate connector feature
+  whose origin is on the body).
+- { op: "snap", instance, to?, radius? }: fasten the instance by the nearest pair of connectors (its mate connectors
+  first, then flat faces and holes) within radius mm (8) of another instance's.
+- { op: "mirror", instances, plane: "xy" | "yz" | "xz" | { origin, normal }, about? }: a copy of each on the other side.
+  A part that is its own mirror image about some plane is mirrored exactly; one that has a hand is placed and reported
+  in notes (mirror it in its part studio and replace the copy).
+- pattern also takes count2 and step2 (a second direction: count2 rows), and type: "feature" with host (the instance
+  whose part has a pattern feature) and feature: { type: "linear", direction, spacing, count, direction2?, spacing2?,
+  count2? } or { type: "circular", axis, origin?, angle?, count }, that feature's numbers in the part's own space: the
+  copies stand at its places.
+- explode also takes steps: [{ instances, move?: [dx, dy, dz], turn?: { axis, angle, about? }, name? }], in order, and
+  lines (explode lines; true). { op: "explode", exploded_view: <name>, steps } changes one.
+- A position keeps the mate values with the placements and is reached by driving the mates to them.
+  { op: "position", position, values: { <mate>: <number> | { <key>: <number> } } } edits its table.
+- { op: "move", instance, origin: true, align? }: to the assembly's origin (align: also along its axes).
+- { op: "display", name, hidden?, transparent?, isolated? } keeps a display state (lists of instances). A person applies
+  it to their own view: it hides nothing for anyone else (hide writes the document and hides for everyone).
+  { op: "view", name, camera: { position, target, up?, ortho? }, section?: { origin, normal }, display?, exploded_view? }
+  keeps a named view. rename and delete take display, view and connector too.
+- { op: "properties", instance, part_number?, description?, vendor?, revision?, state?, exclude? }: the properties of the
+  PART the instance shows, written to its part studio so every assembly sees them ("" takes one away; exclude leaves the
+  part out of bills of materials). cad_get_bom shows them; view: "flattened" lists every part once.
+- A revolute or cylindrical mate whose limits are wider than a turn (angleMin: -720, angleMax: 720) counts its angle
+  through whole turns: drive it to 500 and it is at 500, and it stops at its ends.
+- cad_get_assembly { mass: true } adds volume, area, mass, centre of mass, the inertia tensor about it and the
+  principal axes of the whole assembly (sub-assemblies included; from the tessellation).
 Everything is named by its name, its id, or "$ref" of an earlier edit in the same call.
 
 ## Connectors

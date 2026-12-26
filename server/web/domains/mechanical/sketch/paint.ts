@@ -144,7 +144,8 @@ export class SketchPainter {
 
     // ---- curves
     const lit = (id: string) => s.selection.has(id) || s.hover === id || s.related.has(id);
-    const colorOf = (id: string) => (lit(id) ? c.mark : s.state(id) === "conflict" ? c.err : s.state(id) === "under" ? c.teal : c.ink);
+    // (an entity that follows the model, sketch/follow.ts, has a colour of its own: it is the model's, not drawn here)
+    const colorOf = (id: string) => (lit(id) ? c.mark : s.state(id) === "conflict" ? c.err : s.data.entities[id]?.projected === true ? c.blue : s.state(id) === "under" ? c.teal : c.ink);
     const ids = Object.keys(s.data.entities);
     for (const pass of [0, 1]) for (const id of ids) {
       const e = s.data.entities[id];
@@ -328,6 +329,8 @@ export function glyph(g: CanvasRenderingContext2D, type: string, x: number, y: n
     case "normal": g.beginPath(); g.arc(0, 4.5, 5, Math.PI * 1.05, Math.PI * 1.95); g.stroke(); line(0, -0.5, 0, -5); break;
     case "curvature": g.beginPath(); g.arc(-1.5, 5, 6, Math.PI * 1.1, Math.PI * 1.5); g.stroke(); g.beginPath(); g.arc(1.5, 5, 6, Math.PI * 1.5, Math.PI * 1.9); g.stroke(); dot(0, -1, 1.3); break;
     case "pierce": g.beginPath(); g.arc(0, 0, 4.6, 0, 7); g.stroke(); line(-5.5, 5.5, 5.5, -5.5); dot(0, 0, 1.8); break;
+    case "quadrant": g.beginPath(); g.arc(0, 0, 4.2, 0, 7); g.stroke(); line(0, 0, 5.5, 0); dot(4.2, 0, 1.8); break;
+    case "pattern": dot(-3.6, 3.2, 1.5); dot(0, 0, 1.5); dot(3.6, -3.2, 1.5); break;
     default: g.font = "9px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("?", 0, 0.5);
   }
   g.restore();

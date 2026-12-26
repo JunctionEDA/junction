@@ -7,6 +7,10 @@
 // board it meets on the collaboration socket (source.ts), read-only, and calls `changed` when a board arrives
 // or an edit of it changes what a feature is built from, so the caller builds again.
 //
+// An Enclosure from board feature that follows its board gets its plan here too (enclosure-follow.ts): the feed
+// opens the board it names, asks the board engine for the plan as the board changes, and calls `changed` when
+// the plan differs.  `settled()` waits for the plans as well as the boards.
+//
 //   const feed = new BoardFeed({ signedIn, changed: () => rebuild() });
 //   const input = studioInputs(doc, { filters: [feed.filter] });     // Board features without their board yet fail with
 //   await feed.settled();                                            // "has not been read yet"; build again when told
@@ -19,6 +23,7 @@ import { stableJson } from "../../../shared/itemdoc/itemdoc";
 import type { FeatureInput } from "../kernel/protocol";
 import type { BoardDelta, BoardReader, BoardSnapshotJson, Pt } from "./model";
 import { BoardSource, type BoardSourceOptions } from "./source";
+import { EnclosureFollower } from "./enclosure-follow";
 
 export const BOARD_FEATURE_TYPE = "board-reference";
 /** How long after the last edit of a board the caller is told, ms (a dragged footprint arrives every 150 ms). */
@@ -44,17 +49,29 @@ export class BoardFeed {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private waiters: (() => void)[] = [];
+  /** the enclosures that follow a board (enclosure-follow.ts): their plans, asked of the engine as the boards change */
+  private readonly follow: EnclosureFollower;
+  /** the boards the last input's enclosures name */
+  private followed: string[] = [];
+  private readonly arrived = new Set<string>();
 
-  constructor(private readonly opts: BoardFeedOptions) {}
+  constructor(private readonly opts: BoardFeedOptions) {
+    this.follow = new EnclosureFollower({
+      board: (docId) => { const s = this.sources.get(docId); return s && s.reader ? { text: () => s.text(), seq: s.seq } : null; },
+      why: (docId) => { const s = this.sources.get(docId); return s && s.status.state === "error" ? s.status.text : ""; },
+      changed: () => { if (!this.closed) this.opts.changed(); },
+      answered: () => { if (!this.pending) for (const w of this.waiters.slice()) w(); },
+    });
+  }
 
   /** The reader of a board that is open, or null. */
   reader(docId: string): BoardReader | null { return this.sources.get(docId)?.reader || null; }
   /** The boards the last input named. */
-  boards(): string[] { return Array.from(new Set(Array.from(this.wanted.values()).map((f) => f.params.board as string))); }
+  boards(): string[] { return Array.from(new Set([...Array.from(this.wanted.values()).map((f) => f.params.board as string), ...this.followed])); }
   /** True while a board the last input named has neither been read nor failed. */
   get pending(): boolean {
     for (const docId of this.boards()) { const s = this.sources.get(docId); if (!s || (!s.reader && s.status.state !== "error")) return true; }
-    return false;
+    return this.follow.pending;
   }
   /** Resolves when nothing is pending (or after `ms`): for a caller that builds once. */
   settled(ms = 20000): Promise<void> {
@@ -89,19 +106,26 @@ export class BoardFeed {
     const wanted = new Map<string, FeatureInput>();
     for (const f of inputs) if (f.type === BOARD_FEATURE_TYPE && typeof f.params.board === "string" && f.params.board) wanted.set(f.id, f);
     this.wanted = wanted;
+    this.followed = EnclosureFollower.boards(inputs.filter((f) => !f.suppressed));
     const docs = new Set(this.boards());
     for (const docId of docs) {
       if (this.sources.has(docId)) continue;
       const source = new BoardSource({
         ...(this.opts.socket || {}), docId, signedIn: this.opts.signedIn,
-        onChange: (delta) => { const r = source.reader; if (r && this.opts.onBoard) this.opts.onBoard(docId, r, delta); this.boardChanged(docId, false); },
+        onChange: (delta) => {
+          const r = source.reader; if (r && this.opts.onBoard) this.opts.onBoard(docId, r, delta);
+          // a case is planned again for what it is made from: the outline, the holes, the footprints (not a track)
+          if (delta.all || delta.outline || delta.holes || delta.components.size) this.follow.touch(docId);
+          this.boardChanged(docId, false);
+        },
         onStatus: (s) => { if (s.state === "error") this.boardChanged(docId, true); },
       });
       this.sources.set(docId, source);
       source.start();
     }
-    for (const [docId, s] of Array.from(this.sources)) if (!docs.has(docId)) { s.close(); this.sources.delete(docId); }
+    for (const [docId, s] of Array.from(this.sources)) if (!docs.has(docId)) { s.close(); this.sources.delete(docId); this.arrived.delete(docId); }
     for (const id of Array.from(this.given.keys())) if (!wanted.has(id)) this.given.delete(id);
+    inputs = this.follow.filter(inputs);
     if (!wanted.size) return inputs;
     return inputs.map((f) => {
       if (!wanted.has(f.id)) return f;
@@ -115,6 +139,9 @@ export class BoardFeed {
 
   private boardChanged(docId: string, failed: boolean): void {
     if (this.closed) return;
+    // a board that has just arrived: its enclosures are asked for at once, so a caller waiting to build once
+    // (`settled`) waits for their plans too
+    if (!failed && this.followed.includes(docId) && !this.arrived.has(docId)) { this.arrived.add(docId); this.follow.refresh(); }
     if (!this.pending) for (const w of this.waiters.slice()) w();
     if (failed) return;
     clearTimeout(this.timer);
@@ -122,6 +149,7 @@ export class BoardFeed {
     const first = Array.from(this.wanted.values()).some((f) => f.params.board === docId && !this.given.has(f.id));
     this.timer = setTimeout(() => {
       if (this.closed) return;
+      this.follow.refresh();   // asks for the plans the change made stale; `changed` follows when one differs
       let differs = false;
       for (const f of this.wanted.values()) {
         if (f.params.board !== docId) continue;
@@ -135,8 +163,9 @@ export class BoardFeed {
   close(): void {
     this.closed = true;
     clearTimeout(this.timer);
+    this.follow.close();
     for (const s of this.sources.values()) s.close();
-    this.sources.clear(); this.given.clear(); this.wanted.clear();
+    this.sources.clear(); this.given.clear(); this.wanted.clear(); this.followed = [];
     for (const w of this.waiters.slice()) w();
   }
 }

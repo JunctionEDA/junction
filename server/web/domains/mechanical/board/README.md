@@ -21,7 +21,11 @@ this folder's: the link names the Board feature and takes its frame (CONTRACT.md
 | `ShownBoards.tsx` | page | The first part of the Board panel: the boards this studio shows. |
 | `../features/board-reference.ts` | page, worker | The **Board** feature. |
 | `../features/board-cutout.ts`, `board-standoffs.ts` | page, worker | **Opening** and **Standoffs**: features that hang off a board's faces. |
-| `../features/board-enclosure.ts` | worker | **Enclosure from board**: the base and lid the board editor's Tools > Enclosure from Board plans (pcbnew/analysis/enclosure.cpp, engine kind `enclosure`), built from the plan's recipe of prisms and cylinders. Made by the board editor and the MCP tool `enclosure_from_board`, not from the toolbar. |
+| `../features/board-enclosure.ts` | worker | **Enclosure from board**: the base and lid the board editor's Tools > Enclosure from Board plans (pcbnew/analysis/enclosure.cpp, engine kind `enclosure`), built from the plan's recipe of prisms and cylinders. Made by the board editor and the MCP tool `enclosure_from_board`, not from the toolbar. It follows its board (below). |
+| `enclosure-plan.ts` | everywhere | What that feature keeps of a plan: the planner's options as parameters, the recipe, `builtFor`; the items of a part studio made for a board. No imports. |
+| `enclosure-follow.ts` `EnclosureFollower` | page, node | Plans the case again when the board changes, and lays the plan over the feature's input. The planner is a seam (`setEnclosurePlanner`). |
+| `enclosure-engine.ts` | page | The planner in a browser: the board engine in a worker of its own. |
+| `../features/board-fit.ts` | worker | **Board fit**: a check, no geometry. Parts of the board that run into a body or come closer than a clearance. |
 | `../services/board-placement.ts` | worker | Where the worker put each board (for a board on a face of the model). |
 | `../panels/boardlink.tsx` | page | The Board panel (with `../boardlink/Panel.tsx`); importing `link.ts` through it is what starts the link. |
 | `../../pcb/editor/cad-usage.ts` | board editor | "Used in Part Studio 1": from a board to the CAD documents that use it. |
@@ -48,6 +52,37 @@ board editor ──op──▶ server ──op──▶ BoardSource (page of the
   moves the part in the display as it goes and regenerates once, when it ends.
 - Until the board has been read, the Board feature fails with "The board has not been read yet", and features
   built on it fail with it; they rebuild as soon as it arrives.
+
+## An enclosure that follows the board
+
+A part studio made by Tools > Enclosure from Board (or `enclosure_from_board`) holds three features: the **Board**
+(origin `[0, 0]` on the top plane, which is exactly where the plan's recipe has the board), the **Enclosure from
+board**, and **Board fit**.
+
+- The enclosure feature names its board (`board`, a document id), has `follow` on, and keeps the planner's
+  options as its own parameters (`wall`, `floor`, `gap`, `topClearance`, `bottomClearance`, `minStandoff`, `screw`,
+  `lidScrews`, `lip`, `lipHeight`, `openings`, `openingClearance`, `skip`, `vents`, …); its dialog edits them.
+- `EnclosureFollower` (one in `BoardLink`, one in every `BoardFeed`) asks the planner for a plan of the board as
+  it is now with those options, and its input filter replaces `bodies`, `bottom` and `top` in the worker's input
+  and adds the transient `$follow`. It asks again when a board edit changed the outline, a hole or a footprint
+  (`BoardDelta`: not for a track or a text), 260 ms after the edits stop, and when the options change. The same
+  plan again rebuilds nothing.
+- The stored `bodies` are the last good plan. The page writes each fresh plan into the feature (not an undo
+  step) with `builtFor: { board, path, seq, fingerprint, at }`: the board's change number and a fingerprint of
+  its text. A version or release of the part studio therefore holds the case and says which board change it fits.
+- Where no plan can be had, the stored recipe is built and the feature carries a note, never an error:
+  "Not following the board: the board engine is not available here. The case is as it was planned for the
+  board's change 12." The reasons: no planner in this process, the board cannot be read (the socket's own
+  words), the planner refused the board (its words: no outline), or Follow the board is off.
+- **The planner.** In a browser, `enclosure-engine.ts` starts the board engine's worker script once more (the
+  files come from the cache the board editor filled) and gives it the board as text (`BoardSource.text()`,
+  `pcb/exports/board-geometry.ts boardText`). In the assistant's host, `pcb/mcp/enclosure-studio.ts
+  installEnclosurePlanner` hands over the engine of that process, so every `cad_` tool that builds the part studio
+  builds the case for the board as it is. `BoardFeed.settled()` waits for the plan.
+- **Board fit** holds every part envelope of the Board features before it against the bodies (all, or the ones
+  picked): a shared volume is "runs into", a distance under the clearance (0.1 mm by default) is reported with
+  its number; the laminate may touch but not run into a body. Its note is on the feature, its data in the model's
+  extras under `board-fit` (the MCP tool reads it as `board_fit`). Envelopes are boxes, so it errs on the safe side.
 
 ## The board's frame
 
@@ -156,6 +191,11 @@ renderers and the server sharing its cores; it is not a number to quote.
   display model. A hole that breaks the board edge or another hole is left out of the solid, with a note.
 - **Thickness** is the board's `(general (thickness …))`. Copper and mask are images on the faces, not solids.
 - **Opening** is a rectangle around the picked face's extent; no rounded corners, no profile from the connector.
+- **A following enclosure costs a second board engine** in the part studio's page (about 36 MB of wasm, from the
+  cache), started the first time a case is planned, and one read of the board per plan. Project rules and fonts
+  are not given to it; the planner does not use them.
+- **An old enclosure part studio** (a feature without `board`) is the copy it always was. Run Tools > Enclosure
+  from Board (or `enclosure_from_board` with `part_studio`) again to get one that follows.
 - **Standoffs** need round holes and a board body (they look for its back face).
 - **The stored `.jpart` cannot be rebuilt on its own**: the board comes from the live board document. A board
   that is deleted from the project leaves the feature failing, with its last parameters.
