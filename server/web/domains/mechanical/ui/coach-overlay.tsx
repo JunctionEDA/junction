@@ -78,7 +78,7 @@ export function StudioKeyOverlay({ studio }: { studio: PartStudio }) {
   return <KeyOverlay root={root} keyOf={studioKeyOf} />;
 }
 /** The keys the part studio's own commands have besides the ones a person can change. */
-const FIXED: { [id: string]: string } = { "view:fit": "F", "view:zoom-selection": "Z", "view:normal": "N", "view:shortcuts": "?", undo: "Ctrl+Z", redo: "Ctrl+Y" };
+const FIXED: { [id: string]: string } = { "view:fit": "F", "view:zoom-selection": "Z", "view:normal": "N", "view:shortcuts": "?" };
 const studioKeyOf = (id: string): string | undefined => shortcutOf(id) || FIXED[id];
 
 /** Where the chip stands from the pointer: below and to the right, clear of the cursor's own arrow. */
