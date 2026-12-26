@@ -26,7 +26,8 @@ import { libraryFiles, saveAsPath, uniqueNickname, SAVEAS_TYPE_LABELS, type Symb
 import type { Units } from "../../../shared/store";
 import { choiceBox, firstSnapshot, manageLibraries } from "../dialogs/lib-tables";
 import { datasheetPartDialog } from "../editor/datasheet";
-import { engineDatasheet } from "../engine/bridge";
+import { autoSplitSymbol, engineDatasheet } from "../engine/bridge";
+import { autoSplitPins } from "../dialogs/prefs";
 import { renderSymbolPreview, clearPreview } from "../library/preview";
 import { projectFpLibNames, saveBuiltFootprint } from "../editor/fpedit";
 import { chooserPins, netlistFilters, netlistOf, symbolFpFilters, type FpChooserFilters } from "../library/fpchoice";
@@ -994,8 +995,13 @@ async function doImport(se: SymbolEditor, lib: Lib, src: M.SymLib, names: string
   const out: [string, string][] = []; let skipped = 0;
   for (const n of names) { if (skip.has(n)) { skipped++; continue; } const s = M.clone(src.symbols.get(n)!); out.push([n, M.text(s)]); }   // LoadSymbol + UpdateSymbol: derived symbols stay derived
   if (!out.length || !lib.doc) return;
+  // the automatic split: the first symbol is opened and split there (undoably), the others go in split
+  let splitCount = 0;
+  for (let i = 1; i < out.length; i++) { const r = await autoSplitSymbol(out[i][1], autoSplitPins(), false); if (r.split) { out[i][1] = r.symbol; splitCount++; } }
   await lib.doc.commit(out).catch(() => 0); lib.rows = null;
   await se.loadSymbol(lib.nick, out[0][0]);
+  await autoSplitCurrent(se);
+  if (splitCount > 0) await messageBox(`${splitCount} more imported symbol(s) had more than ${autoSplitPins()} pins and were split into units.`, "Information");
   if (skipped > 0) await messageBox(`Imported ${out.length} symbol(s), skipped ${skipped}.`, "Information");
 }
 /** DIALOG_IMPORT_SYMBOL_SELECT: search, a checked list (derived symbols in italics, power and existing ones marked), preview with a unit choice. */
@@ -1372,7 +1378,7 @@ export async function importPinout(se: SymbolEditor, lib: Lib): Promise<void> {
         if (!o.name) { void messageBox("Give the symbol a name."); return false; }
         void (async () => {
           const node = M.parseLibrary(`(kicad_symbol_lib (version 20241209) (generator "junction")\n${built.text}\n)`).symbols.get(o.name);
-          if (node && lib.doc) { await lib.doc.commit([[o.name, M.text(node)]]).catch(() => 0); lib.rows = null; await se.loadSymbol(lib.nick, o.name); }
+          if (node && lib.doc) { await lib.doc.commit([[o.name, M.text(node)]]).catch(() => 0); lib.rows = null; if (await se.loadSymbol(lib.nick, o.name)) await autoSplitCurrent(se); }
           fin();
         })();
         return true;
@@ -1400,10 +1406,26 @@ export async function newSymbolFromDatasheet(se: SymbolEditor): Promise<void> {
   const lib = M.parseLibrary(part.symbolLib);
   const [nm, s] = [...lib.symbols.entries()][0] || [];
   if (!nm || !s) return;
-  if (!target) { se.openUnsaved(s); return; }
+  if (!target) { se.openUnsaved(s); await autoSplitCurrent(se); return; }
   if (target.doc!.lib.symbols.has(nm) && !(await confirmBox("Confirmation", `Symbol '${M.unescapeLibId(nm)}' already exists in library '${target.nick}'.`, "Overwrite"))) return;
   await target.doc!.commit([[nm, M.text(s)]]);
-  target.rows = null; void se.loadSymbol(target.nick, nm);
+  target.rows = null; if (await se.loadSymbol(target.nick, nm)) await autoSplitCurrent(se);
+}
+
+/**
+ * SYMBOL_EDIT_FRAME::AutoSplitCurrentSymbol: a big symbol just brought in (File > Import > Symbol, New Symbol from
+ * Datasheet, Symbol from Pinout CSV) is split into units by the desktop's rule, as one undoable edit, and the info bar
+ * says so.  Nothing happens when the preference is off or the symbol is small enough.
+ */
+export async function autoSplitCurrent(se: SymbolEditor): Promise<void> {
+  const cur = se.symbol(); if (!cur || se.readOnly() || M.isDerived(cur)) return;
+  const r = await autoSplitSymbol(M.text(cur), autoSplitPins(), true);
+  if (!r.split || se.symbol() !== cur) return;
+  const split = M.node(r.symbol);
+  se.edit("Split into Units", (sym) => { sym.length = 0; sym.push(...split); });
+  if (se.tab) se.tab.unit = 1;
+  se.paint();
+  se.infoBarMessage(r.message, 12000);
 }
 
 /**

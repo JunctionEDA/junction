@@ -2202,7 +2202,10 @@ async function pinPlanningTool(req: Request): Promise<Reply> {
   if (!pins.length) throw new ToolError("The table lists no pins.");
   const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().replace(/[^\w.+-]+/g, "_") : "Device";
   const built = PP.symbolFromPinout(pins, { name, splitByBank: a.split_by_bank === true, onlyUsed: a.only_used === true, signalNames: a.signal_names === true, reference: typeof a.reference === "string" ? a.reference : "U", footprint: typeof a.footprint === "string" ? a.footprint : undefined, datasheet: typeof a.datasheet === "string" ? a.datasheet : undefined });
-  const out: Record<string, unknown> = { name, units: built.units, pins: built.pins, omitted: built.omitted || undefined };
+  // a big one-unit symbol is split into units by function (split_units, the Symbol Editor's automatic split)
+  const split = await library.splitUnitsFor(built.text, a.split_units ?? "auto");
+  built.text = split.text;
+  const out: Record<string, unknown> = { name, units: split.units ? split.units.length : built.units, unit_names: split.units ? split.units.map((u) => u.name) : undefined, pins: built.pins, omitted: built.omitted || undefined };
   const lib = typeof a.library === "string" ? a.library.trim() : "";
   if (!lib) return { result: { ...out, symbol: built.text, note: "Pass library to write it into one of the project's symbol libraries." } };
   needWrite(req, p);
@@ -2912,6 +2915,8 @@ async function partFromDatasheetTool(req: Request): Promise<Reply> {
     pins, footprint: wizard ? { wizard, values, extra: prop && prop.wizard === wizard ? prop.extra : {}, name: String(a.footprint_name || (prop && prop.footprintName) || "") } : undefined, footprintLibrary: lib });
   if (!out) throw new ToolError("The datasheet reader did not start.");
   if (out.error) throw new ToolError(String(out.error));
+  const split = typeof out.symbol === "string" && out.symbol ? await library.splitUnitsFor(out.symbol, a.split_units ?? "auto") : null;
+  if (split) out.symbol = split.text;
   const estimated = prop && prop.wizard === wizard ? (prop.estimated as string[]).filter((k) => !(k in given)) : [];
   return { result: {
     part: info.part, pages: info.pageCount,
@@ -2919,7 +2924,7 @@ async function partFromDatasheetTool(req: Request): Promise<Reply> {
     pin_lists: pinSets.map((s, i) => ({ index: i, label: s.label, source: s.source, page: s.page, pins: s.pins.length, chosen: i === set || undefined })),
     pins: pins.length, wizard: wizard || undefined, values: wizard ? values : undefined, estimated: estimated.length ? estimated : undefined, notes: prop && prop.notes && prop.notes.length ? prop.notes : undefined,
     warnings: out.warnings && out.warnings.length ? out.warnings : undefined, messages: out.messages || undefined,
-    symbol_name: out.symbolName || undefined, symbol: out.symbol || undefined, fpid: out.footprintId || undefined, footprint: out.footprint || undefined,
+    symbol_name: out.symbolName || undefined, symbol: out.symbol || undefined, units: split && split.units ? split.units : undefined, fpid: out.footprintId || undefined, footprint: out.footprint || undefined,
     note: (estimated.length ? `Check the estimated values (${estimated.join(", ")}) against the datasheet's package drawing (read_datasheet, view_datasheet) and pass them in values. ` : "")
       + "Put the part in a design with apply_changes: the symbol text as a library symbol, footprints {fpid: footprint} to update_from_schematic." } };
 }

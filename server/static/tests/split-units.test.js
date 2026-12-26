@@ -7,7 +7,9 @@
 //      grid and RESET / ZQ with channel A's command pins;
 //   2. max_pins cuts long units into shorter ones;
 //   3. pins that were stacked stay stacked (same place, the hidden one still hidden);
-//   4. a derived symbol and a symbol with one kind of pin are refused.
+//   4. a derived symbol and a symbol with one kind of pin are refused;
+//   5. the automatic split (auto: true, AutoSplitSymbol): 64 pins stay one unit, 65 split, a multi-unit symbol and one the
+//      split refuses come back as they were (split: false), and the threshold follows min_pins.
 // Skipped (exit 0) when the schematic engine is not built here.
 "use strict";
 const path = require("path"), assert = require("assert/strict"), fs = require("fs");
@@ -120,6 +122,37 @@ function pinsOf(text) {
     assert.match(call({ symbol: base, name: "CHILD" }).error || "", /derived|parent/i);
     const same = Array.from({ length: 20 }, (_, k) => ({ number: String(k + 1), name: `X${k}`, type: "passive" }));
     assert.match(call({ symbol: symbol("SAME", same) }).error || "", /nothing to split|same kind/i);
+  });
+
+  test("the automatic split: more than 64 pins split, the rest as they were", () => {
+    // n pins of the LPDDR4's mix of jobs (data, command, power, ground, NC)
+    const mixed = (n) => { const a = []; for (let k = 0; k < n; k++) { const p = src[(k * 7) % src.length]; a.push({ number: "P" + (k + 1), name: p.name + "_" + k, type: p.type }); } return a; };
+    const at64 = call({ symbol: symbol("AT64", mixed(64)), auto: true });
+    assert.equal(at64.split, false, JSON.stringify(at64).slice(0, 200)); assert.equal(pinsOf(at64.symbol).length, 64); assert.match(at64.reason || "", /64/);
+    const at65 = call({ symbol: symbol("AT65", mixed(65)), auto: true });
+    assert.equal(at65.split, true, JSON.stringify(at65).slice(0, 200)); assert.ok(at65.units.length >= 2); assert.equal(pinsOf(at65.symbol).length, 65);
+    const big = call({ symbol: symbol("LPDDR4_TEST", src), auto: true });
+    assert.equal(big.split, true); assert.equal(big.units.length, 7);
+    // a symbol that already has units is left alone
+    const multi = call({ symbol: big.symbol, auto: true });
+    assert.equal(multi.split, false); assert.match(multi.reason || "", /several units/);
+    assert.deepEqual(pinsOf(multi.symbol).map((p) => p.unit), pinsOf(big.symbol).map((p) => p.unit));
+    // a refusal (one kind of pin) keeps the original
+    const same = Array.from({ length: 80 }, (_, k) => ({ number: String(k + 1), name: `X${k}`, type: "passive" }));
+    const refused = call({ symbol: symbol("SAME80", same), auto: true });
+    assert.equal(refused.split, false); assert.equal(refused.error, undefined); assert.equal(pinsOf(refused.symbol).length, 80);
+    // the threshold is the preference's
+    assert.equal(call({ symbol: symbol("AT65", mixed(65)), auto: true, min_pins: 100 }).split, false);
+    assert.equal(call({ symbol: symbol("AT65", mixed(65)), auto: true, min_pins: 0 }).split, false);
+  });
+
+  test("every unit's top lines up and the fields clear every unit's pins", () => {
+    const r = call({ symbol: symbol("LPDDR4_TEST", src) });
+    const ref = /\(property "Reference" "[^"]*" \(at ([-\d.]+) ([-\d.]+)/.exec(r.symbol), val = /\(property "Value" "[^"]*" \(at ([-\d.]+) ([-\d.]+)/.exec(r.symbol);
+    const pins = pinsOf(r.symbol);
+    const ys = pins.map((p) => p.y);
+    assert.ok(+ref[2] > Math.max(...ys), `Reference at ${ref[2]} is not above the pins (top pin ${Math.max(...ys)})`);
+    assert.ok(+val[2] < Math.min(...ys), `Value at ${val[2]} is not below the pins (lowest pin ${Math.min(...ys)})`);
   });
 
   console.log(`${passed} passed, ${failed} failed`);

@@ -108,6 +108,13 @@ public:
     /// When true, dragging an outline edge will drag pins rooted on it
     bool m_dragPinsAlongWithEdges;
 
+    /// Junction: symbols coming into a library with more pins than m_AutoSplitPins are split into units
+    bool m_AutoSplitUnits;
+    int  m_AutoSplitPins;
+
+    /// The pin count above which a symbol coming in is split, 0 when the automatic split is off.
+    static int AutoSplitThreshold();
+
     int m_LibWidth;
 
     int m_LibrarySortMode;

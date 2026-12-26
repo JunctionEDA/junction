@@ -31,6 +31,8 @@
 #include <sch_field.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
 #include <settings/common_settings.h>
+#include <symbol_editor/symbol_editor_settings.h>
+#include <symbol_split_units.h>
 
 #include <wx/ffile.h>
 #include <wx/filename.h>
@@ -77,7 +79,8 @@ wxString SCH_VENDOR_PARTS::LibraryNickname( PROJECT& aProject )
 
 
 std::unique_ptr<LIB_SYMBOL> SCH_VENDOR_PARTS::SymbolFromPart( const nlohmann::json& aPart,
-                                                              const wxString& aNickname, wxString& aError )
+                                                              const wxString& aNickname, wxString& aError,
+                                                              wxString* aNote )
 {
     const nlohmann::json cad = aPart.is_object() ? aPart.value( "cad", nlohmann::json() ) : nlohmann::json();
     const nlohmann::json sym = cad.is_object() ? cad.value( "symbol", nlohmann::json() ) : nlohmann::json();
@@ -175,12 +178,23 @@ std::unique_ptr<LIB_SYMBOL> SCH_VENDOR_PARTS::SymbolFromPart( const nlohmann::js
         }
     }
 
+    // a big part (an LPDDR4, a 176-pin MCU) comes into the library split into units by function
+    SYMBOL_SPLIT_RESULT split = AutoSplitSymbol( *symbol, SYMBOL_EDITOR_SETTINGS::AutoSplitThreshold() );
+
+    if( split.symbol )
+    {
+        if( aNote )
+            *aNote = AutoSplitMessage( name, split, false );
+
+        return std::move( split.symbol );
+    }
+
     return symbol;
 }
 
 
 LIB_ID SCH_VENDOR_PARTS::Install( PROJECT& aProject, const nlohmann::json& aPart, const wxString& aNickname,
-                                  wxString& aError )
+                                  wxString& aError, wxString* aNote )
 {
     if( aProject.GetProjectPath().IsEmpty() )
     {
@@ -188,7 +202,7 @@ LIB_ID SCH_VENDOR_PARTS::Install( PROJECT& aProject, const nlohmann::json& aPart
         return LIB_ID();
     }
 
-    std::unique_ptr<LIB_SYMBOL> symbol = SymbolFromPart( aPart, aNickname, aError );
+    std::unique_ptr<LIB_SYMBOL> symbol = SymbolFromPart( aPart, aNickname, aError, aNote );
 
     if( !symbol )
         return LIB_ID();

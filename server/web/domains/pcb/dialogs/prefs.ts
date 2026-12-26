@@ -83,7 +83,9 @@ export interface Prefs {
   symDisplay: { showHiddenPins: boolean; showHiddenFields: boolean; showETypes: boolean; showAltIcons: boolean };
   /** SYMBOL_EDITOR_SETTINGS defaults.* (mm here, mils in KiCad's file), repeat.pin_step / label_delta and
    *  drag_pins_along_with_edges (Preferences > Symbol Editor > Editing Options) */
-  symEditing: { lineWidth: number; textSize: number; pinLength: number; pinNumSize: number; pinNameSize: number; pinPitch: number; labelDelta: number; dragPinsWithEdges: boolean };
+  symEditing: { lineWidth: number; textSize: number; pinLength: number; pinNumSize: number; pinNameSize: number; pinPitch: number; labelDelta: number; dragPinsWithEdges: boolean;
+    /** auto_split_units.enabled / .pins: symbols coming into a library with more pins are split into units (symbol_split_units.h) */
+    autoSplitUnits: boolean; autoSplitPins: number };
   /** SYMBOL_EDITOR_SETTINGS use_eeschema_color_settings and color_theme (Preferences > Symbol Editor > Colors) */
   symColors: { useSch: boolean; theme: SchThemeId };
   /** EESCHEMA_SETTINGS drawing.field_names: the global Field Name Templates (Preferences > Schematic Editor) */
@@ -161,7 +163,7 @@ export const DEFAULT_PREFS: Prefs = {
   common: { hcDimming: 0.8, immediateActions: true, useCustomCursors: true, showScrollbars: false, hotkeyFeedback: true, gridStriping: false, menuIcons: !IS_MAC, warpMouseOnMove: true, iconTheme: "auto", toolbarIconSize: 24 },
   envVars: [],
   symDisplay: { showHiddenPins: true, showHiddenFields: true, showETypes: true, showAltIcons: true },
-  symEditing: { lineWidth: 0, textSize: 50 * 0.0254, pinLength: 100 * 0.0254, pinNumSize: 50 * 0.0254, pinNameSize: 50 * 0.0254, pinPitch: 100 * 0.0254, labelDelta: 1, dragPinsWithEdges: true },
+  symEditing: { lineWidth: 0, textSize: 50 * 0.0254, pinLength: 100 * 0.0254, pinNumSize: 50 * 0.0254, pinNameSize: 50 * 0.0254, pinPitch: 100 * 0.0254, labelDelta: 1, dragPinsWithEdges: true, autoSplitUnits: true, autoSplitPins: 64 },
   symColors: { useSch: true, theme: "default" },
   schFieldNames: [],
   pcbOrigin: { origin: "page", invertX: false, invertY: false },
@@ -230,6 +232,8 @@ function normalize(p: Prefs): Prefs {
   for (const k of Object.keys(p.gal) as EditorId[]) p.gal[k] = clampGal(p.gal[k]);
   return p;
 }
+/** The pin count above which a symbol coming into a library is split into units, 0 when the automatic split is off. */
+export function autoSplitPins(): number { const e = prefs().symEditing; return e.autoSplitUnits ? Math.max(1, e.autoSplitPins) : 0; }
 export function prefs(): Prefs {
   if (cache) return cache;
   let raw: unknown = null; try { raw = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { raw = null; }

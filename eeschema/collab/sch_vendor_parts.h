@@ -48,10 +48,13 @@ wxString LibraryNickname( PROJECT& aProject );
  * for passives with no vendor drawing), named for the part, with the footprint, value, datasheet,
  * description and vendor fields (LCSC, MPN, Manufacturer, ...) of the listing.
  *
+ * A symbol with more pins than the Symbol Editor's automatic split allows comes split into units
+ * (symbol_split_units.h); aNote, when given, then says so.
+ *
  * @param aPart a GET /api/parts/part answer asked for with lib=aNickname.
  */
 std::unique_ptr<LIB_SYMBOL> SymbolFromPart( const nlohmann::json& aPart, const wxString& aNickname,
-                                            wxString& aError );
+                                            wxString& aError, wxString* aNote = nullptr );
 
 /**
  * Keep the part in the project: the symbol in <project>/<collab libs>/<nick>.kicad_sym, the
@@ -60,7 +63,7 @@ std::unique_ptr<LIB_SYMBOL> SymbolFromPart( const nlohmann::json& aPart, const w
  * @return the symbol's LIB_ID, or an invalid one with aError saying why.
  */
 LIB_ID Install( PROJECT& aProject, const nlohmann::json& aPart, const wxString& aNickname,
-                wxString& aError );
+                wxString& aError, wxString* aNote = nullptr );
 
 /// One line for a search result: "C8734  STM32F103C8T6  STMicroelectronics".
 wxString ResultTitle( const nlohmann::json& aResult );

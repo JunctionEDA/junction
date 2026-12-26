@@ -484,6 +484,22 @@ export async function engineDatasheet(request: Record<string, unknown>, pdf?: Ar
     return r.answer as Record<string, unknown>;
   } catch (e) { console.warn("datasheet engine:", e); return null; }
 }
+/** What the automatic split did: the symbol to keep (split or as it was) and, when it split, what to tell the person. */
+export interface AutoSplit { symbol: string; split: boolean; units: { name: string; pins: number }[]; message: string }
+/**
+ * The automatic split (eeschema/symbol_split_units.h AutoSplitSymbol, the desktop's rule): a one-unit symbol coming into
+ * a library with more than `minPins` pins (stacked ones counted once) is redrawn as units by function.  `minPins` 0 is
+ * the preference turned off.  The symbol comes back as it was when it should not split, the split refuses or there is
+ * no engine here; a symbol with no more pin rows than that is never sent to the engine.
+ */
+export async function autoSplitSymbol(symbol: string, minPins: number, undoable: boolean): Promise<AutoSplit> {
+  const same: AutoSplit = { symbol, split: false, units: [], message: "" };
+  if (minPins <= 0 || (symbol.match(/\(pin\s/g) || []).length <= minPins) return same;
+  const r = await engineDatasheet({ op: "split_units", auto: true, min_pins: minPins, symbol }) as { symbol?: string; split?: boolean; name?: string; units?: { name: string; pins: number }[] } | null;
+  if (!r || !r.split || !r.symbol || !r.units) return same;
+  const how = undoable ? "Edit > Undo or Edit > Split into Units changes it." : "Edit > Split into Units in the Symbol Editor changes it.";
+  return { symbol: r.symbol, split: true, units: r.units, message: `${r.name || "The symbol"} was split into ${r.units.length} units (${r.units.map((u) => u.name).join(", ")}). ${how}` };
+}
 /** Whether schematic jobs can run on the engine here (the engine runs and the editor gave it the project). */
 export function schEngineUsable(): boolean { return engineEnabled() && !!S.host && !!S.host.schWorkerUrl && !!S.host.schProject; }
 /**

@@ -52,6 +52,8 @@
 #include <sch_edit_frame.h>
 #include <lib_symbol_library_manager.h>
 #include <symbol_editor/symbol_editor_settings.h>
+#include <symbol_split_units.h>
+#include <sch_commit.h>
 #include <symbol_editor/symbol_editor_tab_context.h>
 #include <paths.h>
 #include <libraries/library_manager.h>
@@ -3179,4 +3181,30 @@ bool SYMBOL_EDIT_FRAME::GetShowInvisiblePins()
 {
     // Returns the current render option for invisible pins
     return libeditconfig()->m_ShowHiddenPins;
+}
+
+
+void SYMBOL_EDIT_FRAME::AutoSplitCurrentSymbol()
+{
+    LIB_SYMBOL* symbol = GetCurSymbol();
+
+    if( !symbol )
+        return;
+
+    SYMBOL_SPLIT_RESULT split = AutoSplitSymbol( *symbol, SYMBOL_EDITOR_SETTINGS::AutoSplitThreshold() );
+
+    if( !split.symbol )
+        return;
+
+    m_toolManager->RunAction( ACTIONS::selectionClear );
+
+    SCH_COMMIT commit( this );
+    commit.Modify( symbol, GetScreen() );
+    *symbol = *split.symbol;
+    commit.Push( _( "Split into Units" ) );
+
+    RebuildSymbolUnitAndBodyStyleLists();
+    SetUnit( 1 );
+    RebuildView();
+    ShowInfoBarMsg( AutoSplitMessage( UnescapeString( symbol->GetName() ), split, true ), true );
 }

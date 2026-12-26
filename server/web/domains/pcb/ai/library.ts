@@ -4,6 +4,8 @@
 // proposal builder turns what it returns into ordinary changes.
 import { listingPrice } from "../parts/price-chip";
 import { K, ToolError } from "./design";
+import { engineDatasheet } from "../engine/bridge";
+import { nodeEngineDatasheet, nodeSchEngineAvailable } from "../engine/node";
 
 const W = window as any;
 const SCH = () => W.CollabTools && W.CollabTools.sch;
@@ -110,14 +112,39 @@ export interface VendorPart { vendor: string; vendor_id: string; mpn: string; ma
 export const vendorPart = (vendor: string, id: string): Promise<VendorPart> =>
   once(`part:${vendor}:${id}`, () => getJson(`/api/parts/part?vendor=${encodeURIComponent(vendor)}&id=${encodeURIComponent(id)}`, `${vendor} part ${id}`));
 
-/** A vendor part's symbol in sheet form (named by its library id), plus the fields a placed symbol carries. */
-export async function vendorSymbol(vendor: string, id: string): Promise<{ libId: string; node: any; fields: Record<string, string>; value: string }> {
+// ---------------------------------------------------------------- Split into Units, for the tools that add a symbol
+
+/** What split_units did to a symbol: its text (split or as it was), the units when it split, why not when it did not. */
+export interface SplitOutcome { text: string; units?: { name: string; pins: number }[]; reason?: string }
+/**
+ * The split_units argument of the MCP tools that bring a symbol in (part_from_datasheet, pin_planning symbol, vendor
+ * parts placed with apply_changes): "auto" (the default) splits by the Symbol Editor's rule, a one-unit symbol with
+ * more than 64 pins (eeschema/symbol_split_units.h AutoSplitSymbol); true always tries; false never.  `text` is a
+ * "(symbol ...)" or a whole .kicad_sym holding one symbol, and comes back in the same form.
+ */
+export async function splitUnitsFor(text: string, mode: unknown): Promise<SplitOutcome> {
+  if (mode === false || mode === "false") return { text };
+  const automatic = mode !== true && mode !== "true";
+  if (automatic && (text.match(/\(pin\s/g) || []).length <= 64) return { text };
+  const req = { op: "split_units", symbol: text, auto: automatic, min_pins: 64 };
+  const r = (nodeSchEngineAvailable() ? await nodeEngineDatasheet(req) : await engineDatasheet(req)) as { symbol?: string; split?: boolean; units?: { name: string; pins: number }[]; reason?: string; error?: string } | null;
+  if (!r) return { text, reason: "the schematic engine is not available here" };
+  if (r.error || !r.symbol || r.split === false) return { text, reason: r.error || r.reason };
+  const lib = /^\s*\(kicad_symbol_lib\b/.test(text);
+  if (!lib) return { text: r.symbol, units: r.units };
+  const at = text.indexOf("(symbol "), end = text.lastIndexOf(")");
+  return { text: text.slice(0, at) + r.symbol + "\n" + text.slice(end), units: r.units };
+}
+
+/** A vendor part's symbol in sheet form (named by its library id), plus the fields a placed symbol carries; a big one split into units (splitUnitsFor). */
+export async function vendorSymbol(vendor: string, id: string, splitUnits: unknown = "auto"): Promise<{ libId: string; node: any; fields: Record<string, string>; value: string; units?: { name: string; pins: number }[] }> {
   const part = await vendorPart(vendor, id); const sym = part.cad && part.cad.symbol;
   if (!sym) throw new ToolError(`${vendor} part ${id} has no schematic symbol; use a KiCad library symbol with its Footprint and part number fields instead.`);
-  const node = K().parse(sym.sexpr); if (!node) throw new ToolError(`${vendor} part ${id}: its symbol could not be read.`);
+  const split = await splitUnitsFor(sym.sexpr, splitUnits);
+  const node = K().parse(split.text); if (!node) throw new ToolError(`${vendor} part ${id}: its symbol could not be read.`);
   node[1] = sym.lib_id;
   const fields: Record<string, string> = Object.assign({}, part.fields, part.datasheet ? { Datasheet: part.datasheet } : {}, part.cad.footprint ? { Footprint: part.cad.footprint.fpid } : {});
-  return { libId: sym.lib_id, node, fields, value: part.value || part.mpn || sym.name };
+  return { libId: sym.lib_id, node, fields, value: part.value || part.mpn || sym.name, units: split.units };
 }
 
 // ---------------------------------------------------------------- what a part looks like, before it is placed

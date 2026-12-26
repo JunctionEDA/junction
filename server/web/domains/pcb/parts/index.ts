@@ -9,6 +9,8 @@
 import { api, type Part, type PartInfo } from "./api";
 import { placePart } from "./place";
 import { listingPrice } from "./price-chip";
+import { autoSplitSymbol } from "../engine/bridge";
+import { autoSplitPins } from "../dialogs/prefs";
 import { closeParts, isOpen, openParts, setCtxSource } from "./ui";
 import { hiddenSources, hiddenSourcesNow, onShownSourcesChanged, PART_SOURCES, VENDOR_IDS } from "../library/shown-sources";
 
@@ -87,8 +89,11 @@ function registerSource(): boolean {
       const [vendor, id] = split(item.id); const p = await api.part(vendor, id);
       const fields = { ...p.fields, ...(p.datasheet ? { Datasheet: p.datasheet } : {}) };
       if (!p.cad || (kind === "symbol" ? !p.cad.symbol : !p.cad.footprint)) throw new Error(`No ${kind} is available for ${p.mpn || id}.`);
+      // a big part comes in split into units by function (the desktop's AutoSplitSymbol)
+      const units = kind === "symbol" ? await autoSplitSymbol(p.cad.symbol!.sexpr, autoSplitPins(), false) : null;
+      if (units && units.split && lastCtx) lastCtx.toast(units.message, 8000);
       return kind === "symbol"
-        ? { libId: p.cad.symbol!.lib_id, symbol: p.cad.symbol!.sexpr, fields: { Value: p.value || p.mpn || p.cad.symbol!.name, Footprint: p.cad.footprint ? p.cad.footprint.fpid : "", ...fields } }
+        ? { libId: p.cad.symbol!.lib_id, symbol: units ? units.symbol : p.cad.symbol!.sexpr, fields: { Value: p.value || p.mpn || p.cad.symbol!.name, Footprint: p.cad.footprint ? p.cad.footprint.fpid : "", ...fields } }
         : { fpid: p.cad.footprint!.fpid, footprint: p.cad.footprint!.sexpr, fields: { Value: p.value || p.mpn || p.cad.footprint!.name, ...fields } };
     },
   });

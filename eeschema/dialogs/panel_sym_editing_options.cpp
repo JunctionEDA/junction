@@ -24,6 +24,11 @@
 #include <symbol_editor/symbol_editor_settings.h>
 #include "panel_sym_editing_options.h"
 
+#include <wx/checkbox.h>
+#include <wx/sizer.h>
+#include <wx/spinctrl.h>
+#include <wx/stattext.h>
+
 
 #define MIN_GRID 25
 
@@ -44,6 +49,32 @@ PANEL_SYM_EDITING_OPTIONS::PANEL_SYM_EDITING_OPTIONS( wxWindow* aWindow,
         m_pinPitch( aUnitsProvider, aEventSource, m_pinPitchLabel, m_pinPitchCtrl, m_pinPitchUnits )
 {
     m_widthHelpText->SetFont( KIUI::GetInfoFont( this ).Italic() );
+
+    // Junction: the automatic split (symbol_split_units.h), under the other general editing option
+    wxBoxSizer* row = new wxBoxSizer( wxHORIZONTAL );
+    m_autoSplit = new wxCheckBox( this, wxID_ANY, _( "Split imported symbols with more than" ) );
+    m_autoSplit->SetToolTip( _( "Vendor parts, imported symbols and symbols made from a datasheet or a pinout are "
+                                "redrawn as units by function (data, address, ports, power, ground) when they have "
+                                "more pins than this.  Symbols already in a library never change on their own." ) );
+    row->Add( m_autoSplit, 0, wxALIGN_CENTER_VERTICAL );
+    m_autoSplitPins = new wxSpinCtrl( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+                                      wxSP_ARROW_KEYS, 8, 2000, 64 );
+    row->Add( m_autoSplitPins, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 5 );
+    row->Add( new wxStaticText( this, wxID_ANY, _( "pins into units" ) ), 0, wxALIGN_CENTER_VERTICAL );
+
+    wxSizer* column = m_dragPinsWithEdges->GetContainingSizer();
+    int      index = 0;
+
+    for( wxSizerItem* item : column->GetChildren() )
+    {
+        index++;
+
+        if( item->GetWindow() == m_dragPinsWithEdges )
+            break;
+    }
+
+    column->Insert( index, row, 0, wxALL, 5 );
+    m_autoSplit->Bind( wxEVT_CHECKBOX, [this]( wxCommandEvent& ) { m_autoSplitPins->Enable( m_autoSplit->GetValue() ); } );
 }
 
 
@@ -57,6 +88,9 @@ void PANEL_SYM_EDITING_OPTIONS::loadSymEditorSettings( SYMBOL_EDITOR_SETTINGS* a
     m_pinPitch.SetValue( schIUScale.MilsToIU( aCfg->m_Repeat.pin_step ) );
     m_spinRepeatLabel->SetValue( aCfg->m_Repeat.label_delta );
     m_dragPinsWithEdges->SetValue( aCfg->m_dragPinsAlongWithEdges );
+    m_autoSplit->SetValue( aCfg->m_AutoSplitUnits );
+    m_autoSplitPins->SetValue( aCfg->m_AutoSplitPins );
+    m_autoSplitPins->Enable( aCfg->m_AutoSplitUnits );
 }
 
 
@@ -79,6 +113,8 @@ bool PANEL_SYM_EDITING_OPTIONS::TransferDataFromWindow()
         cfg->m_Repeat.label_delta = m_spinRepeatLabel->GetValue();
         cfg->m_Repeat.pin_step = schIUScale.IUToMils( m_pinPitch.GetIntValue() );
         cfg->m_dragPinsAlongWithEdges = m_dragPinsWithEdges->GetValue();
+        cfg->m_AutoSplitUnits = m_autoSplit->GetValue();
+        cfg->m_AutoSplitPins = m_autoSplitPins->GetValue();
 
         // Force pin_step to a grid multiple
         cfg->m_Repeat.pin_step = KiROUND( double( cfg->m_Repeat.pin_step ) / MIN_GRID ) * MIN_GRID;

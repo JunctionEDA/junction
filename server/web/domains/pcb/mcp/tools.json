@@ -1612,7 +1612,7 @@
     "name": "part_libraries",
     "title": "Part libraries",
     "write": true,
-    "description": "The saved vendor part libraries (lists of LCSC, Mouser, DigiKey and Farnell parts kept by reference; the symbol, footprint and prices are fetched when a part is used) of the person and of the project: the browser's Part Libraries tab and the desktop's Tools > Part Libraries.... list shows them; show gives one library's parts (vendor, id, MPN, stock, note), which add_symbol takes as a vendor part; export gives the URL of its KiCad zip. create, rename, share (with the project), add (a part as find_parts gives it: vendor and id), note, remove, refresh (fetch every part again) and delete (confirm: true) change them. The Library: set_visibility shows one of the person's libraries to their team or to everyone (Community; public needs confirm: true), community searches the libraries others made public, copy adds one to the person's own libraries.",
+    "description": "The saved vendor part libraries (lists of LCSC, Mouser, DigiKey and Farnell parts kept by reference; the symbol, footprint and prices are fetched when a part is used) of the person and of the project: the browser's Part Libraries tab and the desktop's Tools > Part Libraries.... list shows them; show gives one library's parts (vendor, id, MPN, stock, note), which add_symbol takes as a vendor part (part: {vendor, id}; a one-unit symbol with more than 64 pins comes split into units by function unless the edit has split_units: false); export gives the URL of its KiCad zip. create, rename, share (with the project), add (a part as find_parts gives it: vendor and id), note, remove, refresh (fetch every part again) and delete (confirm: true) change them. The Library: set_visibility shows one of the person's libraries to their team or to everyone (Community; public needs confirm: true), community searches the libraries others made public, copy adds one to the person's own libraries.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2329,7 +2329,8 @@
         "datasheet": {
           "type": "string",
           "description": "symbol: the Datasheet field."
-        }
+        },
+        "split_units": {"description": "\"auto\" (the default): a one-unit symbol with more than 64 pins is split into units by function (memory data and command/address, banks, ports, power, ground, NC), as the Symbol Editor's automatic split does; true always splits; false never. The result's units names them when it split.", "type": ["string", "boolean"]}
       },
       "required": [
         "project",
@@ -2683,7 +2684,8 @@
         "reference": { "type": "string", "description": "Reference designator prefix (default U)." },
         "description": { "type": "string", "description": "The symbol's description." },
         "footprint_name": { "type": "string", "description": "Footprint name (default KiCad library style, e.g. QFN-28-1EP_4x4mm_P0.4mm_EP2.6x2.6mm)." },
-        "library": { "type": "string", "description": "Footprint library nickname for the symbol's Footprint field (default Datasheet)." }
+        "library": { "type": "string", "description": "Footprint library nickname for the symbol's Footprint field (default Datasheet)." },
+        "split_units": {"description": "\"auto\" (the default): a one-unit symbol with more than 64 pins is split into units by function (memory data and command/address, banks, ports, power, ground, NC), as the Symbol Editor's automatic split does; true always splits; false never. The result's units names them when it split.", "type": ["string", "boolean"]}
       },
       "required": ["url"],
       "additionalProperties": false

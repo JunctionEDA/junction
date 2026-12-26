@@ -201,6 +201,12 @@ public:
 
     /// File > New Symbol from Datasheet...: the symbol (and optionally its footprint) from a datasheet PDF.
     void CreateSymbolFromDatasheet();
+
+    /**
+     * Junction: the automatic split (symbol_split_units.h) of the symbol just brought in, as one undoable edit, with
+     * an info bar saying what happened.  Nothing happens when the setting is off or the symbol is small enough.
+     */
+    void AutoSplitCurrentSymbol();
     void ExportSymbol();
 
     /**

@@ -1701,11 +1701,12 @@ bool PANEL_SYMBOL_CHOOSER::AcceptVendorPart()
     }
 
     wxString error;
+    wxString note;
     LIB_ID   id;
 
     {
         wxBusyCursor busy;
-        id = SCH_VENDOR_PARTS::Install( m_frame->Prj(), it->second, m_vendorNickname, error );
+        id = SCH_VENDOR_PARTS::Install( m_frame->Prj(), it->second, m_vendorNickname, error, &note );
     }
 
     if( !id.IsValid() )
@@ -1713,6 +1714,9 @@ bool PANEL_SYMBOL_CHOOSER::AcceptVendorPart()
         DisplayErrorMessage( this, _( "The vendor part could not be added to the project." ), error );
         return false;
     }
+
+    if( !note.IsEmpty() )
+        m_frame->ShowInfoBarMsg( note, true );
 
     m_vendorLibId = id;
 

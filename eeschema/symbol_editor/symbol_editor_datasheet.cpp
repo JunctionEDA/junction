@@ -155,6 +155,7 @@ void SYMBOL_EDIT_FRAME::CreateSymbolFromDatasheet()
         GetCanvas()->GetView()->UpdateAllItems( KIGFX::ALL );
         UpdateMsgPanel();
         OnModify();
+        AutoSplitCurrentSymbol();
         return;
     }
 
@@ -171,4 +172,5 @@ void SYMBOL_EDIT_FRAME::CreateSymbolFromDatasheet()
     m_libMgr->UpdateSymbol( symbol.get(), lib );
     SyncLibraries( false );
     LoadSymbol( name, lib, 1 );
+    AutoSplitCurrentSymbol();
 }
