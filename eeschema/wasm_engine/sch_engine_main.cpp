@@ -19,9 +19,11 @@
 
 #include <clocale>
 #include <cstdlib>
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 
 #include <wx/image.h>
@@ -61,6 +63,18 @@
 #include <wx/filename.h>
 #include <symbol_editor/symbol_editor_settings.h>
 #include <datasheet/datasheet_part.h>
+#include <eeschema_helpers.h>
+#include <netlist_exporter_spice.h>
+#include <reporter.h>
+#include <richio.h>
+#include <schematic.h>
+#include <sch_line.h>
+#include <sch_screen.h>
+#include <sch_sheet_path.h>
+#include <sch_symbol.h>
+#include <sim/sim_model_estimate.h>
+#include <sim/sim_probe.h>
+#include <base_units.h>
 #include <fstream>
 #include <sstream>
 
@@ -443,6 +457,360 @@ void startSettings()
 
     ( Kiface().*&START::start_common )( KFCTL_CLI );
 }
+
+
+std::string u8( const wxString& s )
+{
+    return std::string( s.ToUTF8() );
+}
+
+
+/// The netlist exporter's items and estimates as the host reads them: ref -> { name, pins: { pin: { net,
+/// current } } } where current names the ngspice vector of the current into that pin.
+json simItems( const NETLIST_EXPORTER_SPICE& aExporter )
+{
+    json items = json::object();
+
+    for( const SPICE_ITEM& item : aExporter.GetItems() )
+    {
+        if( !item.model || !item.model->IsEnabled() )
+            continue;
+
+        std::string name = item.model->SpiceGenerator().ItemName( item );
+        std::string lower = name;
+        std::transform( lower.begin(), lower.end(), lower.begin(), []( unsigned char c ) { return (char) std::tolower( c ); } );
+        json pins = json::object();
+        const SIM_ESTIMATE* est = aExporter.FindEstimate( wxString::FromUTF8( item.refName ) );
+
+        for( size_t i = 0; i < item.pinNumbers.size() && i < item.pinNetNames.size(); ++i )
+        {
+            json pin = { { "net", item.pinNetNames[i] } };
+            const std::string& num = item.pinNumbers[i];
+
+            if( est && est->simulated )
+            {
+                std::string v = est->CurrentVector( name, num );
+
+                if( !v.empty() )
+                    pin["current"] = v;
+            }
+            else if( item.model->GetPinCount() == 2 )
+            {
+                for( int k = 0; k < 2; ++k )
+                {
+                    if( item.model->GetPin( k ).symbolPinNumber == wxString::FromUTF8( num ) )
+                    {
+                        pin["current"] = "I(" + lower + ")";
+                        pin["sign"] = k == 0 ? 1 : -1;
+                    }
+                }
+            }
+            else
+            {
+                for( int k = 0; k < item.model->GetPinCount(); ++k )
+                {
+                    const SIM_MODEL_PIN& mp = item.model->GetPin( k );
+
+                    if( mp.symbolPinNumber == wxString::FromUTF8( num ) )
+                    {
+                        std::string pn = mp.modelPinName;
+                        std::transform( pn.begin(), pn.end(), pn.begin(), []( unsigned char c ) { return (char) std::tolower( c ); } );
+                        pin["current"] = "I(" + lower + ":" + pn + ")";
+                    }
+                }
+            }
+
+            pins[num] = pin;
+        }
+
+        json j = { { "name", name }, { "pins", pins } };
+
+        if( est )
+            j["estimated"] = true;
+
+        items[item.refName] = j;
+    }
+
+    return items;
+}
+
+
+/**
+ * The simulator's shared core (eeschema/sim): the estimated models of the parts with none, the SPICE netlist with
+ * them, and the current in every wire of a net.
+ *
+ *   { op: "estimate", input, datasheets: { ref: <power facts> }, netlist?: bool }
+ *       -> { parts: [ SIM_MODEL_ESTIMATE::ToJson + { line, currents: { pin: vector } } ], datasheets: [ { url, mpn,
+ *            footprint, pins, refs } ], netlist? }
+ *   { op: "netlist", input, estimate: bool, datasheets, sim_command: bool }
+ *       -> { netlist, items: { ref: { name, pins: { pin: { net, current, sign? } } } }, estimates: [ ... ] }
+ *   { op: "wire_currents", input, sheet: "<human path or uuid path>", net?: "...", nets?: [ ... ],
+ *     pins?: { "R1:1": A }, vectors?: { "r1#branch": A, ... }, estimate?: bool, datasheets? }
+ *       -> { segments: [ { uuid, start: [x, y], end: [x, y], net, current, dir } ], nets: { net: { unknown_pins,
+ *            off_sheet, residual } }, pins }    (mm, Y down; dir relative to start -> end)
+ */
+json simRequest( const json& aRequest )
+{
+    std::string op = aRequest.value( "op", std::string() );
+    wxString    input = str( aRequest, "input" );
+
+    if( op != "estimate" && op != "netlist" && op != "wire_currents" )
+        return { { "error", "unknown op: " + op + " (estimate, netlist, wire_currents)" } };
+
+    if( input.IsEmpty() )
+        return { { "error", "no input schematic" } };
+
+    SETTINGS_MANAGER& manager = kiRuntime();
+    wxFileName        in( input );
+    in.MakeAbsolute();
+
+    if( manager.IsProjectOpen() )
+        manager.UnloadProject( &manager.Prj(), false );
+
+    wxFileName pro( in );
+    pro.SetExt( FILEEXT::ProjectFileExtension );
+
+    if( pro.FileExists() )
+        manager.LoadProject( pro.GetFullPath(), true, true );
+
+    json out;
+
+    try
+    {
+        std::unique_ptr<SCHEMATIC> sch( EESCHEMA_HELPERS::LoadSchematic( in.GetFullPath(), true, false,
+                                                                         manager.IsProjectOpen() ? &manager.Prj() : nullptr ) );
+
+        if( !sch )
+        {
+            out = { { "error", "the schematic could not be read" } };
+        }
+        else
+        {
+            NETLIST_EXPORTER_SPICE exporter( sch.get(), &engineKiway() );
+            json                   facts = aRequest.value( "datasheets", json::object() );
+            bool                   estimate = op == "estimate" || flag( aRequest, "estimate", false );
+            unsigned               options = NETLIST_EXPORTER_SPICE::OPTION_DEFAULT_FLAGS;
+
+            if( estimate )
+                options |= NETLIST_EXPORTER_SPICE::OPTION_ESTIMATE_MODELS;
+
+            if( flag( aRequest, "sim_command", true ) )
+                options |= NETLIST_EXPORTER_SPICE::OPTION_SIM_COMMAND;
+
+            if( facts.is_object() )
+                exporter.SetDatasheetFacts( facts );
+
+            WX_STRING_REPORTER reporter;
+            STRING_FORMATTER   formatter;
+            bool               ok = exporter.DoWriteNetlist( wxEmptyString, options, formatter, reporter );
+            json               items = simItems( exporter );
+
+            out["ok"] = ok;
+
+            if( !reporter.GetMessages().IsEmpty() )
+                out["messages"] = u8( reporter.GetMessages() );
+
+            json estimates = json::array();
+
+            for( const SIM_ESTIMATE& e : exporter.GetEstimates() )
+            {
+                json j = SIM_MODEL_ESTIMATE::ToJson( e );
+
+                if( const SPICE_ITEM* item = exporter.FindItem( wxString::FromUTF8( e.ref ) ); item && e.simulated )
+                {
+                    j["line"] = item->model->SpiceGenerator().ItemLine( *item );
+                    j["item"] = item->model->SpiceGenerator().ItemName( *item );
+                    json currents = json::object();
+
+                    for( const std::string& p : e.ports )
+                        currents[p] = e.CurrentVector( j["item"].get<std::string>(), p );
+
+                    j["currents"] = currents;
+                }
+
+                estimates.push_back( j );
+            }
+
+            if( op == "estimate" )
+            {
+                // the datasheets worth reading (design_inputs.cpp's list, for the schematic's parts)
+                json sheets = json::array();
+                std::map<std::string, size_t> byUrl;
+
+                for( const SCH_SHEET_PATH& sheet : sch->Hierarchy() )
+                {
+                    for( SCH_ITEM* item : sheet.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+                    {
+                        SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+                        if( symbol->IsPower() || !SIM_MODEL_ESTIMATE::HasNoSimFields( *symbol ) )
+                            continue;
+
+                        SIM_ESTIMATE_PART part = SIM_MODEL_ESTIMATE::PartOf( *symbol, &sheet, sch->GetCurrentVariant() );
+                        std::string       url = part.datasheet;
+
+                        if( !SIM_MODEL_ESTIMATE::WantsDatasheet( SIM_MODEL_ESTIMATE::Classify( part ) )
+                            || !( url.rfind( "http", 0 ) == 0 || ( url.size() > 4 && url.substr( url.size() - 4 ) == ".pdf" ) ) )
+                        {
+                            continue;
+                        }
+
+                        if( byUrl.count( url ) )
+                        {
+                            json& refs = sheets[byUrl[url]]["refs"];
+
+                            if( std::find( refs.begin(), refs.end(), part.ref ) == refs.end() )
+                                refs.push_back( part.ref );
+
+                            continue;
+                        }
+
+                        byUrl[url] = sheets.size();
+                        sheets.push_back( { { "url", url }, { "mpn", part.mpn.empty() ? part.value : part.mpn },
+                                            { "footprint", part.footprint }, { "pins", (int) part.pins.size() },
+                                            { "refs", json::array( { part.ref } ) } } );
+                    }
+                }
+
+                out["parts"] = estimates;
+                out["datasheets"] = sheets;
+
+                if( flag( aRequest, "netlist", false ) )
+                    out["netlist"] = formatter.GetString();
+            }
+            else if( op == "netlist" )
+            {
+                out["netlist"] = formatter.GetString();
+                out["items"] = items;
+                out["estimates"] = estimates;
+            }
+            else
+            {
+                // the sheet: by its human readable path ("/", "/Power/") or its uuid path
+                wxString               want = str( aRequest, "sheet" );
+                const SCH_SHEET_PATH*  sheet = nullptr;
+                SCH_SHEET_LIST         hierarchy = sch->Hierarchy();
+
+                for( const SCH_SHEET_PATH& sp : hierarchy )
+                {
+                    if( want.IsEmpty() || sp.PathHumanReadable( false ) == want || sp.PathHumanReadable( true ) == want
+                        || sp.Path().AsString() == want )
+                    {
+                        sheet = &sp;
+                        break;
+                    }
+                }
+
+                if( !sheet )
+                {
+                    out = { { "error", "no sheet " + u8( want ) } };
+                }
+                else
+                {
+                    std::map<wxString, double> pins;
+
+                    if( aRequest.contains( "pins" ) && aRequest["pins"].is_object() )
+                    {
+                        for( const auto& [k, v] : aRequest["pins"].items() )
+                        {
+                            if( v.is_number() )
+                                pins[wxString::FromUTF8( k )] = v.get<double>();
+                        }
+                    }
+                    else if( aRequest.contains( "vectors" ) && aRequest["vectors"].is_object() )
+                    {
+                        std::map<std::string, double> vectors;
+
+                        for( const auto& [k, v] : aRequest["vectors"].items() )
+                        {
+                            if( v.is_number() )
+                                vectors[k] = v.get<double>();
+                        }
+
+                        pins = SIM_PROBE::PinCurrents( exporter, vectors );
+                    }
+
+                    std::set<wxString> nets;
+
+                    if( aRequest.contains( "net" ) && aRequest["net"].is_string() )
+                        nets.insert( str( aRequest, "net" ) );
+
+                    if( aRequest.contains( "nets" ) && aRequest["nets"].is_array() )
+                    {
+                        for( const json& n : aRequest["nets"] )
+                        {
+                            if( n.is_string() )
+                                nets.insert( wxString::FromUTF8( n.get<std::string>() ) );
+                        }
+                    }
+
+                    // no net named: every net with a wire on the sheet
+                    if( nets.empty() )
+                    {
+                        for( SCH_ITEM* item : sheet->LastScreen()->Items().OfType( SCH_LINE_T ) )
+                        {
+                            SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+                            if( line->IsWire() )
+                            {
+                                if( SCH_CONNECTION* c = line->Connection( sheet ) )
+                                    nets.insert( c->Name() );
+                            }
+                        }
+                    }
+
+                    json segments = json::array(), perNet = json::object();
+                    auto mm = []( const VECTOR2I& p )
+                    {
+                        return json::array( { schIUScale.IUTomm( p.x ), schIUScale.IUTomm( p.y ) } );
+                    };
+
+                    for( const wxString& net : nets )
+                    {
+                        SIM_PROBE_REPORT report;
+
+                        for( const SIM_WIRE_CURRENT& c : SIM_PROBE::WireCurrents( *sheet, net, pins, &report ) )
+                        {
+                            segments.push_back( { { "uuid", u8( c.wire.AsString() ) }, { "start", mm( c.start ) },
+                                                  { "end", mm( c.end ) }, { "net", u8( net ) },
+                                                  { "current", c.current }, { "dir", c.dir } } );
+                        }
+
+                        json unknown = json::array();
+
+                        for( const wxString& u : report.unknownPins )
+                            unknown.push_back( u8( u ) );
+
+                        perNet[u8( net )] = { { "unknown_pins", unknown }, { "off_sheet", report.offSheet },
+                                              { "residual", report.residual }, { "boundaries", report.boundaries } };
+                    }
+
+                    json pinsOut = json::object();
+
+                    for( const auto& [k, v] : pins )
+                        pinsOut[u8( k )] = v;
+
+                    out["segments"] = segments;
+                    out["nets"] = perNet;
+                    out["pins"] = pinsOut;
+                }
+            }
+        }
+    }
+    catch( const IO_ERROR& ioe )
+    {
+        out = { { "error", u8( ioe.What() ) } };
+    }
+    catch( const std::exception& e )
+    {
+        out = { { "error", e.what() } };
+    }
+
+    if( manager.IsProjectOpen() )
+        manager.UnloadProject( &manager.Prj(), false );
+
+    return out;
+}
 } // namespace
 
 
@@ -485,7 +853,8 @@ EMSCRIPTEN_KEEPALIVE const char* jx_version()
     json out = { { "abi", SCH_ENGINE_ABI },
                  { "kicad", std::string( GetBuildVersion().ToUTF8() ) },
                  { "jobs", jobs },
-                 { "datasheet", true } };
+                 { "datasheet", true },
+                 { "sim", true } };
     g_result = out.dump();
     return g_result.c_str();
 }
@@ -533,6 +902,19 @@ EMSCRIPTEN_KEEPALIVE const char* jx_datasheet( const char* aRequestJson )
         g_result = json( { { "error", e.what() } } ).dump();
     }
 
+    return g_result.c_str();
+}
+
+
+/// The simulator's shared core: simRequest above.
+EMSCRIPTEN_KEEPALIVE const char* jx_sim( const char* aRequestJson )
+{
+    json request = json::parse( aRequestJson ? aRequestJson : "{}", nullptr, false );
+
+    if( !request.is_object() )
+        request = json::object();
+
+    g_result = simRequest( request ).dump( -1, ' ', false, json::error_handler_t::replace );
     return g_result.c_str();
 }
 
@@ -713,6 +1095,7 @@ int main()
  *
  *   { "fn": "version" }
  *   { "fn": "job", "request": { "job": "netlist", "input": "top.kicad_sch", ... } }
+ *   { "fn": "sim", "request": { "op": "estimate", "input": "top.kicad_sch" } }
  */
 int main()
 {
@@ -739,6 +1122,8 @@ int main()
                 out = jx_job( cmd.value( "request", json::object() ).dump().c_str() );
             else if( fn == "datasheet" )
                 out = jx_datasheet( cmd.value( "request", json::object() ).dump().c_str() );
+            else if( fn == "sim" )
+                out = jx_sim( cmd.value( "request", json::object() ).dump().c_str() );
             else
                 out = "{\"error\":\"unknown fn\"}";
         }
