@@ -85,7 +85,7 @@ bool isTypical( const std::string& aSource )
 /// A pin's role on the net.
 enum class ROLE
 {
-    RAIL_OUT,   ///< a power output at a known voltage
+    RAIL_OUT,   ///< a power output (its voltage may not be known)
     PUSH_PULL,  ///< drives high and low, never lets go (an "output" pin)
     TRI_STATE,  ///< drives high, low, or lets go (bidirectional, tri-state, a GPIO)
     OPEN_DRAIN, ///< drives low or lets go
@@ -102,7 +102,7 @@ ROLE roleOf( const NET_STATE_PIN& p )
     const std::string& t = p.type;
 
     if( t == "power_out" )
-        return p.fixed.has() ? ROLE::RAIL_OUT : ROLE::OTHER;
+        return ROLE::RAIL_OUT;
 
     if( t == "power_in" )
         return ROLE::POWER_IN;
@@ -151,6 +151,7 @@ struct NODE
     std::vector<NET_STATE_PIN>         pins;   ///< with their typical figures filled in
     std::vector<ROLE>                  roles;
     std::vector<SRC>                   passive; ///< the resistors to known voltages
+    std::vector<std::string>           unknownPulls; ///< "R5 to VDD": resistors to nets whose voltage is not known
     std::vector<std::string>           notes;
     std::vector<const NET_STATE_CAP*>  caps;
 };
@@ -405,6 +406,18 @@ SRC pullSrc( const NET_STATE_PIN& p, bool aUp )
 /// What the passive network alone does: "pulled up by R4 to +3V3", "divider R1 / R2", "floating".
 std::string passiveName( const NODE& n, double v, std::string* aKind )
 {
+    if( n.passive.empty() && !n.unknownPulls.empty() )
+    {
+        // a resistor holds the net, to a net whose voltage is not known: pulled, not floating
+        *aKind = "pulled";
+        std::string list;
+
+        for( size_t i = 0; i < n.unknownPulls.size(); ++i )
+            list += ( i ? ", " : "" ) + n.unknownPulls[i];
+
+        return "Pulled by " + list + " (that voltage is not known)";
+    }
+
     if( n.passive.empty() || !std::isfinite( v ) )
     {
         *aKind = "floating";
@@ -636,6 +649,7 @@ NET_STATE_RESULT NET_STATES::Analyze( const NET_STATE_INPUT& aInput )
         {
             n.notes.push_back( r.ref + " (" + si( r.ohms, "Ohm" ) + ") goes to " + r.otherNet
                                + ", whose level depends on that net's own state: not counted here" );
+            n.unknownPulls.push_back( r.ref + " to " + r.otherNet );
             continue;
         }
 
@@ -662,22 +676,24 @@ NET_STATE_RESULT NET_STATES::Analyze( const NET_STATE_INPUT& aInput )
 
     for( size_t i = 0; i < n.pins.size(); ++i )
     {
-        if( n.roles[i] == ROLE::RAIL_OUT && !std::isfinite( railV ) )
+        if( n.roles[i] == ROLE::RAIL_OUT && !std::isfinite( railV ) && ( !railPin || n.pins[i].fixed.has() ) )
         {
-            railV = n.pins[i].fixed.value;
-            railSrc = n.pins[i].fixed.source;
+            railV = n.pins[i].fixed.has() ? n.pins[i].fixed.value : NAN;
+            railSrc = n.pins[i].fixed.has() ? n.pins[i].fixed.source : std::string( "pin type" );
             railPin = &n.pins[i];
         }
     }
 
-    if( std::isfinite( railV ) )
+    // a power output whose voltage nobody gives is still a rail: held by that output, not floating
+    if( std::isfinite( railV ) || railPin )
     {
         out.role = "rail";
         NET_STATE st;
         st.kind = "rail";
         st.voltage = railV;
-        st.name = ( std::fabs( railV ) < 1e-12 ? std::string( "Ground, 0 V" )
-                                               : "Rail at " + si( railV, "V" ) )
+        st.name = ( !std::isfinite( railV )         ? std::string( "Rail, voltage not known" )
+                    : std::fabs( railV ) < 1e-12 ? std::string( "Ground, 0 V" )
+                                                 : "Rail at " + si( railV, "V" ) )
                   + ( railPin ? " (set by " + railPin->Label() + ")" : std::string() );
         if( railSrc.rfind( "net name", 0 ) == 0 )
             st.conditions.push_back( "the voltage is read from the " + railSrc.substr( 4 ) );
