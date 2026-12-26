@@ -180,7 +180,7 @@ export function CadDock({ side, k, slots, width = 260, className }: { side: "lef
   };
   return (
     <aside className={cx("cad-dock kdock relative flex flex-col [&[hidden]]:hidden flex-none min-h-0 overflow-hidden bg-bench border-line", side === "left" ? "border-r" : "border-l", className)}
-      style={{ width: `min(${Math.round(w)}px, 34vw)` }} hidden={!any} data-side={side}>
+      style={{ width: `min(${Math.round(w)}px, 22vw)` }} hidden={!any} data-side={side}>
       <div className={cx("ksash absolute top-0 bottom-0 w-[4px] z-[3] cursor-col-resize hover:bg-line-2", side === "left" ? "right-0" : "left-0")} data-dock-sash={side} onPointerDown={down} />
       {slots.map((s) => <Slot key={slotId(s)} slot={s} k={k} first={s === firstShown} />)}
     </aside>
