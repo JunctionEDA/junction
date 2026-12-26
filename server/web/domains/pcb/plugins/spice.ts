@@ -137,7 +137,6 @@ export async function openWorker(url: string, onProgress?: (p: Progress) => void
   const src = `(${workerMain.toString()})(${sessionCode.toString()});`;
   const blob = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
   const worker = new Worker(blob, { type: "module", name: "ngspice" });
-  URL.revokeObjectURL(blob);
   let seq = 0, dead = false, killTimer = 0, haltUpTo = 0;
   /** the command lists sent and not answered yet */
   const execs = new Set<number>();
@@ -162,7 +161,8 @@ export async function openWorker(url: string, onProgress?: (p: Progress) => void
     return new Promise((ok, fail) => { waiting.set(id, { ok, fail }); worker.postMessage({ ...msg, id }); });
   };
   const tell = (msg: Record<string, unknown>): void => { if (!dead) worker.postMessage(msg); };
-  const opened = await ask({ kind: "open", url: abs });
+  // revoked once the worker answers, not before: Chromium fetches a module worker's script after the constructor returns
+  const opened = await ask({ kind: "open", url: abs }).finally(() => URL.revokeObjectURL(blob));
   const version = String(opened.version || "");
   return {
     version, get dead() { return dead; },
