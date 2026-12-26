@@ -32,6 +32,7 @@ mod error;
 mod fab_quote;
 mod fonts;
 mod git_remote;
+mod local_folder;
 mod ideas;
 mod crash_reports;
 mod email_routing;
@@ -345,6 +346,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/cad-worker.js", get(pages::cad_worker_js))
         .route("/static/dist/engine-worker.js", get(pages::engine_worker_js))
         .route("/static/dist/sch-engine-worker.js", get(pages::sch_engine_worker_js))
+        .route("/static/dist/local-git.js", get(pages::local_git_js))
         .route("/static/dist/system.js", get(pages::system_js))
         .route("/static/dist/system.js.map", get(pages::system_js_map))
         .route("/static/dist/cad-render.js", get(pages::cad_render_js))
@@ -578,6 +580,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/projects/{id}/github/settings", post(github::settings))
         .route("/api/projects/{id}/github/pull", post(github::pull))
         .route("/api/projects/{id}/git-remote", get(git_remote::get_link).put(git_remote::put_link).delete(git_remote::delete_link))
+        .route("/api/projects/{id}/local-folder/files", get(local_folder::files))
+        .route("/api/projects/{id}/local-folder/file", get(local_folder::file).put(local_folder::put_file).delete(local_folder::delete_file).layer(DefaultBodyLimit::max(http::MAX_FILE_BYTES as usize)))
         .route("/api/projects/{id}/git-remote/status", post(git_remote::status))
         .route("/api/projects/{id}/git-remote/push", post(git_remote::push))
         .route("/api/projects/{id}/git-remote/pull", post(git_remote::pull))
@@ -604,6 +608,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/parts.js", get(pages::parts_js))
         .route("/static/dist/parts.js.map", get(pages::parts_js_map))
         .route("/api/parts/vendors", get(parts::list_vendors))
+        .route("/api/parts/sources", get(parts::sources::get).put(parts::sources::put))
         .route("/api/parts/keys/{vendor}", axum::routing::put(parts::put_key).delete(parts::delete_key))
         .route("/api/parts/search", get(parts::search))
         .route("/api/parts/recent", get(parts::recent::list).post(parts::recent::add).delete(parts::recent::forget))

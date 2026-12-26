@@ -14,6 +14,7 @@ import { PropertiesPane } from "./panes/Properties";
 import { HierarchyPane } from "./panes/Hierarchy";
 import { SelectionFilterPane } from "./panes/SelectionFilter";
 import { HistoryPane, HistoryButtons } from "./panes/History";
+import { LocalGitSection } from "../../platform/localfolder/LocalGitPane";
 import { AppearancePane } from "./panes/Appearance";
 import { CollaboratorsPane } from "./panes/Collaborators";
 import { CommentsPane } from "./panes/Comments";
@@ -172,7 +173,7 @@ function paneBody(name: string): { body: ReactNode; footer?: ReactNode } | null 
     case "props": return { body: <PropertiesPane /> };
     case "hier": return { body: <HierarchyPane /> };
     case "filter": return { body: <SelectionFilterPane /> };
-    case "history": return { body: <HistoryPane />, footer: <HistoryButtons /> };
+    case "history": return { body: <><LocalGitSection /><HistoryPane /></>, footer: <HistoryButtons /> };
     case "peers": return { body: <CollaboratorsPane /> };
     case "comments": return { body: <CommentsPane /> };
     case "chat": return { body: <ChatPane /> };

@@ -51,6 +51,8 @@
 #include <collab/collab_auth.h>
 #include <collab/collab_rest.h>
 #include <collab/collab_session.h>
+#include <collab/collab_vendor_parts.h>
+#include <wx/menu.h>
 #include <confirm.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <string_utils.h>
@@ -145,7 +147,11 @@ PANEL_FOOTPRINT_CHOOSER::PANEL_FOOTPRINT_CHOOSER( PCB_BASE_FRAME* aFrame, wxTopL
 
     // The web chooser's vendor source: one group of the tree, above the libraries
     m_vendorAlive = std::make_shared<std::atomic<bool>>( true );
-    m_vendorGroup = &adapter->AddSourceGroup( _( "Vendors (LCSC, Mouser, DigiKey, Farnell)" ), wxEmptyString );
+    // named for the vendors kept in part search (right-click > Show in Search, shared with the web choosers)
+    m_vendorGroup = &adapter->AddSourceGroup( COLLAB_VENDOR_PARTS::VendorsGroupName(), wxEmptyString );
+
+    if( COLLAB_VENDOR_PARTS::HiddenSources().contains( "kicad" ) )
+        adapter->SetHiddenOrigins( { wxS( "official" ) } );
 
     // -------------------------------------------------------------------------------------
     // Construct the actual panel
@@ -227,6 +233,38 @@ PANEL_FOOTPRINT_CHOOSER::PANEL_FOOTPRINT_CHOOSER( PCB_BASE_FRAME* aFrame, wxTopL
     // With the search box empty the group lists the vendor parts placed lately
     if( m_vendorGroup )
         m_vendorGroup->m_ListedWithoutSearch = true;
+
+    // Show in Search: on the Vendors group and every library (right-click)
+    {
+        wxString server = COLLAB_SESSION::ServerUrl();
+        wxString token = COLLAB_AUTH::StoredToken( server );
+        std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+
+        if( !token.IsEmpty() )
+        {
+            m_adapter->SetLibraryMenu(
+                    []( wxMenu& aMenu )
+                    {
+                        COLLAB_VENDOR_PARTS::AppendShowInSearch( aMenu );
+                    },
+                    [this, alive, server, token]( int aId )
+                    {
+                        COLLAB_VENDOR_PARTS::PickShowInSearch( aId, this, server, token,
+                                                               [this, alive]()
+                                                               {
+                                                                   if( alive->load() )
+                                                                       applyShownSources();
+                                                               } );
+                    } );
+
+            COLLAB_VENDOR_PARTS::FetchHiddenSources( server, token,
+                                                     [this, alive]()
+                                                     {
+                                                         if( alive->load() )
+                                                             applyShownSources();
+                                                     } );
+        }
+    }
 
     // The search box may already hold the last search (else the timer lists the recent parts)
     m_vendorQuery = wxS( "\x01" );
@@ -546,6 +584,29 @@ void PANEL_FOOTPRINT_CHOOSER::OnDetailsCharHook( wxKeyEvent& e )
 
 
 // ---------------------------------------------------------------------------------- vendor parts
+
+
+void PANEL_FOOTPRINT_CHOOSER::applyShownSources()
+{
+    // KiCad's own libraries; the project's libraries stay
+    if( COLLAB_VENDOR_PARTS::HiddenSources().contains( "kicad" ) )
+        m_adapter->SetHiddenOrigins( { wxS( "official" ) } );
+    else
+        m_adapter->SetHiddenOrigins( {} );
+
+    if( m_vendorGroup )
+        m_vendorGroup->m_Name = COLLAB_VENDOR_PARTS::VendorsGroupName();
+
+    // The vendors are asked again for what is typed (or the recent parts listed again)
+    ++m_vendorGeneration;
+    m_vendorQuery = wxS( "\x01" );
+    clearVendorSelection();
+    m_vendorResults = nlohmann::json::array();
+    setVendorGroup( wxEmptyString );
+
+    if( m_vendorTimer )
+        m_vendorTimer->StartOnce( 10 );
+}
 
 
 void PANEL_FOOTPRINT_CHOOSER::onSearchText( wxCommandEvent& aEvent )

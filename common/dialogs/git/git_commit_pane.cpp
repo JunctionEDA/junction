@@ -361,6 +361,36 @@ GIT_COMMIT_PANE::GIT_COMMIT_PANE( wxWindow* aParent, EDA_BASE_FRAME* aFrame ) :
         }
     }
 
+    // A project with no repository has nothing else in the pane, so it is set up from here too.
+    m_startVcsButton = new wxButton( this, wxID_ANY, _( "Start Version Control" ) );
+    m_startVcsButton->SetToolTip( _( "Create a git repository for this project. Commits stay on this computer "
+                                     "until you add a remote, which is optional." ) );
+    m_startVcsButton->Hide();
+    m_startVcsButton->Bind( wxEVT_BUTTON,
+                            [this]( wxCommandEvent& )
+                            {
+                                if( m_startVcsHandler )
+                                    m_startVcsHandler();
+
+                                RefreshFileList();
+                            } );
+
+    if( wxSizer* column = m_emptyLabel->GetContainingSizer() )
+    {
+        wxSizerItemList& items = column->GetChildren();
+        size_t           index = 0;
+
+        for( wxSizerItem* item : items )
+        {
+            ++index;
+
+            if( item->GetWindow() == m_emptyLabel )
+                break;
+        }
+
+        column->Insert( index, m_startVcsButton, 0, wxLEFT | wxRIGHT | wxBOTTOM, 8 );
+    }
+
     // Otherwise the history is only reachable through the gear menu, where users did not find it
     m_historyLink = new wxHyperlinkCtrl( this, wxID_ANY, _( "History..." ), wxEmptyString, wxDefaultPosition,
                                          wxDefaultSize, wxHL_ALIGN_RIGHT | wxNO_BORDER );
@@ -611,6 +641,12 @@ struct GIT_COMMIT_PANE::STATUS
     std::vector<wxString>             recentMessages;
     std::pair<int, int>               lineStats{ 0, 0 };
 };
+
+
+void GIT_COMMIT_PANE::SetStartVersionControlHandler( std::function<void()> aHandler )
+{
+    m_startVcsHandler = std::move( aHandler );
+}
 
 
 void GIT_COMMIT_PANE::RefreshFileList()
@@ -1010,6 +1046,7 @@ void GIT_COMMIT_PANE::applyStatus( const STATUS& aStatus )
     }
 
     bool     hasChanges = !entries.empty();
+    bool     showStartVcs = false;
     wxString trustCommand;
 
     m_checklist->Show( hasChanges );
@@ -1052,6 +1089,12 @@ void GIT_COMMIT_PANE::applyStatus( const STATUS& aStatus )
             m_workspaceStatus = true;
             setStatusText( workspaceStatus() );
         }
+        else if( !aStatus.hasRepo && m_startVcsHandler )
+        {
+            setStatusText( _( "This project is not under version control. Start it to commit changes on this "
+                              "computer. A remote is optional." ) );
+            showStartVcs = true;
+        }
         else if( !aStatus.hasRepo )
             setStatusText( _( "This project is not under version control. To set it up, right click "
                               "the project in the project manager and choose Version Control." ) );
@@ -1075,6 +1118,7 @@ void GIT_COMMIT_PANE::applyStatus( const STATUS& aStatus )
     }
 
     showTrustCommand( trustCommand );
+    m_startVcsButton->Show( showStartVcs );
     updateWorkspaceLink();
     m_historyLink->Show( m_hasRepo && !m_inAdvancedWindow );
     m_undoCommitButton->Show( m_canAmend );
@@ -1129,6 +1173,7 @@ void GIT_COMMIT_PANE::showDisabledState()
     m_editorsDirty = false;
 
     m_shownPaths.clear();
+    m_startVcsButton->Show( false );
     m_checklist->SetEntries( {} );
     m_checklist->Show( false );
     m_changesRow->ShowItems( false );
@@ -1521,7 +1566,7 @@ void GIT_COMMIT_PANE::updateCommitButton()
         mainLabel = _( "Amend" );
         menuLabel = _( "Amend and Push" );
         mainEnabled = hasMessage && m_canAmend;
-        menuEnabled = hasMessage && m_canAmend;
+        menuEnabled = hasMessage && m_canAmend && m_hasRemote;
 
         if( !m_canAmend )
             blocked = _( "This commit can no longer be amended. Untick Amend to start a new commit." );
@@ -1532,7 +1577,7 @@ void GIT_COMMIT_PANE::updateCommitButton()
     {
         // The commit button also starts saving unsaved editor changes for review.
         mainEnabled = hasMessage && hasBranchName;
-        menuEnabled = hasMessage && hasBranchName;
+        menuEnabled = hasMessage && hasBranchName && m_hasRemote;
 
         if( !hasMessage )
             blocked = _( "Write a summary to commit." );
@@ -1573,8 +1618,8 @@ void GIT_COMMIT_PANE::updateCommitButton()
         if( !reason.IsEmpty() )
             reason += wxS( "\n" );
 
-        reason += _( "This project has no remote, so there is nothing to get changes from or push to. "
-                     "Add one from the Remotes page of the Advanced Git window." );
+        reason += _( "Commits stay on this computer. To push or get changes, add a remote on the Remotes "
+                     "page of the Advanced Git window." );
     }
 
     if( !blocked.IsEmpty() )

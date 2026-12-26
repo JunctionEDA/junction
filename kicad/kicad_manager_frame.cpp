@@ -331,6 +331,11 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
         m_auimgr.GetPane( m_historyPane ).Show();
 
     m_gitCommitPane = new GIT_COMMIT_PANE( this );
+    m_gitCommitPane->SetStartVersionControlHandler(
+            [this]()
+            {
+                m_projectTreePane->StartVersionControl();
+            } );
     m_auimgr.AddPane( m_gitCommitPane, EDA_PANE()
                                                .Palette()
                                                .Name( GitCommitPaneName() )

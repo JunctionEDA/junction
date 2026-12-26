@@ -2103,6 +2103,13 @@ static void saveAcceptedRemoteSettings( PROJECT& aProject, KIGIT_COMMON& aCommon
 }
 
 
+void PROJECT_TREE_PANE::StartVersionControl()
+{
+    wxCommandEvent dummy;
+    onGitInitializeProject( dummy );
+}
+
+
 void PROJECT_TREE_PANE::onGitInitializeProject( wxCommandEvent& aEvent )
 {
     PROJECT_TREE_ITEM* tree_data = GetItemIdData( m_TreeProject->GetRootItem() );
@@ -2147,8 +2154,9 @@ void PROJECT_TREE_PANE::onGitInitializeProject( wxCommandEvent& aEvent )
     }
 
     DIALOG_GIT_REPOSITORY dlg( topLevelParent, initHandler.GetRepo() );
-    dlg.SetTitle( _( "Set default remote" ) );
-    dlg.SetSkipButtonLabel( _( "Skip" ) );
+    // Committing works without one, so the remote is only offered here
+    dlg.SetTitle( _( "Add a Remote (Optional)" ) );
+    dlg.SetSkipButtonLabel( _( "Keep Local" ) );
 
     if( dlg.ShowModal() != wxID_OK )
         return;
