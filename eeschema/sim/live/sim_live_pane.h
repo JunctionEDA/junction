@@ -126,6 +126,7 @@ private:
 
     void onTimer( wxTimerEvent& aEvent );
     void onRunFinished();
+    void addDefaultProbes();
     void rebuildPlot();
     void updateTrace( const PROBE& aProbe );
     void setCursorIndex( int aIndex, bool aFromSlider );

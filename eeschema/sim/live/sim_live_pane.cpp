@@ -27,7 +27,15 @@
 #include <frame_type.h>
 #include <kiway.h>
 #include <netlist_exporters/netlist_exporter_spice.h>
+#include <analysis/net_states.h>
 #include <sch_edit_frame.h>
+#include <sch_label.h>
+#include <sch_line.h>
+#include <sch_symbol.h>
+#include <sch_text.h>
+#include <sch_textbox.h>
+#include <tool/tool_manager.h>
+#include <tools/sch_selection_tool.h>
 #include <sim/sim_plot_colors.h>
 #include <sim/sim_plot_tab.h>
 #include <sim/spice_value.h>
@@ -85,7 +93,42 @@ std::vector<FIELD_DEF> fieldsFor( int aAnalysis )
 }
 
 
+/// The first ".tran <step> <stop>" in the schematic's text, as { stop, step }; empty without one.
+std::vector<wxString> directiveTran( SCHEMATIC& aSch )
+{
+    for( const SCH_SHEET_PATH& sheet : aSch.Hierarchy() )
+    {
+        if( !sheet.LastScreen() )
+            continue;
+
+        for( SCH_ITEM* item : sheet.LastScreen()->Items() )
+        {
+            wxString text;
+
+            if( item->Type() == SCH_TEXT_T )
+                text = static_cast<SCH_TEXT*>( item )->GetText();
+            else if( item->Type() == SCH_TEXTBOX_T )
+                text = static_cast<SCH_TEXTBOX*>( item )->GetText();
+            else
+                continue;
+
+            for( wxString line : wxSplit( text, '\n' ) )
+            {
+                wxArrayString tok = wxSplit( line.Trim( false ).Trim(), ' ' );
+                tok.erase( std::remove( tok.begin(), tok.end(), wxString() ), tok.end() );
+
+                if( tok.size() >= 3 && tok[0].Lower() == wxS( ".tran" ) )
+                    return { tok[2], tok[1] };
+            }
+        }
+    }
+
+    return {};
+}
+
+
 constexpr int MAX_FIELDS = 5;
+constexpr int MAX_AUTO_PROBES = 6;
 constexpr int SWATCH = 16;
 
 
@@ -457,6 +500,9 @@ void SIM_LIVE_PANE::onAnalysisChanged()
     int                    an = m_analysis->GetSelection();
     std::vector<FIELD_DEF> defs = fieldsFor( an );
     auto                   stored = m_fieldValues.find( an );
+    // the schematic's own .tran is the transient default
+    std::vector<wxString>  tran = an == AN_TRAN ? directiveTran( m_frame->Schematic() )
+                                                : std::vector<wxString>();
 
     for( int i = 0; i < MAX_FIELDS; ++i )
     {
@@ -472,6 +518,8 @@ void SIM_LIVE_PANE::onAnalysisChanged()
 
             if( stored != m_fieldValues.end() && i < (int) stored->second.size() )
                 m_fieldCtrls[i]->ChangeValue( stored->second[i] );
+            else if( an == AN_TRAN && i < (int) tran.size() )
+                m_fieldCtrls[i]->ChangeValue( tran[i] );
             else
                 m_fieldCtrls[i]->ChangeValue( defs[i].def );
         }
@@ -674,6 +722,10 @@ void SIM_LIVE_PANE::onRunFinished()
         probe.signal = wxS( "onoise_spectrum" );
         AddProbe( probe );
     }
+
+    // nothing probed yet: plot what is selected, else the labelled nets, so the plot is never empty
+    if( m_probes.empty() && m_engine->GetSimType() != ST_OP )
+        addDefaultProbes();
 
     m_scrubber->SetRange( 0, std::max( 0, points - 1 ) );
     m_scrubber->Enable( points > 1 );
@@ -968,6 +1020,61 @@ void SIM_LIVE_PANE::updateTrace( const PROBE& aProbe )
     trace->SetTraceColour( aProbe.colour );
     m_plotTab->UpdateTraceStyle( trace );
     m_plotTab->SetTraceData( trace, xs, ys, 1, std::numeric_limits<size_t>::max() );
+}
+
+
+void SIM_LIVE_PANE::addDefaultProbes()
+{
+    std::vector<wxString> nets;
+    SCH_SHEET_PATH&       sheet = m_frame->GetCurrentSheet();
+
+    auto add = [&]( const SCH_ITEM* aItem, const SCH_SHEET_PATH& aSheet )
+    {
+        std::optional<wxString> net = aItem->GetConnectionName( &aSheet );
+
+        if( net && !net->IsEmpty() && !NET_STATES::IsGroundName( net->ToStdString() )
+            && std::find( nets.begin(), nets.end(), *net ) == nets.end() && nets.size() < MAX_AUTO_PROBES )
+        {
+            nets.push_back( *net );
+        }
+    };
+
+    if( SCH_SELECTION_TOOL* sel = m_frame->GetToolManager()->GetTool<SCH_SELECTION_TOOL>() )
+    {
+        for( EDA_ITEM* item : sel->GetSelection() )
+        {
+            if( item->Type() == SCH_SYMBOL_T )
+            {
+                for( SCH_PIN* pin : static_cast<SCH_SYMBOL*>( item )->GetPins( &sheet ) )
+                    add( pin, sheet );
+            }
+            else if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( item ) )
+            {
+                add( schItem, sheet );
+            }
+        }
+    }
+
+    if( nets.empty() && !m_frame->Schematic().Hierarchy().empty() )
+    {
+        SCH_SHEET_PATH top = m_frame->Schematic().Hierarchy().front(); // a copy: Hierarchy() is a temporary
+
+        for( SCH_ITEM* item : top.LastScreen()->Items() )
+        {
+            if( item->Type() == SCH_LABEL_T || item->Type() == SCH_GLOBAL_LABEL_T )
+                add( item, top );
+        }
+    }
+
+    for( const wxString& net : nets )
+    {
+        PROBE probe;
+        probe.kind = PROBE_VOLTAGE;
+        probe.net = net;
+        probe.signal = SIM_LIVE_ENGINE::NetSignal( net );
+        probe.label = wxString::Format( wxS( "V(%s)" ), UnescapeString( net ) );
+        AddProbe( probe );
+    }
 }
 
 
