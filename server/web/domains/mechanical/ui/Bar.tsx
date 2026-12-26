@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import { cx } from "../../../shared/util";
 import type { Entry, Section, Slot } from "./commands";
 import { CadIcon } from "./CadIcon";
+import { tipOnce } from "./coach";
 import { hideTip, tipHandlers, tipText } from "./Tip";
 
 export const CHECK = '<path d="M5 12.5l4.5 4.5L19 7.5"/>';
@@ -49,7 +50,7 @@ function Face({ e, size = 24 }: { e: Entry; size?: number }) {
 }
 
 /** After a mouse run of a tool that has a key, the status bar may say the key once (ui/coach.ts, when there is one). */
-function ran(e: Entry): void { e.run(); }
+function ran(e: Entry): void { e.run(); if (e.shortcut) tipOnce(e.id, { key: e.shortcut, title: e.title }); }
 
 /** Which variant a group's face shows (the one used last) and how a pick is remembered: each editor its own. */
 export interface Variants { last(key: string, entries: readonly Entry[]): Entry; remember(key: string, e: Entry): void }

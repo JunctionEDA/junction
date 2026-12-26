@@ -84,7 +84,7 @@ export function SketchDialog({ studio }: { studio: PartStudio }) {
   return (
     <DialogShell key={feature.id} className="cad-sketch-dialog" keepFold iconId="f:sketch" icon={icon} name={feature.name} type={open.isNew ? "Sketch" : "Sketch · editing"} attrs={{ "data-sketch": feature.id }}
       onAccept={() => studio.finishSketch()} onCancel={() => studio.cancelSketch()} acceptAttrs={{ "data-sketch-accept": true }} cancelAttrs={{ "data-sketch-cancel": true }}
-      acceptLabel="Finish sketch" cancelLabel="Cancel sketch"
+      acceptLabel="Finish sketch" cancelLabel="Cancel sketch" noAccept
       escCancels={false}
       acceptTip={{ title: "Finish sketch", hint: "Keep the sketch and go back to the part." }} cancelTip={{ title: "Cancel sketch", hint: open.isNew ? "Leave, and take this new sketch away again." : "Leave, and put the sketch back as it was when you opened it." }}>
       <PaneBox title="Selection">

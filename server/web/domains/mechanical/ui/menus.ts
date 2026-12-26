@@ -12,6 +12,7 @@
 //
 // The menus are asked for whenever one opens (shared/docmenus.ts), so what they say is always current.  Cmd/Ctrl+K
 // lists every entry.
+import { MENU_SEP, setMenuPath } from "./search";
 import { iconMarkup, menuItem as item } from "./menu-item";
 import type { DocMenu, DocMenuItem, DocMenuNode } from "../../../shared/docmenus";
 import { FEATURE_SECTIONS } from "../core/feature";
@@ -167,9 +168,22 @@ export function studioMenus(studio: PartStudio): DocMenu[] {
   menus.forEach((m) => walk(m.items));
   const rest = allCommands(studio).filter((e) => !placed.has(e.id) && !e.id.includes(":", 2) && !e.id.startsWith("f:") && !e.id.startsWith("view:"));
   if (rest.length) toolsMenu.push("-", ...rest.map((e) => item(e)));
+  notePaths(menus);
   return menus;
 }
 
 function panelItem(studio: PartStudio, id: string, title: string, on: boolean, why: string | null): DocMenuItem {
   return check("panel:" + id, title, on && !why, () => { if (on) setPanelOpen(id, false); else showPanel(id); void studio; }, why);
+}
+
+/** Tell the tool search where each command sits in these menus ("Insert ▸ Create"), so its rows say it. */
+function notePaths(menus: DocMenu[]): void {
+  const walk = (items: DocMenuNode[], path: string[]) => {
+    for (const n of items) {
+      if (n === "-") continue;
+      if (n.kind === "sub") walk(n.items, [...path, n.title]);
+      else setMenuPath(n.id, path.join(MENU_SEP));
+    }
+  };
+  for (const m of menus) walk(m.items, [m.title]);
 }

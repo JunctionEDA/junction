@@ -17,6 +17,7 @@ import { cx } from "../../../shared/util";
 import { setDocMenus, type DocMenuProvider } from "../../../shared/docmenus";
 import type { PanelDefinition } from "../core/tool";
 import { FeatureDialog } from "./FeatureDialog";
+import { SelectionProperties } from "./SelectionProperties";
 import { useStudio } from "./hooks";
 import { CadDock, type DockSlot, type PaneDef } from "./Dock";
 import { dockFolded, frontOf, groupOfPanel, panelOpen, PROPERTIES, propertiesOpen, setFrontPanel, setPanelOpen, usePanels } from "./panels";
@@ -38,16 +39,6 @@ export const BARE = "appearance-none bg-transparent border-0 m-0 p-0 text-inheri
 
 const byOrder = (a: PanelDefinition, b: PanelDefinition) => (a.order ?? 1e6) - (b.order ?? 1e6);
 
-/**
- * What the Properties pane shows when no feature or sketch is being edited.  Worker "panel" adds
- * ui/SelectionProperties.tsx (KiCad's Properties pane for what is selected); until it is in this tree, a note.
- * TODO(SelectionProperties): mount <SelectionProperties studio={studio} /> here.
- */
-function NothingEdited({ studio }: { studio: PartStudio }) {
-  const n = useStudio(studio, (s) => s.selection.length);
-  return <p className="m-0 px-2 py-1.5 text-sm text-ink-2" data-properties-empty>{n ? `${n} selected. Start a feature from the tools on the right, or double-click a feature to edit it.` : "No objects selected"}</p>;
-}
-
 /** The Properties pane's body: the open feature's or sketch's fields, docked (DESIGN.md §3.3), or what is selected. */
 function Properties({ studio }: { studio: PartStudio }) {
   const editing = useStudio(studio, (s) => !!s.editing || !!s.sketch || awaitsPlane(s));
@@ -56,7 +47,7 @@ function Properties({ studio }: { studio: PartStudio }) {
     <div className="cad-props flex flex-col min-h-full [&_.cad-dialog]:static [&_.cad-dialog]:w-auto [&_.cad-dialog]:max-h-none [&_.cad-dialog]:shadow-none [&_.cad-dialog]:border-0 [&_.cad-dialog]:rounded-none [&_.cad-dialog]:bg-paper [&_.cad-sketch-dialog]:static [&_.cad-sketch-dialog]:w-auto [&_.cad-sketch-dialog]:max-h-none [&_.cad-sketch-dialog]:shadow-none [&_.cad-sketch-dialog]:border-0 [&_.cad-sketch-dialog]:rounded-none [&_.cad-sketch-dialog]:bg-paper [&_[data-dialog-title]]:cursor-default [&_[data-dialog-title]]:rounded-none" data-properties>
       <FeatureDialog studio={studio} />
       <SketchDialog studio={studio} />
-      {editing ? null : <NothingEdited studio={studio} />}
+      {editing ? null : <SelectionProperties studio={studio} />}
     </div>
   );
 }
@@ -99,8 +90,6 @@ function Stage({ studio, canvasHost, children }: { studio: PartStudio; canvasHos
   return (
     <div ref={stage} className="cad-stage relative flex-1 min-w-0 min-h-0 overflow-hidden" data-sketching={sketch || undefined}>
       {children}
-      {/* DESIGN.md §3.7: in a sketch the viewport has a 2px accent frame, where the eyes are */}
-      {sketch ? <div className="cad-sketch-frame absolute inset-0 z-[6] pointer-events-none border-2 border-accent" aria-hidden="true" /> : null}
     </div>
   );
 }

@@ -21,6 +21,7 @@ import { SelectionControl } from "./SelectionControl";
 import { lengthFactor } from "../document/units";
 import { featureDef as defOf } from "./studio";
 import { CELL } from "./Bar";
+import { useCoachTip } from "./coach-overlay";
 
 /** How the sketch stands, in a few words, and the tone that says it. */
 export function standing(s: EditorState): { text: string; detail: string; tone: "ok" | "free" | "bad" | "wait" } {
@@ -126,6 +127,7 @@ export function StatusBar({ studio }: { studio: PartStudio }) {
   const features = useStudio(studio, (s) => s.features);
   const editingName = useStudio(studio, (s) => s.editing?.draft.name || null);
   useStudio(studio, (s) => s.sketch?.tool); useStudio(studio, (s) => s.editing?.draft.featureType); useStudio(studio, (s) => s.ui);
+  const coach = useCoachTip();
   const tip = useStudio(studio, (s) => (typeof s.ui?.statusTip === "string" ? s.ui.statusTip : null));
   const share = kernel.state === "working" && progress.total > 1 ? Math.min(1, (progress.index + 1) / progress.total) : null;
   const timeline = usePref("timeline");
@@ -142,6 +144,7 @@ export function StatusBar({ studio }: { studio: PartStudio }) {
   else if (waiting) text = "Select a plane or a planar face for the new sketch.";
   else if (empty) text = "Choose Sketch to start a part.";
   else if (tip) text = tip;
+  else if (coach) text = coach.text;
   const kinds = field ? studio.pickFilter() : picking ? ["plane", "face", "datum"] : null;
   return (
     <footer className="cad-status flex items-stretch h-6 min-w-0 overflow-hidden bg-bench border-t border-line text-xs font-mono font-normal leading-[normal] text-ink-2 tabular-nums select-none" aria-label="Part studio status">

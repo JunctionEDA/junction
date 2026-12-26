@@ -34,6 +34,8 @@ export interface ShellProps {
   cancelTip: { title: string; shortcut?: string; hint?: string };
   /** the words on the buttons: "Accept" and "Cancel" when not given */
   acceptLabel?: string;
+  /** no Accept in the foot: the view's one primary is elsewhere (a sketch's Finish sketch is on the top bar) */
+  noAccept?: boolean;
   cancelLabel?: string;
   /** buttons in the head, before the fold chevron (a preview toggle) */
   extra?: ReactNode;
@@ -97,7 +99,7 @@ export function DialogShell(p: ShellProps) {
       <footer className={cx("flex flex-none items-center gap-2 px-2 py-1.5 border-t border-line bg-bench", shut && "hidden")} data-pane-foot>
         <button type="button" className="btn sm" {...p.cancelAttrs} {...tipHandlers(p.cancelTip)} onClick={p.onCancel}>{p.cancelLabel || "Cancel"}</button>
         <span className="flex-1 min-w-0 truncate text-xs text-ink-3 text-center">{p.footNote}</span>
-        <button type="submit" className={cx("btn sm primary", why && "opacity-50")} aria-disabled={why ? true : undefined} {...p.acceptAttrs} {...tipHandlers({ ...p.acceptTip, hint: why || p.acceptTip.hint })}>{p.acceptLabel || "Accept"}</button>
+        {p.noAccept ? null : <button type="submit" className={cx("btn sm primary", why && "opacity-50")} aria-disabled={why ? true : undefined} {...p.acceptAttrs} {...tipHandlers({ ...p.acceptTip, hint: why || p.acceptTip.hint })}>{p.acceptLabel || "Accept"}</button>}
       </footer>
     </form>
   );
