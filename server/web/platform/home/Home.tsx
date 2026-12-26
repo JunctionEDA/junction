@@ -16,6 +16,7 @@ import { IdeasPage } from "./IdeasPage";
 import { LibraryPage } from "./LibraryPage";
 import { MoveToTeam, TeamsPage } from "./TeamsPage";
 import { FirstProject } from "../onboarding/FirstProject";
+import { LocalFoldersList, OpenLocalFolderButton } from "../localfolder/LocalFolders";
 import { miniBoard, startGuidedProject } from "../onboarding/state";
 import { ago, Avatar, Confirm, copyText, Ic, layerOpen, Menu, Modal, PHONE, toast, toastError, useMedia, type MenuAt, type MenuEntry } from "./ui";
 
@@ -494,9 +495,12 @@ function Projects({ me, tick, onUpload, onGuided, onJoin, onShare }: { me: User;
           <button type="button" className={"hp-iconbtn" + (loading ? " spin" : "")} title="Refresh" aria-label="Refresh" onClick={reload}><Ic name="refresh" /></button></div>
         <div className="hp-head-acts">
           <button type="button" className="btn" onClick={onJoin}><Ic name="link" />Join with link</button>
+          <OpenLocalFolderButton />
           <button type="button" className="btn primary" onClick={onUpload}><Ic name="plus" />New project</button>
         </div>
       </header>
+
+      <LocalFoldersList known={list ? new Set(list.map((p) => p.projectId)) : null} />
 
       {list && !empty ? (
         <div className="hp-tools">

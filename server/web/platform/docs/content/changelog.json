@@ -3,7 +3,8 @@
     "id": "2026-12-26",
     "date": "2026-12-26",
     "items": [
-      { "title": "Version control without a remote", "summary": "A project with no git remote commits, branches and shows history from the Version Control panel like any other. A project not under version control yet gets a Start Version Control button in the panel, and the remote it offers is optional. Commit and Push is off until a remote is added. Desktop." }
+      { "title": "Version control without a remote", "summary": "A project with no git remote commits, branches and shows history from the Version Control panel like any other. A project not under version control yet gets a Start Version Control button in the panel, and the remote it offers is optional. Commit and Push is off until a remote is added. Desktop." },
+      { "title": "Open a local folder in the browser", "summary": "Open Local Folder on the Projects page opens a KiCad project from a folder on your computer in Chrome or Edge and saves back into it. The Version Control panel commits, branches and shows the history of the folder's own git repository, with no remote needed.", "doc": "collaboration/local-folders" }
     ]
   },
   {

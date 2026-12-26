@@ -657,3 +657,13 @@ body:has(.hp-scrim) .hp-toasts, body:has(.hp-menu-scrim.sheet) .hp-toasts { bott
 .lb-table th { color: var(--ink-2); font-weight: 500; }
 .lb-table small { display: block; color: var(--ink-2); }
 @media (max-width: 640px) { .lb-grid { grid-template-columns: 1fr 1fr; gap: 8px; } .lb-pic { height: 110px; } .lb-big { height: 260px; } }
+
+/* Local folders (web/platform/localfolder/LocalFolders.tsx): the folders on this computer that projects are kept in step with */
+.hp-local { margin: 0 0 16px; border: 1px solid var(--line); border-radius: var(--r-2); background: var(--panel); }
+.hp-local h2 { margin: 0; padding: 7px 10px; font-size: 12px; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--line); }
+.hp-local ul { list-style: none; margin: 0; padding: 0; }
+.hp-local li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-top: 1px solid var(--line-soft, var(--line)); }
+.hp-local li:first-child { border-top: 0; }
+.hp-local-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-local-note { color: var(--ink-3); font-size: 12px; flex: 1; }
+.hp-local-acts { display: flex; align-items: center; gap: 4px; }
