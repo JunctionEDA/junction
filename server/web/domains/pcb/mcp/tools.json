@@ -2349,7 +2349,7 @@
       "properties": {
         "project": {
           "type": "string",
-          "description": "Project id or exact name (with library)."
+          "description": "Project id or exact name: the project whose library (or session) the split runs in."
         },
         "library": {
           "type": "string",
@@ -2380,6 +2380,7 @@
           "description": "With library: write the split symbol back into the library."
         }
       },
+      "required": ["project"],
       "additionalProperties": false
     }
   },

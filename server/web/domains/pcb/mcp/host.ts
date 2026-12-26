@@ -84,6 +84,7 @@ declare const process: any;
 declare function require(name: string): any;
 
 const W = globalThis as any;
+library.useDatasheetEngine((r) => nodeEngineDatasheet(r));
 const K = (): any => W.KiCadCanvas;
 
 interface Project { projectId: string; name: string; role: string; docs: DocEntry[] }

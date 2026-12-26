@@ -137,10 +137,10 @@ function pinsOf(text) {
     const multi = call({ symbol: big.symbol, auto: true });
     assert.equal(multi.split, false); assert.match(multi.reason || "", /several units/);
     assert.deepEqual(pinsOf(multi.symbol).map((p) => p.unit), pinsOf(big.symbol).map((p) => p.unit));
-    // a refusal (one kind of pin) keeps the original
-    const same = Array.from({ length: 80 }, (_, k) => ({ number: String(k + 1), name: `X${k}`, type: "passive" }));
-    const refused = call({ symbol: symbol("SAME80", same), auto: true });
-    assert.equal(refused.split, false); assert.equal(refused.error, undefined); assert.equal(pinsOf(refused.symbol).length, 80);
+    // a refusal (an alternate body style) keeps the original
+    const deMorgan = symbol("DM80", mixed(80)).replace(' (symbol "DM80_1_1"', ' (symbol "DM80_1_2" (rectangle (start -7.62 2.54) (end 7.62 -10.16) (stroke (width 0.254) (type default)) (fill (type background))))\n (symbol "DM80_1_1"');
+    const refused = call({ symbol: deMorgan, auto: true });
+    assert.equal(refused.split, false, JSON.stringify(refused).slice(0, 200)); assert.equal(refused.error, undefined); assert.match(refused.reason || "", /body style/); assert.equal(pinsOf(refused.symbol).length, 80);
     // the threshold is the preference's
     assert.equal(call({ symbol: symbol("AT65", mixed(65)), auto: true, min_pins: 100 }).split, false);
     assert.equal(call({ symbol: symbol("AT65", mixed(65)), auto: true, min_pins: 0 }).split, false);
@@ -148,7 +148,7 @@ function pinsOf(text) {
 
   test("every unit's top lines up and the fields clear every unit's pins", () => {
     const r = call({ symbol: symbol("LPDDR4_TEST", src) });
-    const ref = /\(property "Reference" "[^"]*" \(at ([-\d.]+) ([-\d.]+)/.exec(r.symbol), val = /\(property "Value" "[^"]*" \(at ([-\d.]+) ([-\d.]+)/.exec(r.symbol);
+    const ref = /\(property\s+"Reference"\s+"[^"]*"\s*\(at ([-\d.]+) ([-\d.]+)/.exec(r.symbol), val = /\(property\s+"Value"\s+"[^"]*"\s*\(at ([-\d.]+) ([-\d.]+)/.exec(r.symbol);
     const pins = pinsOf(r.symbol);
     const ys = pins.map((p) => p.y);
     assert.ok(+ref[2] > Math.max(...ys), `Reference at ${ref[2]} is not above the pins (top pin ${Math.max(...ys)})`);

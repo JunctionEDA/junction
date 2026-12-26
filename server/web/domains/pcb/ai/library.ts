@@ -5,7 +5,6 @@
 import { listingPrice } from "../parts/price-chip";
 import { K, ToolError } from "./design";
 import { engineDatasheet } from "../engine/bridge";
-import { nodeEngineDatasheet, nodeSchEngineAvailable } from "../engine/node";
 
 const W = window as any;
 const SCH = () => W.CollabTools && W.CollabTools.sch;
@@ -122,12 +121,16 @@ export interface SplitOutcome { text: string; units?: { name: string; pins: numb
  * more than 64 pins (eeschema/symbol_split_units.h AutoSplitSymbol); true always tries; false never.  `text` is a
  * "(symbol ...)" or a whole .kicad_sym holding one symbol, and comes back in the same form.
  */
+/** The schematic engine's jx_datasheet: the page's worker here; the MCP host gives its own (engine/node.ts). */
+let datasheet: (request: Record<string, unknown>) => Promise<Record<string, unknown> | null> = (r) => engineDatasheet(r);
+export function useDatasheetEngine(f: typeof datasheet): void { datasheet = f; }
+
 export async function splitUnitsFor(text: string, mode: unknown): Promise<SplitOutcome> {
   if (mode === false || mode === "false") return { text };
   const automatic = mode !== true && mode !== "true";
   if (automatic && (text.match(/\(pin\s/g) || []).length <= 64) return { text };
   const req = { op: "split_units", symbol: text, auto: automatic, min_pins: 64 };
-  const r = (nodeSchEngineAvailable() ? await nodeEngineDatasheet(req) : await engineDatasheet(req)) as { symbol?: string; split?: boolean; units?: { name: string; pins: number }[]; reason?: string; error?: string } | null;
+  const r = (await datasheet(req)) as { symbol?: string; split?: boolean; units?: { name: string; pins: number }[]; reason?: string; error?: string } | null;
   if (!r) return { text, reason: "the schematic engine is not available here" };
   if (r.error || !r.symbol || r.split === false) return { text, reason: r.error || r.reason };
   const lib = /^\s*\(kicad_symbol_lib\b/.test(text);
