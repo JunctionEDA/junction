@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const SERVER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STATIC = path.join(SERVER, 'static');
+const REAL = process.env.REAL_ENGINE === '1';   // REAL_ENGINE=1: the rebuilt schematic engine's own jx_sim, no stand-in
 const OUT = process.env.OUT || '/mnt/project-files/sim-modernize/web';
 fs.mkdirSync(OUT, { recursive: true });
 let pass = 0, fail = 0;
@@ -100,6 +101,7 @@ async function http(route) {
     return route.fulfill({ status: 200, contentType: TYPES[path.extname(f)] || 'application/octet-stream', body: fs.readFileSync(f) });
   }
   if (p === `/p/${PID}/edit` || p === `/p/${PID}`) return route.fulfill({ status: 200, contentType: 'text/html', body: appPage() });
+  if (p === `/api/projects/${PID}/engine-files`) { const files = {}; for (const d of DOCS) files[d.path] = d.text; return json(route, { root: (DOCS.find((d) => d.path.endsWith('.kicad_sch')) || {}).path || null, files }); }   // src/kicad_jobs.rs engine_files
   if (p === '/api/me') return json(route, ME);
   if (p === '/api/ws-ticket') return json(route, { token: 'ticket' });
   if (p === `/api/projects/${PID}/info`) return json(route, INFO);
@@ -161,10 +163,10 @@ function FAKE_ENGINE(wires, pinsAt) {
 const browser = await chromium.launch();
 async function openEditor(scheme) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme });
-  await context.route('**/*', http);
+  await context.route((u) => u.protocol !== 'blob:', http);   // not blob: (the ngspice worker's script): a routed blob: fetch fails once spice.ts has revoked it
   await context.routeWebSocket(/\/ws$/, ws);
   await context.addInitScript(([theme]) => { try { localStorage.setItem('kui.tutorial.done', '1'); localStorage.setItem('kui.theme', theme); localStorage.setItem('kui.dock.sch', JSON.stringify({ bottom: 300, panes: {} })); } catch { /* none */ } }, [scheme]);
-  await context.addInitScript(`(${FAKE_ENGINE.toString()})(${JSON.stringify(WIRES)}, ${JSON.stringify(PINS)})`);
+  if (!REAL) await context.addInitScript(`(${FAKE_ENGINE.toString()})(${JSON.stringify(WIRES)}, ${JSON.stringify(PINS)})`);
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log('pageerror:', e.message));
   await page.goto(`${BASE}/p/${PID}/edit?doc=${SCH}`);
@@ -197,7 +199,7 @@ for (const scheme of ['light', 'dark']) {
   check(`${scheme}: the schematic's .tran fills the strip`, await page.evaluate(() => window.__simLive.form.type) === 'TRAN');
   await shot(page, `${scheme}-01-pane-open`);
 
-  if (scheme === 'light') {
+  if (scheme === 'light' && !REAL) {
     // ---- without the engine's jx_sim: voltages and pin currents only
     await run(page);
     let s = await L(page);
@@ -213,7 +215,7 @@ for (const scheme of ['light', 'dark']) {
   }
 
   // ---- with the engine stand-in
-  await page.evaluate(() => window.__junctionSimEngine(window.__fakeSimEngine));
+  if (!REAL) await page.evaluate(() => window.__junctionSimEngine(window.__fakeSimEngine));
   await page.evaluate(() => { const s = window.__simLive; s.probes = []; s.engine = null; });
   await run(page);
   let s = await L(page);
