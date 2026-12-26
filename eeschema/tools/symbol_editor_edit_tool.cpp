@@ -47,6 +47,7 @@
 #include <dialogs/dialog_field_properties.h>
 #include <dialogs/dialog_lib_symbol_properties.h>
 #include <dialogs/dialog_lib_edit_pin_table.h>
+#include <symbol_editor/dialog_split_symbol_units.h>
 #include <dialogs/dialog_update_symbol_fields.h>
 #include <view/view_controls.h>
 #include <view/view.h>
@@ -1099,6 +1100,37 @@ int SYMBOL_EDITOR_EDIT_TOOL::EditSymbolPinMaps( const TOOL_EVENT& aEvent )
 }
 
 
+int SYMBOL_EDITOR_EDIT_TOOL::SplitIntoUnits( const TOOL_EVENT& aEvent )
+{
+    LIB_SYMBOL* symbol = m_frame->GetCurSymbol();
+
+    if( !symbol )
+        return 0;
+
+    DIALOG_SPLIT_SYMBOL_UNITS dlg( m_frame, symbol );
+
+    if( dlg.ShowModal() != wxID_OK )
+        return 0;
+
+    std::unique_ptr<LIB_SYMBOL> split = dlg.TakeSymbol();
+
+    if( !split )
+        return 0;
+
+    m_toolMgr->RunAction( ACTIONS::selectionClear );
+
+    SCH_COMMIT commit( m_frame );
+    commit.Modify( symbol, m_frame->GetScreen() );
+    *symbol = *split;
+    commit.Push( _( "Split into Units" ) );
+
+    m_frame->RebuildSymbolUnitAndBodyStyleLists();
+    m_frame->SetUnit( 1 );
+    m_frame->RebuildView();
+    return 0;
+}
+
+
 int SYMBOL_EDITOR_EDIT_TOOL::PinTable( const TOOL_EVENT& aEvent )
 {
     SCH_COMMIT  commit( m_frame );
@@ -1860,6 +1892,7 @@ void SYMBOL_EDITOR_EDIT_TOOL::setTransitions()
     Go( &SYMBOL_EDITOR_EDIT_TOOL::Properties,         SCH_ACTIONS::symbolProperties.MakeEvent() );
     Go( &SYMBOL_EDITOR_EDIT_TOOL::EditSymbolPinMaps,  SCH_ACTIONS::editSymbolPinMaps.MakeEvent() );
     Go( &SYMBOL_EDITOR_EDIT_TOOL::PinTable,           SCH_ACTIONS::pinTable.MakeEvent() );
+    Go( &SYMBOL_EDITOR_EDIT_TOOL::SplitIntoUnits,     SCH_ACTIONS::splitSymbolIntoUnits.MakeEvent() );
     Go( &SYMBOL_EDITOR_EDIT_TOOL::ConvertStackedPins, SCH_ACTIONS::convertStackedPins.MakeEvent() );
     Go( &SYMBOL_EDITOR_EDIT_TOOL::ExplodeStackedPin,  SCH_ACTIONS::explodeStackedPin.MakeEvent() );
     Go( &SYMBOL_EDITOR_EDIT_TOOL::UpdateSymbolFields, SCH_ACTIONS::updateSymbolFields.MakeEvent() );

@@ -2231,6 +2231,45 @@ async function pinPlanningTool(req: Request): Promise<Reply> {
 }
 
 /**
+ * split_symbol_units: the Symbol Editor's Edit > Split into Units (eeschema/symbol_split_units.cpp) on the schematic
+ * engine here.  A big symbol (memory, FPGA, big MCU) is redrawn as units by function: memory data and command/address
+ * per channel, FPGA banks, GPIO ports, buses, control, then power, ground and the unconnected pins.  Every pin keeps
+ * its number, name, type, shape and alternates (the engine checks that before it answers).  With apply: true the
+ * symbol is put back into its project symbol library.
+ */
+async function splitSymbolUnitsTool(req: Request): Promise<Reply> {
+  const a = req.args || {};
+  if (!nodeSchEngineAvailable()) throw new ToolError("Split into Units runs on KiCad's schematic engine, which is not available on this server.");
+  const lib = typeof a.library === "string" ? a.library.trim() : ""; const name = typeof a.name === "string" ? a.name.trim() : "";
+  let text = typeof a.symbol === "string" ? a.symbol : "";
+  let have: DocEntry | null = null; let libText = ""; let old: string | null = null;
+  const p = lib ? needProject(req) : null;
+  const read = async (d: DocEntry) => { const r = await W.fetch(`/api/docs/${d.docId}/content?v=${Date.now()}`); if (!r.ok) throw new ToolError(`${d.path} could not be read (${r.status}).`); return r.text(); };
+  if (lib) {
+    if (!name) throw new ToolError("name is the symbol to split (its name in the library).");
+    const tableDoc = p!.docs.find((d) => d.path === "sym-lib-table"); const rows = tableDoc ? parseLibTable(await read(tableDoc)) : [];
+    const row = rows.find((r) => r.nickname === lib);
+    if (row && !row.uri.startsWith("${KIPRJMOD}/")) throw new ToolError(`${lib} is not one of the project's own libraries.`);
+    const path = row ? row.uri.slice(12) : `${lib}.kicad_sym`;
+    have = p!.docs.find((d) => d.path === path) || null; if (!have) throw new ToolError(`The project has no symbol library ${lib} (${path}).`);
+    libText = await read(have); old = symbolBlock(libText, name);
+    if (!old) throw new ToolError(`${lib} has no symbol ${name}.`);
+    const v = /\(version\s+(\d+)\)/.exec(libText);
+    text = `(kicad_symbol_lib (version ${v ? v[1] : "20241209"}) (generator "junction")\n${old}\n)\n`;
+  }
+  if (!text.trim()) throw new ToolError("Give library and name (a symbol of a project library), or symbol (the symbol's or library's text).");
+  const out: any = await nodeEngineDatasheet({ op: "split_units", symbol: text, name: lib ? name : (name || undefined), max_pins: typeof a.max_pins === "number" ? a.max_pins : 64, stack_power: a.stack_power === true });
+  if (!out) throw new ToolError("The schematic engine did not start.");
+  if (out.error) throw new ToolError(String(out.error));
+  const result: Record<string, unknown> = { name: out.name, units: (out.units || []).map((u: any) => ({ unit: u.unit, name: u.name, pins: u.pins, numbers: a.list_pins === true ? u.numbers : undefined })), pins_checked: out.verified === true, notes: out.notes && out.notes.length ? out.notes : undefined };
+  if (!lib || a.apply !== true) return { result: { ...result, symbol: lib ? undefined : out.symbol, note: lib ? "Nothing was changed: call again with apply: true to put the split symbol in the library." : "Put the symbol text into a library (or pass library and name with apply: true)." } };
+  needWrite(req, p!);
+  const next = libText.replace(old!, String(out.symbol).trim());
+  if (!(await writeTextDocument(conn, have!.docId, next, "Split into Units"))) throw new ToolError(`${have!.path} could not be written.`);
+  return { result: { ...result, id: `${lib}:${name}`, document: have!.path, applied: true, note: "Placed copies of this symbol in schematics keep their old drawing until they are updated from the library; then place the other units." } };
+}
+
+/**
  * import_gerbers: Gerber and drill files (and an IPC-D-356 netlist) into a new board of the project, as File > Import >
  * Gerber Files does (editor/pcbdialogs/gerber-import.ts): the server's kicad-cli gerber convert pcb
  * (gerbview/gerber_to_board.cpp) finds the layers, rebuilds the copper and gives it its nets.
@@ -3507,6 +3546,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   design_assertions: designAssertionsTool,
   footprint_libraries: footprintLibrariesTool,
   pin_planning: pinPlanningTool,
+  split_symbol_units: splitSymbolUnitsTool,
   import_gerbers: importGerbersTool,
   git_sync: gitSyncTool,
   teams: teamsTool,

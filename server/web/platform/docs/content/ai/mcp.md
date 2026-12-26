@@ -50,7 +50,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `get_constraints`, `set_constraints` | Board rules, constraint manager, clearance matrix |
 | `find_parts`, `get_library_part`, `get_bom` | Library and vendor parts (and, with `recent: true`, the vendor parts you placed lately; `show_in_search` turns vendors and KiCad libraries on or off in part search), BOM with prices and checks |
 | `find_datasheets`, `read_datasheet`, `view_datasheet`, `read_document` | Datasheets and documents |
-| `footprint_wizard`, `part_from_datasheet`, `design_blocks` | Generate footprints; symbol and footprint from a datasheet; reuse blocks: search the [Library](/docs/design/library), add, save with board layout, share |
+| `footprint_wizard`, `part_from_datasheet`, `split_symbol_units`, `design_blocks` | Generate footprints; symbol and footprint from a datasheet; [split a big symbol into units](/docs/design/split-into-units); reuse blocks: search the [Library](/docs/design/library), add, save with board layout, share |
 | `enclosure_from_board` | A case fitted to the board (standoffs, connector openings) as a plan, STEP or STL |
 | `plan_routes` | Route Planner: the order to route the open connections, each one's corridor, what blocks them, congested places and probe lines (nothing is laid) |
 | `main_paths` | Main Path View: connections between the main devices with small parts folded away, or the supply rails and what they feed |

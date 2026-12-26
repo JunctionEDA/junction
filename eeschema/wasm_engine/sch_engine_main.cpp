@@ -60,6 +60,7 @@
 #include <sexpr/sexpr_parser.h>
 #include <wx/filename.h>
 #include <symbol_editor/symbol_editor_settings.h>
+#include <symbol_split_units.h>
 #include <datasheet/datasheet_part.h>
 #include <fstream>
 #include <sstream>
@@ -504,7 +505,8 @@ EMSCRIPTEN_KEEPALIVE const char* jx_version()
 /**
  * The Symbol and Footprint from Datasheet wizard (common/datasheet/datasheet_part.h): { op: "read", pdf: "<file>" }
  * reads a datasheet, { op: "build", ... } makes the symbol and the footprint, { op: "ipc", id, values } builds one
- * IPC-7351B footprint wizard.
+ * IPC-7351B footprint wizard.  { op: "split_units", symbol, name?, max_pins?, stack_power? } is the Symbol Editor's
+ * Edit > Split into Units (symbol_split_units.h) on a symbol's text.
  */
 EMSCRIPTEN_KEEPALIVE const char* jx_datasheet( const char* aRequestJson )
 {
@@ -512,6 +514,20 @@ EMSCRIPTEN_KEEPALIVE const char* jx_datasheet( const char* aRequestJson )
 
     if( !request.is_object() )
         request = json::object();
+
+    if( request.value( "op", std::string() ) == "split_units" )
+    {
+        try
+        {
+            g_result = SplitSymbolUnitsJson( request.dump() );
+        }
+        catch( const std::exception& e )
+        {
+            g_result = json( { { "error", e.what() } } ).dump();
+        }
+
+        return g_result.c_str();
+    }
 
     std::string bytes;
     std::string pdf = request.value( "pdf", std::string() );
