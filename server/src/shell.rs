@@ -478,7 +478,9 @@ pub async fn files(
         .map(|r| {
             let (snap_at, op_at): (At, At) = (r.get("snap_at"), r.get("op_at"));
             // whichever is later: the last edit, or the last file stored whole
-            let by_op = matches!((op_at, snap_at), (Some(o), Some(s)) if o >= s) || (op_at.is_some() && snap_at.is_none());
+            // (a snapshot with no uploader is the server's own copy of the ops, not a change: the last op stands)
+            let snap_by: Option<String> = r.get("snap_login");
+            let by_op = op_at.is_some() && (snap_by.is_none() || matches!((op_at, snap_at), (Some(o), Some(s)) if o >= s) || snap_at.is_none());
             let (at, login, name): (At, Option<String>, Option<String>) =
                 if by_op { (op_at, r.get("op_login"), r.get("op_name")) } else { (snap_at, r.get("snap_login"), r.get("snap_name")) };
             json!({

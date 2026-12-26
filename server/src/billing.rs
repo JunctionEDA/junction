@@ -11,6 +11,10 @@
 //! - `KC_STRIPE_PRICE_YEAR`      price id of Team, per editor per year ($240)
 //! - `KC_STRIPE_PRICE_CREDITS`   price id of a 1,000-credit pack ($10), optional
 //! - `KC_STRIPE_API`             API base, for tests (default https://api.stripe.com)
+//! - `KC_STRIPE_MANAGED`         `1` sells through Stripe Managed Payments (Stripe is the merchant of
+//!                               record and files sales tax, VAT and GST).  Checkout then sends
+//!                               `managed_payments[enabled]` and leaves out the tax and customer-update
+//!                               fields Stripe controls itself.  Each product needs an eligible tax code.
 //!
 //! Endpoints:
 //! - `GET  /api/billing/me` — my own plan, credits and limits
@@ -56,6 +60,24 @@ fn free_storage() -> i64 {
 
 pub fn enabled() -> bool {
     std::env::var("KC_BILLING").map(|v| v == "1").unwrap_or(false)
+}
+
+/// Stripe Managed Payments (KC_STRIPE_MANAGED=1): Stripe works out and files the tax, so Checkout
+/// must not ask for automatic tax, tax IDs or customer updates.
+fn managed() -> bool {
+    std::env::var("KC_STRIPE_MANAGED").map(|v| v == "1").unwrap_or(false)
+}
+
+/// The tax fields of a Checkout Session: Stripe Tax on our own account, or Managed Payments.
+fn tax_fields(form: &mut Vec<(String, String)>, subscription: bool) {
+    if managed() {
+        form.push(kv("managed_payments[enabled]", "true"));
+    } else {
+        form.push(kv("automatic_tax[enabled]", "true"));
+        if subscription {
+            form.push(kv("tax_id_collection[enabled]", "true"));
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -505,20 +527,22 @@ pub async fn checkout(State(state): State<AppState>, AuthUser(user): AuthUser, P
         kv("subscription_data[metadata][team_id]", id),
         kv("metadata[team_id]", id),
         kv("allow_promotion_codes", "true"),
-        kv("automatic_tax[enabled]", "true"),
         kv("billing_address_collection", "required"),
-        kv("tax_id_collection[enabled]", "true"),
         kv("success_url", format!("{page}?billing=done")),
         kv("cancel_url", format!("{page}?billing=cancelled")),
     ];
+    tax_fields(&mut form, true);
     if !had_one {
         form.push(kv("subscription_data[trial_period_days]", TRIAL_DAYS));
     }
     match customer_of(&state.pool, id).await? {
         Some(c) => {
             form.push(kv("customer", c));
-            form.push(kv("customer_update[address]", "auto"));
-            form.push(kv("customer_update[name]", "auto"));
+            // Managed Payments updates the customer's name and address itself.
+            if !managed() {
+                form.push(kv("customer_update[address]", "auto"));
+                form.push(kv("customer_update[name]", "auto"));
+            }
         }
         None => {
             if let Some(e) = &user.email {
@@ -558,10 +582,10 @@ pub async fn buy_credits(State(state): State<AppState>, AuthUser(user): AuthUser
         kv("client_reference_id", id),
         kv("metadata[team_id]", id),
         kv("metadata[credit_packs]", b.packs),
-        kv("automatic_tax[enabled]", "true"),
         kv("success_url", format!("{page}?billing=credits")),
         kv("cancel_url", format!("{page}?billing=cancelled")),
     ];
+    tax_fields(&mut form, false);
     if let Some(c) = customer_of(&state.pool, id).await? {
         form.push(kv("customer", c));
     }
