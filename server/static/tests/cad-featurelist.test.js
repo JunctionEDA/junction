@@ -283,3 +283,21 @@ test("a command being typed filters nothing yet, and offers what it could become
   assert.equal(S.withCommand(":er", "errors"), ":errors ");
   assert.equal(S.FILTER_COMMANDS.length, 10);
 });
+
+// ---------------------------------------------------------------- the key parameter after a row's name
+const KP = load("domains/mechanical/ui/featurelist/keyparam.ts");
+test("a row's key parameter: the number that says most about the feature, in the document's units", () => {
+  const depth = { key: "depth", label: "Depth", kind: "number", unit: "mm", visible: (p) => p.endType !== "through" };
+  const schema = [{ key: "operation", label: "Result", kind: "enum", options: [] }, { key: "x", label: "Offset", kind: "number", unit: "mm" }, depth];
+  assert.equal(KP.keyParam("extrude", { depth: 16, x: 0 }, schema), "16 mm");
+  assert.equal(KP.keyParam("extrude", { depth: 25.4, x: 0 }, schema, { length: "in", angle: "deg", places: 3 }), "1 in", "in the document's length unit");
+  assert.equal(KP.keyParam("extrude", { endType: "through", depth: 16, x: 0 }, schema), null, "a hidden field is not shown, nor an offset of 0");
+  const fillet = [{ key: "measure", kind: "enum", label: "", options: [] }, { key: "radius", label: "Radius", kind: "number", unit: "mm" }, { key: "width", label: "Width", kind: "number", unit: "mm" }];
+  assert.equal(KP.keyParam("fillet", { radius: 3, width: 1.5 }, fillet), "r 3");
+  assert.equal(KP.keyParam("fillet", { measure: "width", radius: 3, width: 1.5 }, fillet), "1.5 mm", "a fillet measured by its width");
+  assert.equal(KP.keyParam("hole", { diameter: 5 }, [{ key: "diameter", label: "Diameter", kind: "number", unit: "mm" }]), "⌀ 5");
+  assert.equal(KP.keyParam("linear-pattern", { count: 4, spacing: 10 }, [{ key: "spacing", label: "Spacing", kind: "number", unit: "mm" }, { key: "count", label: "Count", kind: "number", unit: "none" }]), "× 4");
+  assert.equal(KP.keyParam("revolve", { angle: 90 }, [{ key: "angle", label: "Angle", kind: "number", unit: "deg" }]), "90°");
+  assert.equal(KP.keyParam("board-reference", { z: 2 }, [{ key: "z", label: "Height", kind: "number", unit: "mm" }]), null, "a board's numbers are where it is, not what it is");
+  assert.equal(KP.keyParam("sketch", {}, []), null);
+});

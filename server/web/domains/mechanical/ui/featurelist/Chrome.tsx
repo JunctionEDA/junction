@@ -13,7 +13,9 @@ import { featureDef, type PartStudio } from "../studio";
 import { hideTip, tipHandlers } from "../Tip";
 import { CHECK, CROSS, SEARCH } from "../Toolbar";
 import { FILTER_COMMANDS, completions, parseFilter, withCommand } from "./filter";
-import { filterText, regenTimes, setListFilter } from "./model";
+import { filterText, readShowTimes, regenTimes, setListFilter, setShowTimes } from "./model";
+import { CadIcon } from "../CadIcon";
+import { PaneButton } from "./tree";
 
 export const FILTER = '<path d="M4 5.5h16l-6 7.5v5.5l-4 1.5v-7z"/>';
 export const FOLDER = '<path class="f" d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.6l2 2.5h8.4A1.5 1.5 0 0 1 21 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.6l2 2.5h8.4A1.5 1.5 0 0 1 21 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>';
@@ -26,7 +28,6 @@ export const CHEVRON = '<path d="M9 6l6 6-6 6"/>';
 const UP = '<path d="M12 19V5M6 11l6-6 6 6"/>';
 const DOWN = '<path d="M12 5v14M6 13l6 6 6-6"/>';
 
-const ICON_BTN = "btn sm ghost flex-none p-0 w-7 h-7 min-h-0 justify-center text-ink-2";
 
 /** A menu at a point of the screen, kept inside the window whatever its height. */
 export function MenuBox({ x, y, className, attrs, children }: { x: number; y: number; className?: string; attrs?: { [k: string]: string }; children: ReactNode }) {
@@ -37,7 +38,7 @@ export function MenuBox({ x, y, className, attrs, children }: { x: number; y: nu
     setAt({ left: Math.max(4, Math.min(x, window.innerWidth - el.offsetWidth - 6)), top: Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 6)) });
   }, [x, y]);
   return (
-    <div ref={box} className={cx("fixed z-[50] min-w-52 max-h-[90vh] overflow-y-auto py-1 rounded-md border border-line bg-panel shadow-panel text-base", className)} style={at} role="menu" {...attrs}
+    <div ref={box} className={cx("fixed z-[50] min-w-[180px] max-h-[90vh] overflow-y-auto py-1 rounded-md border border-line bg-panel shadow-panel text-sm text-ink select-none", className)} style={at} role="menu" {...attrs}
       onPointerDown={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
       {children}
     </div>
@@ -88,6 +89,7 @@ export function ListHeader(p: HeaderProps) {
   const { studio } = p;
   const text = useStudio(studio, () => filterText(studio));
   const paused = useStudio(studio, (s) => !!s.pause);
+  const showTimes = useStudio(studio, () => readShowTimes(studio));
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const q = parseFilter(text);
@@ -100,22 +102,22 @@ export function ListHeader(p: HeaderProps) {
   }, [open]);
   const choose = (id: (typeof FILTER_COMMANDS)[number]["id"] | null) => { setListFilter(studio, withCommand(text, id)); setOpen(false); input.current?.focus(); };
   return (
-    <div className="flex flex-none flex-col gap-1 px-2 py-1.5 border-b border-line bg-paper sticky top-0 z-[2]" data-list-header>
+    <div className="flex flex-none flex-col gap-0.5 px-1 pt-1 pb-0.5 border-b border-line bg-bench sticky top-0 z-[2]" data-list-header>
       <div className="relative flex items-center gap-1.5">
-        <label className="flex flex-1 min-w-0 items-center gap-1 h-7 pl-0.5 pr-1 rounded-sm border border-line-2 bg-panel text-ink-3 focus-within:border-blue focus-within:outline focus-within:outline-1 focus-within:outline-blue" data-feature-filter-box>
-          <button type="button" className={cx("btn sm ghost flex-none p-0 w-6 h-6 min-h-0 justify-center", q.command ? "text-accent" : "text-ink-2")} aria-haspopup="menu" aria-expanded={open} aria-label="Filter by…" data-filter-menu
+        <label className="flex flex-1 min-w-0 items-center gap-0.5 h-6 pl-0.5 pr-1 rounded-sm border border-line-2 bg-panel text-ink-3 focus-within:border-blue focus-within:outline focus-within:outline-1 focus-within:outline-blue" data-feature-filter-box>
+          <button type="button" className={cx("appearance-none bg-transparent border border-transparent m-0 p-0 flex-none grid place-items-center w-5 h-5 cursor-pointer hover:border-accent hover:bg-tb-hover", q.command ? "text-accent" : "text-ink-2")} aria-haspopup="menu" aria-expanded={open} aria-label="Filter by…" data-filter-menu
             {...tipHandlers({ title: "Filter", hint: "Search by name, type, part, folder, variable; show only errors, suppressed or hidden things." })}
             onPointerDown={(ev) => { hideTip(); ev.stopPropagation(); }} onClick={(ev) => { ev.preventDefault(); hideTip(); setOpen(!open); }} onPointerEnter={open ? undefined : tipHandlers({ title: "Filter", hint: "Search by name, type, part, folder, variable; show only errors, suppressed or hidden things." }).onPointerEnter}>
-            <Glyph svg={FILTER} size={14} />
+            <CadIcon id="ui:filter" size={16} fallback={FILTER} />
           </button>
-          <input ref={input} className="appearance-none flex-1 min-w-0 h-full p-0 bg-transparent border-0 outline-none text-base text-ink [font-family:inherit] placeholder:text-ink-3" type="search" placeholder="Filter features…" aria-label="Filter the features and parts by name or type; a colon starts a command" value={text} data-feature-filter
+          <input ref={input} className="appearance-none flex-1 min-w-0 h-full p-0 bg-transparent border-0 outline-none text-sm text-ink [font-family:inherit] placeholder:text-ink-3" type="search" placeholder="Filter features…" aria-label="Filter the features and parts by name or type; a colon starts a command" value={text} data-feature-filter
             onChange={(ev) => setListFilter(studio, ev.target.value)}
             onKeyDown={(ev) => {
               if (ev.key === "Escape") { if (open) setOpen(false); else setListFilter(studio, ""); ev.stopPropagation(); }
               // Tab or Enter on a half-typed command finishes it
               else if ((ev.key === "Tab" || ev.key === "Enter") && q.partial !== null && offered.length) { choose(offered[0].id); ev.preventDefault(); ev.stopPropagation(); }
             }} />
-          {text ? <span className="flex-none text-xs mono text-ink-2" data-filter-count>{p.shown}/{p.total}</span> : <Glyph svg={SEARCH} size={14} />}
+          {text ? <span className="flex-none text-xs mono text-ink-2" data-filter-count>{p.shown}/{p.total}</span> : <CadIcon id="ui:search" size={14} fallback={SEARCH} />}
         </label>
         {offered.length ? (
           <div className="absolute left-0 right-0 top-full mt-0.5 z-[3] py-1 rounded-md border border-line bg-panel shadow-panel text-base" role="menu" data-filter-options onPointerDown={(ev) => ev.stopPropagation()}>
@@ -128,27 +130,21 @@ export function ListHeader(p: HeaderProps) {
           </div>
         ) : null}
       </div>
-      <div className="flex items-center gap-0.5 h-7 -mx-0.5">
-        <span className="flex-none pl-1 pr-1.5 mono text-sm text-ink-2" data-feature-count {...tipHandlers({ title: `${p.total} feature${p.total === 1 ? "" : "s"}`, hint: p.below > 0 ? `${p.below} below the rollback bar.` : undefined })}>{text && q.partial === null ? `${p.shown}/${p.total}` : p.total}</span>
+      <div className="flex items-center gap-0 h-[22px]">
+        <span className="flex-none pl-1 pr-1.5 mono text-xs text-ink-2" data-feature-count {...tipHandlers({ title: `${p.total} feature${p.total === 1 ? "" : "s"}`, hint: p.below > 0 ? `${p.below} below the rollback bar.` : undefined })}>{text && q.partial === null ? `${p.shown}/${p.total}` : p.total}</span>
         {p.errors ? (
-          <button type="button" className="pill err cursor-pointer" data-error-badge={p.errors} aria-label={`${p.errors} feature${p.errors === 1 ? "" : "s"} failed. Show ${p.errors === 1 ? "it" : "them"}.`}
+          <button type="button" className="appearance-none bg-transparent border border-transparent m-0 px-0.5 flex-none flex items-center gap-0.5 h-5 mono text-xs text-err cursor-pointer hover:border-accent hover:bg-tb-hover" data-error-badge={p.errors} aria-label={`${p.errors} feature${p.errors === 1 ? "" : "s"} failed. Show ${p.errors === 1 ? "it" : "them"}.`}
             {...tipHandlers({ title: `${p.errors} feature${p.errors === 1 ? "" : "s"} failed`, hint: `${p.warnings ? `${p.warnings} more left a note. ` : ""}Click to show only the failed ones.` })} onClick={() => setListFilter(studio, q.command === "errors" ? "" : ":errors ")}>
-            <Glyph svg={ERROR} size={13} />{p.errors}
+            <CadIcon id="ui:error" size={14} fallback={ERROR} />{p.errors} failed
           </button>
         ) : null}
         <span className="flex-1" />
-        <button type="button" className={ICON_BTN} disabled={!p.canEdit || !p.selected} data-new-folder aria-label="Add the selection to a new folder"
-          {...tipHandlers({ title: "New folder", hint: "Group the selected features in a folder.", why: !p.canEdit ? "View-only access" : !p.selected ? "Select the features to put in it first" : null })} onClick={p.onNewFolder}>
-          <Glyph svg={FOLDER_ADD} size={16} />
-        </button>
-        <button type="button" className={cx(ICON_BTN, paused && "bg-sel text-ink")} disabled={!p.canEdit && !paused} aria-pressed={paused} data-regen-pause aria-label={paused ? "Regenerate and stop pausing" : "Pause regeneration"}
-          {...tipHandlers({ title: paused ? "Regeneration is paused" : "Pause regeneration", hint: paused ? "Click to regenerate and go on as usual." : "Make several edits without waiting for the model to rebuild after each.", why: !p.canEdit && !paused ? "View-only access" : null })}
-          onClick={() => (paused ? studio.resumeRegen() : studio.pauseRegen())}>
-          <Glyph svg={PAUSE} size={16} />
-        </button>
-        <button type="button" className={ICON_BTN} data-regen-times aria-label="Show regeneration times" {...tipHandlers({ title: "Regeneration times", hint: "How long each feature takes to rebuild." })} onClick={p.onTimes}>
-          <Glyph svg={CLOCK} size={16} />
-        </button>
+        <PaneButton icon="ui:folder-add" fallback={FOLDER_ADD} label="Add the selection to a new folder" disabled={!p.canEdit || !p.selected} attrs={{ "data-new-folder": true }}
+          tip={{ title: "New folder", hint: "Group the selected features in a folder.", why: !p.canEdit ? "View-only access" : !p.selected ? "Select the features to put in it first" : null }} onClick={p.onNewFolder} />
+        <PaneButton icon="ui:pause" fallback={PAUSE} on={paused} disabled={!p.canEdit && !paused} attrs={{ "data-regen-pause": true }} label={paused ? "Regenerate and stop pausing" : "Pause regeneration"}
+          tip={{ title: paused ? "Regeneration is paused" : "Pause regeneration", hint: paused ? "Click to regenerate and go on as usual." : "Make several edits without waiting for the model to rebuild after each.", why: !p.canEdit && !paused ? "View-only access" : null }}
+          onClick={() => (paused ? studio.resumeRegen() : studio.pauseRegen())} />
+        <PaneButton icon="ui:regen-times" fallback={CLOCK} on={showTimes || undefined} attrs={{ "data-regen-times": true }} label="Show regeneration times" tip={{ title: "Regeneration times", hint: "How long each feature takes to rebuild." }} onClick={p.onTimes} />
       </div>
     </div>
   );
@@ -223,7 +219,7 @@ export function DependenciesDialog({ studio, of, uses, usedBy, at, onClose }: { 
   const row = (f: FeatureItem, kind: "parent" | "child" | "this") => (
     <button type="button" key={f.id} className={cx("appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-default flex w-full items-center gap-2 h-7 px-1.5 rounded-sm text-left", kind === "this" ? "bg-sel font-medium cursor-default" : "hover:bg-sel-soft")} data-dep-row={kind} data-dep-id={f.id}
       onPointerEnter={() => studio.setHoverFeature(f.id)} onPointerLeave={() => studio.setHoverFeature(null)} onClick={() => studio.selectFeature(f.id)}>
-      <Glyph svg={featureDef(f.featureType)?.icon} size={16} /><span className="flex-1 truncate">{f.name}</span>
+      <CadIcon id={`f:${f.featureType}`} size={16} fallback={featureDef(f.featureType)?.icon} /><span className="flex-1 truncate">{f.name}</span>
     </button>
   );
   const arrow = (svg: string, title: string, hint: string, n: number) => (
@@ -248,10 +244,12 @@ export function RegenTimesDialog({ studio, at, onClose }: { studio: PartStudio; 
   const reports = useStudio(studio, (s) => s.reports);
   const canEdit = useStudio(studio, (s) => s.canEdit);
   const times = useStudio(studio, () => regenTimes(studio));
+  const showTimes = useStudio(studio, () => readShowTimes(studio));
   const known = features.filter((f) => typeof times[f.id] === "number");
   const total = known.reduce((sum, f) => sum + times[f.id], 0), most = Math.max(1, ...known.map((f) => times[f.id]));
   return (
     <Popup title="Regeneration times" icon={CLOCK} at={at} width={340} onClose={onClose} attrs={{ "data-regen-times-dialog": "" }}>
+      <label className="flex items-center gap-1.5 mb-1.5 text-sm" data-regen-times-in-list><input type="checkbox" className="m-0 accent-blue" checked={showTimes} onChange={(ev) => setShowTimes(studio, ev.target.checked)} />Show the times in the feature list</label>
       <p className="note m-0 mb-1.5" data-regen-total={Math.round(total)}>{known.length ? <>The whole part studio: <b className="text-ink">{ms(total)}</b>. Suppress what is slow and not needed just now.</> : "Nothing has been built yet."}</p>
       <div className="flex flex-col" role="list">
         {features.map((f) => {
@@ -259,7 +257,7 @@ export function RegenTimesDialog({ studio, at, onClose }: { studio: PartStudio; 
           return (
             <div key={f.id} role="listitem" className={cx("group flex items-center gap-2 h-7 px-1 rounded-sm hover:bg-sel-soft", (off || state === "rolled-back") && "text-ink-3")} data-time-row={f.id} data-ms={typeof t === "number" ? t : undefined}
               onPointerEnter={() => studio.setHoverFeature(f.id)} onPointerLeave={() => studio.setHoverFeature(null)} onClick={() => studio.selectFeature(f.id)}>
-              <Glyph svg={featureDef(f.featureType)?.icon} size={16} />
+              <CadIcon id={`f:${f.featureType}`} size={16} fallback={featureDef(f.featureType)?.icon} />
               <span className={cx("flex-none w-28 truncate", off && "line-through")}>{f.name}</span>
               <span className="flex-1 h-1.5 rounded-full bg-line overflow-hidden"><span className="block h-full rounded-full bg-accent" style={{ width: typeof t === "number" && !off ? `${Math.max(2, (t / most) * 100)}%` : 0 }} /></span>
               <span className="flex-none w-14 text-right mono text-sm">{off ? "off" : typeof t === "number" ? ms(t) : "–"}</span>

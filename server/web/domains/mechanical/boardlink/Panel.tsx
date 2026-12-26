@@ -16,6 +16,7 @@ import { ShownBoards } from "../board/ShownBoards";
 import { featuresOf, nextName, orderAt, type FeatureItem } from "../document/format";
 import { addedChange } from "../../../shared/itemdoc/itemdoc";
 import { featureDef } from "../ui/studio";
+import { CELL_INPUT, RowIcon, StateDot } from "../panels/_grid";
 
 const BOARD_FEATURE = "board-reference";
 
@@ -76,9 +77,9 @@ function Num({ value, onCommit, label, unit = "mm", name }: { value: number; onC
   useEffect(() => { setText(String(value)); }, [value]);
   const commit = () => { const v = Number(text); if (text.trim() !== "" && Number.isFinite(v)) { if (v !== value) onCommit(v); } else setText(String(value)); };
   return (
-    <label className="grid grid-cols-[minmax(0,1fr)_64px_18px] items-center gap-1.5 min-h-6" title={label}>
-      <span className="text-ink-2 truncate">{label}</span>
-      <input className="input mono min-w-0 w-full" inputMode="decimal" value={text} data-field={name} aria-label={label}
+    <label className="grid grid-cols-[minmax(0,42%)_minmax(0,1fr)_24px] items-center h-[21px] -mx-2 border-b border-line-soft" title={label}>
+      <span className="pl-[18px] pr-1 truncate leading-[20px] border-r border-line-soft">{label}</span>
+      <input className={CELL_INPUT} inputMode="decimal" value={text} data-field={name} aria-label={label}
         onChange={(ev) => setText(ev.target.value)} onBlur={commit} onKeyDown={(ev) => { if (ev.key === "Enter") { commit(); (ev.target as HTMLInputElement).blur(); } ev.stopPropagation(); }} />
       <span className="text-ink-3 font-mono text-xs">{unit}</span>
     </label>
@@ -102,8 +103,9 @@ function DriveRow({ studio, link, drive, canEdit }: { studio: PartStudio; link: 
   else if (solved && solved.kind === "holes") summary = `${solved.holes.length} hole${solved.holes.length === 1 ? "" : "s"}`;
   else if (solved && solved.kind === "keepout") summary = limitText(solved);
   return (
-    <div className="flex flex-col gap-1 px-2 py-1.5 border-t border-line" data-drive={drive.id} data-drive-kind={drive.kind} data-drive-state={error ? "error" : solved ? "ok" : "pending"}>
-      <div className="flex items-center gap-1.5">
+    <div className="flex flex-col gap-1 px-2 pb-1.5" data-drive={drive.id} data-drive-kind={drive.kind} data-drive-state={error ? "error" : solved ? "ok" : "pending"}>
+      <div className="flex items-center gap-1 h-[22px] -mx-2 pl-1 pr-1 bg-bench border-y border-line">
+        <StateDot tone={error ? "warn" : solved ? "ok" : "off"} />
         <span className="flex-1 font-semibold truncate" title={drive.name}>{drive.name}</span>
         <button type="button" className="btn sm ghost" title="Show what this is taken from" data-act="show" onClick={() => showSource(studio, drive.source)}>{sourceText(studio, drive.source)}</button>
         {canEdit ? <button type="button" className="btn sm ghost px-1" title="Stop driving this. What it made on the board stays there, unlocked." data-act="remove" onClick={() => commit(removeDrive(studio.doc!, link.id, drive.id))}>×</button> : null}
@@ -181,12 +183,14 @@ export function BoardLinkPanel({ studio }: { studio: PartStudio }) {
   return (
     <div className="flex flex-col text-sm" data-boardlink={link ? link.id : ""} data-solving={driverStatus.solving || undefined} data-writes={driverStatus.writes}>
       <ShownBoards studio={studio} />
-      <div className="px-2 pt-1.5 text-2xs uppercase tracking-wide text-ink-3 mono border-t border-line">Driven by this model</div>
-      <div className="flex items-center gap-1.5 px-2 py-1.5">
+      <div className="flex items-center gap-1 h-[20px] pl-1 pr-1 bg-bench border-y border-line font-semibold select-none" data-section="driven">
+        <RowIcon id="f:board-cutout" /><span className="flex-1 truncate">Driven by this model</span>
+      </div>
+      <div className="flex items-center gap-1.5 px-2 py-1">
         {boards.length > 1
           ? <Select className="input flex-1 min-w-0" value={boardId} label="Board" onChange={(v) => setBoardId(v)} options={boards.map((b) => ({ value: b.docId, label: baseName(b.path) }))} />
           : <span className="flex-1 truncate font-semibold">{baseName(boards[0].path)}</span>}
-        <button type="button" className="btn sm" data-act="open-board" title="Open the board" onClick={openBoard}>Open</button>
+        <button type="button" className="btn sm" data-act="open-board" title={link ? "Open the board at what this model drives" : "Open the board"} onClick={openBoard}>Open</button>
       </div>
       {probe ? (
         <p className="callout err mx-2 mb-1.5 mt-0 flex items-start gap-1.5" role="status" data-probe>
@@ -195,11 +199,11 @@ export function BoardLinkPanel({ studio }: { studio: PartStudio }) {
         </p>
       ) : null}
       {!link ? (
-        <div className="flex flex-col gap-1.5 px-2 pb-2">
+        <div className="flex flex-col gap-1.5 px-2 pb-2 text-ink-2">
           {shown.length
-            ? <p className="note m-0">Not driven by this part studio. Linking lets the model drive the board’s outline, holes and keep-outs; the board stays where {shown[0].name} puts it.</p>
-            : <p className="note m-0">Not driven by this part studio. Linking places the board on a plane of the model; the selection is used when it names one.</p>}
-          {canEdit ? <button type="button" className="btn sm primary self-start" data-act="link" onClick={() => commit(shown.length ? addLink(newId(), boardId, shown[0].params.plane as unknown as PlaneRef, shown[0].id) : addLink(newId(), boardId, plane || { kind: "plane", plane: "top" }))}>Link this board</button> : null}
+            ? <p className="m-0 leading-snug">Link the board to let this model drive its outline, holes and keep-outs. It stays where {shown[0].name} puts it.</p>
+            : <p className="m-0 leading-snug">Link the board to place it on a plane of the model (the selected one, if any) and drive it from here.</p>}
+          {canEdit ? <button type="button" className="btn sm self-start" data-act="link" onClick={() => commit(shown.length ? addLink(newId(), boardId, shown[0].params.plane as unknown as PlaneRef, shown[0].id) : addLink(newId(), boardId, plane || { kind: "plane", plane: "top" }))}>Link this board</button> : null}
         </div>
       ) : (
         <>
