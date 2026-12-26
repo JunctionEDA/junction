@@ -317,7 +317,7 @@ try {
 
   // ---------------------------------------------------------------- Group: the channel and the tab move as one
   await page.click('[data-instance=Channel]');
-  await page.click('[data-instance=Tab]', { modifiers: ['Control'] });
+  await page.click('[data-instance=Tab]', { modifiers: ['ControlOrMeta'] });
   const dofBefore = await asm(page, () => window.JunctionAssembly.getState().dof);
   await canvas(page);
   await page.keyboard.press('g');

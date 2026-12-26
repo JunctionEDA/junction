@@ -384,7 +384,7 @@ export function pickFields(rows: any[], fields: unknown, what: string, sometimes
   if (fields === undefined || fields === null) return rows;
   if (!Array.isArray(fields) || !fields.length || !fields.every((f) => typeof f === "string")) throw new McpToolError(`fields is a list of the keys to keep of each ${what}, for example ["name", "status"].`);
   // `sometimes`: keys a row has only when there is something to say (a feature's message), so asking for one is never wrong
-  const known = new Set<string>(sometimes); for (const r of rows) for (const k of Object.keys(r)) known.add(k);
+  const known = new Set<string>(); for (const r of rows) for (const k of Object.keys(r)) known.add(k); for (const k of sometimes) known.add(k);
   const odd = (fields as string[]).filter((f) => rows.length && !known.has(f));
   if (odd.length) throw new McpToolError(`A ${what} has no ${odd.map((f) => `"${f}"`).join(", ")}. Its keys are: ${Array.from(known).join(", ")}.`);
   const keep = new Set<string>(["name", ...(fields as string[])]);

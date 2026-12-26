@@ -154,7 +154,7 @@ try {
   let s = await app(alice);
   check('it opens on the Home tab', s.docId === 'home' && /doc=home/.test(alice.url()) && (await tabs(alice)).join() === '>Home', `${alice.url()} ${await tabs(alice)}`);
   check('it holds no schematic and no board: only the project\'s own document', s.all.length === 1 && s.all[0].type === 'project_shell', JSON.stringify(s.all.map((d) => d.path)));
-  check('Home says how to start: a card each for a PCB, a part studio and an assembly', (await alice.$$eval('[data-home-create=cards] [data-create]', (els) => els.map((e) => e.dataset.create))).join() === 'pcb,part_studio,assembly');
+  check('Home says how to start: a card each for a PCB, a system, a harness, a part studio and an assembly', (await alice.$$eval('[data-home-create=cards] [data-create]', (els) => els.map((e) => e.dataset.create))).join() === 'pcb,system,harness,part_studio,assembly');
   check('the Home tab cannot be closed, renamed or deleted (it has no menu)', await alice.evaluate(() => { const h = document.querySelector('#doctabs [data-doc-tab=home]'); h.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); return !document.querySelector('.hp-menu'); }));
   await shot(alice, '02-home-empty');
 
@@ -169,7 +169,7 @@ try {
 
   await alice.click('[data-doc-add]');
   await shot(alice, '04-add-menu');
-  check('"+" offers a PCB, a part studio, an assembly, a folder and files', (await alice.$$eval('[role=menu] [data-add]', (els) => els.map((e) => e.dataset.add))).join() === 'pcb,part_studio,assembly,folder,import,import-folder');
+  check('"+" offers a PCB, a system, a harness, a part studio, an assembly, a folder and files', (await alice.$$eval('[role=menu] [data-add]', (els) => els.map((e) => e.dataset.add))).join() === 'pcb,system,harness,part_studio,assembly,folder,import,import-folder');
   await alice.click('[data-add=pcb]');
   // the page stays (no reload): wait for the new PCB's own sheet, not just its binding with the last sheet still up
   await until(alice, () => { const s = window.appState(); return !!s.project && !!s.project.pcb && s.project.pcb.name === 'PCB 2' && s.document.hasDoc && s.project.docs.some((d) => d.docId === s.document.docId) && !!document.querySelector('#doctabs [data-el-tab][data-tab-name="PCB 2"] [data-pcb-view=schematic][aria-selected=true]'); }, null, 40000);
