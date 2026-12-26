@@ -18,6 +18,19 @@ export interface JobAnswer { ok: boolean; code: number; error?: string; messages
   footprints_missing?: string[]; footprint_dir?: string }
 
 /** Empty a folder of the engine's file system (and make it). */
+/**
+ * A request to the simulator's shared core (jx_sim in eeschema/wasm_engine/sch_engine_main.cpp); the host names
+ * the root schematic, the engine reads the project around it.
+ *   estimate:      { datasheets?: { ref: power facts }, netlist?: boolean }
+ *                  -> { parts: [{ ref, kind, estimated, simulated, source, note, params, subckt, spice, line, item,
+ *                       currents }], datasheets: [{ url, mpn, footprint, pins, refs }], netlist? }
+ *   netlist:       { estimate?: boolean, datasheets?, sim_command?: boolean } -> { netlist, items, estimates }
+ *   wire_currents: { sheet?: string, net?: string, nets?: string[], pins?: { "R1:1": A }, vectors?: { name: value },
+ *                    estimate?: boolean } -> { segments: [{ uuid, start: [x, y], end: [x, y], net, current, dir }],
+ *                    nets: { net: { unknown_pins, off_sheet, residual, boundaries } }, pins }   (mm, Y down)
+ */
+export interface SchSimRequest { op: "estimate" | "netlist" | "wire_currents"; [key: string]: unknown }
+
 export function clearDir(FS: EngineFS, dir: string): void {
   if (FS.analyzePath(dir).exists) {
     for (const n of FS.readdir(dir)) {

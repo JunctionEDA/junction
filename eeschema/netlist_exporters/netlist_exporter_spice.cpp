@@ -30,6 +30,9 @@
 #include <richio.h>
 #include <sim/sim_library_ibis.h>
 #include <sim/sim_xspice_parser.h>
+#include <sim/sim_model_raw_spice.h>
+#include <sim/sim_model_estimate.h>
+#include <nlohmann/json.hpp>
 #include <sch_screen.h>
 #include <sch_textbox.h>
 #include <string_utils.h>
@@ -143,6 +146,8 @@ bool NETLIST_EXPORTER_SPICE::ReadSchematicAndLibraries( unsigned aNetlistOptions
     m_nets.clear();
     m_items.clear();
     m_multiunitModels.clear();
+    m_estimates.clear();
+    m_estimatedModels.clear();
     m_modelNameGenerator.Clear();
     m_referencesAlreadyFound.Clear();
     m_libParts.clear();
@@ -242,6 +247,10 @@ bool NETLIST_EXPORTER_SPICE::ReadSchematicAndLibraries( unsigned aNetlistOptions
                 readPinNumbers( *symbol, spiceItem, pins );
                 readPinNetNames( *symbol, spiceItem, pins, ncCounter );
                 readNodePattern( spiceItem );
+
+                if( aNetlistOptions & OPTION_ESTIMATE_MODELS )
+                    estimateModel( sheet, *symbol, spiceItem, variant );
+
                 // TODO: transmission line handling?
 
                 m_items.push_back( std::move( spiceItem ) );
@@ -722,6 +731,64 @@ void NETLIST_EXPORTER_SPICE::readModel( SCH_SHEET_PATH& aSheet, SCH_SYMBOL& aSym
 }
 
 
+void NETLIST_EXPORTER_SPICE::SetDatasheetFacts( const nlohmann::json& aFacts )
+{
+    m_datasheetFacts = std::make_shared<nlohmann::json>( aFacts );
+}
+
+
+const SIM_ESTIMATE* NETLIST_EXPORTER_SPICE::FindEstimate( const wxString& aRefName ) const
+{
+    const std::string ref = aRefName.ToStdString();
+
+    for( const SIM_ESTIMATE& e : m_estimates )
+    {
+        if( e.ref == ref )
+            return &e;
+    }
+
+    return nullptr;
+}
+
+
+void NETLIST_EXPORTER_SPICE::estimateModel( SCH_SHEET_PATH& aSheet, SCH_SYMBOL& aSymbol, SPICE_ITEM& aItem,
+                                            const wxString& aVariant )
+{
+    // only a symbol KiCad has no model for: no Sim.* fields and nothing InferSimModel recognised
+    if( !aItem.model || aItem.model->GetType() != SIM_MODEL::TYPE::NONE || !SIM_MODEL_ESTIMATE::HasNoSimFields( aSymbol ) )
+        return;
+
+    const nlohmann::json* facts = nullptr;
+
+    if( m_datasheetFacts && m_datasheetFacts->is_object() && m_datasheetFacts->contains( aItem.refName ) )
+        facts = &( *m_datasheetFacts )[aItem.refName];
+
+    SIM_ESTIMATE est = SIM_MODEL_ESTIMATE::For( aSymbol, &aSheet, facts, aVariant );
+
+    // a raw SPICE "X" element: its item line names the subcircuit, its pins are the estimate's ports
+    auto model = std::make_unique<SIM_MODEL_RAW_SPICE>();
+    model->SetParamValue( "type", "X" );
+    model->SetParamValue( "model", est.subckt );
+
+    if( est.simulated )
+    {
+        for( size_t i = 0; i < est.ports.size(); ++i )
+            model->AssignSymbolPinNumberToModelPin( std::to_string( i + 1 ), wxString::FromUTF8( est.ports[i] ) );
+    }
+    else
+    {
+        // left out (a connector, or nothing could be made): no line rather than an element with no model
+        model->SetIsEnabled( false );
+    }
+
+    aItem.model = model.get();
+    aItem.baseModelName = est.subckt;
+    aItem.modelName = est.subckt;
+    m_estimatedModels.push_back( std::move( model ) );
+    m_estimates.push_back( std::move( est ) );
+}
+
+
 void NETLIST_EXPORTER_SPICE::readPinNumbers( SCH_SYMBOL& aSymbol, SPICE_ITEM& aItem,
                                              const std::vector<PIN_INFO>& aPins  )
 {
@@ -878,6 +945,13 @@ void NETLIST_EXPORTER_SPICE::writeModels( OUTPUTFORMATTER& aFormatter )
         }
 
         aFormatter.Print( 0, "%s", item.model->SpiceGenerator().ModelLine( item ).c_str() );
+    }
+
+    // OPTION_ESTIMATE_MODELS: the estimated parts' subcircuits
+    for( const SIM_ESTIMATE& est : m_estimates )
+    {
+        if( est.simulated )
+            aFormatter.Print( 0, "%s", est.spice.c_str() );
     }
 }
 

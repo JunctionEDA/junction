@@ -4,7 +4,7 @@
 // keep it in, so here the engine reads the board as it stands for the call, from its text, runs, and is let go
 // after a short idle time.  The module is the same file the browser fetches (static/dist/pyodide).
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { clearDir, importProjectSteps, putFiles, runJob, type JobAnswer, type JobFile } from "./jobfs";
+import { clearDir, importProjectSteps, putFiles, runJob, type JobAnswer, type JobFile, type SchSimRequest } from "./jobfs";
 declare const require: any; declare const __dirname: string; declare const process: any;
 
 export interface NodeEngineInput {
@@ -230,6 +230,18 @@ export async function nodeEngineDatasheet(request: Record<string, unknown>, pdf?
   if (pdf) { M.FS.mkdirTree("/work"); M.FS.writeFile("/work/datasheet.pdf", pdf); req.pdf = "/work/datasheet.pdf"; }
   try { return JSON.parse(M.ccall("jx_datasheet", "string", ["string"], [JSON.stringify(req)])); }
   finally { if (pdf) M.FS.unlink("/work/datasheet.pdf"); }
+}
+/**
+ * The simulator's shared core (jx_sim: estimated models, the SPICE netlist with them, the current in a net's wires;
+ * jobfs.ts SchSimRequest) on a project given as its files by path, `root` being the root sheet.  Null when there is
+ * no schematic engine here; { error } when the engine refused the request or predates jx_sim.
+ */
+export async function nodeSchEngineSim(project: { root: string; files: Record<string, string | Uint8Array> }, request: SchSimRequest): Promise<Record<string, any> | null> {
+  if (!nodeSchEngineAvailable()) return null;
+  const M = await schOpen();
+  if (!M.jxVersion || !M.jxVersion.sim) return { error: "this server's schematic engine predates the simulator core (jx_sim)" };
+  clearDir(M.FS, "/work"); putFiles(M.FS, "/work", project.files);
+  return JSON.parse(M.ccall("jx_sim", "string", ["string"], [JSON.stringify({ ...request, input: "/work/" + project.root })]));
 }
 /** A schematic file of another tool read by KiCad's importers ("sch_import"). */
 export async function nodeSchEngineImport(name: string, data: Uint8Array | string, settings: Record<string, unknown> = {}, output = ""): Promise<NodeEngineJobResult | null> {
