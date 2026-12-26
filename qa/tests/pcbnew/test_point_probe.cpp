@@ -129,7 +129,7 @@ BOOST_AUTO_TEST_SUITE( PointProbe )
 BOOST_AUTO_TEST_CASE( MicrostripZ0 )
 {
     auto m = board();
-    json a = PointProbe( *m, { { "kind", "point_probe" }, { "x", 5 }, { "y", 0 }, { "layer", "F.Cu" },
+    json a = ANALYSIS::PointProbe( *m, { { "kind", "point_probe" }, { "x", 5 }, { "y", 0 }, { "layer", "F.Cu" },
                                { "analyses", json::array() }, { "auto", false } } );
 
     BOOST_REQUIRE_MESSAGE( a.value( "ok", false ), a.dump() );
@@ -150,7 +150,7 @@ BOOST_AUTO_TEST_CASE( MicrostripZ0 )
 BOOST_AUTO_TEST_CASE( SupplyTrackDrop )
 {
     auto m = board();
-    json a = PointProbe( *m, { { "kind", "point_probe" }, { "x", LEN / 2 }, { "y", 0 }, { "layer", "F.Cu" },
+    json a = ANALYSIS::PointProbe( *m, { { "kind", "point_probe" }, { "x", LEN / 2 }, { "y", 0 }, { "layer", "F.Cu" },
                                { "current", 1.0 }, { "source", json::array( { "J1.1" } ) },
                                { "analyses", json::array( { "dc" } ) }, { "auto", false } } );
 
@@ -176,7 +176,7 @@ BOOST_AUTO_TEST_CASE( SupplyTrackDrop )
 BOOST_AUTO_TEST_CASE( BareBoard )
 {
     auto m = board();
-    json a = PointProbe( *m, { { "kind", "point_probe" }, { "x", LEN / 2 }, { "y", 5 }, { "auto", false } } );
+    json a = ANALYSIS::PointProbe( *m, { { "kind", "point_probe" }, { "x", LEN / 2 }, { "y", 5 }, { "auto", false } } );
 
     BOOST_REQUIRE_MESSAGE( a.value( "ok", false ), a.dump() );
     BOOST_CHECK_EQUAL( a["item"]["type"].get<std::string>(), "board" );
@@ -235,7 +235,7 @@ BOOST_AUTO_TEST_CASE( GpioStates )
     t.y2 = 8;
     m->tracks.push_back( t );
 
-    json a = PointProbe( *m, { { "kind", "point_probe" }, { "x", 10 }, { "y", 8 }, { "layer", "F.Cu" },
+    json a = ANALYSIS::PointProbe( *m, { { "kind", "point_probe" }, { "x", 10 }, { "y", 8 }, { "layer", "F.Cu" },
                                { "analyses", json::array( { "states" } ) }, { "auto", false } } );
 
     BOOST_REQUIRE_MESSAGE( a.contains( "states" ), a.dump() );
@@ -245,7 +245,7 @@ BOOST_AUTO_TEST_CASE( GpioStates )
         kinds.insert( st.value( "kind", std::string() ) );
 
     BOOST_CHECK_MESSAGE( kinds.count( "driven_low" ), a["states"].dump() );
-    BOOST_CHECK_MESSAGE( kinds.count( "pulled" ), a["states"].dump() );
+    BOOST_CHECK_MESSAGE( kinds.count( "released" ), a["states"].dump() );
 
     bool row = false;
 
