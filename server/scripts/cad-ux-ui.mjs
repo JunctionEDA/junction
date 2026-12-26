@@ -447,19 +447,18 @@ try {
   await key('Shift+F');
   await page.waitForSelector('.cad-dialog[data-feature=fillet]');
   check('what was selected before the tool fills its field', (await st()).editing.params.edges.map((e) => e.name).join() === [e1.name, e3.name].join());
-  // the dialog moves and folds, and stays where it was put
+  // the form is docked in the Properties pane: it fills the pane's width and folds its fields away
   const before = await page.locator('.cad-dialog').boundingBox();
-  await page.mouse.move(before.x + 150, before.y + 14); await page.mouse.down(); await page.mouse.move(before.x + 270, before.y + 74, { steps: 6 }); await page.mouse.up();
-  const moved = await page.locator('.cad-dialog').boundingBox();
-  check('the dialog is dragged by its title', near(moved.x - before.x, 120, 3) && near(moved.y - before.y, 60, 3), `${moved.x - before.x}, ${moved.y - before.y}`);
+  const pane = await page.locator('.cad-dialog').evaluate((el) => { const p = el.parentElement.getBoundingClientRect(); return { x: p.x, width: p.width }; });
+  check('the form fills the width of the Properties pane', near(before.x, pane.x, 1) && near(before.width, pane.width, 1), `${before.width} of ${pane.width}`);
   await page.click('.cad-dialog [data-dialog-fold]');
-  check('… and folds to its title', (await page.locator('.cad-dialog').boundingBox()).height < 40 && await page.isHidden(edges));
+  check('… and folds its fields away', await page.isHidden('.cad-dialog [data-pane-body]') && await page.isHidden(edges));
   await page.click('.cad-dialog [data-dialog-fold]');
   await page.fill('.cad-dialog [data-param=radius]', '3');
-  // dragging a number's label scrubs it: six pixels a step, and a fillet's radius steps by half a millimetre
+  // dragging a number's label scrubs it: four pixels a step (ui/fields.ts SCRUB_PX), and a fillet's radius steps by half a millimetre
   const label = await page.locator('.cad-dialog [data-field=radius] > span').first().boundingBox();
   await page.mouse.move(label.x + 10, label.y + 10); await page.mouse.down(); await page.mouse.move(label.x + 10 + 31, label.y + 10, { steps: 5 }); await page.mouse.up();
-  check('dragging a number\'s label scrubs it', (await st()).editing.params.radius === 5.5 && (await page.inputValue('.cad-dialog [data-param=radius]')) === '5.5', String((await st()).editing.params.radius));
+  check('dragging a number\'s label scrubs it', (await st()).editing.params.radius === 6.5 && (await page.inputValue('.cad-dialog [data-param=radius]')) === '6.5', String((await st()).editing.params.radius));
   await page.fill('.cad-dialog [data-param=radius]', '3');
   await previewed(page);
   await key('Enter');
@@ -467,10 +466,7 @@ try {
   check('Enter accepts', (await st()).features[2].type === 'fillet' && (await st()).features[2].params.radius === 3);
   await page.dblclick('.cad-features [data-feature-type=extrude]');
   await page.waitForSelector('.cad-dialog[data-feature=extrude]');
-  const reopened = await page.locator('.cad-dialog').boundingBox();
-  check('the next dialog opens where the last one was left', near(reopened.x, moved.x, 2) && near(reopened.y, moved.y, 2));
-  // back into its corner, out of the model's way
-  await page.mouse.move(reopened.x + 150, reopened.y + 14); await page.mouse.down(); await page.mouse.move(reopened.x + 30, reopened.y - 46, { steps: 6 }); await page.mouse.up();
+  check('the next form opens in the same pane', !!(await page.locator('.cad-dialog').boundingBox()));
   // Final: the model with every later feature built, while an earlier feature is edited
   await previewed(page);
   const faces = () => S(page, () => window.JunctionPartStudio.getState().bodies.reduce((n, b) => n + (b.mesh ? b.mesh.faces.names.length : 0), 0));

@@ -1,6 +1,6 @@
-// SketchDialog.tsx — the dialog of a sketch, in the place and the frame of a feature's dialog: its name, ✓ (keep
-// it) and ✗ (put it back as it was), the plane it lies on, the two things a person sets about sketching, and how
-// the sketch stands.
+// SketchDialog.tsx — the Properties pane's form for a sketch, in the frame of a feature's (DialogShell): its name,
+// Cancel sketch (put it back as it was) and Finish sketch (keep it), the plane it lies on, the two things a person
+// sets about sketching, and how the sketch stands.  Esc here is the part studio's: it puts the sketch tool down.
 //
 // The plane field is the heart of it.  A new sketch is not put on a plane for you: started with nothing
 // selected, the dialog opens with the field empty and listening ("Select a plane or planar face") and waits; a
@@ -11,7 +11,7 @@ import { useSyncExternalStore } from "react";
 import { cx } from "../../../shared/util";
 import { DEFAULT_PLANES, type PlaneRef } from "../core/geometry";
 import { sketchEditor } from "../sketch/editor";
-import { DialogShell } from "./DialogShell";
+import { DialogShell, GRID_LABEL, GRID_ROW, PaneBox } from "./DialogShell";
 import { Glyph } from "./Glyph";
 import { useStudio } from "./hooks";
 import { setPrefs, usePref } from "./prefs";
@@ -25,16 +25,16 @@ const ASK = "Select a plane or planar face";
 /** The field that holds the sketch's plane: empty and listening, or the plane with a × to clear it. */
 function PlaneField({ name, kind, armed, onArm, onClear }: { name: string | null; kind: string; armed: boolean; onArm(): void; onClear?(): void }) {
   return (
-    <div className="flex flex-col gap-1" data-field="plane">
-      <span className="text-sm text-ink-2">Sketch plane</span>
-      <div className={cx("flex items-center h-8 rounded-sm border bg-panel", armed ? "border-blue outline outline-1 outline-blue" : "border-line-2")} data-sketch-plane={kind} data-armed={armed || undefined} data-empty={name ? undefined : true}>
-        <button type="button" className={cx("appearance-none bg-transparent border-0 m-0 [font-family:inherit] [font-size:inherit] flex-1 min-w-0 h-full pl-2.5 pr-1 text-left truncate cursor-pointer", name ? "text-ink" : "text-ink-3")} data-sketch-plane-name aria-label={name ? `Sketch plane: ${name}. Click to choose another` : ASK}
+    <div className={GRID_ROW} data-field="plane">
+      <span className={GRID_LABEL}>Sketch plane</span>
+      <div className={cx("flex items-center h-6 min-w-0 rounded-sm border bg-panel", armed ? "border-blue shadow-[0_0_0_1px_var(--color-blue)]" : "border-line hover:border-line-2")} data-sketch-plane={kind} data-armed={armed || undefined} data-empty={name ? undefined : true} data-pick-field="plane">
+        <button type="button" className={cx("appearance-none bg-transparent border-0 m-0 [font-family:inherit] text-sm flex-1 min-w-0 h-full pl-1.5 pr-1 text-left truncate cursor-pointer", name ? "text-ink" : armed ? "text-ink" : "text-ink-3")} data-sketch-plane-name aria-label={name ? `Sketch plane: ${name}. Click to choose another` : ASK}
           {...tipHandlers({ title: armed ? "Listening" : "Sketch plane", hint: armed ? "Click a plane or a flat face, in the model or in the feature list." : "Click here, then a plane or a flat face, to move the sketch." })} onClick={onArm}>
           {name || ASK}
         </button>
         {name && onClear ? (
-          <button type="button" className="btn sm ghost flex-none p-0 w-7 h-7 min-h-0 mr-0.5 justify-center text-ink-2" aria-label={`Clear ${name}`} data-sketch-plane-clear {...tipHandlers({ title: "Clear", hint: "Empty the field, then click another plane or flat face." })} onClick={onClear}>
-            <Glyph svg={CROSS} size={14} />
+          <button type="button" className="appearance-none bg-transparent border-0 m-0 p-0 flex-none w-5 h-5 mr-0.5 flex items-center justify-center text-ink-3 hover:text-ink cursor-pointer" aria-label={`Clear ${name}`} data-sketch-plane-clear {...tipHandlers({ title: "Clear", hint: "Empty the field, then click another plane or flat face." })} onClick={onClear}>
+            <Glyph svg={CROSS} size={12} />
           </button>
         ) : null}
       </div>
@@ -44,11 +44,12 @@ function PlaneField({ name, kind, armed, onArm, onClear }: { name: string | null
 
 function Options({ studio }: { studio: PartStudio }) {
   const normal = usePref("sketchNormal"), glyphs = usePref("showConstraints");
+  const check = "flex items-center gap-1.5 h-6 cursor-pointer";
   return (
-    <div className="flex flex-col gap-0.5">
-      <label className="flex items-center gap-2 h-7 cursor-pointer" {...tipHandlers({ title: "Show constraints", hint: "The small marks that say what holds the sketch: horizontal, coincident, tangent… Those in conflict are always shown." })}><input type="checkbox" checked={glyphs} data-pref="showConstraints" onChange={(ev) => setPrefs({ showConstraints: ev.target.checked })} /><span>Show constraints</span></label>
-      <label className="flex items-center gap-2 h-7 cursor-pointer" {...tipHandlers({ title: "Face the plane", shortcut: "N", hint: "Opening a sketch turns the view to look straight at it, and finishing turns it back. N does it at any time." })}><input type="checkbox" checked={normal} data-pref="sketchNormal" onChange={(ev) => { setPrefs({ sketchNormal: ev.target.checked }); if (ev.target.checked) studio.faceSketch(); }} /><span>Face the plane on opening</span></label>
-    </div>
+    <PaneBox title="Options">
+      <label className={check} {...tipHandlers({ title: "Show constraints", hint: "The small marks that say what holds the sketch: horizontal, coincident, tangent… Those in conflict are always shown." })}><input type="checkbox" className="m-0" checked={glyphs} data-pref="showConstraints" onChange={(ev) => setPrefs({ showConstraints: ev.target.checked })} /><span>Show constraints</span></label>
+      <label className={check} {...tipHandlers({ title: "Face the plane", shortcut: "N", hint: "Opening a sketch turns the view to look straight at it, and finishing turns it back. N does it at any time." })}><input type="checkbox" className="m-0" checked={normal} data-pref="sketchNormal" onChange={(ev) => { setPrefs({ sketchNormal: ev.target.checked }); if (ev.target.checked) studio.faceSketch(); }} /><span>Face the plane on opening</span></label>
+    </PaneBox>
   );
 }
 
@@ -66,11 +67,11 @@ export function SketchDialog({ studio }: { studio: PartStudio }) {
   const icon = featureDef("sketch")?.icon;
   if (draft) {
     return (
-      <DialogShell key="new" className="cad-dialog cad-sketch-dialog" icon={icon} name={draft.name} onName={(name) => studio.setDraft({ name })} attrs={{ "data-feature": "sketch", "data-sketch-waiting": "plane" }}
-        onAccept={() => studio.acceptFeature()} onCancel={() => studio.cancelFeature()} acceptAttrs={{ "data-accept": true }} cancelAttrs={{ "data-cancel": true }}
+      <DialogShell key="new" className="cad-dialog cad-sketch-dialog" iconId="f:sketch" icon={icon} name={draft.name} type="Sketch" onName={(name) => studio.setDraft({ name })} attrs={{ "data-feature": "sketch", "data-sketch-waiting": "plane" }}
+        onAccept={() => studio.acceptFeature()} onCancel={() => studio.cancelFeature()} acceptAttrs={{ "data-accept": true }} cancelAttrs={{ "data-cancel": true }} acceptLabel="Start sketching"
         acceptTip={{ title: "Start sketching", why: "Select a plane or a planar face first" }} cancelTip={{ title: "Cancel", shortcut: "Esc", hint: "Close and make no sketch." }}
-        onKeyDown={(ev) => { if (ev.key === "Escape") { ev.stopPropagation(); studio.cancelFeature(); } }}>
-        <PlaneField name={null} kind="" armed={listening} onArm={() => studio.setField("plane")} />
+        onKeyDown={(ev) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); studio.cancelFeature(); } }}>
+        <PaneBox title="Selection"><PlaneField name={null} kind="" armed={listening} onArm={() => studio.setField("plane")} /></PaneBox>
         <p className="m-0 text-sm text-ink-2 leading-snug" data-sketch-ask>Click a plane or a flat face in the model, or a plane in the feature list. The sketch tools come when it is chosen.</p>
         <Options studio={studio} />
       </DialogShell>
@@ -81,17 +82,22 @@ export function SketchDialog({ studio }: { studio: PartStudio }) {
   const where = !plane ? null : plane.kind === "plane" ? `${DEFAULT_PLANES[plane.plane]?.title || plane.plane} plane` : plane.kind === "datum" ? features.find((f) => f.id === plane.feature)?.name || "A missing plane" : "A face of the model";
   const s = standing(st);
   return (
-    <DialogShell key={feature.id} className="cad-sketch-dialog" keepFold icon={icon} name={feature.name} attrs={{ "data-sketch": feature.id }}
+    <DialogShell key={feature.id} className="cad-sketch-dialog" keepFold iconId="f:sketch" icon={icon} name={feature.name} type={open.isNew ? "Sketch" : "Sketch · editing"} attrs={{ "data-sketch": feature.id }}
       onAccept={() => studio.finishSketch()} onCancel={() => studio.cancelSketch()} acceptAttrs={{ "data-sketch-accept": true }} cancelAttrs={{ "data-sketch-cancel": true }}
+      acceptLabel="Finish sketch" cancelLabel="Cancel sketch"
+      escCancels={false}
       acceptTip={{ title: "Finish sketch", hint: "Keep the sketch and go back to the part." }} cancelTip={{ title: "Cancel sketch", hint: open.isNew ? "Leave, and take this new sketch away again." : "Leave, and put the sketch back as it was when you opened it." }}>
-      <PlaneField name={picking && cleared ? null : where} kind={plane ? (plane.kind === "plane" ? plane.plane : plane.kind) : ""} armed={picking}
-        onArm={() => studio.pickSketchPlane(!picking)} onClear={() => studio.pickSketchPlane(true, true)} />
+      <PaneBox title="Selection">
+        <PlaneField name={picking && cleared ? null : where} kind={plane ? (plane.kind === "plane" ? plane.plane : plane.kind) : ""} armed={picking}
+          onArm={() => studio.pickSketchPlane(!picking)} onClear={() => studio.pickSketchPlane(true, true)} />
+      </PaneBox>
       <Options studio={studio} />
-      <div className="flex items-center gap-2 pt-2 border-t border-line text-sm" data-sketch-standing={s.tone} {...tipHandlers({ title: "The colours of the sketch", hint: "Teal: still free to move. Ink: settled by its dimensions and constraints. Red: constraints that cannot all hold." })}>
-        <span className={cx("font-semibold whitespace-nowrap", TONE[s.tone])}>{s.text}</span>{s.detail ? <span className="text-ink-2 truncate">{s.detail}</span> : null}
-        <span className="flex-1" />
-        <span className="flex items-center gap-1 text-ink-3" aria-hidden="true"><span className="w-2 h-2 rounded-full bg-teal" /><span className="w-2 h-2 rounded-full bg-ink" /><span className="w-2 h-2 rounded-full bg-err" /></span>
-      </div>
+      <PaneBox title="State">
+        <div className="flex items-center gap-2 min-h-6 text-sm" data-sketch-standing={s.tone} {...tipHandlers({ title: "The colours of the sketch", hint: "Teal: still free to move. Ink: settled by its dimensions and constraints. Red: constraints that cannot all hold." })}>
+          <span className="flex flex-col flex-1 min-w-0"><span className={cx("font-semibold whitespace-nowrap", TONE[s.tone])}>{s.text}</span>{s.detail ? <span className="text-ink-2 text-xs">{s.detail}</span> : null}</span>
+          <span className="flex items-center gap-1 text-ink-3" aria-hidden="true"><span className="w-2 h-2 rounded-full bg-teal" /><span className="w-2 h-2 rounded-full bg-ink" /><span className="w-2 h-2 rounded-full bg-err" /></span>
+        </div>
+      </PaneBox>
     </DialogShell>
   );
 }
