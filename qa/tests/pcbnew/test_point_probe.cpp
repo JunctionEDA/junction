@@ -256,4 +256,60 @@ BOOST_AUTO_TEST_CASE( GpioStates )
 }
 
 
+BOOST_AUTO_TEST_CASE( GpioLevelFromIoSupply )
+{
+    // a PMIC GPIO: VDDIO on "VDD" (no voltage in the name) and VBAT on +3V7. The GPIO's high level is VDD's,
+    // which is not known; VBAT does not stand in for it
+    auto m = board();
+    auto pad = [&]( int fp, const std::string& num, const std::string& net, const std::string& fn,
+                    const std::string& type )
+    {
+        PHYS_PAD p;
+        p.fp = fp;
+        p.number = num;
+        p.net = net;
+        p.pinFunction = fn;
+        p.pinType = type;
+        p.x = 30;
+        p.y = 30;
+        p.w = p.h = 0.5;
+        p.on = { true, false };
+        m->footprints[fp].pads.push_back( (int) m->pads.size() );
+        m->pads.push_back( p );
+    };
+
+    PHYS_FP u;
+    u.ref = "U2";
+    u.value = "nPM1300-QEXX";
+    m->footprints.push_back( u );
+    int ui = (int) m->footprints.size() - 1;
+    pad( ui, "8", "EN", "GPIO1", "bidirectional" );
+    pad( ui, "12", "VDD", "VDDIO", "power_in" );
+    pad( ui, "19", "+3V7", "VBAT", "power_in" );
+
+    PHYS_TRACK t;
+    t.net = "EN";
+    t.li = 0;
+    t.w = 0.2;
+    t.x1 = 0;
+    t.y1 = 8;
+    t.x2 = 20;
+    t.y2 = 8;
+    m->tracks.push_back( t );
+
+    json a = ANALYSIS::PointProbe( *m, { { "kind", "point_probe" }, { "x", 10 }, { "y", 8 }, { "layer", "F.Cu" },
+                                         { "analyses", json::array( { "states" } ) }, { "auto", false } } );
+
+    BOOST_REQUIRE_MESSAGE( a.contains( "states" ), a.dump() );
+
+    for( const json& st : a["states"]["states"] )
+    {
+        if( st.value( "kind", std::string() ) == "driven_high" )
+            BOOST_CHECK_MESSAGE( !st["voltage"].is_number() || st["voltage"].get<double>() < 3.6, st.dump() );
+
+        BOOST_CHECK_MESSAGE( st.value( "source", std::string() ).find( "+3V7" ) == std::string::npos, st.dump() );
+    }
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

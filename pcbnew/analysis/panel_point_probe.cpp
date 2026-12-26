@@ -33,6 +33,7 @@
 #include <wx/aui/framemanager.h>
 #include <wx/button.h>
 #include <wx/dcbuffer.h>
+#include <wx/dcclient.h>
 #include <wx/graphics.h>
 #include <wx/listctrl.h>
 #include <wx/settings.h>
@@ -56,6 +57,41 @@ enum GRID_COLS
     COL_SOURCE,
     COL_COUNT
 };
+
+
+/// Value, Unit and Source as wide as their widest text (a long position or net name is not cut off), each
+/// within a share of the width; Quantity takes the rest.
+static void fitColumns( wxGrid* aGrid, int aWidth )
+{
+    wxClientDC dc( aGrid->GetGridWindow() );
+    dc.SetFont( aGrid->GetDefaultCellFont() );
+    int pad = aGrid->FromDIP( 12 );
+    int value = dc.GetTextExtent( _( "Value" ) ).x + pad;
+    int unit = dc.GetTextExtent( _( "Unit" ) ).x + pad;
+    int source = dc.GetTextExtent( _( "Source" ) ).x + pad;
+
+    for( int r = 0; r < aGrid->GetNumberRows(); r++ )
+    {
+        int rows = 0, cols = 0;
+        aGrid->GetCellSize( r, COL_NAME, &rows, &cols );
+
+        if( cols > 1 )
+            continue;   // a section title or a note across the row
+
+        value = std::max( value, dc.GetTextExtent( aGrid->GetCellValue( r, COL_VALUE ) ).x + pad );
+        unit = std::max( unit, dc.GetTextExtent( aGrid->GetCellValue( r, COL_UNIT ) ).x + pad );
+        source = std::max( source, dc.GetTextExtent( aGrid->GetCellValue( r, COL_SOURCE ) ).x + pad );
+    }
+
+    int w = std::max( 100, aWidth );
+    value = std::min( value, w * 30 / 100 );
+    unit = std::min( unit, w * 15 / 100 );
+    source = std::min( source, w * 22 / 100 );
+    aGrid->SetColSize( COL_NAME, std::max( 0, w - value - unit - source ) );
+    aGrid->SetColSize( COL_VALUE, value );
+    aGrid->SetColSize( COL_UNIT, unit );
+    aGrid->SetColSize( COL_SOURCE, source );
+}
 
 
 wxString u8( const std::string& aText )
@@ -522,11 +558,7 @@ PANEL_POINT_PROBE::PANEL_POINT_PROBE( PCB_EDIT_FRAME* aFrame ) :
     m_grid->Bind( wxEVT_SIZE,
                   [this]( wxSizeEvent& e )
                   {
-                      int w = std::max( 100, e.GetSize().x - FromDIP( 18 ) );
-                      m_grid->SetColSize( COL_NAME, w * 40 / 100 );
-                      m_grid->SetColSize( COL_VALUE, w * 22 / 100 );
-                      m_grid->SetColSize( COL_UNIT, w * 12 / 100 );
-                      m_grid->SetColSize( COL_SOURCE, w - w * 40 / 100 - w * 22 / 100 - w * 12 / 100 );
+                      fitColumns( m_grid, e.GetSize().x - FromDIP( 18 ) );
                       e.Skip();
                   } );
 
@@ -1060,6 +1092,7 @@ void PANEL_POINT_PROBE::fillGrid( const json& aAnswer )
     }
 
     m_grid->EndBatch();
+    fitColumns( m_grid, m_grid->GetSize().x - FromDIP( 18 ) );
 }
 
 
@@ -1168,6 +1201,7 @@ void PANEL_POINT_PROBE::showCompare( const PROBE& aA, const PROBE& aB )
     }
 
     m_grid->EndBatch();
+    fitColumns( m_grid, m_grid->GetSize().x - FromDIP( 18 ) );
     m_plot->Clear( _( "Select one probe to see its profile" ) );
 }
 

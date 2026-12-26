@@ -994,25 +994,32 @@ NET_STATE_INPUT boardNetStates( const PHYSICS& m, const std::string& aNet, const
         s.type = pad.pinType.empty() ? "unspecified" : pad.pinType;
         s.kind = kind;
 
-        // the part's I/O supply: its power pins on a named rail, an IO supply first, then VDD/VCC
+        // the part's I/O supply: its power pins, an IO supply first, then VDD/VCC.  The best kind of pin decides:
+        // when its rail's voltage is not known the level is not known (a VBAT pin does not stand in for VDDIO).
         int rank = -1;
 
         for( int pi : f.pads )
         {
             const PHYS_PAD& q = m.pads[pi];
 
-            if( q.net.empty() || IsGround( q.net ) || !IsSupply( q.net ) || VoltsOf( q.net ) <= 0 )
+            if( q.net.empty() || IsGround( q.net ) )
                 continue;
 
             if( q.pinType != "power_in" && !rxi( q.pinFunction, "^(VDD|VCC|DVDD|IOVDD|VDDIO|V\\+|VS)" ) )
                 continue;
 
-            int r = rxi( q.pinFunction, "IO" ) ? 2 : rxi( q.pinFunction, "^(VDD|VCC|DVDD|V\\+|VS)" ) ? 1 : 0;
+            int    r = rxi( q.pinFunction, "IO" ) ? 2 : rxi( q.pinFunction, "^(VDD|VCC|DVDD|V\\+|VS)" ) ? 1 : 0;
+            double v = IsSupply( q.net ) ? VoltsOf( q.net ) : NAN;
+            bool   known = std::isfinite( v ) && v > 0;
 
-            if( r > rank || ( r == rank && VoltsOf( q.net ) > s.supply.value ) )
+            if( r > rank )
             {
-                s.supply = { VoltsOf( q.net ), "rail " + q.net };
+                s.supply = known ? NET_STATE_FACT{ v, "rail " + q.net } : NET_STATE_FACT{};
                 rank = r;
+            }
+            else if( r == rank && known && ( !s.supply.has() || v > s.supply.value ) )
+            {
+                s.supply = { v, "rail " + q.net };
             }
         }
 

@@ -151,6 +151,7 @@ struct NODE
     std::vector<NET_STATE_PIN>         pins;   ///< with their typical figures filled in
     std::vector<ROLE>                  roles;
     std::vector<SRC>                   passive; ///< the resistors to known voltages
+    std::vector<std::string>           unknownPulls; ///< "R5 to VDD": resistors to nets whose voltage is not known
     std::vector<std::string>           notes;
     std::vector<const NET_STATE_CAP*>  caps;
 };
@@ -405,6 +406,18 @@ SRC pullSrc( const NET_STATE_PIN& p, bool aUp )
 /// What the passive network alone does: "pulled up by R4 to +3V3", "divider R1 / R2", "floating".
 std::string passiveName( const NODE& n, double v, std::string* aKind )
 {
+    if( n.passive.empty() && !n.unknownPulls.empty() )
+    {
+        // a resistor holds the net, to a net whose voltage is not known: pulled, not floating
+        *aKind = "pulled";
+        std::string list;
+
+        for( size_t i = 0; i < n.unknownPulls.size(); ++i )
+            list += ( i ? ", " : "" ) + n.unknownPulls[i];
+
+        return "Pulled by " + list + " (that voltage is not known)";
+    }
+
     if( n.passive.empty() || !std::isfinite( v ) )
     {
         *aKind = "floating";
@@ -636,6 +649,7 @@ NET_STATE_RESULT NET_STATES::Analyze( const NET_STATE_INPUT& aInput )
         {
             n.notes.push_back( r.ref + " (" + si( r.ohms, "Ohm" ) + ") goes to " + r.otherNet
                                + ", whose level depends on that net's own state: not counted here" );
+            n.unknownPulls.push_back( r.ref + " to " + r.otherNet );
             continue;
         }
 

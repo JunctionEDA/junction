@@ -106,6 +106,27 @@ BOOST_AUTO_TEST_CASE( RailNames )
 }
 
 
+BOOST_AUTO_TEST_CASE( PullUpToRailOfUnknownVoltage )
+{
+    // 10k to "VDD", a net whose name gives no voltage: the net is pulled, not floating
+    NET_STATE_INPUT in;
+    in.net = "/SCL";
+    in.pins.push_back( gpio( "U1", "12", "P0.03", 3.3 ) );
+    in.resistors.push_back( res( "R5", 10000, "VDD" ) );
+
+    NET_STATE_RESULT r = NET_STATES::Analyze( in );
+    BOOST_CHECK( !find( r, "floating" ) );
+
+    const NET_STATE* rel = find( r, "released" );
+    BOOST_REQUIRE( rel );
+    BOOST_CHECK( rel->name.find( "R5 to VDD" ) != std::string::npos );
+    BOOST_CHECK( !std::isfinite( rel->voltage ) );
+
+    for( const std::string& c : rel->conditions )
+        BOOST_CHECK( c.find( "add a pull-up" ) == std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( OpenDrainBusWithPullUp )
 {
     // I2C: an MCU GPIO, a sensor's open-drain SDA, 4.7k to +3V3
