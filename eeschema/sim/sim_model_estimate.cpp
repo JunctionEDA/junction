@@ -1711,6 +1711,10 @@ bool SIM_MODEL_ESTIMATE::HasNoSimFields( const SCH_SYMBOL& aSymbol )
     {
         const wxString& name = f.GetName();
 
+        // Sim.Pins alone names no model: KiCad's own diode and LED symbols carry "1=K 2=A"
+        if( name == wxS( "Sim.Pins" ) )
+            continue;
+
         if( name.StartsWith( wxS( "Sim." ) ) || name.StartsWith( wxS( "Spice_" ) ) )
             return false;
     }

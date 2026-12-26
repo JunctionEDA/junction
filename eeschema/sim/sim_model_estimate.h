@@ -134,7 +134,8 @@ public:
     static SIM_ESTIMATE_PART PartOf( const SCH_SYMBOL& aSymbol, const SCH_SHEET_PATH* aSheet,
                                      const wxString& aVariant );
 
-    /// True when the symbol has no simulation fields at all (no Sim.*, no legacy Spice_*): a candidate for estimation.
+    /// True when the symbol has no simulation model fields (no Sim.* but Sim.Pins, no legacy Spice_*): a candidate
+    /// for estimation.
     static bool HasNoSimFields( const SCH_SYMBOL& aSymbol );
 
     /// Whether a datasheet would improve the estimate of a part of this kind (regulators, ICs, LEDs, ...).

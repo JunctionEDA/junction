@@ -754,8 +754,15 @@ const SIM_ESTIMATE* NETLIST_EXPORTER_SPICE::FindEstimate( const wxString& aRefNa
 void NETLIST_EXPORTER_SPICE::estimateModel( SCH_SHEET_PATH& aSheet, SCH_SYMBOL& aSymbol, SPICE_ITEM& aItem,
                                             const wxString& aVariant )
 {
-    // only a symbol KiCad has no model for: no Sim.* fields and nothing InferSimModel recognised
-    if( !aItem.model || aItem.model->GetType() != SIM_MODEL::TYPE::NONE || !SIM_MODEL_ESTIMATE::HasNoSimFields( aSymbol ) )
+    // only a symbol KiCad has no model for: no Sim.* fields and nothing InferSimModel recognised.  A symbol
+    // with only Sim.Pins (KiCad's diode and LED symbols) gets the raw fallback "<prefix> <nodes> <Value>",
+    // which names no model either.
+    if( !aItem.model || !SIM_MODEL_ESTIMATE::HasNoSimFields( aSymbol ) )
+        return;
+
+    SIM_MODEL::TYPE type = aItem.model->GetType();
+
+    if( type != SIM_MODEL::TYPE::NONE && type != SIM_MODEL::TYPE::RAWSPICE )
         return;
 
     const nlohmann::json* facts = nullptr;
