@@ -18,7 +18,8 @@ import { projectSpiceNetlist } from "../editor/export-netlist";
 import { pxPerMm, worldMm } from "../editor/view";
 import { convertToSpiceMarkup } from "./spice-netlist";
 import { builtinLibrary } from "./builtin-libs";
-import { forWasmNgspice } from "./ngspice-wasm";
+import { forWasmNgspice, includedFiles, resolveIncluded, wasmUnsupported } from "./ngspice-wasm";
+import { DeviceVoltages, deviceVectorName, measurementCommands, multiRunSteps, quotableNets, quoteNetNames } from "./sim-signal";
 import { NGSPICE_URL } from "./ngspice-url";
 import { toDouble } from "../dialogs/sim-model-logic";
 import { clearOperatingPoints, setOperatingPoints, setSimItems } from "./op-overlay";
@@ -35,7 +36,7 @@ import { SimPlot, TRACE_COLORS, type PlotTrace } from "./plot";
 import { COMPAT_MODES, openFormatValue, openSimCommand, openUserDefinedSignals, type PlotSetup } from "./dialogs";
 import {
   DEFAULT_OPTIONS, OPT_SAVE_EVENTS, OPT_SAVE_I, OPT_SAVE_P, OPT_SAVE_V, acPart, commandToSimType, commandsFromOptions, eSeries, findVector,
-  formatFromString, formatToString, formatValue, isPlottable, plotCommandForOp, measCommand, measurementFor, measurementUnits, optionsFromCommands, parseCommand,
+  derivedVector, formatFromString, formatToString, formatValue, isPlottable, plotCommandForOp, measurementFor, measurementUnits, optionsFromCommands, parseCommand,
   readRaw, parseSpiceValue, readCircuit, signalKind, signalsFor, snapToSeries, splitSignal, toSpiceString, typeToName, unitsOf, updateUnits,
   userSignalLet, userVectorName, xAxisOf, parseSParamPorts, smithPortImpedance, type CircuitItem, type RawPlot, type SimType, type ValueFormat, type WbTab, type Workbook,
 } from "./sim-logic";
@@ -61,7 +62,7 @@ type Circuit = { items: CircuitItem[]; nets: string[]; directives: string[] };
 const S = {
   root: null as HTMLElement | null, tabs: [] as Tab[], cur: -1, userSignals: [] as string[], circuit: { items: [], nets: [], directives: [] } as Circuit,
   netlist: "", schCommand: "", spice: null as SpiceSession | null, running: false, runAfter: false, stopping: false, sidePanel: true, console: true, darkPlots: false, compat: "User configuration",
-  simItems: [] as SimItemInfo[], tuners: [] as Tuner[], wbName: "", dirty: false, filter: "", probing: null as null | "probe" | "tune", colorN: 0, simulated: false,
+  simItems: [] as SimItemInfo[], devV: new DeviceVoltages(), tuners: [] as Tuner[], wbName: "", dirty: false, filter: "", probing: null as null | "probe" | "tune", colorN: 0, simulated: false,
 };
 const SIM_OPTS = OPT_SAVE_V | OPT_SAVE_I | OPT_SAVE_P | OPT_SAVE_EVENTS;
 const curTab = (): Tab | null => S.tabs[S.cur] || null;
@@ -217,6 +218,8 @@ async function loadCircuit(): Promise<void> {
   const byName = new Map(simItems.map((x) => [x.name.toLowerCase(), x]));
   for (const it of S.circuit.items) { const x = byName.get(it.name.toLowerCase()); if (x) it.currents = x.currents; }
   setSimItems(simItems);
+  // SIMULATOR_FRAME_UI::rebuildDeviceVoltages: V(R1) of every enabled two-pin part
+  S.devV.rebuild(simItems, S.circuit.nets);
   // SPICE_CIRCUIT_MODEL::GetDirectives: the schematic's own directives, not the .save / .probe lines the options add
   S.circuit.directives = S.circuit.directives.filter((d) => !/^\.save\s+all$/i.test(d) && !/^\.probe\s+all[ip]?$/i.test(d) && !/^\.probe\s+p\([^()\s]+\)$/i.test(d));
   const sim = S.circuit.directives.filter((d) => /^\.(ac|dc|tran|op|noise|pz|sp|disto|sens|tf|fft)\b/i.test(d));
@@ -267,7 +270,24 @@ function syncSetup(t: Tab): void {
 }
 
 // ---------------------------------------------------------------- signals
-function allSignalsFor(type: SimType, options: number, smith = false): string[] { return signalsFor(type, S.circuit, options, S.userSignals, smith); }
+function allSignalsFor(type: SimType, options: number, smith = false): string[] { return signalsFor(type, S.circuit, options, S.userSignals, smith, S.devV.names()); }
+/** SIMULATOR_FRAME_UI::m_netnames: the nets QuoteNetNames quotes in user-defined signals and measurements. */
+const netnames = (): string[] => quotableNets(S.circuit.nets);
+/** SIMULATOR_FRAME_UI::spiceSignal: a user-defined signal's vector, a device voltage's vector, else the signal with the
+ *  device voltages it names expanded and its net names quoted. */
+function spiceSignal(signal: string): string {
+  const ui = S.userSignals.indexOf(signal); if (ui >= 0) return userVectorName(ui);
+  const dv = S.devV.idOf(signal); if (dv !== null) return deviceVectorName(dv);
+  let expanded = signal;
+  S.userSignals.forEach((u, i) => { expanded = expanded.split("(" + u + ")").join("(" + userVectorName(i) + ")"); });
+  expanded = S.devV.expand(expanded);
+  return expanded === signal ? signal : quoteNetNames(expanded, netnames());
+}
+/** The `let` commands of the derived vectors (applyUserDefinedSignals, ensureDeviceVoltage): every device voltage and
+ *  every user-defined signal, before the results are read. */
+function derivedLets(devices = true): string[] {
+  return [...(devices ? S.devV.lets(netnames()) : []), ...S.userSignals.map((s, i) => userSignalLet(i, s, (e) => S.devV.expand(e), netnames()))];
+}
 const isSmith = (t: Tab | null): boolean => !!t && tabType(t) === "SP" && !!t.setup.smith;
 function axisOf(signal: string, type: SimType): 0 | 1 | 2 {
   const { part } = splitSignal(signal);
@@ -306,8 +326,9 @@ function xAxisFor(t: Tab): { name: string; units: string; log: boolean } {
 function traceData(t: Tab, signal: string): { xs: Float64Array; ys: Float64Array } | null {
   const d = t.data; if (!d || !d.vectors.length) return null;
   const { base, part } = splitSignal(signal);
-  const ui = S.userSignals.indexOf(base);
-  const vec = ui >= 0 ? d.vectors.find((v) => v.name.toLowerCase() === userVectorName(ui)) || null : findVector(d, base);
+  const ui = S.userSignals.indexOf(base), dv = ui >= 0 ? null : S.devV.idOf(base);
+  const derived = ui >= 0 ? userVectorName(ui) : dv !== null ? deviceVectorName(dv) : null;
+  const vec = derived !== null ? derivedVector(d, derived) : findVector(d, base);
   if (!vec) return null;
   const xs = d.vectors[0].re, type = tabType(t);
   const ys = part ? acPart(vec, part) : type === "FFT" ? acPart(vec, "gain") : vec.im ? acPart(vec, "") : vec.re;
@@ -438,15 +459,23 @@ async function stageIncludes(sp: SpiceSession, netlist: string): Promise<void> {
     const txt = await api(`/api/docs/${doc.docId}/content`);
     return typeof txt === "string" ? txt : JSON.stringify(txt);
   };
-  for (const m of netlist.matchAll(/^\.include\s+"([^"]+)"/gim)) {
-    const p = m[1];
-    const builtin = builtinLibrary(p);
-    if (builtin !== null) { sp.write(p.startsWith("/") ? p : "/" + p, forWasmNgspice(builtin)); continue; }
-    try {
-      const txt = await fetchDoc(p);
-      if (txt === null) { log(`Warning: library '${p}' is not part of the project.\n`); continue; }
-      sp.write(p.startsWith("/") ? p : "/" + p, forWasmNgspice(txt)); texts.push(txt);
-    } catch { log(`Warning: could not read '${p}'.\n`); }
+  for (const w of wasmUnsupported(netlist)) log(`Warning: ${w}\n`);
+  // ngspice reads .include / .inc / .lib <file> <section> from the netlist and from every library it reads, each
+  // relative to the file naming it (ngspice-wasm includedFiles / resolveIncluded)
+  const queue: { text: string; file: string }[] = [{ text: netlist, file: "/sim.cir" }], staged = new Set<string>();
+  while (queue.length) {
+    const { text, file } = queue.shift()!;
+    for (const p of includedFiles(text)) {
+      const at = file === "/sim.cir" && p.startsWith("/") ? p : resolveIncluded(file, p);
+      if (staged.has(at)) continue; staged.add(at);
+      const builtin = builtinLibrary(p);
+      if (builtin !== null) { sp.write(at, forWasmNgspice(builtin)); continue; }
+      try {
+        const txt = await fetchDoc(p.startsWith("/") ? p : at.slice(1));
+        if (txt === null) { log(`Warning: library '${p}' is not part of the project.\n`); continue; }
+        sp.write(at, forWasmNgspice(txt)); texts.push(txt); queue.push({ text: txt, file: at });
+      } catch { log(`Warning: could not read '${p}'.\n`); }
+    }
   }
   const data = new Set<string>();
   for (const t of texts) for (const m of t.matchAll(/\b(?:\w+_)?file\s*=\s*"([^"]+)"/gi)) if (!/^(\/|[a-z]:)/i.test(m[1])) data.add(m[1]);
@@ -491,18 +520,25 @@ export async function runSimulation(reuse = false): Promise<void> {
     let saidStopped = false;
     const sayStopped = (): void => { if (!saidStopped) log("Simulation stopped.\n"); saidStopped = true; };
     const stoppedHere = (k: number): boolean => { if (!S.stopping) return false; sayStopped(); stopped = k === 0; return true; };
-    const multi = S.tuners.find((x) => x.multi);
-    const steps = multi ? Math.max(2, multi.steps) : 1;
+    // prepareMultiRunState / calculateMultiRunSteps: every combination of the Multi Run tuners' values (at most
+    // m_SimulatorMultiRunCombinationLimit, 12), each run with those values as overrides; the sliders keep theirs
+    const multis = S.tuners.filter((x) => x.multi);
+    const combos = multis.length ? multiRunSteps(multis) : [];
+    const multi = combos.length >= 2 ? multis : null;
+    const steps = multi ? combos.length : 1;
+    const kept = multis.map((x) => x.value);
+    const stepLabel = (k: number): string => multis.map((x, i) => `${x.name} = ${toSpiceString(combos[k][i])}`).join(", ");
     for (let k = 0; k < steps; k++) {
       if (stoppedHere(k)) break;
-      if (multi) multi.value = multi.min + ((multi.max - multi.min) * k) / (steps - 1);
       const cir = circuitFor(t);
       await stageIncludes(sp, cir);
       sp.write("/sim.cir", forWasmNgspice(cir.replace(/^(\s*\.include\s+")(?!\/)/gim, "$1/"), (w) => log(w + "\n")));
       if (stoppedHere(k)) break;
       await sp.exec(["destroy all", "remcirc"]).catch(() => undefined);
       if (stoppedHere(k)) break;
-      const lines = [...COMPAT_COMMANDS[compatIndex()], "source /sim.cir", ...tunerCommands(), "run"];
+      if (multi) multis.forEach((x, i) => { x.value = combos[k][i]; });
+      const tuned = tunerCommands(); if (multi) multis.forEach((x, i) => { x.value = kept[i]; });
+      const lines = [...COMPAT_COMMANDS[compatIndex()], "source /sim.cir", ...tuned, "run"];
       const r = await sp.exec(lines);
       if (r.halted || S.stopping) sayStopped();
       // ended with its worker: nothing of this run can be read
@@ -514,7 +550,8 @@ export async function runSimulation(reuse = false): Promise<void> {
       for (const e of r.err) if (e.trim() && !/^(Note|Warning: can't find)/.test(e)) log(e + "\n");
       const type = tabType(t);
       if (type === "FFT") { const f = await sp.exec(t.command.split(/\n/).map((l) => l.trim()).filter(Boolean)); if (f.out.trim()) log(f.out); }
-      const lets = S.userSignals.map((s, i) => userSignalLet(i, s));
+      // an operating point lists every vector: the device voltages are for plots (ensureDeviceVoltage on a trace)
+      const lets = derivedLets(type !== "OP");
       if (lets.length) { const u = await sp.exec(lets); for (const e of u.err) if (e.trim()) log(e + "\n"); }
       if (type === "OP") { await operatingPointResults(t, sp); t.data = null; continue; }
       // the other analyses without a plot (PZ, TF, SENS, DISTO): ngspice's own listing, as KiCad prints PZ's
@@ -530,7 +567,7 @@ export async function runSimulation(reuse = false): Promise<void> {
       const plot = plots[plots.length - 1] || null;
       if (multi && plot) {
         const save = t.data; t.data = plot;
-        for (const tr of t.traces) { const dd = traceData(t, tr.signal); if (dd) multiTraces.push({ name: `${tr.signal} (${multi.name} = ${toSpiceString(multi.value)})`, xs: dd.xs, ys: dd.ys, color: TRACE_COLORS[(k + t.traces.indexOf(tr) * steps) % TRACE_COLORS.length], axis: axisOf(tr.signal, type) }); }
+        for (const tr of t.traces) { const dd = traceData(t, tr.signal); if (dd) multiTraces.push({ name: `${tr.signal} (${stepLabel(k)})`, xs: dd.xs, ys: dd.ys, color: TRACE_COLORS[(k + t.traces.indexOf(tr) * steps) % TRACE_COLORS.length], axis: axisOf(tr.signal, type) }); }
         t.data = save; merged = plot;
       } else merged = plot;
     }
@@ -592,14 +629,23 @@ function stopSimulation(): void {
 /** The status line: ngspice's progress reports (libngspice's SendStat text, "tran: 45.3%"). */
 function progressText(p: Progress): string { return p.text === "--ready--" ? "" : p.text; }
 function setStatus(text: string): void { const el = S.root && S.root.querySelector<HTMLElement>(".sim-status"); if (el) el.textContent = text; }
+/** SIMULATOR_FRAME_UI::UpdateMeasurement's run of one row (sim-signal measurementCommands): an expression, a device
+ *  voltage or a user-defined signal measured through its vector; a stale meas_result_<row> unlet first (a failed MEAS
+ *  leaves the vector alone, so a deleted measurement's result would show instead). */
+async function measureRow(sp: SpiceSession, expr: string, type: SimType, row: number): Promise<number | null> {
+  const c = measurementCommands(expr, typeToName(type, true), row, spiceSignal, netnames());
+  const r = await sp.exec([`unlet ${c.result}`, ...c.lets, c.meas]);
+  const mm = new RegExp(`${c.result}\\s*=\\s*([-+0-9.eE]+|nan|-?inf)`, "i").exec(r.out);
+  return mm ? Number(mm[1]) : null;
+}
 async function updateMeasurements(t: Tab, sp: SpiceSession): Promise<void> {
   const type = tabType(t);
   for (let i = 0; i < t.meas.length; i++) {
     const m = t.meas[i]; if (!m.expr.trim()) { m.value = ""; continue; }
-    const r = await sp.exec([measCommand(m.expr, type, i)]);
-    const mm = new RegExp(`meas_result_${i}\\s*=\\s*([-+0-9.eE]+)`).exec(r.out);
-    if (mm) { const u = measurementUnits(m.expr, type) || ""; m.format = updateUnits(m.format, u); m.value = formatValue(Number(mm[1]), m.format); }
-    else m.value = "";
+    const v = await measureRow(sp, m.expr, type, i);
+    const u = measurementUnits(m.expr, type); if (u !== null) m.format = updateUnits(m.format, u);
+    if (v !== null) m.value = formatValue(v, m.format);
+    else { m.value = ""; log(`Cannot evaluate measurement '${m.expr}'.\n`); }
   }
 }
 function scheduleTune(): void { if (!S.simulated) return; clearTimeout(tuneTimer); tuneTimer = window.setTimeout(() => void runSimulation(true), 250); }
@@ -660,7 +706,9 @@ function menus(): [string, MenuEntry[]][] {
       A("toggleLegend", () => { const x = t(); if (x) { x.setup.legend = !x.setup.legend; S.dirty = true; renderPlot(); } }, hasPlot, () => !!t()?.setup.legend),
       A("toggleDottedSecondary", () => { const x = t(); if (x) { x.setup.dotted = !x.setup.dotted; S.dirty = true; renderPlot(); } }, hasPlot, () => !!t()?.setup.dotted),
       A("toggleSmithChart", () => { const x = t(); if (x) toggleSmithChart(x); }, () => { const x = t(); return !!x && tabType(x) === "SP"; }, () => { const x = t(); return !!x && tabType(x) === "SP" && !!x.setup.smith; }),
-      A("toggleDarkModePlots", () => { S.darkPlots = !S.darkPlots; renderPlot(); }, undefined, () => S.darkPlots)]],
+      A("toggleDarkModePlots", () => { S.darkPlots = !S.darkPlots; renderPlot(); }, undefined, () => S.darkPlots),
+      // SIMULATOR_CONTROL::ToggleTrackCursor: per tab
+      A("toggleTrackCursor", () => { const x = t(); if (x) { x.setup.trackCursor = !x.setup.trackCursor; S.dirty = true; renderPlot(); } }, hasPlot, () => !!t()?.setup.trackCursor)]],
     ["Simulation", [A("newAnalysisTab", () => void newAnalysisTab()), A("simAnalysisProperties", () => void editAnalysisTab(), hasTab), A("runSimulation", () => void runSimulation(), () => !S.running), SEP,
       A("simProbe", () => startProbe("probe"), hasTab), A("simTune", () => startProbe("tune"), hasTab), SEP,
       // PSpice Advanced Analysis: tolerances and ratings (sim-analysis.ts)
@@ -737,7 +785,7 @@ function renderPlot(): void {
   // SIM_PLOT_TAB::UpdateAxisVisibility: Y2 / Y3 only while a trace uses them
   const used = new Set(t.traces.map((tr) => axisOf(tr.signal, type)));
   p.opts = { logX: x.log, x: { name: x.name, units: x.units }, y: axesFor(t).map((a, i) => (i === 0 || used.has(i as 0 | 1 | 2) ? a : null)) };
-  p.showGrid = t.setup.grid; p.showLegend = t.setup.legend; p.dottedSecondary = t.setup.dotted; p.dark = S.darkPlots;
+  p.showGrid = t.setup.grid; p.showLegend = t.setup.legend; p.dottedSecondary = t.setup.dotted; p.trackCursor = !!t.setup.trackCursor; p.dark = S.darkPlots;
   p.fixed = t.setup.fixed.slice(); p.margins = { ...t.setup.margins };
   p.smith = isSmith(t);
   if (p.smith) {
@@ -930,7 +978,8 @@ function tunerEl(tu: Tuner): HTMLElement {
   for (const [v, l] of [["single", "Single Run"], ["multi", "Multi Run"]]) mode.append(h("option", { value: v }, l));
   mode.value = tu.multi ? "multi" : "single";
   const steps = h("input", { type: "text", value: String(tu.steps), title: "Steps", "data-k": "steps", style: "display:" + (tu.multi ? "block" : "none") }) as HTMLInputElement;
-  mode.addEventListener("change", () => { tu.multi = mode.value === "multi"; if (tu.multi) for (const o of S.tuners) if (o !== tu) o.multi = false; renderTuners(); });
+  // TUNER_SLIDER::onRunModeChanged: each tuner has its own mode; the Multi Run ones are combined
+  mode.addEventListener("change", () => { tu.multi = mode.value === "multi"; renderTuners(); });
   steps.addEventListener("change", () => { const n = parseInt(steps.value, 10); if (n >= 2 && n <= 100) tu.steps = n; steps.value = String(tu.steps); });
   const save = h("button", { type: "button", class: "txt", title: "Save the value to the schematic" }, "Save");
   save.addEventListener("click", () => saveTuner(tu));
@@ -950,6 +999,7 @@ async function runOnce(sp: SpiceSession, t: Tab, alters: string[]): Promise<{ ou
   sp.write("/sim.cir", forWasmNgspice(cir.replace(/^(\s*\.include\s+")(?!\/)/gim, "$1/"), () => undefined));
   await sp.exec(["destroy all", "remcirc"]).catch(() => undefined);
   const r = await sp.exec([...COMPAT_COMMANDS[compatIndex()], "source /sim.cir", ...alters, "run"]);
+  const lets = derivedLets(); if (lets.length) await sp.exec(lets);
   sp.remove("/out.raw"); await sp.exec(["set filetype=binary", "write /out.raw"]);
   const raw = await sp.read("/out.raw"); const plots = raw ? readRaw(raw) : [];
   return { out: noPrompts(r.out), plot: plots[plots.length - 1] || null };
@@ -959,8 +1009,7 @@ async function measureOnce(sp: SpiceSession, t: Tab): Promise<(number | null)[]>
   const out: (number | null)[] = []; const type = tabType(t);
   for (let i = 0; i < t.meas.length; i++) {
     const m = t.meas[i]; if (!m.expr.trim()) { out.push(null); continue; }
-    const r = await sp.exec([measCommand(m.expr, type, i)]); const mm = new RegExp(`meas_result_${i}\\s*=\\s*([-+0-9.eE]+)`).exec(r.out);
-    out.push(mm ? Number(mm[1]) : null);
+    out.push(await measureRow(sp, m.expr, type, i));
   }
   return out;
 }
@@ -1332,7 +1381,7 @@ export function workbook(): Workbook {
       if (isPlottable(tabType(t)) || tabType(t) === "Custom") {
         wt.traces = t.traces.map((tr) => ({ trace_type: traceType(t, tr.signal), signal: splitSignal(tr.signal).base, color: tr.color }));
         wt.measurements = t.meas.map((m) => ({ expr: m.expr, format: formatToString(m.format) }));
-        wt.dottedSecondary = t.setup.dotted; wt.showGrid = t.setup.grid;
+        wt.dottedSecondary = t.setup.dotted; wt.showGrid = t.setup.grid; wt.showTrackCursor = !!t.setup.trackCursor;
         if (t.setup.legend && t.plot) wt.legend = { x: t.plot.legendAt.x, y: t.plot.legendAt.y };
         t.setup.fixed.forEach((f, i) => { if (f) (wt as unknown as Record<string, unknown>)[`fixedY${i + 1}scale`] = { min: f.min, max: f.max }; });
         wt.margins = { ...t.setup.margins };
@@ -1376,7 +1425,7 @@ export function applyWorkbook(wb: Workbook): void {
     const t = newTab(command, options);
     for (const tr of wt.traces || []) for (const s of signalOfTrace(tr)) if (!t.traces.some((x) => x.signal === s)) t.traces.push({ signal: s, color: tr.color && /^#|^rgb/.test(tr.color) ? cssHex(tr.color) : nextColor(t), cursor1: false, cursor2: false });
     t.meas = (wt.measurements || []).map((m) => ({ expr: m.expr, format: formatFromString(m.format), value: "" }));
-    t.setup.dotted = wt.dottedSecondary !== false; t.setup.grid = wt.showGrid !== false; t.setup.legend = !!wt.legend;
+    t.setup.dotted = wt.dottedSecondary !== false; t.setup.grid = wt.showGrid !== false; t.setup.legend = !!wt.legend; t.setup.trackCursor = !!wt.showTrackCursor;
     t.setup.fixed = [wt.fixedY1scale || null, wt.fixedY2scale || null, wt.fixedY3scale || null];
     if (wt.margins) t.setup.margins = { ...t.setup.margins, ...wt.margins };
     // SIM_PLOT_TAB::SetSmithMode: only an S-parameter tab has one

@@ -996,9 +996,7 @@ void SIMULATOR_FRAME_UI::InitWorkbook()
 
     if( !workbookFilename.IsEmpty() )
     {
-        // Join literally, a picked file name may hold '$' or a leading '~'
-        wxFileName filename = FromFsPath( ToFsPath( m_schematicFrame->Prj().GetProjectPath() )
-                                          / ToFsPath( workbookFilename ) );
+        wxFileName filename = m_simulatorFrame->GetWorkbookFullPath( workbookFilename );
 
         if( !filename.FileExists() )
         {

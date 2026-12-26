@@ -57,6 +57,9 @@ export interface SpiceNetlistInput {
  *  name (SPICE_GENERATOR::ItemName), its currents (CurrentNames) and its model pins with the symbol pin each takes. */
 export interface SimItemInfo {
   ref: string; name: string; enabled: boolean; currents: string[]; pins: { symbolPin: string; modelPin: string }[];
+  /** SPICE_ITEM::pinNumbers and pinNetNames: the item's symbol pins and the SPICE net of each, parallel
+   *  (SIMULATOR_FRAME_UI::rebuildDeviceVoltages reads them for V(R1)) */
+  pinNumbers?: string[]; pinNetNames?: string[];
   /** SIM_MODEL::GetTunerParam's value ("" for none) and SPICE_GENERATOR::TunerCommand for a value */
   tunerValue: string; tunerCommand: ((value: number) => string) | null;
   /** a potentiometer: TUNER_SLIDER tunes its wiper from 0 to 1 */
@@ -335,6 +338,7 @@ export function spiceNetlist(inp: SpiceNetlistInput): string {
   const itemLineOf = (it: Item): string => (it.multi ? muItemLine(it, it.multi) : S.itemLine(it.model, spiceItem(it)));
   if (inp.items) inp.items(items.map((it) => ({ ref: it.ref, name: it.multi ? muName(it) : S.itemName(it.model, spiceItem(it)), enabled: it.model.enabled, currents: it.multi ? muCurrents(it, it.multi) : S.currentNames(it.model, spiceItem(it)),
     pins: it.multi ? it.multi.pins.map((p) => ({ symbolPin: p.symbolPin, modelPin: p.node })) : it.model.pins.map((p) => ({ symbolPin: p.symbolPinNumber, modelPin: p.name })),
+    pinNumbers: it.pinNumbers.slice(), pinNetNames: it.pinNetNames.slice(),
     tunerValue: S.tunerParam(it.model)?.value || "", tunerCommand: S.tunerParam(it.model) ? (v: number) => S.tunerCommand(it.model, spiceItem(it), v) : null, tunerPot: it.model.cls === "r_pot",
     device: S.deviceInfo(it.model.deviceType).fieldValue, typeField: S.typeInfo(it.model.type).fieldValue,
     fields: Object.fromEntries(((inp.symbols.find((x) => x.ref === it.ref) || { fields: [] }).fields).map((f) => [f.name, f.value])) })));

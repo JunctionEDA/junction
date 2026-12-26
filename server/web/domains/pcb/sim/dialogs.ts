@@ -17,6 +17,8 @@ export interface PlotSetup {
   axes: ([string, string] | null)[];
   fixed: ({ min: number; max: number } | null)[];
   grid: boolean; legend: boolean; dotted: boolean;
+  /** SIM_PLOT_TAB::IsTrackCursorEnabled (the workbook's showTrackCursor) */
+  trackCursor?: boolean;
   margins: { left: number; top: number; right: number; bottom: number };
   /** SIM_PLOT_TAB::IsSmithMode: an S-parameter tab drawn on a Smith chart */
   smith?: boolean;

@@ -49,6 +49,7 @@ import * as SP from "../sim/spice-netlist";
 import * as SM from "../dialogs/sim-model-logic";
 import { NGSPICE } from "../dialogs/sim-model-ngspice";
 import { builtinLibrary } from "../sim/builtin-libs";
+import { wasmUnsupported } from "../sim/ngspice-wasm";
 import { diffDocs } from "../../../platform/review/diff";
 import { getBom } from "./bom";
 import { BOARD_TYPES, CHECKED, FAB_STACKUPS, OPTION_KEYS, VENDORS, buildOptions, buildThickness, fabSourceOf, layerCount, resolveFabOptions, type BoardKind } from "../editor/pcbdialogs/fab-stackups";
@@ -708,6 +709,8 @@ async function simulate(req: Request): Promise<Reply> {
     estimated = { parts: m.estimated, not_estimated: m.skipped.length ? m.skipped : undefined, datasheets_read: est.read.length ? est.read : undefined, datasheets_not_read: est.failed.length ? est.failed : undefined,
       note: m.estimated.length ? "These parts have no SPICE model: their models are ESTIMATES (from the datasheet where it says so, else typical values). Say so when you report their numbers." : "Every part had a model; nothing was estimated." };
   }
+  // what the WebAssembly ngspice cannot run (OSDI, d_cosim, code model libraries of one's own), said up front
+  for (const w of wasmUnsupported(netlist)) notes.push(w);
   if (cmd) { const lines = netlist.split("\n").filter((l) => !ANALYSIS.test(l)); let end = lines.findIndex((l) => /^\s*\.end\s*$/i.test(l)); if (end < 0) end = lines.length; lines.splice(end, 0, cmd); netlist = lines.join("\n"); }
   if (a.export === "simulink") {   // co-simulation: the circuit as a MATLAB script building a Simscape subsystem (sim/simulink.ts)
     const r = simulinkScript(netlist, { model: typeof a.model === "string" ? a.model : p.name, probes: Array.isArray(a.probes) ? a.probes.map(String) : [], inputs: Array.isArray(a.inputs) ? a.inputs.map(String) : [] });
