@@ -5,13 +5,13 @@
 //
 // Both are a person's preference (ui/prefs.ts `markingMenu`, `flick`), changed from the menu itself.
 import { useEffect, useState } from "react";
-import { cx } from "../../../shared/util";
 import { sketchEditor } from "../sketch/editor";
 import type { Pick } from "../viewport/modelview";
 import { allCommands, modeOf, type Entry } from "./commands";
-import { Glyph } from "./Glyph";
+import { MarkingRing } from "./marking-ring";
+import { tipOnce } from "./coach";
 import { useStudio } from "./hooks";
-import { ACCEPT, CANCEL, DIRECTIONS, FINISH, NEXT_FIELD, REPEAT, flickWedge, markingPlace, markingSlots, wedgeAt, wedgePlace } from "./marking";
+import { ACCEPT, CANCEL, DIRECTIONS, FINISH, NEXT_FIELD, REPEAT, flickWedge, markingPlace, markingSlots, wedgeAt } from "./marking";
 import { getPrefs, usePref } from "./prefs";
 import { featureDef, studioExtensions, type PartStudio } from "./studio";
 
@@ -53,30 +53,8 @@ export function MarkingMenu({ studio }: { studio: PartStudio }) {
   }, [shown, place?.cx, place?.cy]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!shown || !at || !place) return null;
   const entries = markingEntries(studio, at.pick);
-  const run = (e: Entry | null) => { if (!e || e.why) return; studio.setUi({ menu: null }); e.run(); studio.viewport.canvas.focus(); };
-  return (
-    <div className="cad-marking fixed z-[56] w-0 h-0" style={{ left: place.cx, top: place.cy }} role="menu" aria-label="Marking menu" data-marking data-hot={hot >= 0 ? DIRECTIONS[hot] : undefined} onContextMenu={(ev) => ev.preventDefault()}>
-      {/* the ring itself: a click in a direction is a click on that direction's tool */}
-      <div className="absolute rounded-full border border-line bg-panel/60 shadow-panel" style={{ left: -34, top: -34, width: 68, height: 68 }} data-marking-ring
-        onPointerDown={(ev) => { const i = wedgeAt(ev.clientX - place.cx, ev.clientY - place.cy); if (i >= 0 && entries[i] && !entries[i]!.why) { ev.stopPropagation(); run(entries[i]); } }}>
-        {hot >= 0 && entries[hot] ? <span className="absolute left-1/2 top-1/2 w-0.5 h-8 -ml-px origin-top bg-[var(--mark)] rounded" style={{ transform: `rotate(${hot * 45 + 180}deg)` }} aria-hidden="true" /> : null}
-        <span className="absolute left-1/2 top-1/2 w-1.5 h-1.5 -ml-[3px] -mt-[3px] rounded-full bg-ink-2" aria-hidden="true" />
-      </div>
-      {entries.map((e, i) => {
-        if (!e) return null;
-        const p = wedgePlace(i);
-        // a label hangs from the side of it that faces the middle
-        const anchor = p.x > 8 ? "translate(0,-50%)" : p.x < -8 ? "translate(-100%,-50%)" : "translate(-50%,-50%)";
-        return (
-          <button key={DIRECTIONS[i]} type="button" role="menuitem" aria-disabled={e.why ? true : undefined} title={e.why || e.hint} data-marking-item={DIRECTIONS[i]} data-marking-id={e.id} data-marking-title={e.title}
-            className={cx("appearance-none m-0 [font-family:inherit] absolute flex items-center gap-1.5 h-8 px-2.5 whitespace-nowrap rounded-md border text-base text-ink shadow-panel cursor-pointer", hot === i && !e.why ? "border-[var(--mark)] bg-sel font-medium" : "border-line bg-panel hover:bg-sel-soft", e.why && "opacity-45")}
-            style={{ left: p.x, top: p.y, transform: anchor }} onPointerDown={(ev) => ev.stopPropagation()} onClick={() => run(e)}>
-            <Glyph svg={e.icon} size={18} /><span>{e.title}</span>{e.shortcut ? <span className="kbd ml-1">{e.shortcut}</span> : null}
-          </button>
-        );
-      })}
-    </div>
-  );
+  const run = (e: Entry | null) => { if (!e || e.why) return; studio.setUi({ menu: null }); e.run(); studio.viewport.canvas.focus(); if (e.shortcut && !e.id.startsWith("@")) tipOnce(e.id, { key: e.shortcut, title: e.title }); };
+  return <MarkingRing at={place} entries={entries} hot={hot} run={run} />;
 }
 
 // What was started last, for "Again"; and the flick.

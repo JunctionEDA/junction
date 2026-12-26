@@ -94,6 +94,12 @@ export class Viewport3D {
   private spin: { yaw: number; pitch: number; at: number } | null = null;
   private lastTurn = { yaw: 0, pitch: 0, at: 0 };
   private readonly hold = { target: new THREE.Vector3(), zoom: 1 };
+  /**
+   * The point an orbit turns about, found when the right button goes down: the point of a part under the pointer
+   * (so what one grabs stays under the hand), else none (the view turns about its target).  A domain may replace it.
+   */
+  pivotAt: (ev: { clientX: number; clientY: number }) => THREE.Vector3 | null = (ev) => this.surfaceAt(ev);
+  private pivot: THREE.Vector3 | null = null;
 
   constructor(readonly host: HTMLElement, opts: ViewportOptions = {}) {
     this.showTriad = opts.triad !== false;
@@ -106,7 +112,7 @@ export class Viewport3D {
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: false, stencil: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.autoClear = false;
-    this.look = new StudioLook(this.renderer, this.scene, () => this.invalidate());
+    this.look = new StudioLook(this.renderer, this.scene, () => this.invalidate(), () => this.themeChanged());
     this.camera.up.set(0, 0, 1);
     this.lookAlong(new THREE.Vector3(...START_VIEW[0]), new THREE.Vector3(...START_VIEW[1]), false);
 
@@ -365,6 +371,7 @@ export class Viewport3D {
     const pan = ev.button === 1 || (ev.button === 2 && (ev.shiftKey || ev.ctrlKey));
     if (ev.button !== 2 && !pan) return;
     this.drag = { mode: pan ? "pan" : "orbit", x: ev.clientX, y: ev.clientY, id: ev.pointerId };
+    if (!pan) { try { this.pivot = this.pivotAt(ev); } catch { this.pivot = null; } }
     this.canvas.setPointerCapture(ev.pointerId);
     this.anim = null; this.glide = null; this.spin = null;
     this.lastTurn = { yaw: 0, pitch: 0, at: ev.timeStamp };
@@ -386,12 +393,29 @@ export class Viewport3D {
     }
     this.invalidate();
   };
-  /** A turntable: `yaw` turns about the model's Z, `pitch` tilts about the screen's horizontal. */
+  /**
+   * A turntable: `yaw` turns about the model's Z, `pitch` tilts about the screen's horizontal; about the pivot the
+   * orbit started on when there is one (the target turns round it with the camera), else about the target.
+   */
   private turn(yaw: number, pitch: number): void {
     const y = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), yaw);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
     const p = new THREE.Quaternion().setFromAxisAngle(right, pitch);
     this.camera.quaternion.premultiply(p).premultiply(y).normalize();
+    if (this.pivot) this.target.sub(this.pivot).applyQuaternion(p).applyQuaternion(y).add(this.pivot);
+  }
+  /** The nearest point of a part (a mesh marked `solid` or `fit`) under the pointer, not cut away by a section; null over nothing. */
+  surfaceAt(ev: { clientX: number; clientY: number }): THREE.Vector3 | null {
+    const meshes: THREE.Object3D[] = [];
+    this.scene.traverseVisible((o) => { if ((o as THREE.Mesh).isMesh && (o.userData.solid || o.userData.fit)) meshes.push(o); });
+    if (!meshes.length) return null;
+    const rc = new THREE.Raycaster(); rc.ray.copy(this.ray(ev));
+    for (const hit of rc.intersectObjects(meshes, false)) {
+      const m = (hit.object as THREE.Mesh).material as THREE.Material | THREE.Material[];
+      const planes = [...(this.renderer.clippingPlanes || []), ...((Array.isArray(m) ? m[0] : m)?.clippingPlanes || [])];
+      if (planes.every((pl) => pl.distanceToPoint(hit.point) >= -1e-6)) return hit.point.clone();
+    }
+    return null;
   }
   private onUp = (ev: PointerEvent): void => {
     if (!this.drag || ev.pointerId !== this.drag.id) return;

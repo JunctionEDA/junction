@@ -9,8 +9,8 @@ import * as THREE from "three";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
-import { dotMaterial, edgeColor, edgeLineMaterial, ghostSurface, partColor, shadeEdges, studioSurface } from "../../../shared/viewport3d/look";
-import { tokenColor, type Viewport3D } from "../../../shared/viewport3d/viewport3d";
+import { dotMaterial, edgeColor, edgeLineMaterial, ghostSurface, partColor, shadeEdges, studioSurface, viewColor, viewDark } from "../../../shared/viewport3d/look";
+import type { Viewport3D } from "../../../shared/viewport3d/viewport3d";
 import type { BodyMesh, Vec3 } from "../../mechanical/api";
 import type { Transform } from "../document/format";
 import type { MateFrame } from "../solver/types";
@@ -94,14 +94,15 @@ export class AssemblyScene {
   };
 
   private readColors = (): void => {
-    const ink = tokenColor("--ink"), paper = tokenColor("--paper"), mark = tokenColor("--mark");
+    // the colours made for the backdrop (look.ts viewColor): on KiCad's mid-tone gradient the same in both themes
+    const paper = viewColor("--paper"), mark = viewColor("--mark");
     this.colors.paper.copy(paper);
-    const dark = paper.getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
+    const dark = viewDark();
     this.colors.body.copy(partColor(0, dark));
     this.colors.edge.copy(edgeColor(dark));
     this.colors.select.copy(mark);
     this.colors.hover.copy(mark).lerp(this.colors.body, 0.45);
-    this.colors.bad.copy(tokenColor("--err"));
+    this.colors.bad.copy(viewColor("--err"));
     // parts are told apart by a quiet colour each (the palette of shared/viewport3d/look.ts; the first is the neutral)
     this.materials.forEach((m, i) => m.color.copy(partColor(i, dark)));
     this.markedMaterial.color.copy(this.colors.body).lerp(this.colors.bad, 0.6);

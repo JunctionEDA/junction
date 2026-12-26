@@ -6,9 +6,8 @@
 // regeneration (`view.onBodies`), so ModelView stays the one place bodies are built.  Hidden parts are moved to
 // another layer as well as made invisible: the picking ray skips them.
 import * as THREE from "three";
-import { edgeColor, edgeLineMaterial, partColor, studioSurface } from "../../../shared/viewport3d/look";
+import { edgeColor, edgeLineMaterial, partColor, studioSurface, viewColor, viewDark } from "../../../shared/viewport3d/look";
 import { getViewPrefs, setViewPrefs } from "../../../shared/viewport3d/viewprefs";
-import { tokenColor } from "../../../shared/viewport3d/viewport3d";
 import { looksOf, type BodyLook } from "../document/appearance-items";
 import { materialsOf, type Material } from "../document/mass-materials";
 import type { PartStudio } from "../ui/studio";
@@ -73,8 +72,9 @@ export class BodyDisplay extends Store<DisplayState> {
   }
 
   private readTheme(): void {
-    const ink = tokenColor("--ink"), paper = tokenColor("--paper");
-    this.theme.dark = paper.getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
+    // what is drawn over the backdrop takes its colours (look.ts): on KiCad's backdrop the same in both themes
+    const ink = viewColor("--ink"), paper = viewColor("--paper");
+    this.theme.dark = viewDark();
     this.theme.edge.copy(edgeColor(this.theme.dark));
     this.theme.ink.copy(ink);
     this.theme.paper.copy(paper);

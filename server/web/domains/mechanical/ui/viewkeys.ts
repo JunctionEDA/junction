@@ -6,11 +6,15 @@
 //   Ctrl/Cmd + ← →       roll the view 15° about the line of sight (←: counter-clockwise)
 //   Ctrl/Cmd+Shift + ← → roll it 90° (as the view cube's curved arrows do)
 //   Shift + 1 … 7        Front, Back, Left, Right, Top, Bottom, Isometric
+//   Home                 the home view: the view a new part studio opens in, zoomed to fit
+//   Alt + ← →            the camera's previous and next view (viewport/camhistory.ts; not the model's undo)
 //
 // Every turn is animated as the view cube's are (Viewport3D.rotateBy, setView).  F (zoom to fit) and N (normal
 // to) are the editors' own, because what they fit or face is theirs.  `VIEW_KEYS` is the same list for the sheet
 // of keys and the view cube's tooltips.
-import type { StandardView, Viewport3D } from "../../../shared/viewport3d/viewport3d";
+import * as THREE from "three";
+import { START_VIEW, type StandardView, type Viewport3D } from "../../../shared/viewport3d/viewport3d";
+import { cameraHistory } from "../viewport/camhistory";
 
 /** The standard views in the order Shift + 1 … 7 reach them. */
 export const NUMBERED_VIEWS: readonly StandardView[] = ["front", "back", "left", "right", "top", "bottom", "iso"];
@@ -22,6 +26,9 @@ export const STEP = 15, BIG_STEP = 90;
 /** What the platform calls the modifier that rolls: "Cmd" on a Mac, "Ctrl" elsewhere. */
 export const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "Cmd" : "Ctrl";
 
+/** What the platform calls Alt: "Option" on a Mac. */
+export const ALT = MOD === "Cmd" ? "Option" : "Alt";
+
 /** The keys and what they do, for the sheet of keys. */
 export const VIEW_KEYS: readonly [string, string][] = [
   ["← → ↑ ↓", `Turn the view ${STEP}°`],
@@ -30,14 +37,29 @@ export const VIEW_KEYS: readonly [string, string][] = [
   [`${MOD}+Shift+← →`, `Roll the view ${BIG_STEP}°`],
   ["Shift+1 … 6", "Front, back, left, right, top, bottom"],
   ["Shift+7", "Isometric"],
+  ["Home", "Home view: the opening view, zoomed to fit"],
+  [`${ALT}+← →`, "Previous and next view (the camera's own history, not undo)"],
 ];
+
+/** The home view: the trimetric view a viewport opens in, zoomed to fit. */
+export function goHome(viewport: Viewport3D, fit: () => void = () => viewport.fit()): void {
+  viewport.lookAlong(new THREE.Vector3(...START_VIEW[0]), new THREE.Vector3(...START_VIEW[1]));
+  fit();
+}
 
 /** True when this key event is one of the view keys; it has then turned the view (and is not marked as used: the caller does that). */
 export function viewKey(viewport: Viewport3D, ev: KeyboardEvent): boolean {
-  if (ev.altKey) return false;
+  if (ev.altKey) {
+    // the camera's history: back and forward through the views it came to rest in
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight")) return false;
+    const h = cameraHistory(viewport);
+    if (ev.key === "ArrowLeft") h.back(); else h.forward();
+    return true;
+  }
   const mod = ev.ctrlKey || ev.metaKey;
   // Shift + a digit: by the key's place, so that it is the same on every keyboard layout
   if (ev.shiftKey && !mod && /^Digit[1-7]$/.test(ev.code)) { viewport.setView(NUMBERED_VIEWS[Number(ev.code.slice(5)) - 1]); return true; }
+  if (ev.key === "Home" && !mod && !ev.shiftKey) { goHome(viewport); return true; }
   if (!ev.key.startsWith("Arrow")) return false;
   const step = ((ev.shiftKey ? BIG_STEP : STEP) * Math.PI) / 180;
   if (mod) {
