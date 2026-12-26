@@ -238,4 +238,31 @@ BOOST_AUTO_TEST_CASE( ExcludedAndUnknown )
 }
 
 
+BOOST_AUTO_TEST_CASE( McuDrivesAPinThatLightsAnLed )
+{
+    SIM_ESTIMATE_PART mcu = part( "U2", "STM32G031K8Tx", "MCU_ST_STM32G0:STM32G031K8Tx",
+                                  { { "1", "VDD", T::PT_POWER_IN },
+                                    { "2", "VSS", T::PT_POWER_IN },
+                                    { "3", "PA5", T::PT_BIDI },
+                                    { "4", "PA6", T::PT_BIDI } } );
+
+    // nothing on the schematic uses it as an output: every I/O is high impedance
+    SIM_ESTIMATE idle = SIM_MODEL_ESTIMATE::For( mcu, nullptr );
+    BOOST_REQUIRE( idle.simulated );
+    BOOST_CHECK( idle.spice.find( "RO1" ) == std::string::npos );
+    BOOST_CHECK( idle.note.find( "outputs are not driven" ) != std::string::npos );
+
+    // PA6 drives an LED through a resistor: driven high through VDD - VOH at the typical 8 mA (50 Ohm)
+    mcu.pins[3].drivesLoad = true;
+    SIM_ESTIMATE e = SIM_MODEL_ESTIMATE::For( mcu, nullptr );
+
+    BOOST_REQUIRE( e.simulated );
+    BOOST_CHECK( e.spice.find( "RO1 n1 n4 50" ) != std::string::npos );
+    BOOST_CHECK( e.note.find( "PA6 driven high" ) != std::string::npos );
+    BOOST_REQUIRE( param( e, "rout_high" ) );
+    BOOST_CHECK_CLOSE( param( e, "rout_high" )->value, 50, 1e-9 );
+    BOOST_CHECK( e.spice.find( "RLK" ) != std::string::npos ); // PA5 still leaks to ground only
+}
+
+
 BOOST_AUTO_TEST_SUITE_END()

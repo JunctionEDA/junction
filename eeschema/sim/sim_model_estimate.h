@@ -62,6 +62,7 @@ struct SIM_ESTIMATE_PIN
     std::string        name;
     ELECTRICAL_PINTYPE type = ELECTRICAL_PINTYPE::PT_UNSPECIFIED;
     int                unit = 0;
+    bool               drivesLoad = false; ///< used as an output: it drives an LED (through a resistor)
 };
 
 

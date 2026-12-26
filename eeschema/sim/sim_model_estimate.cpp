@@ -21,7 +21,10 @@
 #include <lib_symbol.h>
 #include <sch_field.h>
 #include <sch_pin.h>
+#include <sch_screen.h>
+#include <sch_sheet_path.h>
 #include <sch_symbol.h>
+#include <schematic.h>
 
 #include <algorithm>
 #include <cctype>
@@ -967,10 +970,50 @@ SIM_ESTIMATE ic( SIM_ESTIMATE est, const SIM_ESTIMATE_PART& part, const json* fa
         used.insert( s->number );
     }
 
+    // an MCU pin the schematic uses as an output (it drives an LED through a resistor) is driven high: a
+    // resistance from the supply giving VOH = VDD - 0.4 V at the typical 8 mA (STM32, RP2040, ATmega, nRF all
+    // specify about that); every other I/O stays high impedance
+    std::vector<std::string> driven;
+
+    if( est.kind == "mcu" )
+    {
+        double rout = 0;
+
+        for( const SIM_ESTIMATE_PIN* p : pins )
+        {
+            if( !p->drivesLoad || used.count( p->number ) )
+                continue;
+
+            if( driven.empty() )
+            {
+                double ioh = b.fact( "ioh", factOf( facts, "ioh" ), 8e-3, "A" );
+                double drop = b.param( "vdd_minus_voh", 0.4, "V", "typical" );
+                rout = b.param( "rout_high", drop / ioh, "Ohm", "fit" );
+            }
+
+            b.line( fmt::format( "RO{} {} {} {}", driven.size() + 1, b.n( supplies[0]->number ), b.n( p->number ),
+                                 num( rout ) ) );
+            used.insert( p->number );
+            driven.push_back( p->name.empty() ? p->number : p->name );
+        }
+    }
+
     leakRest( b, used, ref );
-    b.finish( fmt::format(
-            "a supply current sink on {} power pin{}, I/O pins high impedance (1 GOhm); outputs are not driven",
-            supplies.size(), supplies.size() == 1 ? "" : "s" ) );
+
+    std::string outputs = "outputs are not driven";
+
+    if( !driven.empty() )
+    {
+        std::string list;
+
+        for( const std::string& d : driven )
+            list += ( list.empty() ? "" : ", " ) + d;
+
+        outputs = fmt::format( "{} driven high (it drives an LED), other outputs are not driven", list );
+    }
+
+    b.finish( fmt::format( "a supply current sink on {} power pin{}, I/O pins high impedance (1 GOhm); {}",
+                           supplies.size(), supplies.size() == 1 ? "" : "s", outputs ) );
 
     if( gnds.empty() )
         b.est.note += "; no ground pin: the current returns to node 0";
@@ -1413,6 +1456,69 @@ SIM_ESTIMATE oscillator( SIM_ESTIMATE est, const SIM_ESTIMATE_PART& part, const 
     return est;
 }
 
+/// The nets that light an LED: an LED's anode net, and the far side of a resistor in series with it.  A
+/// microcontroller pin on one of them is used as an output.
+std::set<wxString> ledDriveNets( const SCHEMATIC& aSch )
+{
+    std::set<wxString>                            anodes, driven;
+    std::vector<std::pair<wxString, wxString>>    resistors;
+
+    for( const SCH_SHEET_PATH& sheet : aSch.Hierarchy() )
+    {
+        if( !sheet.LastScreen() )
+            continue;
+
+        for( SCH_ITEM* item : sheet.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            SCH_SYMBOL* sym = static_cast<SCH_SYMBOL*>( item );
+
+            if( sym->IsPower() )
+                continue;
+
+            std::string           ref = up( std::string( sym->GetRef( &sheet ).ToUTF8() ) );
+            std::vector<SCH_PIN*> pins = sym->GetPins( &sheet );
+
+            // an LED as the estimator classifies it (PartOf only scans the schematic for an MCU: no recursion)
+            if( rx( ref, R"(^(D|LED|DS)\d)" )
+                && SIM_MODEL_ESTIMATE::Classify( SIM_MODEL_ESTIMATE::PartOf( *sym, &sheet, aSch.GetCurrentVariant() ) )
+                           == "led" )
+            {
+                for( SCH_PIN* pin : pins )
+                {
+                    std::string name = up( std::string( pin->GetShownName().ToUTF8() ) );
+
+                    if( name == "A" || name == "ANODE" || name == "+" )
+                    {
+                        if( std::optional<wxString> net = pin->GetConnectionName( &sheet ) )
+                            anodes.insert( *net );
+                    }
+                }
+            }
+            else if( rx( ref, R"(^R\d)" ) && pins.size() == 2 )
+            {
+                std::optional<wxString> a = pins[0]->GetConnectionName( &sheet );
+                std::optional<wxString> b = pins[1]->GetConnectionName( &sheet );
+
+                if( a && b )
+                    resistors.emplace_back( *a, *b );
+            }
+        }
+    }
+
+    driven = anodes;
+
+    for( const auto& [a, b] : resistors )
+    {
+        if( anodes.count( b ) )
+            driven.insert( a );
+
+        if( anodes.count( a ) )
+            driven.insert( b );
+    }
+
+    return driven;
+}
+
 } // namespace
 
 
@@ -1699,6 +1805,26 @@ SIM_ESTIMATE_PART SIM_MODEL_ESTIMATE::PartOf( const SCH_SYMBOL& aSymbol, const S
             continue;
 
         p.pins.push_back( { number, utf8( pin->GetName() ), pin->GetType(), pin->GetUnit() } );
+    }
+
+    // the pins the schematic uses as outputs (sim/sim_model_estimate.h SIM_ESTIMATE_PIN::drivesLoad)
+    if( aSheet && aSymbol.Schematic() && Classify( p ) == "mcu" )
+    {
+        std::set<wxString> drives = ledDriveNets( *aSymbol.Schematic() );
+
+        for( const SCH_PIN* pin : aSymbol.GetPins( aSheet ) )
+        {
+            std::optional<wxString> net = pin->GetConnectionName( aSheet );
+
+            if( !net || !drives.count( *net ) )
+                continue;
+
+            for( SIM_ESTIMATE_PIN& ep : p.pins )
+            {
+                if( ep.number == utf8( pin->GetNumber() ) )
+                    ep.drivesLoad = true;
+            }
+        }
     }
 
     return p;
