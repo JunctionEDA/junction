@@ -22,6 +22,23 @@ export interface EstimatedPart {
 }
 /** A netlist item of an estimated part (the netlist answer's `items`): its SPICE name, current vectors and model pins. */
 export interface EngineItem { name: string; currents?: string[]; pins?: { symbolPin: string; modelPin: string }[] }
+/** The item as jx_sim writes it (sch_engine_main.cpp simItems): pin number -> { net, current vector, sign }. */
+interface CoreItem { name: string; pins?: Record<string, { net?: string; current?: string; sign?: number }> }
+/** jx_sim's items in the pane's shape: one current per model pin, or the one current of a two-pin part. */
+export function normalizeItems(items: unknown): Record<string, EngineItem> {
+  const out: Record<string, EngineItem> = {};
+  for (const [ref, raw] of Object.entries((items || {}) as Record<string, EngineItem | CoreItem>)) {
+    if (!raw || typeof raw !== "object") continue;
+    if (Array.isArray((raw as EngineItem).pins) || Array.isArray((raw as EngineItem).currents)) { out[ref] = raw as EngineItem; continue; }
+    const entries = Object.entries((raw as CoreItem).pins || {});
+    const pins = entries.map(([num]) => ({ symbolPin: num, modelPin: num }));
+    const cur = entries.map(([, p]) => p.current || "");
+    const two = entries.length === 2 && cur[0] && cur[0] === cur[1];
+    if (two) { const first = entries.findIndex(([, p]) => (p.sign ?? 1) > 0); if (first === 1) pins.reverse(); }
+    out[ref] = { name: raw.name, pins, currents: two ? [cur[0]] : cur };
+  }
+  return out;
+}
 /** A wire segment's current (mm, Y down; `dir` 1 when the current flows start → end, -1 the other way). */
 export interface WireSegment { uuid: string; start: [number, number]; end: [number, number]; net: string; current: number; dir: 1 | -1 }
 

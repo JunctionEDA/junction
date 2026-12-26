@@ -145,8 +145,11 @@ bool SIM_LIVE_ENGINE::Start( const wxString& aCommand, bool aEstimate, wxString*
     m_estimates.clear();
 
 #ifdef HAVE_SIM_CORE
-    for( const auto& estimate : m_circuitModel->GetEstimatedModels() )
-        m_estimates.push_back( { estimate.ref, estimate.source } );
+    for( const SIM_ESTIMATE& estimate : m_circuitModel->GetEstimates() )
+    {
+        if( estimate.simulated )
+            m_estimates.push_back( { wxString::FromUTF8( estimate.ref ), wxString::FromUTF8( estimate.source ) } );
+    }
 #endif
 
     m_plotBefore = m_simulator->CurrentPlotName();
@@ -314,6 +317,29 @@ void SIM_LIVE_ENGINE::buildPinMap()
             }
         }
     }
+
+#ifdef HAVE_SIM_CORE
+    // Estimated parts are subcircuits "X<ref>" with a sense source on each pin (sim_model_estimate.cpp).
+    for( const SIM_ESTIMATE& est : m_circuitModel->GetEstimates() )
+    {
+        if( !est.simulated )
+            continue;
+
+        wxString    ref = wxString::FromUTF8( est.ref );
+        if( !m_itemNames.count( ref ) )
+            m_itemNames[ref] = wxString::FromUTF8( "X" + est.ref );
+
+        std::string item = m_itemNames[ref].ToStdString();
+
+        for( const std::string& pin : est.ports )
+        {
+            std::string vec = est.CurrentVector( item, pin );
+
+            if( !vec.empty() )
+                m_pinSignals[ref + ':' + wxString::FromUTF8( pin )] = { wxString::FromUTF8( vec ), 1.0 };
+        }
+    }
+#endif
 }
 
 

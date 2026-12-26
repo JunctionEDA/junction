@@ -12,7 +12,7 @@ import { stageIncludes } from "../frame";
 import { clearOperatingPoints, setOperatingPoints, setSimItems } from "../op-overlay";
 import { OPT_SAVE_EVENTS, OPT_SAVE_I, OPT_SAVE_P, OPT_SAVE_V, readCircuit, readRaw } from "../sim-logic";
 import type { SimItemInfo } from "../spice-netlist";
-import { isSimError, schEngineSim, simEngineAvailable, type EngineItem } from "./engine-api";
+import { isSimError, normalizeItems, schEngineSim, simEngineAvailable, type EngineItem } from "./engine-api";
 import { commandOf, fftCommands, pinCurrents, unmodelled, readAt, sampleIndices, scaleOf, signalAt, type Reading } from "./live-logic";
 import { L, changed } from "./state";
 
@@ -88,7 +88,7 @@ async function datasheetFacts(): Promise<Record<string, unknown>> {
 }
 /** The engine's netlist items of the estimated parts take the place of the project netlist's (which had no model). */
 function mergeItems(items: Record<string, EngineItem> | undefined): void {
-  for (const [ref, it] of Object.entries(items || {})) {
+  for (const [ref, it] of Object.entries(normalizeItems(items))) {
     const row: SimItemInfo = { ref, name: it.name, enabled: true, currents: it.currents || [], pins: it.pins || [], tunerValue: "", tunerCommand: null, tunerPot: false, device: "estimated", typeField: "" };
     const k = L.items.findIndex((x) => x.ref === ref); if (k >= 0) L.items[k] = row; else L.items.push(row);
   }
@@ -101,7 +101,7 @@ async function estimatedNetlist(): Promise<string | null> {
   status("Estimating missing models...");
   const est = await schEngineSim({ op: "estimate", datasheets });
   if (isSimError(est)) { L.engine = false; return null; }
-  for (const p of est.parts || []) if (p.estimated) L.estimates.set(p.ref, p);
+  for (const p of est.parts || []) if (p.estimated && (p as { simulated?: boolean }).simulated !== false) L.estimates.set(p.ref, p);
   mergeItems(est.items);
   let text = est.netlist || null;
   if (!text && L.estimates.size) {
@@ -109,7 +109,7 @@ async function estimatedNetlist(): Promise<string | null> {
     if (!isSimError(nl)) {
       text = nl.netlist;
       mergeItems(nl.items);
-      for (const p of nl.parts || []) if (p.estimated) L.estimates.set(p.ref, p);
+      for (const p of nl.parts || []) if (p.estimated && (p as { simulated?: boolean }).simulated !== false) L.estimates.set(p.ref, p);
     }
   }
   if (!text) return null;
