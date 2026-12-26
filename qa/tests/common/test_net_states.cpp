@@ -127,6 +127,29 @@ BOOST_AUTO_TEST_CASE( PullUpToRailOfUnknownVoltage )
 }
 
 
+BOOST_AUTO_TEST_CASE( PowerOutputOfUnknownVoltage )
+{
+    // a PMIC's VSYS output, its voltage given nowhere: a rail, not floating
+    NET_STATE_INPUT in;
+    in.net = "VSYS";
+    NET_STATE_PIN out;
+    out.ref = "U2";
+    out.number = "20";
+    out.name = "VSYS";
+    out.type = "power_out";
+    in.pins.push_back( out );
+
+    NET_STATE_RESULT r = NET_STATES::Analyze( in );
+    BOOST_CHECK( !find( r, "floating" ) );
+
+    const NET_STATE* rail = find( r, "rail" );
+    BOOST_REQUIRE( rail );
+    BOOST_CHECK( !std::isfinite( rail->voltage ) );
+    BOOST_CHECK( rail->name.find( "U2" ) != std::string::npos );
+    BOOST_CHECK_EQUAL( r.role, "rail" );
+}
+
+
 BOOST_AUTO_TEST_CASE( OpenDrainBusWithPullUp )
 {
     // I2C: an MCU GPIO, a sensor's open-drain SDA, 4.7k to +3V3

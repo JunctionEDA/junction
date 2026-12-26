@@ -3,7 +3,7 @@
   "abi": 5,
   "emscripten": "6.0.6",
   "threads": false,
-  "built": "2026-12-26T23:14:14Z",
-  "wasmBytes": 35194077,
-  "sha256": "82775510f7f93536a464ec42f005254a79699ed28667688ca8f229c801ab4b30"
+  "built": "2026-12-26T23:33:50Z",
+  "wasmBytes": 35194259,
+  "sha256": "0be431b9deafa66151c81e9ef3113b613ec37b477163c04980d18de3d7606b65"
 }
