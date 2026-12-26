@@ -3,7 +3,7 @@
 // the B-rep, with the materials given there); services/mass.ts adds them up where the instances stand.
 import { useEffect, useState } from "react";
 import { densities, type Vec3 } from "../../mechanical/api";
-import { placeMass, totalMass, type BodyMass, type MassRow, type MassTotal } from "../services/mass";
+import { massKey, placeMass, totalMass, type BodyMass, type MassRow, type MassTotal } from "../services/mass";
 import type { AssemblyEditor } from "../ui/assembly";
 import { useAssembly } from "../ui/parts";
 
@@ -47,7 +47,8 @@ function Mass({ a }: { a: AssemblyEditor }) {
   const selection = useAssembly(a, (s) => s.selection), instances = useAssembly(a, (s) => s.instances), building = useAssembly(a, (s) => s.building);
   const [state, setState] = useState<{ result?: Result; error?: string; busy: boolean }>({ busy: true });
   const chosen = selection.filter((id) => instances.some((i) => i.id === id));
-  const key = chosen.join(" ") + "|" + instances.map((i) => `${i.id}${i.suppressed ? "s" : ""}`).join(" ") + "|" + building;
+  // where the instances stand is part of it: the centre of mass moves when a part does (services/mass.ts massKey)
+  const key = massKey(chosen, instances, building);
   useEffect(() => {
     let live = true;
     setState((s) => ({ ...s, busy: true }));

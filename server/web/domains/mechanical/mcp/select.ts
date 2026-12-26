@@ -23,6 +23,8 @@ export interface GeoInfo {
   type: "plane" | "cylinder" | "other" | "line" | "circle" | "arc" | "point";
   /** an edge with the same face on both sides (where a cylinder's wall closes on itself): not a corner of the part */
   seam?: boolean;
+  /** an edge with a face on one side only: the open edge of a surface (it is picked like any other edge) */
+  open?: boolean;
   /** the middle: a flat face's centre, a point on a cylinder's axis, a circle's centre, a straight edge's midpoint */
   at: Vec3;
   /** a flat face's outward normal */
@@ -166,15 +168,49 @@ function facesOfEdges(mesh: BodyMesh): number[][] {
   return out;
 }
 
+/**
+ * Of the edges that lie on one face only, which are open (the rim of a surface: triangles on one side) and not
+ * a seam (a cylinder's wall closing on itself: the same face's triangles on both sides).  An edge's points are
+ * points of the face's triangulation, so each piece of it is the side of one triangle (open) or of two (a seam).
+ */
+function openEdges(mesh: BodyMesh, of: number[][]): Set<number> {
+  const open = new Set<number>(), single = of.map((l, ei) => (l.length === 1 ? ei : -1)).filter((ei) => ei >= 0);
+  if (!single.length) return open;
+  const P = mesh.positions, I = mesh.indices, E = mesh.edges.positions;
+  const sidesOf = new Map<number, Map<string, number>>();
+  const pair = (a: string, b: string): string => (a < b ? a + "|" + b : b + "|" + a);
+  for (const ei of single) {
+    const fi = of[ei][0];
+    let count = sidesOf.get(fi);
+    if (!count) {
+      count = new Map();
+      for (let t = mesh.faces.start[fi]; t + 2 < mesh.faces.start[fi] + mesh.faces.count[fi]; t += 3) {
+        const k = [0, 1, 2].map((j) => key(P[I[t + j] * 3], P[I[t + j] * 3 + 1], P[I[t + j] * 3 + 2]));
+        for (let j = 0; j < 3; j++) { if (k[j] === k[(j + 1) % 3]) continue; const s = pair(k[j], k[(j + 1) % 3]); count.set(s, (count.get(s) || 0) + 1); }
+      }
+      sidesOf.set(fi, count);
+    }
+    let once = 0, twice = 0;
+    for (let i = mesh.edges.start[ei]; i + 1 < mesh.edges.start[ei] + mesh.edges.count[ei]; i += 2) {
+      const a = key(E[i * 3], E[i * 3 + 1], E[i * 3 + 2]), b = key(E[i * 3 + 3], E[i * 3 + 4], E[i * 3 + 5]);
+      if (a === b) continue;
+      const n = count.get(pair(a, b)) || 0;
+      if (n === 1) once++; else if (n >= 2) twice++;
+    }
+    if (once > twice) open.add(ei);
+  }
+  return open;
+}
+
 /** Every face, edge or vertex of a mesh with what it is.  Cached per mesh. */
 export function summarise(mesh: BodyMesh, kind: GeoKind): GeoInfo[] {
   let c = cache.get(mesh);
   if (!c) {
     const V = mesh.vertices.positions;
-    const of = facesOfEdges(mesh);
+    const of = facesOfEdges(mesh), rim = openEdges(mesh, of);
     c = {
       face: mesh.faces.names.map((_n, i) => faceInfo(mesh, i)),
-      edge: mesh.edges.names.map((_n, i) => { const e = edgeInfo(mesh, i); if (of[i].length === 1) e.seam = true; return e; }),
+      edge: mesh.edges.names.map((_n, i) => { const e = edgeInfo(mesh, i); if (rim.has(i)) e.open = true; else if (of[i].length === 1) e.seam = true; return e; }),
       vertex: mesh.vertices.names.map((name, i) => ({ kind: "vertex" as const, name, type: "point" as const, at: v3([V[i * 3], V[i * 3 + 1], V[i * 3 + 2]]) })),
     };
     cache.set(mesh, c);
@@ -187,7 +223,8 @@ export function edgesOfFace(mesh: BodyMesh, face: string): string[] {
   const fi = mesh.faces.names.indexOf(face);
   if (fi < 0) return [];
   const of = facesOfEdges(mesh);
-  return mesh.edges.names.filter((_n, ei) => of[ei].includes(fi) && of[ei].length > 1);
+  const edges = summarise(mesh, "edge");
+  return mesh.edges.names.filter((_n, ei) => of[ei].includes(fi) && !edges[ei].seam);
 }
 
 /** The vertices at the corners of a face. */
@@ -213,7 +250,7 @@ function direction(v: unknown): Vec3 | null {
   return isVec(v) && length(v) > 1e-9 ? normalize(v) : null;
 }
 
-export const PICK_HELP = "pick is \"top\", \"bottom\", \"front\", \"back\", \"left\", \"right\" (the outermost flat face on that side: top is +Z, front is -Y, right is +X), \"largest\", or an object of conditions that must all hold: { side, normal: [x,y,z] or \"+z\", type: \"plane\" | \"cylinder\" | \"line\" | \"circle\" | \"arc\", hole: true | false, radius, diameter, length, min_area, parallel_to: \"x\" | \"y\" | \"z\" | [x,y,z], of_face: <a face name or a face pick> (edges and vertices: those round that face), nearest: [x,y,z], all: true (every match instead of the best one) }";
+export const PICK_HELP = "pick is \"top\", \"bottom\", \"front\", \"back\", \"left\", \"right\" (the outermost flat face on that side: top is +Z, front is -Y, right is +X), \"largest\", or an object of conditions that must all hold: { side, normal: [x,y,z] or \"+z\", type: \"plane\" | \"cylinder\" | \"line\" | \"circle\" | \"arc\", hole: true | false, radius, diameter, length, min_area, parallel_to: \"x\" | \"y\" | \"z\" | [x,y,z], of_face: <a face name or a face pick> (edges and vertices: those round that face), open: true (edges: the open edges of a surface), nearest: [x,y,z], all: true (every match instead of the best one) }";
 
 export class PickError extends Error {}
 
@@ -226,7 +263,7 @@ export function pickGeometry(mesh: BodyMesh, kind: GeoKind, pick: unknown): GeoI
   const what = kind === "face" ? "face" : kind === "edge" ? "edge" : "vertex";
   const have = (): string => {
     const n: { [t: string]: number } = {};
-    for (const g of list) n[g.type + (g.hole ? " (hole)" : "")] = (n[g.type + (g.hole ? " (hole)" : "")] || 0) + 1;
+    for (const g of list) { const t = g.type + (g.hole ? " (hole)" : g.seam ? " (seam, found by name only)" : g.open ? " (open)" : ""); n[t] = (n[t] || 0) + 1; }
     return Object.keys(n).map((t) => `${n[t]} ${t}`).join(", ") || "none";
   };
   let p: { [k: string]: unknown };
@@ -243,7 +280,7 @@ export function pickGeometry(mesh: BodyMesh, kind: GeoKind, pick: unknown): GeoI
   } else if (pick && typeof pick === "object" && !Array.isArray(pick)) p = pick as { [k: string]: unknown };
   else throw new PickError(`A pick must be a word or an object. ${PICK_HELP}.`);
 
-  const known = ["side", "normal", "type", "hole", "radius", "diameter", "length", "min_area", "parallel_to", "of_face", "nearest", "all"];
+  const known = ["side", "normal", "type", "hole", "radius", "diameter", "length", "min_area", "parallel_to", "of_face", "open", "nearest", "all"];
   const odd = Object.keys(p).filter((k) => !known.includes(k));
   if (odd.length) throw new PickError(`Unknown pick condition ${odd.map((k) => `"${k}"`).join(", ")}. ${PICK_HELP}.`);
 
@@ -267,6 +304,7 @@ export function pickGeometry(mesh: BodyMesh, kind: GeoKind, pick: unknown): GeoI
     if (!ok.includes(t)) throw new PickError(`${kind === "edge" ? "An" : "A"} ${what}'s type is one of ${ok.join(", ")}.`);
     out = out.filter((g) => g.type === t);
   }
+  if (p.open !== undefined) { if (kind !== "edge") throw new PickError("open applies to edges: the open edges of a surface."); out = out.filter((g) => !!g.open === !!p.open); }
   if (p.hole !== undefined) out = out.filter((g) => g.type === "cylinder" && !!g.hole === !!p.hole);
   const near = (a: number, b: number): boolean => Math.abs(a - b) <= Math.max(1e-3, 1e-3 * Math.abs(b));
   if (p.radius !== undefined || p.diameter !== undefined) {
@@ -312,7 +350,7 @@ export function pickGeometry(mesh: BodyMesh, kind: GeoKind, pick: unknown): GeoI
 
 /** A summary as the tools print it: only what is known, compact. */
 export function infoJson(g: GeoInfo, body?: string): { [k: string]: unknown } {
-  const o: { [k: string]: unknown } = { name: g.name, type: g.type + (g.hole ? " (hole)" : g.seam ? " (seam)" : "") };
+  const o: { [k: string]: unknown } = { name: g.name, type: g.type + (g.hole ? " (hole)" : g.seam ? " (seam)" : g.open ? " (open)" : "") };
   if (body !== undefined) o.body = body;
   o.at = g.at;
   if (g.normal) o.normal = g.normal;

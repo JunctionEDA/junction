@@ -87,7 +87,7 @@ const W = globalThis as any;
 const K = (): any => W.KiCadCanvas;
 
 interface Project { projectId: string; name: string; role: string; docs: DocEntry[] }
-interface Request { /** the run this call is (the server's get_run / cancel_run name it) */ run?: string; id: number; base: string; token: string; agent: string; canWrite: boolean; user: { id: number; login: string; name: string }; tool: string; project: Project | null; args: any }
+interface Request { /** the run this call is (the server's get_run / cancel_run name it) */ run?: string; id: number; base: string; /** the public origin the client reached the server on: what a link for a person starts with */ site?: string; token: string; agent: string; canWrite: boolean; user: { id: number; login: string; name: string }; tool: string; project: Project | null; args: any }
 interface Reply { result: unknown; record?: unknown; records?: unknown[]; swap?: unknown; svg?: string; svgs?: string[] }
 
 const SESSION_IDLE_MS = 5 * 60 * 1000, PROCESS_IDLE_MS = 15 * 60 * 1000;
@@ -963,11 +963,21 @@ async function undoChanges(req: Request): Promise<Reply> {
       const pro = p.docs.find((d) => d.docType === "kicad_pro");
       if (pro) { proNow = proSections(await projectFile(p, true)); const saved = await editProjectFile(conn, pro.docId, (j) => restoreSections(j, u.pro), "Constraints"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); }
     }
+    // an accepted MCAD proposal: the exchange baseline, sequence and inbox as they were (mcp/exchange-undo.ts)
+    let mcadNow: unknown;
+    if (u.mcad && typeof u.mcad === "object") {
+      const pro = p.docs.find((d) => d.docType === "kicad_pro");
+      if (pro) {
+        const E = await import("./exchange-undo");
+        const saved = await editProjectFile(conn, pro.docId, (j) => { mcadNow = E.restoreExchange(j, u.mcad); }, "MCAD exchange"); proCache.set(pro.docId, { at: Date.now(), text: saved.text });
+      }
+    }
     let back: UndoRecord = { inverse: [], after: {} };
     if (rec.undo.inverse && rec.undo.inverse.length) back = await sess.commit(rec.undo.inverse);
     return { result: { [word]: rec.title, document: entry.path, changes: (rec.undo.inverse || []).length, [redo ? "board_rules_set_again" : "board_rules_restored"]: rec.undo.rules ? true : undefined,
+        [redo ? "mcad_baseline_set_again" : "mcad_baseline_restored"]: mcadNow ? true : undefined,
         note: redo ? "undo_changes takes it back again." : "redo_changes puts it back." },
-      swap: Object.assign({}, back, rulesNow ? { rules: rulesNow } : {}, druNow ? { dru: druNow } : {}, proNow ? { pro: proNow } : {}) };
+      swap: Object.assign({}, back, rulesNow ? { rules: rulesNow } : {}, druNow ? { dru: druNow } : {}, proNow ? { pro: proNow } : {}, mcadNow ? { mcad: mcadNow } : {}) };
   });
 }
 
@@ -2788,7 +2798,8 @@ async function designAssertionsTool(req: Request): Promise<Reply> {
 /**
  * enclosure_from_board: Tools > Enclosure from Board (editor/pcbdialogs/enclosure.ts, pcbnew/analysis/enclosure.cpp) on the
  * board engine here.  The plan always; with format step or stl the case itself, built by the part studio's kernel
- * (the board-enclosure feature) and stored as a download; with part_studio a .jpart holding it in the project.
+ * (the board-enclosure feature) and stored as a download; with part_studio a .jpart holding it in the project:
+ * the same one on every call (mcp/enclosure-studio.ts), brought up to date; it is a copy and does not follow the board.
  */
 async function enclosureTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
@@ -2822,12 +2833,19 @@ async function enclosureTool(req: Request): Promise<Reply> {
     }
     if (a.part_studio === true) {
       const M = await import("../../mechanical/mcp/api");
-      const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
-      let path = `Enclosure/${stem}.jpart`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `Enclosure/${stem} ${n}.jpart`;
+      // one part studio per board (or per `name`): a second call brings it up to date instead of adding another
+      const S = await import("./enclosure-studio");
+      const where = S.enclosureStudio(p.docs, stem, a.name);
+      const follows = "The part studio is a copy of the plan as the board is now; it does not follow the board. Call enclosure_from_board with part_studio: true again after the board changes to bring it up to date.";
+      if (where.existing && await M.setFeatureParamsByType(req as never, where.existing as never, "board-enclosure", { ...params, printable: false, spread: 0 } as never)) {
+        out.part_studio = { path: where.existing.path, updated: true, note: `The enclosure in this part studio was replaced by the new plan (features added after it are rebuilt on it). ${follows} Give name to make a second enclosure beside it.` };
+      } else {
+      const path = where.existing ? S.freeEnclosurePath(p.docs, where.path) : where.path;
       const sorted = (v: unknown): string => Array.isArray(v) ? "[" + v.map(sorted).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
       const items = [{ featureType: "board-enclosure", id: "enclosure", name: "Enclosure from board", order: "V", params: { ...params, printable: false, spread: 0 }, type: "feature" }, { id: "studio", rollback: null, type: "studio", units: "mm" }];
       const made = await M.createDocument(req as never, p as never, path, '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n", "part-studio");
-      out.part_studio = { path: made.path, note: "Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it." };
+      out.part_studio = { path: made.path, updated: false, note: `Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it. ${follows}${where.existing ? ` ${where.existing.path} has no enclosure feature any more, so a new part studio was made.` : ""}` };
+      }
     }
     out.summary = `Outside ${plan.size.map((v: number) => Math.round(v * 10) / 10).join(" x ")} mm; ${plan.holes.length} standoff${plan.holes.length === 1 ? "" : "s"} ${plan.standoffHeight} mm high; ${plan.openings.length} opening${plan.openings.length === 1 ? "" : "s"} (${plan.openings.map((o: any) => `${o.ref} ${o.side}`).join(", ") || "none"})${plan.screws.size ? `; ${plan.screws.count} x ${plan.screws.size} x ${plan.screws.length || "?"} mm screws` : ""}.`;
     return { result: out };
@@ -3037,9 +3055,11 @@ async function mcadExchange(req: Request): Promise<Reply> {
       const decided = ps.map((q) => ({ p: q, accepted: take(q) && !failed.has(q.id), comment: !take(q) ? (reason(q) || q.why || "Rejected in ECAD") : failed.has(q.id) ? r.skipped.find((x: any) => x.p.id === q.id).why : undefined }));
       const now = await sess.current(); const next = X.afterProposal(now, state, decided);
       const resp = X.responseExport(f, decided, next.sequence); const out = a.inline === true ? { file: resp.file, idx: resp.xml } : await storeExport(p, resp.file, resp.xml, a.__site); await save(next);
+      // the exchange state as it was goes into the same change, so that undo_changes takes the baseline back with the board (mcp/exchange-undo.ts)
+      const mcadWas = (await import("./exchange-undo")).exchangeBefore(state as never, next as never);
       return { result: Object.assign({ took: decided.filter((d) => d.accepted).length, of: ps.length, board_changes: r.changes.length, response: resp.file }, out,
-        { failed: r.skipped.filter((x: any) => chosen.includes(x.p)).map((x: any) => `${x.p.text}: ${x.why}`), note: "Give the person the response file's link for the MCAD side. undo_changes takes the board changes back." }),
-        record: r.changes.length ? { docId: sess.entry.docId, title: `MCAD proposal (${chosen.length} change${chosen.length === 1 ? "" : "s"})`, edits: chosen.map((q) => q.text), undo } : undefined };
+        { failed: r.skipped.filter((x: any) => chosen.includes(x.p)).map((x: any) => `${x.p.text}: ${x.why}`), note: "Give the person the response file's link for the MCAD side. undo_changes takes the board changes back, and the exchange baseline with them (the MCAD side has the response already: tell it)." }),
+        record: r.changes.length ? { docId: sess.entry.docId, title: `MCAD proposal (${chosen.length} change${chosen.length === 1 ? "" : "s"})`, edits: chosen.map((q) => q.text), undo: mcadWas ? Object.assign({}, undo, { mcad: mcadWas }) : undo } : undefined };
     }
     throw new ToolError("action is status, get_baseline, send_baseline, send_changes or import.");
   });
@@ -3587,6 +3607,9 @@ async function handle(req: Request): Promise<any> {
   currentRun = typeof req.run === "string" ? req.run : "";
   useFontProject(req.project ? req.project.projectId : "");
   conn = { base: req.base, token: req.token, agent: req.agent || "" };
+  // Links a tool gives a person are on the site the client reached (the server's `site`), never on `base`, which
+  // is this machine's own loopback address: every tool reads it as args.__site.
+  if (req.site && req.args && typeof req.args === "object" && !req.args.__site) req.args.__site = req.site;
   // the electronics tools are this file's; every other domain brings its own table (web/domains/mcp-tools.ts)
   const tool = TOOLS[req.tool] || DOMAIN_TOOLS.map((d) => d.tools[req.tool]).find(Boolean);
   if (!tool) return { id: req.id, ok: false, error: `Unknown tool ${req.tool}.` };

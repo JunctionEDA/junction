@@ -63,12 +63,12 @@ export function fieldDoc(f: ParamField): JsonObject {
       out.stores = "{ sketch: <id of an earlier sketch feature>, regions: null (all closed regions) or [region ids] }; the sketch's name, id or $ref alone is accepted too";
       if (f.faces) out.stores += ". Flat faces of bodies can be the profile too, alone or beside a sketch: { sketch: null, faces: [{ kind: \"face\", body, name }] } (names from cad_get_bodies); each face is used with its holes, along its own normal (out of the solid for new and add, into it for remove and intersect). A single face reference, or a list of them, is accepted too";
       break;
-    case "plane": out.stores = "{ kind: \"plane\", plane: \"top\" | \"front\" | \"right\" } or { kind: \"face\", ref: { kind: \"face\", body, name } }; \"top\", \"front\" or \"right\" alone is accepted too, and so is a face reference or pick alone"; break;
+    case "plane": out.stores = "{ kind: \"plane\", plane: \"top\" | \"front\" | \"right\" }, { kind: \"face\", ref: { kind: \"face\", body, name } } or { kind: \"datum\", feature: <id, exact name or $ref of a plane feature> }; \"top\", \"front\" or \"right\" alone is accepted too, and so is a face reference or pick alone, or a plane feature's name"; break;
     case "refs": {
       const forms = f.of.length ? [`{ kind: ${f.of.map((k) => `"${k}"`).join(" | ")}, body, name } (names from cad_get_bodies)`] : [];
       if (f.planes) forms.push(`{ kind: "plane", plane: "top" | "front" | "right" }`);
-      if (f.datums && f.datums.length) forms.push(`{ kind: "datum", feature: <id of a ${f.datums.join(" / ")} feature> }`);
-      if (f.sketch) forms.push(`{ kind: "sketch", feature: <sketch id>, entity: <curve or point id> }`);
+      if (f.datums && f.datums.length) forms.push(`{ kind: "datum", feature: <id, exact name or $ref of a ${f.datums.join(" / ")} feature> }`);
+      if (f.sketch) forms.push(`{ kind: "sketch", feature: <a sketch's id, exact name or $ref>, entity: <curve or point id, as cad_get_features { feature } lists them> }`);
       out.stores = (f.single ? "one of " : "a list of ") + forms.join(" or ") + (f.of.length ? "." + REF_NOTE : "");
       break;
     }
@@ -125,6 +125,7 @@ function exampleOf(d: FeatureDefinition): Json {
 export function typeDoc(d: FeatureDefinition): JsonObject {
   const out: JsonObject = { type: d.type, title: d.title, family: familyOf(d), about: aboutOf(d), defaults: d.defaults(), parameters: d.schema.map(fieldDoc), example: exampleOf(d) };
   if (d.type === "sketch") out.note = SKETCH_NOTE;
+  else if (!EXAMPLES[d.type] && d.schema.some((f) => f.kind === "refs" && f.of.length)) out.example_note = "The example writes a placeholder into every reference the type has. One whose default is null or [] and whose hint does not ask for it may be left out.";
   return out;
 }
 
@@ -191,7 +192,9 @@ export function featureCatalog(defs: Defs, q: CatalogQuery = {}): { result?: Jso
   const filtered = !!(q.family && q.family.trim()) || !!(q.query && q.query.trim());
   if (q.family && q.family.trim()) {
     const f = q.family.trim().toLowerCase();
-    const hit = Array.from(families.keys()).filter((k) => k.toLowerCase() === f || k.toLowerCase().includes(f));
+    // the family of that name; only when there is none, the families whose name holds the word ("gear" finds "Gears")
+    const all = Array.from(families.keys()), exact = all.filter((k) => k.toLowerCase() === f);
+    const hit = exact.length ? exact : all.filter((k) => k.toLowerCase().includes(f));
     if (!hit.length) return { error: `There is no family "${q.family}". The families are: ${familyList()}.` };
     list = list.filter((d) => hit.includes(familyOf(d)));
   }

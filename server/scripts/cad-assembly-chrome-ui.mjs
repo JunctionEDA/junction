@@ -371,10 +371,10 @@ try {
   await page.waitForSelector('[data-section-bar]');
   await page.click('[data-section-bar] [data-section-axis=y]');
   await page.click('[data-section-bar] [data-section-flip]');
-  check('Section view cuts the model across an axis', (await asm(page, () => window.JunctionAssembly.viewport.renderer.clippingPlanes.length)) === 1 && (await page.getAttribute('[data-section-bar]', 'data-axis')) === 'y');
+  check('Section view cuts the model across an axis', (await asm(page, () => window.JunctionAssembly.scene.clipped)) === 1 && (await asm(page, () => window.JunctionAssembly.viewport.renderer.clippingPlanes.length)) === 0 && (await page.getAttribute('[data-section-bar]', 'data-axis')) === 'y');
   await shot(page, '10-section');
   await page.click('[data-section-bar] >> text=Done');
-  check('…and Done makes it whole again', (await asm(page, () => window.JunctionAssembly.viewport.renderer.clippingPlanes.length)) === 0);
+  check('…and Done makes it whole again', (await asm(page, () => window.JunctionAssembly.scene.clipped)) === 0);
 
   await canvas(page);
   await page.keyboard.press('m');

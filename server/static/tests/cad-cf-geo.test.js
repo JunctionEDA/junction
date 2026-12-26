@@ -190,6 +190,15 @@ test("surface pattern: bosses round and along a cylinder, each standing on it", 
   assert.equal(names.length, 17);
   const zs = new Set(body(engine).topo.faces.filter((f) => /^sp:u\d+\.-?\d+:boss:end/.test(f.name)).map((f) => Math.round(k.centre(f.shape, "face")[2])));
   assert.deepEqual(Array.from(zs).sort((a, c) => a - c), [15, 30, 45]);
+  assert.equal(report(r, "sp").info, undefined);
+  // no room kept at the ends, and the original a quarter of the way up: three even rows (-15, 15, 45) would lose
+  // the one below the face; instead the rows close up round the original to 15, 37.5 and 60, and every copy is made
+  const ends = await run([...model, cf("sp", "cf-geo-surface-pattern", { features: ["boss"], face: SIDE, countU: 6, countV: 3, inset: 0 })]);
+  allOk(ends.r);
+  const made = body(ends.engine).topo.faces.filter((f) => /^sp:u\d+\.-?\d+:boss:end/.test(f.name));
+  assert.equal(made.length, 17);
+  assert.deepEqual(Array.from(new Set(made.map((f) => Math.round(ends.k.centre(f.shape, "face")[2] * 10) / 10))).sort((a, c) => a - c), [15, 37.5, 60]);
+  assert.match(report(ends.r, "sp").info, /rows of the second direction are closer together than an even spread/);
   // on a flat face it is a plain grid
   const flat = await run([...plate(20, 20), cf("sp", "cf-geo-surface-pattern", { features: ["cut"], face: TOP, countU: 3, countV: 2, inset: 0.2 })]);
   built(flat.r);
@@ -409,7 +418,18 @@ test("text on a curve: letters stand along an arc, on either side of it", async 
   const radii = (x) => body(x.engine).topo.faces.map((f) => { const q = x.k.centre(f.shape, "face"); return Math.hypot(q[0], q[1]); });
   const mean = (l) => l.reduce((s, v) => s + v, 0) / l.length;
   const side = (x) => (mean(radii(x)) < 29 && Math.max(...radii(x)) < 30.6 ? "in" : mean(radii(x)) > 31 && Math.min(...radii(x)) > 29.4 ? "out" : "across");
-  assert.deepEqual([side(a), side(inner)].sort(), ["in", "out"], "the letters stand wholly on one side of the path, and on the other when asked");
+  assert.deepEqual([side(a), side(inner)], ["out", "in"], "the letters stand wholly outside the arc, and inside it when asked");
+  assert.ok(b[1] > 25 && b[4] > 35, "outside the arc: from the baseline on r = 30 outward");
+  // the same on a full circle, and on the arc drawn the other way round: outside unless asked, whichever way the path runs
+  const ring = { c: { type: "point", x: 0, y: 0 }, a: { type: "circle", center: "c", r: 30 } };
+  const back = { c: { type: "point", x: 0, y: 0 }, s: { type: "point", x: -30, y: 0 }, e: { type: "point", x: 30, y: 0 }, a: { type: "arc", center: "c", start: "s", end: "e" } };
+  for (const path of [ring, back]) {
+    const outer = await run([sketch("s1", path), cf("t", "cf-geo-text-on-curve", { path: [sk("s1", "a")] })]);
+    const within = await run([sketch("s1", path), cf("t", "cf-geo-text-on-curve", { path: [sk("s1", "a")], below: true })]);
+    allOk(outer.r); allOk(within.r);
+    assert.deepEqual([side(outer), side(within)], ["out", "in"]);
+    near(mean(radii(outer)) - mean(radii(within)), 4.9, 0.03);   // the letters' height apart, about
+  }
   near(c[2], -1, 1e-9);
   // cut into a plate along one of its edges
   // (which way an edge runs is the kernel's affair: one side of it is on the plate, the other off it)
@@ -435,7 +455,12 @@ test("height map: a plate as thick as a picture is dark, and as an equation says
   allOk(eq.r);
   near(vol(eq.k, eq.engine), 60 * 40 * 2, 1e-4);                     // a wedge from 1 to 3
   failsWith((await run([cf("l", "cf-geo-lithophane", { source: "equation", equation: "sqrt(x)" })])).r, "l", /no value somewhere/);
-  failsWith((await run([cf("l", "cf-geo-lithophane", {})])).r, "l", /Pick the sketch/);
+  // with nothing picked the message says what a picture is and how to do without one
+  failsWith((await run([cf("l", "cf-geo-lithophane", {})])).r, "l", /Pick the sketch that holds the picture: one with an image in it.*set Heights from to Equation \(source: "equation"\)/);
+  const plain = await run([cf("l", "cf-geo-lithophane", { source: "equation" })]);
+  allOk(plain.r);
+  const pb = box(plain.k, plain.engine);
+  near(pb[3] - pb[0], 60, 1e-6); near(pb[4] - pb[1], 40, 1e-6);
 });
 
 // ---------------------------------------------------------------- curves and what follows them
@@ -582,6 +607,8 @@ test("centre of mass: a point where the bodies balance, or a connector there", a
   allOk(a.r);
   const d = datumOf(a.r, "c"); assert.equal(d.kind, "point");
   near(d.at[0], (600 * 20 + 300 * 10) / 900, 1e-9); near(d.at[1], 12.5, 1e-9); near(d.at[2], 10, 1e-9);
+  // where it is can be read from what the feature reports
+  assert.equal(report(a.r, "c").info, "Centre of mass at (16.666667, 12.5, 10) mm, of 1 body with 18000 mm³ in all");
   const two = await run([...L(), sketch("s2", rect(100, 0, 110, 10, "q")), extrude("e2", "s2", { depth: 10 }), cf("c", "cf-geo-centre-of-mass", { output: "connector" })]);
   const m = datumOf(two.r, "c"); assert.equal(m.kind, "plane"); assert.equal(m.mate, true);
   near(m.frame.origin[0], (18000 * (50 / 3) + 1000 * 105) / 19000, 1e-9);
@@ -596,6 +623,11 @@ test("measure to variable: what is measured, and how it is written into the vari
   assert.deepEqual(await m({ what: "extent", axis: "z" }), { name: "measured", value: 20, unit: "mm" });
   near((await m({ what: "area", items: [face("e1", "e1:end:pa")] })).value, 1200, 1e-9);
   near((await m({ what: "length", items: [{ kind: "edge", body: "e1", name: "edge(e1:end:pa|e1:side:pa)" }, { kind: "edge", body: "e1", name: "edge(e1:end:pa|e1:side:pb)" }] })).value, 70, 1e-9);
+  // the value is said with the feature, whoever writes the variable
+  const said = async (o) => report((await run([...block(), cf("m", "cf-geo-measure", o)])).r, "m").info;
+  assert.equal(await said({ what: "extent", axis: "x", name: "gx" }), "gx = 40 mm, measured at (20, 15, 10) mm");
+  assert.equal(await said({ what: "volume" }), "measured = 24000 mm³, measured at (20, 15, 10) mm");
+  assert.equal(await said({ what: "angle", a: face("e1", "e1:side:pa"), b: face("e1", "e1:end:pa"), name: "tilt" }), "tilt = 90 deg, measured at (20, 7.5, 15) mm");
   failsWith((await run([...block(), cf("m", "cf-geo-measure", { what: "volume", name: "2 wide" })])).r, "m", /Name the variable/);
   // the page's half: a missing variable is added, a stale one rewritten, a current one left alone
   const doc = I.newItemDoc("part-studio", []);

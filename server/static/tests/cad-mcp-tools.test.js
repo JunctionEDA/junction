@@ -627,3 +627,393 @@ test("every tool of both domains is described, has a function in its host, and n
   assert.deepEqual(ops, M.EDIT_OPS);
   assert.deepEqual(all.find((t) => t.name === "cad_edit_assembly").input_schema.properties.edits.items.properties.op.enum, A.ASSEMBLY_OPS);
 });
+
+// ---------------------------------------------------------------- the 2026-12 audit: one way to name a body, names in references, reading back
+
+const H = load("domains/mechanical/mcp/host.ts");
+const SM = load("domains/mechanical/script/manifest.ts");
+
+test("a body is named the same way everywhere: its id, its part name, the feature that made it, a $ref", async () => {
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, [...BLOCK,
+    { op: "add", type: "sketch", ref: "s2", plane: "top", shapes: [{ type: "circle", cx: 100, cy: 0, r: 5 }] },
+    { op: "add", type: "extrude", name: "Cyl", params: { profile: "$s2", depth: 8 } }]));
+  const { bodies } = await build(doc);
+  const features = F.featuresOf(doc), block = features.find((f) => f.name === "Block"), cyl = features.find((f) => f.name === "Cyl");
+  const ids = (key, refs, names) => M.bodiesNamed(bodies, key, features, refs, names).map((b) => b.id);
+  assert.deepEqual(ids(block.id), [block.id]);
+  assert.deepEqual(ids("Block"), [block.id], "by the name of the feature that made it");
+  assert.deepEqual(ids("cyl"), [cyl.id], "letter case does not matter");
+  assert.deepEqual(ids(bodies[1].name), [cyl.id], "by the kernel's part name");
+  assert.deepEqual(ids("Lid", undefined, { [cyl.id]: "Lid" }), [cyl.id], "by the name a person gave the part");
+  assert.deepEqual(ids("$b", new Map([["b", block.id]])), [block.id]);
+  assert.deepEqual(ids("nothing"), []);
+  // the edits' own resolver is the same one
+  assert.equal(M.findBody(bodies, "Cyl", features, new Map()).id, cyl.id);
+  assert.throws(() => M.findBody(bodies, "nothing", features, new Map()), /There is no body "nothing".*The bodies are/);
+  // what the looking tools hold (a scene's parts) goes through it too: cad_find_geometry, cad_export and cad_render_view take "Cyl"
+  const parts = bodies.map((b) => ({ id: b.id, name: b.name, createdBy: b.createdBy, owner: b.id }));
+  assert.deepEqual(M.bodiesNamed(parts, "Cyl", features).map((x) => x.id), [cyl.id]);
+  // a `bodies` parameter written with a feature's name is stored as the body's id
+  const plan = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "transform", params: { bodies: ["Cyl"], dz: 5 } }], { bodies });
+  assert.deepEqual(plan.problems, []);
+  assert.deepEqual(plan.changes[0].item.params.bodies, [cyl.id]);
+});
+
+test("a sketch or reference geometry named in a reference is stored by its id, and a name that is not there is refused with the ones there are", async () => {
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, [...BLOCK,
+    { op: "add", type: "plane", name: "Mid", params: { method: "offset", ref: { kind: "plane", plane: "top" }, distance: 5 } },
+    { op: "add", type: "sketch", name: "Path", plane: "front", shapes: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 30 }] }]));
+  const features = F.featuresOf(doc), mid = features.find((f) => f.name === "Mid"), path = features.find((f) => f.name === "Path");
+  const { engine } = await build(doc);
+  const b = engine.state.bodies[0];
+  const sides = b.topo.faces.filter((f) => /:side:/.test(f.name)).map((f) => ({ kind: "face", body: b.id, name: f.name }));
+  // reference geometry by name
+  const curve = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "intersection-curve", params: { first: sides, second: [{ kind: "datum", feature: "Mid" }] } }]);
+  assert.deepEqual(curve.problems, []);
+  assert.deepEqual(curve.changes[0].item.params.second, [{ kind: "datum", feature: mid.id }]);
+  apply(doc, curve);
+  assert.ok((await build(doc)).result.features.every((f) => f.status === "ok"), "it builds: the name was resolved, not stored");
+  // a sketch plane by { kind: "datum", feature: <name> }
+  const onMid = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "sketch", plane: { kind: "datum", feature: "mid" }, shapes: [{ type: "circle", cx: 0, cy: 0, r: 2 }] }]);
+  assert.deepEqual(onMid.problems, []);
+  assert.deepEqual(onMid.changes[0].item.params.plane, { kind: "datum", feature: mid.id });
+  // a sketch curve by the sketch's name: a helix about the line of "Path"
+  const helix = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "helix", params: { axis: { kind: "sketch", feature: "Path", entity: "l1" } } }]);
+  assert.deepEqual(helix.problems, []);
+  assert.equal(helix.changes[0].item.params.axis.feature, path.id);
+  // names that are not there: refused at once, with what there is (it used to be stored and fail at rebuild)
+  const noSketch = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "helix", params: { axis: { kind: "sketch", feature: "Pth", entity: "l1" } } }]);
+  assert.match(noSketch.problems[0], /axis: there is no sketch "Pth"\. The sketches are: Sketch 1, Path/);
+  const noDatum = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "intersection-curve", params: { first: sides, second: [{ kind: "datum", feature: "Middle" }] } }]);
+  assert.match(noDatum.problems[0], /second: there is no feature "Middle"\. The reference geometry .* is: Mid/);
+  const wrongKind = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "intersection-curve", params: { first: sides, second: [{ kind: "datum", feature: "Path" }] } }]);
+  assert.match(wrongKind.problems[0], /"Path" is a sketch, not reference geometry/);
+  // a profile that names no feature says so
+  const noProfile = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "extrude", params: { profile: "Sketch 9", depth: 2 } }]);
+  assert.match(noProfile.problems[0], /profile: there is no sketch "Sketch 9"\. The sketches are: Sketch 1, Path/);
+  // ids and $refs still pass as they are
+  const byId = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "sketch", ref: "p2", plane: "top", shapes: [{ type: "line", x1: 0, y1: 0, x2: 9, y2: 0 }] }, { op: "add", type: "helix", params: { axis: { kind: "sketch", feature: "$p2", entity: "l1" } } }]);
+  assert.deepEqual(byId.problems, []);
+  assert.equal(byId.changes[1].item.params.axis.feature, byId.changes[0].item.id);
+});
+
+test("a family is asked by its exact name: \"pattern\" is not \"Patterns & texture\"", () => {
+  const r = C.featureCatalog(K.FEATURES, { family: "pattern" }).result;
+  assert.ok(r.count >= 3 && r.feature_types.every((t) => t.family === "pattern"), JSON.stringify(r.feature_types.map((t) => t.family)));
+  assert.ok(r.feature_types.some((t) => t.type === "linear-pattern"));
+  const texture = C.featureCatalog(K.FEATURES, { family: "Patterns & texture" }).result;
+  assert.ok(texture.count > 5 && texture.feature_types.every((t) => t.family === "Patterns & texture"));
+  // a word that is no family's whole name still finds the families that hold it
+  const gears = C.featureCatalog(K.FEATURES, { family: "gear" }).result;
+  assert.ok(gears.feature_types.length && gears.feature_types.every((t) => t.family === "Gears"));
+});
+
+test("the open edges of a surface are picked like any edge; a cylinder's seam is still found by name only", async () => {
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, [
+    { op: "add", type: "sketch", ref: "l", plane: "top", shapes: [{ type: "line", x1: 0, y1: 0, x2: 20, y2: 0 }] },
+    { op: "add", type: "extrude", name: "Sheet", params: { bodyType: "surface", profile: "$l", depth: 10 } },
+    { op: "add", type: "sketch", ref: "c", plane: "top", shapes: [{ type: "circle", cx: 50, cy: 0, r: 5 }] },
+    { op: "add", type: "extrude", name: "Rod", params: { profile: "$c", depth: 10 } }]));
+  const r = await build(doc);
+  assert.ok(r.result.features.every((f) => f.status === "ok"), JSON.stringify(r.result.features));
+  const sheet = r.bodies.find((b) => b.createdBy === F.featuresOf(doc)[1].id).mesh, rod = r.bodies.find((b) => b.createdBy === F.featuresOf(doc)[3].id).mesh;
+  const edges = S.summarise(sheet, "edge");
+  assert.equal(edges.length, 4);
+  assert.ok(edges.every((e) => e.open && !e.seam), JSON.stringify(edges.map((e) => S.infoJson(e).type)));
+  assert.equal(S.infoJson(edges[0]).type, "line (open)");
+  // the picks of the audit: nearest a point, along a direction
+  const near = S.pickGeometry(sheet, "edge", { type: "line", nearest: [10, 0, 10] })[0];
+  assert.deepEqual(near.at, [10, 0, 10]);
+  assert.equal(S.pickGeometry(sheet, "edge", { parallel_to: "x", all: true }).length, 2);
+  assert.equal(S.pickGeometry(sheet, "edge", { open: true, all: true }).length, 4);
+  assert.equal(S.pickGeometry(sheet, "edge", { of_face: "largest", all: true }).length, 4, "they are the edges round its face");
+  // the rod: its seam is no edge of the part, its rims are not open
+  const seam = S.summarise(rod, "edge").filter((e) => e.seam);
+  assert.equal(seam.length, 1);
+  assert.equal(S.summarise(rod, "edge").filter((e) => e.open).length, 0);
+  assert.throws(() => S.pickGeometry(rod, "edge", { type: "line" }), /No edge of this body matches.*seam, found by name only/);
+  assert.throws(() => S.pickGeometry(rod, "edge", { open: true }), /No edge of this body matches/);
+  assert.equal(S.pickGeometry(rod, "edge", seam[0].name)[0].name, seam[0].name);
+  assert.throws(() => S.pickGeometry(rod, "face", { open: true }), /open applies to edges/);
+});
+
+test("a custom feature's parameters are set like any feature's, from the script it carries", () => {
+  const source = "feature({ title: 'Corner holes' });";
+  const manifest = SM.readManifest({ title: "Corner holes", params: [{ key: "diameter", type: "length", default: 3, min: 0.5, max: 20 }, { key: "through", type: "boolean", default: true }] }).manifest;
+  const ref = { id: "721511e7-aaaa-4bbb-8ccc-32f4c95ed2c4", name: "Corner holes", hash: SM.sourceHash(source), source, manifest };
+  const def = SM.definitionOf(ref);
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, BLOCK));
+  I.applyChanges(doc, [{ id: "cf1", kind: "ADDED", typeName: "feature", item: { id: "cf1", type: "feature", featureType: def.type, name: "Corner holes 1", order: "z", params: def.defaults() } }]);
+  assert.equal(K.FEATURES.find((d) => d.type === def.type), undefined, "its type is not in the registry");
+  const plan = M.planEdits(doc, K.FEATURES, [{ op: "set", feature: "Corner holes 1", params: { diameter: 2 } }]);
+  assert.deepEqual(plan.problems, []);
+  const after = F.featuresOf(plan.after).find((f) => f.id === "cf1");
+  assert.equal(after.params.diameter, 2); assert.equal(after.params.through, true);
+  assert.equal(after.params[SM.SCRIPT_KEY].source, source, "the script stays with the feature");
+  // it is checked against the script's own declaration
+  assert.match(M.planEdits(doc, K.FEATURES, [{ op: "set", feature: "cf1", params: { diameter: 50 } }]).problems[0], /diameter must be at most 20/);
+  assert.match(M.planEdits(doc, K.FEATURES, [{ op: "set", feature: "cf1", params: { size: 1 } }]).problems[0], /has no parameter "size"\. Its parameters are: diameter, through/);
+  assert.deepEqual(M.planEdits(doc, K.FEATURES, [{ op: "set", feature: "cf1", params: { diameter: "1 + 1" } }]).problems, []);
+  // a feature whose script cannot be read is still refused in words
+  I.applyChanges(doc, [{ id: "cf2", kind: "ADDED", typeName: "feature", item: { id: "cf2", type: "feature", featureType: "script:gone.0", name: "Lost", order: "zz", params: {} } }]);
+  assert.match(M.planEdits(doc, K.FEATURES, [{ op: "set", feature: "Lost", params: { a: 1 } }]).problems[0], /type this server does not know/);
+  // the tree names the script instead of carrying its source
+  const row = M.treeOf(doc, null, { only: "cf1" }).features[0];
+  assert.deepEqual(row.params[SM.SCRIPT_KEY], { id: ref.id, name: "Corner holes", version: ref.hash });
+  assert.equal(row.params.diameter, 3);
+});
+
+test("reference geometry is read back as numbers: a plane, an axis, a point, a curve with its length and ends", async () => {
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, [
+    { op: "add", type: "plane", name: "Mid", params: { method: "offset", ref: { kind: "plane", plane: "top" }, distance: 25 } },
+    { op: "add", type: "sketch", name: "Axis line", plane: "front", shapes: [{ type: "line", x1: 0, y1: 0, x2: 0, y2: 30 }] },
+    { op: "add", type: "helix", name: "Coil", params: { axis: { kind: "sketch", feature: "Axis line", entity: "l1" }, radius: 10, pitch: 5, turns: 4 } }]));
+  const r = await build(doc);
+  assert.ok(r.result.features.every((f) => f.status === "ok"), JSON.stringify(r.result.features));
+  const features = F.featuresOf(doc), datum = (name) => r.engine.state.datums[features.find((f) => f.name === name).id];
+  const plane = D.datumJson(datum("Mid"));
+  assert.equal(plane.kind, "plane"); assert.deepEqual(plane.normal, [0, 0, 1]); assert.equal(plane.origin[2], 25); assert.deepEqual(plane.x, [1, 0, 0]);
+  const coil = D.datumJson(datum("Coil"));
+  assert.equal(coil.kind, "curve");
+  // four turns of radius 10 and pitch 5: 4 * sqrt((2 pi 10)^2 + 5^2)
+  const expect = 4 * Math.hypot(2 * Math.PI * 10, 5);
+  assert.ok(Math.abs(coil.length - expect) / expect < 0.01, `the polyline's length ${coil.length} is near ${expect.toFixed(2)}`);
+  assert.match(coil.length_note, /polyline/);
+  assert.ok(Math.abs(Math.hypot(coil.start[0], coil.start[1]) - 10) < 1e-3 && Math.abs(coil.start[2]) < 1e-6, `it starts on the circle at the foot of the axis: ${coil.start}`);
+  assert.ok(Math.abs(coil.end[2] - 20) < 1e-3, "and ends four pitches up");
+  assert.ok(coil.points_along.length >= 5 && coil.bbox_mm.max[2] > 19.99 && Math.abs(coil.start_direction[2]) > 0.05);
+  // with the kernel's exact length the note goes
+  const exact = D.datumJson(datum("Coil"), expect);
+  assert.equal(exact.length, Math.round(expect * 1e4) / 1e4); assert.equal(exact.length_note, undefined);
+  // the other kinds, and a measured value
+  assert.deepEqual(D.datumJson({ featureId: "a", kind: "axis", origin: [1, 2, 3], dir: [0, 0, 1], length: 20 }), { kind: "axis", origin: [1, 2, 3], direction: [0, 0, 1] });
+  assert.deepEqual(D.datumJson({ featureId: "p", kind: "point", at: [1, 2, 3], measure: { name: "gx", value: 40.00004, unit: "mm" } }), { kind: "point", at: [1, 2, 3], measured: { variable: "gx", value: 40, unit: "mm" } });
+  const two = D.datumJson({ featureId: "c", kind: "curve", points: [0, 0, 0, 10, 0, 0, NaN, NaN, NaN, 0, 5, 0, 0, 5, 7] });
+  assert.equal(two.length, 17); assert.equal(two.pieces.length, 2); assert.match(two.note, /2 separate pieces/);
+  // what a Measure to variable feature measured is written into its variable (the host commits these after an edit)
+  const MV = load("domains/mechanical/features/_cf-geo-measured.ts");
+  const cs = MV.measuredChanges(doc, [{ name: "gx", value: 40, unit: "mm" }]);
+  assert.equal(cs.length, 1); assert.equal(cs[0].item.name, "gx"); assert.equal(cs[0].item.expr, "40 mm");
+});
+
+test("a sketch says where it lies in the model: on a bottom face its y axis is the model's -y", async () => {
+  const plan = await staged(emptyDoc(), [...BLOCK,
+    { op: "add", type: "sketch", name: "Under", plane: { kind: "face", body: "$b", pick: "bottom" }, shapes: [{ type: "rectangle", x1: 5, y1: 10, x2: 15, y2: 30 }] },
+    { op: "add", type: "sketch", name: "Over", plane: { kind: "face", body: "$b", pick: "top" }, shapes: [{ type: "rectangle", x1: 5, y1: 10, x2: 15, y2: 30 }] }]);
+  assert.deepEqual(plan.problems, []);
+  const doc = plan.after, r = await build(doc), features = F.featuresOf(doc);
+  const view = (name) => r.result.sketches.find((s) => s.featureId === features.find((f) => f.name === name).id);
+  const under = D.sketchPlacement(view("Under")), over = D.sketchPlacement(view("Over"));
+  assert.deepEqual(over.origin, [0, 0, 20]); assert.deepEqual(over.x, [1, 0, 0]); assert.deepEqual(over.y, [0, 1, 0]);
+  // the bottom face: the origin is the plane's point nearest the model origin (not the face's middle), y is mirrored
+  assert.deepEqual(under.origin, [0, 0, 0]); assert.deepEqual(under.normal, [0, 0, -1]);
+  assert.deepEqual(under.x, [1, 0, 0]); assert.deepEqual(under.y, [0, -1, 0]);
+  const ys = under.curves.flatMap((c) => [c.start[1], c.end[1]]);
+  assert.equal(Math.min(...ys), -30); assert.equal(Math.max(...ys), -10);
+  assert.equal(under.curves.length, 4); assert.equal(under.curves[0].length, 10);
+  // and the reference page says so
+  assert.match(REF.reference("sketch"), /bottom\s+face\) y is mirrored/); assert.match(REF.reference("sketch"), /NOT the middle of the face/);
+  assert.match(REF.reference("sketch"), /symmetric: \[point, point, line\]/);
+  const reading = REF.reference("reading");
+  assert.ok(reading.length > 400 && reading.length < 6000); assert.match(reading, /cut_list/); assert.match(reading, /points_along/);
+  assert.match(REF.reference("guide"), /renumber/);
+});
+
+test("an edit's result lists the bodies it made or changed and counts the rest", async () => {
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, [...BLOCK,
+    { op: "add", type: "sketch", ref: "s2", plane: "top", shapes: [{ type: "circle", cx: 100, cy: 0, r: 5 }] },
+    { op: "add", type: "extrude", name: "Cyl", params: { profile: "$s2", depth: 8 } }]));
+  const was = await build(doc);
+  const stamps = (b, said = {}) => new Map(b.bodies.map((x) => [x.id, { name: x.name, stamp: D.bodyStamp(x.mesh, said[x.id] || x.name) }]));
+  const before = stamps(was);
+  const rows = (b, said) => Array.from(stamps(b, said).entries()).map(([id, v]) => ({ id, stamp: v.stamp }));
+  assert.deepEqual(D.bodyChanges(before, rows(was)), { changed: [], removed: [], unchanged: 2 }, "a rebuild of the same model changes nothing");
+  // the rod made taller: only it is listed
+  const cyl = F.featuresOf(doc).find((f) => f.name === "Cyl"), block = F.featuresOf(doc).find((f) => f.name === "Block");
+  apply(doc, M.planEdits(doc, K.FEATURES, [{ op: "set", feature: "Cyl", params: { depth: 12 } }]));
+  const taller = await build(doc);
+  assert.deepEqual(D.bodyChanges(before, rows(taller)), { changed: [cyl.id], removed: [], unchanged: 1 });
+  // a change that keeps the box and the face count (the hole moved inside the block) is still a change
+  apply(doc, M.planEdits(doc, K.FEATURES, [{ op: "set", feature: "Sketch 1", entities: { p5: { type: "point", x: 20, y: 20 } } }]));
+  const moved = await build(doc);
+  assert.deepEqual(D.bodyChanges(stamps(taller), rows(moved)).changed, [block.id]);
+  // a new name or material counts (what is said beside the mesh), a new body is listed, a removed one named
+  assert.deepEqual(D.bodyChanges(stamps(moved), rows(moved, { [cyl.id]: "Rod|steel" })).changed, [cyl.id]);
+  apply(doc, M.planEdits(doc, K.FEATURES, [{ op: "delete", feature: "Cyl" }, { op: "add", type: "sketch", ref: "s3", plane: "top", shapes: [{ type: "circle", cx: -50, cy: 0, r: 5 }] }, { op: "add", type: "extrude", name: "Pin", params: { profile: "$s3", depth: 8 } }]));
+  const swapped = await build(doc), diff = D.bodyChanges(stamps(moved), rows(swapped));
+  assert.deepEqual(diff.changed, [F.featuresOf(doc).find((f) => f.name === "Pin").id]);
+  assert.deepEqual(diff.removed, [moved.bodies[1].name]); assert.equal(diff.unchanged, 1);
+});
+
+test("a section is capped: the cut through a solid is filled and hatched, an open surface is not; sketches and curves are drawn on request", async () => {
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, [...BLOCK,
+    { op: "add", type: "sketch", ref: "l", plane: "top", shapes: [{ type: "line", x1: 0, y1: 60, x2: 60, y2: 60 }] },
+    { op: "add", type: "extrude", name: "Sheet", params: { bodyType: "surface", profile: "$l", depth: 20 } }]));
+  const r = await build(doc);
+  const solid = r.bodies[0].mesh, sheet = r.bodies[1].mesh;
+  const at = (pic, x, y) => Array.from(pic.rgba.subarray((y * pic.width + x) * 4, (y * pic.width + x) * 4 + 3));
+  const count = (pic, test) => { let n = 0; for (let i = 0; i < pic.rgba.length; i += 4) if (test(pic.rgba[i], pic.rgba[i + 1], pic.rgba[i + 2])) n++; return n; };
+  const bg = (r2, g, b) => r2 === 0xf3 && g === 0xf4 && b === 0xf6;
+  // the block cut at half its height (the top half away), seen from above: the cut is one filled face with the hole in it
+  const section = { point: [30, 20, 10], normal: [0, 0, 1] };
+  const whole = R.renderMeshes([solid], { width: 400, height: 300, view: "top", edges: false, triad: false });
+  const cut = R.renderMeshes([solid], { width: 400, height: 300, view: "top", edges: false, triad: false, section });
+  // the cap is the part's colour, darker: nowhere as light as the lit top face, and of two tones (fill and hatch)
+  const light = (r2, g, b) => !bg(r2, g, b) && b > 150;
+  assert.ok(count(whole, light) > 30000, "the uncut top face is light");
+  // inside the hole one sees down to nothing: the hole stays open in the cap
+  const tones = new Set(); let capped = 0;
+  for (let i = 0; i < cut.rgba.length; i += 4) { const p = [cut.rgba[i], cut.rgba[i + 1], cut.rgba[i + 2]]; if (!bg(...p) && p[2] < 125) { capped++; tones.add(p[2] >> 4); } }
+  assert.ok(capped > count(whole, light) * 0.9, `the cut is filled over the whole section (${capped} of ${count(whole, light)} pixels)`);
+  assert.ok(tones.size >= 2, "with hatch lines over the fill");
+  assert.ok(count(cut, light) < 2500, `nothing of the hollow inside shows, only the hole's wall (${count(cut, light)} light pixels)`);
+  // the same pixel-for-pixel outline as the part: the cap does not spill
+  assert.ok(Math.abs(count(cut, bg) - count(whole, bg)) < 600, `${count(cut, bg)} against ${count(whole, bg)} background pixels`);
+  // an open surface has no inside: cut the same way it is only shortened, nothing is filled
+  // (seen from the side its normal points to, so that it is lit as a face and not as the back of one)
+  const facing = sheet.normals[1] > 0 ? "back" : "front";
+  const open = R.renderMeshes([sheet], { width: 400, height: 300, view: facing, edges: false, triad: false, section: { point: [30, 60, 10], normal: [1, 0, 1] }, frame: [0, 60, 0, 60, 60, 20] });
+  let dark = 0, lit = 0; for (let i = 0; i < open.rgba.length; i += 4) if (!bg(open.rgba[i], open.rgba[i + 1], open.rgba[i + 2])) { if (open.rgba[i + 2] < 125) dark++; else lit++; }
+  assert.ok(lit > 10000, `what is left of the surface is drawn (${lit} pixels)`);
+  assert.equal(dark, 0, "no cap on a surface");
+  // two solids, each hatched its own way (one cap per part)
+  const both = R.renderMeshes([solid, solid], { width: 400, height: 300, view: "top", edges: false, triad: false, section, transforms: [null, [1, 0, 0, 80, 0, 1, 0, 0, 0, 0, 1, 0]] });
+  const half = (x0, x1) => { let n = 0; for (let y = 0; y < both.height; y++) for (let x = x0; x < x1; x++) { const p = at(both, x, y); if (!bg(...p) && p[2] < 125) n++; } return n; };
+  assert.ok(half(0, 200) > 5000 && half(200, 400) > 5000, `each part has its cap (${half(0, 200)} and ${half(200, 400)} pixels)`);
+  // sketches and reference curves over the model, seen through it, and framed with it
+  const blue = (r2, g, b) => b > 200 && r2 < 80 && g < 130, magenta = (r2, g, b) => r2 > 150 && g < 80 && b > 120;
+  const over = H.overlaysOf({ sketches: r.result.sketches, datums: [{ featureId: "c", kind: "curve", points: [0, 0, 30, 60, 40, 30, NaN, NaN, NaN, 0, 40, 30, 60, 0, 30] }, { featureId: "p", kind: "plane", frame: { origin: [0, 0, 25], x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] }, centre: [30, 20, 25], size: 30 }, { featureId: "q", kind: "point", at: [30, 20, 40] }] }, ["sketches", "reference"]);
+  assert.deepEqual(over.shown, { sketches: 2, curves: 1, planes: 1, points: 1 });
+  assert.equal(over.curves.filter((c) => c.color === 0xb4279a).length, 3, "two pieces of the curve and the plane's outline");
+  const drawn = R.renderMeshes([solid], { width: 400, height: 300, view: "iso", triad: false, curves: over.curves, points: over.points });
+  assert.ok(count(drawn, blue) > 150, `the sketch under the block shows through it (${count(drawn, blue)} pixels)`);
+  assert.ok(count(drawn, magenta) > 300, `the reference geometry is drawn (${count(drawn, magenta)} pixels)`);
+  const none = R.renderMeshes([solid], { width: 400, height: 300, view: "iso", triad: false });
+  assert.equal(count(none, blue) + count(none, magenta), 0);
+  assert.deepEqual(H.overlaysOf({ sketches: r.result.sketches, datums: [] }, ["planes"]).shown, {});
+  // a studio with only a curve in it is still framed on the curve
+  const lone = R.renderMeshes([], { width: 200, height: 150, triad: false, curves: [{ points: [0, 0, 0, 500, 0, 0], color: 0xb4279a }] });
+  assert.ok(lone.width * lone.height - count(lone, bg) > 100, "the curve crosses the picture");
+  if (process.env.SHOTS) { fs.writeFileSync(path.join(process.env.SHOTS, "mcp-unit-cap.png"), R.encodePng(cut)); fs.writeFileSync(path.join(process.env.SHOTS, "mcp-unit-overlays.png"), R.encodePng(drawn)); }
+});
+
+test("a turned part is described by its exact box, not its own box turned", async () => {
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, [
+    { op: "add", type: "sketch", ref: "c", plane: "top", shapes: [{ type: "circle", cx: 0, cy: 0, r: 4 }] },
+    { op: "add", type: "extrude", name: "Shaft", params: { profile: "$c", depth: 40 } }]));
+  const r = await build(doc), mesh = r.bodies[0].mesh, k = r.k;
+  const c = Math.SQRT1_2, turn = [c, -c, 0, 0, c, c, 0, 0, 0, 0, 1, 0];   // 45 degrees about z
+  // the box of the mesh's box, turned: 8 * sqrt 2 wide
+  assert.match(D.describePart("Shaft", mesh, { transform: turn }), /Shaft: 11\.31 × 11\.31 × 40 mm/);
+  // the kernel's box of the shape as placed (what the host passes): a cylinder is as wide whichever way it is turned
+  const T = load("domains/mechanical/kernel/tessellate.ts"), MK = load("domains/mechanical/services/_measure-kernel.ts");
+  const moved = MK.placed(k, r.engine.state.bodies[0].shape, turn);
+  let box; try { box = T.exactBox(k, moved); } finally { moved.delete(); }
+  assert.ok(Math.abs(box[3] - box[0] - 8) < 1e-6 && Math.abs(box[4] - box[1] - 8) < 1e-6, JSON.stringify(box));
+  assert.match(D.describePart("Shaft", mesh, { transform: turn, box }), /Shaft: 8 × 8 × 40 mm, from \[-4, -4, 0\] to \[4, 4, 40\]/);
+});
+
+test("a rebuild that runs out of time stops between two features, keeps what it built, and goes on from there", async () => {
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, [...BLOCK, { op: "add", type: "fillet", params: { edges: [], radius: 1 } }]));
+  const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES), input = IN.studioInputs(doc);
+  // no time at all: nothing is built, and the error says how far it got and what to do
+  await assert.rejects(H.regenerateUntil(engine, input.features, input.rollback, Date.now() - 1, "Slow.jpart"), (e) => {
+    assert.ok(e instanceof H.RebuildPending); assert.equal(e.built, 0); assert.equal(e.total, 3);
+    assert.match(e.message, /Slow\.jpart takes longer to rebuild than one call may run: 0 of 3 features are built so far and are kept\. Call again/);
+    return true;
+  });
+  // stopped after the first feature (as a deadline passing during it would): the engine keeps that feature
+  await assert.rejects(engine.regenerate(input.features, input.rollback, [], (i) => { if (i === 1) throw new H.RebuildPending(i, 3, "Slow.jpart"); }), H.RebuildPending);
+  const done = await H.regenerateUntil(engine, input.features, input.rollback, Date.now() + 60000);
+  assert.equal(done.rebuiltFrom, 1, "the second call starts at the second feature");
+  assert.equal(done.features[0].cached, true); assert.equal(done.features[1].status, "ok");
+  assert.equal(engine.state.bodies.length, 1);
+  // no deadline: as before
+  assert.equal((await H.regenerateUntil(engine, input.features, input.rollback, 0)).rebuiltFrom, 3);
+  engine.dispose();
+});
+
+test("an export is named for cad_import by its resource, its link or its id; fields that are only sometimes there can be asked for", () => {
+  const id = "fb25a8c1-1a22-4589-9c69-ba75a7710b15";
+  assert.equal(H.exportIdOf(`junction://exports/${id}`), id);
+  assert.equal(H.exportIdOf(`https://cad.example.org/api/exports/${id.toUpperCase()}`), id);
+  assert.equal(H.exportIdOf(` ${id} `), id);
+  assert.equal(H.exportIdOf("Main.step"), null); assert.equal(H.exportIdOf("models/" + id + ".step"), null); assert.equal(H.exportIdOf(7), null);
+  // cad_get_features { fields: ["status", "message"] }: no feature has a message when all is well, and that is no error
+  const rows = [{ name: "A", id: "1", status: "ok" }, { name: "B", id: "2", status: "ok" }];
+  assert.deepEqual(H.pickFields(rows, ["status", "message"], "feature", ["status", "message"]), [{ name: "A", status: "ok" }, { name: "B", status: "ok" }]);
+  assert.throws(() => H.pickFields(rows, ["colour"], "feature", ["message"]), /A feature has no "colour"/);
+});
+
+test("an edit says everything that is wrong with it at once, and a key that is no parameter is refused on add too", () => {
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, BLOCK));
+  const set = M.planEdits(doc, K.FEATURES, [{ op: "set", feature: "Block", params: { depth: -5, endType: "bogus", nonsense: 1 } }]);
+  assert.equal(set.problems.length, 3, set.problems.join(" | "));
+  assert.match(set.problems.join(" | "), /has no parameter "nonsense".*endType must be one of.*depth must be at least/);
+  const add = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "extrude", params: { profile: "Sketch 1", deep: 4 } }]);
+  assert.match(add.problems[0], /extrude has no parameter "deep"\. Its parameters are: .*depth/);
+  assert.equal(add.changes.length, 0);
+  // the hint for a reference that names no built feature is about the reference, not about build order
+  assert.match(H.hintFor("The sketch this feature uses is missing, suppressed or failed.", "sweep"), /stored as its id/);
+  assert.match(H.hintFor("The reference geometry this feature uses is missing, suppressed or failed.", "axis"), /reference's feature must be the id/);
+});
+
+test("a Board feature's board is given by its path or name and stored by its id; the only board is the default; a wrong name is refused with the boards there are", () => {
+  const docs = [{ docId: "11111111-aaaa", path: "Main/Main.kicad_pcb", docType: "kicad_pcb" }, { docId: "22222222-bbbb", path: "Lid.jpart", docType: "part_studio" }];
+  const boardOf = (plan) => { assert.deepEqual(plan.problems, []); return apply(emptyDoc(), plan), plan.changes[0].item.params.board; };
+  for (const name of ["Main/Main.kicad_pcb", "main.kicad_pcb", "Main", "11111111-AAAA"])
+    assert.equal(boardOf(M.planEdits(emptyDoc(), K.FEATURES, [{ op: "add", type: "board-reference", name: "PCB", params: { board: name, z: 5 } }], { documents: docs })), "11111111-aaaa", name);
+  // left out: the project's only board
+  assert.equal(boardOf(M.planEdits(emptyDoc(), K.FEATURES, [{ op: "add", type: "board-reference" }], { documents: docs })), "11111111-aaaa");
+  const wrong = M.planEdits(emptyDoc(), K.FEATURES, [{ op: "add", type: "board-reference", params: { board: "nope.kicad_pcb" } }], { documents: docs });
+  assert.match(wrong.problems.join(" | "), /board: there is no kicad_pcb document "nope\.kicad_pcb"\. There is: Main\/Main\.kicad_pcb/);
+  assert.equal(wrong.changes.length, 0);
+  // a part studio is no board; two boards of one name need the whole path; with two boards none is the default
+  assert.ok("error" in M.documentNamed(docs, ["kicad_pcb"], "Lid.jpart"));
+  const two = [...docs, { docId: "33333333-cccc", path: "Other/Main.kicad_pcb", docType: "kicad_pcb" }];
+  assert.match(M.documentNamed(two, ["kicad_pcb"], "main.kicad_pcb").error, /could be Main\/Main\.kicad_pcb or Other\/Main\.kicad_pcb/);
+  assert.deepEqual(M.documentNamed(two, ["kicad_pcb"], "other/main.kicad_pcb"), { docId: "33333333-cccc" });
+  assert.equal(boardOf(M.planEdits(emptyDoc(), K.FEATURES, [{ op: "add", type: "board-reference" }], { documents: two })), null);
+  // without the project's documents (a caller that has none) the value is kept as given
+  assert.equal(boardOf(M.planEdits(emptyDoc(), K.FEATURES, [{ op: "add", type: "board-reference", params: { board: "x" } }])), "x");
+  assert.match(H.hintFor("The board has not been read yet. It appears as soon as it has loaded.", "board-reference"), /path as get_project lists it/);
+});
+
+test("enclosure_from_board keeps one part studio per board: a second call updates it, a name makes or updates another", () => {
+  const E = load("domains/pcb/mcp/enclosure-studio.ts");
+  const docs = [{ docId: "a", path: "Enclosure/amp-enclosure.jpart", docType: "part_studio" }, { docId: "b", path: "amp.kicad_pcb", docType: "kicad_pcb" }];
+  assert.deepEqual(E.enclosureStudio([], "amp-enclosure"), { path: "Enclosure/amp-enclosure.jpart", existing: null });
+  assert.equal(E.enclosureStudio(docs, "amp-enclosure").existing.docId, "a");
+  assert.equal(E.enclosureStudio(docs, "AMP-enclosure").path, "Enclosure/amp-enclosure.jpart", "the document there, as it is spelled");
+  assert.deepEqual(E.enclosureStudio(docs, "amp-enclosure", "Tall case"), { path: "Enclosure/Tall case.jpart", existing: null });
+  assert.equal(E.enclosureStudio(docs, "amp-enclosure", "amp-enclosure.jpart").existing.docId, "a");
+  assert.equal(E.enclosureStudio(docs, "amp-enclosure", "  ").existing.docId, "a", "an empty name is no name");
+  assert.equal(E.enclosureFileName("a/b: c?.jpart"), "a b c");
+  assert.equal(E.freeEnclosurePath(docs, "Enclosure/amp-enclosure.jpart"), "Enclosure/amp-enclosure 2.jpart");
+  assert.equal(E.freeEnclosurePath(docs, "Enclosure/new.jpart"), "Enclosure/new.jpart");
+});
+
+test("undoing an accepted MCAD proposal puts the exchange baseline back, and redo sets it again", () => {
+  const U = load("domains/pcb/mcp/exchange-undo.ts");
+  const before = { version: 1, baseline: { date: "d1", items: [{ key: "C1", x: 135, y: 130 }] }, pending: null, sequence: 3, inbox: { idx: "<xml/>", from: "MCAD" } };
+  const after = { version: 1, baseline: { date: "d2", items: [{ key: "C1", x: 130, y: 128 }] }, pending: null, sequence: 4, inbox: null };
+  const was = U.exchangeBefore(before, after);
+  assert.deepEqual(Object.keys(was).sort(), ["baseline", "inbox", "sequence"], "only what the acceptance changed");
+  assert.equal(U.exchangeBefore(before, JSON.parse(JSON.stringify(before))), null);
+  // undo: the project file has the accepted state, and something else was changed since (pending)
+  const pro = { board: {}, junction: { other: 1, mcad_exchange: { ...after, pending: { file: "p.idx", items: [] } } } };
+  const replaced = U.restoreExchange(pro, was);
+  assert.deepEqual(pro.junction.mcad_exchange.baseline, before.baseline);
+  assert.equal(pro.junction.mcad_exchange.sequence, 3);
+  assert.deepEqual(pro.junction.mcad_exchange.inbox, before.inbox);
+  assert.deepEqual(pro.junction.mcad_exchange.pending, { file: "p.idx", items: [] }, "what the change did not touch stays");
+  assert.equal(pro.junction.other, 1);
+  // redo: what undo replaced goes back
+  U.restoreExchange(pro, replaced);
+  assert.deepEqual(pro.junction.mcad_exchange.baseline, after.baseline);
+  assert.equal(pro.junction.mcad_exchange.sequence, 4);
+  assert.equal(pro.junction.mcad_exchange.inbox, null);
+  // a project file with no exchange yet
+  const bare = {}; U.restoreExchange(bare, { sequence: 2 });
+  assert.deepEqual(bare, { junction: { mcad_exchange: { sequence: 2 } } });
+});

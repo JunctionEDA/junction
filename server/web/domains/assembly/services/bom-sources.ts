@@ -16,7 +16,9 @@ export async function boardBom(docId: string, docType: string): Promise<Electron
 /** Everything the table needs, read, then the rows. */
 export async function readBom(instances: readonly InstanceItem[], docs: readonly { docId: string; path: string; docType: string }[], parts: PartSources): Promise<BomRow[]> {
   const live = instances.filter((i) => !i.suppressed);
-  const boardIds = Array.from(new Set(live.filter((i) => i.source.kind === "board").map((i) => i.source.docId)));
+  // the boards placed here, and the ones inside the sub-assemblies
+  const assemblies = parts.assemblies();
+  const boardIds = Array.from(new Set([...live, ...Object.values(assemblies).flat().filter((i) => !i.suppressed)].filter((i) => i.source.kind === "board").map((i) => i.source.docId)));
   const boards: { [docId: string]: ElectronicBomLine[] | { error: string } } = {};
   const names = parts.bodyNames();
   await Promise.all([
@@ -25,5 +27,5 @@ export async function readBom(instances: readonly InstanceItem[], docs: readonly
       try { boards[d] = await boardBom(d, doc ? doc.docType : "kicad_pcb"); } catch (e) { boards[d] = { error: e instanceof Error ? e.message : String(e) }; }
     }),
   ]);
-  return combinedBom({ instances: live, docs, parts: names, boards });
+  return combinedBom({ instances: live, docs, parts: names, boards, assemblies });
 }

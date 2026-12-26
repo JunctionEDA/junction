@@ -61,6 +61,7 @@ export function MateList({ assembly }: { assembly: AssemblyEditor }) {
       { label: "Rename", run: () => assembly.startRename(m.id), disabled: ro },
       { label: m.suppressed ? "Unsuppress" : "Suppress", run: () => assembly.setMateSuppressed(ids, !m.suppressed), disabled: ro },
       { label: "Animate", run: () => openAnimate(assembly, m.id), disabled: !drivable },
+      { label: "Replicate", run: () => { const n = assembly.replicateMate(m.id); assembly.host.toast(n > 0 ? `${n} cop${n === 1 ? "y" : "ies"} placed, each with its mate.` : "Nothing to replicate: this mate must hold a part in a round edge or a hole of another part that has more holes of that size.", n > 0 ? 2500 : 6000); }, disabled: ro },
       { label: "Select its instances", run: () => assembly.select([m.a.instance, m.b.instance]) },
       { label: "Delete", run: () => assembly.remove(ids), danger: true, disabled: ro, rule: true },
     ] });
@@ -156,7 +157,7 @@ export function MateList({ assembly }: { assembly: AssemblyEditor }) {
           <div className="min-h-0 overflow-y-auto bg-paper py-1 text-sm" role="listbox" aria-label="Named positions">
             {s.positions.map((p) => (
               <div key={p.id} role="option" aria-selected={selected.has(p.id)} data-position={p.name} className={cx(ROW, selected.has(p.id) ? "bg-sel" : "hover:bg-sel-soft")}
-                title="Click to move the instances to this position" onClick={() => assembly.applyPosition(p.id)} onDoubleClick={rename(p.id)}
+                title={ro ? "Going to a position moves the parts for everyone: it needs edit access" : "Click to move the instances to this position"} onClick={() => assembly.applyPosition(p.id)} onDoubleClick={ro ? undefined : rename(p.id)}
                 onContextMenu={(ev) => { ev.preventDefault(); setMenu({ ...at(ev), items: [{ label: "Go to this position", run: () => assembly.applyPosition(p.id), disabled: ro }, { label: "Rename", run: () => assembly.startRename(p.id), disabled: ro }, { label: "Delete", run: () => assembly.remove([p.id]), danger: true, disabled: ro, rule: true }] }); }}>
                 <Glyph svg={ICONS.bookmark} size={14} />
                 {name(p.id, p.name)}

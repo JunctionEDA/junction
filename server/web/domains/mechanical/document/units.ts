@@ -110,11 +110,12 @@ export interface Typed {
  * ("1 in", "25.4mm", "3/8 in + 2 mm"); variables are looked up.  Null when it does not come to a number.
  */
 export function parseField(text: string, quantity: Quantity, u: Units = DEFAULT_UNITS, lookup: Lookup = () => undefined): Typed | null {
-  const t = text.trim().replace(/,/g, ".");
+  // a comma between digits is a decimal comma ("12,5"); any other separates what a function is given ("max(a, 10)")
+  const t = text.trim().replace(/(\d),(\d)/g, "$1.$2");
   if (!t) return null;
   const factor = fieldFactor(quantity, u);
   if (isPlainNumber(t)) return { value: Math.round(Number(t) * factor * 1e9) / 1e9, isExpression: false };
   // 1' 6", 45° and the like: the sketcher's reader knows the marks the variables' reader does not
-  if (/["'°]/.test(t) && quantity !== "none") { const r = trySketch(t, quantity, factor); return r ? { value: r.value, isExpression: true } : null; }
+  if (/["'°]/.test(t) && quantity !== "none") { const r = trySketch(t, quantity, factor, lookup); return r ? { value: r.value, isExpression: true } : null; }
   try { return { value: valueIn(t, lookup, factor), isExpression: true }; } catch { return null; }
 }

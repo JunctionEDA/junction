@@ -7,7 +7,7 @@
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import type { FeatureDefinition } from "../core/feature";
 import { cross, dot, length, normalize, sub, type Vec3 } from "../core/geometry";
-import type { BodyMesh } from "../kernel/protocol";
+import type { BodyMesh, DatumView, SketchView } from "../kernel/protocol";
 import { summarise } from "./select";
 
 const r2 = (v: number): number => { const x = Math.round(v * 100) / 100; return Object.is(x, -0) ? 0 : x; };
@@ -27,8 +27,8 @@ export function placedBox(mesh: BodyMesh, t?: readonly number[] | null): number[
 const axisWord = (a: Vec3): string => (Math.abs(a[0]) > 0.999 ? "x" : Math.abs(a[1]) > 0.999 ? "y" : Math.abs(a[2]) > 0.999 ? "z" : `[${a.map(r2).join(", ")}]`);
 
 /** One part in a sentence. */
-export function describePart(name: string, mesh: BodyMesh, o: { transform?: readonly number[] | null; volume?: number; mass_g?: number | null; material?: string } = {}): string {
-  const b = placedBox(mesh, o.transform);
+export function describePart(name: string, mesh: BodyMesh, o: { transform?: readonly number[] | null; volume?: number; mass_g?: number | null; material?: string; /** the exact box of the part as placed, when the kernel gave one (a turned part's own box, turned, is too big) */ box?: readonly number[] | null } = {}): string {
+  const b = o.box && o.box.length === 6 ? o.box : placedBox(mesh, o.transform);
   const faces = summarise(mesh, "face");
   const flat = faces.filter((f) => f.type === "plane").length, other = faces.filter((f) => f.type === "other").length;
   const group = (hole: boolean): string => {
@@ -110,4 +110,86 @@ export function minThickness(mesh: BodyMesh, budget = 40e6): Thickness | null {
   }
   if (best) { best.min = Math.round(best.min * 1e4) / 1e4; best.samples = samples; }
   return best;
+}
+
+// ---------------------------------------------------------------- reference geometry, read back
+
+const r4 = (v: number): number => { const x = Math.round(v * 1e4) / 1e4; return Object.is(x, -0) ? 0 : x; };
+const v4 = (v: readonly number[]): number[] => [r4(v[0]), r4(v[1]), r4(v[2])];
+
+/** A polyline (x y z after x y z) in numbers: its length, ends, box, and a few points along it. */
+export function polylineJson(points: ArrayLike<number>, samples = 9): JsonObject {
+  const n = Math.floor(points.length / 3), at = (i: number): number[] => [points[i * 3], points[i * 3 + 1], points[i * 3 + 2]];
+  if (n < 2) return n ? { start: v4(at(0)), end: v4(at(0)), length: 0 } : { length: 0 };
+  let len = 0; const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], run = [0];
+  for (let i = 0; i < n; i++) {
+    const p = at(i);
+    for (let k = 0; k < 3; k++) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; }
+    if (i) { const q = at(i - 1); len += Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); run.push(len); }
+  }
+  const a = at(0), b = at(n - 1), closed = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-6 * Math.max(1, len);
+  const dirOf = (i: number, j: number): number[] => { const p = at(i), q = at(j), l = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) || 1; return v4([(q[0] - p[0]) / l, (q[1] - p[1]) / l, (q[2] - p[2]) / l]); };
+  const out: JsonObject = { length: r4(len), start: v4(a), end: v4(b), ...(closed ? { closed: true } : {}), start_direction: dirOf(0, 1), end_direction: dirOf(n - 2, n - 1), bbox_mm: { min: v4(lo), max: v4(hi) } };
+  // points at even steps of its length, the ends included
+  const m = Math.max(2, Math.min(samples, n)), along: number[][] = [];
+  for (let s = 0, i = 0; s < m; s++) {
+    const want = (len * s) / (m - 1);
+    while (i < n - 2 && run[i + 1] < want) i++;
+    const seg = run[i + 1] - run[i], t = seg > 0 ? Math.min(1, Math.max(0, (want - run[i]) / seg)) : 0, p = at(i), q = at(i + 1);
+    along.push(v4([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]));
+  }
+  out.points_along = along;
+  return out;
+}
+
+/**
+ * Reference geometry a feature made, as numbers an assistant can read: where a plane is and which way it faces,
+ * an axis's point and direction, a point's place, a curve's length, ends and a few points along it; what a
+ * Measure to variable feature measured.  `exactLength` is the kernel's for a curve, when the host has one.
+ */
+export function datumJson(d: DatumView & { measure?: { name: string; value: number; unit: string } }, exactLength?: number | null): JsonObject {
+  const out: JsonObject = { kind: d.mate ? "mate connector" : d.kind };
+  if (d.kind === "plane" && d.frame) {
+    out.origin = v4(d.centre || d.frame.origin); out.normal = v4(d.frame.normal); out.x = v4(d.frame.x); out.y = v4(d.frame.y);
+    if (d.centre) out.sketch_origin = v4(d.frame.origin);
+    out.note = "A sketch on it has its (0, 0) at " + (d.centre ? "sketch_origin" : "origin") + ", x along x and y along y.";
+  } else if (d.kind === "axis" && d.origin && d.dir) { out.origin = v4(d.origin); out.direction = v4(d.dir); }
+  else if (d.kind === "point" && d.at) out.at = v4(d.at);
+  else if (d.kind === "curve" && d.points) {
+    // a curve of several pieces (an isocline's two lines) has a NaN point between them
+    const pieces: number[][] = [[]];
+    for (let i = 0; i + 2 < d.points.length; i += 3) { if (Number.isFinite(d.points[i])) pieces[pieces.length - 1].push(d.points[i], d.points[i + 1], d.points[i + 2]); else if (pieces[pieces.length - 1].length) pieces.push([]); }
+    const real = pieces.filter((x) => x.length >= 6);
+    if (real.length === 1) Object.assign(out, polylineJson(real[0]));
+    else { out.length = r4(real.reduce((n, x) => n + (polylineJson(x, 2).length as number), 0)); out.pieces = real.map((x) => polylineJson(x, 5)); out.note = `${real.length} separate pieces: not one path.`; }
+    if (typeof exactLength === "number" && Number.isFinite(exactLength)) out.length = r4(exactLength); else out.length_note = "Measured along the drawn polyline: a little under the true length of a curved one.";
+  }
+  if (d.measure && typeof d.measure.value === "number") out.measured = { variable: d.measure.name, value: r4(d.measure.value), unit: d.measure.unit };
+  return out;
+}
+
+/** A sketch as built: where its plane is in the model, and every curve's ends and length there. */
+export function sketchPlacement(v: SketchView, limit = 60): JsonObject {
+  const curves = v.curves.slice(0, limit).map((c): JsonObject => { const p = polylineJson(c.points, 2); return { entity: c.entity, ...(c.construction ? { construction: true } : {}), length: p.length as number, start: p.start as number[], end: p.end as number[], ...(p.closed ? { closed: true } : {}) }; });
+  const out: JsonObject = { origin: v4(v.frame.origin), x: v4(v.frame.x), y: v4(v.frame.y), normal: v4(v.frame.normal), note: "Model space, millimetres: sketch (x, y) is origin + x * x_axis + y * y_axis. The curves give each entity's ends and length there.", curves };
+  if (v.curves.length > limit) out.curves_note = `${v.curves.length - limit} more curves are not listed.`;
+  if (v.points.length) out.points = v.points.slice(0, limit).map((p): JsonObject => ({ entity: p.entity, at: v4(p.position) }));
+  return out;
+}
+
+// ---------------------------------------------------------------- what an edit changed
+
+/** A stamp of a body that changes when its shape, name or look does: what an edit's result compares. */
+export function bodyStamp(mesh: BodyMesh | undefined, said = ""): string {
+  if (!mesh) return said + "|none";
+  const P = mesh.positions; let h = 2166136261;
+  for (let i = 0; i < P.length; i++) { h ^= Math.round(P[i] * 1e3) | 0; h = Math.imul(h, 16777619); }
+  return `${said}|${P.length}|${mesh.faces.names.length}|${mesh.edges.names.length}|${mesh.bbox.map((v) => Math.round(v * 1e4)).join(",")}|${h >>> 0}`;
+}
+
+/** Which bodies an edit made or changed, which it removed and how many it left alone. */
+export function bodyChanges(before: ReadonlyMap<string, { stamp: string; name: string }>, after: readonly { id: string; stamp: string }[]): { changed: string[]; removed: string[]; unchanged: number } {
+  const now = new Set(after.map((b) => b.id));
+  const changed = after.filter((b) => before.get(b.id)?.stamp !== b.stamp).map((b) => b.id);
+  return { changed, removed: Array.from(before.entries()).filter(([id]) => !now.has(id)).map(([, b]) => b.name), unchanged: after.length - changed.length };
 }

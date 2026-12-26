@@ -1,11 +1,13 @@
 // The Variables panel: the part studio's variables (name = expression) and their values.  Any number field of
 // a feature dialog takes an expression that uses them (document/variables.ts).  An edit is committed when the
-// field is left or Enter is pressed, as one undoable change that also brings the features' numbers up to date.
+// field is left or Enter is pressed, as one undoable change that also brings the features' numbers and the
+// sketches' dimensions up to date.
 import { useState } from "react";
 import { cx } from "../../../shared/util";
 import { definePanel } from "../core/tool";
-import { addVariable, deleteVariable, freeName, nameProblem, setVariable, usersOf, variableValues, variablesOf, type VariableItem } from "../document/variables";
+import { addVariable, deleteVariable, freeName, nameProblem, usersOf, variableValues, variablesOf, type VariableItem } from "../document/variables";
 import { useStudio } from "../ui/hooks";
+import { changeVariable } from "../ui/ParametersTable";
 import type { PartStudio } from "../ui/studio";
 
 const fmt = (v: number) => String(Math.round(v * 1e6) / 1e6);
@@ -15,13 +17,13 @@ function Row({ studio, v, value, error, names, canEdit }: { studio: PartStudio; 
   const [expr, setExpr] = useState<string | null>(null);
   const nameBad = name !== null && name !== v.name ? nameProblem(name.trim(), names.filter((n) => n !== v.name)) : null;
   const commit = () => {
-    const doc = studio.doc; if (!doc) return;
+    if (!studio.doc) return;
     const patch: { name?: string; expr?: string } = {};
     if (name !== null && name.trim() !== v.name && !nameBad) patch.name = name.trim();
     if (expr !== null && expr !== v.expr && expr.trim()) patch.expr = expr.trim();
     setName(null); setExpr(null);
-    const changes = setVariable(doc, v.id, patch);
-    if (changes.length) studio.commit(changes);
+    // the sketches whose dimensions use the variable are solved with it, in the same change
+    if (patch.name !== undefined || patch.expr !== undefined) void changeVariable(studio, v.id, patch);
   };
   const keys = (ev: React.KeyboardEvent<HTMLInputElement>) => { if (ev.key === "Enter") { ev.preventDefault(); (ev.target as HTMLInputElement).blur(); } else if (ev.key === "Escape") { setName(null); setExpr(null); (ev.target as HTMLInputElement).blur(); } };
   const used = studio.doc ? usersOf(studio.doc, v.name).length : 0;

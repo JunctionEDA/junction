@@ -23,10 +23,12 @@ browser, and people who do have the document open see every change as it is made
 4. cad_edit_features: several edits in one call, applied together. dry_run: true rebuilds without changing
    anything; atomic: true refuses the whole call if a feature would newly fail. Each call returns a change_id
    that undo_changes takes.
-5. Check: every edit returns each feature's status and the bodies. cad_measure for distances and angles,
-   cad_check for interference, clearance, thin walls and validity, cad_render_view to look (views: [...] puts
-   several in one picture; highlight shows where a face is; section cuts it open).
-6. cad_export for STEP, STL, 3MF, DXF; cad_import brings a STEP file in.
+5. Check: every edit returns each feature's status and the bodies it made or changed (the others are counted;
+   report: "full" lists all, "brief" only what is not ok). cad_measure for distances and angles, cad_check for
+   interference, clearance, thin walls and validity, cad_render_view to look (views: [...] puts several in one
+   picture; highlight shows where a face is; section cuts it open, the cut hatched; show draws sketches and
+   reference geometry). cad_reference topic "reading" says how to read planes, axes, curves and tables back.
+6. cad_export for STEP, STL, 3MF, DXF; cad_import brings a STEP file in (also an earlier export).
 
 ## A part in one call
 \`\`\`json
@@ -43,7 +45,7 @@ resolved against the model as it stands at that edit and stored as a stable name
 ## Rules that save time
 - A feature can only use what is above it in the tree. New features go at the rollback bar (the end, usually).
 - A sketch is 2D in its plane: top is XY, front is XZ (x right, y up = model Z), right is YZ. On a face, x and y
-  are the face's own; draw, then render to see which way they run.
+  are the face's own and y is mirrored on a face that looks down or back (cad_reference topic "sketch").
 - An extrude goes along the sketch plane's normal (top: +Z); flip: true turns it. operation is new (a new part),
   add, remove or intersect.
 - Holes, slots and pockets: sketch on the face, extrude with operation "remove" and flip: true (into the solid),
@@ -53,6 +55,11 @@ resolved against the model as it stands at that edit and stored as a stable name
 - One part studio may hold several bodies; give each a name and a material with { op: "set_part" }. Mass needs a material.
 - For an assembly: one part per body, the first instance fixed, then one mate per joint (cad_reference topic "mates").
 - Ask for little: cad_describe before cad_get_features, compact: true and fields where offered, one feature at a time.
+- Use a body's id or a name you gave it (set_part), not "Part 3": the kernel's default names count the bodies
+  there are when a feature runs, so they renumber when a feature above gains or loses a body. Ids do not change.
+- A model that takes long to rebuild: a call stops before its time limit, keeps what it built and says so.
+  Call again (or read with cad_get_features) and it goes on from there. An edit that was applied says so and
+  gives its change_id even when the rebuild is not finished.
 `;
 
 const SKETCH = `# Sketches
@@ -76,7 +83,29 @@ In cad_edit_features a sketch is added or changed with these keys beside op/type
   distance), or a point and a line; radius and diameter take a circle or an arc; angle takes two lines (degrees).
   value may be an expression with variables ("width / 2"). The sketch is solved; if the constraints cannot all
   hold nothing is changed and the conflicting ones are named.
-- entities: { id: entity | null } changes single points and curves (op "set").
+- entities: { id: entity | null } changes single points and curves (op "set"). It does not change a dimension
+  that says otherwise, and an edit that contradicts one is refused, naming it: give the dimension its new value
+  in the same edit, constraints: [{ id: "d1", value: 12 }], or redraw with shapes.
+- A dimension whose value is an expression follows its variables: set_variable solves every sketch that uses
+  the variable, and is refused (nothing changes) when one cannot be solved with the new value.
+
+What each constraint's refs are: coincident: two points, or a point and a curve; horizontal, vertical: a line, or
+two points; parallel, perpendicular, collinear: two lines; equal: two lines, or two circles or arcs; tangent: a
+line and a circle or arc, or two of those; concentric: two circles or arcs; midpoint: a point and a line;
+symmetric: [point, point, line] in that order (the two points mirrored in the line); fix: a point.
+Numbers in shapes are plain numbers (no expressions); a size that follows a variable is a dimension:
+{ type: "distance", refs: ["l1"], value: "width" }.
+
+## Where a sketch lies
+- top, front, right: the origin is the model origin.
+- A plane feature: its own origin and axes; cad_get_features { feature: <the plane> } gives them.
+- A face: the origin is the point of the face's plane nearest the model origin, NOT the middle of the face, so
+  on the top face of a block the sketch (x, y) are the model's (x, y). The sketch is seen from outside the
+  solid: x is the surface's own first direction and y = normal x x. So on a face that looks down (a bottom
+  face) y is mirrored: a rectangle drawn at y = 100 lands at model y = -100; give y with the opposite sign there.
+  A face that looks back or left is mirrored the same way in its other axis.
+- cad_get_features { feature: <the sketch> } returns placement: the origin and the x, y axes in model space and
+  where every curve ended up. Read it (or cad_render_view with show: ["sketches"]) instead of guessing.
 
 Entity ids are short and in sequence per kind (p1, p2 … points, l1 … lines, c1 … circles, a1 … arcs), in the order
 the shapes are given; the result of the edit lists each shape's ids under sketches.<name>.shapes. A rectangle is
@@ -84,7 +113,8 @@ p1..p4 (corners, from x1,y1 counter-clockwise when x2 > x1 and y2 > y1) and l1..
 
 A closed loop of lines and arcs that share end points, or a circle, is a region. A loop inside another is a hole,
 so a rectangle with a circle in it extrudes to a plate with a hole. The result says how many regions a sketch
-has: 0 means an extrude of it will fail. The faces an extrude makes are named after the sketch curves, so
+has (a plate with its hole is one region, the hole's own disc is not counted apart): 0 means an extrude of it
+will fail. Construction geometry encloses nothing and gives no hole position: a hole needs a point or a circle that is not construction. The faces an extrude makes are named after the sketch curves, so
 redrawing a sketch (shapes) renames them; changing sizes with entities or dimensions keeps the names.
 `;
 
@@ -110,6 +140,14 @@ Examples: the top face { kind: "face", body: "$box", pick: "top" }; every edge r
 { kind: "face", body: "$box", pick: { hole: true, diameter: 5, nearest: [10, 10, 0] } }.
 In an assembly a mate's connector is picked the same way on an instance, in assembly space as placed.
 
+Besides faces, edges and vertices a parameter may take (its description says which): a default plane
+{ kind: "plane", plane: "top" | "front" | "right" }, reference geometry { kind: "datum", feature } and a sketch
+curve or point { kind: "sketch", feature, entity }. feature is the feature's id, its exact name or "$ref"; it is
+stored as the id, and a name that is not there is refused with the ones there are.
+
+The open edges of a surface (a sheet) are picked like any edge; { open: true } keeps only them. A seam (where
+a cylinder's wall closes on itself) is not an edge of the part and is found by its name only.
+
 A reference is lost ("no longer exists") when the face it named is removed or its sketch curve redrawn; the
 feature then reports an error. Set the reference again with a pick.
 `;
@@ -128,11 +166,33 @@ const VARIABLES = `# Variables, expressions, parts and materials
   With a material cad_get_bodies and cad_describe give the mass.
 `;
 
+const READING = `# Reading the model back
+
+- cad_describe: every body's size and place in a line; cheap. cad_get_bodies: volume, area, mass, exact box.
+- cad_find_geometry: faces, edges and vertices with what and where each is. cad_measure: exact distances, angles.
+- cad_get_features { feature } gives one feature in full, with what it made:
+  - geometry, for reference geometry: a plane's origin, normal and x, y axes; an axis's origin and direction;
+    a point's place; a curve's (helix, spline, bridging, projected, intersection, equation curve) length, start
+    and end with the direction there, its box and points along it. A helix starts where points_along starts.
+    A Measure to variable feature gives measured: { variable, value, unit }; an edit also writes that value
+    into the variable, so features below can use it.
+  - placement, for a sketch: its origin and axes in model space and each curve's ends and length.
+  - bodies: the bodies the feature made, with their boxes.
+  - cut_list, for a frame cut list: each member's profile, length, end angles and count.
+  - sheet_metal, for a sheet metal model: thickness, bend radius, K factor and each flat piece's size, area
+    and bend table (angle, radius, direction, allowance).
+  - info: what the feature says about its result ("Cable 95.2 mm").
+- cad_render_view show: ["sketches", "reference"] draws sketches (blue) and planes, axes, points and curves
+  (magenta) over the model. A cosmetic thread is a reference curve too: the body is unchanged, the curve says where it is.
+- Units are millimetres and degrees, in the part studio's space.
+`;
+
 const PAGES = new Map<string, { title: string; text: () => string }>([
   ["guide", { title: "How to model in Junction", text: () => GUIDE }],
   ["sketch", { title: "Sketch shapes, entities and constraints", text: () => SKETCH }],
   ["references", { title: "Naming and picking faces, edges and vertices", text: () => REFERENCES }],
   ["variables", { title: "Variables, expressions, parts and materials", text: () => VARIABLES }],
+  ["reading", { title: "Reading planes, axes, curves, sketches and tables back", text: () => READING }],
 ]);
 
 /** Add a page (another domain's subject).  The same topic again replaces it. */

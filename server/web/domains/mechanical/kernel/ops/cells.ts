@@ -208,11 +208,19 @@ export function healFaces(ctx: EvalContext, body: { shape: Shape; faces: readonl
   const gone = new ShapeIndex<true>(k);
   for (const f of picked) gone.add(f, true);
   const cells = split(ctx, body.shape, (f) => (gone.has(f) ? "F" : "B"), walls, box);
-  const gap = cells.filter((c) => has(c, "F") && only(c, (t) => t === "F" || t.startsWith("N:")));
+  let gap = cells.filter((c) => has(c, "F") && only(c, (t) => t === "F" || t.startsWith("N:")));
   if (!gap.length) throw ctx.fail("The faces around the deleted ones do not meet when extended, so the gap cannot be closed.");
-  const fill: Cell[] = [], remove: Cell[] = [];
-  for (const c of gap) (inside(ctx, c.shape, body.shape) ? remove : fill).push(c);
-  if (remove.length && remove.reduce((s, c) => s + k.volume(c.shape), 0) >= k.volume(body.shape) * (1 - 1e-9)) throw ctx.fail("Deleting those faces would remove the whole part.");
+  let fill: Cell[] = [], remove: Cell[] = [];
+  const sort = () => { fill = []; remove = []; for (const c of gap) (inside(ctx, c.shape, body.shape) ? remove : fill).push(c); };
+  const all = () => remove.length > 0 && remove.reduce((s, c) => s + k.volume(c.shape), 0) >= k.volume(body.shape) * (1 - 1e-9);
+  sort();
+  if (all()) {
+    // every face left is next to a deleted one (all four rounded corners of a block): the part itself is then
+    // a cell walled only by deleted faces and neighbours.  It is not a gap: a gap has no face the part keeps.
+    gap = gap.filter((c) => !has(c, "B"));
+    sort();
+    if (!gap.length || all()) throw ctx.fail("Deleting those faces would remove the whole part.");
+  }
   return apply(ctx, body, fill, remove, (tags) => { for (const t of tags) if (t.startsWith("N:")) return t.slice(2); return null; });
 }
 

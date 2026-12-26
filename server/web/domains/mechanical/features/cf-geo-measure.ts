@@ -97,6 +97,10 @@ export default defineFeature<MeasureParams>({
     } else throw ctx.fail("Choose what to measure.");
     if (!Number.isFinite(value)) throw ctx.fail("The measurement has no value.");
     const measure: Measured = { name, value, unit };
+    // said with the feature, so that whoever reads the feature list (a person, or an assistant over MCP) has the
+    // value whether or not the variable has been written yet
+    const r6 = (v: number) => Number(v.toFixed(6));
+    ctx.info(`${name} = ${r6(value)} ${unit === "mm2" ? "mm²" : unit === "mm3" ? "mm³" : unit}, measured at (${at.map(r6).join(", ")}) mm`);
     ctx.setDatum({ featureId: ctx.feature.id, kind: "point", at, measure } as any);
   },
 });

@@ -81,6 +81,8 @@ export interface SMModel {
   cornersDone?: string[];
   /** counts the walls, bends and forms made, for their ids */
   seq: number;
+  /** what `absorb` could not carry into the walls, said as a warning by the feature that builds the bodies again (`commit`) */
+  pending?: string[];
 }
 export const EXTRA = "sheetmetal";
 export type SMStore = { [model: string]: SMModel };
@@ -369,7 +371,10 @@ export function commit(ctx: EvalContext, model: SMModel): SMModel {
     const body = old ? ctx.replaceBody(old, piece.shape, piece.names) : ctx.addBody(piece.shape, piece.names, { suffix: i || ctx.feature.id !== model.id ? r.replace(/[^\w.-]/g, "_") : undefined, });
     bodies[r] = body.id; built[body.id] = body.shape;
   });
+  // what other features did to the bodies that the definition could not take in is gone from here on: say so
+  for (const note of new Set(model.pending || [])) ctx.warn(note);
   const next = { ...model, bodies, built };
+  delete next.pending;
   ctx.setExtra(EXTRA, { ...storeOf(ctx), [model.id]: next });
   return next;
 }
@@ -395,22 +400,32 @@ export function modelById(ctx: EvalContext, id: string): SMModel {
 export function absorb(k: Kernel, m: SMModel, shapeOf: (body: string) => Shape | undefined, keep: Keep): SMModel {
   let out = m;
   const { mat, root } = placements(m);
+  const pending: string[] = [];
   for (const [rootWall, bodyId] of Object.entries(m.bodies)) {
     const now = shapeOf(bodyId), was = m.built[bodyId];
     if (!now || !was || now === was || now.IsSame(was)) continue;
+    // material another feature added is in no wall: the definition cannot hold it, and the next build leaves it out
+    const added = bool(k, "cut", now, was, keep), more = k.solids(added).length ? k.volume(added) : 0;
+    if (more > 1e-3) pending.push(`Material another feature added to ${m.name} (${Math.round(more * 10) / 10} mm³) is not part of the sheet metal part and is left out from this feature on. Add material with Tab or Flange, or after Finish sheet metal model.`);
     const removed = bool(k, "cut", was, now, keep);
-    if (!k.solids(removed).length || k.volume(removed) < 1e-6) continue;
+    const gone = k.solids(removed).length ? k.volume(removed) : 0;
+    if (gone < 1e-6) continue;
+    let taken = 0;
     for (const w of m.walls) {
       if (root.get(w.id) !== rootWall) continue;
       const local = xform(k, removed, minv(mat.get(w.id)!), keep);
       const mid = xform(k, w.face, mtrans(0, 0, m.thickness / 2), keep);
       const hit = bool(k, "common", mid, local, keep);
-      if (!k.sub(hit, "face").length) continue;
+      const hits = k.sub(hit, "face");
+      if (!hits.length) continue;
+      for (const f of hits) taken += area(k, f) * m.thickness;
       const tool = xform(k, hit, mtrans(0, 0, -m.thickness / 2), keep);
       out = withWall(out, { id: w.id, face: oneFace(k, bool(k, "cut", w.face, tool, keep)) });
     }
+    // what was cut away but lies in no wall (in a bend, or not through the sheet) is not carried either
+    if (gone - taken > Math.max(0.01, gone * 0.02)) pending.push(`Part of what another feature cut from ${m.name} (${Math.round((gone - taken) * 10) / 10} of ${Math.round(gone * 10) / 10} mm³) lies in a bend or does not go through the sheet: that part is not carried into the sheet metal part and comes back from this feature on. Cut walls only, or turn the bend into a rip first.`);
   }
-  return out;
+  return pending.length ? { ...out, pending: [...(m.pending || []), ...pending] } : out;
 }
 
 // ------------------------------------------------------------------ what a pick in the model means

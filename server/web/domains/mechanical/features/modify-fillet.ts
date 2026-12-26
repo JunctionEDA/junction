@@ -53,7 +53,9 @@ export default defineFeature<ModifyFilletParams>({
       const solids = k.solids(shape);
       if (solids.length !== 1) throw ctx.fail("The new rounding left a broken solid. Try a smaller radius.");
       // name each new face after the face it replaces when one rounding was picked, so references to it hold
-      const generators: NamedShape[] = sharp.map((e, i) => ({ name: faces[Math.min(i, faces.length - 1)].name, shape: e }));
+      // (each edge takes the name of the picked face that was nearest to it: the rounding it replaces)
+      const nearest = (e: Shape) => faces.reduce((best, f) => (distance(k, e, f.shape) < distance(k, e, best.shape) ? f : best), faces[0]);
+      const generators: NamedShape[] = sharp.map((e) => ({ name: nearest(e).name, shape: e }));
       const carried = k.carryNames(shape, mk, named, id, generators);
       const names = (f: any, i: number) => { const n = carried(f, i); const m = n && n.match(/^[^:]+:from\((.*)\)$/); return m && faces.some((x) => x.name === m[1]) ? m[1] : n; };
       ctx.replaceBody(body, solids[0], names);

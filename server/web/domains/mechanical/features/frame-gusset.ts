@@ -25,7 +25,7 @@ export default defineFeature<GussetParams>({
   toolbarSection: FRAME_SECTION, toolbarOrder: 30, toolbarKeep: 44,
   defaults: () => ({ members: [], length: 40, thickness: 5, chamfer: 5, offset: 0 }),
   schema: [
-    { key: "members", label: "Members", kind: "bodies", hint: "Two straight members that meet at a corner." },
+    { key: "members", label: "Members", kind: "bodies", hint: "Two straight members that meet at a corner, by their ids or their part names." },
     { key: "length", label: "Length", kind: "number", unit: "mm", min: 0.1, step: 5, hint: "Along each member, from the inside corner." },
     { key: "thickness", label: "Thickness", kind: "number", unit: "mm", min: 0.1, step: 0.5 },
     { key: "chamfer", label: "Corner chamfer", kind: "number", unit: "mm", min: 0, step: 1 },
@@ -35,7 +35,15 @@ export default defineFeature<GussetParams>({
   evaluate(ctx: EvalContext, p: GussetParams) {
     const k = ctx.k, oc = ctx.oc as any, store = frameStore(ctx);
     if (!p.members || p.members.length !== 2) throw ctx.fail("Pick the two frame members the gusset joins.");
-    const [A, B] = p.members.map((id) => { const it = store[id], b = ctx.body(id); if (!it || !it.axis || !b) throw ctx.fail("Pick straight members made by Frame."); return { it, b }; });
+    // a member is given by its body's id, or by its part name as the list of parts shows it ("Square tube 20×20×2 (Frame, 1)")
+    const straight = ctx.bodies().filter((b) => store[b.id] && store[b.id].axis);
+    const [A, B] = p.members.map((given) => {
+      const b = ctx.body(given) || straight.find((x) => x.name === given) || straight.find((x) => x.name.toLowerCase() === String(given).trim().toLowerCase());
+      const it = b && store[b.id];
+      if (!b || !it || !it.axis) throw ctx.fail(`Pick straight members made by Frame${b ? `: ${b.name} is not one` : typeof given === "string" && given ? `: there is no member "${given}"` : ""}.${straight.length ? ` The straight members are: ${straight.map((x) => `${x.name} (${x.id})`).join(", ")}.` : ""}`);
+      return { it, b };
+    });
+    if (A.b.id === B.b.id) throw ctx.fail("Pick two different members: the gusset goes in the corner between them.");
     const a0 = A.it.axis![0], a1 = A.it.axis![1], b0 = B.it.axis![0], b1 = B.it.axis![1];
     const da = unit(sub(a1, a0)), db = unit(sub(b1, b0));
     const n = cross(da, db);

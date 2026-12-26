@@ -269,6 +269,15 @@ test("mass properties add up where the instances stand; Measure between two conn
   const some = MS.totalMass([...rows, MS.placeMass("d", "D", { volume: 4000, mass: null, centre: [0, 0, 10] }, at(0, 0, 0))]);
   assert.equal(some.unweighed, 1); assert.equal(some.centreBy, "volume"); near(some.centre[2], 5, 1e-9); near(some.mass, 0.0108, 1e-12);
   assert.equal(MS.totalMass([]).centre, null);
+  // what the panel measures again for: a part that moved, was replaced, suppressed, or another selection; not a rename
+  const item = (o = {}) => ({ id: "a", name: "A", source: { kind: "part", docId: "P", body: "e1" }, transform: at(0, 0, 0), ...o });
+  const key = (list, sel = []) => MS.massKey(sel, list, 0);
+  const still = key([item()]);
+  assert.equal(key([item({ name: "Renamed" })]), still, "a new name measures nothing again");
+  assert.notEqual(key([item({ transform: at(0, 0, 25) })]), still, "the part was dragged: the centre of mass moved");
+  assert.notEqual(key([item({ source: { kind: "part", docId: "P", body: "e2" } })]), still, "Replace keeps the id and changes the body");
+  assert.notEqual(key([item({ suppressed: true })]), still); assert.notEqual(key([item()], ["a"]), still); assert.notEqual(MS.massKey([], [item()], 1), still);
+  assert.equal(key([item({ transform: at(1e-9, 0, 0) })]), still, "rounding noise in a placement is not a move");
   // two parallel planes 5 apart; a plane and an axis lying in it; two crossing axes
   const plane = (z) => ({ o: [3, 4, z], z: [0, 0, 1], surface: "plane" });
   let m = MS.measureFrames(plane(10), { ...plane(15), o: [40, 0, 15] });

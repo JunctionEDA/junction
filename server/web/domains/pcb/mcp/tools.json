@@ -2658,7 +2658,8 @@
         "format": { "type": "string", "enum": ["plan", "step", "stl"], "description": "plan (default) answers the plan only; step or stl also writes the case as a file." },
         "options": { "type": "object", "description": "Any of, in mm: wall (2), floor (2, also the lid's top), gap (0.5, board edge to wall), top_clearance (2, above the tallest part), bottom_clearance (1), min_standoff (3), lip (true), lip_height (2), lip_clearance (0.2), screw (\"auto\" from the hole, or M2, M2.5, M3, M4), lid_screws (true: lid posts with through holes), openings (true), opening_clearance (0.5), edge_reach (1: how close to the edge a part must be for an opening), vents (false: slots in the lid), vent_width (2), vent_pitch (4), skip (references whose opening is left out)." },
         "recipe": { "type": "boolean", "description": "Also return the solids as the recipe both apps build: bodies, each a list of prisms and cylinders added or cut in order." },
-        "part_studio": { "type": "boolean", "description": "Add the case to the project as a part studio (Enclosure/<board>-enclosure.jpart) for Mechanical CAD and the cad_ tools." }
+        "part_studio": { "type": "boolean", "description": "Put the case in the project as a part studio (Enclosure/<board>-enclosure.jpart) for Mechanical CAD and the cad_ tools. There is one per board: a second call replaces the enclosure in it with the new plan instead of adding another. The part studio is a copy of the plan and does not follow the board; call again after the board changes." },
+        "name": { "type": "string", "description": "With part_studio: the part studio's name (Enclosure/<name>.jpart) instead of the board's, to keep a second enclosure beside the first. The part studio of that name is updated when there is one." }
       },
       "required": ["project"],
       "additionalProperties": false

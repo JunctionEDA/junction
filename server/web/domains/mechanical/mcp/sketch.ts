@@ -10,7 +10,7 @@
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import type { SketchConstraint, SketchData, SketchEntity, SketchRef } from "../sketch/format";
 import { findRegions } from "../sketch/planar";
-import { ORIGIN, measure } from "../sketch/refs";
+import { ORIGIN, constraintText, measure } from "../sketch/refs";
 import type { SketchSolver } from "../sketch/solver/solve";
 
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -140,13 +140,27 @@ export function defineShapes(data: SketchData, shapes: readonly ShapeIds[]): { [
   return out;
 }
 
-/** Constraints as an assistant writes them, checked and given ids.  `value` may be an expression (`expr`). */
+/**
+ * Constraints as an assistant writes them, checked and given ids.  `value` may be an expression (`expr`).
+ * `{ id, value }` with the id of a dimension the sketch has gives that dimension another value.
+ */
 export function userConstraints(data: SketchData, given: unknown, evaluate: (text: string) => number, problems: string[]): { [id: string]: SketchConstraint } {
   const out: { [id: string]: SketchConstraint } = {};
   if (!Array.isArray(given)) { problems.push("constraints must be a list of { type, refs, value? }"); return out; }
   let n = 0;
   given.forEach((raw, i) => {
     const where = `constraint ${i + 1}`;
+    if (isObject(raw) && typeof raw.id === "string" && raw.type === undefined) {
+      const old = data.constraints[raw.id];
+      if (!old) { problems.push(`${where}: there is no constraint "${raw.id}" in the sketch. Its constraints are: ${Object.keys(data.constraints).slice(0, 60).join(", ") || "(none)"}`); return; }
+      if (!DIMENSIONS.includes(old.type)) { problems.push(`${where}: "${raw.id}" is a ${old.type} constraint, which has no value to change`); return; }
+      const next: SketchConstraint = { ...old };
+      if (typeof raw.value === "string" && raw.value.trim()) { try { next.value = round(evaluate(raw.value)); next.expr = raw.value.trim(); } catch (e) { problems.push(`${where}: "${raw.value}" has no value: ${e instanceof Error ? e.message : String(e)}`); return; } }
+      else if (num(raw.value)) { next.value = raw.value; delete next.expr; }
+      else { problems.push(`${where}: give "${raw.id}" its new value (millimetres, or degrees for an angle; a string is an expression that may use variables)`); return; }
+      out[raw.id] = next;
+      return;
+    }
     if (!isObject(raw) || typeof raw.type !== "string") { problems.push(`${where} needs a type (${CONSTRAINT_TYPES.join(", ")})`); return; }
     if (!CONSTRAINT_TYPES.includes(raw.type)) { problems.push(`${where}: unknown constraint type "${raw.type}" (${CONSTRAINT_TYPES.join(", ")})`); return; }
     if (!Array.isArray(raw.refs) || !raw.refs.length) { problems.push(`${where}: refs must be a list of entity ids, or { entity, at: "start" | "end" | "center" } for a point of a curve; "$origin" is the sketch origin`); return; }
@@ -182,22 +196,33 @@ export interface SketchReport extends JsonObject {
   /** freedoms left; 0 is fully defined (absent when the solver was not run) */
   freedoms?: number;
   fully_defined?: boolean;
+  /** the constraints that cannot all hold, each as "id: type entities = value" */
   conflicting?: string[];
   redundant?: string[];
+  /** the constraints the entities as they are stored do not meet (entities written by hand that contradict a dimension) */
+  not_met?: string[];
 }
 
-/** How a sketch stands.  With a solver also its freedoms and conflicts; `solved` is the sketch as solved. */
-export function sketchReport(data: SketchData, solver?: SketchSolver | null): { report: SketchReport; solved: SketchData | null; ok: boolean } {
+/**
+ * How a sketch stands.  With a solver also its freedoms and conflicts; `solved` is the sketch as solved.
+ * `conflicting` and `unmet` are the ids behind the report's `conflicting` and `not_met`.  `stored: false` when
+ * `data` is not what is kept but what is about to be solved (and kept as solved): then nothing is unmet.
+ */
+export function sketchReport(data: SketchData, solver?: SketchSolver | null, stored = true): { report: SketchReport; solved: SketchData | null; ok: boolean; conflicting: string[]; unmet: string[] } {
   let regions = 0, open = 0;
   try { const r = findRegions(data); regions = r.regions.length; open = r.open.length; } catch (e) { /* a sketch the arrangement cannot read has no regions */ }
   const curves = Object.values(data.entities).filter((e) => e.type !== "point").length;
   const report: SketchReport = { entities: Object.keys(data.entities).length, constraints: Object.keys(data.constraints || {}).length, regions };
   if (open) report.open_curves = open;
-  if (!curves && !Object.keys(data.entities).length) return { report, solved: null, ok: true };
-  if (!solver) return { report, solved: null, ok: true };
+  if (!curves && !Object.keys(data.entities).length) return { report, solved: null, ok: true, conflicting: [], unmet: [] };
+  if (!solver) return { report, solved: null, ok: true, conflicting: [], unmet: [] };
   const r = solver.solve(data);
-  report.freedoms = r.dof; report.fully_defined = r.ok && r.dof === 0;
-  if (r.conflicting.length) report.conflicting = r.conflicting;
+  // the constraints may be able to hold and still not hold as the entities are stored: a sketch like that is
+  // not defined by them, whatever the count of freedoms says
+  const unmet = r.ok && stored ? solver.unmet(data) : [];
+  report.freedoms = r.dof; report.fully_defined = r.ok && r.dof === 0 && !unmet.length;
+  if (r.conflicting.length) report.conflicting = r.conflicting.map((id) => constraintText(data, id));
   if (r.redundant.length) report.redundant = r.redundant;
-  return { report, solved: r.ok ? r.data : null, ok: r.ok };
+  if (unmet.length) report.not_met = unmet.map((id) => constraintText(data, id));
+  return { report, solved: r.ok ? r.data : null, ok: r.ok, conflicting: r.conflicting, unmet };
 }

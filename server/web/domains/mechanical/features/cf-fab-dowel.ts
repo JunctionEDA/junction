@@ -18,6 +18,8 @@ import { LASER, others, pickedFace } from "./_cf-fab";
 /** Biscuit size → the depth of its slot in each board (half the biscuit's width and a little for glue). */
 export const BISCUITS: { [size: string]: number } = { "0": 8, "10": 10, "20": 12 };
 const BLADE_RADIUS = 50, BLADE_THICKNESS = 4;
+/** A length as it is said in a message: to a tenth, so that 60.3 mm needed never reads as the 60 mm there is. */
+const fmt = (v: number): string => String(Math.round(v * 10) / 10);
 
 export interface DowelParams { [key: string]: any; face: GeomRef | null; kind: "dowel" | "biscuit"; count: number; diameter: number; depthA: number; depthB: number; clearance: number; biscuit: string; targets: string[] }
 
@@ -51,7 +53,8 @@ export default defineFeature<DowelParams>({
       const depth = BISCUITS[p.biscuit];
       if (!depth) throw ctx.fail(`There is no biscuit size #${p.biscuit}. Pick #0, #10 or #20.`);
       const slot = 2 * Math.sqrt(BLADE_RADIUS * BLADE_RADIUS - (BLADE_RADIUS - depth) ** 2);
-      if (slot + 6 > pitch) throw ctx.fail(`${count} #${p.biscuit} biscuits need ${Math.round((slot + 6) * count)} mm of joint; this one is ${Math.round(ef.long)} mm. Use fewer or smaller biscuits.`);
+      // a joint exactly long enough will do: the lengths are compared a hair apart, and said as they are compared
+      if (slot + 6 > pitch + 1e-6) throw ctx.fail(`${count} #${p.biscuit} ${count === 1 ? "biscuit needs" : "biscuits need"} ${fmt((slot + 6) * count)} mm of joint; this one is ${fmt(ef.long)} mm. Use ${count === 1 ? "a smaller biscuit" : "fewer or smaller biscuits"}.`);
       if (BLADE_THICKNESS + 4 > ef.short) throw ctx.fail("The board is too thin for a biscuit.");
       // the blade's disc lies in the board's mid-plane and plunges across the joint face
       const disc = (x: number, side: 1 | -1, key: string) => cylinder(ctx, frameAt(at(ef.frame, x, -BLADE_THICKNESS / 2, side * (BLADE_RADIUS - depth)), ef.frame.x, ef.frame.y), [0, 0], BLADE_RADIUS, 0, BLADE_THICKNESS, key);

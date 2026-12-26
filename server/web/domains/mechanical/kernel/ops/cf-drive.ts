@@ -204,8 +204,9 @@ export function helixWire(ctx: EvalContext, sp: Space, radius: number, z0: numbe
   const oc = ctx.oc as any, k = ctx.k;
   const s = sp.rotZ(a0);
   const ax3 = ctx.tmp(new oc.gp_Ax3(ctx.tmp(k.pnt(s.p([0, 0, z0]))), ctx.tmp(k.dir(s.z)), ctx.tmp(k.dir(s.x))));
-  const surface = new oc.Geom_CylindricalSurface(ax3, radius);
-  const line = new oc.Geom2d_Line(ctx.tmp(new oc.gp_Pnt2d(0, 0)), ctx.tmp(new oc.gp_Dir2d(turn, h)));
+  // handles: the edge holds its own reference to each, so ours are released with the feature's other temporaries
+  const surface = ctx.tmp(new oc.Geom_CylindricalSurface(ax3, radius));
+  const line = ctx.tmp(new oc.Geom2d_Line(ctx.tmp(new oc.gp_Pnt2d(0, 0)), ctx.tmp(new oc.gp_Dir2d(turn, h))));
   const mk = ctx.tmp(new oc.BRepBuilderAPI_MakeEdge(line, surface, 0, Math.hypot(turn, h)));
   if (!mk.IsDone()) throw ctx.fail("The helix could not be built.");
   const edge = ctx.own(mk.Edge());

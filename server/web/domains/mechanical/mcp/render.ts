@@ -38,8 +38,15 @@ export interface RenderOptions {
   background?: number;
   /** where each mesh stands: the rows of a 3 x 4 matrix (an assembly's instances); null or absent is "as it is" */
   transforms?: (readonly number[] | null | undefined)[];
-  /** a section: everything on the side the normal points to is cut away, and what the cut opens is drawn dark */
+  /**
+   * a section: everything on the side the normal points to is cut away, and where the plane passes through a
+   * solid the cut is capped: filled in the part's colour, darker, with hatch lines (each part's its own way)
+   */
   section?: { point: Vec3; normal: Vec3 };
+  /** curves drawn over the model and seen through it (sketches, reference curves, planes' outlines): polylines, x y z after x y z */
+  curves?: { points: ArrayLike<number>; color?: number; closed?: boolean }[];
+  /** points drawn over the model as small squares (sketch points, reference points) */
+  points?: { at: Vec3; color?: number }[];
   /** frame the picture on this box (xmin, ymin, zmin, xmax, ymax, zmax) instead of on everything */
   frame?: readonly number[];
   /** faces and edges to draw in the highlight colour: `mesh` is the index in the list */
@@ -97,7 +104,12 @@ export function renderMeshes(given: readonly BodyMesh[], o: RenderOptions = {}):
   };
   const f = o.frame && o.frame.length === 6 && o.frame.every((v) => Number.isFinite(v)) ? o.frame : null;
   if (f) for (let c = 0; c < 8; c++) grow([c & 1 ? f[3] : f[0], c & 2 ? f[4] : f[1], c & 4 ? f[5] : f[2]]);
-  else for (const m of meshes) for (let i = 0; i < m.positions.length; i += 3) { const p: Vec3 = [m.positions[i], m.positions[i + 1], m.positions[i + 2]]; if (cutAt(p) <= 1e-9) grow(p); }
+  else {
+    for (const m of meshes) for (let i = 0; i < m.positions.length; i += 3) { const p: Vec3 = [m.positions[i], m.positions[i + 1], m.positions[i + 2]]; if (cutAt(p) <= 1e-9) grow(p); }
+    // what is drawn over the model is framed with it (a studio that holds only a sketch or a curve still shows it)
+    for (const c of o.curves || []) for (let i = 0; i + 2 < c.points.length; i += 3) grow([c.points[i], c.points[i + 1], c.points[i + 2]]);
+    for (const q of o.points || []) grow(q.at);
+  }
   // the depth of everything, whatever the picture is framed on (the edges' bias is a part of it)
   for (const m of meshes) for (let i = 0; i < m.positions.length; i += 3) { const z = m.positions[i] * d[0] + m.positions[i + 1] * d[1] + m.positions[i + 2] * d[2]; if (z < z0) z0 = z; if (z > z1) z1 = z; }
   const any = Number.isFinite(x0);
@@ -159,6 +171,52 @@ export function renderMeshes(given: readonly BodyMesh[], o: RenderOptions = {}):
     }
   });
 
+  // ---- the cap of a section: where the cutting plane passes through a solid, it is filled.
+  // A point of the plane is inside a solid when the line of sight to it has crossed the solid's surface an odd
+  // number of times (and crosses it an even number of times in all: an open surface has no inside to cap).
+  const nd = cut ? dot(cut.n, d) : 0;
+  if (cut && Math.abs(nd) > 1e-3) {
+    const cp = dot(cut.p, cut.n), rn = dot(right, cut.n), un = dot(up, cut.n);
+    /** the depth of the cutting plane under a pixel */
+    const planeZ = (x: number, y: number): number => (cp - (cx + (x + 0.5 - w / 2) * span) * rn - (cy - (y + 0.5 - h / 2) * span) * un) / nd;
+    const front = new Uint16Array(w * h), all = new Uint16Array(w * h);
+    const bias = zr * 1e-5;
+    meshes.forEach((m, mi) => {
+      const P = m.positions, I = m.indices;
+      let bx0 = w, bx1 = -1, by0 = h, by1 = -1;
+      for (let t = 0; t + 2 < I.length; t += 3) {
+        const a: Vec3 = [P[I[t] * 3], P[I[t] * 3 + 1], P[I[t] * 3 + 2]], b: Vec3 = [P[I[t + 1] * 3], P[I[t + 1] * 3 + 1], P[I[t + 1] * 3 + 2]], c: Vec3 = [P[I[t + 2] * 3], P[I[t + 2] * 3 + 1], P[I[t + 2] * 3 + 2]];
+        const ax = px(dot(a, right)), ay = py(dot(a, up)), az = dot(a, d), bx = px(dot(b, right)), by = py(dot(b, up)), bz = dot(b, d), qx = px(dot(c, right)), qy = py(dot(c, up)), cz = dot(c, d);
+        const area = (bx - ax) * (qy - ay) - (qx - ax) * (by - ay);
+        if (Math.abs(area) < 1e-9) continue;
+        const minX = Math.max(0, Math.floor(Math.min(ax, bx, qx))), maxX = Math.min(w - 1, Math.ceil(Math.max(ax, bx, qx)));
+        const minY = Math.max(0, Math.floor(Math.min(ay, by, qy))), maxY = Math.min(h - 1, Math.ceil(Math.max(ay, by, qy)));
+        if (minX > maxX || minY > maxY) continue;
+        if (minX < bx0) bx0 = minX; if (maxX > bx1) bx1 = maxX; if (minY < by0) by0 = minY; if (maxY > by1) by1 = maxY;
+        for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+          const sx = x + 0.5, sy = y + 0.5;
+          const w0 = ((bx - sx) * (qy - sy) - (qx - sx) * (by - sy)) / area, w1 = ((qx - sx) * (ay - sy) - (ax - sx) * (qy - sy)) / area, w2 = 1 - w0 - w1;
+          if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+          const i = y * w + x;
+          all[i]++;
+          if (w0 * az + w1 * bz + w2 * cz < planeZ(x, y)) front[i]++;
+        }
+      }
+      if (bx1 < 0) return;
+      const base = (o.colors && o.colors[mi] !== undefined ? o.colors[mi] : PALETTE[mi % PALETTE.length]);
+      const br = base >> 16, bgc = (base >> 8) & 255, bb = base & 255, lean = mi % 2 ? -1 : 1, pitch = 7 * S, stroke = S;
+      for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+        const i = y * w + x, inside = (front[i] & 1) === 1 && (all[i] & 1) === 0;
+        front[i] = 0; all[i] = 0;
+        if (!inside) continue;
+        const z = planeZ(x, y);
+        if (z - bias > depth[i]) continue;
+        const shade = ((((x + lean * y) % pitch) + pitch) % pitch) < stroke ? 0.3 : 0.52;
+        depth[i] = z - bias; color[i * 3] = Math.round(br * shade); color[i * 3 + 1] = Math.round(bgc * shade); color[i * 3 + 2] = Math.round(bb * shade);
+      }
+    });
+  }
+
   /** A line with a depth test: it shows where it is not behind a face (a little bias keeps it in front of its own). */
   const line = (a: Vec3, b: Vec3, rgb: number, tested: boolean, thick: number): void => {
     const ax = px(dot(a, right)), ay = py(dot(a, up)), az = dot(a, d), bx = px(dot(b, right)), by = py(dot(b, up)), bz = dot(b, d);
@@ -186,6 +244,20 @@ export function renderMeshes(given: readonly BodyMesh[], o: RenderOptions = {}):
   for (const [mi, set] of litEdges) {
     const m = meshes[mi], E = m.edges.positions;
     for (const ei of set) for (let i = m.edges.start[ei]; i + 1 < m.edges.start[ei] + m.edges.count[ei]; i += 2) line([E[i * 3], E[i * 3 + 1], E[i * 3 + 2]], [E[i * 3 + 3], E[i * 3 + 4], E[i * 3 + 5]], HIGHLIGHT, false, S * 2 + 1);
+  }
+  // what is drawn over the model: sketches and reference geometry, seen through the parts
+  for (const c of o.curves || []) {
+    const n = Math.floor(c.points.length / 3), at = (i: number): Vec3 => [c.points[i * 3], c.points[i * 3 + 1], c.points[i * 3 + 2]];
+    for (let i = 0; i + 1 < n; i++) line(at(i), at(i + 1), c.color ?? 0x2563eb, false, S);
+    if (c.closed && n > 2) line(at(n - 1), at(0), c.color ?? 0x2563eb, false, S);
+  }
+  for (const q of o.points || []) {
+    const x = Math.round(px(dot(q.at, right))), y = Math.round(py(dot(q.at, up))), rgb = q.color ?? 0xc0392b, r = S + 1;
+    for (let oy = -r; oy <= r; oy++) for (let ox = -r; ox <= r; ox++) {
+      const xi = x + ox, yi = y + oy;
+      if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
+      const i = yi * w + xi; color[i * 3] = rgb >> 16; color[i * 3 + 1] = (rgb >> 8) & 255; color[i * 3 + 2] = rgb & 255;
+    }
   }
   // the axis triad, bottom left: X red, Y green, Z blue, as the viewport draws them
   if (o.triad !== false) {

@@ -5,8 +5,13 @@
 //
 // A length comes out in millimetres and an angle in degrees, which is what the sketch stores.  A bare number
 // takes the unit of the dimension it is typed into.  Units: mm, cm, m, in (or "), ft (or '), thou/mil; deg (or °),
-// rad.  Functions: sqrt, abs, sin, cos, tan (of degrees).  The constant pi.  Pure; no variables yet.
+// rad.  Functions: sqrt, abs, sin, cos, tan (of degrees).  The constant pi.  A name that is none of those is a
+// variable of the part studio ("width", or "#width"), when the caller says what the variables are worth
+// (`lookup`; document/variables.ts `dimensionValue` is how the sketcher and the document call this).  Pure.
 export type Quantity = "length" | "angle";
+
+/** What a variable is worth: a number that carries its unit (mm, degrees), a value that says whether it does, or nothing. */
+export type VariableLookup = (name: string) => number | { v: number; dim: 0 | 1 } | undefined;
 
 export interface Parsed { value: number; /** true when the text was more than a plain number */ isExpression: boolean }
 
@@ -22,7 +27,7 @@ interface Val { v: number; dim: 0 | 1 }
 
 class Parser {
   private i = 0;
-  constructor(private readonly s: string, private readonly units: { [unit: string]: number }, private readonly factor = 1) {}
+  constructor(private readonly s: string, private readonly units: { [unit: string]: number }, private readonly factor = 1, private readonly lookup?: VariableLookup) {}
 
   parse(): Val {
     const v = this.sum();
@@ -75,9 +80,12 @@ class Parser {
     if (this.eat("(")) { const v = this.sum(); if (!this.eat(")")) throw new Error("Missing )"); return v; }
     const num = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i.exec(this.s.slice(this.i));
     if (num) { this.i += num[0].length; return { v: parseFloat(num[0]), dim: 0 }; }
-    const word = /^[a-z]+/i.exec(this.s.slice(this.i));
+    const word = /^#?[a-z_][a-z0-9_]*/i.exec(this.s.slice(this.i));
     if (word) {
       const name = word[0].toLowerCase();
+      // a variable, by the name it was given (a variable may be called what a function is, never what a unit is)
+      const known = this.lookup ? this.lookup(word[0].replace(/^#/, "")) : undefined;
+      if (known !== undefined) { this.i += word[0].length; return typeof known === "number" ? { v: known, dim: 1 } : { v: known.v, dim: known.dim }; }
       if (name === "pi") { this.i += 2; return { v: Math.PI, dim: 0 }; }
       if (FUNCS[name]) {
         this.i += name.length;
@@ -85,7 +93,7 @@ class Parser {
         const v = this.sum(); if (!this.eat(")")) throw new Error("Missing )");
         return { v: FUNCS[name](v.v), dim: name === "sqrt" || name === "abs" ? v.dim : 0 };
       }
-      throw new Error(`"${word[0]}" is not something this understands`);
+      throw new Error(this.lookup ? `There is no variable called "${word[0].replace(/^#/, "")}"` : `"${word[0]}" is not something this understands`);
     }
     throw new Error(this.i >= this.s.length ? "Type a value" : `Unexpected "${this.s[this.i]}"`);
   }
@@ -95,7 +103,7 @@ class Parser {
     // longest unit first, and a unit must not run into a following word ("m" is not the start of "mm")
     for (const u of Object.keys(this.units).sort((p, q) => q.length - p.length)) {
       if (!rest.startsWith(u)) continue;
-      if (/[a-z]/.test(u) && /[a-z]/.test(rest[u.length] || "")) continue;
+      if (/[a-z]/.test(u) && /[a-z0-9_]/.test(rest[u.length] || "")) continue;
       if (a.dim) return a;
       this.i += u.length;
       return { v: a.v * this.units[u], dim: 1 };
@@ -107,18 +115,18 @@ class Parser {
 /**
  * Evaluate what was typed, in millimetres (length) or degrees (angle).  Throws an Error a person can read.
  * `factor` is what a bare number is worth: 1 (millimetres, degrees) unless the document is worked in another
- * unit (25.4 for inches; document/units.ts).
+ * unit (25.4 for inches; document/units.ts).  `lookup` gives the variables.
  */
-export function evaluate(text: string, quantity: Quantity, factor = 1): Parsed {
+export function evaluate(text: string, quantity: Quantity, factor = 1, lookup?: VariableLookup): Parsed {
   const s = text.trim().replace(/,/g, ".").replace(/×/g, "*").replace(/÷/g, "/");
   if (!s) throw new Error("Type a value");
-  const r = new Parser(s, quantity === "length" ? LENGTH : ANGLE, factor).parse();
+  const r = new Parser(s, quantity === "length" ? LENGTH : ANGLE, factor, lookup).parse();
   if (!r.dim) r.v *= factor;
   if (!Number.isFinite(r.v)) throw new Error("That does not come to a number");
   return { value: Math.round(r.v * 1e9) / 1e9, isExpression: !/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s) };
 }
 
 /** `evaluate`, or null instead of an error. */
-export function tryEvaluate(text: string, quantity: Quantity, factor = 1): Parsed | null {
-  try { return evaluate(text, quantity, factor); } catch { return null; }
+export function tryEvaluate(text: string, quantity: Quantity, factor = 1, lookup?: VariableLookup): Parsed | null {
+  try { return evaluate(text, quantity, factor, lookup); } catch { return null; }
 }

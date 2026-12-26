@@ -71,6 +71,21 @@ export class AssemblyScene {
     this.readColors();
   }
 
+  /**
+   * Cut the PARTS open with these planes (the section view; none: whole again).  The planes go on the materials
+   * the instances are drawn with, not on the renderer, so what is drawn over the model (the manipulator, connector
+   * marks, a selection, a ghost, the clash volumes of the interference check) is never cut away with it.
+   */
+  setClip(planes: THREE.Plane[]): void {
+    this.viewport.renderer.localClippingEnabled = true;
+    const cut = planes.length ? planes : null;
+    for (const m of [...this.materials, this.markedMaterial, this.edgeMaterial]) { if ((m.clippingPlanes || null) !== cut) { m.clippingPlanes = cut; m.needsUpdate = true; } }
+    this.clipped = planes.length;
+    this.viewport.invalidate();
+  }
+  /** how many planes cut the parts now (tests) */
+  clipped = 0;
+
   private onFrame = (): void => {
     for (const m of this.fat) m.resolution.set(this.viewport.width, this.viewport.height);
     // connector glyphs keep their size on screen

@@ -22,9 +22,9 @@ import {
 import { multiply } from "../core/transform";
 import { ASSEMBLY_KIND, instancesOf, matesOf, newAssemblyText, transformOf as storedTransform, type InstanceItem, type InstanceSource, type Transform } from "../document/format";
 import { MATES } from "../generated/mates";
-import { bomCsv, combinedBom } from "../services/bom";
+import { bomCsv, bomRowJson, combinedBom, partCount } from "../services/bom";
 import { existingStudio, fileStem, supplierOf, type ModelHit, type ModelSearch } from "../suppliers/model";
-import { assemblyJson, mateTypesText, planAssemblyEdits, solveAssembly, type AssemblyGeometry, type Piece, type ResolvedInsert, type SourcePieces } from "./model";
+import { assemblyJson, assemblyPath, mateTypesText, planAssemblyEdits, solveAssembly, type AssemblyGeometry, type Piece, type ResolvedInsert, type SourcePieces } from "./model";
 
 const W = globalThis as any;
 const DOC_TYPE = "assembly";
@@ -55,13 +55,15 @@ interface Gathered {
   problems: string[];
   /** what a part studio's bodies are called and made of, for the bill of materials */
   parts: { [docId: string]: { [bodyId: string]: { name: string; material?: string } } };
+  /** the instances each sub-assembly places (the nested ones too), for the bill of materials */
+  assemblies: { [docId: string]: InstanceItem[] };
 }
 const hex = (c: unknown): number | undefined => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : undefined);
 
 /** Build every source the instances (and the sources about to be inserted) name. */
 async function gather(req: McpRequest, p: McpProject, doc: ItemDoc, more: readonly InstanceSource[] = [], ancestry: readonly string[] = []): Promise<Gathered> {
   const all = new Map<string, { status: "ready" | "error"; message?: string; pieces: Piece[] }>();
-  const extras = new Map<string, PieceExtra>(), problems: string[] = [], parts: Gathered["parts"] = {};
+  const extras = new Map<string, PieceExtra>(), problems: string[] = [], parts: Gathered["parts"] = {}, assemblies: Gathered["assemblies"] = {};
   const sources = [...instancesOf(doc).filter((i) => !i.suppressed).map((i) => i.source as InstanceSource), ...more];
   for (const s of sources) {
     const key = `${s.kind}:${s.docId}`;
@@ -103,6 +105,9 @@ async function gather(req: McpRequest, p: McpProject, doc: ItemDoc, more: readon
           }
         }
         problems.push(...inner.problems);
+        assemblies[s.docId] = instancesOf(subDoc);
+        for (const [id, list] of Object.entries(inner.assemblies)) if (!assemblies[id]) assemblies[id] = list;
+        for (const [id, bodies] of Object.entries(inner.parts)) if (!parts[id]) parts[id] = bodies;
         all.set(key, { status: "ready", pieces });
       } catch (e) { fail(`${entry.path} could not be opened: ${e instanceof Error ? e.message : String(e)}`); }
     } else fail(`${entry.path} is a ${s.kind === "board" ? "circuit board" : "model file"}: the tool host does not build those, so it is left out of pictures, checks and exports here (it is still in the assembly).`);
@@ -116,7 +121,7 @@ async function gather(req: McpRequest, p: McpProject, doc: ItemDoc, more: readon
       return mine.length ? { status: "ready", pieces: mine } : { status: "error", message: "The body it showed no longer exists in its part studio.", pieces: [] };
     },
   };
-  return { geo, extras, problems: Array.from(new Set(problems)), parts };
+  return { geo, extras, problems: Array.from(new Set(problems)), parts, assemblies };
 }
 
 const standingOf = (mesh: BodyMesh, t: Transform): BodyMesh => standingMesh({ mesh, transform: t });
@@ -140,6 +145,13 @@ function partsOf(doc: ItemDoc, g: Gathered, transforms: ReadonlyMap<string, Tran
   return { parts, owners };
 }
 
+/** A placement pushed out by an exploded view's offset for its instance (none: as it is). */
+export function explodedTransform(t: readonly number[], by: readonly number[] | undefined): number[] {
+  const out = t.slice();
+  if (by) { out[3] += by[0]; out[7] += by[1]; out[11] += by[2]; }
+  return out;
+}
+
 addSceneKind({
   docType: DOC_TYPE, what: "assembly",
   async scene(req, entry, { args }) {
@@ -160,12 +172,16 @@ addSceneKind({
     if (req.tool === "cad_render_view") {
       // an exploded view: every instance moved away from the middle of the assembly, as the editor's Explode does
       const k = typeof args.explode === "number" && Number.isFinite(args.explode) ? Math.max(0, Math.min(3, args.explode)) : 0;
+      // how far each part is pushed out, worked out once from where the assembly stands: a driven frame is exploded
+      // by the same amounts, so the cells of one picture can be compared
+      const pushed = new Map<string, number[]>();
       if (k > 0 && parts.length > 1) {
         const mids = parts.map((x) => { const b = placedBox(x.mesh, x.transform); return [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2]; });
         const byOwner = new Map<string, number[]>();
         parts.forEach((x, i) => { const c = byOwner.get(x.owner) || [0, 0, 0, 0]; c[0] += mids[i][0]; c[1] += mids[i][1]; c[2] += mids[i][2]; c[3]++; byOwner.set(x.owner, c); });
         const centre = [0, 0, 0]; for (const c of byOwner.values()) for (let j = 0; j < 3; j++) centre[j] += c[j] / c[3] / byOwner.size;
-        for (const x of parts) { const c = byOwner.get(x.owner)!, t = (x.transform as number[]).slice(); t[3] += (c[0] / c[3] - centre[0]) * k; t[7] += (c[1] / c[3] - centre[1]) * k; t[11] += (c[2] / c[3] - centre[2]) * k; x.transform = t; }
+        for (const [owner, c] of byOwner) pushed.set(owner, [(c[0] / c[3] - centre[0]) * k, (c[1] / c[3] - centre[1]) * k, (c[2] / c[3] - centre[2]) * k]);
+        for (const x of parts) x.transform = explodedTransform(x.transform as number[], pushed.get(x.owner));
       }
       if (args.drive !== undefined && args.drive !== null) {
         const d = args.drive, mates2 = matesOf(doc), low = String(d.mate || "").toLowerCase();
@@ -178,7 +194,7 @@ addSceneKind({
         scene.frames = d.values.map((value: number) => {
           const s = solveAssembly(doc, MATES, g.geo, { drives: [{ mate: m.id, key: v.key, value }], analyze: false });
           const state = s.mates.get(m.id);
-          return { label: `${m.name} ${v.key} ${value}${v.unit === "deg" ? "°" : " mm"}${state && state.state !== "ok" ? " (not reached: " + state.state + ")" : ""}`, transforms: partsOf(doc, g, s.transforms, true).parts.map((x) => x.transform) };
+          return { label: `${m.name} ${v.key} ${value}${v.unit === "deg" ? "°" : " mm"}${state && state.state !== "ok" ? " (not reached: " + state.state + ")" : ""}`, transforms: partsOf(doc, g, s.transforms, true).parts.map((x) => explodedTransform(x.transform as number[], pushed.get(x.owner))) };
         });
       }
     }
@@ -207,12 +223,10 @@ async function getBom(req: McpRequest): Promise<McpReply> {
   const g = await gather(req, p, doc);
   const boards: { [docId: string]: { error: string } } = {};
   for (const i of instancesOf(doc)) if (i.source.kind === "board") boards[i.source.docId] = { error: "The board's own parts are listed by get_bom (the electronics tool) on the board." };
-  const rows = combinedBom({ instances: instancesOf(doc), docs: p.docs, parts: g.parts, boards });
+  for (const list of Object.values(g.assemblies)) for (const i of list) if (i.source.kind === "board" && !i.suppressed) boards[i.source.docId] = { error: "The board's own parts are listed by get_bom (the electronics tool) on the board." };
+  const rows = combinedBom({ instances: instancesOf(doc), docs: p.docs, parts: g.parts, boards, assemblies: g.assemblies });
   if (req.args.format === "csv") return { result: bomCsv(rows) };
-  return {
-    result: { document: a.entry.path, lines: rows.length, parts: rows.reduce((n, r) => n + (r.kind === "component" ? 0 : r.quantity), 0),
-      rows: rows.map((r) => ({ item: r.item, name: r.name, quantity: r.quantity, kind: r.kind, ...(r.description ? { from: r.description } : {}), ...(r.material ? { material: r.material } : {}), ...(r.link ? { link: r.link } : {}), ...(r.note ? { note: r.note } : {}) })) },
-  };
+  return { result: { document: a.entry.path, lines: rows.length, parts: partCount(rows), rows: rows.map(bomRowJson) } };
 }
 
 // ---------------------------------------------------------------- suppliers' models and standard parts
@@ -267,6 +281,9 @@ async function resolveInsert(req: McpRequest, p: McpProject, self: McpDocEntry, 
     if (e.assembly !== undefined) {
       entry = findDocument(p, e.assembly, [DOC_TYPE], "assembly", NO_ASSEMBLY);
       if (entry.docId === self.docId) return { offers: [], problem: "an assembly cannot be placed in itself" };
+      // an assembly that already places this one (directly, or through its own sub-assemblies) would make it contain itself
+      const through = await assemblyPath(entry.docId, self.docId, async (id) => { const e2 = p.docs.find((d) => d.docId === id); try { return e2 ? instancesOf(await assemblyOf(req, e2).doc()) : null; } catch { return null; } });
+      if (through) return { offers: [], problem: `${entry.path} cannot be placed in ${self.path}: it already contains ${self.path} (${through.map((id) => p.docs.find((d) => d.docId === id)?.path || id).join(" > ")}), so the assembly would contain itself` };
       return { offers: [{ source: { kind: "assembly", docId: entry.docId }, name: stemOf(entry.path) }] };
     }
     if (e.standard !== undefined || e.model !== undefined) {
@@ -316,7 +333,7 @@ async function editAssembly(req: McpRequest): Promise<McpReply> {
   if (!dry) needWrite(req, p);
   if (!Array.isArray(list) || !list.length) throw new McpToolError("Nothing was changed. edits must be a list with at least one edit.");
   const inserts = new Map<number, ResolvedInsert>();
-  for (let n = 0; n < list.length; n++) if (list[n] && list[n].op === "insert") inserts.set(n, await resolveInsert(req, p, a.entry, list[n]));
+  for (let n = 0; n < list.length; n++) if (list[n] && (list[n].op === "insert" || list[n].op === "replace")) inserts.set(n, await resolveInsert(req, p, a.entry, list[n]));
   const more = Array.from(inserts.values()).flatMap((r) => r.offers.map((o) => o.source));
   const g = await gather(req, p, doc, more);
   const plan = planAssemblyEdits(doc, list, { defs: MATES, geo: g.geo, inserts, standing: standingOf });
@@ -354,7 +371,8 @@ An assembly (.jasm) places bodies of part studios (and other assemblies) as inst
 It copies no geometry: when a part studio changes, the assembly follows. cad_create_assembly makes one;
 cad_get_assembly reads it; cad_edit_assembly changes it; cad_describe, cad_render_view (also explode and drive),
 cad_measure, cad_check (interference), cad_find_geometry and cad_export work on it as on a part studio, in assembly
-space. cad_get_bom is its bill of materials; cad_search_models finds standard hardware and suppliers' parts.
+space. cad_get_bom is its bill of materials (the parts inside sub-assemblies under their row, standard hardware with
+its designation as part_number); cad_search_models finds standard hardware and suppliers' parts.
 
 ## Edits (cad_edit_assembly), applied in order as one change, the mates solved after each
 - { op: "insert", part: "Box.jpart", body?, name?, at?: [x, y, z], rotate?: { axis, angle }, fixed?, ref? }
@@ -366,15 +384,44 @@ space. cad_get_bom is its bill of materials; cad_search_models finds standard ha
 - { op: "fix", instance, fixed? }: pin an instance. Fix the base part first, or everything floats.
 - { op: "move", instance, to?: [x, y, z], by?: [dx, dy, dz], rotate?: { axis, angle, about? } }: mates still hold.
 - { op: "mate", type, a, b, name?, params?, ref? }: b is moved to a. { op: "set_mate", mate, a?, b?, params?, type?, name? }.
+  A move that turns a part turns it exactly as asked where its mates allow (a ball-mated part swings about its point).
 - { op: "drive", mate, value, key? }: set a mate's angle (degrees) or distance (mm), the other mates holding; stored.
-- { op: "copy", instance, count?, step: [dx, dy, dz] }, { op: "rename", instance | mate, name },
-  { op: "suppress", instance | mate, suppressed? }, { op: "hide", instance, hidden? }, { op: "delete", instance | mate }.
-An instance or mate is named by its name, its id, or "$ref" of an earlier edit in the same call.
+  A value outside the mate's limits is refused with the limits; one the other mates stop says which.
+- { op: "replace", instance, part | assembly | standard | model, body? }: the same instance shows another part. Its
+  mates keep their geometry names; one whose face the new part lacks is reported and must be given again (set_mate).
+- { op: "copy", instance, count?, step: [dx, dy, dz] }: plain copies in a row (count of them).
+- { op: "relation", type, a, b?, params?, name?, ref? }: tie the values of two mates so they move together. a and b are
+  a mate's name or { mate, key }. type "gear": a and b turn, params { ratio: turns of a per turn of b, reverse };
+  "rack" (rack and pinion): a slides, b turns, params { travel: mm per turn, reverse }; "screw": a advances, b turns,
+  params { pitch: mm per turn, reverse }, and with one cylindrical mate as a, b is left out; "linear": both slide,
+  params { ratio, reverse }. A relation holds from where the parts stand: mesh the teeth, then add it.
+  { op: "relation", relation: <name>, params?, a?, b?, name? } changes one.
+- { op: "group", instances: [two or more], name?, ref? }: they keep their places relative to one another and move as one.
+- { op: "pattern", type: "linear", instances, count, step: [dx, dy, dz], name?, ref? } or type: "circular" with
+  angle? (degrees between two copies; a full turn shared evenly when omitted), axis? ("x" | "y" | "z" | [x, y, z]; z)
+  and about? ([x, y, z], a point of the axis). count is how many there are WITH the seed. The copies are instances that
+  follow their seed. { op: "pattern", pattern: <name>, count?, spacing?, angle?, name? } changes one;
+  dissolve: true leaves its copies as plain instances.
+- { op: "replicate", instance, mate? }: the instance is mated in a hole (a round edge or a cylindrical face) of another
+  part: a copy of it, with a copy of that mate, goes in every other hole of that size on the part. mate says which mate
+  when the instance has several that could be replicated.
+- { op: "position", name }: keep where the moving parts stand now under a name. { op: "position", position: <name> }
+  moves them back there (the mates are solved from there).
+- { op: "folder", name, instances? }: a folder of the instance list (made when there is none of that name; the instances
+  are put in it). { op: "folder", instances, remove: true } takes them out. A folder holds nothing together.
+- { op: "explode", name?, spread? | offsets?: { <instance>: [dx, dy, dz] } }: keep an exploded view (spread 0 to 3
+  pushes every part from the middle; offsets pull the named ones). It is a way of looking: no part is moved.
+- { op: "rename", instance | mate | relation | group | pattern | position | folder | exploded_view, name },
+  { op: "suppress", instance | mate | relation | group | pattern, suppressed? }, { op: "hide", instance, hidden? },
+  { op: "delete", instance | mate | relation | group | pattern | position | folder | exploded_view } (an instance takes
+  its mates; a pattern its copies; a folder leaves its instances).
+Everything is named by its name, its id, or "$ref" of an earlier edit in the same call.
 
 ## Connectors
 A mate joins a connector on instance a to one on instance b. A connector is geometry of the part:
 { instance, face: <name or pick> }, { instance, edge: … } or { instance, vertex: … }, with flip: true to turn its axis
-round. Picks are as everywhere (cad_reference topic "references"), on the instance where it stands in the assembly:
+round, or { instance, faces: [<face>, <face>] }: the plane half-way between two faces of the instance (the two walls of
+a slot, the two sides of a tab), which a width mate needs on both sides and any other mate may use. Picks are as everywhere (cad_reference topic "references"), on the instance where it stands in the assembly:
 { instance: "Lid", face: "bottom" }, { instance: "Pin", face: { type: "cylinder" } },
 { instance: "Box", face: { hole: true, diameter: 4, nearest: [10, 5, 20] } }.
 What each gives: a flat face, its centre with the axis along its outward normal; a cylinder (a hole or a shaft), the
@@ -392,8 +439,12 @@ limits: true with <value>Min and <value>Max (for example angleMin: 0, angleMax: 
 ## What the result says
 solve.freedoms is the number of freedoms the whole assembly is left (0: nothing can move; a hinged lid leaves 1).
 Each instance says its own; each mate its state (ok, conflict, error) and its values. A conflict means the mates
-ask for the impossible: remove or change the last one. cad_render_view { drive: { mate, values: [0, 45, 90] } }
-shows a motion; cad_check finds parts that overlap.
+ask for the impossible: its message names the mates it cannot hold together with (or says that both parts are fixed,
+or that the mate cannot hold even alone); remove or change one of them. Relations, groups, patterns, folders,
+positions and exploded_views are listed when the assembly has any. cad_render_view { drive: { mate, values: [0, 45,
+90] } } shows a motion (explode pushes the parts apart in every cell); cad_check finds parts that overlap, the parts
+inside a sub-assembly too. A standard nut's bore is its screw's nominal diameter, so a bolted joint is no clash.
+An assembly cannot be placed in one of its own sub-assemblies: the insert is refused, in a dry run too.
 
 ## A hinge in one call
 { "edits": [

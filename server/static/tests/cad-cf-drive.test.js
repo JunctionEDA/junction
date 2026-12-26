@@ -707,6 +707,18 @@ test("compression spring: free length, diameters, ends", async () => {
   near(ground.k.faceFrame(faceNamed(ground.bodies.g, "g:ground:start")).origin[2], 0, 1e-9);
   near(Math.abs(ground.k.faceFrame(faceNamed(ground.bodies.g, "g:ground:end")).origin[2]), 40, 1e-9);
   assert.ok(valid(ground.k, ground.bodies.g));
+  // the box the body is reported with ends at the ground faces: the wire's surface beyond them is cut away, and
+  // is not counted (it read one wire radius too long at each end)
+  const meshBox = (b) => b.r.bodies.find((x) => x.id === "g").mesh.bbox;
+  within(meshBox(ground)[2], 0, 1e-6); within(meshBox(ground)[5], 40, 1e-6);
+  within(meshBox(ground)[3], 8, 5e-3); within(meshBox(ground)[0], -8, 5e-3);
+  const long = await make("cf-compression-spring", { wire: 2, diameter: 16, diameterIs: "mean", coils: 8, ends: "ground", length: 50 });
+  ok(long);
+  within(meshBox(long)[2], 0, 1e-6); within(meshBox(long)[5], 50, 1e-6);
+  within(meshBox(long)[3], 9, 5e-3); within(meshBox(long)[1], -9, 5e-3);
+  // closed ends are not ground: their box is the wire's own, as before
+  const eb = meshBox(b);
+  for (let i = 0; i < 6; i++) within(eb[i], e[i], 1e-9);
   assert.match((await make("cf-compression-spring", { length: 12 })).last.message, /14\.4 mm long when solid/);
   assert.match((await make("cf-compression-spring", { wire: 6 })).last.message, /too tight for this wire/);
 });

@@ -14,11 +14,11 @@ import type { PlaneRef } from "../core/geometry";
 import type { NamedResult } from "../kernel/occ";
 import type { EvalContext } from "../kernel/types";
 import { at, frameAt, polyPrism, positive, revolve, shape, whole, type P2 } from "../kernel/ops/cf-fab";
-import { PRINT } from "./_cf-fab";
+import { PRINT, originFields, placedFrame } from "./_cf-fab";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export interface PipHingeParams { [key: string]: any; plane: PlaneRef; length: number; leaf: number; thickness: number; barrel: number; knuckles: number; gap: number; clearance: number }
+export interface PipHingeParams { [key: string]: any; originX: number; originY: number; plane: PlaneRef; length: number; leaf: number; thickness: number; barrel: number; knuckles: number; gap: number; clearance: number }
 
 export default defineFeature<PipHingeParams>({
   type: "cf-fab-pip-hinge",
@@ -27,9 +27,10 @@ export default defineFeature<PipHingeParams>({
   hint: "A hinge printed flat and already assembled: interleaved knuckles on support-free cone pivots",
   keywords: "print in place hinge pip hinge 3d print knuckle pin cone pivot articulated no assembly",
   ...PRINT, toolbarOrder: 30,
-  defaults: () => ({ plane: { kind: "plane", plane: "top" }, length: 40, leaf: 20, thickness: 3, barrel: 8, knuckles: 5, gap: 0.4, clearance: 0.3 }),
+  defaults: () => ({ plane: { kind: "plane", plane: "top" }, originX: 0, originY: 0, length: 40, leaf: 20, thickness: 3, barrel: 8, knuckles: 5, gap: 0.4, clearance: 0.3 }),
   schema: [
     { key: "plane", label: "Print bed", kind: "plane", hint: "The hinge lies flat on this plane, its axis along the plane's x." },
+    ...originFields,
     { key: "length", label: "Length", kind: "number", unit: "mm", min: 1, step: 5, hint: "Along the axis." },
     { key: "leaf", label: "Leaf width", kind: "number", unit: "mm", min: 0.5, step: 1 },
     { key: "thickness", label: "Leaf thickness", kind: "number", unit: "mm", min: 0.2, step: 0.5 },
@@ -56,7 +57,7 @@ export default defineFeature<PipHingeParams>({
     // a tongue of the leaf runs in under its knuckle as far as the pivot's socket allows, and must reach the barrel
     const yt = rs + 0.3;
     if (!(tl > R - Math.sqrt(R * R - yt * yt) + 0.3)) throw ctx.fail("The leaves are too thin to reach the barrel. Make them thicker or the barrel smaller.");
-    const base = ctx.frameOf(p.plane), id = ctx.feature.id;
+    const base = placedFrame(ctx, p.plane, p), id = ctx.feature.id;
     const x0 = -L / 2, xi = (i: number) => x0 + i * (w + g);
     // round the axis: the frame's normal is the axis, its origin on it at the hinge's start
     const axis = frameAt(at(base, x0, 0, R), base.y, base.x);

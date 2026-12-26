@@ -5,6 +5,7 @@
 // each of its instances is drawn where its own document says, and the whole moves as one body here.  A piece's
 // id is `<instance id in the sub-assembly>/<piece id in that instance's source>`, which is stable for as long
 // as that instance exists, so mates to a sub-assembly survive edits inside it.
+import type { ItemDoc } from "../../../shared/itemdoc/itemdoc";
 import { ItemDocSession } from "../../../shared/itemdoc/sync";
 import { multiply } from "../core/transform";
 import { ASSEMBLY_KIND, instancesOf, transformOf, type InstanceItem, type Transform } from "../document/format";
@@ -28,6 +29,8 @@ class SubAssemblyHandle implements SourceHandle {
   }
 
   snapshot(): SourceSnapshot { return this.snap; }
+  doc(): ItemDoc | null { return this.session?.doc || null; }
+  child(kind: string, docId: string): SourceHandle | null { return this.children.get(kind + ":" + docId)?.handle || null; }
   close(): void { this.closed = true; this.session?.close(); for (const c of this.children.values()) c.handle.close(); this.children.clear(); }
   private set(patch: Partial<SourceSnapshot>): void { if (this.closed) return; this.snap = { ...this.snap, ...patch, version: this.snap.version + 1 }; this.env.changed(); }
 

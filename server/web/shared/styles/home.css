@@ -367,6 +367,8 @@ body:has(.hp-page) .kd-overlay:not(.modeless) { background: var(--scrim); animat
   .hp *, .hp-scrim, .hp-scrim *, .hp-menu-scrim, .hp-menu-scrim *, .hp-toasts * { animation: none !important; transition: none !important; }
   .hp-iconbtn.spin svg { animation: hp-spin 1.6s linear infinite !important; }
 }
+/* the Home tab of an open project (web/platform/projecthome) uses the cards outside .hp */
+@media (prefers-reduced-motion: reduce) { [data-project-home] .hp-item, [data-project-home] .hp-thumb * { animation: none !important; transition: none !important; } }
 
 /* ---- phone ---- */
 @media (max-width: 760px) {

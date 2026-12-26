@@ -45,7 +45,7 @@ export default defineFeature<TextOnCurveParams>({
     { key: "align", label: "Align", kind: "enum", options: [{ value: "start", label: "Start" }, { value: "middle", label: "Middle" }, { value: "end", label: "End" }] },
     { key: "spacing", label: "Letter spacing", kind: "number", unit: "mm", step: 0.25, hint: "Added between letters." },
     { key: "offset", label: "Offset from the path", kind: "number", unit: "mm", step: 0.5, hint: "Lifts the baseline off the path, towards the tops of the letters." },
-    { key: "below", label: "Other side of the path", kind: "boolean", hint: "The letters stand on the path's other side and run the other way along it (inside an arc instead of outside)." },
+    { key: "below", label: "Other side of the path", kind: "boolean", hint: "The letters stand on the path's other side and run the other way along it: inside an arc or a circle instead of outside it." },
   ],
 
   evaluate(ctx: EvalContext, p: TextOnCurveParams) {
@@ -63,8 +63,17 @@ export default defineFeature<TextOnCurveParams>({
     // the path by length, flattened into that plane
     const flat = (q: Vec3): Vec3 => sub(q, scale(base.normal, dot(sub(q, base.origin), base.normal)));
     let pts = samplePoints(ctx, wire, 600).map(flat);
+    // Letters stand on the left of the way the text runs.  Which way a circle or an arc was drawn is not the
+    // person's affair, so a path that turns anticlockwise about the plane's normal (its left is its inside) is
+    // run the other way: the letters are then outside it, upright over its top, whichever way it was drawn.  A
+    // straight path, or one that turns as much one way as the other, is run as it is.
+    let turn = 0;
+    for (let i = 0; i + 1 < pts.length; i++) turn += dot(cross(sub(pts[i], pts[0]), sub(pts[i + 1], pts[0])), N);
+    let span = 0;
+    for (let i = 1; i < pts.length; i++) span += length(sub(pts[i], pts[i - 1]));
+    const inward = turn > 1e-6 * span * span;
     // on the other side of the path the text runs the other way along it, so that it still reads from the same side
-    if (p.below) pts = pts.reverse();
+    if (!!p.below !== inward) pts = pts.reverse();
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + length(sub(pts[i], pts[i - 1])));
     const total = cum[cum.length - 1];

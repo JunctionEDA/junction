@@ -8,6 +8,7 @@ import { add, cross, dot, length, normalize, scale, sub, type Frame, type Vec3 }
 import { ShapeIndex, type NamedResult } from "../occ";
 import type { Body, EvalContext, FaceNamer, NamedShape, Shape } from "../types";
 import { bbox } from "./shapes";
+import { pointsOf } from "../../sketch/refs";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
@@ -336,9 +337,8 @@ export function sketchPoints(ctx: EvalContext, value: unknown, what: string): { 
   if (!v || !v.sketch) throw ctx.fail(`Pick a sketch whose points place the ${what}.`);
   const sketch = ctx.sketch(v.sketch), data = sketch.data;
   const used = new Set<string>();
-  for (const e of Object.values(data.entities) as Any[]) {
-    if (e.type === "line") { used.add(e.a); used.add(e.b); } else if (e.type === "arc") { used.add(e.center); used.add(e.start); used.add(e.end); }
-  }
+  // a point any curve but a circle is built on (a spline's through-points, an ellipse's centre, text corners) is not loose
+  for (const e of Object.values(data.entities) as Any[]) if (e.type !== "point" && e.type !== "circle") for (const pid of pointsOf(e)) used.add(pid);
   const points: { id: string; at: P2 }[] = [];
   for (const [id, e] of Object.entries(data.entities).sort(([a], [b]) => (a < b ? -1 : 1)) as [string, Any][]) {
     if (e.type !== "point" || used.has(id)) continue;

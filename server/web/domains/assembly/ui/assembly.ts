@@ -29,7 +29,7 @@ import {
   type ExplodeItem, type PatternItem, type RelationEnd, type RelationItem, type RigidItem,
 } from "../document/extras";
 import { relationDef } from "../model/relations";
-import { matchingRefs } from "../model/replicate";
+import { planReplicate, replicateChoices, type ReplicateChoice } from "../model/replicate";
 import { ASSEMBLY_KIND, instancesOf, isInstance, isMate, matesOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type MateConnector, type MateItem, type Transform } from "../document/format";
 import { MATES, TOOLS } from "../generated/page";
 import { buildProblem, endFrame, measureMates, reachOf, solveProblem, type Geometry, type MateInfo, type Problem, type ProblemExtras } from "../model/problem";
@@ -816,42 +816,39 @@ export class AssemblyEditor {
   }
   editPattern(id: string, patch: { count?: number; spacing?: number; angle?: number }): void { this.edit((doc) => updatePattern(doc, id, patch)); }
   dissolvePattern(id: string): void { this.edit((doc) => dissolvePattern(doc, id)); }
+  /** The mates of an instance that Replicate can copy: each sits in a hole of another part that has more holes like it. */
+  replicateChoices(id: string): ReplicateChoice[] {
+    const doc = this.session.doc;
+    if (!doc) return [];
+    return replicateChoices(doc, id, (host, body) => { const pieces = this.sources.piecesOf(host).pieces; return (pieces.find((p) => p.id === body) || pieces[0])?.mesh || null; });
+  }
   /**
    * Replicate: the instance has a mate in a hole (a circular edge or a cylindrical face) of another part; a copy
-   * of it, with a copy of that mate, goes in every other hole like it.  Returns how many were made.
+   * of it, with a copy of that mate, goes in every other hole like it.  Returns how many were made, or −1 when
+   * the instance has several mates that could be replicated and `mateId` does not say which: the person is told
+   * to choose (Replicate in the mate's own menu), and nothing is copied by a mate they did not mean.
    */
-  replicate(id: string): number {
+  replicate(id: string, mateId?: string): number {
     const doc = this.session.doc, inst = this.instance(id);
     if (!doc || !inst) return 0;
-    for (const m of matesOf(doc)) {
-      if (m.suppressed || (m.a.instance !== id && m.b.instance !== id)) continue;
-      const side = m.a.instance === id ? "b" : "a", end = m[side], host = this.instance(end.instance);
-      if (!host || end.connector) continue;
-      const pieces = this.sources.piecesOf(host).pieces, piece = pieces.find((p) => p.id === end.ref.body) || pieces[0];
-      const refs = piece ? matchingRefs(piece.mesh, end.ref) : [];
-      if (!refs.length) continue;
-      const hostPose = this.display.get(host.id), from = this.geometry.frame(host, end.ref), base = storedTransform(inst);
-      if (!hostPose || !from) continue;
-      const changes: ItemChange[] = [], ids: string[] = [];
-      const copies = insertInstances(doc, refs.map((ref) => {
-        // start each copy as far from the seed as its hole is from the seed's hole, so the mate has little to do
-        const to = this.geometry.frame(host, ref), t = base.slice() as Transform;
-        if (to) { const a = applyPose(hostPose, from.o), b = applyPose(hostPose, to.o); t[3] += b[0] - a[0]; t[7] += b[1] - a[1]; t[11] += b[2] - a[2]; }
-        return { source: inst.source, name: inst.name.replace(/ \d+$/, "") || inst.name, transform: t, group: typeof inst.group === "string" ? inst.group : undefined };
-      }));
-      changes.push(...copies.changes);
-      const names = matesOf(doc).map((x) => x.name), def = mateDef(m.mateType);
-      copies.items.forEach((copy, n) => {
-        const other = { ...end, ref: refs[n] }, own = { ...(side === "a" ? m.b : m.a), instance: copy.id };
-        const name = numberedName(names, def?.title || "Mate"); names.push(name);
-        const made = addMate(doc, { mateType: m.mateType, name, a: side === "a" ? other : own, b: side === "a" ? own : other, params: { ...(m.params || {}) } });
-        // each new mate after the ones before it in this same commit
-        made.item.order = made.item.order + String(n).padStart(3, "0");
-        changes.push({ ...made.changes[0], item: made.item } as ItemChange); ids.push(copy.id);
-      });
-      if (this.commit(changes)) { this.select(ids); return ids.length; }
-      return 0;
+    const choices = this.replicateChoices(id).filter((c) => !mateId || c.mate.id === mateId);
+    if (!choices.length) return 0;
+    if (choices.length > 1) {
+      this.host.toast(`${inst.name} has ${choices.length} mates that could be replicated (${choices.map((c) => c.mate.name).join(", ")}). Right-click the one to copy in Mate features and choose Replicate.`, 8000);
+      return -1;
     }
+    const c = choices[0], hostPose = this.display.get(c.host.id);
+    if (!hostPose) return 0;
+    const made = planReplicate(doc, inst, c, (host, ref) => this.geometry.frame(host, ref), hostPose, mateDef(c.mate.mateType)?.title || "Mate");
+    const ids = made.items.map((x) => x.id);
+    if (this.commit(made.changes)) { this.select(ids); return ids.length; }
+    return 0;
+  }
+  /** Replicate by one mate (its own menu): the instance it holds in a hole is the one copied.  Returns how many were made. */
+  replicateMate(mateId: string): number {
+    const m = this.state.mates.find((x) => x.id === mateId);
+    if (!m) return 0;
+    for (const id of [m.b.instance, m.a.instance]) if (this.replicateChoices(id).some((c) => c.mate.id === mateId)) return this.replicate(id, mateId);
     return 0;
   }
   /** Put instances before another one of the list (null: at the end); `group`: into that folder, null: out of any. */
@@ -886,12 +883,13 @@ export class AssemblyEditor {
   private toolMarks: MateFrame[] = [];
   /** Cut the view open with a plane across an axis of the assembly (null: whole again).  A way of looking: not stored. */
   setSection(cut: SectionCut | null): void {
-    const r = this.viewport.renderer;
-    if (!cut) r.clippingPlanes = [];
-    else {
+    // the parts and the boards are cut, not the renderer: the manipulator, the marks and the clash volumes stay whole
+    let planes: Plane[] = [];
+    if (cut) {
       const n = new Vector3(cut.axis === "x" ? 1 : 0, cut.axis === "y" ? 1 : 0, cut.axis === "z" ? 1 : 0).multiplyScalar(cut.flip ? 1 : -1);
-      r.clippingPlanes = [new Plane(n, (cut.flip ? -1 : 1) * cut.offset)];
+      planes = [new Plane(n, (cut.flip ? -1 : 1) * cut.offset)];
     }
+    this.scene.setClip(planes); this.boards.setClip(planes);
     this.set({ section: cut });
     this.viewport.invalidate();
   }
@@ -909,6 +907,8 @@ export class AssemblyEditor {
   applyPosition(id: string): void {
     const doc = this.session.doc, p = this.state.positions.find((x) => x.id === id);
     if (!doc || !p || this.state.mating) return;
+    // going to a position moves the parts in the document, for everyone: someone who may only look is told so
+    if (!this.state.canEdit) { this.set({ selection: [id] }); this.host.toast(`“${p.name}” moves the parts for everyone, so going to it needs edit access. You have view-only access.`, 5000); return; }
     const start = new Map(this.display);
     for (const [inst, t] of Object.entries(p.transforms)) if (start.has(inst) && Array.isArray(t) && t.length === 12) start.set(inst, poseOf(t));
     const problem = buildProblem(instancesOf(doc), matesOf(doc), this.connectors, MATES, this.geometry, start, this.extras(doc));
@@ -1151,7 +1151,7 @@ export class AssemblyEditor {
     const c = this.viewport.canvas;
     c.removeEventListener("pointerdown", this.onDown); c.removeEventListener("pointermove", this.onMove); c.removeEventListener("pointerup", this.onUp);
     c.removeEventListener("pointercancel", this.onUp); c.removeEventListener("pointerleave", this.onLeave); c.removeEventListener("pointermove", this.onTrack);
-    this.viewport.renderer.clippingPlanes = []; c.removeEventListener("dblclick", this.onDouble); c.removeEventListener("keydown", this.onKey);
+    this.scene.setClip([]); this.boards.setClip([]); c.removeEventListener("dblclick", this.onDouble); c.removeEventListener("keydown", this.onKey);
     this.session.close(); this.boards.dispose(); this.previews.dispose(); this.sources.dispose(); this.scene.dispose(); this.viewport.dispose(); this.listeners.clear();
   }
 }

@@ -10,11 +10,11 @@ import { defineFeature } from "../core/feature";
 import type { PlaneRef } from "../core/geometry";
 import type { EvalContext } from "../kernel/types";
 import { prism, positive, whole, type P2, type Seg } from "../kernel/ops/cf-fab";
-import { LASER } from "./_cf-fab";
+import { LASER, originFields, placedFrame } from "./_cf-fab";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export interface FitCombParams { [key: string]: any; plane: PlaneRef; thickness: number; step: number; count: number; depth: number; land: number }
+export interface FitCombParams { [key: string]: any; originX: number; originY: number; plane: PlaneRef; thickness: number; step: number; count: number; depth: number; land: number }
 
 /** The slot widths of a comb: `count` of them a `step` apart, centred on the nominal thickness. */
 export const combWidths = (thickness: number, step: number, count: number): number[] => Array.from({ length: count }, (_, i) => Math.round((thickness + (i - (count - 1) / 2) * step) * 1e6) / 1e6);
@@ -26,9 +26,10 @@ export default defineFeature<FitCombParams>({
   hint: "A strip of slots a step apart in width, to find the press fit and kerf for a material",
   keywords: "press fit test comb kerf test slot gauge tolerance laser calibration fit tester",
   ...LASER, toolbarOrder: 34,
-  defaults: () => ({ plane: { kind: "plane", plane: "top" }, thickness: 3, step: 0.05, count: 7, depth: 10, land: 8 }),
+  defaults: () => ({ plane: { kind: "plane", plane: "top" }, originX: 0, originY: 0, thickness: 3, step: 0.05, count: 7, depth: 10, land: 8 }),
   schema: [
     { key: "plane", label: "Lies on", kind: "plane" },
+    ...originFields,
     { key: "thickness", label: "Material thickness", kind: "number", unit: "mm", min: 0.1, step: 0.5, hint: "The middle slot is this wide; the strip is this thick." },
     { key: "step", label: "Step", kind: "number", unit: "mm", min: 0.005, step: 0.01, hint: "How much wider each slot is than the one before." },
     { key: "count", label: "Slots", kind: "number", unit: "none", min: 1, step: 2 },
@@ -43,7 +44,7 @@ export default defineFeature<FitCombParams>({
     if (!(widths[0] > 0)) throw ctx.fail("The narrowest slot would have no width. Use a smaller step or fewer slots.");
     const height = depth + Math.max(8, land), length = land * (count + 1) + widths.reduce((a, b) => a + b, 0);
     const chamfer = Math.min(land * 0.6, depth * 0.6), mark = Math.min(1.5, land / 3);
-    const base = ctx.frameOf(p.plane);
+    const base = placedFrame(ctx, p.plane, p);
     // round the outline from the bottom left, anticlockwise; x centred on the plane's origin
     const x0 = -length / 2;
     const start: P2 = [x0, 0];

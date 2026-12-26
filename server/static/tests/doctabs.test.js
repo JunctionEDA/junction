@@ -66,3 +66,16 @@ test("renaming keeps the folder and the extension and refuses names a file canno
   assert.match(A.renamedPath({ path: "Part Studio 2.jpart" }, "part studio 10", docs).error, /already has/);
   assert.equal(A.stemOf("cad/Enclosure lid.jpart"), "Enclosure lid");
 });
+
+test("deleting goes to the project's trash: any kind of document or a folder, and a removal is named by what went", () => {
+  // the tab bar and the Home tab ask for every kind (any) and do not stop at documents that name what goes (force)
+  assert.deepEqual(JSON.parse(A.trashRequest({ paths: ["cad/Lid.jpart"] }).body), { paths: ["cad/Lid.jpart"], any: true, force: true });
+  assert.deepEqual(JSON.parse(A.trashRequest({ folder: "Main" }).body), { folder: "Main", any: true, force: true });
+  assert.equal(A.trashRequest({ folder: "Main" }).method, "POST");
+  const batch = (...paths) => ({ documents: paths.map((path) => ({ path })) });
+  assert.equal(A.trashLabel(batch("cad/Lid.jpart")), "cad/Lid.jpart");
+  assert.equal(A.trashLabel(batch("Main/Main.kicad_pro", "Main/Main.kicad_pcb", "Main/lib/R.kicad_mod")), "Main (3 files)");
+  assert.equal(A.trashLabel(batch("a/b/x.md", "a/b/c/y.md")), "a/b (2 files)");
+  assert.equal(A.trashLabel(batch("x.md", "notes/y.md")), "2 files");
+  assert.equal(A.trashLabel(batch()), "Nothing");
+});

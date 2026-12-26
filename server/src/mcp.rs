@@ -362,6 +362,7 @@ const CAD_RESOURCES: &[(&str, &str, &str, &str)] = &[
     ("junction://cad/sketch", "sketch", "Sketch shapes and constraints", "The shapes a sketch is drawn with, entity ids, constraints and dimensions."),
     ("junction://cad/references", "references", "Naming and picking geometry", "How faces, edges and vertices are named, and picking them by description."),
     ("junction://cad/variables", "variables", "Variables, parts and materials", "Variables and expressions, part names, materials and their densities."),
+    ("junction://cad/reading", "reading", "Reading the model back", "Where a plane, axis, point, curve or sketch is, as numbers; cut lists and bend tables."),
     ("junction://cad/mates", "mates", "Assemblies and mates", "Inserting parts, connectors, every mate type with its parameters, and a hinge in one call."),
     ("junction://cad/features", "features", "The feature catalogue", "Every feature type of a part studio, one line each, by family."),
 ];
@@ -1114,6 +1115,9 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     let width_px = args["width_px"].as_u64().unwrap_or(1500).clamp(400, 2000) as u32;
     let mut request = json!({
         "base": own_address(),
+        // the origin the client reached us on: every link a tool gives a person starts with it (the host puts it in
+        // args.__site), never with `base`, which is this machine's loopback address
+        "site": site,
         "token": internal_token(state, caller),
         "agent": if caller.client.is_empty() { "AI assistant" } else { caller.client.as_str() },
         "canWrite": caller.can_write,

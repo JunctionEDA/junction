@@ -1,5 +1,14 @@
 [
   {
+    "id": "2026-12-26",
+    "date": "2026-12-26",
+    "items": [
+      { "title": "A project's Home looks like the rest of Junction", "summary": "The Home tab of a project now matches the Projects window: designs as cards with their picture, the full file tree below in one panel, and a switch between cards and a plain list. People in the project show as avatars with the tab they are on." },
+      { "title": "Deleted tabs go to a trash", "summary": "Deleting a PCB, a part studio, an assembly, a file or a folder from a project now moves it to the project's trash with its history. Home has a Trash button to restore it or delete it for good." },
+      { "title": "Mechanical CAD fixes from a full audit", "summary": "Sketch dimensions that use a variable follow the variable. The sketch solver no longer accepts a wrong answer and names the constraints in conflict. Sweep keeps its full volume round sharp corners and takes closed paths; loft goes between a rectangle and a circle and lofts holes; a drafted two-way extrude tapers both ways; Hole drills only at points and circle centres. In assemblies the parallel mate only turns the part, the parts list and the interference check look inside sub-assemblies, conflicts name the other mate, and standard nuts no longer clash with their screws. Sheet metal warns when a later feature would drop added material. The assistant can now make relations, groups, patterns, named positions and width mates, and read reference geometry, cut lists and measured values." }
+    ]
+  },
+  {
     "id": "2026-12-20",
     "date": "2026-12-20",
     "items": [

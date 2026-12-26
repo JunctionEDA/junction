@@ -343,5 +343,5 @@ test("cad_edit_features: a profile of faces is accepted where the feature takes 
   assert.match(bad({ sketch: null, faces: [{ kind: "edge", body: eid, name: "x" }] }), /faces must be a list of \{ kind: "face", body, name \}/);
   assert.match(bad({ sketch: null, faces: [] }), /sketch must be the id of a sketch feature, or give flat faces/);
   assert.match(bad({ sketch: null, faces: [ref] }, "wrap"), /takes a sketch only/);
-  assert.match(bad({ sketch: "nothing" }, "wrap"), /must be the id of a sketch feature/);
+  assert.match(bad({ sketch: "nothing" }, "wrap"), /there is no sketch "nothing"/);
 });

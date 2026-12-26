@@ -386,7 +386,10 @@ try {
   await pickOption(alice, '[data-home-sort]', 'name');
   // drag a row onto the folder
   {
-    const from = await alice.locator('[data-row-name="Part Studio 1 copy"]').boundingBox(), to = await alice.locator('[data-row-name="Enclosure"]').boundingBox();
+    // the rows sit under the cards now: bring the folder into view (the row to drag is just below it) before measuring
+    const rowOf = (n) => alice.locator(`[data-home-rows] [data-row-name="${n}"]`).first();
+    await rowOf('Enclosure').evaluate((el) => el.scrollIntoView({ block: 'center' })); await alice.waitForTimeout(150);
+    const from = await rowOf('Part Studio 1 copy').boundingBox(), to = await rowOf('Enclosure').boundingBox();
     await alice.mouse.move(from.x + 200, from.y + from.height / 2); await alice.mouse.down();
     await alice.mouse.move(from.x + 210, from.y + from.height / 2 - 10, { steps: 3 }); await alice.mouse.move(to.x + 200, to.y + to.height / 2, { steps: 8 });
     await alice.mouse.up();
