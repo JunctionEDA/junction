@@ -399,6 +399,9 @@ std::string SplitSymbolUnitsJson( const std::string& aRequestJson )
         return nlohmann::json( { { "error", want.empty() ? std::string( "no symbol was given" )
                                                          : "the library has no symbol " + want } } ).dump();
 
+    // a parsed symbol is not linked to its parent, so IsDerived() can't tell: (extends ...) can
+    bool derived = symbol->IsDerived() || !symbol->GetParentName().IsEmpty();
+
     SYMBOL_SPLIT_OPTIONS options;
     options.maxPins = request.value( "max_pins", 64 );
     options.stackPower = request.value( "stack_power", false );
@@ -407,12 +410,15 @@ std::string SplitSymbolUnitsJson( const std::string& aRequestJson )
     int                 minPins = request.value( "min_pins", AUTO_SPLIT_DEFAULT_PINS );
     SYMBOL_SPLIT_RESULT r;
 
-    if( automatic && !SymbolNeedsSplit( *symbol, minPins ) )
+    if( derived )
+    {
+        r.error = automatic ? wxString( wxS( "the symbol is derived from another one" ) )
+                            : _( "This symbol is derived from another one: split its parent symbol instead." );
+    }
+    else if( automatic && !SymbolNeedsSplit( *symbol, minPins ) )
     {
         if( minPins <= 0 )
             r.error = wxS( "the automatic split is off" );
-        else if( symbol->IsDerived() )
-            r.error = wxS( "the symbol is derived from another one" );
         else if( symbol->IsPower() )
             r.error = wxS( "power symbols are not split" );
         else if( symbol->GetUnitCount() > 1 )
