@@ -81,6 +81,7 @@ import { constraintTools } from "./panels/constraints";
 
 registerBomView();   // a PCB's bill of materials as a view of its tab (the shell opens it like a document)
 import "./cad-usage";   // on a board: the way to the part studios and assemblies that use it
+import "./cad-links";   // View > Mechanical, Show in Part Studio, the cross-probe to CAD
 window.CollabApp = { getState: store.get, subscribe: store.subscribe, dispatch: (a) => dispatchAction(a), renderProps: (el) => renderPropsInto(el), selectionCount, actionState };
 
 

@@ -1,4 +1,5 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { newPartStudioWithBoard, openEnclosure, showInPartStudio } from "./cad-links";
 import { gitRemoteSync } from "./git-remote";
 import { clearPinnedRulers, pinRuler } from "./pinned-rulers";
 import { toggleMinimap } from "./minimap";
@@ -195,6 +196,8 @@ export const HANDLERS: Record<string, ActionHandler> = {
   // DIALOG_PLOT set to Gerber, DIALOG_GENDRILL, DIALOG_GEN_FOOTPRINT_POSITION; the order-form package is the web's own entry
   generateGerbers: () => { void openPlotDialog({ gerber: true }); }, generateDrillFiles: () => { void openGendrill(); }, generatePosFile: () => { void openPosFile(); }, generateODBPPFile: () => { void openOdbpp(); }, generateIPC2581File: () => { void openIpc2581(); }, drcRuleEditor: () => { void openDrcRuleEditor(toolCtx() as ToolCtx); }, showDrillGroups: () => { showDrillGroups(toolCtx() as ToolCtx); },
   fabPackage: () => openFabOutputs("gerber"),
+  // Junction: the part studios round this board (cad-links.ts)
+  openEnclosure: () => openEnclosure(), newPartStudioWithBoard: () => newPartStudioWithBoard(), showInPartStudio: () => showInPartStudio(),
   print: () => printDialog(),
   // Preferences > Manage Symbol / Footprint Libraries (DIALOG_EDIT_LIBRARY_TABLES)
   showSymbolLibTable: () => { void import("../dialogs/lib-tables").then((m) => m.manageLibraries("symbol", { readOnly: !!E.viewOnly })); },

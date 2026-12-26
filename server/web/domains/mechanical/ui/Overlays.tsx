@@ -6,6 +6,7 @@
 //   ContextMenu      a right click in the viewport that did not turn the view: what can be done with what is
 //                    under the pointer (studio.ts onContext puts it in `ui.menu`).
 //   Shortcuts        the sheet of every key (?), read from the same registries as the toolbar.
+import { showInBoard, showInBoardLabel } from "./crossprobe";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../../../shared/util";
 import { displayOf, selectedBodies } from "../inspect/appearance-display";
@@ -111,6 +112,8 @@ export function ContextMenu({ studio }: { studio: PartStudio }) {
     if (s.canEdit && flat) add(p && p.kind === "sketch" ? "New sketch on this plane" : "New sketch here", () => studio.startFeature("sketch"), shortcutOf("f:sketch"));
     if (s.canEdit && p && p.kind === "sketch") { add("Edit this sketch", () => studio.editFeature(p.featureId)); add("Extrude this sketch", () => studio.startFeature("extrude"), shortcutOf("f:extrude")); }
     if (owner && !(p && p.kind === "sketch")) add(`Edit ${s.features.find((f) => f.id === owner)?.name || "the feature"}…`, () => studio.editFeature(owner));
+    // a part of a board: the footprint in the board editor (ui/crossprobe.ts)
+    const inBoard = showInBoardLabel(studio); if (inBoard) add(inBoard, () => { showInBoard(studio); });
     if (s.canEdit && p && p.kind === "edge") { add("Fillet", () => studio.startFeature("fillet"), shortcutOf("f:fillet")); add("Chamfer", () => studio.startFeature("chamfer"), shortcutOf("f:chamfer")); }
     // a drawing of a sketch or a flat face at once, with no dialog: the file is in the downloads
     if (p && p.kind === "sketch") { const f = s.features.find((x) => x.id === p.featureId); for (const fmt of ["dxf", "svg"] as const) add(`Export this sketch as ${fmt.toUpperCase()}`, () => { void exportDrawing(studio, { kind: "sketch", featureId: p.featureId }, fmt, f?.name || "sketch"); }); }
