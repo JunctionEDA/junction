@@ -34,5 +34,7 @@ The Git Sync window lists every file that differs, as **to pull** (changed on th
 
 The desktop app's own git integration (in the project tree: right-click → Git) already works with any host over SSH or HTTPS, using your SSH keys or stored credentials.
 
+A remote is optional there. A project with none commits, branches and keeps its history on your computer from the **Version Control** panel, and **Start Version Control** in that panel sets up a project that has no repository yet. Add a remote later on the Remotes page of the Advanced Git window to push.
+
 > [!tip]
 > The assistant can do it too: `git_sync` with `action: "status"` lists what differs, `pull` and `push` move the changes, and `link` links a repository (it shows the deploy key to add).

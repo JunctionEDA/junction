@@ -80,6 +80,10 @@ public:
     /// Called when the user edits the message, so another form can follow along.
     void SetMessageChangedHandler( std::function<void()> aHandler ) { m_messageChangedHandler = aHandler; }
 
+    /// Offer a button that puts a project with no repository under version control. The project
+    /// manager sets this; panes without it only say how to do that.
+    void SetStartVersionControlHandler( std::function<void()> aHandler );
+
     /// Read the project's git status and repopulate the list.
     void RefreshFileList();
 
@@ -357,6 +361,8 @@ private:
 
     /// Opens the History page from the docked panel. Never shown inside the advanced window.
     wxHyperlinkCtrl* m_historyLink = nullptr;
+    wxButton*        m_startVcsButton = nullptr;
+    std::function<void()> m_startVcsHandler;
 
     /// The full messages behind the Recent messages dropdown, in its order after the caption.
     std::vector<wxString> m_recentMessageTexts;

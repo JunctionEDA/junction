@@ -3256,6 +3256,61 @@ BOOST_AUTO_TEST_CASE( Amend_UnbornBranchReturnsError )
 }
 
 
+// A project put under version control with no remote commits on this computer, first commit included.
+BOOST_AUTO_TEST_CASE( Commit_WorksWithoutARemoteFromAnUnbornBranch )
+{
+    BOOST_TEST_REQUIRE( ready() );
+
+    wxString localDir = repoPath() + wxT( "_local_only" );
+    wxFileName::Mkdir( localDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+    KI_TEST::WriteGitFile( localDir, wxT( "board.kicad_pcb" ), "(kicad_pcb)\n" );
+
+    {
+        KIGIT_COMMON     common( nullptr );
+        GIT_INIT_HANDLER init( &common );
+        BOOST_REQUIRE( init.InitializeRepository( localDir ) == InitResult::Success );
+    }
+
+    KIGIT::GitRepositoryPtr repo;
+    {
+        git_repository* raw = nullptr;
+        BOOST_REQUIRE_EQUAL( git_repository_open( &raw, localDir.ToUTF8().data() ), 0 );
+        repo.reset( raw );
+    }
+
+    BOOST_CHECK_EQUAL( git_repository_head_unborn( repo.get() ), 1 );
+    BOOST_CHECK( !KIGIT_COMMON( repo.get() ).HasPushAndPullRemote() );
+
+    GIT_COMMIT_HANDLER first( repo.get() );
+    BOOST_CHECK_EQUAL( static_cast<int>( first.PerformCommit( { wxT( "board.kicad_pcb" ) }, wxT( "First" ),
+                                                              TEST_AUTHOR_NAME, TEST_AUTHOR_EMAIL ) ),
+                       static_cast<int>( CommitResult::Success ) );
+    BOOST_CHECK_EQUAL( git_repository_head_unborn( repo.get() ), 0 );
+
+    KI_TEST::WriteGitFile( localDir, wxT( "board.kicad_pcb" ), "(kicad_pcb (version 2))\n" );
+
+    GIT_COMMIT_HANDLER second( repo.get() );
+    BOOST_CHECK_EQUAL( static_cast<int>( second.PerformCommit( { wxT( "board.kicad_pcb" ) }, wxT( "Second" ),
+                                                               TEST_AUTHOR_NAME, TEST_AUTHOR_EMAIL ) ),
+                       static_cast<int>( CommitResult::Success ) );
+
+    git_commit* head = nullptr;
+    git_oid     headOid;
+    BOOST_REQUIRE_EQUAL( git_reference_name_to_id( &headOid, repo.get(), "HEAD" ), 0 );
+    BOOST_REQUIRE_EQUAL( git_commit_lookup( &head, repo.get(), &headOid ), 0 );
+    BOOST_CHECK_EQUAL( git_commit_parentcount( head ), 1u );
+    BOOST_CHECK_EQUAL( std::string( git_commit_summary( head ) ), "Second" );
+    git_commit_free( head );
+
+    // Still no remote, and nothing waiting to be pushed anywhere
+    KIGIT_COMMON after( repo.get() );
+    BOOST_CHECK( !after.HasPushAndPullRemote() );
+
+    repo.reset();
+    wxFileName::Rmdir( localDir, wxPATH_RMDIR_RECURSIVE );
+}
+
+
 BOOST_AUTO_TEST_CASE( SetupRemote_PreservesSshSchemePortAndUsername )
 {
     BOOST_TEST_REQUIRE( ready() );
