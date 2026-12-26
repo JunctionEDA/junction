@@ -161440,6 +161440,25 @@ async function findParts(input) {
   const kind = input.kind === "footprint" ? "footprint" : "symbol";
   const ws = words(String(input.query || ""));
   const out2 = { kind };
+  if (input.show_in_search && typeof input.show_in_search === "object") {
+    const now = await getJson(`/api/parts/sources`, "part search sources");
+    const hidden2 = new Set(now.hidden || []);
+    for (const [k, v] of Object.entries(input.show_in_search)) {
+      if (v === true) hidden2.delete(k);
+      else if (v === false) hidden2.add(k);
+    }
+    const r = await fetch("/api/parts/sources", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hidden: Array.from(hidden2) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new ToolError(j.message || `Could not change the part search sources (${r.status}).`);
+    out2.search_sources = { shown: j.shown, hidden: j.hidden };
+    if (!ws.length && !input.library && !input.recent) return out2;
+  } else {
+    try {
+      const now = await getJson(`/api/parts/sources`, "part search sources");
+      if (now.hidden && now.hidden.length) out2.search_sources = { shown: now.shown, hidden: now.hidden };
+    } catch {
+    }
+  }
   if (input.recent) {
     const r = await getJson(`/api/parts/recent?limit=50`, "recent vendor parts");
     out2.recent_parts = (r.results || []).map((p) => ({ vendor: p.vendor, id: p.vendor_id, mpn: p.mpn, manufacturer: p.manufacturer, description: (p.description || "").slice(0, 140), package: p.package, stock: p.stock, used_at: p.used_at }));
@@ -189962,6 +189981,22 @@ var init_pinned = __esm({
   }
 });
 
+// web/domains/pcb/library/shown-sources.ts
+var PART_SOURCES, VENDOR_IDS2;
+var init_shown_sources = __esm({
+  "web/domains/pcb/library/shown-sources.ts"() {
+    "use strict";
+    PART_SOURCES = [
+      { id: "kicad", label: "KiCad Libraries" },
+      { id: "lcsc", label: "LCSC" },
+      { id: "mouser", label: "Mouser" },
+      { id: "digikey", label: "DigiKey" },
+      { id: "farnell", label: "Farnell" }
+    ];
+    VENDOR_IDS2 = PART_SOURCES.filter((s2) => s2.id !== "kicad").map((s2) => s2.id);
+  }
+});
+
 // web/domains/pcb/library/chooser.ts
 var ROW_H2, CSS9;
 var init_chooser = __esm({
@@ -189980,6 +190015,7 @@ var init_chooser = __esm({
     init_viewer3d_loader();
     init_kicon_dom();
     init_pinned();
+    init_shown_sources();
     ROW_H2 = 22;
     CSS9 = `
 .klib-dialog { width: min(1040px, 96vw); height: min(700px, 92vh); max-width: 98vw; max-height: 96vh; min-width: 640px; min-height: 420px; resize: both; overflow: hidden; }

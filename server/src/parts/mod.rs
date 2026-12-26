@@ -26,6 +26,7 @@ pub mod model_fit;
 pub mod tidy;
 pub mod passive;
 pub mod recent;
+pub mod sources;
 pub mod transistor;
 pub mod value;
 pub mod vendors;
@@ -151,12 +152,15 @@ async fn keys_for(state: &AppState, user_id: i64) -> AppResult<Keys> {
 pub async fn list_vendors(State(state): State<AppState>, AuthUser(user): AuthUser) -> AppResult<Json<Value>> {
     let own = user_keys(&state, user.id).await?;
     let all = own.clone().with_server_defaults();
+    let hidden = sources::hidden(&state, user.id).await?;
     let entry = |id: &str, name: &str, note: &str, fields: Value, signup: &str| {
         json!({
             "id": id, "name": name, "note": note, "fields": fields, "signup": signup,
             "configured": all.has(id),
             "key_source": if id == "lcsc" { Value::Null } else if own.has(id) { json!("yours") } else if all.has(id) { json!("server") } else { Value::Null },
             "drawings": id == "lcsc",
+            // part search leaves it out (GET/PUT /api/parts/sources)
+            "shown": !hidden.contains(id),
         })
     };
     Ok(Json(json!({ "vendors": [
@@ -167,7 +171,7 @@ pub async fn list_vendors(State(state): State<AppState>, AuthUser(user): AuthUse
               json!([{ "id": "client_id", "label": "Client ID" }, { "id": "client_secret", "label": "Client secret" }]), "https://developer.digikey.com/"),
         entry("farnell", "Farnell / Newark / element14", "Part data, stock and prices from the store you name. Drawings are matched from LCSC by manufacturer part number.",
               json!([{ "id": "api_key", "label": "Product Search API key" }, { "id": "store", "label": "Store (uk.farnell.com, www.newark.com, au.element14.com, …)", "optional": true }]), "https://partner.element14.com/"),
-    ] })))
+    ], "kicad_shown": !hidden.contains(sources::KICAD) })))
 }
 
 /// PUT /api/parts/keys/{vendor} — store the user's own credentials for a vendor.
@@ -684,6 +688,11 @@ pub struct SearchQuery {
     /// 1: only parts that come with a symbol and a footprint (what the part choosers show)
     #[serde(default)]
     drawn: Option<String>,
+    /// 1: asked by a part chooser, which lists only the vendors this person keeps in part search
+    /// (sources.rs) even when it names one.  The desktop app's choosers are the only places it
+    /// names a vendor, so a request from it counts as one too.
+    #[serde(default)]
+    chooser: Option<String>,
 }
 
 /// GET /api/parts/search?q=&vendor=lcsc|mouser|digikey|all
@@ -698,7 +707,16 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, hea
     let limit = q.limit.unwrap_or(25).clamp(1, 50);
     let keys = keys_for(&state, user.id).await?;
     let which = q.vendor.as_deref().unwrap_or("all");
-    let wanted: Vec<&str> = if which == "all" { VENDORS.iter().copied().filter(|v| keys.has(v)).collect() } else { vec![check_vendor(which)?] };
+    let from_desktop = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(|ua| ua.starts_with("KiCad/"));
+    // The vendors this person turned off are not asked by "all" or by a chooser (sources.rs)
+    let hidden = sources::hidden(&state, user.id).await?;
+    let skip_hidden = which == "all" || truthy(&q.chooser) || from_desktop;
+    let mut wanted: Vec<&str> = if which == "all" { VENDORS.iter().copied().filter(|v| keys.has(v)).collect() } else { vec![check_vendor(which)?] };
+    let skipped: Vec<&str> = if skip_hidden { wanted.iter().copied().filter(|v| hidden.contains(*v)).collect() } else { Vec::new() };
+    wanted.retain(|v| !skipped.contains(v));
+    if wanted.is_empty() {
+        return Ok(Json(json!({ "query": text, "results": [], "errors": [], "hidden": 0, "skipped": skipped })));
+    }
 
     let mut results: Vec<PartInfo> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
@@ -738,23 +756,43 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, hea
 
     // The choosers list only parts that can be placed with a symbol and a footprint.  A part that
     // could not be checked just now (a vendor's bad moment) stays: opening it says why.
-    let mut hidden = 0usize;
+    let mut hidden_count = 0usize;
     // Desktop apps from before `drawn` (2.4.1) search only from their choosers: they get the same list.
-    let from_desktop = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(|ua| ua.starts_with("KiCad/"));
     let drawn = truthy(&q.drawn) || (q.drawn.is_none() && from_desktop);
     if drawn && !results.is_empty() {
         use futures_util::StreamExt;
         let (state_ref, keys_ref) = (&state, &keys);
         // One request to EasyEDA's library search answers for the LCSC hits
         let listed = if results.iter().any(|r| r.vendor == "lcsc") { vendors::easyeda_drawn(&text).await.ok() } else { None };
-        let verdicts: Vec<Option<bool>> = futures_util::stream::iter(results.clone().into_iter().map(|r| drawn_within(state_ref, keys_ref, r, listed.clone())))
-        .buffered(6)
-        .collect()
-        .await;
+        // A distributor lists one part several times (cut tape, reel, Digi-Reel): they share their
+        // drawings (the LCSC listing of the same MPN), so only the first of them is looked up
+        let twin_key = |r: &PartInfo| (r.vendor != "lcsc" && !r.mpn.trim().is_empty()).then(|| (r.vendor.clone(), vendors::norm_mpn(&r.mpn)));
+        let mut first_of: std::collections::HashMap<(String, String), usize> = std::collections::HashMap::new();
+        let mut asked: Vec<usize> = Vec::new();
+        let leader: Vec<usize> = results
+            .iter()
+            .enumerate()
+            .map(|(i, r)| match twin_key(r) {
+                Some(k) => *first_of.entry(k).or_insert_with(|| {
+                    asked.push(i);
+                    i
+                }),
+                None => {
+                    asked.push(i);
+                    i
+                }
+            })
+            .collect();
+        let answers: Vec<Option<bool>> = futures_util::stream::iter(asked.iter().copied().map(|i| drawn_within(state_ref, keys_ref, results[i].clone(), listed.clone())))
+            .buffered(6)
+            .collect()
+            .await;
+        let by_index: std::collections::HashMap<usize, Option<bool>> = asked.iter().copied().zip(answers).collect();
+        let verdicts: Vec<Option<bool>> = leader.iter().map(|l| by_index.get(l).copied().flatten()).collect();
         let before = results.len();
         let mut keep = verdicts.into_iter();
         results.retain(|_| keep.next().flatten() != Some(false));
-        hidden = before - results.len();
+        hidden_count = before - results.len();
     }
     // Which hits are already cached with drawings (so the list can say so without a fetch).
     let ids: Vec<String> = results.iter().filter(|r| r.vendor == "lcsc").map(|r| r.vendor_id.clone()).collect();
@@ -775,7 +813,7 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, hea
             v
         })
         .collect();
-    Ok(Json(json!({ "query": text, "results": out, "errors": errors, "hidden": hidden })))
+    Ok(Json(json!({ "query": text, "results": out, "errors": errors, "hidden": hidden_count, "skipped": skipped })))
 }
 
 #[derive(Deserialize)]
