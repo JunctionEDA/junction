@@ -52,6 +52,10 @@ pub const FREE_TEAM_EDITORS: i64 = 3;
 /// Webhook timestamps older than this are refused (replays).
 const SIGNATURE_TOLERANCE_SECS: i64 = 300;
 pub const CREDITS_PER_PACK: i64 = 1000;
+/// The Stripe API version every request asks for.  Managed Payments needs 2025-03-31.basil or later;
+/// from this version a subscription's period sits on its items, which `subscription_facts` reads.
+/// The webhook endpoint should be created with the same version.
+const STRIPE_VERSION: &str = "2025-03-31.basil";
 
 /// Storage of the hosted Free plan: 2 GB, or KC_FREE_STORAGE_BYTES where the operator sets another.
 fn free_storage() -> i64 {
@@ -466,6 +470,7 @@ impl Stripe {
         let res = reqwest::Client::new()
             .post(format!("{}{path}", self.api))
             .basic_auth(&self.secret, Some(""))
+            .header("Stripe-Version", STRIPE_VERSION)
             .form(form)
             .send()
             .await
