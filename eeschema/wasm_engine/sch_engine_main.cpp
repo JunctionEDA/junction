@@ -74,6 +74,7 @@
 #include <sch_symbol.h>
 #include <sim/sim_model_estimate.h>
 #include <sim/sim_probe.h>
+#include <sim/sim_net_states_sch.h>
 #include <base_units.h>
 #include <fstream>
 #include <sstream>
@@ -548,14 +549,19 @@ json simItems( const NETLIST_EXPORTER_SPICE& aExporter )
  *     pins?: { "R1:1": A }, vectors?: { "r1#branch": A, ... }, estimate?: bool, datasheets? }
  *       -> { segments: [ { uuid, start: [x, y], end: [x, y], net, current, dir } ], nets: { net: { unknown_pins,
  *            off_sheet, residual } }, pins }    (mm, Y down; dir relative to start -> end)
+ *   { op: "net_states", input, net: "<net name or REF:pin>" | nets: [ ... ], sheet?, datasheets?, measured?: V,
+ *     with_input?: bool }
+ *       -> { net, role, states: [ { name, kind, voltage, vmin?, vmax?, currents: [ { pin, current, note? } ],
+ *            readings: [ { pin, label, reads, vil?, vih?, source? } ], conditions, estimated, source, matches? } ],
+ *            notes, input? }   (common/analysis/net_states.h; nets: { results: { net: <that> } })
  */
 json simRequest( const json& aRequest )
 {
     std::string op = aRequest.value( "op", std::string() );
     wxString    input = str( aRequest, "input" );
 
-    if( op != "estimate" && op != "netlist" && op != "wire_currents" )
-        return { { "error", "unknown op: " + op + " (estimate, netlist, wire_currents)" } };
+    if( op != "estimate" && op != "netlist" && op != "wire_currents" && op != "net_states" )
+        return { { "error", "unknown op: " + op + " (estimate, netlist, wire_currents, net_states)" } };
 
     if( input.IsEmpty() )
         return { { "error", "no input schematic" } };
@@ -583,6 +589,72 @@ json simRequest( const json& aRequest )
         if( !sch )
         {
             out = { { "error", "the schematic could not be read" } };
+        }
+        else if( op == "net_states" )
+        {
+            json   facts = aRequest.value( "datasheets", json::object() );
+            double measured = aRequest.contains( "measured" ) && aRequest["measured"].is_number()
+                                      ? aRequest["measured"].get<double>()
+                                      : NAN;
+            wxString sheet = str( aRequest, "sheet" );
+            std::vector<wxString> nets;
+
+            if( aRequest.contains( "net" ) && aRequest["net"].is_string() )
+                nets.push_back( str( aRequest, "net" ) );
+
+            if( aRequest.contains( "nets" ) && aRequest["nets"].is_array() )
+            {
+                for( const json& n : aRequest["nets"] )
+                {
+                    if( n.is_string() )
+                        nets.push_back( wxString::FromUTF8( n.get<std::string>() ) );
+                }
+            }
+
+            // a local net name ("SDA") on a sheet is that sheet's "/Sheet/SDA"
+            auto one = [&]( const wxString& aNet )
+            {
+                json a = SIM_NET_STATES_SCH::AnalyzeJson( *sch, aNet, &facts, measured );
+
+                if( a.contains( "error" ) && !sheet.IsEmpty() && !aNet.StartsWith( wxS( "/" ) ) )
+                {
+                    wxString local = sheet.EndsWith( wxS( "/" ) ) ? sheet + aNet : sheet + wxS( "/" ) + aNet;
+                    json     b = SIM_NET_STATES_SCH::AnalyzeJson( *sch, local, &facts, measured );
+
+                    if( !b.contains( "error" ) )
+                        return b;
+                }
+
+                return a;
+            };
+
+            if( nets.empty() )
+            {
+                out = { { "error", "net_states needs a net (a net name or a pin like \"U1:12\")" } };
+            }
+            else if( nets.size() == 1 && !aRequest.contains( "nets" ) )
+            {
+                out = one( nets[0] );
+
+                if( !flag( aRequest, "with_input", false ) )
+                    out.erase( "input" );
+            }
+            else
+            {
+                json results = json::object();
+
+                for( const wxString& n : nets )
+                {
+                    json a = one( n );
+
+                    if( !flag( aRequest, "with_input", false ) )
+                        a.erase( "input" );
+
+                    results[u8( n )] = a;
+                }
+
+                out = { { "results", results } };
+            }
         }
         else
         {

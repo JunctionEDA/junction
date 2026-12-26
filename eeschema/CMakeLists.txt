@@ -291,6 +291,7 @@ set( EESCHEMA_SIM_SRCS
     sim/sim_lib_mgr.cpp
     sim/sim_model_estimate.cpp
     sim/sim_probe.cpp
+    sim/sim_net_states_sch.cpp
 
     sim/sim_model_serializer.cpp
     sim/sim_model.cpp
