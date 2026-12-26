@@ -23,7 +23,7 @@
 // The person's own edits are "local": the engine rebuilds the teardrops of the copper they touch, as the desktop's
 // commit does, and hands those back (EngineHost.teardrops) for the document to take into the same undo step.
 import type { WireChange } from "../canvas/types";
-import { importProjectSteps, type JobAnswer, type JobFile } from "./jobfs";
+import { importProjectSteps, type JobAnswer, type JobFile, type SchSimRequest } from "./jobfs";
 export type { JobAnswer, JobFile } from "./jobfs";
 /** What the bridge needs of a document: its items by id. */
 export interface EngineDoc { items: Map<string, unknown> }
@@ -509,6 +509,20 @@ export async function schEngineJob(job: string, settings: Record<string, unknown
     }
     return { answer: r.answer as JobAnswer, files: r.files as JobFile[] };
   } catch (e) { console.warn("schematic engine job:", e); return null; }
+}
+/**
+ * The simulator's shared core on the project's schematic as it is now (jx_sim, eeschema/sim: sim_model_estimate,
+ * sim_probe; jobfs.ts SchSimRequest has the ops).  The answer is the engine's JSON ({ error } when it refused);
+ * null when the engine cannot be used here.
+ */
+export async function schEngineSim(request: SchSimRequest): Promise<Record<string, unknown> | null> {
+  if (!schEngineUsable()) return null;
+  try {
+    const project = await S.host!.schProject!(); if (!project) return null;
+    await schBoot();
+    const r = await schSend({ t: "sim", project: project.files, request: { ...request, root: project.root } });
+    return r.answer as Record<string, unknown>;
+  } catch (e) { console.warn("schematic engine sim:", e); return null; }
 }
 /** A file from another tool read by the engine's importers ("pcb_import" on the board engine, "sch_import" on the schematic one). */
 export async function engineImport(kind: "pcb" | "sch", name: string, data: ArrayBuffer | string, settings: Record<string, unknown> = {}, output = ""): Promise<EngineJobResult | null> {

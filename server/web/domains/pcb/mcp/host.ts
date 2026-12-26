@@ -29,7 +29,7 @@ import * as design from "../ai/design";
 import { ToolError } from "../ai/design";
 import { candidateLine, findLayouts } from "../ai/layout-reuse";
 import { textFaces } from "../fonts-used";
-import { nodeEngineAnalysis, nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob, nodeEngineDatasheet } from "../engine/node";
+import { nodeEngineAnalysis, nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob, nodeEngineDatasheet, nodeSchEngineSim } from "../engine/node";
 import { runKicadExport } from "../engine/exports";
 import { zip as zipFiles } from "../fab/zip";
 import { checkLayout } from "../ai/layout";
@@ -41,6 +41,7 @@ import { buildProposal, getPath, setPath, staleReason, writeRules } from "../ai/
 import { planFixes } from "./fixes";
 import { eng, fftOf, findVector, measurements, plotOf, runKibisDeckNode, runSpice, stepValues, summarize, type SimRun, type Vector } from "./simulate";
 import { monteCarloRuns, optimizeRuns, smokeOf } from "./simulate-advanced";
+import { mergeEstimates, vectorsAt, type EstimatedPart } from "./sim-estimate";
 import { simulateEm, EmError } from "../sim/em-run";
 import { checkSignalIntegrity, simulatePower, SiError, IrError, ThermalError, TopologyError } from "../sim/integrity-run";
 import * as NK from "../sim/netlist-kicad";
@@ -669,14 +670,44 @@ async function schematicSpice(req: Request, p: Project, withCommands: boolean, n
   });
 }
 
+/**
+ * The estimated models of the parts with none (eeschema/sim/sim_model_estimate.cpp on the schematic engine): the
+ * engine lists the datasheets worth reading, their power facts are read (datasheetPowerFacts), and the estimate runs
+ * again with them.  `facts` goes on to the probe so its netlist is the one that was run.
+ */
+async function estimateModels(p: Project, datasheets: boolean): Promise<{ proj: { root: string; files: Record<string, string> }; parts: EstimatedPart[]; facts: Record<string, any>; read: string[]; failed: string[] }> {
+  if (!nodeSchEngineAvailable()) throw new ToolError("estimate and probe need the schematic engine, which this server does not have.");
+  const pf = await engineProjectFiles(p); if (!pf.root) throw new ToolError("The project has no root schematic for the engine.");
+  const proj = { root: pf.root, files: pf.files };
+  let r: any = await nodeSchEngineSim(proj, { op: "estimate" });
+  if (!r || typeof r.error === "string") throw new ToolError(`The models could not be estimated: ${r ? r.error : "no engine"}.`);
+  let facts: Record<string, any> = {}, read: string[] = [], failed: string[] = [];
+  if (datasheets && Array.isArray(r.datasheets) && r.datasheets.length) {
+    const ds = await datasheetPowerFacts(r.datasheets); facts = ds.facts; read = ds.read; failed = ds.failed;
+    if (Object.keys(facts).length) { const again: any = await nodeSchEngineSim(proj, { op: "estimate", datasheets: facts }); if (again && typeof again.error !== "string") r = again; }
+  }
+  return { proj, parts: Array.isArray(r.parts) ? r.parts : [], facts, read, failed };
+}
+
 async function simulate(req: Request): Promise<Reply> {
   const p = needProject(req), a = req.args || {}; const notes: string[] = [];
+  const probe = a.mode === "probe";
+  if (probe && (typeof a.netlist === "string" || a.step || a.monte_carlo || a.optimize || a.export)) throw new ToolError("mode probe runs the schematic once: leave out netlist, step, monte_carlo, optimize and export.");
   const cmd = String(a.command || "").trim();
   if (cmd && !ANALYSIS.test(cmd)) throw new ToolError("command is one ngspice analysis line: .op, .tran <step> <stop>, .ac dec <points> <fstart> <fstop> or .dc <source> <start> <stop> <step>.");
   let netlist: string, files: [string, string][] = [];
   const simItems: { name: string; ref: string; fields?: Record<string, string> }[] = [];   // the parts' fields, for tolerances and ratings
   if (typeof a.netlist === "string" && a.netlist.trim()) { netlist = a.netlist; if (netlist.length > 400000) throw new ToolError("The netlist is too long (400,000 characters at most)."); if (!/^\s*\.end\s*$/im.test(netlist)) netlist += "\n.end\n"; }
   else ({ netlist, files } = await schematicSpice(req, p, !cmd, notes, simItems));
+  // estimate: models for the parts with none, from their datasheets or typical values (sim_model_estimate.cpp)
+  let est: Awaited<ReturnType<typeof estimateModels>> | null = null, estimated: Record<string, unknown> | null = null;
+  if (a.estimate === true && typeof a.netlist === "string") notes.push("estimate applies to the schematic's netlist, not to a netlist passed in; nothing was estimated.");
+  else if (a.estimate === true) {
+    est = await estimateModels(p, a.datasheets !== false);
+    const m = mergeEstimates(netlist, est.parts, simItems); netlist = m.netlist;
+    estimated = { parts: m.estimated, not_estimated: m.skipped.length ? m.skipped : undefined, datasheets_read: est.read.length ? est.read : undefined, datasheets_not_read: est.failed.length ? est.failed : undefined,
+      note: m.estimated.length ? "These parts have no SPICE model: their models are ESTIMATES (from the datasheet where it says so, else typical values). Say so when you report their numbers." : "Every part had a model; nothing was estimated." };
+  }
   if (cmd) { const lines = netlist.split("\n").filter((l) => !ANALYSIS.test(l)); let end = lines.findIndex((l) => /^\s*\.end\s*$/i.test(l)); if (end < 0) end = lines.length; lines.splice(end, 0, cmd); netlist = lines.join("\n"); }
   if (a.export === "simulink") {   // co-simulation: the circuit as a MATLAB script building a Simscape subsystem (sim/simulink.ts)
     const r = simulinkScript(netlist, { model: typeof a.model === "string" ? a.model : p.name, probes: Array.isArray(a.probes) ? a.probes.map(String) : [], inputs: Array.isArray(a.inputs) ? a.inputs.map(String) : [] });
@@ -695,7 +726,8 @@ async function simulate(req: Request): Promise<Reply> {
     if (step.values.length > 20) throw new ToolError(`The step has ${step.values.length} values; 20 runs at most. Widen the increment or list the values.`);
     if (!new RegExp(`\\{\\s*${step.name}\\b|=\\s*${step.name}\\b|\\b${step.name}\\s*[-+*/)]`, "i").test(netlist)) notes.push(`Nothing in the netlist uses {${step.name}}; every run is the same. Write the value as {${step.name}} on the part.`);
   }
-  if (a.netlist_only === true) return { result: { netlist, step: step ? { name: step.name, values: step.values } : undefined, notes: notes.length ? notes : undefined } };
+  if (a.netlist_only === true) return { result: { netlist, step: step ? { name: step.name, values: step.values } : undefined, estimated: estimated || undefined, notes: notes.length ? notes : undefined } };
+  if (probe && step) throw new ToolError("mode probe runs the schematic once: remove the .step (or pass step on a plain simulate).");
   const limit = Math.max(5, Math.min(120, Number(a.timeout_s) || 40)) * 1000;
   // Monte Carlo: N runs with every R, C and L drawn from its tolerance (sim/sim-analysis.ts, mcp/simulate-advanced.ts)
   if (a.monte_carlo && typeof a.monte_carlo === "object") {
@@ -723,7 +755,8 @@ async function simulate(req: Request): Promise<Reply> {
   else runs.push(await runOne(netlist));
   const run = runs[0]!;
   const problems = run.errors.map((x) => x.trim()).filter((x) => x && !/^(Note:|Using SPARSE|No compatibility mode|Warning: No job)/i.test(x)).slice(0, 10);
-  if (!run.vectors.length || !run.points) throw new ToolError(`ngspice produced no result. ${problems.concat(notes).join(" ").slice(0, 1500) || "Check that the circuit has a ground (net 0 or GND), a source, and a model for every part (the Sim fields of each symbol)."} Pass netlist_only: true to read the netlist that was run.`);
+  if (!run.vectors.length || !run.points) throw new ToolError(`ngspice produced no result. ${problems.concat(notes).join(" ").slice(0, 1500) || "Check that the circuit has a ground (net 0 or GND), a source, and a model for every part (the Sim fields of each symbol)."} ${a.estimate === true ? "" : "estimate: true gives parts with no model an estimated one. "}Pass netlist_only: true to read the netlist that was run.`);
+  if (probe) return probeAnswer(p, a, run, lineOf.trim(), est, estimated, problems.concat(notes));
   const sweep = run.vectors[0]!, rest = run.kind === "op" ? run.vectors : run.vectors.slice(1);
   const missing: string[] = []; let shown: Vector[] = [];
   if (Array.isArray(a.probes) && a.probes.length) for (const pr of a.probes.slice(0, 8)) { const v = findVector(run, String(pr)); if (v && v !== sweep) { if (!shown.includes(v)) shown.push(v); } else missing.push(String(pr)); }
@@ -737,7 +770,7 @@ async function simulate(req: Request): Promise<Reply> {
   const others = rest.filter((v) => !shown.includes(v)).map((v) => v.name);
   const result: any = { analysis: lineOf.trim(), points: run.points, sweep: run.kind === "op" ? undefined : `${sweep.name} ${eng(sweep.re[0]!)} to ${eng(sweep.re[sweep.re.length - 1]!)}`, signals,
     not_found: missing.length ? missing : undefined, other_signals: others.length ? others.slice(0, 60) : undefined, more: others.length > 60 ? others.length - 60 : undefined,
-    warnings: problems.concat(notes).length ? problems.concat(notes).slice(0, 12) : undefined };
+    warnings: problems.concat(notes).length ? problems.concat(notes).slice(0, 12) : undefined, estimated: estimated || undefined };
   const meas = measurements(run.info); if (Object.keys(meas.results).length) result.measurements = meas.results; if (meas.failed.length) result.measurements_failed = meas.failed;
   if (a.fft) {
     const o = typeof a.fft === "object" ? a.fft : {}; const v = o.signal ? findVector(run, String(o.signal)) : shown[0];
@@ -765,6 +798,33 @@ async function simulate(req: Request): Promise<Reply> {
   }
   const svg = a.plot === false ? null : plotOf(plotRun, shownPlot, `${p.name}: ${lineOf.trim()}${step ? ` (step ${step.name})` : ""}`);
   return svg ? { result, svg } : { result };
+}
+
+/**
+ * simulate mode "probe": the current in every wire segment of a net on a sheet, at one point of the run
+ * (eeschema/sim/sim_probe.cpp on the schematic engine: the pins' currents from ngspice's vectors, Kirchhoff's law
+ * over the net's wires, loops split by length).
+ */
+async function probeAnswer(p: Project, a: any, run: SimRun, analysis: string, est: Awaited<ReturnType<typeof estimateModels>> | null, estimated: Record<string, unknown> | null, warnings: string[]): Promise<Reply> {
+  if (run.kind !== "op" && run.kind !== "tran" && run.kind !== "dc") throw new ToolError("mode probe reads currents of an .op, .tran or .dc run; an AC sweep's currents are complex.");
+  if (!nodeSchEngineAvailable()) throw new ToolError("mode probe needs the schematic engine, which this server does not have.");
+  let proj = est ? est.proj : null;
+  if (!proj) { const pf = await engineProjectFiles(p); if (!pf.root) throw new ToolError("The project has no root schematic for the engine."); proj = { root: pf.root, files: pf.files }; }
+  const at = vectorsAt(run, typeof a.at === "number" ? a.at : undefined);
+  const r: any = await nodeSchEngineSim(proj, { op: "wire_currents", sheet: typeof a.sheet === "string" ? a.sheet : "", net: typeof a.net === "string" && a.net ? a.net : undefined,
+    vectors: at.values, estimate: a.estimate === true, datasheets: est ? est.facts : {} });
+  if (!r || typeof r.error === "string") throw new ToolError(`The wire currents could not be worked out: ${r ? r.error : "no engine"}.`);
+  const segs: any[] = Array.isArray(r.segments) ? r.segments : [];
+  const LIMIT = 300;
+  const segments = segs.slice(0, LIMIT).map((x) => ({ wire: x.uuid, net: x.net, start: x.start, end: x.end, current: eng(x.current, "A"), current_a: x.current, dir: x.dir }));
+  const nets: Record<string, unknown> = {};
+  for (const [n, v] of Object.entries((r.nets || {}) as Record<string, any>)) {
+    const mine = segs.filter((x) => x.net === n); const peak = mine.reduce((m, x) => Math.max(m, x.current), 0);
+    nets[n] = { segments: mine.length, peak: eng(peak, "A"), off_sheet: eng(v.off_sheet || 0, "A"), unknown_pins: v.unknown_pins && v.unknown_pins.length ? v.unknown_pins : undefined, residual: v.residual > 1e-12 ? eng(v.residual, "A") : undefined };
+  }
+  return { result: { analysis, mode: "probe", at: at.at, sheet: a.sheet || "/", net: a.net || undefined, segments, more_segments: segs.length > LIMIT ? segs.length - LIMIT : undefined, nets, pin_currents: Object.keys(r.pins || {}).length,
+    estimated: estimated || undefined, warnings: warnings.length ? warnings.slice(0, 12) : undefined,
+    note: "current is |I| in the wire piece from start to end (mm, Y down); dir 1 flows start to end, -1 end to start. Pins with no current from ngspice (unknown_pins) and the net's labels, power symbols and sheet pins take what the other pins do not balance; loops split as wires of equal resistance per length would." } };
 }
 
 /**
