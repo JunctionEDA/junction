@@ -24,6 +24,8 @@ struct Release {
     published: String, // ISO date
     page: String,      // the release's page on GitHub
     assets: Vec<(String, String)>, // (file name, download address)
+    /// (file name, size, SHA-256 hex) as GitHub reports them; a file without a digest is not offered as an update
+    digests: Vec<(String, u64, String)>,
 }
 
 struct Cached {
@@ -71,11 +73,20 @@ async fn latest_release(state: &AppState) -> Option<Release> {
             .iter()
             .filter_map(|a| Some((a["name"].as_str()?.to_string(), a["browser_download_url"].as_str()?.to_string())))
             .collect();
+        let digests: Vec<(String, u64, String)> = v["assets"]
+            .as_array()?
+            .iter()
+            .filter_map(|a| {
+                let sha = a["digest"].as_str()?.strip_prefix("sha256:")?;
+                (sha.len() == 64 && sha.bytes().all(|c| c.is_ascii_hexdigit())).then(|| (a["name"].as_str().unwrap_or_default().to_string(), a["size"].as_u64().unwrap_or(0), sha.to_ascii_lowercase()))
+            })
+            .collect();
         Some(Release {
             tag: v["tag_name"].as_str()?.to_string(),
             published: v["published_at"].as_str().unwrap_or_default().to_string(),
             page: v["html_url"].as_str().unwrap_or_default().to_string(),
             assets,
+            digests,
         })
     }
     .await;
@@ -131,6 +142,63 @@ pub async fn latest(
     ([(header::CACHE_CONTROL, "public, max-age=300")], axum::Json(body)).into_response()
 }
 
+/// GET /api/desktop/update?platform=macos|windows|linux: the newest release's file for one platform, for the desktop's
+/// automatic update (kicad/desktop_update.cpp).  `{manifest, signature}`: `manifest` is JSON text naming the version,
+/// the file, its address, size and SHA-256 (GitHub's digest of the release asset), and `signature` is base64 Ed25519
+/// over "junction-desktop-update\n" + that text under ENGINE_SIGNING_KEY, the key engine bundles are signed with
+/// (junction-engine-host verify-update checks it, tools/engine-host/src/update.rs).  The prefix keeps an update
+/// manifest from ever passing for an engine bundle's.  404 when there is nothing to offer; DESKTOP_UPDATES_PAUSED=1
+/// stops offering (the desktop then only shows its notice).
+pub async fn update(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let none = |code: axum::http::StatusCode, msg: &'static str| (code, [(header::CACHE_CONTROL, "no-store")], msg).into_response();
+    if std::env::var("DESKTOP_UPDATES_PAUSED").as_deref() == Ok("1") {
+        return none(axum::http::StatusCode::NOT_FOUND, "desktop updates are paused");
+    }
+    let Ok(key) = std::env::var("ENGINE_SIGNING_KEY") else {
+        return none(axum::http::StatusCode::NOT_FOUND, "this server does not sign desktop updates");
+    };
+    let platform = q.get("platform").map(|p| p.to_ascii_lowercase()).unwrap_or_default();
+    let Some(sfx) = suffix(&platform) else {
+        return none(axum::http::StatusCode::BAD_REQUEST, "unknown platform");
+    };
+    let Some(r) = latest_release(&state).await else {
+        return none(axum::http::StatusCode::SERVICE_UNAVAILABLE, "release info unavailable");
+    };
+    match update_offer(&r, &platform, sfx, &key) {
+        Some(body) => ([(header::CACHE_CONTROL, "public, max-age=300")], axum::Json(body)).into_response(),
+        None => none(axum::http::StatusCode::NOT_FOUND, "the newest release has no signed file for this platform"),
+    }
+}
+
+/// The text signed for a desktop update is this prefix followed by the manifest.
+pub const UPDATE_DOMAIN: &str = "junction-desktop-update\n";
+
+fn update_offer(r: &Release, platform: &str, sfx: &str, key: &str) -> Option<serde_json::Value> {
+    let (file, size, sha) = r.digests.iter().find(|(name, size, _)| name.starts_with("Junction-") && name.ends_with(sfx) && *size > 0)?;
+    let url = pick(&r.assets, sfx)?;
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let manifest = serde_json::json!({
+        "format": 1,
+        "kind": "desktop-update",
+        "version": version_of(&r.tag),
+        "platform": platform,
+        "file": file,
+        "url": url,
+        "size": size,
+        "sha256": sha,
+        "released": r.published,
+        "notes": r.page,
+    });
+    let text = manifest.to_string();
+    let signature = crate::engine_bundle::sign(format!("{UPDATE_DOMAIN}{text}").as_bytes(), key)?;
+    Some(serde_json::json!({ "manifest": text, "signature": signature }))
+}
+
 /// "v2.2.0" -> "2.2.0".
 fn version_of(tag: &str) -> &str {
     tag.strip_prefix('v').or_else(|| tag.strip_prefix('V')).unwrap_or(tag)
@@ -155,6 +223,33 @@ mod tests {
         assert_eq!(pick(&assets, suffix("windows").unwrap()).unwrap(), "https://example.test/Junction-2.1.4-windows-x64.exe");
         assert_eq!(pick(&assets, suffix("linux").unwrap()).unwrap(), "https://example.test/Junction-2.1.4-linux-x64.tar.gz");
         assert!(suffix("amiga").is_none());
+    }
+
+    #[test]
+    fn signs_an_update_offer() {
+        use base64::Engine as _;
+        use ed25519_dalek::{Signature, SigningKey, Verifier};
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let sk = SigningKey::from_bytes(&[3u8; 32]);
+        let sha = "ab".repeat(32);
+        let r = Release {
+            tag: "v9.9.9".into(),
+            published: "2026-12-26T00:00:00Z".into(),
+            page: "https://github.com/x/releases/tag/v9.9.9".into(),
+            assets: vec![("Junction-9.9.9-macos.dmg".into(), "https://example.test/Junction-9.9.9-macos.dmg".into())],
+            digests: vec![("Junction-9.9.9-macos.dmg".into(), 42, sha.clone())],
+        };
+        let body = update_offer(&r, "macos", suffix("macos").unwrap(), &b64.encode(sk.to_bytes())).unwrap();
+        let text = body["manifest"].as_str().unwrap();
+        let m: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(m["version"], "9.9.9");
+        assert_eq!(m["kind"], "desktop-update");
+        assert_eq!(m["sha256"], sha);
+        assert_eq!(m["size"], 42);
+        let sig = Signature::from_slice(&b64.decode(body["signature"].as_str().unwrap()).unwrap()).unwrap();
+        assert!(sk.verifying_key().verify(format!("{UPDATE_DOMAIN}{text}").as_bytes(), &sig).is_ok());
+        assert!(sk.verifying_key().verify(text.as_bytes(), &sig).is_err(), "the bare manifest is not what is signed");
+        assert!(update_offer(&r, "windows", suffix("windows").unwrap(), &b64.encode(sk.to_bytes())).is_none());
     }
 
     #[test]

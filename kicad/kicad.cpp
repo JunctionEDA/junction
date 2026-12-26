@@ -60,6 +60,7 @@
 #include <cstdlib>
 
 #include "pgm_kicad.h"
+#include "desktop_update.h"
 #include "kicad_manager_frame.h"
 #include "mergetool_frame.h"
 
@@ -534,11 +535,24 @@ void PGM_KICAD::OnPgmExit()
     DestroyMdwFramework();
     m_api_server.reset();
 
+    bool installUpdates = false;
+
     if( m_settings_manager && m_settings_manager->IsOK() )
     {
         SaveCommonSettings();
         m_settings_manager->Save();
+
+        if( KICAD_SETTINGS* cfg = m_settings_manager->GetAppSettings<KICAD_SETTINGS>( "kicad" ) )
+            installUpdates = cfg->m_KiCadUpdateCheck && cfg->m_KiCadInstallUpdates;
     }
+
+#ifdef KICAD_UPDATE_CHECK
+    // A release downloaded by the update check goes in place once this process has ended
+    // (kicad/desktop_update.cpp)
+    DESKTOP_UPDATE::InstallOnExit( installUpdates );
+#else
+    wxUnusedVar( installUpdates );
+#endif
 
     // Destroy PGM_KICAD earlier than wxApp and static destruction would
     Destroy();

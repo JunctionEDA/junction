@@ -74,6 +74,7 @@ public:
     wxString m_PcmLastSelectedRepoId;
 
     bool     m_KiCadUpdateCheck;
+    bool     m_KiCadInstallUpdates;   ///< download newer releases and install them when Junction quits
     wxString m_lastUpdateCheckTime;
     wxString m_lastReceivedUpdate;
 

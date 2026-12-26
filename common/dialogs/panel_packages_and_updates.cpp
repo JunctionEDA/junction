@@ -50,6 +50,19 @@ PANEL_PACKAGES_AND_UPDATES::PANEL_PACKAGES_AND_UPDATES( wxWindow* parent ) :
             break;
     }
 
+    m_cbInstallUpdates = new wxCheckBox( m_cbKicadUpdate->GetParent(), wxID_ANY,
+                                         _( "Download updates in the background and install them when Junction "
+                                            "quits" ) );
+    sizer->Insert( at + 1, m_cbInstallUpdates, 0, wxBOTTOM | wxLEFT, 5 );
+    at++;
+
+    m_cbKicadUpdate->Bind( wxEVT_CHECKBOX,
+                           [this]( wxCommandEvent& aEvent )
+                           {
+                               m_cbInstallUpdates->Enable( m_cbKicadUpdate->GetValue() );
+                               aEvent.Skip();
+                           } );
+
     m_cbNewerEngines = new wxCheckBox( m_cbKicadUpdate->GetParent(), wxID_ANY,
                                        _( "Use newer engines from junctioneda.com (checks and zone fills get fixes "
                                           "without a reinstall)" ) );
@@ -72,6 +85,7 @@ PANEL_PACKAGES_AND_UPDATES::PANEL_PACKAGES_AND_UPDATES( wxWindow* parent ) :
 
 #ifndef KICAD_UPDATE_CHECK
     m_cbKicadUpdate->Hide();
+    m_cbInstallUpdates->Hide();
 
     // the crash reports checkbox keeps the General section
 #endif
@@ -83,6 +97,8 @@ bool PANEL_PACKAGES_AND_UPDATES::TransferDataToWindow()
     if( KICAD_SETTINGS* cfg = GetAppSettings<KICAD_SETTINGS>( "kicad" ) )
     {
         m_cbKicadUpdate->SetValue( cfg->m_KiCadUpdateCheck );
+        m_cbInstallUpdates->SetValue( cfg->m_KiCadInstallUpdates );
+        m_cbInstallUpdates->Enable( cfg->m_KiCadUpdateCheck );
         m_cbPcmUpdate->SetValue( cfg->m_PcmUpdateCheck );
         m_libAutoAdd->SetValue( cfg->m_PcmLibAutoAdd );
         m_libAutoRemove->SetValue( cfg->m_PcmLibAutoRemove );
@@ -110,6 +126,7 @@ bool PANEL_PACKAGES_AND_UPDATES::TransferDataFromWindow()
     if( KICAD_SETTINGS* cfg = GetAppSettings<KICAD_SETTINGS>( "kicad" ) )
     {
         cfg->m_KiCadUpdateCheck = m_cbKicadUpdate->GetValue();
+        cfg->m_KiCadInstallUpdates = m_cbInstallUpdates->GetValue();
         cfg->m_PcmUpdateCheck = m_cbPcmUpdate->GetValue();
         cfg->m_PcmLibAutoAdd = m_libAutoAdd->GetValue();
         cfg->m_PcmLibAutoRemove = m_libAutoRemove->GetValue();

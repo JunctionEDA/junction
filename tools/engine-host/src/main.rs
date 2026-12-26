@@ -10,6 +10,8 @@
 //!   junction-engine-host manifest <dir> --version <name> [--built <ISO time>]
 //!   junction-engine-host sign <dir> --key-file <file>      (or JX_ENGINE_SIGNING_KEY)
 //!   junction-engine-host keygen
+//!   junction-engine-host verify-update <dir> [--platform macos|windows|linux]
+//!       Checks a downloaded desktop release (update.rs): update.json, update.sig and the file they name.
 //!
 //! The engine never sees the computer's disk.  Its files live in memory (vfs.rs); the host copies files in
 //! (fs_put / fs_import) only from folders named with --allow-read, and copies results out (fs_export) only into
@@ -18,6 +20,7 @@
 
 mod asmconst;
 mod bundle;
+mod update;
 mod emhost;
 mod vfs;
 
@@ -46,11 +49,12 @@ struct Opts {
     version: Option<String>,
     built: Option<String>,
     key_file: Option<PathBuf>,
+    platform: Option<String>,
     positional: Vec<String>,
 }
 
 fn parse(args: &[String]) -> Result<Opts> {
-    let mut o = Opts { module: None, js: None, bundle: None, engine: "board".into(), bundled: false, abi: None, sch_abi: None, allow_read: vec![], allow_write: vec![], cache: None, verbose: false, trust: vec![], memory_mb: 3584, version: None, built: None, key_file: None, positional: vec![] };
+    let mut o = Opts { module: None, js: None, bundle: None, engine: "board".into(), bundled: false, abi: None, sch_abi: None, allow_read: vec![], allow_write: vec![], cache: None, verbose: false, trust: vec![], memory_mb: 3584, version: None, built: None, key_file: None, platform: None, positional: vec![] };
     let mut i = 0;
     let val = |i: &mut usize| -> Result<String> {
         *i += 1;
@@ -74,6 +78,7 @@ fn parse(args: &[String]) -> Result<Opts> {
             "--version" => o.version = Some(val(&mut i)?),
             "--built" => o.built = Some(val(&mut i)?),
             "--key-file" => o.key_file = Some(val(&mut i)?.into()),
+            "--platform" => o.platform = Some(val(&mut i)?),
             x if x.starts_with("--") => bail!("unknown option {x}"),
             x => o.positional.push(x.to_string()),
         }
@@ -605,13 +610,25 @@ fn main() {
                 println!("{}", json!({ "ok": true, "public": public }));
                 Ok(())
             }
+            "verify-update" => {
+                let dir = PathBuf::from(o.positional.get(1).ok_or_else(|| anyhow!("verify-update <dir>"))?);
+                let keys: Vec<String> = bundle::built_in_keys().into_iter().chain(o.trust.iter().cloned()).collect();
+                match update::verify(&dir, &keys, o.platform.as_deref()) {
+                    Ok(m) => println!("{}", json!({ "ok": true, "version": m.version, "file": m.file })),
+                    Err(e) => {
+                        println!("{}", json!({ "ok": false, "error": format!("{e:#}") }));
+                        std::process::exit(1);
+                    }
+                }
+                Ok(())
+            }
             "keygen" => {
                 let (secret, public) = bundle::keygen();
                 println!("{}", json!({ "secret": secret, "public": public }));
                 Ok(())
             }
             _ => {
-                eprintln!("usage: junction-engine-host run|verify|selftest|manifest|sign|keygen ... (see the top of src/main.rs)");
+                eprintln!("usage: junction-engine-host run|verify|verify-update|selftest|manifest|sign|keygen ... (see the top of src/main.rs)");
                 std::process::exit(2);
             }
         }

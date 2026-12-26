@@ -52,6 +52,7 @@ set( KICAD_SRCS
     project_tree_item.cpp
     project_tree_traverser.cpp
     update_manager.cpp
+    desktop_update.cpp
     toolbars_kicad_manager.cpp
     tools/kicad_manager_actions.cpp
     tools/kicad_manager_control.cpp

@@ -19,7 +19,9 @@
  */
 
 #include <update_manager.h>
+#include "desktop_update.h"
 #include <pgm_base.h>
+#include <kidialog.h>
 
 #include <string>
 #include <sstream>
@@ -246,6 +248,9 @@ void UPDATE_MANAGER::CheckForUpdate( wxWindow* aNoticeParent )
 
         KICAD_SETTINGS* settings = GetAppSettings<KICAD_SETTINGS>( "kicad" );
 
+        // what an earlier install left behind (or the staged release, once it is installed)
+        DESKTOP_UPDATE::Tidy();
+
         int responseCode = PostRequest( aUrl, std::string(), &update_json_stream, reporter.get(),
                                         20480 );
 
@@ -259,39 +264,87 @@ void UPDATE_MANAGER::CheckForUpdate( wxWindow* aNoticeParent )
             {
                 update_json_stream >> update_json;
                 response = update_json.get<UPDATE_RESPONSE>();
-
-                // Only a later release is offered, and one the person skipped is not offered again.
-                if( IsNewerVersion( response.version, KICAD_COLLAB_PRODUCT_VERSION )
-                    && response.version != settings->m_lastReceivedUpdate && !Pgm().m_Quitting )
-                {
-                    aNoticeParent->CallAfter(
-                            [aNoticeParent, response]()
-                            {
-                                if( Pgm().m_Quitting )
-                                    return;
-
-                                auto notice = new DIALOG_UPDATE_NOTICE( aNoticeParent,
-                                                                        response.version,
-                                                                        response.details_url,
-                                                                        response.downloads_url );
-
-                                int retCode = notice->ShowModal();
-
-                                if( retCode != wxID_RETRY )
-                                {
-                                    // basically saving the last received update prevents us from
-                                    // prompting again
-                                    if( KICAD_SETTINGS* cfg = GetAppSettings<KICAD_SETTINGS>( "kicad" ) )
-                                        cfg->m_lastReceivedUpdate = response.version;
-                                }
-                            } );
-                }
             }
             catch( const std::exception& e )
             {
                 // A bad answer is not the person's problem: no error dialog, try again next start.
                 wxLogTrace( wxS( "KICAD_UPDATE" ), wxS( "Unable to parse update response: %s" ),
                             e.what() );
+                response.version.clear();
+            }
+
+            bool newer = !response.version.IsEmpty()
+                         && IsNewerVersion( response.version, DESKTOP_UPDATE::CurrentVersion() );
+            bool seen = response.version == settings->m_lastReceivedUpdate;
+            std::optional<wxString> staged = DESKTOP_UPDATE::StagedVersion();
+            bool ready = staged && *staged == response.version;
+
+            // Download and check it in the background; it installs when Junction quits.  A version the
+            // person skipped on the notice is not fetched (one that is already here still installs).
+            if( newer && !ready && !seen && settings->m_KiCadInstallUpdates && !Pgm().m_Quitting )
+            {
+                wxString why;
+                reporter->Report( wxString::Format( _( "Downloading Junction %s" ), response.version ) );
+                ready = DESKTOP_UPDATE::Stage( response.version, reporter.get(), &why );
+
+                if( !ready )
+                    wxLogTrace( wxS( "KICAD_UPDATE" ), wxS( "Automatic update not ready: %s" ), why );
+            }
+
+            // Only a later release is offered, and one the person skipped is not offered again.
+            if( newer && !seen && !Pgm().m_Quitting )
+            {
+                aNoticeParent->CallAfter(
+                        [aNoticeParent, response, ready]()
+                        {
+                            if( Pgm().m_Quitting )
+                                return;
+
+                            if( ready )
+                            {
+                                KIDIALOG dlg( aNoticeParent,
+                                              wxString::Format( _( "Junction %s is ready to install." ),
+                                                                response.version ),
+                                              _( "Junction Update" ), wxOK | wxCANCEL | wxICON_INFORMATION );
+                                dlg.SetExtendedMessage( wxString::Format(
+                                        _( "You have %s.  The update installs when you quit Junction, or "
+                                           "now if you restart." ),
+                                        DESKTOP_UPDATE::CurrentVersion() ) );
+                                dlg.SetOKCancelLabels( _( "Restart Now" ), _( "Later" ) );
+
+                                int ret = dlg.ShowModal();
+
+                                // the question is asked once per version; Later still installs on quit
+                                if( KICAD_SETTINGS* cfg = GetAppSettings<KICAD_SETTINGS>( "kicad" ) )
+                                    cfg->m_lastReceivedUpdate = response.version;
+
+                                if( ret == wxID_OK )
+                                {
+                                    DESKTOP_UPDATE::SetRelaunch( true );
+
+                                    // unsaved work is asked about as on any quit; a cancelled quit cancels
+                                    // the restart (the update still installs on the next quit)
+                                    if( !aNoticeParent->Close( false ) )
+                                        DESKTOP_UPDATE::SetRelaunch( false );
+                                }
+
+                                return;
+                            }
+
+                            auto notice = new DIALOG_UPDATE_NOTICE( aNoticeParent, response.version,
+                                                                    response.details_url,
+                                                                    response.downloads_url );
+
+                            int retCode = notice->ShowModal();
+
+                            if( retCode != wxID_RETRY )
+                            {
+                                // basically saving the last received update prevents us from
+                                // prompting again
+                                if( KICAD_SETTINGS* cfg = GetAppSettings<KICAD_SETTINGS>( "kicad" ) )
+                                    cfg->m_lastReceivedUpdate = response.version;
+                            }
+                        } );
             }
         }
 

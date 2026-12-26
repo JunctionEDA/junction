@@ -90,6 +90,10 @@ public:
     /// Marks a freshly checked bundle folder as the one to use.
     static bool Install( const wxString& aStagingDir, const BUNDLE& aBundle, wxString* aError );
 
+    /// Runs a program and waits for it, its output going to aLog; safe off the main thread.  The exit code, or -1
+    /// when it could not be started.
+    static long RunAndWait( const std::vector<wxString>& aArgv, const wxString& aLog );
+
     static nlohmann::json ReadState();
     static void           WriteState( const nlohmann::json& aState );
 };

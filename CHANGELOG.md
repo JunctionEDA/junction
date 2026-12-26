@@ -4,6 +4,19 @@ Releases of Junction, which was called KiCad Collaborative up to 1.0.9. The
 version here is the product version (`packaging/VERSION`), not the KiCad
 version it is based on.
 
+## 2.4.5 (unreleased)
+
+### Desktop
+- Automatic updates: when a newer release is out, Junction downloads it in the
+  background, checks it (a signature from junctioneda.com over the file's size
+  and SHA-256, checked against a key built into the app) and installs it when
+  you quit. **Restart Now** installs it straight away and opens Junction again.
+  macOS replaces Junction.app, Windows runs the installer silently (after the
+  administrator prompt), Linux replaces the tarball's `usr` folder. Turn it off
+  in Preferences > Packages and Updates. Installs that cannot replace
+  themselves (run from the disk image, a folder this account cannot change,
+  a self-built copy) keep the "new version" notice.
+
 ## 2.4.4 (2026-12-20)
 
 A fix for first-run library setup on computers that already have KiCad.

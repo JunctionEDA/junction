@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-30",
+    "date": "2026-12-30",
+    "items": [
+      { "title": "The desktop app updates itself", "summary": "When a new release is out, the desktop app downloads it in the background, checks its signature, and installs it when you quit. Restart Now installs it straight away and opens Junction again. Works on macOS, Windows and Linux, and can be turned off in Preferences > Packages and Updates. From desktop 2.4.5.", "doc": "reference/desktop-updates" }
+    ]
+  },
+  {
     "id": "2026-12-27",
     "date": "2026-12-27",
     "items": [

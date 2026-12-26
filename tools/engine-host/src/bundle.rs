@@ -17,7 +17,7 @@ use std::path::Path;
 /// keeps the engine it was installed with.  JX_ENGINE_PUBLIC_KEY at build time adds one (cargo passes it through).
 pub const TRUSTED_KEYS: &[&str] = &[];
 
-fn built_in_keys() -> Vec<String> {
+pub fn built_in_keys() -> Vec<String> {
     let mut k: Vec<String> = TRUSTED_KEYS.iter().map(|s| s.to_string()).collect();
     if let Some(extra) = option_env!("JX_ENGINE_PUBLIC_KEY") {
         k.extend(extra.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
