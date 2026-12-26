@@ -1136,7 +1136,23 @@ void PANEL_POINT_PROBE::showProbe()
     if( answer.is_object() && answer.contains( "profile" ) )
         m_plot->Set( answer["profile"] );
     else
-        m_plot->Clear( shown ? _( "No profile along a path at this point" ) : _( "No profile" ) );
+    {
+        wxString why = shown ? _( "No profile along a path at this point" ) : _( "No profile" );
+
+        if( answer.is_object() && answer.contains( "notes" ) && answer["notes"].is_array() )
+        {
+            for( const json& n : answer["notes"] )
+            {
+                if( n.is_string() && n.get<std::string>().rfind( "No profile", 0 ) == 0 )
+                {
+                    why = wxString::FromUTF8( n.get<std::string>() );
+                    break;
+                }
+            }
+        }
+
+        m_plot->Clear( why );
+    }
 }
 
 

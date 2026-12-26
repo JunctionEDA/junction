@@ -1479,6 +1479,14 @@ json PointProbe( const PHYSICS& m, const json& rq, const THERMAL_OPTIONS_READER&
                 voltsEstimated = true;
                 voltsNote = "the nominal voltage the net's name says";
             }
+            else
+            {
+                voltsFrom = "assumed";
+                voltsEstimated = true;
+                voltsNote = "the rail's voltage is not known (no regulator output, divider or name gives it): the "
+                            "solve uses 3.3 V, so read the drop and current, not the voltage";
+                assumed.push_back( net + " has no known voltage; 3.3 V is assumed for its DC solve." );
+            }
         }
     }
 
@@ -1815,6 +1823,16 @@ json PointProbe( const PHYSICS& m, const json& rq, const THERMAL_OPTIONS_READER&
             values.Add( "dc", "limit", R3( limit ), "A", "computed", false,
                         hit.type == "via" ? "IPC-2221 on the barrel's copper, 10 K rise"
                                           : "IPC-2221 for a 10 K rise (the curve IPC-2152 refines)" );
+
+            if( dj["over"].get<bool>() )
+            {
+                std::string what = hit.type == "via" ? "this via" : hit.type == "zone" ? "this pour" : "this track";
+                values.Add( "dc", "over the limit", R3( amps / limit * 100 ), "%", "computed", false,
+                            what + " carries " + Num( amps, 3 ) + " A against " + Num( limit, 3 )
+                                    + " A for a 10 K rise: widen it, add vias or copper" );
+                notes.push_back( "Over the current limit: " + what + " carries " + Num( amps, 3 ) + " A, the limit for a "
+                                 "10 K rise is " + Num( limit, 3 ) + " A." );
+            }
         }
 
         if( std::isfinite( tHere ) )
@@ -2208,9 +2226,15 @@ json PointProbe( const PHYSICS& m, const json& rq, const THERMAL_OPTIONS_READER&
     }
     else if( wantProfile && ( ir || ( wantSi && topo ) ) && !pathFound )
     {
-        notes.push_back( "The net's copper could not be followed track by track from its "
+        notes.push_back( "No profile: the net's copper could not be followed track by track from its "
                          + std::string( ir ? "source" : "driver" )
-                         + " to the point (a pour joins them, or it is not routed), so there is no profile." );
+                         + " to the point (a pour or plane joins them, or it is not routed)." );
+    }
+    else if( wantProfile && !pathFound && !net.empty() )
+    {
+        notes.push_back( std::string( "No profile: " )
+                         + ( wantSi ? "the net has no driver to start a path from (no output pin on it)."
+                                    : "the net has no source to start a path from (no regulator output or connector)." ) );
     }
 
     // ---- every state the net can be in (driven high/low, released, pulled, floating, contention, analog range)

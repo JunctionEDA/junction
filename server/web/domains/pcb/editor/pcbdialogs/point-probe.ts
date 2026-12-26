@@ -283,7 +283,7 @@ function render(): void {
     const m = plotModel(a.profile);
     const notes = [...(a.assumed || []).map((s) => `Assumed: ${s}`), ...(a.notes || [])];
     const right = h("div", { class: "pp-right" },
-      m ? profilePlot(m, Math.max(260, el.clientWidth - 460), a.profile && a.profile.path) : h("p", { class: "pp-msg" }, "No profile along a path for this point."),
+      m ? profilePlot(m, Math.max(260, el.clientWidth - 460), a.profile && a.profile.path) : h("p", { class: "pp-msg" }, (a.notes || []).find((n) => /^No profile/.test(n)) || "No profile along a path for this point."),
       notes.length ? h("div", { class: "pp-notes" }, ...notes.map((n) => h("div", null, n))) : null,
       pinsTable());
     main = h("div", { class: "pp-main" }, h("div", { class: "pp-rows" }, rowsTable(a.values)), right);
