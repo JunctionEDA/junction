@@ -4,6 +4,8 @@
 // settings the renderer and the ERC honour, and the preferences applied when a document opens.
 import { openBomLegacy } from "./bom-legacy";
 import { openSimulator } from "../sim/frame";
+import { installSimLive } from "../sim/live";
+import { showPane } from "../editor/panes";
 import { openEditSymbolsLibId } from "./edit-libid";
 import { openUpdateFromPcb } from "./update-from-pcb";
 import { state as appState } from "../editor/appstore";
@@ -139,8 +141,10 @@ export function installDialogs(HANDLERS: Record<string, Handler>): void {
     updateSymbols: needDoc(() => openChangeSymbols("update"), true), updateSymbol: needDoc(() => openChangeSymbols("update"), true),
     toggleGridOverrides: (() => { const on = toggleGridOverrides(); toast(on ? "Grid overrides on" : "Grid overrides off"); }) as Handler,
     openPreferences: (() => openPreferences()) as Handler,
-    // SCH_EDITOR_CONTROL::Simulate: Inspect > Simulator (sim/frame.ts)
-    showSimulator: needDoc(() => { void openSimulator(); }, true),
+    // Inspect > Simulate: the Simulation pane and the schematic's probing mode (sim/live); the classic
+    // SCH_EDITOR_CONTROL::Simulate window (sim/frame.ts) is Inspect > Classic Simulator...
+    showSimulator: needDoc(() => { showPane("sim"); }, true),
+    classicSimulator: needDoc(() => { void openSimulator(); }, true),
     // SCH_EDITOR_CONTROL::CrossProbeToPcb / PCB_SELECTION_TOOL::CrossProbeToSch: the selection to the project's other editor (editor/crossprobe.ts)
     selectOnPCB: needDoc(() => sendSelection(true), true),
     selectOnSchematic: (() => { if (E.kdoc && !isSch()) sendSelection(true); }) as Handler,
@@ -155,7 +159,7 @@ export function installDialogs(HANDLERS: Record<string, Handler>): void {
     gridProperties: (() => openPreferences(GRID_PAGE[editorId()])) as Handler,
     gridFast1: (() => { fastGrid(1); }) as Handler, gridFast2: (() => { fastGrid(2); }) as Handler, gridFastCycle: (() => { fastGrid("cycle"); }) as Handler,
   });
-  installGroups(); wrapErc(); installSchItemDialogs(); installSimModel();
+  installGroups(); wrapErc(); installSchItemDialogs(); installSimModel(); installSimLive();
   // the canvas side of a selected ERC marker (SCH_INSPECTION_TOOL::CrossProbe): gestures.ts / index.ts ask here
   Object.assign((E as unknown as { hooks: Record<string, unknown> }).hooks, {
     ercSelectMarker: (m: ErcViolation | null) => { selectMarker(m); if (m) ercCrossProbe(m, false); },

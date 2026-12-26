@@ -86,7 +86,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 // How each pane shares the dock's height until it is resized (was `.kpane[data-pane=…] { flex: … }`).  The Selection
 // Filter keeps its natural height (a fixed grid of check boxes, as in KiCad): it never takes a share or a sash, and
 // only shrinks (scrolling its grid) when the window is too short for everything.
-const PANE_FLEX: Record<string, string> = { "chat+history": "flex-[2.4_1_0]", chat: "flex-[4_1_0]", libtree: "flex-[2_1_0]", props: "flex-[2_1_0]", history: "flex-[1.4_1_0]", appearance: "flex-[3_1_0]" };
+const PANE_FLEX: Record<string, string> = { sim: "flex-[3_1_0]", "chat+history": "flex-[2.4_1_0]", chat: "flex-[4_1_0]", libtree: "flex-[2_1_0]", props: "flex-[2_1_0]", history: "flex-[1.4_1_0]", appearance: "flex-[3_1_0]" };
 const FIXED = new Set(["filter"]);
 // The least a sash may leave a pane: room for its caption, tabs and fixed footer plus a few rows of its list,
 // so the fixed parts (Appearance's presets row, the chat composer) are never squeezed out of it.
@@ -184,6 +184,8 @@ function paneBody(name: string): { body: ReactNode; footer?: ReactNode } | null 
     case "constraints": return { body: <ConstraintsPane /> };
     case "libtree": return { body: <LibrariesPane /> };
     case "designblocks": return { body: <DesignBlocksPane /> };
+    // Inspect > Simulate: the editor's own DOM (web/domains/pcb/sim/live) mounts into this host
+    case "sim": return { body: <div id="simLiveHost" className="flex-auto min-h-0 flex flex-col [&>*]:flex-auto" /> };
     default: return null;
   }
 }
