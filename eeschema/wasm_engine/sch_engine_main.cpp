@@ -578,6 +578,8 @@ json simRequest( const json& aRequest )
 
     if( pro.FileExists() )
         manager.LoadProject( pro.GetFullPath(), true, true );
+    else if( !manager.IsProjectOpen() )
+        manager.LoadProject( "" ); // kicad-cli's null project (PGM_BASE::InitPgm): without one, loading reads out of bounds
 
     json out;
 
@@ -825,8 +827,8 @@ json simRequest( const json& aRequest )
 
                             if( line->IsWire() )
                             {
-                                if( SCH_CONNECTION* c = line->Connection( sheet ) )
-                                    nets.insert( c->Name() );
+                                if( std::optional<wxString> c = line->GetConnectionName( sheet ) )
+                                    nets.insert( *c );
                             }
                         }
                     }
@@ -1045,6 +1047,9 @@ EMSCRIPTEN_KEEPALIVE const char* jx_job( const char* aRequestJson )
         manager.LoadProject( importProject, true );
     else if( pro.FileExists() && type != "symupgrade" && type != "symsvg" && type != "sch_import" )
         manager.LoadProject( pro.GetFullPath(), true, true );
+
+    if( !manager.IsProjectOpen() )
+        manager.LoadProject( "" ); // kicad-cli's null project (PGM_BASE::InitPgm): without one, loading reads out of bounds
 
     std::unique_ptr<JOB> job;
     JOB_LOG              log;

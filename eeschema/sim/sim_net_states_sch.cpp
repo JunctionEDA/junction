@@ -234,12 +234,13 @@ bool SIM_NET_STATES_SCH::Input( SCHEMATIC& aSch, const wxString& aNet, const jso
             {
                 for( SCH_PIN* pin : symbol->GetPins( &sheet ) )
                 {
-                    SCH_CONNECTION* c = pin->Connection( &sheet );
+                    // GetConnectionName reads either connectivity engine; Connection() is legacy-only
+                    std::optional<wxString> c = pin->GetConnectionName( &sheet );
 
                     if( !c )
                         continue;
 
-                    std::string net = u8( c->Name() );
+                    std::string net = u8( *c );
                     std::string value = u8( symbol->GetValue( &sheet, FOR_NETNAME, variant ) );
                     double      v = NET_STATES::IsGroundName( value ) || NET_STATES::IsGroundName( net )
                                             ? 0
@@ -300,8 +301,8 @@ bool SIM_NET_STATES_SCH::Input( SCHEMATIC& aSch, const wxString& aNet, const jso
                 if( std::any_of( p.pins.begin(), p.pins.end(), [&]( const PIN_AT& x ) { return x.number == num; } ) )
                     continue;
 
-                SCH_CONNECTION* c = pin->Connection( &sheet );
-                p.pins.push_back( { num, u8( pin->GetShownName() ), pin->GetType(), c ? u8( c->Name() ) : "" } );
+                std::optional<wxString> c = pin->GetConnectionName( &sheet );
+                p.pins.push_back( { num, u8( pin->GetShownName() ), pin->GetType(), c ? u8( *c ) : "" } );
             }
         }
     }

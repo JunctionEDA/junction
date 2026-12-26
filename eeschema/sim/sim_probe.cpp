@@ -397,8 +397,9 @@ std::vector<SIM_WIRE_CURRENT> SIM_PROBE::WireCurrents( const SCH_SHEET_PATH& aSh
 
     auto onNet = [&]( const SCH_ITEM* aItem )
     {
-        SCH_CONNECTION* c = aItem->Connection( &aSheet );
-        return c && NetIs( c->Name(), aNet );
+        // GetConnectionName reads either connectivity engine; Connection() is legacy-only
+        std::optional<wxString> c = aItem->GetConnectionName( &aSheet );
+        return c && NetIs( *c, aNet );
     };
 
     for( SCH_ITEM* item : screen->Items() )

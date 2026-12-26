@@ -161,6 +161,27 @@ function test(name, fn) { try { fn(); passed++; console.log("ok   " + name); } c
       }
       assert.match(netlist, /\(net\s+\(code "\d+"\)\s+\(name "VIN"\)/); assert.match(netlist, /\(comp\s+\(ref "R1"\)/);
     });
+    test("the simulator core on a real schematic: wire currents, net states and the estimated LED's nodes", () => {
+      // qa/tests/spice/test_sim_live_schematic.cpp's schematic: V1 -> /VIN -> R1 -> /OUT -> R2 -> GND, R3 -> /LED_A -> D1
+      const dir = path.join(__dirname, "..", "..", "..", "qa", "data", "eeschema", "spice_netlists", "sim_live_led");
+      S.FS.mkdirTree("/sim"); S.FS.mkdirTree("/simnopro");
+      for (const n of ["sim_live_led.kicad_sch", "sim_live_led.kicad_pro"]) S.FS.writeFile("/sim/" + n, fs.readFileSync(path.join(dir, n)));
+      S.FS.writeFile("/simnopro/sim_live_led.kicad_sch", fs.readFileSync(path.join(dir, "sim_live_led.kicad_sch")));
+      const sim = (r) => JSON.parse(S.ccall("jx_sim", "string", ["string"], [JSON.stringify(Object.assign({ input: "/sim/sim_live_led.kicad_sch" }, r))]));
+      const w = sim({ op: "wire_currents", sheet: "/", net: "/OUT", pins: { "R1:2": -1e-3, "R2:1": 1e-3 } });
+      assert.equal(w.segments.length, 2, JSON.stringify(w));
+      for (const g of w.segments) assert.ok(Math.abs(g.current - 1e-3) < 1e-9 && g.net === "/OUT", JSON.stringify(g));
+      const all = sim({ op: "wire_currents", sheet: "/" });
+      assert.ok(all.segments.length >= 8 && Object.keys(all.nets).includes("/VIN"), JSON.stringify(all.nets));
+      const st = sim({ op: "net_states", net: "/OUT" });
+      assert.equal(st.error, undefined, JSON.stringify(st)); assert.equal(st.net, "/OUT");
+      const est = sim({ op: "estimate" });
+      const d1 = (est.parts || []).find((p) => p.ref === "D1");
+      assert.ok(d1 && d1.simulated && /^XD1 \/LED_A GND /.test(d1.line), JSON.stringify(d1));
+      // a folder with no .kicad_pro: kicad-cli's null project, not a crash
+      const np = JSON.parse(S.ccall("jx_sim", "string", ["string"], [JSON.stringify({ op: "net_states", input: "/simnopro/sim_live_led.kicad_sch", net: "/OUT" })]));
+      assert.equal(np.error, undefined, JSON.stringify(np));
+    });
     test("Update PCB from Schematic: KiCad's updater brings the pads onto the schematic's nets", () => {
       M.FS.writeFile("/work/update.net", netlist);
       const dry = JSON.parse(M.ccall("jx_netlist", "string", ["string"], [JSON.stringify({ netlist: "/work/update.net", dry_run: true })]));
