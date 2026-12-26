@@ -8162,6 +8162,29 @@ def _thermal3d(self, powers: dict | None = None, rails: dict | None = None, ambi
     return self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
 
 
+def _probe(self, x: float, y: float, layer: str | None = None, item: str | None = None, net: str | None = None,
+           current: float | None = None, analyses: list | None = None, ambient_c: float | None = None, profile: bool = True,
+           auto: bool = True, summary: bool = False, fill: bool = True) -> dict:
+    """One point of the board analysed through the stackup (pcbnew/analysis/point_probe.cpp; Inspect > Analyze Point,
+    or right-click > Analyze Point): (x, y) in mm, Y down, on \`layer\` (default the topmost visible copper with an item
+    under the point), or on the track, arc, via, pad or zone \`item\` (uuid); net= and current= (A) override what the
+    board says.  Returns {"ok", "at", "item", "net", "stackup" (copper_um, z_mm, line, ref planes with h_mm, er, tand,
+    solid_pct), "line" (z0_ohm, zdiff_ohm, er_eff, delay_ps_mm, r_mohm_mm, l_nh_mm, c_pf_mm), "dc" (volts, drop_mv,
+    drop_pct, current_a, density_a_mm2, limit_a, over), "thermal" (temp_c, rise_c), "si" (driver, receivers,
+    length_mm, flight_ps, gaps_crossed), "profile" (s_mm, probe_s_mm, series V / I / T / Z0, path), "values" (the
+    display rows, each with where it came from and whether it is estimated), "assumed", "notes"}.  Currents and powers
+    left out come from the design and its datasheets (auto=False: only what is given).  analyses=["dc", "thermal",
+    "si"] limits what is run; summary=True drops the display rows and keeps the profile's ends only."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="point", x=x, y=y, layer=layer, item=item, net=net, current=current, analyses=analyses, ambient_c=ambient_c,
+                profile=None if profile else False, auto=None if auto else False, summary=summary or None)
+    return self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+
+
 def _power_check(self, max_drop_pct: float = 3.0, heal: bool = True, widths=(1.0, 0.8, 0.6, 0.5), edge_mm: float = 1.0) -> dict:
     """The DC drop of every supply rail (board.ir_drop on each, the copper as it is), and for a rail over
     \`max_drop_pct\` what feeds it badly: its narrow tracks (the solve's current-carrying pieces, widest first that the
@@ -8259,6 +8282,7 @@ def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.pdn_ac = _pdn_ac
     Board.thermal = _thermal
     Board.thermal3d = _thermal3d
+    Board.probe = _probe
     Board.review = _board_review
     Board.plan = _layout_plan
     Board.prepare = _prepare
@@ -13521,7 +13545,7 @@ def install(Board) -> None:
     Board._serving = _serving
     Board._radio = _radio
     Board.settle = _settle
-`;var k=`"""Packing a board tight: how full it is, pulling the outline in round the parts, closing the gaps between clusters,
+`;var v=`"""Packing a board tight: how full it is, pulling the outline in round the parts, closing the gaps between clusters,
 and the decoupling capacitors of a ball grid on the back, under its balls.
 
 The owner's boards (measured from their own designs, /mnt/project-files/layout-style/notaroomba-board-habits.md):
@@ -14104,7 +14128,7 @@ def install(Board) -> None:
     Board.shrink = _shrink
     Board.pack = _pack
     Board.under_caps = _under_caps
-`;var v=`"""A connector's twin pins.
+`;var k=`"""A connector's twin pins.
 
 A USB-C receptacle carries each data line on two pads, interleaved in one row (D- D+ D- D+), so the plug works both
 ways up.  Left to the router, the second twin of a line is reached by whatever way is still free, which is a loop round
@@ -15916,7 +15940,7 @@ def library(symbols: list) -> str:
     return '(kicad_symbol_lib\\n\\t(version 20241209)\\n\\t(generator "kicad_harness")\\n\\t(generator_version "9.0")\\n' + "".join(symbols) + ")\\n"
 `;var p=require("node:fs"),X=globalThis,Y=p.constants;process.binding=e=>{if(e==="constants")return{fs:Y};throw new Error("not available")};for(let e of["WebSocket","fetch","XMLHttpRequest","EventSource","navigator"])try{delete X[e]}catch{}var Q=new(require("node:string_decoder")).StringDecoder("utf8"),S=new Int32Array(new SharedArrayBuffer(4)),i="";function j(){let e=Buffer.alloc(65536);for(;;){let n=i.indexOf(`
 `);if(n>=0){let t=i.slice(0,n);return i=i.slice(n+1),t}let s=0;try{s=p.readSync(0,e,0,e.length,null)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}if(t&&t.code==="EOF")s=0;else throw t}s||process.exit(0),i+=Q.write(e.subarray(0,s))}}function d(e){let n=Buffer.from(JSON.stringify(e)+`
-`,"utf8"),s=0;for(;s<n.length;)try{s+=p.writeSync(1,n,s,n.length-s)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",k],["kicad_harness/twins.py",v],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",E]],Z=`
+`,"utf8"),s=0;for(;s<n.length;)try{s+=p.writeSync(1,n,s,n.length-s)}catch(t){if(t&&t.code==="EAGAIN"){Atomics.wait(S,0,0,4);continue}throw t}}var J=[["kicad_harness/__init__.py",h],["kicad_harness/project.py",c],["kicad_harness/transport.py",u],["kicad_harness/sheet.py",m],["kicad_harness/rules.py",g],["kicad_harness/physics.py",b],["kicad_harness/stackups.py",_],["kicad_harness/craft.py",y],["kicad_harness/seat.py",w],["kicad_harness/pack.py",v],["kicad_harness/twins.py",k],["kicad_harness/parts/__init__.py",x],["kicad_harness/parts/datasheet.py",N],["kicad_harness/parts/footprint.py",q],["kicad_harness/parts/search.py",T],["kicad_harness/parts/symbol.py",E]],Z=`
 import json, sys, traceback
 sys.path.insert(0, "/kh")
 import kicad_harness as kh

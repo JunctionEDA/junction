@@ -529,6 +529,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/board_physics.cpp
     analysis/ir_drop.cpp
     analysis/thermal_map.cpp
+    analysis/point_probe.cpp
     analysis/thermal_fv.cpp
     analysis/thermal_3d.cpp
     analysis/si_check.cpp
@@ -592,6 +593,7 @@ set( PCBNEW_CLASS_SRCS
     analysis/dialog_main_paths.cpp
     analysis/dialog_panelize.cpp
     analysis/dialog_ar_inspect.cpp
+    analysis/panel_point_probe.cpp
     analysis/drc_test_provider_constraint_manager.cpp
     analysis/bga_fanout.cpp
     analysis/hand_route.cpp

@@ -43,6 +43,7 @@
 #include <pcb_edit_frame.h>
 #include "analysis/dialog_inspect_more.h"
 #include "analysis/dialog_ar_inspect.h"
+#include "analysis/panel_point_probe.h"
 #include <analysis/board_analysis_tool.h>
 #include <analysis/route_plans_tool.h>
 #include <3d_viewer/eda_3d_viewer_frame.h>
@@ -427,6 +428,16 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                       .DestroyOnClose( false )
                       .CloseButton( true ) );
 
+    // Junction: Inspect > Analyze Point's results (analysis/panel_point_probe.cpp)
+    m_auimgr.AddPane( new PANEL_POINT_PROBE( this ), EDA_PANE().Name( PANEL_POINT_PROBE::PaneName() )
+                      .Bottom()
+                      .Caption( _( "Point Analysis" ) ).PaneBorder( false )
+                      .MinSize( FromDIP( wxSize( 360, 120 ) ) )
+                      .BestSize( FromDIP( wxSize( 720, 260 ) ) )
+                      .FloatingSize( FromDIP( wxSize( 760, 320 ) ) )
+                      .DestroyOnClose( false )
+                      .CloseButton( true ) );
+
     m_auimgr.AddPane( m_constraintsPanel, EDA_PANE().Name( ConstraintsPaneName() )
                       .Bottom().Layer( 1 )
                       .Caption( _( "Geometric Constraints" ) ).PaneBorder( false )
@@ -462,6 +473,7 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     m_auimgr.GetPane( PropertiesPaneName() ).Show( GetPcbNewSettings()->m_AuiPanels.show_properties );
     m_auimgr.GetPane( NetInspectorPanelName() ).Show( m_ShowNetInspector );
     m_auimgr.GetPane( SearchPaneName() ).Show( m_ShowSearch );
+    m_auimgr.GetPane( PANEL_POINT_PROBE::PaneName() ).Show( GetPcbNewSettings()->m_AuiPanels.show_point_probe );
     m_auimgr.GetPane( DesignBlocksPaneName() ).Show( GetPcbNewSettings()->m_AuiPanels.design_blocks_show );
     m_auimgr.GetPane( GitCommitPaneName() ).Show( GetPcbNewSettings()->m_AuiPanels.show_git_commit_pane );
 
@@ -504,6 +516,17 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
         wxAuiPaneInfo& searchPane = m_auimgr.GetPane( SearchPaneName() );
         searchPane.Direction( aui_cfg.search_panel_dock_direction );
         SetAuiPaneSize( m_auimgr, searchPane, aui_cfg.search_panel_width, -1 );
+    }
+
+    if( aui_cfg.point_probe_panel_height > 0 )
+    {
+        wxAuiPaneInfo& probePane = m_auimgr.GetPane( PANEL_POINT_PROBE::PaneName() );
+
+        if( probePane.IsOk() && probePane.IsDocked()
+            && ( probePane.dock_direction == wxAUI_DOCK_TOP || probePane.dock_direction == wxAUI_DOCK_BOTTOM ) )
+        {
+            SetAuiPaneSize( m_auimgr, probePane, -1, aui_cfg.point_probe_panel_height );
+        }
     }
 
     m_appearancePanel->SetTabIndex( aui_cfg.appearance_panel_tab );
@@ -846,6 +869,13 @@ PCB_EDIT_FRAME::~PCB_EDIT_FRAME()
     if( drcDlg )
         drcDlg->Close( true );
 
+    // The point analysis marker leaves the view while the canvas is still there
+    if( PANEL_POINT_PROBE* probe = dynamic_cast<PANEL_POINT_PROBE*>(
+                m_auimgr.GetPane( PANEL_POINT_PROBE::PaneName() ).window ) )
+    {
+        probe->DetachFromCanvas();
+    }
+
     // Shutdown all running tools
     if( m_toolManager )
         m_toolManager->ShutdownAllTools();
@@ -1185,6 +1215,7 @@ void PCB_EDIT_FRAME::setupTools()
             panels->AddPanel( DesignBlocksPaneName(), &PCB_ACTIONS::showDesignBlockPanel );
 
         panels->AddPanel( wxS( "CollabHistory" ) );     // Junction's version history (PCB_COLLAB_TOOL)
+        panels->AddPanel( PANEL_POINT_PROBE::PaneName() );   // Inspect > Analyze Point
     }
 
     for( TOOL_BASE* tool : m_toolManager->Tools() )
@@ -2222,6 +2253,16 @@ void PCB_EDIT_FRAME::SaveSettings( APP_SETTINGS_BASE* aCfg )
         cfg->m_AuiPanels.search_panel_dock_direction = searchPaneInfo.dock_direction;
 
         cfg->m_AuiPanels.show_git_commit_pane = m_auimgr.GetPane( GitCommitPaneName() ).IsShown();
+
+        wxAuiPaneInfo& probePane = m_auimgr.GetPane( PANEL_POINT_PROBE::PaneName() );
+
+        if( probePane.IsOk() )
+        {
+            cfg->m_AuiPanels.show_point_probe = probePane.IsShown();
+
+            if( probePane.window && probePane.IsDocked() )
+                cfg->m_AuiPanels.point_probe_panel_height = probePane.window->GetSize().y;
+        }
 
         if( m_netInspectorPanel )
         {

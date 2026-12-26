@@ -148,6 +148,8 @@ public:
         bool  show_git_commit_pane;
         bool  show_search;
         bool  show_net_inspector;
+        bool  show_point_probe;           ///< Junction: Inspect > Analyze Point's pane
+        int   point_probe_panel_height;
         bool  design_blocks_show;
         int   design_blocks_panel_docked_width;
         int   design_blocks_panel_float_width;

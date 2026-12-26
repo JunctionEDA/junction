@@ -240,6 +240,7 @@ export const JUNCTION_ACTIONS: Record<string, { label: string; icon?: string }> 
   "PCB_ACTIONS::assignNetTool": { label: "Assign Net by Clicking" },
   "PCB_ACTIONS::useAsKeepout": { label: "Use as Keep-Out", icon: "add_keepout_area" },
   "PCB_ACTIONS::placeStarNetTie": { label: "Star Net Tie", icon: "" },
+  "PCB_ACTIONS::analyzePoint": { label: "Analyze Point", icon: "sim_probe" },   // BOARD_ANALYSIS_TOOL::AnalyzePoint (pcbdialogs/point-probe.ts)
   "PCB_ACTIONS::bringToFront": { label: "Bring to Front" }, "PCB_ACTIONS::bringForward": { label: "Bring Forward" },
   "PCB_ACTIONS::sendBackward": { label: "Send Backward" }, "PCB_ACTIONS::sendToBack": { label: "Send to Back" },
   "SCH_ACTIONS::distributeH": { label: "Distribute Horizontally with Even Gaps", icon: "distribute_horizontal_gaps" },
@@ -546,6 +547,8 @@ function pcbSelectionMenu(): CondMenu {
   // PCB_POINT_EDITOR::Init (its corner items live in the Shape Modification sub-menu)
   m.item("ACTIONS::cycleArcEditMode", and(count(1), onlyTypes(set("gr_arc")))).sep();
   m.item("PCB_ACTIONS::packAndMoveFootprints", and(moreThan(1), hasTypes(PCB_FOOTPRINT))).item("PCB_ACTIONS::assignNetClass", and(onlyTypes(PCB_CONNECTED), not(inFpEditor))).item("PCB_ACTIONS::inspectClearance", count(2));
+  // ours (BOARD_ANALYSIS_TOOL::AnalyzePoint): the point the menu opened at, through the stackup (pcbdialogs/point-probe.ts)
+  m.item("PCB_ACTIONS::analyzePoint", and(not(inFpEditor), (c) => !c.busy));
   m.sep();
   m.item("PCB_ACTIONS::editFpInFpEditor", pcbSingleFootprint).item("PCB_ACTIONS::updateFootprint", pcbSingleFootprint).item("PCB_ACTIONS::updateFootprints", pcbMultipleFootprints);
   m.item("PCB_ACTIONS::changeFootprint", pcbSingleFootprint).item("PCB_ACTIONS::changeFootprints", pcbMultipleFootprints).sub(pcbFpAttributesMenu(), or(pcbSingleFootprint, pcbMultipleFootprints));

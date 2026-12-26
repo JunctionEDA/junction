@@ -684,6 +684,29 @@ def _thermal3d(self, powers: dict | None = None, rails: dict | None = None, ambi
     return self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
 
 
+def _probe(self, x: float, y: float, layer: str | None = None, item: str | None = None, net: str | None = None,
+           current: float | None = None, analyses: list | None = None, ambient_c: float | None = None, profile: bool = True,
+           auto: bool = True, summary: bool = False, fill: bool = True) -> dict:
+    """One point of the board analysed through the stackup (pcbnew/analysis/point_probe.cpp; Inspect > Analyze Point,
+    or right-click > Analyze Point): (x, y) in mm, Y down, on `layer` (default the topmost visible copper with an item
+    under the point), or on the track, arc, via, pad or zone `item` (uuid); net= and current= (A) override what the
+    board says.  Returns {"ok", "at", "item", "net", "stackup" (copper_um, z_mm, line, ref planes with h_mm, er, tand,
+    solid_pct), "line" (z0_ohm, zdiff_ohm, er_eff, delay_ps_mm, r_mohm_mm, l_nh_mm, c_pf_mm), "dc" (volts, drop_mv,
+    drop_pct, current_a, density_a_mm2, limit_a, over), "thermal" (temp_c, rise_c), "si" (driver, receivers,
+    length_mm, flight_ps, gaps_crossed), "profile" (s_mm, probe_s_mm, series V / I / T / Z0, path), "values" (the
+    display rows, each with where it came from and whether it is estimated), "assumed", "notes"}.  Currents and powers
+    left out come from the design and its datasheets (auto=False: only what is given).  analyses=["dc", "thermal",
+    "si"] limits what is run; summary=True drops the display rows and keeps the profile's ends only."""
+    if fill:
+        try:
+            self.fill()
+        except HarnessError:
+            pass
+    args = dict(mode="point", x=x, y=y, layer=layer, item=item, net=net, current=current, analyses=analyses, ambient_c=ambient_c,
+                profile=None if profile else False, auto=None if auto else False, summary=summary or None)
+    return self._call("simulate_power", **{k: v for k, v in args.items() if v is not None})
+
+
 def _power_check(self, max_drop_pct: float = 3.0, heal: bool = True, widths=(1.0, 0.8, 0.6, 0.5), edge_mm: float = 1.0) -> dict:
     """The DC drop of every supply rail (board.ir_drop on each, the copper as it is), and for a rail over
     `max_drop_pct` what feeds it badly: its narrow tracks (the solve's current-carrying pieces, widest first that the
@@ -781,6 +804,7 @@ def install(Project, Schematic, Board) -> None:      # noqa: ARG001
     Board.pdn_ac = _pdn_ac
     Board.thermal = _thermal
     Board.thermal3d = _thermal3d
+    Board.probe = _probe
     Board.review = _board_review
     Board.plan = _layout_plan
     Board.prepare = _prepare

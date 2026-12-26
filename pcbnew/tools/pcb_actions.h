@@ -655,6 +655,7 @@ public:
     static TOOL_ACTION requirements;
     static TOOL_ACTION bodyClearance;
     static TOOL_ACTION arInspect;
+    static TOOL_ACTION analyzePoint;
     static TOOL_ACTION testpointManager;
     static TOOL_ACTION enclosureFromBoard;
     static TOOL_ACTION reuseLayout;

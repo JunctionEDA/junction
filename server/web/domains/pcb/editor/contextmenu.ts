@@ -37,6 +37,7 @@ import { IS_MAC } from "../../../shared/keys";
 import { editableCornersSelected } from "./pcbdialogs/vertex-editor";
 import { gateSwapMenuState, selectedPadsInOrder, swapGateNets } from "./pcbdialogs/swap-nets";
 import { clickMode, modifiersState } from "./selmodes";
+import { analyzePointHere } from "./pcbdialogs/point-probe";
 
 type Mm = [number, number];
 type Run = () => void;
@@ -192,6 +193,7 @@ const SPECIAL: Record<string, (c: MenuCtx) => Run | string> = {
   "PCB_ACTIONS::routerUndoLastSegment": (c) => (c.routing ? moduleKey("Backspace") : "no track is being routed"),
   "SCH_ACTIONS::closeOutline": () => moduleKey("End"),
   "PCB_ACTIONS::closeOutline": () => moduleKey("End"),
+  "PCB_ACTIONS::analyzePoint": () => analyzePointHere,   // at the menu's position (contextMenuAction puts it in E.lastCursorMm)
   "SCH_ACTIONS::properties": () => (window.KDialogs ? openProperties : NOT_YET),
   "PCB_ACTIONS::properties": () => (window.KDialogs ? openProperties : NOT_YET),
   "ACTIONS::selectAll": () => () => { clearAllSelection(false); selectAll(); requestRender(); },
@@ -231,7 +233,7 @@ const ALIAS: Record<Editor, Record<string, string>> = {
 const NO_HANDLER = new Set(["PCB_ACTIONS::mirrorH", "PCB_ACTIONS::mirrorV"]);
 /** What a view-only visitor may still run: looking, selecting, navigating, copying. */
 const READ_ONLY_OK = new Set(["cancelInteractive", "selectAll", "unselectAll", "properties", "enterSheet", "leaveSheet", "clearHighlight", "highlightNetSelection", "highlightNet",
-  "selectConnection", "selectNet", "selectNode", "selectSameSheet", "selectUnconnected", "filterSelection", "copy", "copyAsText", "showDatasheet", "selectColumns", "selectRows", "selectTable", "exportTableCSV", "editTable", "inspectClearance", "showNetInRatsnest", "hideNetInRatsnest"]);
+  "selectConnection", "selectNet", "selectNode", "selectSameSheet", "selectUnconnected", "filterSelection", "copy", "copyAsText", "showDatasheet", "selectColumns", "selectRows", "selectTable", "exportTableCSV", "editTable", "inspectClearance", "showNetInRatsnest", "hideNetInRatsnest", "analyzePoint"]);
 
 /** SCH_SELECTION_TOOL's groupEnterCondition: the selection is one SCH_GROUP (held here as the group with its members). */
 function schGroupSelected(items: KItem[]): boolean {

@@ -49,6 +49,15 @@
 #include "off_grid.h"
 #include "board_extras.h"
 #include "dialog_panelize.h"
+#include "panel_point_probe.h"
+
+#include <pcb_track.h>
+#include <pad.h>
+#include <zone.h>
+#include <wx/aui/framemanager.h>
+#include <tool/conditional_menu.h>
+#include <math/util.h>
+#include <tool/selection_conditions.h>
 
 #include <board_commit.h>
 #include <gal/graphics_abstraction_layer.h>
@@ -70,12 +79,45 @@ BOARD_ANALYSIS_TOOL::BOARD_ANALYSIS_TOOL() : PCB_TOOL_BASE( "pcbnew.BoardAnalysi
 BOARD_ANALYSIS_TOOL::~BOARD_ANALYSIS_TOOL() = default;
 
 
+bool BOARD_ANALYSIS_TOOL::Init()
+{
+    PCB_TOOL_BASE::Init();
+
+    // the canvas's right-click menu: Analyze Point, beside the net items, wherever the click is
+    if( PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
+    {
+        CONDITIONAL_MENU& menu = selTool->GetToolMenu().GetMenu();
+        menu.AddItem( PCB_ACTIONS::analyzePoint, SELECTION_CONDITIONS::ShowAlways, 100 );
+    }
+
+    return true;
+}
+
+
+/// The Point Analysis pane of the frame (PCB_EDIT_FRAME adds it with the other panes).
+static PANEL_POINT_PROBE* pointProbePane( PCB_EDIT_FRAME* aFrame )
+{
+    if( !aFrame )
+        return nullptr;
+
+    wxAuiPaneInfo& pane = aFrame->GetAuiManager().GetPane( PANEL_POINT_PROBE::PaneName() );
+    return pane.IsOk() ? dynamic_cast<PANEL_POINT_PROBE*>( pane.window ) : nullptr;
+}
+
+
 void BOARD_ANALYSIS_TOOL::Reset( RESET_REASON aReason )
 {
     PCB_EDIT_FRAME* frame = dynamic_cast<PCB_EDIT_FRAME*>( getEditFrame<PCB_BASE_FRAME>() );
 
     if( !frame )
         return;
+
+    // the probes were of the old board
+    if( aReason == MODEL_RELOAD )
+    {
+        if( PANEL_POINT_PROBE* probe = pointProbePane( frame ) )
+            probe->BoardChanged();
+    }
 
     if( !m_liveDrc )
         m_liveDrc = std::make_unique<LIVE_DRC>( frame );
@@ -763,6 +805,81 @@ int BOARD_ANALYSIS_TOOL::ArInspect( const TOOL_EVENT& aEvent )
 }
 
 
+int BOARD_ANALYSIS_TOOL::AnalyzePoint( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME*    frame = getEditFrame<PCB_EDIT_FRAME>();
+    PANEL_POINT_PROBE* probe = pointProbePane( frame );
+
+    if( !probe )
+        return 0;
+
+    // the point: where the context menu was opened (or the mouse was, for a hotkey); the cursor from the menu bar
+    VECTOR2D pos = aEvent.HasPosition() ? aEvent.Position() : getViewControls()->GetCursorPosition( false );
+    VECTOR2I at( KiROUND( pos.x ), KiROUND( pos.y ) );
+
+    // the item right-clicked (the right click selects what is under it), when it is copper under the point
+    wxString     item;
+    PCB_LAYER_ID layer = UNDEFINED_LAYER;
+
+    if( PCB_SELECTION_TOOL* selTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>() )
+    {
+        PCB_SELECTION& sel = selTool->GetSelection();
+
+        if( sel.Size() == 1 && sel.Front()->IsBOARD_ITEM() )
+        {
+            BOARD_ITEM* bi = static_cast<BOARD_ITEM*>( sel.Front() );
+            KICAD_T     type = bi->Type();
+            int         slop = KiROUND( getView()->ToWorld( 4.0 ) );
+
+            PCB_LAYER_ID active = frame->GetActiveLayer();
+            bool         under = false;
+
+            if( type == PCB_TRACE_T || type == PCB_ARC_T || type == PCB_VIA_T || type == PCB_PAD_T )
+            {
+                under = bi->HitTest( at, slop );
+            }
+            else if( type == PCB_ZONE_T )
+            {
+                // a zone is under the point where its fill is (its own HitTest is its outline)
+                ZONE* zone = static_cast<ZONE*>( bi );
+
+                for( PCB_LAYER_ID l : zone->GetLayerSet().CuStack() )
+                {
+                    if( zone->HitTestFilledArea( l, at, slop ) )
+                    {
+                        under = true;
+
+                        if( l == active || layer == UNDEFINED_LAYER )
+                            layer = l;
+                    }
+                }
+            }
+
+            if( under )
+            {
+                item = bi->m_Uuid.AsString();
+
+                if( type == PCB_TRACE_T || type == PCB_ARC_T )
+                    layer = bi->GetLayer();
+                else if( type != PCB_ZONE_T && IsCopperLayer( active ) && bi->IsOnLayer( active ) )
+                    layer = active;
+            }
+        }
+    }
+
+    wxAuiPaneInfo& pane = frame->GetAuiManager().GetPane( PANEL_POINT_PROBE::PaneName() );
+
+    if( !pane.IsShown() )
+    {
+        pane.Show( true );
+        frame->GetAuiManager().Update();
+    }
+
+    probe->Probe( at, layer, item );
+    return 0;
+}
+
+
 void BOARD_ANALYSIS_TOOL::setTransitions()
 {
     Go( &BOARD_ANALYSIS_TOOL::SignalIntegrity, PCB_ACTIONS::signalIntegrity.MakeEvent() );
@@ -785,6 +902,7 @@ void BOARD_ANALYSIS_TOOL::setTransitions()
     Go( &BOARD_ANALYSIS_TOOL::Requirements, PCB_ACTIONS::requirements.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::BodyClearance, PCB_ACTIONS::bodyClearance.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ArInspect, PCB_ACTIONS::arInspect.MakeEvent() );
+    Go( &BOARD_ANALYSIS_TOOL::AnalyzePoint, PCB_ACTIONS::analyzePoint.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::TestpointManager, PCB_ACTIONS::testpointManager.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::EnclosureFromBoard, PCB_ACTIONS::enclosureFromBoard.MakeEvent() );
     Go( &BOARD_ANALYSIS_TOOL::ReuseLayout, PCB_ACTIONS::reuseLayout.MakeEvent() );
