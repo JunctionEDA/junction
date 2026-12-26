@@ -832,7 +832,9 @@ in the page's own worker).
 Services today: `mass-properties`, `measure-entities`, `measure-clearance`, `interference` and `clearance`
 (shapes sent as BRep text, for the assembly), `body-brep`, `export-step`, `export-mesh`, `export-outline`,
 `export-convert`, `sketch-project`, `compare-versions`, `board-placement`, `boardlink-solve`, `ref-geometry`
-(what named faces, edges and vertices looked like before a feature consumed them).
+(what named faces, edges and vertices looked like before a feature consumed them), `sketch-follow`,
+`thread-attributes`, `drawing-view`, `drawing-holes`, and the analysis services `analysis-draft`,
+`analysis-curvature`, `analysis-comb`, `analysis-dihedral` and `analysis-thickness` ("Analysis services").
 
 ### The kernel
 
@@ -878,7 +880,7 @@ view     (no edit rights) Measure Section │ History │ More▾               
 - **A tool with variants is one button and a caret** (`toolbarMenu`, a tool's `menu`): Transform ▾ holds
   Transform and Delete body; Pattern ▾ Linear and Circular pattern; Surface ▾ Offset surface,
   Boundary surface, Fill, Move boundary, Ruled surface, Mutual trim and Constrained surface; Reference ▾ Plane, Axis, Point and Helix;
-  Board ▾ Board, Opening and Standoffs; in a sketch Rectangle ▾ and Arc ▾. The face runs the variant used last
+  Board ▾ Board, Opening, Standoffs and Board fit; in a sketch Rectangle ▾ and Arc ▾. The face runs the variant used last
   (kept in the browser, `ui/prefs.ts`), the caret opens the list. A family of one is a plain button. Things
   that are not variants of each other (Fillet, Chamfer, Draft; Sweep, Loft; Boolean, Split) have a button each.
   In the DOM the face is `[data-tool][data-variant]`, the caret `[data-menu][data-items]`, the open list
@@ -1464,7 +1466,8 @@ what a tool is handed. In short:
 - **Interference and the bill of materials** (`tools/interference.ts`, `tools/bom.ts`) read the editor's own
   instances, placements, source handles and workers (`assembly.placed()`, `handle.ensureKernel()`), open as
   docked panels (`assembly.showPanel`; the table at the bottom), and mark the instances that clash
-  (`scene.setMarked`). Parts and boards are checked exactly; the parts inside a sub-assembly are not yet.
+  (`scene.setMarked`). Parts and boards are checked exactly; the parts inside a sub-assembly against everything else, not against each
+  other. What the document gained since is under "Assembly document additions".
 
 ## The MCP tools (`mcp/`, `../assembly/mcp/`)
 
@@ -2129,6 +2132,180 @@ Tests: `cad-script-sandbox`, `cad-script-api`, `cad-script-exemplars`, `cad-scri
 kernel and interpreter), `scripts/cad-script-ui.mjs` (the browser, two people), `scripts/cad-script-mcp.mjs`
 (the MCP endpoint).
 
+## Sketch entities that follow the model (`sketch/follow.ts`, `kernel/ops/sketch-follow.ts`)
+
+Use edge, Intersection, a round face's silhouette and Pierce are not copies. The entity carries its source and
+is worked out again on every rebuild:
+
+```ts
+{ type: "line" | "arc" | …, …, from: GeomRef, projected: true, via?: "project" | "intersect" | "silhouette", part?: n, pending?: true }
+{ type: "pierce", refs: [point], x, y, from: GeomRef, projected: true }      // a constraint
+```
+
+- `via` defaults to `"project"` for an edge or a vertex and `"intersect"` for a face (a face reference with an
+  empty name is the whole body). A source may give several curves; `part` says which one the entity is.
+- `pending: true`: asked for by an assistant and not drawn yet (a point at 0,0 until a build puts the real curve
+  under the id; taken out if its source is not there).
+- An entity with `from` and no `projected` is the old pinned copy and is left alone.
+- **The follow step.** The Sketch feature calls `followModel(ctx, frame, data)` before anything is made of the
+  sketch: `answerSources` asks the model for each source, the answers are put into the sketch and the rest is
+  solved round them (the solver holds a projected entity fixed, `$held:<entity>`). A source that is gone leaves
+  a warning on the feature, never a failure.
+- **Service `sketch-follow`**: `kernel.call("sketch-follow", { data, frame, feature? })` →
+  `{ data, changed, lost, unsolved }`. The sketcher calls it when a sketch is opened and stores the result, so
+  the document catches up with the model whenever somebody looks.
+- A copy of a followed entity (`sketch/transform.ts copyEntities`, Mirror, a pattern) drops `from`, `projected`,
+  `via`, `part` and `pending`: it is a plain curve.
+
+New constraint and dimension types: `arclength` (one arc, a dimension), `quadrant` (a point and a circle or
+arc), `pattern` (`{ kind: "linear", refs, count, dx, dy, map, curves }` or `{ kind: "circular", refs, count,
+about, angle, map, curves }`: it owns its copies and the solver keeps them in step, `sketch/pattern.ts`). A
+`distance` whose refs are whole circles or arcs (no `at`) is to their edge: the nearest gap, or the farthest
+with `mode: "max"`. For an assistant a sketch edit takes `tools: [{ tool, … }]` (`mcp/sketch.ts sketchTools`:
+project, intersect, silhouette, fillet, chamfer, offset, slot, mirror, linear_pattern, circular_pattern,
+edit_pattern, transform, trim, extend, split, add, delete, construction; `cad_reference` topic "sketch-tools").
+
+## Geometry names added by features
+
+Beyond the table under "Geometry names":
+
+| Geometry | Name |
+|---|---|
+| Hole at a picked location (a vertex, a round edge, a reference) | the place key is `at.<hash>` (`shortHash` of the body and name, or of the feature): `<id>:at.<hash>:wall`, `:floor`, … A hole on a sketch point keeps the point's id (`<hash>.<point id>` when a point of another sketch has the same id) |
+| Modelled thread (Hole, External thread) | `<id>:<place>:crest`, `:root`, `:flank`, `:flank-back`, `:start`, `:end` |
+| Thin wall along an open sketch curve | `<id>:side:<entity>` on the curve, `<id>:side:<entity>:inner` / `:outer` on its offsets, `<id>:side:<entity>:end1` / `:end2` on the two ends of the chain |
+| Caps of such a wall | `<id>:start:open.<entity>`, `<id>:end:open.<entity>` (the smallest entity id of the chain) |
+| Boolean subtract with an offset | the faces cut by a grown tool are `<id>:from(<the tool's face>)` |
+| Split face, Draft about a parting plane | the first piece keeps the name, the others are `name~2`, `name~3`, … |
+| Fillet | `<id>:from(<the edge's name>)`; a full round `<id>:from(<the centre face's name>)` |
+| Import mesh | `<id>:s<body>:f<face>`, by the kernel's order for that file and those options |
+| Derived | a body `<fid>:<body id in the source>`, a face `<fid>:d(<name in the source>)` |
+
+Two model extras (`ctx.setExtra`, read by the `thread-attributes` service as `{ threads, holes }`):
+`thread-attributes` (`THREAD_EXTRA`: a `ThreadAttribute` per threaded face: designation, standard, major, pitch,
+class, depth, tapDrill, modelled, hand, at, dir, callout) and `hole-callouts` (`HOLE_EXTRA`: each Hole feature's
+callout, "4x ∅5 ↧15 M6 - 6H ↧12"). Both are in `features/_hole-standards.ts`. `board-fit` (`BOARD_FIT_EXTRA`) is
+the third: a `BoardFitResult` by feature id.
+
+## Project variables, Derived and configurations
+
+**Project variables** (`document/project-variables.ts`) are items of the project's own document
+(`project.jproj`): `{ id: "pvar:<uuid>", type: "project-variable", name, expr, order }`. `variablesOf(doc)` gives
+a part studio's scope: the project's first, then the document's own; a variable of the document hides a project
+variable of the same name. Nothing is copied into the part studios: every builder evaluates expressions again
+(`studioInputs`). On a page the project's document is `window.JunctionShell`; elsewhere the caller binds them:
+`bindProjectVariables(doc, projectVariablesOf(items))`. Edits: `setProjectVariable`, `deleteProjectVariable`.
+
+**Derived** (`features/derived.ts`, `document/derived-sources.ts`). The feature stores `source` (a document id)
+and what to take; never geometry. `DerivedFeed` is an input filter, like the boards':
+
+```ts
+const feed = new DerivedFeed({ self: docId, signedIn, changed: () => rebuild() });
+const input = studioInputs(doc, { filters: [feed.filter] });   // adds the transient `$source` ({ features, rollback, names? })
+await feed.settled(); feed.close();
+```
+
+The worker builds `$source` with an engine kept for the feature (`ctx.build`) and copies what is asked for.
+Names: a body `<fid>:<body id in the source>`, a face `<fid>:d(<name>)`; the first sketch is the feature's own
+(`<fid>`), the others `<fid>:<sketch feature id>`. A circle of sources is refused and named. `at` pins to the
+source after that many edits.
+
+**Configurations** (`document/configurations.ts`). An input is an item:
+`{ id: "cfg:<uuid>", type: "config-input", name, kind: "list" | "checkbox" | "number", options, columns, values,
+default?, variable?, min?, max?, unit? }`. A column's `target` is `param`, `dimension`, `variable` or `suppress`
+(in an assembly also `configuration` and `mate`). Each cell is its own path. Every input is also a variable
+(`variableNameOf`).
+
+- A **choice** is `{ <input id>: <option id> | boolean | number }` and is not in the document.
+- `studioInputs(doc, { configuration })` builds one: `configuredFeatures` and `configuredVariables` apply it.
+  `{}` is the default configuration; left out, it is the page's own.
+- **Per view:** `setViewConfiguration(doc, choice)` / `viewConfigurationOf(doc)`: one per person, never synced.
+- **An instance** stores the one it uses: `source.configuration` (the choice with the defaults left out), with
+  `source.configurationName` in words.
+- An assistant names one as text (`"Size=Large"`, `parseChoice`).
+
+## Analysis services (`services/analysis-*.ts`, `inspect/analysis.ts`)
+
+Five worker services; `services/_analysis.ts` has what they share (`bodiesAsked`, `meshOf`, `directionOf`). A
+body's mesh is made as the page's is, so per-vertex `values` (a `Float32Array`, asked for with `values: true`)
+line up with the vertices the page holds for the same `rev`.
+
+| Service | Arguments | Result |
+|---|---|---|
+| `analysis-draft` | `{ bodies?, direction?: [x, y, z] \| "z", angle?, values? }` | `{ direction, angle, bodies: [{ body, rev, faces: [{ name, min, max, class }], counts, values? }] }`; degrees, negative is an undercut; `class` is `positive`, `negative`, `low` or `split` |
+| `analysis-curvature` | `{ bodies?, kind?: "gaussian" \| "mean" \| "max" \| "min" \| "radius", values? }` | `{ kind, bodies: [{ body, rev, faces: [{ name, type, gaussian: [min, max], mean: [min, max], minRadius, at }], minRadius, at, face, values? }] }` |
+| `analysis-comb` | `{ edge: { body, name } }` or `{ curve: <feature id> }`, `samples?: 64` | `{ points, tangents, normals, curvature, distance, length, maxCurvature, minRadius }` |
+| `analysis-dihedral` | `{ edge: { body, name }, samples?: 16 }` or `{ bodies? }` | one edge: `{ edge, faces: [a, b], points, angle, curvatureGap, min, max, maxCurvatureGap, continuity, convex }`; all: `{ bodies: [{ body, rev, edges: [{ name, faces, min, max, continuity, convex }], counts: { sharp, tangent, curvature } }] }` |
+| `analysis-thickness` | `{ bodies?, values?, budget? }` | `{ bodies: [{ body, rev, min, at, face, sampled, of, values? }] }`; millimetres, measured on the mesh |
+
+The assistant has the same numbers as checks of `cad_check`: `draft`, `curvature` and `continuity`
+(`mcp/analysis-checks.ts`), beside its `thickness` check. Nothing draws them on screen yet: no shader, legend, comb or zebra.
+
+## Assembly document additions
+
+All optional, and kept by a reader that does not know them (`../assembly/README.md` "Structure, reuse and display"):
+
+- **Instance:** `flexible: true` (a sub-assembly solved with its parent), `inner: { "<path>": [12 numbers] }`,
+  `innerValues: { "<path of a mate>": { angle: 30 } }` (`model/flexible.ts`; the places are the parent's, the
+  sub-assembly's document is never written), `mirrorOf: <instance id>` on a mirror's copy (`model/mirror.ts`),
+  `source.configuration`.
+- **Connector refs:** a mate end may store `ref: { kind: "connector", body, name: <mate connector feature id> }`
+  (`connectors/studio.ts`); its frame comes through `Geometry.connector`. An assembly's own connector may carry
+  `between`, `primary`, `secondary`.
+- **Pattern:** `count2`, `spacing2` and `frames[seed].d2` (a linear pattern's second direction);
+  `patternType: "feature"` with `host`, `feature` and `frames[seed].places` (`document/extras.ts`).
+- **Items `display` and `view`** (`document/display.ts`): a named display state `{ hidden, transparent,
+  isolated? }` that a person applies to their own view, and a named view `{ camera, section?, display?, explode? }`.
+  What one person hides (`ViewState`) is not in the document.
+- **Explode:** `steps: [{ name?, instances, move?, turn? }]` and `lines: true`; `offsets` stays what a reader
+  without steps shows.
+- **Position:** `values: { <mate id>: { angle: 30, … } }`: the position is reached by driving the mates.
+
+## Enclosure following and mesh import
+
+**Enclosure** (`board/enclosure-follow.ts`, `board/README.md`). An Enclosure from board feature with `board` and
+`follow` is planned again when the board's outline, holes or parts change. `EnclosureFollower` (one in
+`BoardLink`, one in every `BoardFeed`) asks the planner (a seam: `setEnclosurePlanner`) and its input filter
+replaces `bodies`, `bottom` and `top` in the worker's input and adds the transient `$follow`
+(`{ state: "planning" | "following" | "frozen", seq?, note?, warnings? }`). The stored `bodies` are the last good
+plan; the page writes each fresh one back with `builtFor: { board, path?, seq, fingerprint, at }`, not as an
+undo step. Where no plan can be had the stored recipe is built and the feature carries a note, never an error.
+
+**Mesh import** (`features/import-mesh.ts`). `params: { file, as: "mesh" | "solid", unit, scale, split }`. The
+file is read by `kernel/ops/exchange-meshread.ts` (`readMeshFile`, `weld`, `meshStats`) and turned into B-rep
+by `kernel/ops/exchange-meshsolid.ts facetBodies` (`unify` merges coplanar triangles; refused with the count of
+open edges when the mesh is not closed). `MAX_FACETS` is 60,000. `tools/import-file.ts` and the assistant's
+`cad_import` both make the feature.
+
+## Mechanical drawings (`../pcb/drawing/mech/`)
+
+A drawing of a part studio or an assembly is a `.jdrw` document (the board drawings' format,
+`../pcb/drawing/format.ts`) whose `drawing` item gains `model: { docId, kind: "part" | "assembly", path? }`.
+
+| File | What |
+|---|---|
+| `../pcb/drawing/mech/format.ts` | the item types: `model_view`, `projected_view`, `model_section`, `model_detail`, `aux_view`, `model_dim`, `center_mark`, `centerline`, `leader_note`, `gdt_frame`, `datum_tag`, `hole_callout`, `model_bom`, `balloon`, `hole_table`, `revision_table`, `cut_list`, `bend_table` |
+| `mech/generate.ts` | everything a drawing reads from its model, behind `DrawingModel`; views cached by the model's revision (`MechCache`, `generateMech`) |
+| `mech/geometry.ts` | gives every projected edge the name of the model edge it came from; attachments; crop and detail |
+| `mech/render.ts` | the items drawn on their sheet |
+| `mech/template.ts`, `mech/create.ts` | `standardViews`, `newModelDrawing`; `createModelDrawing` stores it under `drawings/` (the Create drawing tools) |
+| `kernel/ops/hlr.ts`, `services/drawing-view.ts`, `services/drawing-holes.ts` | hidden line removal and the holes, in the worker |
+| `services/_drawing-model.ts`, `mcp/drawing-model.ts` | a `DrawingModel` for a caller in the kernel's process: the assistant's host and the node tests |
+
+Hidden line removal, as this kernel build allows it:
+
+- `HLRBRep_Algo` is used (exact). `HLRBRep_PolyAlgo` is not bound, and neither is the enumeration
+  `HLRBRep_TypeOfResultingEdge`, so `HLRBRep_HLRToShape`'s compounds are asked for by method name (`VCompound`,
+  `Rg1LineVCompound`, `OutLineVCompound` and the three `H…` ones), once per part.
+- `hlr.Hide()` must always be called after `Update()`, also when the hidden edges are not asked for
+  (`hidden: false` only skips reading the `H…` compounds).
+- `BRepClass3d_SolidClassifier` is not bound: a point-in-solid test cannot be made with it.
+- `GCPnts_TangentialDeflection` is bound but returns junk, so curves are sampled evenly in the parameter, as
+  finely as the chord height asks (`readEdges`).
+
+Not done: the drawing editor's page side (`../pcb/drawing/frame.ts` has no model backend, placing tools or live
+regeneration for these items) and broken views.
+
 ## Limits, in one place
 
 - **Custom features people write.** A script's own copy in a feature is not merged: updating takes the
@@ -2137,21 +2314,25 @@ kernel and interpreter), `scripts/cad-script-ui.mjs` (the browser, two people), 
   key, kept in their browser. One kernel call inside a script cannot be interrupted. `face.outline()` gives
   lines and circular arcs; any other curve comes as points. Text is set in one font.
 
-- **Sketcher.** No ellipse, spline or text. Use edge takes straight and circular edges, and what it draws does
-  not follow the model afterwards (the source is recorded as `from`). A sketch cannot use a feature that comes
-  after it in the tree: to project a board's outline, the Board feature must come first.
+- **Sketcher.** A sketch cannot use a feature that comes after it in the tree: to project a board's outline, the
+  Board feature must come first. An entity with `from` and no `projected` is the old pinned copy and does not
+  follow. A projection made by the assistant is stored as a placeholder (`pending`: a point at 0,0) until
+  somebody opens the sketch: every build draws the real curve, the document catches up only then. A pattern's
+  count and step are changed by the assistant (`edit_pattern`), not on screen. Sketch text is set in one font.
 - **Regions** come from the curves as drawn: a region id may change when the curves around it are redrawn, and a
   feature that listed it then says its regions are gone.
-- **Solid features.** Not done: up to face with an offset, up to a vertex or body; a fillet that stops tangent
-  propagation, a conic or curvature-continuous cross section, a partial fillet (the kernel's fillet builder makes
-  circular sections over whole edges only); hole threads (a tapped hole is its tap drill); offset face. Move
+- **Solid features.** Not done: offset face; a draft given by parting-line edges; a pattern whose instances are
+  each rebuilt (see **Patterns**); a shell with more than one group of faces of another thickness (one
+  `otherThickness` per shell, flat faces, walls inside only). **Fillet:** a rounding does not overflow onto a
+  neighbouring edge it is too big for, and the curvature (G2) cross section is exact only against flat faces.
+  **Sweep:** twist and the scale at the end are not combined with Lock direction or Follow guide. Move
   face's offset and Replace face take flat and cylindrical faces only; Trim curve works on a curve of one edge and
   extends it straight; Isocline samples each face on a 48 × 48 grid of its parameters. "Up to face" on a curved face stops at that face's body. Revolve's axis is a loose line of its
   sketch, the sketch's X or Y, or anything picked: an edge, a line of any sketch, a reference axis.
 - **Patterns** copy what a feature did, moved; a copy of a feature whose shape depends on where it is (a fillet
   meeting other geometry) keeps the seed's shape.
 - **Feature list.** Of Onshape's "Features and Parts Lists" page, not done because Junction has no such thing:
-  the configuration drop-down, release marks, `:partnumber` and `:revision`, part properties. A folder cannot be
+  release marks, `:partnumber` and `:revision`. A folder cannot be
   empty (the last thing moved out removes it). Paste sketch makes a new sketch; it does not paste into the open
   one. Regeneration times are of each feature's last build in this browser; there is no "rebuild everything to
   time it". While regeneration is paused, edits other people make are not rebuilt either, and are not counted
@@ -2165,14 +2346,31 @@ kernel and interpreter), `scripts/cad-script-ui.mjs` (the browser, two people), 
   the same document id and size would be served from the cache; uploads never do that. Reading a large STEP for
   the first time is as slow as it was (the 24 MB module of the demos took about a minute and a half to first
   draw before the cache existed; with it only the first read in a browser pays that, and that file has not been
-  timed again).
+  timed again). **No IGES**: the kernel build has no `IGESControl_*` classes (`kernel/ops/exchange-step.ts`).
+- **Mesh bodies.** There is no mesh body in this kernel: an imported STL, OBJ or 3MF is a B-rep with a flat face
+  per triangle, so a file of more than 60,000 triangles (`MAX_FACETS`) is refused, and more than 60 separate
+  pieces stay one body. Convert to solid merges coplanar triangles only; curved faces stay facets.
+- **Configurations.** The column picker is a `window.prompt` (`panels/configurations.tsx`); there is no chooser
+  in the toolbar, no mark on a configured field in the feature dialog, and the Insert dialog cannot choose an
+  instance's configuration (the assistant can). An assembly's own configurations (`suppress`, `configuration`
+  and `mate` columns) are applied by `../assembly/document/format.ts`, and are not wired in the assembly editor.
+- **Derived.** Compare and thumbnails do not resolve Derived sources: a Derived feature there says its source
+  has not been read. Parts, sketches and references are named by typing; there is no picker.
+- **Mechanical drawings.** The drawing editor (`../pcb/drawing/frame.ts`) has no model backend on the page: a
+  mechanical drawing is made by Create drawing or the assistant and read, changed and exported through the
+  `drawings` tool. Broken views are not done (`breaks` is in the format and is not drawn).
 - **Boards.** See the READMEs. Here: a board is not part of a version (an earlier version shows the board as it
   is now); outside the studio's own page part envelopes come from the footprints, not the 3D models, so a tall
   connector's box may differ slightly between an assembly and the studio (names do not); a board lying parts
   side down can be shown but the height limits of a link assume the front faces away from the plane.
-- **Assemblies.** See the README. Here: the parts inside a sub-assembly are not checked for interference; a
-  board inserted before it has been read is placed at the sheet's origin, not its middle; no earlier version on
-  screen, no Compare, no MCP tools, no thumbnail.
+- **Assemblies.** See the README. Here: the parts inside a sub-assembly are checked for interference against
+  everything else, not against each other; a board inserted before it has been read is placed at the sheet's
+  origin, not its middle; no earlier version on screen, no Compare, no thumbnail. A flexible sub-assembly's
+  inner places (`inner`, `innerValues`) are solved and stored but the editor does not pass the provider or draw
+  them, and interference, the bill of materials and the mass panel ignore them (they read the parts where the
+  sub-assembly's own document has them). A feature pattern (`patternType: "feature"`) takes the pattern's
+  numbers (direction, spacing, count), not the feature's id alone. Display states, named views, explode steps
+  and lines, position values, part-studio connectors, snap and Move to sub-assembly are the assistant's only.
 - **Collaboration.** Edits merge per path, last writer wins; two direct commits to one parameter: the later one
   wins, silently. No lock on a feature someone else has open, by design. Not done: a thread on a sketch entity
   or an assembly instance; mentions; a pin hidden behind the model is still drawn. Who is on which tab is only
@@ -2194,7 +2392,8 @@ kernel and interpreter), `scripts/cad-script-ui.mjs` (the browser, two people), 
   remembers it. A page cannot be opened without the connection: only a page that is already open goes on
   working. A face dressed from the appearance library gets the colour only. Selection sets keep no sketch
   regions; a selection filter lasts for the tab. There is no paint selection, no saved section views, no
-  curvature or draft analysis, and no direct-edit mode without history.
+  colour map, zebra or comb on screen for the draft and curvature analysis (the services and `cad_check` have
+  the numbers), and no direct-edit mode without history.
 - **Windows narrower than about 1000 px:** the toolbar scrolls sideways; the docks fold by hand, not by
   themselves; nothing is laid out for phones.
 - **The part studio's interface, not done:** folders in the feature list; the assistant's tools and Compare show a part

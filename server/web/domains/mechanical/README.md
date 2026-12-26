@@ -13,16 +13,30 @@ studio and the part studio driving a board have READMEs of their own ([board/](b
 **What works.** A project holds part studios (`.jpart`) beside its schematic and board, as tabs. In a part
 studio:
 
-- a sketcher with a constraint solver: lines, rectangles, circles, arcs, slots; trim, extend, fillet, offset,
-  mirror; constraints and driving dimensions with expressions; edges of the model used in a sketch;
-- solid features: extrude, revolve, sweep, loft, fillet, chamfer, draft, shell, hole, boolean, split, transform,
-  delete body; linear and circular patterns and mirror; reference planes, axes, points, a helix; variables;
+- a sketcher with a constraint solver: lines, rectangles, circles, arcs, slots, ellipses, conics, splines,
+  Bézier curves, text and a reference image; trim, extend, fillet, chamfer, offset, mirror, patterns that stay
+  patterns; constraints and driving dimensions with expressions; edges, faces and silhouettes of the model used
+  in a sketch, following it; a DXF or SVG drawing inserted into a sketch;
+- solid features: extrude, revolve, sweep, loft, fillet, chamfer, draft, shell, hole (standard sizes, threads),
+  external thread, boolean, split, split face, transform, delete body; linear and circular patterns and mirror;
+  reference planes, axes, points, a helix and curves; variables;
+- sheet metal (with a flat pattern), frames (with a cut list) and surfaces;
+- custom features: the libraries under `features/cf-*` (fabrication, power transmission, hardware, patterns and
+  geometry) and the ones people write as scripts (`script/`);
+- meshes: STL, OBJ and 3MF files as bodies, a face per triangle or converted to a solid;
+- project variables (one definition for every part studio of the project), Derived (parts, sketches and
+  reference geometry of another part studio, following it) and configurations (one part studio, several
+  variants);
+- drawings of a part studio or an assembly (`../pcb/drawing/mech/`): views by hidden line removal, dimensions
+  and tables, made by Create drawing or the assistant (the on-screen editor for them is not done);
 - a feature list with edit, rename, suppress, reorder, delete, a rollback bar and an error state per feature;
   regeneration in a worker that rebuilds only from the first changed feature;
 - a board of the project in the model, following the board editor live, with openings and standoffs that hang
   off it; and the other way: the model driving the board's outline, mounting holes and keep-outs;
 - measure, section view, mass properties with materials, appearance and display modes;
-- STEP and BREP import; STEP, STL, 3MF, OBJ, GLB, DXF and SVG export;
+- draft, curvature, continuity and wall thickness analysis as worker services and as checks of the assistant's
+  `cad_check` (no colour map on screen yet);
+- STEP, BREP, STL, OBJ and 3MF import; STEP, STL, 3MF, OBJ, GLB, DXF and SVG export;
 - live co-editing with presence, Follow and comments pinned to geometry; undo;
 - version history, Compare, branches and merging, thumbnails, and tools for an AI assistant.
 

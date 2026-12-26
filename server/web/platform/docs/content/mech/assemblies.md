@@ -16,3 +16,6 @@ An **assembly** (`.jasm`) places parts from the project's part studios, other as
 - **Interference** check, **mass properties**, **measure**, and a **bill of materials**.
 - A board of the project is placed like a part and follows the board editor.
 - Search suppliers' 3D models (screws, standoffs, connectors) and insert them.
+- **Dissolve sub-assembly**, **Mirror**, a structured or flattened parts list, and more through the assistant: see [Assembly structure, parts lists and display](/docs/mech/assembly-structure).
+- **Export…** the whole assembly as one file: see [exporting assemblies](/docs/mech/import-export).
+- **Create drawing** makes a [mechanical drawing](/docs/mech/drawings) with a parts list and balloons.
