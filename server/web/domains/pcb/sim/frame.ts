@@ -449,7 +449,7 @@ async function session(): Promise<SpiceSession> {
 /** The .include files the netlist names, written into ngspice's file system from the project's documents, and the
  *  data files their models read (an XSPICE d_state's state_file, a filesource's file): ngspice opens those relative
  *  to the folder it runs in, the project's folder on the desktop and the file system's root here. */
-async function stageIncludes(sp: SpiceSession, netlist: string): Promise<void> {
+export async function stageIncludes(sp: SpiceSession, netlist: string): Promise<void> {
   const docs = projectDocs() as { docId: string; path: string }[];
   const texts = [netlist];
   const fetchDoc = async (p: string): Promise<string | null> => {

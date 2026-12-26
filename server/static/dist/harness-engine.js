@@ -170247,7 +170247,7 @@ var init_tables = __esm({
           "drawLines",
           "placeImage"
         ]],
-        ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "toggleLiveDrc|Live Duplicate References", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "libraryDrift|Library Drift Report...", "-", "showSimulator", "module:reliabilityAnalysis", "module:requirements"]],
+        ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "toggleLiveDrc|Live Duplicate References", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "libraryDrift|Library Drift Report...", "-", "showSimulator|Simulate", "classicSimulator", "module:reliabilityAnalysis", "module:requirements"]],
         ["&Tools", [
           "updatePcbFromSchematic",
           "showPcbNew",
@@ -170849,7 +170849,7 @@ var init_tables = __esm({
       donate: "https://go.kicad.org/app-donate",
       reportBug: "https://github.com/JunctionEDA/junction/issues/new"
     };
-    PANE_DEFAULT_HIDDEN = { sch: ["peers", "comments", "chat", "appearance", "search", "netnav", "history", "designblocks"], pcb: ["peers", "comments", "chat", "search", "history", "netinsp", "designblocks", "constraints"] };
+    PANE_DEFAULT_HIDDEN = { sch: ["peers", "comments", "chat", "appearance", "search", "netnav", "history", "designblocks", "sim"], pcb: ["peers", "comments", "chat", "search", "history", "netinsp", "designblocks", "constraints"] };
     ZOOM_LIST = {
       sch: [0.05, 0.07, 0.1, 0.15, 0.2, 0.3, 0.5, 0.7, 1, 1.5, 2, 3, 4.5, 6.5, 10, 15, 20, 30, 45, 65, 100],
       pcb: [0.13, 0.22, 0.35, 0.6, 1, 1.5, 2.2, 3.5, 5, 8, 13, 20, 35, 50, 80, 130, 220, 300]
@@ -171009,8 +171009,8 @@ var init_panes = __esm({
     init_units();
     init_pane_tabs();
     init_tables();
-    PANE_NAMES = ["props", "hier", "filter", "history", "peers", "comments", "chat", "appearance", "search", "netnav", "netinsp", "libtree", "designblocks", "constraints"];
-    PANE_EDITOR_ONLY = { hier: "sch", netnav: "sch", netinsp: "pcb", constraints: "pcb" };
+    PANE_NAMES = ["props", "hier", "filter", "history", "peers", "comments", "chat", "appearance", "search", "netnav", "netinsp", "libtree", "designblocks", "constraints", "sim"];
+    PANE_EDITOR_ONLY = { hier: "sch", netnav: "sch", netinsp: "pcb", constraints: "pcb", sim: "sch" };
     editorId2 = () => isSch() ? "sch" : "pcb";
     paneKey = (ed) => "kui.panes." + (ed || "x");
     E.hooks.showPane = (name, show6) => showPane(name, show6);

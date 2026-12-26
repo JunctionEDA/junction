@@ -83,7 +83,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
     ["&Place", ["placeSymbol", "placePower", "drawWire", "drawBus", "placeBusWireEntry", "placeNoConnect", "placeJunction", "placeLabel", "placeGlobalLabel", "placeClassLabel", "drawRuleArea", "module:placeHarnessConnector",
       "-", "placeHierLabel", "drawSheet", "placeSheetPin", "syncAllSheetsPins", "importSheet",
       "-", "placeSchematicText", "drawTextBox", "drawTable", "drawRectangle", "drawCircle", "drawEllipse", "drawEllipseArc", "drawArc", "drawBezier", "drawPolygon", "drawLines", "placeImage"]],
-    ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "toggleLiveDrc|Live Duplicate References", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "libraryDrift|Library Drift Report...", "-", "showSimulator", "module:reliabilityAnalysis", "module:requirements"]],
+    ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "toggleLiveDrc|Live Duplicate References", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "libraryDrift|Library Drift Report...", "-", "showSimulator|Simulate", "classicSimulator", "module:reliabilityAnalysis", "module:requirements"]],
     ["&Tools", ["updatePcbFromSchematic", "showPcbNew", "showProjectManager", "showCalculatorTools", "-", "showSymbolEditor", "updateSymbols", "-", "rescueSymbols", "remapSymbols",
       "-", "editSymbolFields", "editSymbolLibraryLinks", "-", "annotate", "incrementAnnotations", "-", "assignFootprints", "generateBOM", "generateBOMLegacy",
       // the web's vendor parts (LCSC, Mouser, DigiKey, Farnell) and saved part libraries
@@ -438,7 +438,7 @@ export const HOME_MENUS: [string, MenuEntry[]][] = [];
 
 /** Labels for entries that are ours rather than KiCad TOOL_ACTIONs. */
 export const LOCAL_LABELS: Record<string, string> = {
-  togglePartMarks: "Show Part Lifecycle Warnings", compareVariants: "Compare Variants...", channelPopulation: "Per-Channel Population...", libraryDrift: "Library Drift Report...",
+  togglePartMarks: "Show Part Lifecycle Warnings", compareVariants: "Compare Variants...", channelPopulation: "Per-Channel Population...", libraryDrift: "Library Drift Report...", classicSimulator: "Classic Simulator...",
   junctionDocs: "Junction Documentation", recordBugReport: "Record Screen for Bug Report", contactSupport: "Email Support...", commandSearch: "Search Commands and Docs...", help: "KiCad Documentation",
   ledTutorial: "Tutorial: Make an LED Board...", emSimulation: "EM Simulation (openEMS)...", signalIntegrity: "Signal Integrity...", powerIntegrity: "Power Integrity...", thermalMap: "Thermal Map...", thermal3d: "3D Thermal Simulation...", clearPinnedRulers: "Clear Pinned Rulers", toggleMinimap: "Show Minimap", bringToFront: "Bring to Front", bringForward: "Bring Forward", sendBackward: "Send Backward", sendToBack: "Send to Back", toggleLiveDrc: "Live DRC", pinRuler: "Pin Ruler", offGridItems: "Off-Grid Items...", github: "GitHub Sync...", fabPackage: "Fabrication Package...", drillResetOrigin: "Reset Drill Origin", gridResetOrigin: "Reset Grid Origin",
   collabCopyLink: "Copy Invite Link", collabComments: "Comments...", collabFollow: "Follow Next Peer", collabHistory: "History",
@@ -462,8 +462,8 @@ export const LINKS: Record<string, string> = {
 };
 
 /** Docked pane ids and the KiCad "show …" action that toggles each. */
-export const PANE_ACTION: Record<string, string> = { libtree: "showLibraryTree", props: "showProperties", hier: "showHierarchy", filter: "showSelectionFilter", history: "showGitCommitPane", peers: "showPeers", comments: "showComments", appearance: "showLayersManager", search: "showSearch", netnav: "showNetNavigator", netinsp: "showNetInspector", designblocks: "showDesignBlockPanel", constraints: "showConstraintsPanel" };
-export const PANE_TITLES: Record<string, string> = { libtree: "Libraries", props: "Properties", hier: "Schematic Hierarchy", filter: "Selection Filter", history: "History", peers: "Collaborators", comments: "Comments", chat: "Chat", appearance: "Appearance", search: "Search", netnav: "Net Navigator", netinsp: "Net Inspector", designblocks: "Design Blocks", constraints: "Geometric Constraints" };
+export const PANE_ACTION: Record<string, string> = { libtree: "showLibraryTree", props: "showProperties", hier: "showHierarchy", filter: "showSelectionFilter", history: "showGitCommitPane", peers: "showPeers", comments: "showComments", appearance: "showLayersManager", search: "showSearch", netnav: "showNetNavigator", netinsp: "showNetInspector", designblocks: "showDesignBlockPanel", constraints: "showConstraintsPanel", sim: "showSimulator" };
+export const PANE_TITLES: Record<string, string> = { libtree: "Libraries", props: "Properties", hier: "Schematic Hierarchy", filter: "Selection Filter", history: "History", peers: "Collaborators", comments: "Comments", chat: "Chat", appearance: "Appearance", search: "Search", netnav: "Net Navigator", netinsp: "Net Inspector", designblocks: "Design Blocks", constraints: "Geometric Constraints", sim: "Simulation" };
 /**
  * Dock layout per editor, in KiCad's AUI order.  eeschema's left column (Layer 3) stacks Net Navigator (Position 0),
  * Schematic Hierarchy (1), Properties (2) and the Selection Filter (4) (eeschema_settings.cpp:64-125,
@@ -473,11 +473,11 @@ export const PANE_TITLES: Record<string, string> = { libtree: "Libraries", props
  * Search (pcb_edit_frame.cpp:406-420), hidden until shown (m_ShowNetInspector).  Collaborators, Comments and Chat are the web's own (Chat docks right, under History: a conversation reads down the side of the canvas, as in Figma).
  */
 export const DOCKS: Record<Editor, { left: string[]; right: string[]; bottom?: string[] }> = {
-  sch: { left: ["netnav", "hier", "props", "filter", "peers", "comments", "appearance"], right: ["designblocks", "history", "chat"], bottom: ["search"] },
+  sch: { left: ["netnav", "hier", "props", "filter", "peers", "comments", "appearance"], right: ["designblocks", "history", "chat"], bottom: ["sim", "search"] },
   pcb: { left: ["props", "peers", "comments"], right: ["appearance", "filter", "designblocks", "history", "chat"], bottom: ["netinsp", "search", "constraints"] },
 };
 /** Panes hidden until the user opens them (per editor). */
-export const PANE_DEFAULT_HIDDEN: Record<Editor, string[]> = { sch: ["peers", "comments", "chat", "appearance", "search", "netnav", "history", "designblocks"], pcb: ["peers", "comments", "chat", "search", "history", "netinsp", "designblocks", "constraints"] };
+export const PANE_DEFAULT_HIDDEN: Record<Editor, string[]> = { sch: ["peers", "comments", "chat", "appearance", "search", "netnav", "history", "designblocks", "sim"], pcb: ["peers", "comments", "chat", "search", "history", "netinsp", "designblocks", "constraints"] };
 
 export const FILTERS: Record<Editor, [string, string][]> = {
   sch: [["symbols", "Symbols"], ["pins", "Pins"], ["wires", "Wires"], ["labels", "Labels"], ["graphics", "Graphics"], ["images", "Images"], ["text", "Text"], ["other", "Other items"], ["ruleAreas", "Rule Areas"]],
