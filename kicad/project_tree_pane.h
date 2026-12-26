@@ -324,6 +324,10 @@ private:
 
 public:
     KICAD_MANAGER_FRAME*    m_Parent;
+
+    /// Put the project under version control, as the tree's Add Project to Version Control does.
+    void StartVersionControl();
+
     PROJECT_TREE*           m_TreeProject;
 
 private:

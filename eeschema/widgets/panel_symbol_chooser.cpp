@@ -61,6 +61,7 @@
 #include <collab/collab_session.h>
 #include <collab/sch_vendor_parts.h>
 #include <collab/collab_vendor_parts.h>
+#include <wx/menu.h>
 #include <confirm.h>
 #include <wx/app.h>
 #include <wx/utils.h>
@@ -1149,8 +1150,43 @@ void PANEL_SYMBOL_CHOOSER::buildVendorSection()
 {
     m_vendorAlive = std::make_shared<std::atomic<bool>>( true );
 
-    // The web chooser's vendor source: one group of the tree, above the libraries
-    m_vendorGroup = &m_adapter->AddSourceGroup( _( "Vendors (LCSC, Mouser, DigiKey, Farnell)" ), wxEmptyString );
+    // The web chooser's vendor source: one group of the tree, above the libraries, named for the
+    // vendors kept in part search (right-click > Show in Search, shared with the web choosers)
+    m_vendorGroup = &m_adapter->AddSourceGroup( COLLAB_VENDOR_PARTS::VendorsGroupName(), wxEmptyString );
+
+    {
+        wxString server = COLLAB_SESSION::ServerUrl();
+        wxString token = COLLAB_AUTH::StoredToken( server );
+        std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
+
+        if( !token.IsEmpty() )
+        {
+            m_adapter->SetLibraryMenu(
+                    []( wxMenu& aMenu )
+                    {
+                        COLLAB_VENDOR_PARTS::AppendShowInSearch( aMenu );
+                    },
+                    [this, alive, server, token]( int aId )
+                    {
+                        COLLAB_VENDOR_PARTS::PickShowInSearch( aId, this, server, token,
+                                                               [this, alive]()
+                                                               {
+                                                                   if( alive->load() )
+                                                                       applyShownSources();
+                                                               } );
+                    } );
+
+            COLLAB_VENDOR_PARTS::FetchHiddenSources( server, token,
+                                                     [this, alive]()
+                                                     {
+                                                         if( alive->load() )
+                                                             applyShownSources();
+                                                     } );
+        }
+
+        if( !m_showPower && COLLAB_VENDOR_PARTS::HiddenSources().contains( "kicad" ) )
+            m_adapter->SetHiddenOrigins( { wxS( "official" ) } );
+    }
 
     m_vendorTimer = new wxTimer( this );
     Bind( wxEVT_TIMER, &PANEL_SYMBOL_CHOOSER::onVendorTimer, this, m_vendorTimer->GetId() );
@@ -1166,6 +1202,34 @@ void PANEL_SYMBOL_CHOOSER::buildVendorSection()
     // The search box may already hold the last search (else the timer lists the recent parts)
     m_vendorQuery = wxS( "\x01" );
     m_vendorTimer->StartOnce( 400 );
+}
+
+
+void PANEL_SYMBOL_CHOOSER::applyShownSources()
+{
+    // KiCad's own libraries (the power symbol chooser always lists them); project libraries stay
+    if( COLLAB_VENDOR_PARTS::HiddenSources().contains( "kicad" ) && !m_showPower )
+        m_adapter->SetHiddenOrigins( { wxS( "official" ) } );
+    else
+        m_adapter->SetHiddenOrigins( {} );
+
+    if( m_vendorGroup )
+        m_vendorGroup->m_Name = COLLAB_VENDOR_PARTS::VendorsGroupName();
+
+    // The vendors are asked again for what is typed (or the recent parts listed again)
+    if( m_vendorTimer )
+    {
+        ++m_vendorGeneration;
+        m_vendorQuery = wxS( "\x01" );
+        clearVendorSelection();
+        m_vendorResults = nlohmann::json::array();
+        setVendorGroup( wxEmptyString );
+        m_vendorTimer->StartOnce( 10 );
+    }
+    else
+    {
+        m_tree->Regenerate( true );
+    }
 }
 
 

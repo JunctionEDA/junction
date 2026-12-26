@@ -28,6 +28,7 @@ const PATHS: Record<string, string> = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   refresh: '<path d="M19.5 12a7.5 7.5 0 11-2.3-5.4"/><path d="M19.5 4.5v5h-5"/>',
   file: '<path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4"/>',
+  folder: '<path d="M3.5 6.5a1 1 0 011-1h5l2 2h8a1 1 0 011 1V18a1 1 0 01-1 1h-15a1 1 0 01-1-1z"/>',
   desktop: '<rect x="3.5" y="5" width="17" height="11" rx="1.5"/><path d="M9 20h6M12 16v4"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.2"/>',
   chevron: '<path d="M7 10l5 5 5-5"/>',

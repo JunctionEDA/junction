@@ -36,6 +36,8 @@
 #include <memory>
 #include <optional>
 
+class wxMenu;
+
 /**
  * Adapter class in the symbol selector Model-View-Adapter (mediated MVC)
  * architecture. The other pieces are in:
@@ -281,6 +283,26 @@ public:
 
     /// The tag drawn in front of a node's name, or empty
     wxString OriginOf( const LIB_TREE_NODE* aNode ) const;
+
+    /**
+     * Libraries whose items carry one of these origins ("official": KiCad's global table) are left out of the
+     * tree (Junction's Show in Search), whatever the search.  Takes effect at the next UpdateSearchString.
+     */
+    void SetHiddenOrigins( const std::set<wxString>& aOrigins ) { m_hiddenOrigins = aOrigins; }
+
+    /**
+     * Extra entries of the tree's context menu on a library or source group (Junction's Show in Search).
+     * aBuild appends them to the menu; aPick gets the id the person chose when it is not one of the tree's own.
+     */
+    void SetLibraryMenu( std::function<void( wxMenu& aMenu )> aBuild, std::function<void( int aId )> aPick )
+    {
+        m_libraryMenuBuild = std::move( aBuild );
+        m_libraryMenuPick = std::move( aPick );
+    }
+
+    bool HasLibraryMenu() const { return !!m_libraryMenuBuild; }
+    void BuildLibraryMenu( wxMenu& aMenu ) const { if( m_libraryMenuBuild ) m_libraryMenuBuild( aMenu ); }
+    void PickLibraryMenu( int aId ) const { if( m_libraryMenuPick ) m_libraryMenuPick( aId ); }
 
     /**
      * Replace the children of an external results group while the view is reset. aFill adds them
@@ -638,6 +660,9 @@ private:
 
     std::function<bool( LIB_TREE_NODE& aNode )>* m_filter;
     std::map<wxString, wxString>                  m_libOrigins;   ///< library nickname -> origin tag
+    std::set<wxString>                            m_hiddenOrigins;  ///< see SetHiddenOrigins
+    std::function<void( wxMenu& )>                m_libraryMenuBuild;
+    std::function<void( int )>                    m_libraryMenuPick;
 
     std::vector<wxDataViewColumn*>               m_columns;
     std::map<wxString, wxDataViewColumn*>        m_colNameMap;

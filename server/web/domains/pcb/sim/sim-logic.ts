@@ -443,6 +443,63 @@ export function userSignalLet(id: number, expr: string): string {
   return `let ${userVectorName(id)} = ${e}`;
 }
 
+// ---------------------------------------------------------------- plotting from an operating point
+/** A 1-2-5 step at or above x (x > 0). */
+function niceUp(x: number): number {
+  const d = Math.pow(10, Math.floor(Math.log10(x)));
+  for (const m of [1, 2, 5, 10]) if (m * d >= x * (1 - 1e-9)) return m * d;
+  return 10 * d;
+}
+/** The analysis Junction runs when a signal is plotted from an operating point tab, which has one value per signal
+ *  and so nothing to draw against.  A circuit with a time-varying source (SIN, PULSE, PWL, EXP, SFFM, AM) gets a
+ *  transient long enough for the slowest one (five periods, or past its last change); a circuit with only DC sources
+ *  gets a DC sweep of its first independent source from 0 to its value, so the operating point is the curve's last
+ *  point; a circuit with no source at all gets a 1 ms transient. */
+export function plotCommandForOp(netlist: string): { command: string; note: string } {
+  const lines: string[] = [];
+  for (const raw of netlist.split(/\r?\n/)) { if (/^\+/.test(raw) && lines.length) lines[lines.length - 1] += " " + raw.slice(1); else lines.push(raw); }
+  let depth = 0, control = false, stop = 0, why = "";
+  let dcSrc: { name: string; value: number; kind: "V" | "I" } | null = null;
+  const nums = (args: string): number[] => args.split(/[\s,]+/).filter(Boolean).filter((a) => !a.includes("=")).map(parseSpiceValue);
+  const n = (a: number[], i: number): number => (Number.isFinite(a[i]) ? a[i] : 0);
+  for (const l of lines) {
+    const t = l.trim(); if (!t || t[0] === "*") continue;
+    if (/^\.control\b/i.test(t)) { control = true; continue; } if (/^\.endc\b/i.test(t)) { control = false; continue; }
+    if (control) continue;
+    if (/^\.subckt\b/i.test(t)) { depth++; continue; } if (/^\.ends\b/i.test(t)) { depth = Math.max(0, depth - 1); continue; }
+    if (depth || !/^[vi]/i.test(t)) continue;
+    const tok = t.split(/\s+/), name = tok[0], rest = tok.slice(3).join(" ");
+    let found = false;
+    const fre = /\b(sin|pulse|pwl|exp|sffm|am)\s*\(([^)]*)\)/gi;
+    for (let m = fre.exec(rest); m; m = fre.exec(rest)) {
+      const fn = m[1].toLowerCase(), a = nums(m[2]); let end = 0;
+      if (fn === "sin") { const f = n(a, 2); if (f > 0) end = n(a, 3) + 5 / f; }
+      else if (fn === "pulse") { const per = n(a, 6), body = n(a, 3) + n(a, 4) + n(a, 5); end = n(a, 2) + (per > 0 ? 5 * per : 2 * body); }
+      else if (fn === "pwl") { const ts = a.filter((_, i) => i % 2 === 0).filter(Number.isFinite); if (ts.length) end = Math.max(...ts) * 1.2; }
+      else if (fn === "exp") end = Math.max(n(a, 2) + 5 * n(a, 3), n(a, 4) + 5 * n(a, 5));
+      else if (fn === "sffm") { const fs = n(a, 4), fc = n(a, 2); end = fs > 0 ? 5 / fs : fc > 0 ? 5 / fc : 0; }
+      else if (fn === "am") { const mf = n(a, 2); if (mf > 0) end = n(a, 4) + 5 / mf; }
+      found = true;
+      if (end > stop) { stop = end; why = `${name}'s ${fn.toUpperCase()}`; }
+    }
+    if (found || dcSrc) continue;
+    const dm = /(?:^|\s)dc\s+(\S+)/i.exec(rest) || /^(\S+)/.exec(rest);
+    const v = dm ? parseSpiceValue(dm[1]) : NaN;
+    dcSrc = { name, value: Number.isFinite(v) ? v : 0, kind: name[0].toUpperCase() === "I" ? "I" : "V" };
+  }
+  if (stop > 0) {
+    const fin = niceUp(stop), step = niceUp(fin / 1000);
+    return { command: `.tran ${toSpiceString(step)} ${toSpiceString(fin)}`, note: `a transient from 0 to ${toSpiceString(fin)}s, long enough for ${why}` };
+  }
+  if (dcSrc) {
+    const unit = dcSrc.kind === "I" ? "A" : "V";
+    const to = dcSrc.value !== 0 ? dcSrc.value : dcSrc.kind === "I" ? 1e-3 : 1;
+    const incr = to / 100;
+    return { command: `.dc ${dcSrc.name} 0 ${toSpiceString(to)} ${toSpiceString(incr)}`, note: `a DC sweep of ${dcSrc.name} from 0 to ${toSpiceString(to)}${unit}${dcSrc.value !== 0 ? ", which ends at the operating point" : ""}` };
+  }
+  return { command: ".tran 1u 1m", note: "a transient from 0 to 1ms" };
+}
+
 // ---------------------------------------------------------------- the workbook
 export interface WbTrace { trace_type?: number; signal: string; color?: string; view?: number; yScaleView?: number }
 export interface WbTab { analysis?: string; commands: string[]; traces?: WbTrace[]; measurements?: { expr: string; format: string }[]; dottedSecondary?: boolean; showGrid?: boolean; legend?: { x: number; y: number }; fixedY1scale?: { min: number; max: number }; fixedY2scale?: { min: number; max: number }; fixedY3scale?: { min: number; max: number }; margins?: { left: number; right: number; top: number; bottom: number }; smithMode?: boolean; smithZoom?: number; smithPanX?: number; smithPanY?: number; smithStashedTraces?: { vector: string; name?: string; base_type?: number }[]; smithStashedCursors?: { id: number; vector: string; base_type?: number; sub_type?: number; frequency?: number }[] }

@@ -206,8 +206,21 @@ function priceFacts(prices: unknown, stock: unknown): Record<string, unknown> {
 }
 
 /** find_parts: KiCad libraries and their items by name, and vendor parts by what they are. */
-export async function findParts(input: { query?: string; kind?: string; library?: string; vendor?: string; recent?: boolean }): Promise<unknown> {
+export async function findParts(input: { query?: string; kind?: string; library?: string; vendor?: string; recent?: boolean; show_in_search?: Record<string, boolean> }): Promise<unknown> {
   const kind = input.kind === "footprint" ? "footprint" : "symbol"; const ws = words(String(input.query || "")); const out: any = { kind };
+  // Show in Search: the sources the person's part search shows (src/parts/sources.rs)
+  if (input.show_in_search && typeof input.show_in_search === "object") {
+    const now = await getJson(`/api/parts/sources`, "part search sources");
+    const hidden = new Set<string>(now.hidden || []);
+    for (const [k, v] of Object.entries(input.show_in_search)) { if (v === true) hidden.delete(k); else if (v === false) hidden.add(k); }
+    const r = await fetch("/api/parts/sources", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hidden: Array.from(hidden) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new ToolError(j.message || `Could not change the part search sources (${r.status}).`);
+    out.search_sources = { shown: j.shown, hidden: j.hidden };
+    if (!ws.length && !input.library && !input.recent) return out;
+  } else {
+    try { const now = await getJson(`/api/parts/sources`, "part search sources"); if (now.hidden && now.hidden.length) out.search_sources = { shown: now.shown, hidden: now.hidden }; } catch { /* only a note */ }
+  }
   if (input.recent) {
     // the vendor parts this person placed lately (web or desktop), newest first
     const r = await getJson(`/api/parts/recent?limit=50`, "recent vendor parts");

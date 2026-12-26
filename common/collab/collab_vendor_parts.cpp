@@ -35,12 +35,18 @@
 #include <wx/ffile.h>
 #include <wx/app.h>
 #include <wx/intl.h>
+#include <wx/menu.h>
+#include <wx/utils.h>
+#include <confirm.h>
 #include <set>
 #include <thread>
 
 
 namespace
 {
+// Show in Search (below): the sources this person turned off
+std::set<std::string>& hiddenSources();
+
 
 /// A vendor search result as a chooser row (see BuildTreeRows)
 class VENDOR_TREE_ITEM : public LIB_TREE_ITEM
@@ -396,6 +402,22 @@ void COLLAB_VENDOR_PARTS::SearchAllVendors( const wxString& aServerUrl, const wx
                                                : std::vector<wxString>{ wxS( "lcsc" ), wxS( "mouser" ),
                                                                         wxS( "digikey" ), wxS( "farnell" ) };
 
+    // The vendors turned off in Show in Search are not asked (the server leaves them out too)
+    std::erase_if( vendors,
+                   []( const wxString& v )
+                   {
+                       return hiddenSources().contains( v.ToStdString() );
+                   } );
+
+    if( vendors.empty() )
+    {
+        aUpdate( nlohmann::json( { { "results", nlohmann::json::array() },
+                                   { "errors", nlohmann::json::array() },
+                                   { "hidden", 0 } } ),
+                 true );
+        return;
+    }
+
     struct STATE
     {
         std::vector<nlohmann::json> answers;
@@ -479,7 +501,23 @@ void COLLAB_VENDOR_PARTS::FetchRecent( const wxString& aServerUrl, const wxStrin
                 wxTheApp->CallAfter(
                         [=]()
                         {
-                            aDone( answer );
+                            // Parts of a vendor turned off in Show in Search stay out of the list
+                            std::optional<nlohmann::json> shown = answer;
+
+                            if( shown && shown->contains( "results" ) && ( *shown )["results"].is_array() )
+                            {
+                                nlohmann::json kept = nlohmann::json::array();
+
+                                for( const nlohmann::json& hit : ( *shown )["results"] )
+                                {
+                                    if( !hiddenSources().contains( Text( hit, "vendor" ).ToStdString() ) )
+                                        kept.push_back( hit );
+                                }
+
+                                ( *shown )["results"] = kept;
+                            }
+
+                            aDone( shown );
                         } );
             } )
             .detach();
@@ -719,4 +757,163 @@ wxString COLLAB_VENDOR_PARTS::QuotedPriceHtml( const std::vector<std::pair<std::
             .detach();
 
     return line + wxS( "<i>" ) + _( "Asking the distributors..." ) + wxS( "</i><br>" );
+}
+
+
+// ------------------------------------------------------------------ Show in Search
+
+namespace
+{
+struct PART_SOURCE
+{
+    const char* id;
+    const char* label;
+};
+
+// The order the menus list them (src/parts/sources.rs, web library/shown-sources.ts)
+const PART_SOURCE PART_SOURCES[] = { { "kicad", "KiCad Libraries" }, { "lcsc", "LCSC" }, { "mouser", "Mouser" },
+                                     { "digikey", "DigiKey" },       { "farnell", "Farnell" } };
+
+constexpr int SHOW_IN_SEARCH_ID = wxID_HIGHEST + 7100;
+
+std::set<std::string>& hiddenSources()
+{
+    static std::set<std::string> hidden;
+    return hidden;
+}
+
+
+std::set<std::string> hiddenOf( const std::optional<nlohmann::json>& aAnswer )
+{
+    std::set<std::string> out;
+
+    if( aAnswer && aAnswer->contains( "hidden" ) && ( *aAnswer )["hidden"].is_array() )
+    {
+        for( const nlohmann::json& s : ( *aAnswer )["hidden"] )
+        {
+            if( s.is_string() )
+                out.insert( s.get<std::string>() );
+        }
+    }
+
+    return out;
+}
+} // namespace
+
+
+const std::set<std::string>& COLLAB_VENDOR_PARTS::HiddenSources()
+{
+    return hiddenSources();
+}
+
+
+void COLLAB_VENDOR_PARTS::FetchHiddenSources( const wxString& aServerUrl, const wxString& aToken,
+                                              std::function<void()> aChanged )
+{
+    if( aToken.IsEmpty() )
+        return;
+
+    std::thread(
+            [aServerUrl, aToken, aChanged]()
+            {
+                std::optional<nlohmann::json> r =
+                        COLLAB_REST::CallJson( aServerUrl, aToken, wxS( "GET" ), wxS( "/api/parts/sources" ), nullptr );
+
+                if( !r || !wxTheApp )
+                    return;
+
+                std::set<std::string> hidden = hiddenOf( r );
+
+                wxTheApp->CallAfter(
+                        [hidden, aChanged]()
+                        {
+                            if( hidden == hiddenSources() )
+                                return;
+
+                            hiddenSources() = hidden;
+
+                            if( aChanged )
+                                aChanged();
+                        } );
+            } )
+            .detach();
+}
+
+
+wxString COLLAB_VENDOR_PARTS::VendorsGroupName()
+{
+    wxString names;
+
+    for( const PART_SOURCE& s : PART_SOURCES )
+    {
+        if( std::string( s.id ) == "kicad" || hiddenSources().contains( s.id ) )
+            continue;
+
+        if( !names.IsEmpty() )
+            names += wxS( ", " );
+
+        names += wxString::FromUTF8( s.label );
+    }
+
+    return wxString::Format( _( "Vendors (%s)" ), names );
+}
+
+
+void COLLAB_VENDOR_PARTS::AppendShowInSearch( wxMenu& aMenu )
+{
+    wxMenu* sub = new wxMenu;
+
+    for( size_t i = 0; i < std::size( PART_SOURCES ); ++i )
+    {
+        wxString label = std::string( PART_SOURCES[i].id ) == "kicad" ? _( "KiCad Libraries" )
+                                                                       : wxString::FromUTF8( PART_SOURCES[i].label );
+        wxMenuItem* item = sub->AppendCheckItem( SHOW_IN_SEARCH_ID + (int) i, label );
+        item->Check( !hiddenSources().contains( PART_SOURCES[i].id ) );
+    }
+
+    aMenu.AppendSubMenu( sub, _( "Show in Search" ),
+                         _( "Choose which libraries and vendors the choosers list (also on the web)" ) );
+}
+
+
+void COLLAB_VENDOR_PARTS::PickShowInSearch( int aId, wxWindow* aParent, const wxString& aServerUrl,
+                                            const wxString& aToken, std::function<void()> aChanged )
+{
+    int i = aId - SHOW_IN_SEARCH_ID;
+
+    if( i < 0 || i >= (int) std::size( PART_SOURCES ) || aToken.IsEmpty() )
+        return;
+
+    std::set<std::string> next = hiddenSources();
+    std::string           id = PART_SOURCES[i].id;
+
+    if( next.contains( id ) )
+        next.erase( id );
+    else
+        next.insert( id );
+
+    nlohmann::json body = { { "hidden", nlohmann::json::array() } };
+
+    for( const std::string& s : next )
+        body["hidden"].push_back( s );
+
+    COLLAB_REST::ERROR_INFO       error;
+    std::optional<nlohmann::json> r;
+
+    {
+        wxBusyCursor busy;
+        r = COLLAB_REST::CallJson( aServerUrl, aToken, wxS( "PUT" ), wxS( "/api/parts/sources" ), &body, &error );
+    }
+
+    if( !r )
+    {
+        DisplayErrorMessage( aParent, _( "Could not change which sources part search shows." ),
+                             COLLAB_REST::DescribeError( error ) );
+        return;
+    }
+
+    hiddenSources() = hiddenOf( r );
+
+    if( aChanged )
+        aChanged();
 }

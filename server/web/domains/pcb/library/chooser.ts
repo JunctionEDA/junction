@@ -20,6 +20,7 @@ import { modelPreview, type PreviewApi } from "../editor/pcbdialogs/model3d";
 import { close3DViewer, show3DViewerOn } from "../editor/viewer3d-loader";
 import { bitmapButton, bitmapToggle, ensureIconCss, kicadIcon, CLOSE_MARK_SVG } from "../../../shared/components/kicon-dom";
 import { loadPinnedLibs, savePinnedLibs } from "./pinned";
+import { hiddenSources, hiddenSourcesNow, onShownSourcesChanged, showInSearchItems } from "./shown-sources";
 
 export interface ChooserOptions {
   /** The power tool's chooser: only power symbols. */
@@ -396,12 +397,16 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       for (const src of opts.noSources ? [] : registeredSources(kind)) {
         let g = sourceGroups.get(src.id);
         if (!g) { g = { key: "@src:" + src.id, label: src.label, description: "", type: "source", src, items: [], loading: false, error: "" }; sourceGroups.set(src.id, g); }
+        else { g.src = src; g.label = src.label; }   // registered again (the vendors kept in part search changed)
         groups.push(g);
       }
       groups.push(...libs);
     };
     rebuildGroups();
     const offSources = onSourcesChanged(() => { rebuildGroups(); searchSources(); refresh(); });
+    // the sources kept in part search: known before the first draw if the server has answered already
+    const offShown = onShownSourcesChanged(() => { if (!closed) refresh(); });
+    if (!hiddenSourcesNow()) void hiddenSources().then((h) => { if (!closed && h.size) refresh(); });
 
     const byPinsBox = dlg.querySelector<HTMLInputElement>(".klib-by-pins"), byFiltersBox = dlg.querySelector<HTMLInputElement>(".klib-by-filters");
     const fpFiltering = (): { pins: boolean; filters: boolean } => ({ pins: !!(byPinsBox && byPinsBox.checked), filters: !!(byFiltersBox && byFiltersBox.checked) });
@@ -423,7 +428,10 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       const out: Row[] = [];
       const matchers = compileLibSearch(query), searching = matchers.length > 0, byScore = searching && sortMode === "best";
       const ranked: { g: Group; items: { it: LibItem; score: number; exact: boolean }[]; best: number; exact: boolean }[] = [];
+      // KiCad's own libraries can be turned off (right-click > Show in Search); project libraries stay
+      const hide = hiddenSourcesNow(), kicadOff = !!hide && hide.has("kicad") && !power;
       for (const g of groups) {
+        if (kicadOff && g.type === "lib" && g.entry && g.entry.source !== "project" && !g.key.startsWith("project:")) continue;
         const all = visibleItems(g);
         // a registered source filters on its side: its results are taken as they come
         const scored = all.map((it) => {
@@ -909,7 +917,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       saveJson(openKey, groups.filter((g) => g.type === "lib" && expanded.has(g.key)).map((g) => g.label));
       const r = dlg.getBoundingClientRect();
       saveJson(sizeKey, { w: Math.round(r.width), h: Math.round(r.height), split: splitPx, details: detailsPx });
-      offSources(); window.removeEventListener("keydown", onKey, true); window.clearTimeout(refreshTimer); window.clearTimeout(sourceTimer); window.clearTimeout(inputTimer); for (const t of retryTimers) window.clearTimeout(t); ro.disconnect();
+      offSources(); offShown(); window.removeEventListener("keydown", onKey, true); window.clearTimeout(refreshTimer); window.clearTimeout(sourceTimer); window.clearTimeout(inputTimer); for (const t of retryTimers) window.clearTimeout(t); ro.disconnect();
       if (preview3d) { preview3d.dispose(); preview3d = null; }
       if (own3d) { own3d = false; close3DViewer(); }
       ov.remove(); if (openDialog === handle) openDialog = null;
@@ -971,9 +979,17 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       const el = (ev.target as HTMLElement).closest<HTMLElement>(".klib-row"); if (!el) return;
       const row = rows[+el.dataset.i!]; if (!row) return;
       userPicked = true; select(row.key);
-      if (row.depth !== 0 || row.group.type !== "lib") return;
-      const name = row.group.label, on = pinned.has(name);
-      popupMenu(ev.clientX, ev.clientY, [{ label: on ? "Unpin Library" : "Pin Library", run: () => { if (on) pinned.delete(name); else pinned.add(name); savePinned(kind, pinned); refresh(); } }]);
+      // Junction: "Show in Search" turns KiCad's libraries and each vendor on or off (kept on the server, so the desktop
+      // choosers follow) on the Vendors group and on any library
+      const x = ev.clientX, y = ev.clientY, g = row.group;
+      if (row.depth !== 0 || (g.type !== "lib" && !(g.type === "source" && g.src && g.src.id === "vendors"))) return;
+      void hiddenSources().then((hide) => {
+        if (closed) return;
+        const show: PopItem = { label: "Show in Search", sub: showInSearchItems(hide, (msg) => { status.textContent = msg; }) };
+        if (g.type !== "lib") { popupMenu(x, y, [show]); return; }
+        const name = g.label, on = pinned.has(name);
+        popupMenu(x, y, [{ label: on ? "Unpin Library" : "Pin Library", run: () => { if (on) pinned.delete(name); else pinned.add(name); savePinned(kind, pinned); refresh(); } }, { sep: true }, show]);
+      });
     });
     // LIB_TREE::onHeaderContextMenu: "Select Columns..." (EDA_REORDERABLE_LIST_DIALOG "Select Columns")
     head.addEventListener("contextmenu", (ev) => {

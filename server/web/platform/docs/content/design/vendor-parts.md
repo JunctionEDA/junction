@@ -5,7 +5,7 @@ section: design
 order: 1
 new: true
 where: Tools → Vendor Parts...
-keywords: [parts, recent, recently used, lcsc, jlcpcb, digikey, mouser, farnell, distributor, stock, price, mpn, library, symbol, footprint, 3d model, bom, lifecycle, obsolete, nrnd, alternates]
+keywords: [parts, show in search, hide vendors, only digikey, filter vendors, recent, recently used, lcsc, jlcpcb, digikey, mouser, farnell, distributor, stock, price, mpn, library, symbol, footprint, 3d model, bom, lifecycle, obsolete, nrnd, alternates]
 ---
 Junction can put real, buyable parts straight into your design.
 
@@ -20,9 +20,18 @@ Junction can put real, buyable parts straight into your design.
 - a 3D model when the vendor has one;
 - fields for the manufacturer, MPN and distributor part numbers.
 
-Vendor parts also show up while you search in KiCad's own **Place Symbols** and **Place Footprints** choosers, in the browser and the desktop app. They are listed in a **Vendors (LCSC, Mouser, DigiKey, Farnell)** group above your libraries, which says "Searching…" while the vendors answer and how many parts they found. Pick a vendor part like any other row: its symbol and footprint are shown, and the part is kept in the project's vendor library when you place it.
+Vendor parts also show up while you search in KiCad's own **Place Symbols** and **Place Footprints** choosers, in the browser and the desktop app. They are listed in a **Vendors (LCSC, Mouser, DigiKey, Farnell)** group above your libraries (named for the vendors you keep, see below), which says "Searching…" while the vendors answer and how many parts they found. Pick a vendor part like any other row: its symbol and footprint are shown, and the part is kept in the project's vendor library when you place it.
 
 Each row in the chooser carries a colored tag that says where the part comes from: **LCSC** (blue, also JLCPCB), **Mouser** (navy), **DigiKey** (red) or **Farnell** (orange). Parts from KiCad's own libraries are tagged **KiCad**, parts from the project's libraries **Project**, and parts from a database library **Database**. The desktop app shows the same tags.
+
+## Choose which vendors and libraries show
+
+If you only buy from one distributor, turn the others off. Right-click the **Vendors** group or any library in **Place Symbols** or **Place Footprints** and open **Show in Search**: tick or untick **KiCad Libraries**, **LCSC**, **Mouser**, **DigiKey** and **Farnell**. In the **Vendor Parts** window the same list is under **Show in Search…** next to the vendor menu.
+
+- A vendor you turn off is not asked at all, so searches come back sooner. The group is renamed for the vendors that are left, for example **Vendors (DigiKey)**.
+- **KiCad Libraries** hides the libraries of your global library table from the choosers. Your project's libraries, **Recently Used** and **Already Placed** stay. The power symbol tool always lists them.
+- The choice is kept on your account, so the browser and the desktop app follow it, and the assistant's `find_parts` searches only those vendors. At least one vendor stays on.
+- In the Vendor Parts window, **All vendors** means the vendors you kept; pick one vendor from the menu to search it anyway.
 
 ## Recently used parts
 

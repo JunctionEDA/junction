@@ -35,7 +35,7 @@ import { SimPlot, TRACE_COLORS, type PlotTrace } from "./plot";
 import { COMPAT_MODES, openFormatValue, openSimCommand, openUserDefinedSignals, type PlotSetup } from "./dialogs";
 import {
   DEFAULT_OPTIONS, OPT_SAVE_EVENTS, OPT_SAVE_I, OPT_SAVE_P, OPT_SAVE_V, acPart, commandToSimType, commandsFromOptions, eSeries, findVector,
-  formatFromString, formatToString, formatValue, isPlottable, measCommand, measurementFor, measurementUnits, optionsFromCommands, parseCommand,
+  formatFromString, formatToString, formatValue, isPlottable, plotCommandForOp, measCommand, measurementFor, measurementUnits, optionsFromCommands, parseCommand,
   readRaw, parseSpiceValue, readCircuit, signalKind, signalsFor, snapToSeries, splitSignal, toSpiceString, typeToName, unitsOf, updateUnits,
   userSignalLet, userVectorName, xAxisOf, parseSParamPorts, smithPortImpedance, type CircuitItem, type RawPlot, type SimType, type ValueFormat, type WbTab, type Workbook,
 } from "./sim-logic";
@@ -60,7 +60,7 @@ interface Tuner { name: string; value: number; min: number; max: number; steps: 
 type Circuit = { items: CircuitItem[]; nets: string[]; directives: string[] };
 const S = {
   root: null as HTMLElement | null, tabs: [] as Tab[], cur: -1, userSignals: [] as string[], circuit: { items: [], nets: [], directives: [] } as Circuit,
-  netlist: "", schCommand: "", spice: null as SpiceSession | null, running: false, stopping: false, sidePanel: true, console: true, darkPlots: false, compat: "User configuration",
+  netlist: "", schCommand: "", spice: null as SpiceSession | null, running: false, runAfter: false, stopping: false, sidePanel: true, console: true, darkPlots: false, compat: "User configuration",
   simItems: [] as SimItemInfo[], tuners: [] as Tuner[], wbName: "", dirty: false, filter: "", probing: null as null | "probe" | "tune", colorN: 0, simulated: false,
 };
 const SIM_OPTS = OPT_SAVE_V | OPT_SAVE_I | OPT_SAVE_P | OPT_SAVE_EVENTS;
@@ -328,10 +328,28 @@ function nextColor(t: Tab): string {
 export function addTrace(signal: string): void {
   let t = curTab();
   if (!t) { if (!S.schCommand) { log("Error: no current simulation.\n"); return; } t = newTab(S.schCommand, DEFAULT_OPTIONS); }
+  if (tabType(t) === "OP") { void plotFromOp(t, signal); return; }
   if (!isPlottable(tabType(t)) && tabType(t) !== "Custom") { log("Error: simulation type doesn't support plotting.\n"); return; }
   if (t.traces.some((x) => x.signal === signal)) return;
   t.traces.push({ signal, color: nextColor(t), cursor1: false, cursor2: false }); S.dirty = true;
   renderAll();
+}
+/** A signal plotted from an operating point tab: one value per signal has nothing to draw against, so the signal goes
+ *  on a tab that runs the analysis plotCommandForOp picks for this circuit (a transient for time-varying sources, else
+ *  a DC sweep of the first source up to its value), made once and reused, and that tab is run when it has no results. */
+async function plotFromOp(op: Tab, signal: string): Promise<void> {
+  if (!S.netlist) await loadCircuit();
+  const { command, note } = plotCommandForOp(S.netlist);
+  let t = S.tabs.find((x) => x !== op && x.command.trim() === command);
+  if (!t) {
+    t = newTab(command, op.options);
+    log(`Note: an operating point has one value per signal, so it is plotted from ${note} (${command}) in Analysis ${S.tabs.length}.\n`);
+  }
+  S.cur = S.tabs.indexOf(t);
+  if (!t.traces.some((x) => x.signal === signal)) t.traces.push({ signal, color: nextColor(t), cursor1: false, cursor2: false });
+  S.dirty = true;
+  renderAll();
+  if (!t.data) { if (S.running) S.runAfter = true; else void runSimulation(); }
 }
 function removeTrace(signal: string): void { const t = curTab(); if (!t) return; t.traces = t.traces.filter((x) => x.signal !== signal); S.dirty = true; renderAll(); }
 
@@ -526,6 +544,8 @@ export async function runSimulation(reuse = false): Promise<void> {
     log("Error: " + (e instanceof Error ? e.message : String(e)) + "\n");
   } finally {
     S.running = false; S.stopping = false; setStatus(""); renderAll();
+    // a plot asked of an operating point while this run went: its tab runs next
+    if (S.runAfter) { S.runAfter = false; const c = curTab(); if (c && !c.data) void runSimulation(); }
   }
 }
 /** SIMULATOR_FRAME_UI::OnSimRefresh (ST_OP): "Simulation results:" in the console, one line per vector (the signal
@@ -780,7 +800,8 @@ function renderSignals(): void {
   const { table: tbl, body } = table(["Signal", "Plot", "Y Scale", "Color", "Cursor 1", "Cursor 2"]); tbl.id = "sim-signals-grid";
   if (!t) { host.append(tbl); return; }
   const type = tabType(t), q = S.filter.trim().toLowerCase();
-  const list = !isPlottable(type) && type !== "Custom" && type !== "FFT" ? [] : allSignalsFor(type, t.options, isSmith(t));
+  // an operating point lists the transient's signals: ticking one plots it on the tab plotFromOp runs
+  const list = type === "OP" ? allSignalsFor("TRAN", t.options) : !isPlottable(type) && type !== "Custom" && type !== "FFT" ? [] : allSignalsFor(type, t.options, isSmith(t));
   for (const tr of t.traces) if (!list.includes(tr.signal)) list.push(tr.signal);
   const axes = axesFor(t);
   for (const sig of list) {
