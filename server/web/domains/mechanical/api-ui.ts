@@ -20,3 +20,9 @@ export { bindingsOf, chordOf, chordProblem, cleanOverrides, commandFor, rebind, 
 export type { KeymapStore } from "./ui/keymap-store";
 export { KeymapSheet } from "./ui/KeymapDialog";
 export { Sheet } from "./ui/Sheet";
+// The frame both editors share (DESIGN.md §1): KiCad's toolbars with group flyouts and the overflow chevron, the
+// wxAUI docks, the message panel, a status bar cell, and a command's icon as markup for the menu bar's menus.
+export { Bar, BarButton, BarGroup, BarMenu, BarSep, CELL as STATUS_CELL, KB, MsgPanel, VariantsContext, CHECK as BAR_CHECK, CROSS as BAR_CROSS, SEARCH as BAR_SEARCH, type Dock as BarDock, type MsgItem, type Variants } from "./ui/Bar";
+export { CadDock, CAPTION, type DockSlot, type PaneDef, type PaneGroup } from "./ui/Dock";
+export { iconMarkup, menuItem } from "./ui/menu-item";
+export { CadIcon } from "./ui/CadIcon";

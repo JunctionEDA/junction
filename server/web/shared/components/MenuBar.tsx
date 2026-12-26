@@ -28,10 +28,11 @@ import { CAD_SETTING_LABEL, CAD_SETTING_NOTE, setCadEnabled } from "../cad";
 import { behindTab, frontTabs, subscribeFront } from "../../domains/pcb/editor/pane-tabs";
 import { CommandPalette, type PaletteCommand } from "./CommandPalette";
 import { IS_MAC } from "../keys";
+import { docMenusVersion, getDocMenus, subscribeDocMenus, type DocMenuItem, type DocMenuNode, type DocMenu } from "../docmenus";
 
 // ---------------------------------------------------------------- the menu tree
-interface ItemNode { kind: "item"; id: string; label?: string }
-interface SubNode { kind: "sub"; title: string; mnemonic: string; nodes: MenuNode[] }
+interface ItemNode { kind: "item"; id: string; label?: string; /** an entry of a document's own menus (docmenus.ts), which carries its state */ doc?: DocMenuItem }
+interface SubNode { kind: "sub"; title: string; mnemonic: string; nodes: MenuNode[]; /** a document menu's icon, as SVG markup */ svg?: string }
 interface SepNode { kind: "sep" }
 type MenuNode = ItemNode | SubNode | SepNode;
 interface TopMenu { title: string; mnemonic: string; nodes: MenuNode[] }
@@ -53,6 +54,23 @@ function build(entries: MenuEntry[]): MenuNode[] {
   while (out.length && out[out.length - 1].kind === "sep") out.pop();
   return out;
 }
+/** A document's own menus (a part studio's, an assembly's: docmenus.ts) as the bar's menu tree. */
+function buildDoc(items: DocMenuNode[]): MenuNode[] {
+  const out: MenuNode[] = [];
+  for (const e of items) {
+    if (e === "-") { if (out.length && out[out.length - 1].kind !== "sep") out.push({ kind: "sep" }); continue; }
+    // a sub-menu's title is plain text ("Geometry & utilities"): its mnemonic is its first letter
+    if (e.kind === "sub") { const nodes = buildDoc(e.items); if (nodes.length) out.push({ kind: "sub", title: e.title, mnemonic: e.title.charAt(0).toLowerCase(), nodes, svg: e.icon }); continue; }
+    out.push({ kind: "item", id: "doc:" + e.id, label: e.label, doc: e });
+  }
+  while (out.length && out[out.length - 1].kind === "sep") out.pop();
+  while (out.length && out[0].kind === "sep") out.shift();
+  return out;
+}
+function docMenus(menus: DocMenu[]): TopMenu[] { return menus.map((m) => { const [title, mnemonic] = splitTitle(m.title); return { title, mnemonic, nodes: buildDoc(m.items) }; }); }
+/** A document menu entry's SVG icon, drawn in the menus' icon column. */
+function DocIcon({ svg }: { svg?: string }) { return svg ? <span className={cx(MENU_ICON, "w-4 h-4 [&>svg]:w-4 [&>svg]:h-4")} dangerouslySetInnerHTML={{ __html: svg }} /> : null; }
+
 function listedIds(nodes: MenuNode[], out: Set<string>): Set<string> {
   for (const n of nodes) { if (n.kind === "sub") listedIds(n.nodes, out); else if (n.kind === "item") out.add(n.id); }
   return out;
@@ -262,14 +280,24 @@ function Panel({ nodes, depth, anchor, parentPanel, sel, open, c, onHover, onEnt
         if (n.kind === "sep") return <div className="sep h-px bg-line my-1 mx-0.5" key={"sep" + i} role="separator" />;
         const active = hi === i;
         if (n.kind === "sub") {
-          const icon = SUBMENU_ICONS[n.title];
+          const icon = n.svg ? null : SUBMENU_ICONS[n.title];
           return (
             <div key={"sub" + n.title} data-idx={i} data-sub={n.title} role="menuitem" aria-haspopup="true" aria-expanded={openIdx === i}
               className={cx(ROW, "sub", active ? "bg-accent text-on-accent" : "bg-transparent")} onMouseMove={() => onHover(depth, i)} onClick={() => onOpenSub(depth, i)}>
-              <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center">{icon ? <span className={MENU_ICON}><KIcon name={icon} size={16} /></span> : null}</span>
+              <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center">{n.svg ? <DocIcon svg={n.svg} /> : icon ? <span className={MENU_ICON}><KIcon name={icon} size={16} /></span> : null}</span>
               <span className="flex-1">{n.title}</span><MenuArrow className="ml-6" />
               {openIdx === i ? <Panel nodes={n.nodes} depth={depth + 1} anchor={rectOf(i)} parentPanel={ownRect} sel={sel} open={open} c={c} onHover={onHover} onEnterPanel={onEnterPanel} onRun={onRun} onOpenSub={onOpenSub} /> : null}
             </div>
+          );
+        }
+        if (n.doc) {
+          const d = n.doc, off = d.why || null, checkable = d.checked !== undefined;
+          return (
+            <button type="button" className={cx(ROW, active && !off ? "bg-accent text-on-accent" : "bg-transparent", off && "off opacity-40", d.checked && "on")} key={n.id + i} role={checkable ? "menuitemcheckbox" : "menuitem"} aria-checked={checkable ? !!d.checked : undefined} aria-disabled={off ? true : undefined}
+              data-idx={i} data-docact={d.id} title={off || d.hint || undefined} tabIndex={-1} onMouseMove={() => onHover(depth, i)} onClick={(ev) => { if (!off) onRun(n, ev.currentTarget); }}>
+              <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center text-base leading-none" data-check={checkable ? (d.checked ? "on" : "off") : undefined}>{checkable ? <MenuCheck on={!!d.checked} /> : <DocIcon svg={d.icon} />}</span>
+              <span className="flex-1">{d.label}</span>{d.key ? <kbd className={cx(KBD, active && !off && "text-on-accent")}>{d.key}</kbd> : null}
+            </button>
           );
         }
         // an action KiCad greys by its own condition is greyed that way first (Remap Legacy Library Symbols)
@@ -322,11 +350,16 @@ export function MenuBar() {
   // a project is open, in KiCad's frame or in a domain's own editor ("cad": a part studio, an assembly), which
   // brings its own toolbar and has no KiCad menus
   const inProject = inEditor || view === "cad";
+  // a part studio's or an assembly's own menus (docmenus.ts), asked for again whenever a menu opens
+  const docRev = useSyncExternalStore(subscribeDocMenus, docMenusVersion);
+  const [openRev, setOpenRev] = useState(0);
+  const docProvider = view === "cad" ? getDocMenus() : null;
+  const inDoc = !!docProvider;
   const fpEdit = useApp((s) => s.document.docType === "footprint");
   const withPlugins = usePluginMenus(inEditor && editor ? (fpEdit ? FPEDIT_MENUS : MENUS[editor]) : HOME_MENUS, inEditor && editor ? editor : null);   // plugin actions, importers and exporters join KiCad's menus
   // the Footprint Editor's menus are KiCad's exactly: the board module's own commands do not join them
-  const menus = useMemo<TopMenu[]>(() => (inEditor && editor ? editorMenus(editor, fpEdit ? [] : moduleActions, withPlugins)
-    : HOME_MENUS.map(([raw, entries]) => { const [title, mnemonic] = splitTitle(raw); return { title, mnemonic, nodes: build(entries) }; })), [inEditor, editor, moduleActions, withPlugins, fpEdit]);
+  const menus = useMemo<TopMenu[]>(() => (docProvider ? docMenus(docProvider.menus()) : inEditor && editor ? editorMenus(editor, fpEdit ? [] : moduleActions, withPlugins)
+    : HOME_MENUS.map(([raw, entries]) => { const [title, mnemonic] = splitTitle(raw); return { title, mnemonic, nodes: build(entries) }; })), [inEditor, editor, moduleActions, withPlugins, fpEdit, docProvider, docRev, openRev]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const [st, setSt] = useState<Open | null>(null);       // the open menu, the highlighted index per depth, how many sub-menus are open
   const [focus, setFocus] = useState<number | null>(null); // a title focused from the keyboard without its menu open (Alt)
@@ -345,9 +378,10 @@ export function MenuBar() {
     cancelTimer(); setFocus(null); hoverRef.current = "";
     setSelCount(window.CollabApp && window.CollabApp.selectionCount ? window.CollabApp.selectionCount() : 0);   // read as the menu opens, as KiCad evaluates its conditions
     setAct(window.CollabApp && window.CollabApp.actionState ? window.CollabApp.actionState() : null);
+    if (getDocMenus()) { setOpenRev((r) => r + 1); }
     setSt({ menu, sel: first ? [firstIdx(menusRef.current[menu].nodes, 1, -1)] : [], open: 0 });
   }, []);
-  useEffect(() => { close(); }, [view, editor, close]);
+  useEffect(() => { close(); }, [view, editor, close, docProvider]);
   // while a menu is open (or the bar is focused) the editor's hotkeys stand down (editor/hotkeys.ts typingTarget)
   useEffect(() => { if (st || focus !== null) document.body.dataset.menuOpen = "1"; else delete document.body.dataset.menuOpen; }, [st, focus]);
 
@@ -364,6 +398,7 @@ export function MenuBar() {
   const selectable = (s: Open, depth: number, n: MenuNode | undefined): boolean => {
     if (!n || n.kind === "sep") return false;
     if (n.kind === "sub") return true;
+    if (n.doc) return !n.doc.why;
     const cc = { ...cRef.current, editing: cRef.current.inEditor && !/^(View|Preferences|Help)$/.test(menusRef.current[s.menu].title) };
     return !!unavailable(cc.a, n.id) || !disabledWhy(cc, n.id);
   };
@@ -379,13 +414,13 @@ export function MenuBar() {
     return -1;
   }
 
-  const run = useCallback((node: ItemNode, el: Element) => { close(); runUiAction(cRef.current.a, node.id, el); }, [close]);
+  const run = useCallback((node: ItemNode, el: Element) => { close(); if (node.doc) node.doc.run(); else runUiAction(cRef.current.a, node.id, el); }, [close]);
   // ---- Ctrl/Cmd+K: the command search (CommandPalette.tsx).  In an editor its commands are these menus' entries.
   const [palette, setPalette] = useState(false);
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== "k" || ev.defaultPrevented) return;
-      if (view === "cad") return;   // a part studio or assembly has a tool search of its own on the same keys
+      if (view === "cad" && !getDocMenus()) return;   // a document with no menus of its own keeps the keys for its tool search
       ev.preventDefault(); ev.stopPropagation();
       close(); setPalette((p) => !p);
     };
@@ -394,10 +429,24 @@ export function MenuBar() {
     window.addEventListener("junction:palette", onOpen);
     return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("junction:palette", onOpen); };
   }, [view, close]);
+  useEffect(() => { if (palette && getDocMenus()) setOpenRev((r) => r + 1); }, [palette]);
   useEffect(() => { if (palette) { setSelCount(window.CollabApp && window.CollabApp.selectionCount ? window.CollabApp.selectionCount() : 0); setAct(window.CollabApp && window.CollabApp.actionState ? window.CollabApp.actionState() : null); } }, [palette]);
   const commands = useMemo<PaletteCommand[]>(() => {
-    if (!palette || !inEditor) return [];
+    if (!palette || (!inEditor && !inDoc)) return [];
     const out: PaletteCommand[] = [], seen = new Set<string>();
+    if (inDoc) {
+      const walk = (nodes: MenuNode[], path: string) => {
+        for (const n of nodes) {
+          if (n.kind === "sub") { walk(n.nodes, path + " › " + n.title); continue; }
+          if (n.kind !== "item" || !n.doc || seen.has(n.id)) continue;
+          seen.add(n.id);
+          const d = n.doc;
+          out.push({ id: n.id, label: d.label, path, key: d.key || "", icon: null, svg: d.icon, why: d.why || null, run: () => d.run() });
+        }
+      };
+      menus.forEach((m) => walk(m.nodes, m.title));
+      return out;
+    }
     menus.forEach((m, mi) => {
       const cc = ctxFor(mi);
       const walk = (nodes: MenuNode[], path: string) => {
@@ -413,7 +462,7 @@ export function MenuBar() {
       walk(m.nodes, m.title);
     });
     return out;
-  }, [palette, inEditor, menus, selCount, act]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [palette, inEditor, inDoc, menus, selCount, act]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const onHover = useCallback((depth: number, idx: number) => {
     const s = stRef.current; if (!s) return;
@@ -475,7 +524,7 @@ export function MenuBar() {
           // a letter: a sub-menu's "&" mnemonic, else the entries starting with it — run a single match, cycle through several
           eat(); const ch = k.toLowerCase();
           const cc = { ...cRef.current };
-          const text = (n: MenuNode) => (n.kind === "sub" ? n.title : n.kind === "item" ? (n.label || labelFor(cc.a, n.id)) : "").toLowerCase();
+          const text = (n: MenuNode) => (n.kind === "sub" ? n.title : n.kind === "item" ? (n.label || (n.doc ? n.doc.label : labelFor(cc.a, n.id))) : "").toLowerCase();
           const hits = nodes.map((n, i) => i).filter((i) => selectable(s, depth, nodes[i]) && (text(nodes[i]).startsWith(ch) || (nodes[i].kind === "sub" && (nodes[i] as SubNode).mnemonic === ch)));
           if (!hits.length) return;
           const next = hits.find((i) => i > cur) ?? hits[0], target = nodes[next];
@@ -515,7 +564,7 @@ export function MenuBar() {
   return (
     <div id="menubar" className="flex items-center gap-0.5 px-2 min-w-0 overflow-hidden bg-bench border-b border-line select-none">
       <AppMenu inEditor={inEditor} />
-      <div id={inEditor ? "kmenus" : "homeMenus"} className="flex gap-0.5 min-w-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="menubar" ref={barRef}>
+      <div id={inEditor || inDoc ? "kmenus" : "homeMenus"} data-doc-menus={inDoc ? docProvider!.editorName : undefined} className="flex gap-0.5 min-w-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="menubar" ref={barRef}>
         {menus.map((m, i) => {
           const isOpen = !!st && st.menu === i, at = m.title.toLowerCase().indexOf(m.mnemonic);
           return (
@@ -541,13 +590,13 @@ export function MenuBar() {
       ) : null}
       <div className="spacer flex-1" />
       <button type="button" id="paletteBtn" className="mr-2 flex-none inline-flex items-center gap-1.5 h-5 pl-1.5 pr-1 rounded-sm border border-line bg-panel text-ink-3 text-xs cursor-pointer hover:border-line-2 hover:text-ink max-[700px]:hidden"
-        title={inEditor ? "Search commands and docs" : "Search the docs"} onClick={() => { close(); setPalette(true); }}>
+        title={inEditor || inDoc ? "Search commands and docs" : "Search the docs"} onClick={() => { close(); setPalette(true); }}>
         <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="m16 16 4.5 4.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
         <span>Search</span><span className="kbd">{IS_MAC ? "⌘K" : "Ctrl+K"}</span>
       </button>
-      <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} editorName={inEditor ? (fpEdit ? "footprint editor" : editor === "sch" ? "schematic" : "board") : null} />
+      <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} editorName={inDoc ? docProvider!.editorName : inEditor ? (fpEdit ? "footprint editor" : editor === "sch" ? "schematic" : "board") : null} />
       {inEditor && project ? <AttentionPills /> : null}
-      {inEditor && project ? <ShareButton /> : null}
+      {(inEditor || inDoc) && project ? <ShareButton /> : null}
       {inEditor && project ? <ChatButton /> : null}
       {inProject ? (
         <a id="aiConnect" className="ai-connect" href="/connect" target="_blank" rel="noopener" title="Design with AI: connect any AI model or service that speaks MCP (Claude, ChatGPT, Gemini, Copilot, Cursor, your own) to this project. It edits here live, with its own cursor.">
