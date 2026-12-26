@@ -100,6 +100,22 @@ export function createElement(ctx: ShellContext, type: string, folder = ""): Pro
   });
 }
 
+/** The text of a new part studio whose first feature is a Board feature showing `boardId` (mechanical/features/board-reference.ts, its defaults). */
+export function partStudioWithBoardText(boardId: string, featureId = newId()): string {
+  const feature = { featureType: "board-reference", id: featureId, name: "Board 1", order: "V", type: "feature",
+    params: { angle: 0, board: boardId, flip: false, minHeight: 1.5, minHole: 1.5, origin: null, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0 } };
+  return '{"junction":"part-studio","version":1,"items":[\n' + JSON.stringify(feature) + ',\n{"id":"studio","rollback":null,"type":"studio","units":"mm"}\n]}\n';
+}
+
+/** "+ New part studio" with the board already in it: the same path as createElement, named "Enclosure 1", … */
+export function createStudioWithBoard(ctx: ShellContext, boardId: string, folder = ""): Promise<boolean> {
+  return attempt(async () => {
+    const kind = documentKind("part_studio");
+    if (!kind) throw new Error("Junction cannot make a part studio here.");
+    await ctx.refresh(await createDocument(ctx.projectId, { ...kind, newName: "Enclosure", newText: partStudioWithBoardText(boardId) }, ctx.docs, folder));
+  });
+}
+
 const siblingsOf = (ctx: ShellContext, folder: string): string[] =>
   [...ctx.elements.filter((e) => e.folder === folder).map((e) => e.name), ...ctx.docs.filter((d) => dirOf(d.path) === folder).map((d) => baseOf(d.path))];
 

@@ -113,7 +113,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
         "-", "module:distributeHCenters", "module:distributeH", "module:distributeVCenters", "module:distributeV", "module:distributeLeft", "module:distributeRight", "module:distributeTop", "module:distributeBottom",
         "-", "module:measureBetween"]]]],
     ["&View", [["Panels", ["showProperties", "showSearch", "showLayersManager", "showNetInspector", "showConstraintsPanel", "showGitCommitPane", "showDesignBlockPanel|Design Blocks", "-", "showPeers", "showComments"]], "reopenLastPanel",
-      "-", "showFootprintBrowser", "show3DViewer", "-", "zoomInCenter", "zoomOutCenter", "zoomFitScreen", "zoomFitObjects", "zoomFitSelection", "zoomTool", "zoomRedraw", "-",
+      "-", "showFootprintBrowser", "show3DViewer", ["Mechanical", ["openEnclosure", "newPartStudioWithBoard"]], "-", "zoomInCenter", "zoomOutCenter", "zoomFitScreen", "zoomFitObjects", "zoomFitSelection", "zoomTool", "zoomRedraw", "-",
       ["&Drawing Mode", ["zoneDisplayFilled", "zoneDisplayOutline", "-", "padDisplayMode", "viaDisplayMode", "trackDisplayMode", "-", "graphicsOutlines", "textOutlines"]],
       ["&Contrast Mode", ["highContrastMode", "layerAlphaDec", "layerAlphaInc"]],
       "flipBoard", ["Rotate View", ["rotateViewCCW", "rotateViewCW", "-", "rotateViewAngle", "resetViewRotation"]], "toggleMinimap", "pinRuler", "clearPinnedRulers", "module:boardInsightHud", "module:timingVision", "module:dynamicShapeVoiding", "module:mainPathView"]],
@@ -174,7 +174,7 @@ export const FPEDIT_BLOCKED = new Set(["getAndPlace", "routeSingleTrack", "route
   "placeCharacteristics", "placeStackup", "placeDrillChart", "placeDrillMap", "showDrillGroups"]);
 
 /** The icon KiCad gives a sub-menu (ACTION_MENU::SetIcon in the menubars and the tools' context menus), by its title. */
-export const SUBMENU_ICONS: Record<string, string> = { Import: "import", Export: "export_file", "Fabrication Outputs": "fabrication", "Set Language": "language", "Drawing Mode": "add_zone", "Rotate View": "rotate_ccw", "Contrast Mode": "contrast_mode",
+export const SUBMENU_ICONS: Record<string, string> = { Mechanical: "three_d", Import: "import", Export: "export_file", "Fabrication Outputs": "fabrication", "Set Language": "language", "Drawing Mode": "add_zone", "Rotate View": "rotate_ccw", "Contrast Mode": "contrast_mode",
   "Draw Microwave Shapes": "mw_add_line", "Draw Dimensions": "add_aligned_dimension", "Geometric Constraints": "measurement", "Auto-Place Footprints": "mode_module", "Multi-Channel": "mode_module",
   "External Plugins": "puzzle_piece", "Zone Priority": "swap", Zones: "add_zone", Locking: "locked", "Net Inspection Tools": "show_ratsnest", Grouping: "group", "Symbol Unit": "component_select_unit",
   "Positioning Tools": "special_tools", Routing: "special_tools", "Align/Distribute": "align_items", Align: "align_items", "Create from Selection": "convert", Units: "unit_mm", "Text Justification": "text_align_left" };
@@ -383,6 +383,7 @@ export function pcbEnableWhy(id: string, f: PcbEnableFacts, undoCount: number): 
     case "grabUnconnected": return no(f.kinds.length > 0 && f.kinds.every((k) => k === "footprint" || CONNECTED_KINDS.includes(k)), "Select footprints or connected items");
     case "selectSameSheet": return no(onlyKinds(f, ["footprint"]), "Select footprints");
     case "selectOnSchematic": return no(hasKinds(f, ["pad", "footprint", "group"]), "Select footprints, pads or groups");
+    case "showInPartStudio": return no(hasKinds(f, ["pad", "footprint"]), "Select footprints or pads");
     case "zoneDuplicate": case "drawZoneCutout": case "drawSimilarZone": return no(f.kinds.length === 1 && onlyKinds(f, ["zone"]), "Select one zone");
     case "zoneMerge": return no(f.kinds.length > 1 && onlyKinds(f, ["zone"]), "Select more than one zone");
     case "saveSelectionAsDesignBlock": return no(f.kinds.length > 0, "Nothing selected");
@@ -391,7 +392,7 @@ export function pcbEnableWhy(id: string, f: PcbEnableFacts, undoCount: number): 
   }
 }
 /** Entries that never change the document: everything else is greyed out for a view-only visitor, as in a read-only frame. */
-export const READ_ONLY_OK = new Set(["compareSchematicWithFile", "compareSchematicWithHistory", "compareBoardWithFile", "compareBoardWithHistory", "saveCurrSheetCopyAs", "saveCopy", "drawSheetOnClipboard", "exportNetlist", "collabCopyLink", "collabComments", "collabProposals", "collabFollow", "collabHistory", "collabLeave", "showProjectManager", "collabLeaveSession", "collabJoinSession", "collabCompare", "collabGithub", "close", "pluginsReload", "pluginsShowFolder", "showGitCommitPane", "archive", "clone",
+export const READ_ONLY_OK = new Set(["openEnclosure", "showInPartStudio", "compareSchematicWithFile", "compareSchematicWithHistory", "compareBoardWithFile", "compareBoardWithHistory", "saveCurrSheetCopyAs", "saveCopy", "drawSheetOnClipboard", "exportNetlist", "collabCopyLink", "collabComments", "collabProposals", "collabFollow", "collabHistory", "collabLeave", "showProjectManager", "collabLeaveSession", "collabJoinSession", "collabCompare", "collabGithub", "close", "pluginsReload", "pluginsShowFolder", "showGitCommitPane", "archive", "clone",
   "openInKicad", "print", "plot", "home", "copy", "copyAsText", "selectAll", "unselectAll", "selectConnection", "selectNode", "nextNetItem", "previousNetItem", "find", "showDatasheet",
   "selectNet", "deselectNet", "selectSameSheet", "module:selectAllOnLayer", "selectUnconnected", "filterSelection", "runERC", "runDRC", "clearMarkers", "boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "thermal3d", "offGridItems", "clearPinnedRulers", "pinRuler", "toggleMinimap", "rotateViewCCW", "rotateViewCW", "rotateViewAngle", "resetViewRotation", "toggleLiveDrc", "measureTool", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint",
   "highlightNetTool", "highlightNet", "clearHighlight", "toggleNetHighlight", "toggleLastNetHighlight", "localRatsnestTool", "hideNetInRatsnest", "showNetInRatsnest", "showPcbNew", "showEeschema", "theme", "themeLight", "themeDark", "themeSystem", "languageEnglish",
@@ -440,7 +441,7 @@ export const HOME_MENUS: [string, MenuEntry[]][] = [];
 export const LOCAL_LABELS: Record<string, string> = {
   togglePartMarks: "Show Part Lifecycle Warnings", compareVariants: "Compare Variants...", channelPopulation: "Per-Channel Population...", libraryDrift: "Library Drift Report...",
   junctionDocs: "Junction Documentation", recordBugReport: "Record Screen for Bug Report", contactSupport: "Email Support...", commandSearch: "Search Commands and Docs...", help: "KiCad Documentation",
-  ledTutorial: "Tutorial: Make an LED Board...", emSimulation: "EM Simulation (openEMS)...", signalIntegrity: "Signal Integrity...", powerIntegrity: "Power Integrity...", thermalMap: "Thermal Map...", thermal3d: "3D Thermal Simulation...", clearPinnedRulers: "Clear Pinned Rulers", toggleMinimap: "Show Minimap", bringToFront: "Bring to Front", bringForward: "Bring Forward", sendBackward: "Send Backward", sendToBack: "Send to Back", toggleLiveDrc: "Live DRC", pinRuler: "Pin Ruler", offGridItems: "Off-Grid Items...", github: "GitHub Sync...", fabPackage: "Fabrication Package...", drillResetOrigin: "Reset Drill Origin", gridResetOrigin: "Reset Grid Origin",
+  ledTutorial: "Tutorial: Make an LED Board...", emSimulation: "EM Simulation (openEMS)...", signalIntegrity: "Signal Integrity...", powerIntegrity: "Power Integrity...", thermalMap: "Thermal Map...", thermal3d: "3D Thermal Simulation...", clearPinnedRulers: "Clear Pinned Rulers", toggleMinimap: "Show Minimap", bringToFront: "Bring to Front", bringForward: "Bring Forward", sendBackward: "Send Backward", sendToBack: "Send to Back", toggleLiveDrc: "Live DRC", pinRuler: "Pin Ruler", offGridItems: "Off-Grid Items...", github: "GitHub Sync...", fabPackage: "Fabrication Package...", openEnclosure: "Open Enclosure", newPartStudioWithBoard: "New Part Studio with This Board", showInPartStudio: "Show in Part Studio", drillResetOrigin: "Reset Drill Origin", gridResetOrigin: "Reset Grid Origin",
   collabCopyLink: "Copy Invite Link", collabComments: "Comments...", collabFollow: "Follow Next Peer", collabHistory: "History",
   collabLeave: "Leave Session", close: "Close", archive: "Download Project (.zip)", clone: "Clone to My Account", openInKicad: "Open in Junction...", home: "Back to Projects",
   showSelectionFilter: "Selection Filter", showHistory: "History", showPeers: "Collaborators", showComments: "Comments", showAppearance: "Appearance",
