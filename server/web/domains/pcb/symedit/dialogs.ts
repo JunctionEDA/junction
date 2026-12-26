@@ -26,6 +26,8 @@ import { libraryFiles, saveAsPath, uniqueNickname, SAVEAS_TYPE_LABELS, type Symb
 import type { Units } from "../../../shared/store";
 import { choiceBox, firstSnapshot, manageLibraries } from "../dialogs/lib-tables";
 import { datasheetPartDialog } from "../editor/datasheet";
+import { engineDatasheet } from "../engine/bridge";
+import { renderSymbolPreview, clearPreview } from "../library/preview";
 import { projectFpLibNames, saveBuiltFootprint } from "../editor/fpedit";
 import { chooserPins, netlistFilters, netlistOf, symbolFpFilters, type FpChooserFilters } from "../library/fpchoice";
 
@@ -1402,4 +1404,68 @@ export async function newSymbolFromDatasheet(se: SymbolEditor): Promise<void> {
   if (target.doc!.lib.symbols.has(nm) && !(await confirmBox("Confirmation", `Symbol '${M.unescapeLibId(nm)}' already exists in library '${target.nick}'.`, "Overwrite"))) return;
   await target.doc!.commit([[nm, M.text(s)]]);
   target.rows = null; void se.loadSymbol(target.nick, nm);
+}
+
+/**
+ * Edit > Split into Units... (SYMBOL_EDITOR_EDIT_TOOL::SplitIntoUnits, eeschema/symbol_editor/dialog_split_symbol_units.cpp):
+ * the schematic engine's SplitSymbolIntoUnits (eeschema/symbol_split_units.cpp) redraws the symbol as units by
+ * function; the dialog lists them with a preview of the one picked, and Split puts the result in as one edit.
+ */
+export function splitIntoUnits(se: SymbolEditor): void {
+  const cur = se.symbol(); if (!cur) return;
+  if (se.readOnly()) { se.readOnlyNotice(); return; }
+  if (M.isDerived(cur)) { void messageBox("This symbol is derived from another one: split its parent symbol instead."); return; }
+  const text = M.text(cur);
+  type Unit = { unit: number; name: string; pins: number };
+  type Answer = { symbol?: string; units?: Unit[]; notes?: string[]; error?: string };
+  let answer: Answer | null = null;
+  let seq = 0;
+  const maxPins = textInput("64", undefined, { type: "number", min: "8", max: "400", step: "1", id: "split-max-pins", style: "width:70px" });
+  const stack = checkbox("Stack supply and ground pins of the same name", false, undefined, { id: "split-stack" });
+  const stackIn = stack.querySelector("input") as HTMLInputElement;
+  const canvas = h("canvas", { "data-k": "split-preview", style: "width:100%;height:100%;display:block" }) as HTMLCanvasElement;
+  const notes = h("div", { "data-k": "split-notes", style: "font-size:11px;color:var(--ink-3);white-space:pre-wrap;min-height:2.6em;margin-top:8px" });
+  let grid: GridApi<Unit> | null = null; let okBtn: HTMLButtonElement | null = null;
+  const show = (unit: number) => {
+    if (answer && answer.symbol) { try { renderSymbolPreview(canvas, "split:" + M.symName(cur), answer.symbol, unit); } catch (e) { console.warn("split preview", e); } }
+    else clearPreview(canvas, "symbol");
+  };
+  const rebuild = async () => {
+    const mine = ++seq;
+    const r = await engineDatasheet({ op: "split_units", symbol: text, max_pins: Math.max(8, Math.min(400, parseInt(maxPins.value, 10) || 64)), stack_power: stackIn.checked });
+    if (mine !== seq) return;
+    answer = (r as Answer | null) || { error: "The schematic engine is not available in this browser." };
+    const units = answer.symbol ? answer.units || [] : [];
+    if (grid) { grid.rows.length = 0; grid.rows.push(...units); grid.refresh(); if (units.length) grid.select(0); }
+    notes.textContent = [answer.symbol ? "" : answer.error || "The symbol could not be split.", ...(answer.notes || [])].filter(Boolean).join("\n");
+    if (okBtn) okBtn.disabled = !answer.symbol;
+    show(1);
+  };
+  const letter = (n: number) => n <= 26 ? String.fromCharCode(64 + n) : String.fromCharCode(64 + Math.floor((n - 1) / 26)) + String.fromCharCode(65 + ((n - 1) % 26));
+  KD().open({
+    title: "Split Symbol into Units", width: 760, okLabel: "Split", persist: true,
+    build(body, api) {
+      body.append(h("div", { style: "margin-bottom:8px" }, "The pins are shared out into units by what they do: memory data and command/address, FPGA banks, ports, buses and control, then power, ground and unconnected pins.  Every pin keeps its number, name, type and alternate functions."),
+        h("div", { style: "display:flex;gap:16px;align-items:center;margin-bottom:8px" }, h("label", null, "Most pins in one unit: ", maxPins), stack));
+      const list = h("div", { style: "min-height:0" });
+      body.append(h("div", { style: "display:grid;grid-template-columns:260px 1fr;gap:10px;height:360px" }, list, h("div", { class: "pd-preview", style: "border:1px solid var(--line);min-height:0" }, canvas)), notes);
+      grid = KD().grid<Unit>(list, [
+        { key: "unit", label: "Unit", type: "ro", width: 50, format: (_v, u) => letter(u.unit) },
+        { key: "name", label: "Name", type: "ro", width: 140 },
+        { key: "pins", label: "Pins", type: "ro", width: 50 },
+      ], [], { readOnly: true, height: "100%", onSelect: (u) => { if (u) show(u.unit); } });
+      okBtn = api.foot.querySelector("button.primary") as HTMLButtonElement | null;
+      maxPins.addEventListener("change", () => void rebuild());
+      stackIn.addEventListener("change", () => void rebuild());
+      void rebuild();
+    },
+    ok() {
+      if (!answer || !answer.symbol) return false;
+      const split = M.node(answer.symbol);
+      se.edit("Split into Units", (s) => { s.length = 0; s.push(...split); });
+      if (se.tab) se.tab.unit = 1;
+      se.paint();
+      return true;
+    },
+  });
 }

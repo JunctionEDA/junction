@@ -116,6 +116,7 @@ void SYMBOL_EDIT_FRAME::doReCreateMenuBar()
 
     editMenu->AppendSeparator();
     editMenu->Add( SCH_ACTIONS::pinTable );
+    editMenu->Add( SCH_ACTIONS::splitSymbolIntoUnits );
     editMenu->Add( SCH_ACTIONS::editSymbolPinMaps );
     editMenu->Add( SCH_ACTIONS::updateSymbolFields );
 
