@@ -212907,7 +212907,7 @@ function render3() {
     const right = h2(
       "div",
       { class: "pp-right" },
-      m ? profilePlot(m, Math.max(260, el5.clientWidth - 460), a.profile && a.profile.path) : h2("p", { class: "pp-msg" }, "No profile along a path for this point."),
+      m ? profilePlot(m, Math.max(260, el5.clientWidth - 460), a.profile && a.profile.path) : h2("p", { class: "pp-msg" }, (a.notes || []).find((n3) => /^No profile/.test(n3)) || "No profile along a path for this point."),
       notes.length ? h2("div", { class: "pp-notes" }, ...notes.map((n3) => h2("div", null, n3))) : null,
       pinsTable()
     );
