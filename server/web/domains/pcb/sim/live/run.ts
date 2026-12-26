@@ -15,6 +15,7 @@ import type { SimItemInfo } from "../spice-netlist";
 import { isSimError, normalizeItems, schEngineSim, simEngineAvailable, type EngineItem } from "./engine-api";
 import { commandOf, fftCommands, pinCurrents, unmodelled, readAt, sampleIndices, scaleOf, signalAt, type Reading } from "./live-logic";
 import { L, changed } from "./state";
+import { clearStates } from "./states";
 
 const SIM_OPTS = OPT_SAVE_V | OPT_SAVE_I | OPT_SAVE_P | OPT_SAVE_EVENTS;
 /** NGSPICE::GetSettingCommands: the project's compatibility mode (schematic.ngspice.model_mode; LTspice/PSpice when
@@ -44,6 +45,7 @@ export async function loadCircuit(): Promise<void> {
   L.netlist = (await projectSpiceNetlist(SIM_OPTS, () => undefined)) || "";
   L.items = items;
   L.circuit = readCircuit(L.netlist);
+  clearStates();
   const byName = new Map(items.map((x) => [x.name.toLowerCase(), x]));
   for (const it of L.circuit.items) { const x = byName.get(it.name.toLowerCase()); if (x) it.currents = x.currents; }
 }
@@ -98,6 +100,7 @@ async function estimatedNetlist(): Promise<string | null> {
   L.estimates.clear();
   if (!L.estimate || !simEngineAvailable()) return null;
   const datasheets = await datasheetFacts();
+  L.facts = datasheets;
   status("Estimating missing models...");
   const est = await schEngineSim({ op: "estimate", datasheets });
   if (isSimError(est)) { L.engine = false; return null; }

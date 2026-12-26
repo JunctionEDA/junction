@@ -692,6 +692,7 @@ async function estimateModels(p: Project, datasheets: boolean): Promise<{ proj: 
 
 async function simulate(req: Request): Promise<Reply> {
   const p = needProject(req), a = req.args || {}; const notes: string[] = [];
+  if (a.mode === "states") return statesAnswer(p, a);
   const probe = a.mode === "probe";
   if (probe && (typeof a.netlist === "string" || a.step || a.monte_carlo || a.optimize || a.export)) throw new ToolError("mode probe runs the schematic once: leave out netlist, step, monte_carlo, optimize and export.");
   const cmd = String(a.command || "").trim();
@@ -828,6 +829,57 @@ async function probeAnswer(p: Project, a: any, run: SimRun, analysis: string, es
   return { result: { analysis, mode: "probe", at: at.at, sheet: a.sheet || "/", net: a.net || undefined, segments, more_segments: segs.length > LIMIT ? segs.length - LIMIT : undefined, nets, pin_currents: Object.keys(r.pins || {}).length,
     estimated: estimated || undefined, warnings: warnings.length ? warnings.slice(0, 12) : undefined,
     note: "current is |I| in the wire piece from start to end (mm, Y down); dir 1 flows start to end, -1 end to start. Pins with no current from ngspice (unknown_pins) and the net's labels, power symbols and sheet pins take what the other pins do not balance; loops split as wires of equal resistance per length would." } };
+}
+
+/**
+ * simulate mode "states": every state a net can be in (common/analysis/net_states.cpp through the schematic engine's
+ * jx_sim op net_states): each driver high or low, released (the pull-up, pull-down or divider it settles to, or
+ * floating), an MCU GPIO's internal pulls, two drivers fighting (the short current), what each input reads, and the
+ * range of an analog net.  Static: nothing is simulated.  Figures come from the datasheets (I/O facts where read) or
+ * typical values of the pin's kind, and each state says which.
+ */
+async function statesAnswer(p: Project, a: any): Promise<Reply> {
+  const nets: string[] = Array.isArray(a.nets) ? a.nets.filter((x: unknown) => typeof x === "string" && x).map(String) : [];
+  if (typeof a.net === "string" && a.net) nets.unshift(a.net);
+  if (!nets.length) throw new ToolError("mode states needs net: the net as the schematic names it (\"/SDA\", \"+3V3\") or a pin (\"U1:12\").");
+  if (nets.length > 16) throw new ToolError("mode states answers at most 16 nets at a time.");
+  if (!nodeSchEngineAvailable()) throw new ToolError("mode states needs the schematic engine, which this server does not have.");
+  let proj: { root: string; files: Record<string, string> }, facts: Record<string, any> = {};
+  const extra: Record<string, unknown> = {};
+  if (a.datasheets === true) {
+    const est = await estimateModels(p, true); proj = est.proj; facts = est.facts;
+    if (est.read.length) extra.datasheets_read = est.read;
+    if (est.failed.length) extra.datasheets_not_read = est.failed;
+  } else {
+    const pf = await engineProjectFiles(p); if (!pf.root) throw new ToolError("The project has no root schematic for the engine.");
+    proj = { root: pf.root, files: pf.files };
+  }
+  const req: Record<string, unknown> = { op: "net_states", nets, datasheets: facts };
+  if (typeof a.sheet === "string" && a.sheet) req.sheet = a.sheet;
+  const r: any = await nodeSchEngineSim(proj, req as any);
+  if (!r || typeof r.error === "string") {
+    const why = r ? String(r.error) : "no engine";
+    throw new ToolError(/unknown op/.test(why) ? "This server's schematic engine predates net states (jx_sim op net_states); it needs the rebuilt engine." : `The net states could not be worked out: ${why}.`);
+  }
+  const results: Record<string, any> = r.results || {};
+  const out = nets.map((n) => {
+    const x = results[n] || { error: "no answer" };
+    if (typeof x.error === "string") return { net: n, error: x.error };
+    return {
+      net: x.net, role: x.role, notes: x.notes && x.notes.length ? x.notes : undefined,
+      states: (x.states || []).map((s: any) => ({
+        name: s.name, kind: s.kind,
+        voltage: typeof s.voltage === "number" ? eng(s.voltage, "V") : s.kind === "floating" ? "floating" : "not known",
+        range: typeof s.vmin === "number" && typeof s.vmax === "number" ? `${eng(s.vmin, "V")} to ${eng(s.vmax, "V")}` : undefined,
+        currents: s.currents && s.currents.length ? s.currents.map((c: any) => ({ pin: c.pin, into_pin: eng(c.current, "A"), note: c.note })) : undefined,
+        reads: s.readings && s.readings.length ? s.readings.map((q: any) => ({ pin: q.pin, label: q.label, reads: q.reads })) : undefined,
+        conditions: s.conditions && s.conditions.length ? s.conditions : undefined,
+        estimated: s.estimated || undefined, source: s.source,
+      })),
+    };
+  });
+  return { result: { mode: "states", nets: out, ...extra,
+    note: "Static: no simulation was run. Each state is a DC solve of the net: drivers as their supply or 0 V behind their output resistance, resistors to rails, internal pulls. estimated states use typical figures (source says which): report them as estimates. Currents are into the pin (negative: the pin sources it)." } };
 }
 
 /**

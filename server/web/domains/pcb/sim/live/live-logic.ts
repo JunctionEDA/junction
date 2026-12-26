@@ -186,6 +186,49 @@ export function estimateNote(source: string | undefined): string {
   return "estimated from " + s;
 }
 
+// ---------------------------------------------------------------- the states of a net (the engine's net_states)
+/** One state as the readout and the probe list write it. */
+export interface StateLine { name: string; value: string; reads: string; now: boolean; estimated: boolean; title: string }
+interface StateLike {
+  name: string; kind: string; voltage: number | null; vmin?: number; vmax?: number; estimated: boolean; source: string; matches?: boolean;
+  readings: { label: string; reads: string }[]; conditions: string[]; currents: { pin: string; current: number; note?: string }[];
+}
+/** The value of a state: its voltage, an analog range, or what it is when it has none ("floating"). Typical figures: "~". */
+export function stateValue(s: StateLike): string {
+  const t = s.estimated ? "~" : "";
+  if (s.vmin !== undefined && s.vmax !== undefined && Number.isFinite(s.vmin) && Number.isFinite(s.vmax) && (s.voltage === null || s.vmin !== s.vmax))
+    return `${t}${formatValue(s.vmin, { precision: 3, range: "~V" })} to ${formatValue(s.vmax, { precision: 3, range: "~V" })}`;
+  if (s.voltage === null || !Number.isFinite(s.voltage)) return s.kind === "floating" ? "floating" : "--";
+  return t + formatValue(s.voltage, { precision: 3, range: "~V" });
+}
+/** What the inputs read in a state, short: "reads 1" when they all agree, else each "U2 SDA 1". */
+export function stateReads(s: StateLike): string {
+  const r = s.readings.filter((q) => q.reads && q.reads !== "unknown");
+  if (!r.length) return "";
+  const all = r.every((q) => q.reads === r[0].reads);
+  if (all) return r[0].reads === "undefined" ? "reads undefined" : /range/.test(r[0].reads) ? r[0].reads : `reads ${r[0].reads}`;
+  return r.map((q) => `${q.label} ${q.reads}`).join(", ");
+}
+/** The lines of a net's states, the one that agrees with the run first; at most `max`. */
+export function stateLines(states: StateLike[] | null | undefined, max = 8): { lines: StateLine[]; more: number } {
+  if (!states || !states.length) return { lines: [], more: 0 };
+  const order = states.map((s, i) => ({ s, i })).sort((a, b) => (a.s.matches ? 0 : 1) - (b.s.matches ? 0 : 1) || a.i - b.i);
+  const lines = order.slice(0, max).map(({ s }) => {
+    const cur = s.currents.filter((c) => c.current !== 0).slice(0, 4).map((c) => `${c.pin} ${formatValue(c.current, { precision: 3, range: "~A" })}${c.note ? ` (${c.note})` : ""}`);
+    const title = [s.name, ...s.conditions, cur.length ? "into pins: " + cur.join(", ") : "", s.estimated ? estimateNote(s.source) : s.source ? "from " + s.source : ""].filter(Boolean).join("\n");
+    return { name: s.name, value: stateValue(s), reads: stateReads(s), now: !!s.matches, estimated: s.estimated, title };
+  });
+  return { lines, more: Math.max(0, states.length - max) };
+}
+/** The net a probe reads (V(net), a segment of a net, a pin's net as "REF:pin"); null for a part's power. */
+export function probeNet(p: { kind: string; label: string }): string | null {
+  const m = /^[VI]\((.+)\)$/.exec(p.label); if (!m) return null;
+  if (p.kind === "V") return m[1];
+  if (p.kind === "W") return m[1].replace(/ segment$/, "");
+  if (p.kind === "I" && /^[^:()]+:[^:()]+$/.test(m[1])) return m[1];
+  return null;
+}
+
 // ---------------------------------------------------------------- current arrows
 /** A segment's stroke on screen: hairline for the smallest current of its net, up to 3 px for the largest. */
 export function arrowWidth(current: number, maxAbs: number): number {

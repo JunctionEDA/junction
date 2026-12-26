@@ -72,7 +72,7 @@ public:
         double         sign = 1.0; ///< Turns the signal into the probed direction
         wxString       ref;        ///< The part, for currents and power
         SCH_SHEET_PATH sheet;      ///< For segment currents
-        wxString       net;        ///< For segment currents
+        wxString       net;        ///< The net: of a voltage, a pin, a segment (its states are listed)
         KIID           wire;       ///< For segment currents
         wxColour       colour;
     };
@@ -133,6 +133,7 @@ private:
     void refreshProbeRow( long aRow );
     void removeProbe( long aRow );
     void onProbeListClick( wxMouseEvent& aEvent );
+    void refreshStates();
     void setStatus( const wxString& aText, bool aError = false );
     void bindPlotClicks();
 
@@ -173,6 +174,12 @@ private:
     wxImageList*       m_images = nullptr;
     int                m_trashImage = -1;
     std::vector<PROBE> m_probes;
+
+    // the possible states of the selected probe's net
+    wxStaticText*         m_statesTitle = nullptr;
+    wxListCtrl*           m_stateList = nullptr;
+    std::vector<wxString> m_stateDetails;
+    long                  m_statesRow = -1;
 
     wxTimer m_timer;
     int     m_cursorIndex = 0;

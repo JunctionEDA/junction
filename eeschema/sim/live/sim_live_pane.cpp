@@ -31,6 +31,7 @@
 #include <sim/sim_plot_colors.h>
 #include <sim/sim_plot_tab.h>
 #include <sim/spice_value.h>
+#include <string_utils.h>
 #include <widgets/ui_common.h>
 
 #include <wx/button.h>
@@ -352,8 +353,100 @@ void SIM_LIVE_PANE::buildProbeList( wxBoxSizer* aSizer )
                            }
                        } );
 
+    // Under the probes: the possible states of the selected probe's net (common/analysis/net_states)
+    m_statesTitle = new wxStaticText( this, wxID_ANY, wxEmptyString );
+    m_statesTitle->SetForegroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT ) );
+    m_stateList = new wxListCtrl( this, wxID_ANY, wxDefaultPosition, wxSize( FromDIP( 260 ), FromDIP( 120 ) ),
+                                  wxLC_REPORT | wxLC_SINGLE_SEL | wxBORDER_NONE );
+    m_stateList->AppendColumn( _( "State" ), wxLIST_FORMAT_LEFT, FromDIP( 130 ) );
+    m_stateList->AppendColumn( _( "Voltage" ), wxLIST_FORMAT_RIGHT, FromDIP( 70 ) );
+    m_stateList->AppendColumn( _( "Reads" ), wxLIST_FORMAT_LEFT, FromDIP( 60 ) );
+    m_stateList->SetFont( KIUI::GetMonospacedUIFont() );
+
+    m_stateList->Bind( wxEVT_MOTION,
+                       [this]( wxMouseEvent& aEvent )
+                       {
+                           int      flags = 0;
+                           long     row = m_stateList->HitTest( aEvent.GetPosition(), flags );
+                           wxString tip;
+
+                           if( row >= 0 && row < (long) m_stateDetails.size() )
+                               tip = m_stateDetails[row];
+
+                           if( m_stateList->GetToolTipText() != tip )
+                               m_stateList->SetToolTip( tip );
+
+                           aEvent.Skip();
+                       } );
+
+    m_probeList->Bind( wxEVT_LIST_ITEM_SELECTED,
+                       [this]( wxListEvent& aEvent )
+                       {
+                           m_statesRow = aEvent.GetIndex();
+                           refreshStates();
+                       } );
+
+    m_statesTitle->Hide();
+    m_stateList->Hide();
+
+    wxBoxSizer* column = new wxBoxSizer( wxVERTICAL );
+    column->Add( m_probeList, 1, wxEXPAND );
+    column->Add( m_statesTitle, 0, wxEXPAND | wxLEFT | wxTOP, FromDIP( 4 ) );
+    column->Add( m_stateList, 0, wxEXPAND );
+
     aSizer->Add( new wxPanel( this, wxID_ANY, wxDefaultPosition, wxSize( 1, -1 ) ), 0, wxEXPAND );
-    aSizer->Add( m_probeList, 0, wxEXPAND );
+    aSizer->Add( column, 0, wxEXPAND );
+}
+
+
+void SIM_LIVE_PANE::refreshStates()
+{
+    if( !m_stateList )
+        return;
+
+    bool show = m_statesRow >= 0 && m_statesRow < (long) m_probes.size()
+                && !m_probes[m_statesRow].net.IsEmpty();
+
+    m_stateList->DeleteAllItems();
+    m_stateDetails.clear();
+
+    if( show )
+    {
+        const PROBE&                    probe = m_probes[m_statesRow];
+        wxString                        note;
+        std::vector<SIM_LIVE_NET_STATE> states = Engine().NetStates( probe.net, m_cursorIndex, &note );
+
+        m_statesTitle->SetLabel( states.empty() ? ( note.IsEmpty() ? _( "No possible states known" ) : note )
+                                                : wxString::Format( _( "Possible states of %s" ),
+                                                                    UnescapeString( probe.net ) ) );
+
+        for( const SIM_LIVE_NET_STATE& st : states )
+        {
+            long row = m_stateList->InsertItem( m_stateList->GetItemCount(),
+                                                st.name + ( st.now ? _( " (now)" ) : wxString() ) );
+            m_stateList->SetItem( row, 1, st.value );
+            m_stateList->SetItem( row, 2, st.reads );
+
+            if( st.now )
+            {
+                wxFont bold = m_stateList->GetFont();
+                bold.SetWeight( wxFONTWEIGHT_BOLD );
+                m_stateList->SetItemFont( row, bold );
+            }
+
+            m_stateDetails.push_back( st.name + wxS( "\n" ) + st.detail );
+        }
+
+        if( !states.empty() && !note.IsEmpty() )
+            m_statesTitle->SetToolTip( note );
+    }
+
+    if( m_statesTitle->IsShown() != show || m_stateList->IsShown() != show )
+    {
+        m_statesTitle->Show( show );
+        m_stateList->Show( show );
+        Layout();
+    }
 }
 
 
@@ -917,6 +1010,11 @@ void SIM_LIVE_PANE::removeProbe( long aRow )
     if( aRow < 0 || aRow >= (long) m_probes.size() )
         return;
 
+    if( aRow == m_statesRow )
+        m_statesRow = -1;
+    else if( aRow < m_statesRow )
+        m_statesRow--;
+
     if( m_plotTab )
     {
         for( const auto& [id, trace] : m_plotTab->GetTraces() )
@@ -977,4 +1075,7 @@ void SIM_LIVE_PANE::updateProbeValues()
 {
     for( long row = 0; row < (long) m_probes.size(); ++row )
         refreshProbeRow( row );
+
+    // the state the run is in moves with the cursor
+    refreshStates();
 }

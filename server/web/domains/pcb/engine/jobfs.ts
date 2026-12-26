@@ -28,8 +28,12 @@ export interface JobAnswer { ok: boolean; code: number; error?: string; messages
  *   wire_currents: { sheet?: string, net?: string, nets?: string[], pins?: { "R1:1": A }, vectors?: { name: value },
  *                    estimate?: boolean } -> { segments: [{ uuid, start: [x, y], end: [x, y], net, current, dir }],
  *                    nets: { net: { unknown_pins, off_sheet, residual, boundaries } }, pins }   (mm, Y down)
+ *   net_states:    { net: string (a net name or "U1:12") | nets: string[], sheet?, datasheets?, measured?: V }
+ *                  -> { net, role, states: [{ name, kind, voltage, vmin?, vmax?, currents: [{ pin, current, note? }],
+ *                       readings: [{ pin, label, reads, vil?, vih? }], conditions, estimated, source, matches? }],
+ *                       notes }   (common/analysis/net_states.h; with nets: { results: { net: that } })
  */
-export interface SchSimRequest { op: "estimate" | "netlist" | "wire_currents"; [key: string]: unknown }
+export interface SchSimRequest { op: "estimate" | "netlist" | "wire_currents" | "net_states"; [key: string]: unknown }
 
 export function clearDir(FS: EngineFS, dir: string): void {
   if (FS.analyzePath(dir).exists) {

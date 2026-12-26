@@ -1,7 +1,7 @@
 // live-logic.test.ts — the Simulate pane's pure logic (live-logic.ts): `npm run test:sim-live`.
 import {
   addProbe, arrowWidth, commandOf, defaultForm, distToSegment, estimateNote, fftCommands, flowDirection, formFromDirective, formatReading,
-  nearestIndex, nextColor, unmodelled, pinCurrents, pinSignal, readAt, sampleIndices, scaleOf, signalAt, traceValues, type ItemPins, type Probe,
+  nearestIndex, nextColor, probeNet, stateLines, stateReads, stateValue, unmodelled, pinCurrents, pinSignal, readAt, sampleIndices, scaleOf, signalAt, traceValues, type ItemPins, type Probe,
 } from "./live-logic";
 import type { RawPlot } from "../sim-logic";
 
@@ -93,6 +93,22 @@ const vec = (name: string, re: number[], im?: number[]) => ({ name, type: "volta
   const s = sampleIndices(1000, 5);
   check("samples spread over the run", s[0] === 0 && s[s.length - 1] === 999 && s.length === 5, s);
   check("short runs keep every sample", sampleIndices(3, 200).length === 3);
+}
+
+// ---- a net's states as the readout writes them (the engine's net_states answer)
+{
+  const st = (o: Record<string, unknown>) => ({ name: "", kind: "pulled", voltage: null, estimated: false, source: "values", readings: [], conditions: [], currents: [], ...o }) as Parameters<typeof stateValue>[0];
+  check("a state's voltage", /^3\.30? ?V$/.test(stateValue(st({ voltage: 3.3 }))), stateValue(st({ voltage: 3.3 })));
+  check("an estimated state starts with ~", stateValue(st({ voltage: 0.0347, estimated: true })).startsWith("~"));
+  check("a floating state says so", stateValue(st({ kind: "floating" })) === "floating");
+  check("an analog range", /to/.test(stateValue(st({ kind: "analog_range", vmin: 0, vmax: 1.09 }))), stateValue(st({ kind: "analog_range", vmin: 0, vmax: 1.09 })));
+  check("readers that agree read once", stateReads(st({ readings: [{ label: "U1 PB7", reads: "1" }, { label: "U2 SDA", reads: "1" }] })) === "reads 1");
+  check("readers that disagree are listed", stateReads(st({ readings: [{ label: "U1 PB7", reads: "1" }, { label: "U2 SDA", reads: "undefined" }] })) === "U1 PB7 1, U2 SDA undefined");
+  const l = stateLines([st({ name: "a", voltage: 1 }), st({ name: "b", voltage: 2, matches: true }), st({ name: "c", voltage: 3 })], 2);
+  check("the state the run is in comes first", l.lines[0].name === "b" && l.lines[0].now && l.more === 1, l);
+  check("an estimated state's title names its source", stateLines([st({ name: "x", voltage: 1, estimated: true, source: "typical" })]).lines[0].title.includes("estimated from typical values"));
+  check("a probe's net", probeNet({ kind: "V", label: "V(/SDA)" }) === "/SDA" && probeNet({ kind: "I", label: "I(U1:12)" }) === "U1:12"
+    && probeNet({ kind: "W", label: "I(/SDA segment)" }) === "/SDA" && probeNet({ kind: "P", label: "P(U1)" }) === null && probeNet({ kind: "I", label: "I(R1)" }) === null);
 }
 
 if (fails) { console.log(`${fails} failed`); process.exit(1); }

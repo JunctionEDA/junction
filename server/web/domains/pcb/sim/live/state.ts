@@ -39,6 +39,10 @@ export const L = {
   running: false,
   status: "",
   hover: null as Hover | null,
+  /** the datasheet facts the last run read (ref -> power facts), handed to the engine's net states too */
+  facts: {} as Record<string, unknown>,
+  /** the probe rows whose net states are open (by signal) */
+  expanded: new Set<string>(),
 };
 export const listeners = { changed: new Set<() => void>() };
 export function changed(): void { for (const f of Array.from(listeners.changed)) { try { f(); } catch (e) { console.warn(e); } } }

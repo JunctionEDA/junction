@@ -46,14 +46,34 @@ export interface EstimateRequest { op: "estimate"; input?: string; datasheets?: 
 export interface NetlistRequest { op: "netlist"; input?: string; estimate: boolean }
 /** `pins`: "REF:pinNumber" → the current flowing INTO the part at that pin, in amperes, at one instant. */
 export interface WireCurrentsRequest { op: "wire_currents"; input?: string; sheet: string; pins: Record<string, number> }
-export type SimRequest = EstimateRequest | NetlistRequest | WireCurrentsRequest;
+/** The states a net can be in (common/analysis/net_states.cpp): `net` is a net name or a pin "U1:12"; `measured` (V)
+ *  marks the states that agree with the run. */
+export interface NetStatesRequest { op: "net_states"; input?: string; net: string; sheet?: string; measured?: number; datasheets?: Record<string, unknown> }
+export type SimRequest = EstimateRequest | NetlistRequest | WireCurrentsRequest | NetStatesRequest;
 
 export interface EstimateAnswer { parts: EstimatedPart[]; netlist?: string; items?: Record<string, EngineItem>; error?: undefined }
 export interface NetlistAnswer { netlist: string; items?: Record<string, EngineItem>; parts?: EstimatedPart[]; error?: undefined }
 export interface WireCurrentsAnswer { segments: WireSegment[]; error?: undefined }
 export interface SimError { error: string }
+/** What an input on the net reads in a state: "0", "1", "undefined", "unknown", "in range", "out of range". */
+export interface NetStateReading { pin: string; label: string; reads: string; vil?: number; vih?: number; source?: string }
+export interface NetState {
+  name: string;
+  /** rail, driven_high, driven_low, released, pulled, floating, internal_pull_up, internal_pull_down, contention, analog_range, unknown */
+  kind: string;
+  voltage: number | null; vmin?: number; vmax?: number;
+  currents: { pin: string; current: number; note?: string }[];
+  readings: NetStateReading[];
+  conditions: string[];
+  /** a typical figure went into it */
+  estimated: boolean;
+  source: string;
+  /** agrees with the voltage of the run at the cursor */
+  matches?: boolean;
+}
+export interface NetStatesAnswer { net: string; role: string; states: NetState[]; notes: string[]; error?: undefined }
 
-type Answer<R> = R extends EstimateRequest ? EstimateAnswer : R extends NetlistRequest ? NetlistAnswer : WireCurrentsAnswer;
+type Answer<R> = R extends EstimateRequest ? EstimateAnswer : R extends NetlistRequest ? NetlistAnswer : R extends NetStatesRequest ? NetStatesAnswer : WireCurrentsAnswer;
 type SimFn = (request: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
 
 /** The bridge's forwarder, when this build has it. */

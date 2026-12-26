@@ -8,10 +8,10 @@ import { effectiveTheme } from "../../../../shared/theme";
 import { SimPlot, type PlotTrace } from "../plot";
 import { findVector } from "../sim-logic";
 import { openSimulator } from "../frame";
-import { LIVE_TYPES, estimateNote, formFromDirective, formatReading, formatX, nearestIndex, scaleOf, traceValues, unitOf, type LiveType, type Probe, type Reading } from "./live-logic";
+import { LIVE_TYPES, estimateNote, formFromDirective, formatReading, formatX, nearestIndex, probeNet, scaleOf, traceValues, unitOf, type LiveType, type Probe, type Reading } from "./live-logic";
 import { L, changed, listeners } from "./state";
 import { cursorMoved, loadCircuit, readSignal, runAnalysis, stopRun } from "./run";
-import { refreshTip } from "./canvas";
+import { netStateLines, refreshTip } from "./canvas";
 import { requestRender } from "../../dialogs/editor";
 
 const CSS = `
@@ -48,6 +48,17 @@ const CSS = `
 .simlive .sl-foot{flex:none;padding:4px 8px;border-top:1px solid var(--line);color:var(--ink-3)}
 .simlive-tip{position:fixed;z-index:70;pointer-events:none;padding:4px 8px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-2);box-shadow:var(--shadow);font:var(--fs-xs)/1.45 var(--mono);white-space:nowrap}
 .simlive-tip .n{font-family:var(--font);color:var(--ink-3)}
+.simlive-tip .st{margin-top:4px;padding-top:4px;border-top:1px solid var(--line)}
+.simlive-tip .sr,.simlive .sl-st .sr{display:grid;grid-template-columns:minmax(0,auto) auto auto;gap:8px;align-items:baseline;color:var(--ink-2)}
+.simlive-tip .sr .sn,.simlive .sl-st .sn{font-family:var(--font);overflow:hidden;text-overflow:ellipsis}
+.simlive-tip .sr .sv,.simlive .sl-st .sv{color:var(--teal);text-align:right}
+.simlive-tip .sr .sx,.simlive .sl-st .sx{color:var(--ink-3)}
+.simlive-tip .sr.now,.simlive .sl-st .sr.now{color:var(--ink);font-weight:500}
+.simlive .sl-probe.exp{background:var(--sel-soft)}
+.simlive .sl-probe .tw{color:var(--ink-3);font-family:var(--mono);cursor:pointer}
+.simlive .sl-st{padding:4px 8px 6px 28px;border-bottom:1px solid var(--line);font:var(--fs-xs)/1.5 var(--mono);background:var(--paper)}
+.simlive .sl-st .sr{grid-template-columns:minmax(0,1fr) auto auto}
+.simlive .sl-st .n{color:var(--ink-3);font-family:var(--font)}
 `;
 let styled = false;
 function ensureCss(): void { if (styled) return; styled = true; const st = document.createElement("style"); st.id = "simlive-css"; st.textContent = CSS; document.head.appendChild(st); }
@@ -211,10 +222,27 @@ function render(): void {
     const sw = h("span", { class: "sl-sw", style: `background:${p.color}` });
     const val = h("span", { class: "val" }, L.plot ? formatReading(readProbe(p), unitOf(p.kind), !!p.estimated) : "");
     const rm = h("button", { type: "button", title: `Remove ${p.label}`, "aria-label": `Remove ${p.label}` }); rm.append(closeMark());
-    rm.addEventListener("click", () => { L.probes = L.probes.filter((q) => q !== p); changed(); });
+    rm.addEventListener("click", (ev) => { ev.stopPropagation(); L.probes = L.probes.filter((q) => q !== p); L.expanded.delete(p.signal); changed(); });
     const ref = /^[IP]\(([^:)]+)/.exec(p.label);
     const est = ref ? L.estimates.get(ref[1]) : undefined;
-    rows.push(h("div", { class: "sl-probe", title: est ? `${p.label}: ${estimateNote(est.source)}` : p.label }, sw, h("span", { class: "nm" }, p.label), val, rm));
+    const net = probeNet(p), open = !!net && L.expanded.has(p.signal);
+    const row = h("div", { class: "sl-probe" + (open ? " exp" : ""), title: (est ? `${p.label}: ${estimateNote(est.source)}` : p.label) + (net ? "\nClick for the net's possible states" : "") }, sw, h("span", { class: "nm" }, p.label), val, rm);
+    if (net) {
+      row.style.cursor = "pointer"; row.setAttribute("aria-expanded", String(open));
+      row.addEventListener("click", () => { if (L.expanded.has(p.signal)) L.expanded.delete(p.signal); else L.expanded.add(p.signal); changed(); });
+    }
+    rows.push(row);
+    if (open && net) {
+      const st = netStateLines(net, 12);
+      const kids: HTMLElement[] = [];
+      if (!st) kids.push(h("div", { class: "n" }, "Net states need the schematic engine, which this build lacks."));
+      else if (st.wait) kids.push(h("div", { class: "n" }, "Working out the states..."));
+      else if (st.error) kids.push(h("div", { class: "n" }, st.error));
+      else if (!st.lines.length) kids.push(h("div", { class: "n" }, "No states: nothing on this net sets its level."));
+      for (const l of st ? st.lines : []) kids.push(h("div", { class: "sr" + (l.now ? " now" : ""), title: l.title }, h("span", { class: "sn" }, l.name + (l.now ? " (now)" : "")), h("span", { class: "sv" }, l.value), h("span", { class: "sx" }, l.reads)));
+      if (st && st.more) kids.push(h("div", { class: "n" }, `and ${st.more} more`));
+      rows.push(h("div", { class: "sl-st", "data-k": "sl-states" }, ...kids));
+    }
   }
   if (!rows.length) rows.push(h("div", { class: "sl-hint" }, "No probes yet. Click the schematic to add one."));
   e.list.replaceChildren(...rows);

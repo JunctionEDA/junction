@@ -27,6 +27,7 @@
 #include <math/vector2d.h>
 #include <wx/string.h>
 
+#include <analysis/net_states.h>
 #include <sim/sim_types.h>
 
 class SCH_EDIT_FRAME;
@@ -57,6 +58,18 @@ struct SIM_LIVE_SEGMENT
 
         return ( current > 0 ? 1 : -1 ) * ( dir >= 0 ? 1 : -1 );
     }
+};
+
+
+/// One state a net can be in (common/analysis/net_states.h), written for the readout and the probe list.
+struct SIM_LIVE_NET_STATE
+{
+    wxString name;   ///< "U1 PB7 drives high", "Pulled up by R4 to +3V3"
+    wxString value;  ///< "3.30 V", "~34.7 mV", "floating", "0 V to 1.09 V"
+    wxString reads;  ///< "reads 1", "U1 PB7 1, U2 SDA undefined"
+    wxString detail; ///< its conditions and where its figures came from, one per line
+    bool     now = false;       ///< agrees with the run's voltage at the cursor
+    bool     estimated = false; ///< a typical figure went into it
 };
 
 
@@ -157,6 +170,16 @@ public:
 
     const std::vector<SIM_LIVE_ESTIMATE>& GetEstimates() const { return m_estimates; }
 
+    /**
+     * The states a net can be in: each driver high or low, released (its pull or divider, or floating), an MCU
+     * GPIO's internal pulls, contention, what each input reads, an analog range.  The one the run is in at the
+     * cursor index is marked.  Static: it needs no run.  Empty, with aNote saying why, when it cannot be known.
+     */
+    std::vector<SIM_LIVE_NET_STATE> NetStates( const wxString& aNet, int aIndex, wxString* aNote = nullptr );
+
+    /// Forget the net states (the schematic changed).
+    void ClearNetStates() { m_stateInputs.clear(); }
+
     /// A value with an SI prefix and 3 significant digits, such as "1.20 mA".
     static wxString FormatValue( double aValue, const wxString& aUnit );
 
@@ -192,4 +215,5 @@ private:
     std::map<wxString, PIN_SIGNAL>          m_pinSignals; ///< "R1:1" -> signal
     std::map<wxString, wxString>            m_itemNames;  ///< "R1" -> ngspice item name
     std::vector<SIM_LIVE_ESTIMATE>          m_estimates;
+    std::map<wxString, NET_STATE_INPUT>     m_stateInputs; ///< net -> the net-state solver's input
 };

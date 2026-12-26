@@ -5,12 +5,13 @@
 // (editor/overlays.ts) in KiCad's schematic colours, as op-overlay.ts draws the operating point.
 import { E, isSch, requestRender } from "../../dialogs/editor";
 import { overlayHooks, backgroundDark } from "../../editor/overlays";
-import { netNamesOf, netsOfItems } from "../../editor/schnets";
+import { currentInstance, netNamesOf, netsOfItems } from "../../editor/schnets";
 import { pxPerMm, worldMm } from "../../editor/view";
 import { schExtraColors } from "../../dialogs/color-themes";
 import { convertToSpiceMarkup } from "../spice-netlist";
 import { TRACE_COLORS } from "../plot";
-import { addProbe, arrowWidth, distToSegment, estimateNote, flowDirection, formatReading, nextColor, pinSignal, type Probe, type Reading } from "./live-logic";
+import { addProbe, arrowWidth, distToSegment, estimateNote, flowDirection, formatReading, nextColor, pinSignal, stateLines, type Probe, type Reading, type StateLine } from "./live-logic";
+import { statesOf } from "./states";
 import { L, changed, type Hover } from "./state";
 import { readSignal, refreshSegmentProbes } from "./run";
 import type { WireSegment } from "./engine-api";
@@ -88,6 +89,21 @@ function segmentsOf(net: string): WireSegment[] {
   return L.segments.filter((s) => mine.has(s.uuid) || (!!s.net && segNetMatch(s, net)));
 }
 
+/** The run's voltage of a net at the cursor, for the engine to mark the state the circuit is in (DC-like runs only). */
+function measuredOf(net: string): number | null {
+  if (!L.plot || L.ranType === "AC" || L.ranType === "NOISE" || L.ranType === "FFT") return null;
+  const r = netVoltage(net); return r && Number.isFinite(r.value) ? r.value : null;
+}
+/** The states of a net for a readout or a probe row: lines, how many more, or why there are none. */
+export function netStateLines(net: string, max = 6): { lines: StateLine[]; more: number; wait?: boolean; error?: string } | null {
+  const inst = currentInstance();
+  const e = statesOf(net, /:/.test(net) && !net.startsWith("/") ? null : measuredOf(net), inst ? inst.human : "/");
+  if (!e) return null;
+  if ("pending" in e) return { lines: [], more: 0, wait: true };
+  if ("error" in e) return { lines: [], more: 0, error: e.error };
+  return stateLines(e.answer.states, max);
+}
+
 /** The readout's lines for what the pointer is over (null: nothing to say). */
 export function readoutLines(h: Hover): { lines: string[]; note: string } {
   const est = h.kind !== "wire" ? L.estimates.get(h.ref) : undefined, e = !!est;
@@ -121,6 +137,22 @@ function showTip(h: Hover | null): void {
   tip.replaceChildren();
   for (const l of lines) { const r = document.createElement("div"); r.className = "v"; r.textContent = l; tip.appendChild(r); }
   if (note) { const r = document.createElement("div"); r.className = "n"; r.textContent = note; tip.appendChild(r); }
+  // the states the net can be in (the engine's net_states), under the values
+  const net = h.kind === "wire" ? h.net : h.kind === "pin" ? (h.net || `${h.ref}:${h.pin}`) : "";
+  const st = net ? netStateLines(net) : null;
+  if (st && (st.lines.length || st.wait || st.error)) {
+    const box = document.createElement("div"); box.className = "st";
+    const head = document.createElement("div"); head.className = "n"; head.textContent = st.wait ? "Possible states..." : st.error ? st.error : "Possible states"; box.appendChild(head);
+    for (const l of st.lines) {
+      const row = document.createElement("div"); row.className = "sr" + (l.now ? " now" : "");
+      const a = document.createElement("span"); a.className = "sn"; a.textContent = l.name + (l.now ? " (now)" : "");
+      const b = document.createElement("span"); b.className = "sv"; b.textContent = l.value;
+      const c = document.createElement("span"); c.className = "sx"; c.textContent = l.reads;
+      row.append(a, b, c); box.appendChild(row);
+    }
+    if (st.more) { const m = document.createElement("div"); m.className = "n"; m.textContent = `${st.more} more: click the net and open it in the probe list`; box.appendChild(m); }
+    tip.appendChild(box);
+  }
   tip.hidden = false;
   const x = Math.min(h.client[0] + 16, window.innerWidth - tip.offsetWidth - 8), y = Math.min(h.client[1] + 18, window.innerHeight - tip.offsetHeight - 8);
   tip.style.left = x + "px"; tip.style.top = y + "px";

@@ -19,6 +19,8 @@
 
 #include "sim_live_tool.h"
 
+#include <algorithm>
+
 #include <cmath>
 
 #include <base_units.h>
@@ -458,6 +460,29 @@ void SIM_LIVE_TOOL::onHover( const VECTOR2I& aPos )
             lines.Add( wxS( "@ " ) + cursor );
     }
 
+    // the states the net can be in (common/analysis/net_states): static, so shown before any run too
+    if( hit.item && !hit.net.IsEmpty() && m_pane )
+    {
+        wxString                        note;
+        std::vector<SIM_LIVE_NET_STATE> states = m_pane->Engine().NetStates( hit.net, m_pane->GetCursorIndex(), &note );
+        const size_t                    shown = std::min<size_t>( states.size(), 6 );
+
+        if( shown )
+            lines.Add( _( "Possible states:" ) );
+
+        for( size_t i = 0; i < shown; ++i )
+        {
+            const SIM_LIVE_NET_STATE& st = states[i];
+            lines.Add( wxString::Format( wxS( "  %s: %s%s%s" ), st.name, st.value,
+                                         st.reads.IsEmpty() ? wxString() : wxS( ", " ) + st.reads,
+                                         st.now ? _( " (now)" ) : wxString() ) );
+        }
+
+        if( states.size() > shown )
+            lines.Add( wxString::Format( _( "  and %d more: select the net's probe for all" ),
+                                         (int) ( states.size() - shown ) ) );
+    }
+
     m_overlay->SetSegments( std::move( segments ) );
     m_overlay->SetReadout( aPos, lines );
     getView()->Update( m_overlay.get() );
@@ -497,6 +522,7 @@ void SIM_LIVE_TOOL::onClick( const VECTOR2I& aPos, bool aSegment )
         probe.signal = signal;
         probe.sign = sign;
         probe.ref = ref;
+        probe.net = hit.net;
     }
     else if( hit.wire && aSegment && !hit.net.IsEmpty() )
     {
@@ -513,6 +539,7 @@ void SIM_LIVE_TOOL::onClick( const VECTOR2I& aPos, bool aSegment )
     else if( !hit.net.IsEmpty() )
     {
         probe.kind = SIM_LIVE_PANE::PROBE_VOLTAGE;
+        probe.net = hit.net;
         probe.signal = SIM_LIVE_ENGINE::NetSignal( hit.net );
         probe.label = wxString::Format( wxS( "V(%s)" ), UnescapeString( hit.net ) );
     }

@@ -19,6 +19,7 @@
 
 #include "sim_live_engine.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -43,6 +44,7 @@
 #ifdef HAVE_SIM_CORE
 #include <sim/sim_model_estimate.h>
 #include <sim/sim_probe.h>
+#include <sim/sim_net_states_sch.h>
 #endif
 
 
@@ -71,6 +73,8 @@ SIM_LIVE_ENGINE::~SIM_LIVE_ENGINE()
 
 bool SIM_LIVE_ENGINE::Start( const wxString& aCommand, bool aEstimate, wxString* aError )
 {
+    m_stateInputs.clear();
+
     auto fail = [&]( const wxString& aMsg )
     {
         m_lastError = aMsg;
@@ -217,6 +221,7 @@ bool SIM_LIVE_ENGINE::PollFinished()
 
 void SIM_LIVE_ENGINE::Clear()
 {
+    m_stateInputs.clear();
     m_hasResults = false;
     m_xAxis.clear();
     m_cache.clear();
@@ -615,6 +620,119 @@ wxString SIM_LIVE_ENGINE::FormatValue( double aValue, const wxString& aUnit )
     }
 
     return wxString::Format( wxS( "%g %s" ), aValue, aUnit );
+}
+
+
+std::vector<SIM_LIVE_NET_STATE> SIM_LIVE_ENGINE::NetStates( const wxString& aNet, int aIndex, wxString* aNote )
+{
+    std::vector<SIM_LIVE_NET_STATE> out;
+
+#ifdef HAVE_SIM_CORE
+    auto it = m_stateInputs.find( aNet );
+
+    if( it == m_stateInputs.end() )
+    {
+        NET_STATE_INPUT in;
+        wxString        err;
+
+        if( !SIM_NET_STATES_SCH::Input( m_frame->Schematic(), aNet, nullptr, &in, &err ) )
+        {
+            if( aNote )
+                *aNote = err;
+
+            return out;
+        }
+
+        it = m_stateInputs.emplace( aNet, std::move( in ) ).first;
+    }
+
+    NET_STATE_INPUT in = it->second;
+    double          v = 0.0;
+
+    if( m_hasResults && m_simType != ST_AC && m_simType != ST_NOISE && GetValue( NetSignal( aNet ), aIndex, &v )
+        && std::isfinite( v ) )
+    {
+        in.measured = NET_STATE_FACT( v, "simulation" );
+    }
+
+    NET_STATE_RESULT result = NET_STATES::Analyze( in );
+    auto             volts = []( double aV )
+    {
+        return FormatValue( aV, wxS( "V" ) );
+    };
+
+    for( const NET_STATE& st : result.states )
+    {
+        SIM_LIVE_NET_STATE line;
+        wxString           tilde = st.estimated ? wxS( "~" ) : wxString();
+
+        line.name = wxString::FromUTF8( st.name );
+        line.now = st.matches;
+        line.estimated = st.estimated;
+
+        if( std::isfinite( st.vmin ) && std::isfinite( st.vmax ) && !( std::isfinite( st.voltage ) ) )
+            line.value = tilde + volts( st.vmin ) + _( " to " ) + volts( st.vmax );
+        else if( std::isfinite( st.voltage ) )
+            line.value = tilde + volts( st.voltage );
+        else
+            line.value = st.kind == "floating" ? _( "floating" ) : wxString( wxS( "--" ) );
+
+        // what the inputs read: once when they agree
+        std::vector<const NET_STATE_READING*> known;
+
+        for( const NET_STATE_READING& r : st.readings )
+        {
+            if( !r.reads.empty() && r.reads != "unknown" )
+                known.push_back( &r );
+        }
+
+        bool agree = std::all_of( known.begin(), known.end(),
+                                  [&]( const NET_STATE_READING* r ) { return r->reads == known[0]->reads; } );
+
+        if( !known.empty() && agree )
+        {
+            line.reads = known[0]->reads.find( "range" ) != std::string::npos
+                                 ? wxString::FromUTF8( known[0]->reads )
+                                 : wxString::Format( _( "reads %s" ), wxString::FromUTF8( known[0]->reads ) );
+        }
+        else
+        {
+            for( const NET_STATE_READING* r : known )
+            {
+                line.reads += ( line.reads.IsEmpty() ? wxString() : wxString( wxS( ", " ) ) )
+                              + wxString::FromUTF8( r->label + " " + r->reads );
+            }
+        }
+
+        for( const std::string& c : st.conditions )
+            line.detail += wxString::FromUTF8( c ) + wxS( "\n" );
+
+        for( const NET_STATE_CURRENT& c : st.currents )
+        {
+            if( c.current != 0 )
+                line.detail += wxString::Format( _( "Into %s: %s\n" ), wxString::FromUTF8( c.pin ),
+                                                 FormatValue( c.current, wxS( "A" ) ) );
+        }
+
+        line.detail += st.estimated ? wxString::Format( _( "Estimated from %s" ), wxString::FromUTF8( st.source ) )
+                                    : wxString::Format( _( "From %s" ), wxString::FromUTF8( st.source ) );
+        out.push_back( line );
+    }
+
+    // the state the run is in first
+    std::stable_partition( out.begin(), out.end(), []( const SIM_LIVE_NET_STATE& l ) { return l.now; } );
+
+    if( aNote && !result.notes.empty() )
+        *aNote = wxString::FromUTF8( result.notes.front() );
+#else
+    wxUnusedVar( aNet );
+    wxUnusedVar( aIndex );
+
+    if( aNote )
+        *aNote = _( "Net states need the simulation core, which this build lacks." );
+#endif
+
+    return out;
 }
 
 
