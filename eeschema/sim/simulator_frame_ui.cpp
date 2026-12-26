@@ -3651,7 +3651,7 @@ static std::pair<wxString, wxString> plotCommandForOp( const std::string& aNetli
 
         bool found = false;
 
-        for( std::sregex_iterator it( rest.begin(), rest.end(), fnRe ), end; it != end; ++it )
+        for( std::sregex_iterator it( rest.begin(), rest.end(), fnRe ), itEnd; it != itEnd; ++it )
         {
             std::string fn = ( *it )[1];
             std::transform( fn.begin(), fn.end(), fn.begin(), ::tolower );
