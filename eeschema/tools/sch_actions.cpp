@@ -1221,6 +1221,14 @@ TOOL_ACTION SCH_ACTIONS::pinTable( TOOL_ACTION_ARGS()
         .Tooltip( _( "Displays pin table for bulk editing of pins" ) )
         .Icon( BITMAPS::pin_table ) );
 
+// Junction: a big symbol redrawn as units by function (symbol_split_units.h)
+TOOL_ACTION SCH_ACTIONS::splitSymbolIntoUnits( TOOL_ACTION_ARGS()
+        .Name( "eeschema.InteractiveEdit.splitSymbolIntoUnits" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Split into Units..." ) )
+        .Tooltip( _( "Redraw the symbol as several units grouped by function (data, address, ports, power, ground)" ) )
+        .Icon( BITMAPS::pin_table ) );
+
 TOOL_ACTION SCH_ACTIONS::convertStackedPins( TOOL_ACTION_ARGS()
         .Name( "eeschema.InteractiveEdit.convertStackedPins" )
         .Scope( AS_GLOBAL )

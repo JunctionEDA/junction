@@ -585,9 +585,8 @@ std::string PinElectricalType( const PIN& aPin )
 }
 
 
-std::string BuildSymbol( const SYMBOL_SPEC& aSpec )
+PIN_LAYOUT LayoutPins( const std::vector<PIN>& pins, const LAYOUT_OPTIONS& aOptions )
 {
-    const std::vector<PIN>& pins = aSpec.pins;
     std::vector<std::string> names;
     std::vector<std::string> etypes;
 
@@ -794,7 +793,7 @@ std::string BuildSymbol( const SYMBOL_SPEC& aSpec )
 
     for( const GROUP& g : groups )
     {
-        bool stack = g.key == "vcc" || g.key == "gnd";
+        bool stack = aOptions.stack && ( g.key == "vcc" || g.key == "gnd" );
 
         for( size_t i : g.pins )
         {
@@ -859,6 +858,18 @@ std::string BuildSymbol( const SYMBOL_SPEC& aSpec )
         return sum + ( n ? n - 1 : 0 );
     };
 
+    // a unit of its own: a long row of supplies or grounds stands up as a column instead
+    if( aOptions.unit )
+    {
+        for( PLACED& p : placed )
+        {
+            if( p.g.key == "vcc" && p.g.side == TOP && p.s.size() > 8 )
+                p.g.side = LEFT;
+            else if( p.g.key == "gnd" && p.g.side == BOTTOM && p.s.size() > 8 )
+                p.g.side = RIGHT;
+        }
+    }
+
     std::stable_sort( freeGroups.begin(), freeGroups.end(),
                       []( const PLACED& a, const PLACED& b )
                       {
@@ -897,6 +908,66 @@ std::string BuildSymbol( const SYMBOL_SPEC& aSpec )
         {
             f.g.side = f.g.key == "nc" ? ( l <= r ? LEFT : RIGHT ) : shortSide;
             placed.push_back( f );
+        }
+    }
+
+    // a unit of its own: whole groups move to the shorter side while that evens the sides out, then the longest
+    // group of a side still much longer is cut in two
+    if( aOptions.unit )
+    {
+        for( int guard = 0; guard < 64; guard++ )
+        {
+            size_t l = count( LEFT ), r = count( RIGHT );
+            SIDE   longSide = l >= r ? LEFT : RIGHT;
+            size_t diff = l >= r ? l - r : r - l;
+            int    best = -1;
+            size_t bestDiff = diff;
+
+            for( size_t k = 0; k < placed.size(); k++ )
+            {
+                if( placed[k].g.side != longSide )
+                    continue;
+
+                size_t n = placed[k].s.size() + 1;
+                size_t nl = longSide == LEFT ? l - std::min( l, n ) : l + n;
+                size_t nr = longSide == RIGHT ? r - std::min( r, n ) : r + n;
+                size_t d = nl >= nr ? nl - nr : nr - nl;
+
+                if( d < bestDiff )
+                {
+                    best = (int) k;
+                    bestDiff = d;
+                }
+            }
+
+            if( best < 0 )
+                break;
+
+            placed[best].g.side = longSide == LEFT ? RIGHT : LEFT;
+        }
+
+        size_t l = count( LEFT ), r = count( RIGHT );
+
+        if( ( l > r ? l - r : r - l ) > 6 )
+        {
+            SIDE longSide = l > r ? LEFT : RIGHT;
+            int  big = -1;
+
+            for( size_t k = 0; k < placed.size(); k++ )
+                if( placed[k].g.side == longSide && ( big < 0 || placed[k].s.size() > placed[big].s.size() ) )
+                    big = (int) k;
+
+            size_t move = ( ( l > r ? l - r : r - l ) ) / 2;
+
+            if( big >= 0 && placed[big].s.size() > 8 && move >= 2 && move < placed[big].s.size() )
+            {
+                PLACED b = placed[big];
+                b.g.side = longSide == LEFT ? RIGHT : LEFT;
+                b.g.key += "#2";
+                b.s.assign( placed[big].s.end() - move, placed[big].s.end() );
+                placed[big].s.resize( placed[big].s.size() - move );
+                placed.push_back( b );
+            }
         }
     }
 
@@ -1055,24 +1126,16 @@ std::string BuildSymbol( const SYMBOL_SPEC& aSpec )
     double y0 = y1 - h;
     double bb[4] = { x0, y0, x1, y1 };
 
-    std::string name = aSpec.name.empty() ? std::string( "PART" ) : aSpec.name;
-    std::string body = "\t\t(symbol " + q( name + "_0_1" ) + "\n\t\t\t(rectangle (start " + fnum( x0 ) + " " + fnum( y1 )
-                       + ") (end " + fnum( x1 ) + " " + fnum( y0 )
-                       + ") (stroke (width 0.254) (type default)) (fill (type background)))\n\t\t)\n";
-    std::string pinText;
+    PIN_LAYOUT out;
+    out.x0 = x0;
+    out.y0 = y0;
+    out.x1 = x1;
+    out.y1 = y1;
 
     auto emit = [&]( size_t s, double x, double y, int angle )
     {
         for( size_t k = 0; k < stacked[s].size(); k++ )
-        {
-            size_t      i = stacked[s][k];
-            const PIN&  p = pins[i];
-            std::string et = k > 0 && etypes[i] != "no_connect" ? "passive" : etypes[i];
-            pinText += "\t\t\t(pin " + et + " line (at " + fnum( x ) + " " + fnum( y ) + " " + std::to_string( angle )
-                       + ") (length " + fnum( plen ) + ")" + ( k > 0 ? " (hide yes)" : "" ) + " (name "
-                       + q( p.name.empty() ? "~" : p.name ) + " (effects (font (size 1.27 1.27)))) (number "
-                       + q( p.number.empty() ? "~" : p.number ) + " (effects (font (size 1.27 1.27)))))\n";
-        }
+            out.pins.push_back( { stacked[s][k], x, y, angle, plen, k > 0 } );
 
         bb[0] = std::min( bb[0], x );
         bb[1] = std::min( bb[1], y );
@@ -1097,6 +1160,38 @@ std::string BuildSymbol( const SYMBOL_SPEC& aSpec )
 
     for( size_t k = 0; k < bottom.size(); k++ )
         emit( bottom[k], rowX( nb, k ), y0 - plen, 90 );
+
+    std::copy( bb, bb + 4, out.bbox );
+    return out;
+}
+
+
+std::string BuildSymbol( const SYMBOL_SPEC& aSpec )
+{
+    const std::vector<PIN>&  pins = aSpec.pins;
+    PIN_LAYOUT               L = LayoutPins( pins );
+    std::vector<std::string> etypes;
+
+    for( const PIN& p : pins )
+        etypes.push_back( PinElectricalType( p ) );
+
+    double      x0 = L.x0, y0 = L.y0, x1 = L.x1, y1 = L.y1;
+    const double* bb = L.bbox;
+    std::string name = aSpec.name.empty() ? std::string( "PART" ) : aSpec.name;
+    std::string body = "\t\t(symbol " + q( name + "_0_1" ) + "\n\t\t\t(rectangle (start " + fnum( x0 ) + " " + fnum( y1 )
+                       + ") (end " + fnum( x1 ) + " " + fnum( y0 )
+                       + ") (stroke (width 0.254) (type default)) (fill (type background)))\n\t\t)\n";
+    std::string pinText;
+
+    for( const PLACED_PIN& pp : L.pins )
+    {
+        const PIN&  p = pins[pp.pin];
+        std::string et = pp.stacked && etypes[pp.pin] != "no_connect" ? "passive" : etypes[pp.pin];
+        pinText += "\t\t\t(pin " + et + " line (at " + fnum( pp.x ) + " " + fnum( pp.y ) + " " + std::to_string( pp.angle )
+                   + ") (length " + fnum( pp.length ) + ")" + ( pp.stacked ? " (hide yes)" : "" ) + " (name "
+                   + q( p.name.empty() ? "~" : p.name ) + " (effects (font (size 1.27 1.27)))) (number "
+                   + q( p.number.empty() ? "~" : p.number ) + " (effects (font (size 1.27 1.27)))))\n";
+    }
 
     // Reference above the body's top left, Value below its bottom left, the rest hidden
     auto prop = [&]( const std::string& key, const std::string& value, double x, double y, const char* justify,
@@ -1134,5 +1229,347 @@ std::string BuildSymbolLibrary( const SYMBOL_SPEC& aSpec )
     return "(kicad_symbol_lib (version 20241209) (generator \"junction\") (generator_version \"10.99\")\n"
            + BuildSymbol( aSpec ) + ")\n";
 }
+
+namespace
+{
+
+/// A memory data pin (DDR, LPDDR, HBM-less SDRAM): DQ7, DQL3, DQS0_t, LDQS#, DM1, DMI0, UDM, DBI0, RDQS.
+bool isMemData( const std::string& h )
+{
+    auto digitsAfter = []( const std::string& s, size_t k ) { return k < s.size() && allDigits( s.substr( k ) ); };
+
+    if( startsWith( h, "DQS" ) || h == "LDQS" || h == "UDQS" || h == "RDQS" || startsWith( h, "DQSL" )
+        || startsWith( h, "DQSU" ) )
+        return true;
+
+    if( startsWith( h, "DQ" ) && ( digitsAfter( h, 2 ) || ( h.size() > 3 && ( h[2] == 'L' || h[2] == 'U' ) && digitsAfter( h, 3 ) ) ) )
+        return true;
+
+    return h == "DM" || h == "LDM" || h == "UDM" || h == "DML" || h == "DMU" || h == "DMI" || ( startsWith( h, "DMI" ) && digitsAfter( h, 3 ) )
+           || ( startsWith( h, "DM" ) && digitsAfter( h, 2 ) ) || ( startsWith( h, "DBI" ) && ( h.size() == 3 || digitsAfter( h, 3 ) ) );
+}
+
+/// A memory command, address or clock pin: CA3, A12, BA1, BG0, CK_t, CKE0, CS1, ODT, RAS, CAS, WE, ACT, PAR, ZQ, RESET.
+bool isMemCa( const std::string& h )
+{
+    auto numbered = [&]( const char* p )
+    {
+        size_t k = strlen( p );
+        return startsWith( h, p ) && ( h.size() == k || allDigits( h.substr( k ) ) );
+    };
+
+    for( const char* p : { "CA", "A", "BA", "BG", "CKE", "CK", "CS", "ODT", "ZQ", "CID" } )
+        if( numbered( p ) )
+            return true;
+
+    for( const char* w : { "RAS", "CAS", "WE", "ACT", "PAR", "ALERT", "RESET", "RST", "TEN", "CKB", "CLK", "MIRROR" } )
+        if( h == w )
+            return true;
+
+    return false;
+}
+
+/// The channel letter a memory or multi-channel part writes at the end: "DQ3_A", "CK_t_B".
+std::string channelOf( const std::string& aRaw )
+{
+    std::vector<std::string> w = words( aRaw );
+
+    if( w.size() >= 2 && w.back().size() == 1 && w.back()[0] >= 'A' && w.back()[0] <= 'D' )
+        return w.back();
+
+    return std::string();
+}
+
+/// An FPGA bank, Xilinx style ("IO_L3P_T0_DQS_34", "IO_0_14", "MGTPTXP0_216"): the number after the last underscore.
+std::string bankOf( const std::string& n )
+{
+    if( !( startsWith( n, "IO_" ) || startsWith( n, "MGT" ) ) )
+        return std::string();
+
+    size_t u = n.rfind( '_' );
+
+    if( u == std::string::npos || u + 1 >= n.size() || !allDigits( n.substr( u + 1 ) ) )
+        return std::string();
+
+    return n.substr( u + 1 );
+}
+
+struct BLOCK
+{
+    std::string         key;
+    std::string         name;
+    int                 rank;
+    std::vector<size_t> pins;
+};
+
+} // anonymous namespace
+
+
+std::vector<UNIT_PLAN> PlanUnits( const std::vector<PIN>& aPins, size_t aMaxPins )
+{
+    size_t maxPins = aMaxPins ? std::max( aMaxPins, (size_t) 8 ) : 64;
+    std::vector<std::string> names, etypes;
+
+    for( const PIN& p : aPins )
+    {
+        names.push_back( up( p.name ) );
+        etypes.push_back( PinElectricalType( p ) );
+    }
+
+    // memory: eight data pins or more
+    size_t dq = 0;
+
+    for( const std::string& n : names )
+        dq += isMemData( head( n ) ) ? 1 : 0;
+
+    bool memory = dq >= 8;
+
+    // channels only count when several pins carry them
+    std::map<std::string, size_t> chCount;
+
+    for( const PIN& p : aPins )
+    {
+        std::string c = channelOf( p.name );
+
+        if( !c.empty() )
+            chCount[c]++;
+    }
+
+    auto channel = [&]( size_t i )
+    {
+        std::string c = channelOf( aPins[i].name );
+        return !c.empty() && chCount[c] >= 4 && chCount.size() >= 2 ? c : std::string();
+    };
+
+    std::vector<BLOCK> blocks;
+
+    auto add = [&]( const std::string& key, const std::string& name, int rank, size_t i )
+    {
+        for( BLOCK& b : blocks )
+        {
+            if( b.key == key )
+            {
+                b.pins.push_back( i );
+                return;
+            }
+        }
+
+        blocks.push_back( { key, name, rank, { i } } );
+    };
+
+    for( size_t i = 0; i < aPins.size(); i++ )
+    {
+        const std::string& n = names[i];
+        const std::string& et = etypes[i];
+        std::string        h = head( n );
+        std::string        ch = channel( i );
+        std::string        sfx = ch.empty() ? std::string() : " " + ch;
+
+        if( isNc( n ) || et == "no_connect" || h == "DNU" || h == "RFU" || startsWith( n, "DNU" ) || startsWith( n, "RFU" ) )
+            add( "nc", "NC/DNU", 90, i );
+        else if( isGround( n ) )
+            add( "gnd", "Ground", 81, i );
+        else if( isSupply( n ) || ( et == "power_in" && !portOf( n ) ) )
+            add( "pwr", "Power", 80, i );
+        else if( memory && isMemData( h ) )
+            add( "data" + ch, "Data" + sfx, 10, i );
+        else if( memory && isMemCa( h ) )
+            add( "ca" + ch, "CA/Clock" + sfx, 11, i );
+        else if( std::string bank = bankOf( n ); !bank.empty() )
+            add( ( startsWith( n, "MGT" ) ? "mgt" : "bank" ) + bank, ( startsWith( n, "MGT" ) ? "Transceivers " : "Bank " ) + bank,
+                 startsWith( n, "MGT" ) ? 21 : 20, i );
+        else if( auto port = portOf( n ) )
+        {
+            std::string pn = port->first;
+            std::string title = pn == "GPIO" ? std::string( "GPIO" ) : "Port " + pn.substr( 1 );
+            add( "port:" + pn, title, 30, i );
+        }
+        else if( isControl( n ) )
+            add( "ctl", "Control", 60, i );
+        else if( isClock( n ) )
+            add( "clk", "Clock", 61, i );
+        else if( isDebug( n ) )
+            add( "dbg", "Debug", 62, i );
+        else if( isUsb( n ) )
+            add( "usb", "USB", 50, i );
+        else if( isRf( n ) )
+            add( "rf", "RF", 51, i );
+        else
+        {
+            std::vector<std::string> w = words( n );
+            std::string              bus;
+            static const char* const BUSES[] = { "QSPI", "OSPI", "SPI", "I2C", "UART", "USART", "SDIO", "SDMMC", "SD",
+                                                 "EMMC", "JTAG", "ETH", "RMII", "RGMII", "MII", "CAN", "FDCAN", "I2S",
+                                                 "SAI", "PDM", "ADC", "DAC", "LCD", "CSI", "DSI", "MIPI", "HDMI", "PCIE",
+                                                 "SATA", "DDR", "FMC", "LVDS", "SPDIF", "PWM", "TIM" };
+
+            if( w.size() > 1 )
+                for( const char* b : BUSES )
+                    if( trimEndDigits( w[0] ) == b )
+                        bus = w[0];
+
+            if( !bus.empty() )
+                add( "bus:" + bus, bus, 40, i );
+            else
+                add( "sig" + ch, "Signals" + sfx, 70, i );
+        }
+    }
+
+    auto find = [&]( const std::string& key ) -> BLOCK*
+    {
+        for( BLOCK& b : blocks )
+            if( b.key == key )
+                return &b;
+
+        return nullptr;
+    };
+
+    auto merge = [&]( BLOCK* into, BLOCK* from )
+    {
+        into->pins.insert( into->pins.end(), from->pins.begin(), from->pins.end() );
+        from->pins.clear();
+    };
+
+    // a memory's shared pins (RESET, ZQ) go with the first channel's command / address
+    for( const char* kind : { "ca", "data" } )
+    {
+        BLOCK* shared = find( kind );
+
+        if( !shared || shared->pins.size() >= 4 )
+            continue;
+
+        for( BLOCK& b : blocks )
+        {
+            if( &b != shared && b.rank == 11 && !b.pins.empty() )
+            {
+                merge( &b, shared );
+                break;
+            }
+        }
+    }
+
+    // the small ports, buses, control, clock, debug, USB, RF and odd signals share one "Control" unit
+    {
+        std::vector<size_t> small;
+
+        for( size_t k = 0; k < blocks.size(); k++ )
+            if( blocks[k].rank >= 30 && blocks[k].rank < 80 && blocks[k].pins.size() < 4 )
+                small.push_back( k );
+
+        if( small.size() >= 2 )
+        {
+            BLOCK misc{ "misc", "Control", 65, {} };
+
+            for( size_t k : small )
+            {
+                misc.pins.insert( misc.pins.end(), blocks[k].pins.begin(), blocks[k].pins.end() );
+                blocks[k].pins.clear();
+            }
+
+            blocks.push_back( misc );
+        }
+    }
+
+    // power and ground in one unit while that stays short, as KiCad's MCU symbols have them
+    BLOCK* pwr = find( "pwr" );
+    BLOCK* gnd = find( "gnd" );
+
+    if( pwr && gnd && pwr->pins.size() + gnd->pins.size() <= 24 )
+        merge( pwr, gnd );
+
+    // a few unconnected pins go with the power pins (or the last unit) rather than make a unit of their own
+    if( BLOCK* nc = find( "nc" ); nc && nc->pins.size() < 4 )
+    {
+        BLOCK* home = pwr && !pwr->pins.empty() ? pwr : gnd && !gnd->pins.empty() ? gnd : nullptr;
+
+        if( !home )
+        {
+            for( BLOCK& b : blocks )
+                if( &b != nc && !b.pins.empty() && ( !home || b.rank > home->rank ) )
+                    home = &b;
+        }
+
+        if( home )
+            merge( home, nc );
+    }
+
+    // a lone tiny unit joins its nearest neighbour by rank
+    for( BLOCK& b : blocks )
+    {
+        if( b.pins.empty() || b.pins.size() >= 2 || b.rank >= 80 )
+            continue;
+
+        BLOCK* best = nullptr;
+
+        for( BLOCK& o : blocks )
+            if( &o != &b && !o.pins.empty() && o.rank < 80 && ( !best || std::abs( o.rank - b.rank ) < std::abs( best->rank - b.rank ) ) )
+                best = &o;
+
+        if( best )
+            merge( best, &b );
+    }
+
+    std::stable_sort( blocks.begin(), blocks.end(),
+                      []( const BLOCK& a, const BLOCK& b )
+                      {
+                          // a channel's data then its command / address, channel by channel
+                          if( a.rank / 10 == 1 && b.rank / 10 == 1 )
+                          {
+                              std::string ca = a.key.substr( a.key.find_first_not_of( "abcdt" ) == std::string::npos ? a.key.size() : a.key.find_first_not_of( "abcdt" ) );
+                              std::string cb = b.key.substr( b.key.find_first_not_of( "abcdt" ) == std::string::npos ? b.key.size() : b.key.find_first_not_of( "abcdt" ) );
+
+                              if( ca != cb )
+                                  return ca < cb;
+                          }
+
+                          if( a.rank != b.rank )
+                              return a.rank < b.rank;
+
+                          return natural( a.key, b.key ) < 0;
+                      } );
+
+    std::vector<UNIT_PLAN> out;
+
+    for( BLOCK& b : blocks )
+    {
+        if( b.pins.empty() )
+            continue;
+
+        std::stable_sort( b.pins.begin(), b.pins.end(),
+                          [&]( size_t x, size_t y )
+                          {
+                              int o = natural( names[x], names[y] );
+                              return o ? o < 0 : natural( aPins[x].number, aPins[y].number ) < 0;
+                          } );
+
+        size_t parts = ( b.pins.size() + maxPins - 1 ) / maxPins;
+        size_t each = ( b.pins.size() + parts - 1 ) / parts;
+
+        for( size_t k = 0; k < parts; k++ )
+        {
+            UNIT_PLAN u;
+            u.name = parts > 1 ? b.name + " " + std::to_string( k + 1 ) : b.name;
+            u.pins.assign( b.pins.begin() + k * each, b.pins.begin() + std::min( b.pins.size(), ( k + 1 ) * each ) );
+
+            if( !u.pins.empty() )
+                out.push_back( u );
+        }
+    }
+
+    // the same name twice (two "Signals" blocks merged away) gets numbered
+    std::map<std::string, int> seen;
+
+    for( UNIT_PLAN& u : out )
+        seen[u.name]++;
+
+    std::map<std::string, int> nth;
+
+    for( UNIT_PLAN& u : out )
+        if( seen[u.name] > 1 )
+            u.name += " " + std::to_string( ++nth[u.name] );
+
+    return out;
+}
+
 
 } // namespace DATASHEET

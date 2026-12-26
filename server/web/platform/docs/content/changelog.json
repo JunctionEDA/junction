@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-12-26",
+    "date": "2026-12-26",
+    "items": [
+      { "title": "Split a big symbol into units", "summary": "Symbol Editor > Edit > Split into Units redraws a symbol too tall to wire, such as a 200-ball LPDDR4 or an FPGA, as units by function: data and command/address per channel, banks, ports, control, power, ground and NC/DNU. Every pin keeps its number, name, type and alternate functions, and the split is checked against the original. Desktop, web and the MCP tool split_symbol_units.", "doc": "design/split-into-units" }
+    ]
+  },
+  {
     "id": "2026-12-20",
     "date": "2026-12-20",
     "items": [

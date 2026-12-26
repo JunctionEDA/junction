@@ -379,6 +379,7 @@ set ( EESCHEMA_LIBEDIT_SRCS
     symbol_editor/symbol_editor_tab_context.cpp
     symbol_editor/symbol_editor_import_export.cpp
     symbol_editor/symbol_editor_datasheet.cpp
+    symbol_editor/dialog_split_symbol_units.cpp
     symbol_editor/symbol_editor_plotter.cpp
     symbol_editor/symbol_editor_settings.cpp
     symbol_editor/symbol_editor_undo_redo.cpp
@@ -485,6 +486,7 @@ set( EESCHEMA_SRCS
     junction_helpers.cpp
     lib_fields_data_model.cpp
     lib_symbol.cpp
+    symbol_split_units.cpp
     mdw_part_field.cpp
     mdw_placed_parts.cpp
     mdw_bom_compare.cpp

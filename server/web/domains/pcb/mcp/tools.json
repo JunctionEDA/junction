@@ -2339,6 +2339,50 @@
     }
   },
   {
+    "name": "split_symbol_units",
+    "title": "Split a symbol into units",
+    "write": true,
+    "description": "Redraws a big symbol (a 200-ball LPDDR4, an FPGA, a 176-pin MCU) as several units grouped by function, as the Symbol Editor's Edit > Split into Units does: memory data and command/address per channel, FPGA banks and transceivers, GPIO ports, buses, control, then power, ground and the unconnected pins, each unit a KiCad-style box no longer than max_pins. Every pin keeps its number, name, electrical type, shape, alternate functions and visibility, and stacked pins stay stacked; the engine checks this before answering (pins_checked). Give library and name for a symbol of a project symbol library (apply: true writes it back, otherwise it only reports the units), or symbol for a symbol's or library's text (the split text is returned).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or exact name (with library)."
+        },
+        "library": {
+          "type": "string",
+          "description": "The project symbol library nickname holding the symbol."
+        },
+        "name": {
+          "type": "string",
+          "description": "The symbol's name in that library (or in the symbol text, when it holds several)."
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Instead of library: the (symbol ...) or whole .kicad_sym text."
+        },
+        "max_pins": {
+          "type": "integer",
+          "description": "No unit longer than this (default 64, 8 to 400)."
+        },
+        "stack_power": {
+          "type": "boolean",
+          "description": "Also stack supply and ground pins of the same name (extra ones hidden). Default false."
+        },
+        "list_pins": {
+          "type": "boolean",
+          "description": "List each unit's pin numbers in the answer."
+        },
+        "apply": {
+          "type": "boolean",
+          "description": "With library: write the split symbol back into the library."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "layout_reuse",
     "title": "Reuse a past layout",
     "write": true,
