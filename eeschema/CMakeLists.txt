@@ -28,6 +28,14 @@ set_property( SOURCE sim/ngspice.cpp
     NGSPICE_DLL_DIR="${NGSPICE_DLL_DIR}"
     )
 
+# The Simulate pane uses the shared simulation core (model estimator, wire-current solver)
+# once it is in the tree, and honest stand-ins (no values) until then.
+if( EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sim/sim_probe.h"
+        AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sim/sim_model_estimate.h" )
+    set_property( SOURCE sim/live/sim_live_engine.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS HAVE_SIM_CORE )
+endif()
+
 include_directories( BEFORE ${INC_BEFORE} )
 include_directories(
     ${CMAKE_SOURCE_DIR}/common
@@ -342,6 +350,11 @@ set( EESCHEMA_SIM_SRCS
     sim/toolbars_simulator_frame.cpp
 
     sim/legacy_workbook.cpp
+
+    sim/live/sim_live_engine.cpp
+    sim/live/sim_live_overlay.cpp
+    sim/live/sim_live_pane.cpp
+    sim/live/sim_live_tool.cpp
 
     widgets/tuner_slider.cpp
     widgets/tuner_slider_base.cpp
