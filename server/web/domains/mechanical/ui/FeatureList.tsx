@@ -21,10 +21,16 @@ import { featureTree, foldersOf, type FolderItem, type TreeNode } from "../docum
 import type { FeatureItem } from "../document/format";
 import { DEFAULT_GEOMETRY, type DefaultGeometryId } from "../viewport/planes";
 import type { Pick } from "../viewport/modelview";
-import { CHEVRON, CONDITION, DependenciesDialog, FOLDER, FolderNameDialog, ListHeader, MenuBox, PauseBanner, RegenTimesDialog, SuppressionDialog } from "./featurelist/Chrome";
+import { CONDITION, DependenciesDialog, FolderNameDialog, ListHeader, MenuBox, PauseBanner, RegenTimesDialog, SuppressionDialog } from "./featurelist/Chrome";
 import { parseFilter } from "./featurelist/filter";
 import { HIDEABLE, copiedSketch, copySketch, crossFeatures, filterText, pasteSketch, setListFilter, suppressionFor, useListFilter, useSketchFreedoms } from "./featurelist/model";
 import { Glyph } from "./Glyph";
+import { CadIcon } from "./CadIcon";
+import { keyParam } from "./featurelist/keyparam";
+import { EmptyLine, RowEye, RowIcon, RowMeta, TREE_INDENT, Twist, treeHeading, treeRow } from "./featurelist/tree";
+import { readShowTimes, regenTimes } from "./featurelist/model";
+import { useCollab, useStore } from "../collab/hooks";
+import type { Collaborator } from "../collab/presence";
 import { useStudio } from "./hooks";
 import { FEATURE_ROW_SLOTS } from "./slots";
 import { featureDef, type PartStudio } from "./studio";
@@ -38,21 +44,15 @@ interface Row { id: string; kind: "feature" | "folder"; depth: number; first: nu
 interface Drop { before: string | null; into: string | null; index: number; folder: string | null; depth: number }
 type Dialog = { kind: "folder"; ids: string[] } | { kind: "suppress"; id: string } | { kind: "deps"; id: string } | { kind: "times" };
 
-export const EYE = '<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/>';
-export const EYE_OFF = '<path d="M4 4l16 16"/><path d="M10 5.7a9 9 0 0 1 2-.2c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.8 3.6M6.4 7.5A16.6 16.6 0 0 0 2.5 12s3.5 6.5 9.5 6.5c1.2 0 2.3-.25 3.3-.65"/>';
-const PLANE_ICON = '<path class="f" d="M2.5 16l4.5-8h14.5l-4.5 8z"/><path d="M2.5 16l4.5-8h14.5l-4.5 8z"/>';
-const ORIGIN_ICON = '<circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/>';
-const INDENT = 14;
+const INDENT = TREE_INDENT;
+/** a circle struck through: suppressed */
+const SUPPRESSED = '<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/>';
+const NO_PEOPLE: Collaborator[] = [];
+/** the row's icon id: a feature's own drawing, else its type's glyph */
+const featureIcon = (type: string) => `f:${type}`;
 
-/** The eye at the right of a row: shown while the pointer is over the row, and always while the thing is hidden. */
-export function Eye({ shown, label, onToggle }: { shown: boolean; label: string; onToggle(): void }) {
-  return (
-    <button type="button" className={cx("btn sm ghost flex-none p-0 w-6 h-6 min-h-0 justify-center", shown ? "text-ink-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : "text-ink-3")} aria-pressed={shown} aria-label={`${shown ? "Hide" : "Show"} ${label}`} data-eye={shown ? "shown" : "hidden"}
-      {...tipHandlers({ title: shown ? "Hide" : "Show", hint: "Only in your view: nobody else's changes." })} onClick={(ev) => { ev.stopPropagation(); onToggle(); }} onDoubleClick={(ev) => ev.stopPropagation()}>
-      <Glyph svg={shown ? EYE : EYE_OFF} size={16} />
-    </button>
-  );
-}
+/** The eye at the right of a row (featurelist/tree.tsx RowEye). */
+export const Eye = RowEye;
 
 const foldKey = (docId: string | number): string => `junction.cad.folders.${docId}`;
 function readFolded(docId: string | number): Set<string> {
@@ -91,6 +91,13 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   const slow = useRef<{ id: string; t: number; timer: number }>({ id: "", t: 0, timer: 0 });
   const refocusBar = useRef(false);
   const dofOf = useSketchFreedoms(features, sketch);
+  const units = useStudio(studio, (s) => s.units);
+  const editingId = useStudio(studio, (s) => s.editing?.draft.id || null);
+  const showTimes = useStudio(studio, () => readShowTimes(studio));
+  const times = useStudio(studio, () => regenTimes(studio));
+  const collab = useCollab(studio);
+  const people = useStore(collab?.collab, (s) => s.people, NO_PEOPLE);
+  const editors = people.filter((p) => !!p.state.edit);
 
   useEffect(() => {
     if (!menu) return;
@@ -225,13 +232,14 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
     const pick: Pick | null = g.id === "origin" ? null : { kind: "plane", plane: g.id, point: [0, 0, 0] };
     const on = !!pick && selection.some((p) => p.kind === "plane" && p.plane === g.id);
     return (
-      <div key={g.id} role="option" aria-selected={on} data-default-geometry={g.id} data-visible={shown} className={cx("group flex items-center gap-2 h-7 pl-7 pr-1.5 cursor-default select-none", on ? "bg-sel font-medium" : hoverKey === g.id ? "bg-sel-soft" : "hover:bg-sel-soft", !shown && "text-ink-3", armedPlane && pick && "cursor-pointer")}
+      <div key={g.id} role="option" aria-selected={on} data-default-geometry={g.id} data-visible={shown} className={treeRow({ on, soft: hoverKey === g.id, dim: !shown, className: cx(armedPlane && pick && "cursor-pointer") })} style={{ paddingLeft: 4 + INDENT }}
         onClick={(ev) => { if (pick) studio.pickFromList(pick, ev); }}
         onPointerEnter={() => studio.view.setFeatureHover(pick && shown ? [pick] : null)} onPointerLeave={() => studio.view.setFeatureHover(null)}
         onContextMenu={(ev) => { ev.preventDefault(); studio.toggleVisible(g.id); }}>
-        <Glyph svg={g.id === "origin" ? ORIGIN_ICON : PLANE_ICON} size={18} />
-        <span className="flex-1 truncate">{g.title}</span>
-        <Eye shown={shown} label={g.title} onToggle={() => studio.toggleVisible(g.id as DefaultGeometryId)} />
+        <Twist leaf />
+        <RowIcon id={g.id === "origin" ? "ui:origin" : "ui:plane"} dim={!shown} />
+        <span className="flex-1 min-w-0 truncate pl-0.5">{g.title}</span>
+        <RowEye shown={shown} label={g.title} onToggle={() => studio.toggleVisible(g.id as DefaultGeometryId)} />
       </div>
     );
   });
@@ -241,38 +249,42 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   const hiddenBelow = features.length - rollback;
   const deps = dialog && dialog.kind === "deps" ? features.find((x) => x.id === dialog.id) : undefined;
   const depUses = deps ? usesOf(deps).map((x) => x.id) : [], depUsedBy = deps ? usedBy(deps.id).map((x) => x.id) : [];
-  const bar = (live: boolean) => (
-    <div key="bar" className={cx("cad-rollback group/bar relative flex items-center h-2.5 mx-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-blue focus:bg-sel-soft", live && !filtering && "cursor-row-resize")} data-rollback={live || undefined} data-rolled={live && hiddenBelow > 0 ? hiddenBelow : undefined} data-own={ownRollback || undefined}
+  const bar = (live: boolean, hot = live && (hiddenBelow > 0 || barAt !== null)) => (
+    <div key="bar" className={cx("cad-rollback group/bar relative flex-none h-[11px] outline-none focus-visible:bg-sel-soft", live && !filtering && "cursor-row-resize")} data-rollback={live || undefined} data-rolled={live && hiddenBelow > 0 ? hiddenBelow : undefined} data-own={ownRollback || undefined}
       role="slider" tabIndex={live ? 0 : -1} aria-label="Rollback bar" aria-orientation="vertical" aria-valuemin={0} aria-valuemax={features.length} aria-valuenow={rollback} aria-valuetext={hiddenBelow > 0 ? `${hiddenBelow} of ${features.length} features are not built` : "At the end: every feature is built"}
       {...(live ? tipHandlers({ title: "Rollback bar", shortcut: "↑ ↓", hint: `${hiddenBelow > 0 ? `${hiddenBelow} feature${hiddenBelow === 1 ? "" : "s"} below it ${hiddenBelow === 1 ? "is" : "are"} not built. Drag it down, or right-click it and choose Roll to end.` : "Drag it up to see the model as it was at an earlier feature; or click it and press ↑ and ↓."}${ownRollback ? " This is your own bar: the document's is not moved." : ""}` }) : {})}
       onPointerDown={live ? dragBar : undefined} onKeyDown={live ? barKey : undefined}
       onContextMenu={(ev) => { ev.preventDefault(); if (live) setMenu({ x: ev.clientX, y: ev.clientY, id: "", kind: "bar" }); }}>
-      <span className={cx("flex-1 h-[3px] rounded-full", live ? (hiddenBelow > 0 || barAt !== null ? "bg-accent" : "bg-line-2 group-hover/bar:bg-accent group-focus/bar:bg-accent") : "bg-line-2")} />
-      {live ? <span className={cx("flex-none ml-1 w-3 h-2.5 rounded-sm border", hiddenBelow > 0 || barAt !== null ? "border-accent bg-accent" : "border-line-2 bg-panel group-hover/bar:border-accent group-focus/bar:border-accent")} aria-hidden="true" /> : null}
+      {/* KiCad's marker: a flag at the left and a hairline across the tree; accent while rolled back or held */}
+      <span className={cx("absolute left-0.5 top-1/2 -translate-y-1/2 w-0 h-0 border-y-[4px] border-y-transparent border-l-[6px]", hot ? "border-l-accent" : "border-l-line-2 group-hover/bar:border-l-accent group-focus/bar:border-l-accent")} aria-hidden="true" />
+      <span className={cx("absolute left-2 right-1 top-1/2 -translate-y-1/2", hot ? "h-[2px] bg-accent" : "h-px bg-line-2 group-hover/bar:h-[2px] group-hover/bar:bg-accent group-focus/bar:h-[2px] group-focus/bar:bg-accent")} aria-hidden="true" />
+      {live && hiddenBelow > 0 ? <span className="absolute right-2 top-1/2 -translate-y-1/2 px-1 bg-paper mono text-2xs leading-none text-ink-2" aria-hidden="true">{hiddenBelow} not built</span> : null}
     </div>
   );
   const dropLine = (depth: number) => <div key="drop" className="h-0.5 mr-1 bg-blue" style={{ marginLeft: 4 + depth * INDENT }} data-drop-line />;
   const nameOrInput = (id: string, name: string, cls: string, label: string) => (renaming === id
-    ? <input autoFocus className="input flex-1 min-w-0 h-5" defaultValue={name} aria-label={label} onFocus={(ev) => ev.target.select()} onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}
+    ? <input autoFocus className="input flex-1 min-w-0 h-[18px] px-1 py-0 text-sm" defaultValue={name} aria-label={label} onFocus={(ev) => ev.target.select()} onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}
         onBlur={(ev) => { commit(folderEdits.renameItem(doc(), id, ev.target.value)); setRenaming(null); }}
         onKeyDown={(ev) => { if (ev.key === "Enter") (ev.target as HTMLInputElement).blur(); if (ev.key === "Escape") setRenaming(null); ev.stopPropagation(); }} />
-    : <span data-row-name className={cx("flex-1 truncate", cls)}>{name}</span>);
+    : <span data-row-name className={cx("flex-1 min-w-0 truncate pl-0.5", cls)}>{name}</span>);
   const conditionMark = (id: string, name: string, condition: unknown) => {
     if (typeof condition !== "string" || !condition) return null;
     const s = why.get(id);
     return (
-      <button type="button" className={cx("btn sm ghost flex-none p-0 w-5 h-5 min-h-0 justify-center", s?.conditionError ? "text-err" : s?.byCondition ? "text-accent" : "text-ink-2")} data-suppress-if={condition} data-condition={s?.conditionError ? "error" : s?.byCondition ? "true" : "false"} aria-label={`Dynamic suppression of ${name}: ${condition}`}
+      <button type="button" className={cx("appearance-none bg-transparent border border-transparent m-0 p-0 flex-none grid place-items-center w-5 h-5 cursor-pointer hover:border-accent hover:bg-tb-hover", s?.conditionError ? "text-err" : s?.byCondition ? "text-accent" : "text-ink-2")} data-suppress-if={condition} data-condition={s?.conditionError ? "error" : s?.byCondition ? "true" : "false"} aria-label={`Dynamic suppression of ${name}: ${condition}`}
         {...tipHandlers({ title: "Dynamic suppression", hint: `Suppressed when ${condition}. ${s?.conditionError ? s.conditionError : s?.byCondition ? "True now." : "False now."} Click to edit.` })} onClick={(ev) => { ev.stopPropagation(); setDialog({ kind: "suppress", id }); }} onDoubleClick={(ev) => ev.stopPropagation()}>
-        <Glyph svg={CONDITION} size={14} />
+        <CadIcon id="ui:condition" size={14} fallback={CONDITION} />
       </button>
     );
   };
   const draftRow = () => {
     if (!editing || features.some((f) => f.id === editing.id)) return null;
     return (
-      <div key={editing.id} data-feature-type={editing.featureType} data-state="ok" data-draft role="option" aria-selected={false} className="group flex items-center gap-2 h-7 pl-2.5 pr-1.5 cursor-default select-none bg-sel font-medium italic">
-        <Glyph svg={featureDef(editing.featureType)?.icon} size={18} />
-        <span data-row-name className="flex-1 truncate">{editing.name}</span>
+      <div key={editing.id} data-feature-type={editing.featureType} data-state="ok" data-draft role="option" aria-selected={false} className={treeRow({ on: true, className: "font-semibold" })} style={{ paddingLeft: 4 }}>
+        <Twist leaf />
+        <RowIcon id={featureIcon(editing.featureType)} fallback={featureDef(editing.featureType)?.icon} />
+        <span data-row-name className="flex-1 min-w-0 truncate pl-0.5">{editing.name}</span>
+        <RowMeta>new</RowMeta>
       </div>
     );
   };
@@ -289,7 +301,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   rows.forEach((row, i) => {
     if (!barDone && row.first === shownBar) { const d = draftRow(); if (d) rowsOut.push(d); rowsOut.push(bar(barAt === null)); barDone = true; }
     if (drop && drop.before === row.id) rowsOut.push(dropLine(drop.depth));
-    const pad = { paddingLeft: 10 + row.depth * INDENT };
+    const pad = { paddingLeft: 4 + row.depth * INDENT };
     if (row.kind === "folder") {
       const d = row.folder!, s = why.get(d.id), off = !!s?.suppressed, count = row.last - row.first + 1;
       const below = row.first >= rollback, on = selected.includes(d.id);
@@ -298,20 +310,17 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
       const failed = !row.open ? inside.filter((f, k) => row.first + k < rollback && reports[f.id]?.status === "error" && !why.get(f.id)?.suppressed).length : 0;
       rowsOut.push(
         <div key={d.id} data-row={i} data-folder-row={d.id} data-depth={row.depth} data-open={row.open || undefined} data-state={off ? "suppressed" : below ? "rolled-back" : "ok"} data-cross={crossed || undefined} data-drop-into={drop?.into === d.id || undefined} role="option" aria-selected={on} aria-expanded={!!row.open}
-          className={cx("group flex items-center gap-1.5 h-7 pr-1.5 cursor-default select-none", on ? "bg-sel font-medium" : crossed ? "bg-sel-soft" : "hover:bg-sel-soft", (below || off) && "text-ink-3", drop?.into === d.id && "outline outline-2 -outline-offset-2 outline-blue")} style={{ paddingLeft: 2 + row.depth * INDENT }}
+          className={treeRow({ on, soft: crossed, dim: below || off, className: cx(drop?.into === d.id && "outline outline-1 -outline-offset-1 outline-blue") })} style={{ paddingLeft: 4 + row.depth * INDENT }}
           {...rowDrag(row)}
           onClick={(ev) => clickRow(row, ev)} onDoubleClick={() => { clearTimeout(slow.current.timer); if (!filtering) fold([d.id], !!row.open); }}
           onContextMenu={(ev) => { ev.preventDefault(); if (!selected.includes(d.id)) studio.selectFeature(d.id); setMenu({ x: ev.clientX, y: ev.clientY, id: d.id, kind: "folder" }); }}>
-          <button type="button" className="appearance-none bg-transparent border-0 m-0 p-0 flex-none grid place-items-center w-5 h-6 text-ink-2 cursor-pointer" aria-label={row.open ? `Collapse ${d.name}` : `Expand ${d.name}`} data-folder-toggle disabled={filtering}
-            onClick={(ev) => { ev.stopPropagation(); fold([d.id], !!row.open); }} onDoubleClick={(ev) => ev.stopPropagation()}>
-            <span className={cx("transition-transform", row.open && "rotate-90")}><Glyph svg={CHEVRON} size={14} /></span>
-          </button>
-          <Glyph svg={FOLDER} size={18} />
+          <Twist open={!!row.open} label={row.open ? `Collapse ${d.name}` : `Expand ${d.name}`} disabled={filtering} attrs={{ "data-folder-toggle": true }} onToggle={() => fold([d.id], !!row.open)} />
+          <RowIcon id="ui:folder" dim={off} />
           {nameOrInput(d.id, d.name, off ? "line-through" : "", "Folder name")}
-          {failed ? <span className="pill err" data-folder-errors={failed}>{failed}</span> : null}
-          {off ? <span className="text-xs" title={s?.byFolder ? "The folder around it is suppressed" : s?.byCondition ? "Its condition holds" : undefined}>off</span> : null}
+          {failed ? <span className="flex-none flex items-center gap-0.5 mono text-xs text-err" data-folder-errors={failed} {...tipHandlers({ title: `${failed} feature${failed === 1 ? "" : "s"} inside failed`, hint: "Unfold the folder to see which." })}><CadIcon id="ui:error" size={14} />{failed}</span> : null}
+          {off ? <RowMeta title={s?.byFolder ? "The folder around it is suppressed" : s?.byCondition ? "Its condition holds" : "Suppressed"}>off</RowMeta> : null}
           {conditionMark(d.id, d.name, d.suppressIf)}
-          <span className="flex-none mono text-xs text-ink-3" data-folder-count={count}>{count}</span>
+          <RowMeta attrs={{ "data-folder-count": count }} title={`${count} feature${count === 1 ? "" : "s"}`}>{count}</RowMeta>
         </div>,
       );
       return;
@@ -329,27 +338,45 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
     const dep = deps ? (deps.id === f.id ? "this" : depUses.includes(f.id) ? "uses" : depUsedBy.includes(f.id) ? "used by" : null) : null;
     const crossed = cross.has(f.id);
     const dof = f.featureType === "sketch" && state === "ok" ? dofOf(f.id) : null;
+    const key = keyParam(f.featureType, f.params, def?.schema, units);
+    const time = showTimes && !off && !below && typeof times[f.id] === "number" ? times[f.id] : undefined;
+    const peers = editors.filter((p) => p.state.edit && p.state.edit.id === f.id);
+    const open = sketch === f.id || editingId === f.id;
     rowsOut.push(
       <div key={f.id} data-row={i} data-feature-row={f.id} data-feature-type={f.featureType} data-state={state} data-depth={row.depth} data-folder={row.parent || undefined} data-message={rep && rep.message ? rep.message : undefined} data-made-hover={made === f.id || undefined} data-cross={crossed || undefined} role="option" aria-selected={selected.includes(f.id)}
-        className={cx("group flex items-center gap-2 h-7 pr-1.5 cursor-default select-none", on ? "bg-sel font-medium" : made === f.id || crossed ? "bg-sel-soft" : "hover:bg-sel-soft", crossed && "shadow-[inset_2px_0_0_var(--color-accent)]", (below || off) && "text-ink-3", listening && asPick(f) && "cursor-pointer")} style={pad}
+        className={treeRow({ on, soft: made === f.id || crossed, dim: below || off, className: cx(crossed && "shadow-[inset_2px_0_0_var(--color-accent)]", open && "font-semibold", listening && asPick(f) && "cursor-pointer") })} style={pad}
         {...rowDrag(row)}
         onClick={(ev) => clickRow(row, ev)}
         onDoubleClick={() => { clearTimeout(slow.current.timer); studio.editFeature(f.id); }}
         onPointerEnter={() => studio.setHoverFeature(f.id)} onPointerLeave={() => studio.setHoverFeature(null)}
         onContextMenu={(ev) => { ev.preventDefault(); if (!selected.includes(f.id)) studio.selectFeature(f.id); setMenu({ x: ev.clientX, y: ev.clientY, id: f.id, kind: "feature" }); }}>
-        <Glyph svg={def?.icon} size={18} />
-        {nameOrInput(f.id, f.name, cx(off && "line-through", !shown && "text-ink-3"), "Feature name")}
-        {dep && dep !== "this" ? <span className="pill info" data-dep={dep}>{dep}</span> : null}
-        {dof ? <span className="flex-none w-2 h-2 rounded-full bg-blue" data-underdefined={dof} role="img" aria-label="Not fully defined" {...tipHandlers({ title: "Not fully defined", hint: `${dof} degree${dof === 1 ? "" : "s"} of freedom left: something in this sketch can still move.` })} /> : null}
-        {state === "error" || state === "warning" ? (
-          <button type="button" className={cx("pill cursor-pointer", state === "error" ? "err" : "warn")} data-problem={state} aria-label={`${state === "error" ? "Error" : "Note"}: ${rep?.message || ""} Show it.`}
-            {...tipHandlers({ title: state === "error" ? "This feature failed" : "A note on this feature", hint: `${rep?.message || ""} Click to look at it.` })} onClick={(ev) => { ev.stopPropagation(); studio.selectFeature(f.id); studio.zoomToFeature(f.id); }}>
-            {state === "error" ? "error" : "note"}
+        {peers.length ? <span className="absolute left-0 top-0 bottom-0 w-[3px]" style={{ background: peers[0].color || "var(--mark)" }} data-peer-mark={peers.map((p) => p.login).join(" ")}
+          {...tipHandlers({ title: peers.map((p) => p.name).join(", "), hint: `${peers.length === 1 ? "is" : "are"} ${f.featureType === "sketch" ? "drawing in this sketch" : "editing this feature"}.` })} /> : null}
+        <Twist leaf />
+        {state === "error" ? (
+          <button type="button" className="appearance-none bg-transparent border-0 m-0 p-0 flex-none inline-flex cursor-pointer" data-problem="error" aria-label={`Error: ${rep?.message || ""} Show it.`}
+            {...tipHandlers({ title: `${f.name} failed`, hint: `${rep?.message || ""} Click to look at it; double-click the row to edit it.` })} onClick={(ev) => { ev.stopPropagation(); studio.selectFeature(f.id); studio.zoomToFeature(f.id); }}>
+            <CadIcon id="ui:error" size={16} />
           </button>
-        ) : state === "suppressed" ? <span className="text-xs" data-off={s?.own ? "own" : s?.byCondition ? "condition" : "folder"} title={s?.own ? undefined : s?.byCondition ? "Its condition holds" : "Its folder is suppressed"}>off</span> : null}
+        ) : <RowIcon id={featureIcon(f.featureType)} fallback={def?.icon} dim={off || below} />}
+        {nameOrInput(f.id, f.name, cx(off && "line-through", state === "error" && "text-err", !shown && "text-ink-3"), "Feature name")}
+        {dep && dep !== "this" ? <span className="pill info" data-dep={dep}>{dep}</span> : null}
+        {key && state !== "error" ? <RowMeta attrs={{ "data-key-param": key }}>{key}</RowMeta> : null}
+        {dof ? <RowMeta attrs={{ "data-underdefined": dof, role: "img", "aria-label": "Not fully defined" }} tone={undefined}>
+          <span {...tipHandlers({ title: "Not fully defined", hint: `${dof} degree${dof === 1 ? "" : "s"} of freedom left: something in this sketch can still move. Add dimensions or constraints to fix it.` })} className="inline-flex items-center gap-0.5 text-blue"><span className="inline-block w-1.5 h-1.5 rounded-full border border-current" aria-hidden="true" />{dof}</span>
+        </RowMeta> : null}
+        {time !== undefined ? <RowMeta attrs={{ "data-row-ms": Math.round(time) }} tone={time >= 1000 ? "warn" : undefined} title="Time to rebuild this feature">{time >= 1000 ? `${(time / 1000).toFixed(1)} s` : `${Math.round(time)} ms`}</RowMeta> : null}
+        {state === "warning" ? (
+          <button type="button" className="appearance-none bg-transparent border-0 m-0 p-0 pl-1 flex-none mono text-xs text-warn cursor-pointer" data-problem="warning" aria-label={`Note: ${rep?.message || ""} Show it.`}
+            {...tipHandlers({ title: "A note on this feature", hint: `${rep?.message || ""} Click to look at it.` })} onClick={(ev) => { ev.stopPropagation(); studio.selectFeature(f.id); studio.zoomToFeature(f.id); }}>note</button>
+        ) : state === "suppressed" ? (
+          <span className="flex-none inline-flex items-center gap-0.5 pl-1 mono text-xs text-ink-3" data-off={s?.own ? "own" : s?.byCondition ? "condition" : "folder"} {...tipHandlers({ title: "Suppressed", hint: s?.own ? "Not built. Right-click and choose Unsuppress to build it again." : s?.byCondition ? "Not built: its condition holds." : "Not built: its folder is suppressed." })}>
+            <Glyph svg={SUPPRESSED} size={12} />off
+          </span>
+        ) : null}
         {conditionMark(f.id, f.name, f.suppressIf)}
         {FEATURE_ROW_SLOTS.map((Slot, k) => <Slot key={k} studio={studio} featureId={f.id} />)}
-        {hideable ? <Eye shown={shown} label={f.name} onToggle={() => studio.toggleVisible(f.id)} /> : null}
+        {hideable ? <RowEye shown={shown} label={f.name} onToggle={() => studio.toggleVisible(f.id)} /> : null}
       </div>,
     );
   });
@@ -363,8 +390,8 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   const targets = menu && menu.kind !== "bar" ? (selected.includes(menu.id) && selected.length > 1 ? selected.slice() : [menu.id]) : [];
   const many = targets.length > 1;
   const item = (label: string, run: () => void, o: { danger?: boolean; key?: string } = {}) => (
-    <button type="button" key={label} role="menuitem" data-menu-item={label} className={cx("appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-default flex items-center w-full text-left px-3 h-7 hover:bg-sel-soft", o.danger && "text-err")} onPointerDown={(ev) => ev.stopPropagation()} onClick={() => { setMenu(null); run(); }}>
-      <span className="flex-1 truncate">{label}</span>{o.key ? <span className="mono text-xs text-ink-3 ml-4">{o.key}</span> : null}
+    <button type="button" key={label} role="menuitem" data-menu-item={label} className={cx("appearance-none bg-transparent border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-default flex items-center w-full text-left pl-7 pr-3 py-[3px] whitespace-nowrap hover:bg-accent hover:text-on-accent", o.danger && "text-err")} onPointerDown={(ev) => ev.stopPropagation()} onClick={() => { setMenu(null); run(); }}>
+      <span className="flex-1 truncate">{label}</span>{o.key ? <span className="mono text-xs opacity-70 ml-6">{o.key}</span> : null}
     </button>
   );
   const sep = (key: string) => <div key={key} className="my-1 border-t border-line" role="separator" />;
@@ -390,7 +417,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   const warnings = features.filter((f, i) => i < rollback && reports[f.id]?.status === "warning" && !why.get(f.id)?.suppressed).length;
   const selectedRows = selected.filter((id) => features.some((f) => f.id === id) || folders.has(id));
   return (
-    <div ref={list} className="cad-features flex flex-col text-base min-h-full" role="listbox" aria-label="Features" aria-multiselectable="true"
+    <div ref={list} className="cad-features flex flex-col text-sm min-h-full bg-paper" role="listbox" aria-label="Features" aria-multiselectable="true"
       onDragOver={(ev) => { if (dragIds.current) { ev.preventDefault(); const d = dropAt(ev.clientY); if (!drop || d.before !== drop.before || d.into !== drop.into) setDrop(d); } }}
       onDrop={(ev) => {
         ev.preventDefault();
@@ -402,17 +429,19 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
       <PauseBanner studio={studio} />
       {geometry.length ? (
         <div data-default-group>
-          <button type="button" className="appearance-none bg-transparent border-0 m-0 p-0 text-inherit [font-family:inherit] [font-size:inherit] flex w-full items-center gap-1.5 h-7 px-2 text-left text-ink font-medium hover:bg-sel-soft cursor-pointer" aria-expanded={geometryOpen} data-default-toggle onClick={() => setGeometryOpen(!geometryOpen)}>
-            <span className={cx("flex-none text-ink-2 transition-transform", geometryOpen && "rotate-90")}><Glyph svg={CHEVRON} size={14} /></span>
-            <span className="flex-1 truncate">Default geometry</span>
-          </button>
+          <div className={treeHeading({ className: "pl-1 cursor-pointer" })} role="button" tabIndex={-1} aria-expanded={geometryOpen} data-default-toggle onClick={() => setGeometryOpen(!geometryOpen)}>
+            <Twist open={geometryOpen || filtering} onToggle={() => setGeometryOpen(!geometryOpen)} label={geometryOpen ? "Collapse default geometry" : "Expand default geometry"} />
+            <RowIcon id="ui:origin" />
+            <span className="flex-1 min-w-0 truncate pl-0.5">Default geometry</span>
+            <RowMeta>{geometry.length}</RowMeta>
+          </div>
           {geometryOpen || filtering ? geometry : null}
         </div>
       ) : null}
-      <div className="flex flex-col pb-1">{rowsOut}</div>
-      {loaded && !features.length && !editing ? <p className="note px-3 py-1 m-0 leading-snug" data-empty>No features yet. Choose <b>Sketch</b>, click a plane, and draw a profile; then <b>Extrude</b> it.</p> : null}
-      {loaded && features.length > 0 && filtering && !rows.length && !geometry.length ? <p className="note px-2 m-0" data-no-match>Nothing matches “{text.trim()}”. <button type="button" className="btn sm ghost h-5 min-h-0 px-1" onClick={() => setListFilter(studio, "")}>Show everything</button></p> : null}
-      {!loaded ? <p className="note px-2 m-0">Loading…</p> : null}
+      <div className="flex flex-col pb-1" data-feature-rows>{rowsOut}</div>
+      {loaded && !features.length && !editing ? <EmptyLine attrs={{ "data-empty": true }}>No features yet. <button type="button" className="btn sm ml-1" disabled={!canEdit} onClick={() => studio.startFeature("sketch")}>New sketch</button></EmptyLine> : null}
+      {loaded && features.length > 0 && filtering && !rows.length && !geometry.length ? <EmptyLine attrs={{ "data-no-match": true }}>Nothing matches “{text.trim()}”. <button type="button" className="btn sm ml-1" onClick={() => setListFilter(studio, "")}>Show everything</button></EmptyLine> : null}
+      {!loaded ? <EmptyLine>Loading…</EmptyLine> : null}
       {dialog && dialog.kind === "folder" ? (
         <FolderNameDialog at={dialogAt()} suggested={folderEdits.nextFolderName(doc())} count={dialog.ids.length} onClose={() => setDialog(null)}
           onAccept={(name) => { const made = folderEdits.addToFolder(doc(), dialog.ids, name); setDialog(null); if (made.folder && studio.commit(made.changes)) studio.selectFeature(made.folder.id); }} />
@@ -429,7 +458,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
       ) : null}
       {menu && mf ? (
         <MenuBox x={menu.x} y={menu.y} className="cad-feature-menu" attrs={{ "data-menu-for": "feature" }}>
-          {many ? <div className="px-3 h-6 text-xs text-ink-3 flex items-center">{targets.length} selected</div> : null}
+          {many ? <div className="pl-7 pr-3 py-[3px] text-xs text-ink-3">{targets.length} selected</div> : null}
           {!many ? item(mf.featureType === "sketch" ? "Edit sketch" : "Edit…", () => studio.editFeature(mf.id), { key: "double-click" }) : null}
           {canEdit && !many ? item("Rename", () => setRenaming(mf.id), { key: "F2" }) : null}
           {suppressEntries(mf.id, !!mf.suppressed, mf.suppressIf)}
@@ -452,7 +481,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
       ) : null}
       {menu && md ? (
         <MenuBox x={menu.x} y={menu.y} className="cad-feature-menu" attrs={{ "data-menu-for": "folder" }}>
-          {many ? <div className="px-3 h-6 text-xs text-ink-3 flex items-center">{targets.length} selected</div> : null}
+          {many ? <div className="pl-7 pr-3 py-[3px] text-xs text-ink-3">{targets.length} selected</div> : null}
           {canEdit && !many ? item("Rename", () => setRenaming(md.id), { key: "F2" }) : null}
           {suppressEntries(md.id, md.suppressed === true, md.suppressIf)}
           {sep("s1")}

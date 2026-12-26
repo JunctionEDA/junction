@@ -7,6 +7,7 @@ import { download } from "../tools/_dialog";
 import { useStudio } from "../ui/hooks";
 import { usePanelOpen } from "../ui/panels";
 import type { PartStudio } from "../ui/studio";
+import { EmptyLine } from "./_grid";
 import type { CutRow } from "../kernel/ops/cutlist";
 
 interface Table { feature: string; name: string; rows: CutRow[]; csv?: string }
@@ -26,9 +27,9 @@ function CutList({ studio }: { studio: PartStudio }) {
       .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
   }, [studio, bodies, open, units]);
-  if (error) return <p className="note m-0 p-2 text-xs">{error}</p>;
-  if (!tables) return <p className="note m-0 p-2 text-xs">Listing…</p>;
-  if (!tables.length) return <p className="note m-0 p-2 text-xs">No frame members yet. Make one with Frame.</p>;
+  if (error) return <EmptyLine>{error}</EmptyLine>;
+  if (!tables) return <EmptyLine>Listing…</EmptyLine>;
+  if (!tables.length) return <EmptyLine>No frame members yet. Make one with Frame.</EmptyLine>;
   return (
     <div className="flex flex-col gap-3 p-2 text-sm" data-cut-lists={tables.length}>
       {tables.map((t) => (

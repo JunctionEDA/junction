@@ -2,7 +2,7 @@
 // can be tested: the entries and their sections, which rows a click selects, which features made or changed a
 // part, and the menu for a set of rows.  Pure: no document, no viewport.
 //
-//   sections     Parts · Surfaces · Curves · Composite parts, each with its count; an empty one is left out
+//   sections     Parts · Surfaces · Curves · Composite parts · Reference, each with its count; an empty one is left out
 //   an entry     a body (a part, a surface, a composite part) or a curve (reference geometry of kind "curve";
 //                its id is `curve:<feature id>`, document/part-items.ts)
 //
@@ -24,13 +24,16 @@ export interface PartEntry {
   reference: boolean;
 }
 
-export interface PartSection { kind: PartKind; title: string; /** one of them, for a menu or a tooltip */ one: string; entries: PartEntry[]; /** what the heading counts: a reference body is listed but is no part */ count: number }
+/** a section of the list: the kind of what it holds, or "reference" for the bodies there to be referred to (a board) */
+export type SectionKind = PartKind | "reference";
+export interface PartSection { kind: SectionKind; title: string; /** one of them, for a menu or a tooltip */ one: string; entries: PartEntry[]; /** what the heading counts: a reference body is listed but is no part */ count: number }
 
-export const SECTIONS: readonly { kind: PartKind; title: string; one: string }[] = [
+export const SECTIONS: readonly { kind: SectionKind; title: string; one: string }[] = [
   { kind: "part", title: "Parts", one: "part" },
   { kind: "surface", title: "Surfaces", one: "surface" },
   { kind: "curve", title: "Curves", one: "curve" },
   { kind: "composite", title: "Composite parts", one: "composite part" },
+  { kind: "reference", title: "Reference", one: "reference body" },
 ];
 
 /** The feature type whose body is a composite part (features/composite-part.ts). */
@@ -56,8 +59,9 @@ export function sectionsOf(bodies: readonly BodyLike[], datums: readonly DatumLi
   }
   const out: PartSection[] = [];
   for (const s of SECTIONS) {
-    const mine = entries.filter((e) => e.kind === s.kind);
-    if (mine.length) out.push({ ...s, entries: mine, count: mine.filter((e) => !e.reference).length || mine.length });
+    // a reference body (a board) is no part of this studio: it has a section of its own, at the end
+    const mine = s.kind === "reference" ? entries.filter((e) => e.reference) : entries.filter((e) => e.kind === s.kind && !e.reference);
+    if (mine.length) out.push({ ...s, entries: mine, count: mine.length });
   }
   return out;
 }
