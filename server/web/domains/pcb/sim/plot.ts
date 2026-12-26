@@ -5,6 +5,7 @@
 // zooms (Ctrl pans left / right, Shift up / down, SIM_MOUSE_WHEEL_ACTION_SET::GetMouseDefaults), a left drag zooms to
 // a box, a right drag pans, a right click opens the context menu, and every zoom is kept for Undo / Redo Last Zoom.
 // The plot keeps KiCad's own colours (SIM_PLOT_COLORS: white or black background), not the page theme.
+import { formatValue } from "./sim-logic";
 
 export interface PlotTrace {
   name: string; xs: ArrayLike<number>; ys: ArrayLike<number>; color: string;
@@ -67,6 +68,10 @@ export class SimPlot {
   fixed: (Range | null)[] = [null, null, null];
   margins = { left: 70, top: 30, right: 70, bottom: 45 };
   cursorX: [number | null, number | null] = [null, null];
+  /** SIM_PLOT_TAB::EnableTrackCursor (View > Track Cursor, the workbook's showTrackCursor): a crosshair that follows
+   *  the mouse and reads out every trace's value */
+  trackCursor = false;
+  private trackX: number | null = null;
   /** called when a cursor moves or the view changes (the cursors grid follows) */
   onChange: (() => void) | null = null;
   onContextMenu: ((x: number, y: number) => void) | null = null;
@@ -81,6 +86,8 @@ export class SimPlot {
     this.canvas.addEventListener("pointerdown", (e) => this.down(e));
     this.canvas.addEventListener("pointermove", (e) => this.move(e));
     this.canvas.addEventListener("pointerup", (e) => this.up(e));
+    // SIM_VIEW::onPlotMouseLeave: the track cursor hides
+    this.canvas.addEventListener("pointerleave", () => { if (this.trackX !== null) { this.trackX = null; this.render(); } });
     this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     this.canvas.addEventListener("dblclick", (e) => this.dclick(e));
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.render()).observe(this.el);
@@ -208,7 +215,12 @@ export class SimPlot {
   }
   private move(e: PointerEvent): void {
     const [x, y] = this.local(e), d = this.drag;
-    if (!d) { this.canvas.style.cursor = this.cursorNear(x) !== null ? "ew-resize" : ""; return; }
+    if (!d) {
+      this.canvas.style.cursor = this.cursorNear(x) !== null ? "ew-resize" : "";
+      // SIM_VIEW::onPlotMouseMove / SetTrackCursorPlotX: redrawn only when the crosshair moved
+      if (this.trackCursor && !this.smith) { const nx = this.dataX(x); if (nx !== this.trackX) { this.trackX = nx; this.render(); } }
+      return;
+    }
     if (d.x1Prev === undefined) { d.x1Prev = d.x0; d.y1Prev = d.y0; }
     d.x1 = x; d.y1 = y; if (Math.abs(x - d.x0) + Math.abs(y - d.y0) > 3) d.moved = true;
     if (d.kind === "smithpan") { this.smithPanBy(x - d.x1Prev!, y - d.y1Prev!); d.x1Prev = x; d.y1Prev = y; return; }
@@ -313,6 +325,7 @@ export class SimPlot {
         g.fillStyle = t.color; g.textAlign = "left"; g.fillText(String(ci + 1), px + 4, a.t + 9);
       }
     }
+    if (this.trackCursor && this.trackX !== null) this.drawTrackCursor(g, C, a);
     // ---- the box being dragged
     const d = this.drag;
     if (d && d.kind === "box" && d.moved) { g.strokeStyle = C.fg; g.setLineDash([3, 3]); g.strokeRect(Math.min(d.x0, d.x1) + 0.5, Math.min(d.y0, d.y1) + 0.5, Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0)); g.setLineDash([]); }
@@ -480,6 +493,33 @@ export class SimPlot {
       });
       this.legendBox = { x: lx, y: ly, w: lw, h: lh };
     }
+  }
+  /** TRACK_CURSOR::Plot (sim_plot_tab.cpp): a dotted vertical line at the mouse, a dot where it crosses each trace,
+   *  and a box of the X value and each trace's value (4 digits, auto prefix) beside it, flipped left at the right edge. */
+  private drawTrackCursor(g: CanvasRenderingContext2D, C: { bg: string; fg: string }, a: { l: number; t: number; r: number; b: number }): void {
+    const dataX = this.trackX!, mouseX = this.sx(dataX);
+    if (mouseX < a.l || mouseX > a.r) return;
+    g.strokeStyle = C.fg; g.lineWidth = 1; g.setLineDash([1, 2]);
+    g.beginPath(); g.moveTo(Math.round(mouseX) + 0.5, a.t); g.lineTo(Math.round(mouseX) + 0.5, a.b); g.stroke(); g.setLineDash([]);
+    const rows: { label: string; value: string; colour: string }[] = [{ label: this.opts.x.name + ":", value: formatValue(dataX, { precision: 4, range: "~" + this.opts.x.units }), colour: C.fg }];
+    for (const t of this.traces) {
+      const ax = this.opts.y[t.axis]; if (!ax || !t.xs.length) continue;
+      // TRACE::GetValueAtX: nothing outside the trace's own X range
+      if (dataX < t.xs[0] || dataX > t.xs[t.xs.length - 1]) continue;
+      const y = this.valueAt(t, dataX); if (!Number.isFinite(y)) continue;
+      const markerY = this.sy(y, t.axis);
+      if (markerY >= a.t && markerY <= a.b) { g.fillStyle = t.color; g.strokeStyle = C.bg; g.beginPath(); g.arc(mouseX, markerY, 4, 0, Math.PI * 2); g.fill(); g.stroke(); }
+      rows.push({ label: t.name + ":", value: formatValue(y, { precision: 4, range: "~" + ax.units }), colour: t.color });
+    }
+    if (rows.length <= 1) return;
+    const labelWidth = Math.max(...rows.map((r) => g.measureText(r.label).width)), valueWidth = Math.max(...rows.map((r) => g.measureText(r.value).width));
+    const lineHeight = 15, boxWidth = labelWidth + 8 + valueWidth + 10, boxHeight = lineHeight * rows.length + 6;
+    let boxX = mouseX + 12; if (boxX + boxWidth > a.r) boxX = Math.max(a.l, mouseX - 12 - boxWidth);
+    const boxY = a.t + 4;
+    g.fillStyle = C.bg; g.strokeStyle = C.fg; g.fillRect(boxX, boxY, boxWidth, boxHeight); g.strokeRect(Math.round(boxX) + 0.5, boxY + 0.5, boxWidth, boxHeight);
+    let textY = boxY + 3 + lineHeight / 2; const valueRight = boxX + boxWidth - 5;
+    for (const r of rows) { g.fillStyle = r.colour; g.textAlign = "left"; g.fillText(r.label, boxX + 5, textY); g.textAlign = "right"; g.fillText(r.value, valueRight, textY); textY += lineHeight; }
+    g.textAlign = "left";
   }
   /** a trace's value at x (linear interpolation, as CURSOR::Move looks it up) */
   valueAt(t: PlotTrace, x: number): number {
