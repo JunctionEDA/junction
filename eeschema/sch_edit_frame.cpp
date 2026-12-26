@@ -100,6 +100,7 @@
 #include <tools/sch_mdw_part_tool.h>
 #include <tools/sch_point_editor.h>
 #include <tools/sch_design_block_control.h>
+#include <sim/live/sim_live_tool.h>
 #include <sch_io/sch_io_mgr.h>
 #include <sch_io/sch_io.h>
 #include <tools/sch_drawing_tools.h>
@@ -824,6 +825,7 @@ void SCH_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new PROPERTIES_TOOL );
     m_toolManager->RegisterTool( new EMBED_TOOL );
     m_toolManager->RegisterTool( new SCH_COLLAB_TOOL );
+    m_toolManager->RegisterTool( new SIM_LIVE_TOOL );
     m_toolManager->RegisterTool( new REOPEN_PANELS_TOOL );
     m_toolManager->InitTools();
 

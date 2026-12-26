@@ -210,7 +210,7 @@ std::optional<TOOLBAR_CONFIGURATION> SCH_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
         config.AppendSeparator()
               .AppendAction( SCH_ACTIONS::annotate )
               .AppendAction( SCH_ACTIONS::runERC )
-              .AppendAction( SCH_ACTIONS::showSimulator )
+              .AppendAction( SCH_ACTIONS::simulateLive )
               .AppendAction( SCH_ACTIONS::assignFootprints )
               .AppendAction( SCH_ACTIONS::editSymbolFields )
               .AppendAction( SCH_ACTIONS::generateBOM );

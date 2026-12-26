@@ -104,8 +104,17 @@ TOOL_ACTION SCH_ACTIONS::showBusSyntaxHelp( TOOL_ACTION_ARGS()
 TOOL_ACTION SCH_ACTIONS::showSimulator( TOOL_ACTION_ARGS()
         .Name( "eeschema.EditorControl.showSimulator" )
         .Scope( AS_GLOBAL )
-        .FriendlyName( _( "Simulator" ) )
+        .FriendlyName( _( "Classic Simulator..." ) )
         .Tooltip( _( "Show simulation window for running SPICE or IBIS simulations." ) )
+        .Icon( BITMAPS::simulator ) );
+
+TOOL_ACTION SCH_ACTIONS::simulateLive( TOOL_ACTION_ARGS()
+        .Name( "eeschema.SimLiveTool.simulateLive" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Simulate" ) )
+        .Tooltip( _( "Simulate in a pane below the schematic; hover the schematic to read voltages "
+                     "and currents, click to plot them" ) )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE )
         .Icon( BITMAPS::simulator ) );
 
 
