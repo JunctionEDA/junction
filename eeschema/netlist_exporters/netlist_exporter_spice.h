@@ -72,15 +72,17 @@ public:
         OPTION_SAVE_ALL_EVENTS       = 0x0800,
 
         /// Junction: a symbol with no simulation model gets one estimated from its datasheet facts or typical
-        /// values (sim/sim_model_estimate.h).  Not part of the defaults: kicad-cli and the classic simulator
-        /// write the netlist they always wrote.
+        /// values (sim/sim_model_estimate.h).  Not part of the defaults: kicad-cli writes the netlist it always
+        /// wrote.  The classic simulator's tabs start with it on (OPTION_SIMULATOR_FLAGS, a checkbox in their
+        /// analysis dialog).
         OPTION_ESTIMATE_MODELS       = 0x1000,
         OPTION_DEFAULT_FLAGS =   OPTION_ADJUST_INCLUDE_PATHS
                                | OPTION_ADJUST_PASSIVE_VALS
                                | OPTION_SAVE_ALL_VOLTAGES
                                | OPTION_SAVE_ALL_CURRENTS
                                | OPTION_SAVE_ALL_DISSIPATIONS
-                               | OPTION_SAVE_ALL_EVENTS
+                               | OPTION_SAVE_ALL_EVENTS,
+        OPTION_SIMULATOR_FLAGS = OPTION_DEFAULT_FLAGS | OPTION_ESTIMATE_MODELS
     };
 
     NETLIST_EXPORTER_SPICE( SCHEMATIC* aSchematic, KIWAY* aKiway );

@@ -1031,7 +1031,7 @@ void SIMULATOR_FRAME_UI::InitWorkbook()
         if( !schTextSimCommand.IsEmpty() )
         {
             SIM_TAB* simTab = NewSimTab( schTextSimCommand );
-            simTab->SetSimOptions( NETLIST_EXPORTER_SPICE::OPTION_DEFAULT_FLAGS );
+            simTab->SetSimOptions( NETLIST_EXPORTER_SPICE::OPTION_SIMULATOR_FLAGS );
         }
 
         rebuildSignalsList();
@@ -4450,8 +4450,10 @@ bool SIMULATOR_FRAME_UI::loadJsonWorkbook( const wxString& aPath )
         for( const nlohmann::json& tab_js : js["tabs"] )
         {
             wxString simCommand;
+            // estimating missing models is on unless the workbook says ".kicad noestimate"
             int      simOptions = NETLIST_EXPORTER_SPICE::OPTION_ADJUST_PASSIVE_VALS
-                                    | NETLIST_EXPORTER_SPICE::OPTION_SAVE_ALL_EVENTS;
+                                    | NETLIST_EXPORTER_SPICE::OPTION_SAVE_ALL_EVENTS
+                                    | NETLIST_EXPORTER_SPICE::OPTION_ESTIMATE_MODELS;
 
             if( !tab_js.contains( "commands" ) || !tab_js["commands"].is_array() )
                 continue;
@@ -4468,6 +4470,8 @@ bool SIMULATOR_FRAME_UI::loadJsonWorkbook( const wxString& aPath )
                     simOptions |= NETLIST_EXPORTER_SPICE::OPTION_SAVE_ALL_DISSIPATIONS;
                 else if( cmd == ".kicad esavenone" )
                     simOptions &= ~NETLIST_EXPORTER_SPICE::OPTION_SAVE_ALL_EVENTS;
+                else if( cmd == ".kicad noestimate" )
+                    simOptions &= ~NETLIST_EXPORTER_SPICE::OPTION_ESTIMATE_MODELS;
                 else
                     simCommand += wxString( cmd.get<wxString>() ).Trim();
             }
@@ -4864,6 +4868,9 @@ bool SIMULATOR_FRAME_UI::SaveWorkbook( const wxString& aPath )
 
         if( !( options & NETLIST_EXPORTER_SPICE::OPTION_SAVE_ALL_EVENTS ) )
             commands_js.push_back( ".kicad esavenone" );
+
+        if( !( options & NETLIST_EXPORTER_SPICE::OPTION_ESTIMATE_MODELS ) )
+            commands_js.push_back( ".kicad noestimate" );
 
         nlohmann::json tab_js = nlohmann::json( { { "analysis", SPICE_SIMULATOR::TypeToName( simType, true ) },
                                                   { "commands", commands_js } } );

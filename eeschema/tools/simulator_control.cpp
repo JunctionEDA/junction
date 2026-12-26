@@ -85,7 +85,7 @@ int SIMULATOR_CONTROL::NewAnalysisTab( const TOOL_EVENT& aEvent )
     }
 
     dlg.SetSimCommand( wxS( "*" ) );
-    dlg.SetSimOptions( NETLIST_EXPORTER_SPICE::OPTION_DEFAULT_FLAGS );
+    dlg.SetSimOptions( NETLIST_EXPORTER_SPICE::OPTION_SIMULATOR_FLAGS );
 
     if( dlg.ShowModal() == wxID_OK )
     {
