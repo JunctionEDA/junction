@@ -33,10 +33,11 @@ const CSS = `
 .pp-bar .meta b{font-weight:500;color:var(--ink)}
 .pp-bar .sp{flex:1 1 auto}
 .pp-bar .btn{height:22px;padding:0 8px}
-.pp-main{display:grid;grid-template-columns:minmax(280px,440px) minmax(0,1fr);flex:1 1 auto;min-height:0}
+.pp-main{display:grid;grid-template-columns:minmax(320px,520px) minmax(0,1fr);flex:1 1 auto;min-height:0}
 .pp-rows{overflow:auto;min-height:0;border-right:1px solid var(--line);background:var(--panel)}
 .pp table{border-collapse:collapse;width:100%}
 .pp th,.pp td{height:20px;padding:0 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.pp tbody td:first-child{white-space:normal;min-width:110px;padding-top:2px;padding-bottom:2px}
 .pp thead th{position:sticky;top:0;z-index:1;background:var(--bench);font-weight:600}
 .pp tr.grp td{background:var(--bench);font-weight:600}
 .pp td.v{font-family:var(--mono);text-align:right}

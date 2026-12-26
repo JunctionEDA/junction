@@ -172330,6 +172330,7 @@ function failAll(e) {
   }
 }
 function engineStop() {
+  S3.gen++;
   failAll(new Error("engine stopped"));
   S3.fonts.clear();
   S3.phase = "off";
@@ -172347,6 +172348,7 @@ function engineReset(text7) {
     if (S3.phase !== "off") engineStop();
     return;
   }
+  S3.gen++;
   failAll(new Error("document replaced"));
   S3.fonts.clear();
   S3.phase = "base";
@@ -172399,7 +172401,9 @@ function engineSync() {
   return engineSync0();
 }
 function engineSync0() {
+  const gen2 = S3.gen;
   const p = sync().catch((e) => {
+    if (gen2 !== S3.gen) return false;
     console.warn("engine:", e);
     S3.phase = "failed";
     S3.stats.failed++;
@@ -172708,6 +172712,8 @@ var init_bridge = __esm({
     S3 = {
       host: null,
       worker: null,
+      /** Bumped when the board is reopened or the engine stopped: a sync of an older generation that fails was cut short, not broken. */
+      gen: 0,
       nextId: 1,
       waiting: /* @__PURE__ */ new Map(),
       /** what a running job tells before its answer (worker messages { id, event }), by message id */
@@ -212176,6 +212182,8 @@ var init_ctxmenus = __esm({
       "PCB_ACTIONS::assignNetTool": { label: "Assign Net by Clicking" },
       "PCB_ACTIONS::useAsKeepout": { label: "Use as Keep-Out", icon: "add_keepout_area" },
       "PCB_ACTIONS::placeStarNetTie": { label: "Star Net Tie", icon: "" },
+      "PCB_ACTIONS::analyzePoint": { label: "Analyze Point", icon: "sim_probe" },
+      // BOARD_ANALYSIS_TOOL::AnalyzePoint (pcbdialogs/point-probe.ts)
       "PCB_ACTIONS::bringToFront": { label: "Bring to Front" },
       "PCB_ACTIONS::bringForward": { label: "Bring Forward" },
       "PCB_ACTIONS::sendBackward": { label: "Send Backward" },
@@ -212555,8 +212563,8 @@ var init_point_probe_model = __esm({
   "web/domains/pcb/editor/pcbdialogs/point-probe-model.ts"() {
     "use strict";
     init_plot2();
-    GROUP_ORDER = ["where", "stackup", "line", "dc", "thermal", "si"];
-    GROUP_TITLES = { where: "Where", stackup: "Stackup here", line: "Line", dc: "DC", thermal: "Thermal", si: "Signal" };
+    GROUP_ORDER = ["where", "stackup", "line", "dc", "states", "thermal", "si"];
+    GROUP_TITLES = { where: "Where", stackup: "Stackup here", line: "Line", dc: "DC", states: "Possible states", thermal: "Thermal", si: "Signal" };
     displayName = (n3) => n3 ? n3.charAt(0).toUpperCase() + n3.slice(1) : n3;
     rowKey = (v) => `${v.group}\0${v.name}`;
     TYPE_NAMES = { track: "Track", arc: "Arc", via: "Via", pad: "Pad", zone: "Zone", board: "Board" };
@@ -212943,10 +212951,11 @@ var init_point_probe = __esm({
 .pp-bar .meta b{font-weight:500;color:var(--ink)}
 .pp-bar .sp{flex:1 1 auto}
 .pp-bar .btn{height:22px;padding:0 8px}
-.pp-main{display:grid;grid-template-columns:minmax(280px,440px) minmax(0,1fr);flex:1 1 auto;min-height:0}
+.pp-main{display:grid;grid-template-columns:minmax(320px,520px) minmax(0,1fr);flex:1 1 auto;min-height:0}
 .pp-rows{overflow:auto;min-height:0;border-right:1px solid var(--line);background:var(--panel)}
 .pp table{border-collapse:collapse;width:100%}
 .pp th,.pp td{height:20px;padding:0 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.pp tbody td:first-child{white-space:normal;min-width:110px;padding-top:2px;padding-bottom:2px}
 .pp thead th{position:sticky;top:0;z-index:1;background:var(--bench);font-weight:600}
 .pp tr.grp td{background:var(--bench);font-weight:600}
 .pp td.v{font-family:var(--mono);text-align:right}
