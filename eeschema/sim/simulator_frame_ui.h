@@ -120,6 +120,12 @@ public:
     void AddTrace( const wxString& aName, SIM_TRACE_TYPE aType );
 
     /**
+     * A signal plotted from an operating point tab: it goes on a tab that runs a DC sweep or transient of the
+     * circuit (made once, then reused), which is run when it has no results yet.
+     */
+    void plotFromOperatingPoint( const wxString& aName, SIM_TRACE_TYPE aType );
+
+    /**
      * Get/Set the number of significant digits and the range for formatting a cursor value.
      *
      * @param aCursorId is the cursor ID of the format to get.

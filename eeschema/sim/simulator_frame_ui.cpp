@@ -21,6 +21,10 @@
  */
 
 #include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <regex>
+#include <sstream>
 #include <cmath>
 #include <memory>
 #include <set>
@@ -38,6 +42,7 @@
 #include <wx/tokenzr.h>
 
 #include <project/project_file.h>
+#include <richio.h>
 #include <sch_edit_frame.h>
 #include <confirm.h>
 #include <gestfich.h>
@@ -3548,6 +3553,254 @@ const SPICE_CIRCUIT_MODEL* SIMULATOR_FRAME_UI::GetExporter() const
 }
 
 
+/**
+ * The analysis Junction runs when a signal is plotted from an operating point tab, which has one value per signal
+ * and so nothing to draw against (plotCommandForOp in the web simulator's sim-logic.ts, line for line).  A circuit
+ * with a time-varying source (SIN, PULSE, PWL, EXP, SFFM, AM) gets a transient long enough for the slowest one (five
+ * periods, or past its last change); a circuit with only DC sources gets a DC sweep of its first independent source
+ * from 0 to its value, so the operating point is the curve's last point; a circuit with no source gets 1 ms of
+ * transient.
+ */
+static std::pair<wxString, wxString> plotCommandForOp( const std::string& aNetlist )
+{
+    auto niceUp = []( double x )
+    {
+        double d = std::pow( 10.0, std::floor( std::log10( x ) ) );
+
+        for( double m : { 1.0, 2.0, 5.0, 10.0 } )
+        {
+            if( m * d >= x * ( 1 - 1e-9 ) )
+                return m * d;
+        }
+
+        return 10 * d;
+    };
+
+    auto num = []( const std::string& aText )
+    {
+        return SPICE_VALUE( wxString::FromUTF8( aText ) ).ToDouble();
+    };
+
+    auto spice = []( double aValue )
+    {
+        return SPICE_VALUE( aValue ).ToSpiceString();
+    };
+
+    std::vector<std::string> lines;
+    std::istringstream       in( aNetlist );
+
+    for( std::string raw; std::getline( in, raw ); )
+    {
+        if( !raw.empty() && raw.back() == '\r' )
+            raw.pop_back();
+
+        if( !raw.empty() && raw[0] == '+' && !lines.empty() )
+            lines.back() += " " + raw.substr( 1 );
+        else
+            lines.push_back( raw );
+    }
+
+    static const std::regex fnRe( R"(\b(sin|pulse|pwl|exp|sffm|am)\s*\(([^)]*)\))", std::regex::icase );
+    static const std::regex dcRe( R"((?:^|\s)dc\s+(\S+))", std::regex::icase );
+
+    int         depth = 0;
+    bool        control = false;
+    double      stop = 0;
+    wxString    why;
+    std::string dcName;
+    double      dcValue = 0;
+    bool        haveDc = false;
+
+    for( const std::string& line : lines )
+    {
+        std::string t = line;
+        t.erase( 0, t.find_first_not_of( " \t" ) );
+
+        while( !t.empty() && ( t.back() == ' ' || t.back() == '\t' ) )
+            t.pop_back();
+
+        if( t.empty() || t[0] == '*' )
+            continue;
+
+        std::string lower = t;
+        std::transform( lower.begin(), lower.end(), lower.begin(), ::tolower );
+
+        auto starts = [&]( const char* aWord )
+        {
+            size_t n = strlen( aWord );
+            return lower.compare( 0, n, aWord ) == 0 && ( lower.size() == n || isspace( (unsigned char) lower[n] ) );
+        };
+
+        if( starts( ".control" ) ) { control = true; continue; }
+        if( starts( ".endc" ) ) { control = false; continue; }
+        if( control ) continue;
+        if( starts( ".subckt" ) ) { depth++; continue; }
+        if( starts( ".ends" ) ) { depth = std::max( 0, depth - 1 ); continue; }
+        if( depth || ( lower[0] != 'v' && lower[0] != 'i' ) ) continue;
+
+        std::vector<std::string> tok;
+        std::istringstream       ts( t );
+
+        for( std::string w; ts >> w; )
+            tok.push_back( w );
+
+        std::string rest;
+
+        for( size_t i = 3; i < tok.size(); i++ )
+            rest += ( rest.empty() ? "" : " " ) + tok[i];
+
+        bool found = false;
+
+        for( std::sregex_iterator it( rest.begin(), rest.end(), fnRe ), end; it != end; ++it )
+        {
+            std::string fn = ( *it )[1];
+            std::transform( fn.begin(), fn.end(), fn.begin(), ::tolower );
+
+            std::vector<double> a;
+            std::string         args = ( *it )[2];
+
+            for( char& c : args )
+            {
+                if( c == ',' )
+                    c = ' ';
+            }
+
+            std::istringstream as( args );
+
+            for( std::string w; as >> w; )
+            {
+                if( w.find( '=' ) == std::string::npos )
+                    a.push_back( num( w ) );
+            }
+
+            auto n = [&]( size_t i ) { return i < a.size() && std::isfinite( a[i] ) ? a[i] : 0.0; };
+            double end = 0;
+
+            if( fn == "sin" )
+            {
+                if( n( 2 ) > 0 )
+                    end = n( 3 ) + 5 / n( 2 );
+            }
+            else if( fn == "pulse" )
+            {
+                double per = n( 6 ), body = n( 3 ) + n( 4 ) + n( 5 );
+                end = n( 2 ) + ( per > 0 ? 5 * per : 2 * body );
+            }
+            else if( fn == "pwl" )
+            {
+                for( size_t i = 0; i < a.size(); i += 2 )
+                    end = std::max( end, n( i ) * 1.2 );
+            }
+            else if( fn == "exp" )
+            {
+                end = std::max( n( 2 ) + 5 * n( 3 ), n( 4 ) + 5 * n( 5 ) );
+            }
+            else if( fn == "sffm" )
+            {
+                end = n( 4 ) > 0 ? 5 / n( 4 ) : n( 2 ) > 0 ? 5 / n( 2 ) : 0;
+            }
+            else if( fn == "am" )
+            {
+                if( n( 2 ) > 0 )
+                    end = n( 4 ) + 5 / n( 2 );
+            }
+
+            found = true;
+
+            if( end > stop )
+            {
+                stop = end;
+                std::string up = fn;
+                std::transform( up.begin(), up.end(), up.begin(), ::toupper );
+                why = wxString::Format( wxS( "%s's %s" ), wxString::FromUTF8( tok[0] ), wxString::FromUTF8( up ) );
+            }
+        }
+
+        if( found || haveDc )
+            continue;
+
+        std::smatch m;
+        std::string value;
+
+        if( std::regex_search( rest, m, dcRe ) )
+            value = m[1];
+        else if( !rest.empty() )
+            value = rest.substr( 0, rest.find( ' ' ) );
+
+        double v = value.empty() ? 0 : num( value );
+        dcName = tok[0];
+        dcValue = std::isfinite( v ) ? v : 0;
+        haveDc = true;
+    }
+
+    if( stop > 0 )
+    {
+        double fin = niceUp( stop ), step = niceUp( fin / 1000 );
+
+        return { wxString::Format( wxS( ".tran %s %s" ), spice( step ), spice( fin ) ),
+                 wxString::Format( _( "a transient from 0 to %ss, long enough for %s" ), spice( fin ), why ) };
+    }
+
+    if( haveDc )
+    {
+        bool     current = toupper( (unsigned char) dcName[0] ) == 'I';
+        double   to = dcValue != 0 ? dcValue : current ? 1e-3 : 1;
+        wxString name = wxString::FromUTF8( dcName );
+        wxString note = wxString::Format( _( "a DC sweep of %s from 0 to %s%s" ), name, spice( to ),
+                                          current ? wxS( "A" ) : wxS( "V" ) );
+
+        if( dcValue != 0 )
+            note += _( ", which ends at the operating point" );
+
+        return { wxString::Format( wxS( ".dc %s 0 %s %s" ), name, spice( to ), spice( to / 100 ) ), note };
+    }
+
+    return { wxS( ".tran 1u 1m" ), _( "a transient from 0 to 1ms" ) };
+}
+
+
+void SIMULATOR_FRAME_UI::plotFromOperatingPoint( const wxString& aName, SIM_TRACE_TYPE aType )
+{
+    SIM_TAB* opTab = GetCurrentSimTab();
+
+    NULL_REPORTER    devnull;
+    STRING_FORMATTER netlist;
+    circuitModel()->GetNetlist( opTab->GetSimCommand(), opTab->GetSimOptions(), &netlist, devnull );
+
+    auto [command, note] = plotCommandForOp( netlist.GetString() );
+
+    SIM_TAB* tab = nullptr;
+
+    for( size_t ii = 0; ii < m_plotNotebook->GetPageCount(); ++ii )
+    {
+        SIM_TAB* page = dynamic_cast<SIM_TAB*>( m_plotNotebook->GetPage( ii ) );
+
+        if( page && page != opTab && page->GetSimCommand().Strip( wxString::both ) == command )
+        {
+            tab = page;
+            m_plotNotebook->SetSelection( ii );
+            break;
+        }
+    }
+
+    if( !tab )
+    {
+        tab = NewSimTab( command );
+        tab->SetSimOptions( opTab->GetSimOptions() );
+        appendConsoleText( wxString::Format( _( "Note: an operating point has one value per signal, so it is "
+                                                "plotted from %s (%s) in Analysis %u.\n" ),
+                                             note, command, static_cast<unsigned int>( m_plotNumber ) ),
+                           RPT_SEVERITY_INFO );
+        OnModify();
+    }
+
+    AddTrace( aName, aType );
+
+    if( tab->GetSpicePlotName().IsEmpty() && !simulator()->IsRunning() )
+        m_simulatorFrame->StartSimulation();
+}
+
+
 void SIMULATOR_FRAME_UI::AddTrace( const wxString& aName, SIM_TRACE_TYPE aType )
 {
     if( !GetCurrentSimTab() )
@@ -3561,6 +3814,11 @@ void SIMULATOR_FRAME_UI::AddTrace( const wxString& aName, SIM_TRACE_TYPE aType )
     if( simType == ST_UNKNOWN )
     {
         appendConsoleText( _( "Error: simulation type not defined.\n" ), RPT_SEVERITY_ERROR );
+        return;
+    }
+    else if( simType == ST_OP )
+    {
+        plotFromOperatingPoint( aName, aType );
         return;
     }
     else if( !SIM_TAB::IsPlottable( simType ) )
