@@ -45,7 +45,12 @@ export function symEditingPage(pg: HTMLElement, p: Prefs): void {
   const pitch = lenField(e.pinPitch, { units: su, onChange: (x: number) => { if (!isFinite(x)) return; e.pinPitch = roundPinPitch(x); pitch.set(e.pinPitch); } });
   pitch.input.id = "kd-pref-sym-pinpitch"; pitch.input.style.width = "90px";
   ri.append(grid(...row("Pitch of repeated pins:", pitch.input as HTMLInputElement), h("label", null, "Label increment:"), inc, h("span")));
-  KD().staticBox(R, "General Editing").append(checkbox("Keep pins attached when dragging edges", e.dragPinsWithEdges, (on) => { e.dragPinsWithEdges = on; }, { id: "kd-pref-sym-dragpins" }));
+  // Junction: the automatic split of big symbols coming into a library (eeschema/symbol_split_units.h AutoSplitSymbol)
+  const splitPins = h("input", { type: "number", id: "kd-pref-sym-splitpins", min: "8", max: "2000", step: "1", value: String(e.autoSplitPins), style: "width:70px", disabled: !e.autoSplitUnits }) as HTMLInputElement;
+  splitPins.addEventListener("change", () => { const x = Math.round(+splitPins.value); if (isFinite(x)) { e.autoSplitPins = Math.max(8, Math.min(2000, x)); splitPins.value = String(e.autoSplitPins); } });
+  const split = checkbox("Split imported symbols with more than", e.autoSplitUnits, (on) => { e.autoSplitUnits = on; splitPins.disabled = !on; }, { id: "kd-pref-sym-autosplit", title: "Vendor parts, imported symbols and symbols made from a datasheet or a pinout are redrawn as units by function (data, address, ports, power, ground) when they have more pins than this. Symbols already in a library never change on their own." });
+  KD().staticBox(R, "General Editing").append(checkbox("Keep pins attached when dragging edges", e.dragPinsWithEdges, (on) => { e.dragPinsWithEdges = on; }, { id: "kd-pref-sym-dragpins" }),
+    h("div", { style: "display:flex;align-items:center;gap:5px" }, split, splitPins, h("span", null, "pins into units")));
 }
 
 /** PANEL_SYM_EDITING_OPTIONS' MIN_GRID rounding of the repeat pin pitch: KiROUND( mils / 25 ) * 25, in mm. */

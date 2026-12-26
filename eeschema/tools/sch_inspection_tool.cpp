@@ -459,7 +459,8 @@ static VENDOR_HOST schVendorHost( SCH_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr 
     host.place = [frame]( const nlohmann::json& aPart, const wxString& aNickname, wxString& aError )
     {
         wxString nick = SCH_VENDOR_PARTS::LibraryNickname( frame->Prj() );
-        LIB_ID   id = SCH_VENDOR_PARTS::Install( frame->Prj(), aPart, nick, aError );
+        wxString note;
+        LIB_ID   id = SCH_VENDOR_PARTS::Install( frame->Prj(), aPart, nick, aError, &note );
 
         if( !id.IsValid() )
         {
@@ -484,6 +485,10 @@ static VENDOR_HOST schVendorHost( SCH_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr 
             symbol->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
 
         frame->Raise();
+
+        if( !note.IsEmpty() )
+            frame->ShowInfoBarMsg( note, true );
+
         frame->GetToolManager()->PostAction( SCH_ACTIONS::placeSymbol,
                                              SCH_ACTIONS::PLACE_SYMBOL_PARAMS{ symbol, true, symbol->IsMultiUnit() } );
         return true;

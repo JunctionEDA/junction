@@ -915,7 +915,7 @@ async function fetchSources(edits: Edit[] | undefined): Promise<void> {
     try {
       if (e.op === "add_symbol" && doc.type === "sch") {
         if (typeof e.symbol === "string" && e.symbol) e.__lib = inlineSymbol(e);   // a definition that comes with the edit (the harness's generated parts)
-        else if (e.part && typeof e.part === "object") e.__lib = await vendorSymbol(String(e.part.vendor || "lcsc"), String(e.part.id || ""));
+        else if (e.part && typeof e.part === "object") e.__lib = await vendorSymbol(String(e.part.vendor || "lcsc"), String(e.part.id || ""), e.split_units ?? e.part.split_units ?? "auto");
         else if (typeof e.lib_id === "string" && !K().resolveLib(doc, e.lib_id)) e.__lib = { libId: e.lib_id, node: await kicadSymbol(e.lib_id) };
       } else if (e.op === "update_from_schematic" && doc.type === "pcb") { if (e.engine === "kicad") e.__ksync = await planKicadSync(doc, e); else e.__sync = await planSync(doc, e); }
       else if (e.op === "fill_zones" && doc.type === "pcb") e.__fill = await planFill(doc, edits.length);
@@ -1043,7 +1043,8 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
         }
         case "add_symbol": {
           schOnly(e.op); const { change, ref } = addSymbol(doc, e, taken); changes.push(change);
-          lines.push({ kind: "add", text: `Add ${ref}${e.value ? ` ${e.value}` : ""} (${e.lib_id}) at (${fmt(e.x)}, ${fmt(e.y)})`, ids: [change.id] });
+          const split = e.__lib && Array.isArray(e.__lib.units) ? e.__lib.units as { name: string }[] : null;
+          lines.push({ kind: "add", text: `Add ${ref}${e.value ? ` ${e.value}` : ""} (${e.lib_id}) at (${fmt(e.x)}, ${fmt(e.y)})${split ? `, its symbol split into ${split.length} units (${split.map((u) => u.name).join(", ")})` : ""}`, ids: [change.id] });
           break;
         }
         case "add_wire": {

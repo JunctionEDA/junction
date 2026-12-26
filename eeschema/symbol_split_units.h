@@ -55,8 +55,30 @@ struct SYMBOL_SPLIT_RESULT
 SYMBOL_SPLIT_RESULT SplitSymbolIntoUnits( const LIB_SYMBOL& aSymbol, const SYMBOL_SPLIT_OPTIONS& aOptions );
 
 /**
+ * Automatic split: a big one-unit symbol coming into a library (a vendor part, File > Import > Symbol, New Symbol from
+ * Datasheet, a pinout CSV) is split into units by the rule here, the same on the desktop and in the web editor.
+ * Symbols already in a library or placed in a schematic never change on their own.
+ */
+constexpr int AUTO_SPLIT_DEFAULT_PINS = 64;
+
+/// The pins of a symbol, stacked ones counted once.
+int SymbolPinSlots( const LIB_SYMBOL& aSymbol );
+
+/// Whether a symbol coming in should be split: one unit, not derived or a power symbol, and more than \a aMorePins
+/// pins (stacked ones counted once).  \a aMorePins <= 0 means the person turned the automatic split off.
+bool SymbolNeedsSplit( const LIB_SYMBOL& aSymbol, int aMorePins = AUTO_SPLIT_DEFAULT_PINS );
+
+/// The automatic split: the split symbol when it should split and can, else null (keep the symbol as it is).
+SYMBOL_SPLIT_RESULT AutoSplitSymbol( const LIB_SYMBOL& aSymbol, int aMorePins = AUTO_SPLIT_DEFAULT_PINS );
+
+/// What to tell the person: "LPDDR4_X was split into 7 units (Data A, ...)." plus how to change it.
+wxString AutoSplitMessage( const wxString& aName, const SYMBOL_SPLIT_RESULT& aResult, bool aUndoable );
+
+/**
  * The same on symbol text, for the web Symbol Editor and the MCP (the schematic engine's jx_datasheet, op
  * "split_units"): { symbol: "(symbol ...)" or a whole .kicad_sym, name?: which symbol of a library, max_pins?,
- * stack_power? } -> { symbol: "(symbol ...)", name, units: [{ name, pins }], notes } or { error }.
+ * stack_power?, auto?, min_pins? } -> { symbol: "(symbol ...)", name, units: [{ name, pins }], notes, split: true } or
+ * { error }.  With auto: true it decides as SymbolNeedsSplit does (more than min_pins, default 64): when it should not
+ * split, or the split refuses, the symbol comes back as it was with split: false (and why, as reason).
  */
 std::string SplitSymbolUnitsJson( const std::string& aRequestJson );

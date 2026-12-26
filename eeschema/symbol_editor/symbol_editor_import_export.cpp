@@ -31,6 +31,8 @@
 #include <wx/filename.h>
 #include <wx/filedlg.h>
 #include <string_utils.h>
+#include <symbol_editor/symbol_editor_settings.h>
+#include <symbol_split_units.h>
 #include <kiplatform/ui.h>
 
 
@@ -110,6 +112,7 @@ void SYMBOL_EDIT_FRAME::ImportSymbol()
     wxString firstImported;
     int importedCount = 0;
     int skippedCount = 0;
+    int splitCount = 0;
 
     for( const wxString& symbolName : selectedSymbols )
     {
@@ -136,7 +139,16 @@ void SYMBOL_EDIT_FRAME::ImportSymbol()
                     continue;
                 }
 
-                m_libMgr->UpdateSymbol( entry, libName );
+                // Junction: the first one is opened and split there, undoably; the others go in split
+                SYMBOL_SPLIT_RESULT split;
+
+                if( !firstImported.IsEmpty() )
+                    split = AutoSplitSymbol( *entry, SYMBOL_EDITOR_SETTINGS::AutoSplitThreshold() );
+
+                m_libMgr->UpdateSymbol( split.symbol ? split.symbol.get() : entry, libName );
+
+                if( split.symbol )
+                    splitCount++;
 
                 if( firstImported.IsEmpty() )
                     firstImported = entry->GetName();
@@ -155,6 +167,14 @@ void SYMBOL_EDIT_FRAME::ImportSymbol()
     {
         SyncLibraries( false );
         LoadSymbol( firstImported, libName, 1 );
+        AutoSplitCurrentSymbol();
+
+        if( splitCount > 0 )
+        {
+            msg.Printf( _( "%d more imported symbol(s) had more than %d pins and were split into units." ),
+                        splitCount, SYMBOL_EDITOR_SETTINGS::AutoSplitThreshold() );
+            DisplayInfoMessage( this, msg );
+        }
 
         if( skippedCount > 0 )
         {

@@ -6,6 +6,8 @@
 // module's carry-on-the-cursor placement and the board module's paste.
 import type { Part } from "./api";
 import { footprintExtent } from "./preview";
+import { autoSplitSymbol } from "../engine/bridge";
+import { autoSplitPins } from "../dialogs/prefs";
 
 interface LibraryApi {
   placeSymbol(a: { libId: string; symbol: string; fields?: Record<string, string>; unit?: number; allUnits?: boolean }): Promise<void>;
@@ -99,7 +101,10 @@ export async function placePart(ctx: ToolCtx, part: Part): Promise<boolean> {
   const fields = { ...part.fields, ...(part.datasheet ? { Datasheet: part.datasheet } : {}) };
 
   if (ctx.isSch) {
-    const sym = cad.symbol!;
+    // a big part (an LPDDR4, a 176-pin MCU) comes in split into units by function (the desktop's AutoSplitSymbol)
+    const split = await autoSplitSymbol(cad.symbol!.sexpr, autoSplitPins(), false);
+    const sym = { ...cad.symbol!, sexpr: split.symbol };
+    if (split.split) ctx.toast(split.message, 8000);
     if (W.KiCadLibrary && W.KiCadLibrary.placeSymbol) { await W.KiCadLibrary.placeSymbol({ libId: sym.lib_id, symbol: sym.sexpr, allUnits: true, fields: { Value: part.value || part.mpn || sym.name, Footprint: cad.footprint ? cad.footprint.fpid : "", ...fields } }); return true; }
     const sch = W.CollabTools && W.CollabTools.sch; const h = sch && (sch._ as Record<string, (...a: unknown[]) => unknown>);
     if (!h || !h.symbolNode || !h.startCarry) { ctx.toast("Placing symbols is not available in this editor build.", 3500); return false; }

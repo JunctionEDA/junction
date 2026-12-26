@@ -95,6 +95,12 @@ SYMBOL_EDITOR_SETTINGS::SYMBOL_EDITOR_SETTINGS() :
     m_params.emplace_back( new PARAM<bool>( "drag_pins_along_with_edges",
             &m_dragPinsAlongWithEdges, true ) );
 
+    m_params.emplace_back( new PARAM<bool>( "auto_split_units.enabled",
+            &m_AutoSplitUnits, true ) );
+
+    m_params.emplace_back( new PARAM<int>( "auto_split_units.pins",
+            &m_AutoSplitPins, 64, 8, 2000 ) );
+
     m_params.emplace_back( new PARAM<int>( "lib_table_width",
             &m_LibWidth, 250 ) );
 
@@ -354,4 +360,15 @@ bool SYMBOL_EDITOR_SETTINGS::migrateLibFieldPresets()
     }
 
     return true;
+}
+
+
+int SYMBOL_EDITOR_SETTINGS::AutoSplitThreshold()
+{
+    SYMBOL_EDITOR_SETTINGS* cfg = GetAppSettings<SYMBOL_EDITOR_SETTINGS>( "symbol_editor" );
+
+    if( !cfg )
+        return 64;
+
+    return cfg->m_AutoSplitUnits ? std::max( 1, cfg->m_AutoSplitPins ) : 0;
 }

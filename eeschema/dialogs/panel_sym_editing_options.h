@@ -51,6 +51,9 @@ private:
     UNIT_BINDER        m_pinNumberSize;
 
     UNIT_BINDER        m_pinPitch;
+
+    wxCheckBox*        m_autoSplit;      ///< Junction: split imported symbols with more than m_autoSplitPins pins
+    wxSpinCtrl*        m_autoSplitPins;
 };
 
 

@@ -124,7 +124,7 @@ SYMBOL_SPLIT_RESULT SplitSymbolIntoUnits( const LIB_SYMBOL& aSymbol, const SYMBO
         DATASHEET::PIN p;
         p.number = s[0]->GetNumber().ToStdString( wxConvUTF8 );
         p.name = s[0]->GetName().ToStdString( wxConvUTF8 );
-        p.type = SCH_PIN::GetCanonicalElectricalTypeName( s[0]->GetType() ).ToStdString( wxConvUTF8 );
+        p.type = s[0]->GetCanonicalElectricalTypeName().ToStdString( wxConvUTF8 );
         reps.push_back( p );
     }
 
@@ -168,19 +168,33 @@ SYMBOL_SPLIT_RESULT SplitSymbolIntoUnits( const LIB_SYMBOL& aSymbol, const SYMBO
     DATASHEET::LAYOUT_OPTIONS layoutOptions;
     layoutOptions.stack = aOptions.stackPower;
     layoutOptions.unit = true;
-    double firstBox[4] = { 0, 0, 0, 0 };
-    double firstX0 = 0;
+    std::vector<DATASHEET::PIN_LAYOUT> layouts;
 
     for( size_t u = 0; u < plan.size(); u++ )
     {
-        int                         unit = (int) u + 1;
         std::vector<DATASHEET::PIN> sub;
 
         for( size_t r : plan[u].pins )
             sub.push_back( reps[r] );
 
-        DATASHEET::PIN_LAYOUT layout = DATASHEET::LayoutPins( sub, layoutOptions );
-        int                   count = 0;
+        layouts.push_back( DATASHEET::LayoutPins( sub, layoutOptions ) );
+    }
+
+    // The fields are the symbol's, one place for every unit: each unit's body top goes where unit A's is (kept on
+    // the 1.27 mm grid), the Reference above that and the Value below the lowest unit, so neither lands on a pin.
+    double top = layouts[0].y1;
+    double bottom = layouts[0].bbox[1];
+    double highest = layouts[0].bbox[3];
+
+    for( size_t u = 0; u < plan.size(); u++ )
+    {
+        int                          unit = (int) u + 1;
+        const DATASHEET::PIN_LAYOUT& layout = layouts[u];
+        double                       dy = std::round( ( top - layout.y1 ) / 1.27 ) * 1.27;
+        int                          count = 0;
+
+        bottom = std::min( bottom, layout.bbox[1] + dy );
+        highest = std::max( highest, layout.bbox[3] + dy );
 
         for( const DATASHEET::PLACED_PIN& pp : layout.pins )
         {
@@ -190,7 +204,7 @@ SYMBOL_SPLIT_RESULT SplitSymbolIntoUnits( const LIB_SYMBOL& aSymbol, const SYMBO
                 pin->ClearFlags();
                 pin->SetParent( out.get() );
                 pin->SetUnit( unit );
-                pin->SetPosition( VECTOR2I( iu( pp.x ), -iu( pp.y ) ) );
+                pin->SetPosition( VECTOR2I( iu( pp.x ), -iu( pp.y + dy ) ) );
                 pin->SetOrientation( orientationOf( pp.angle ) );
                 pin->SetLength( iu( pp.length ) );
 
@@ -207,25 +221,19 @@ SYMBOL_SPLIT_RESULT SplitSymbolIntoUnits( const LIB_SYMBOL& aSymbol, const SYMBO
         box->SetParent( out.get() );
         box->SetUnit( unit );
         box->SetBodyStyle( 1 );
-        box->SetPosition( VECTOR2I( iu( layout.x0 ), -iu( layout.y1 ) ) );
-        box->SetEnd( VECTOR2I( iu( layout.x1 ), -iu( layout.y0 ) ) );
+        box->SetPosition( VECTOR2I( iu( layout.x0 ), -iu( layout.y1 + dy ) ) );
+        box->SetEnd( VECTOR2I( iu( layout.x1 ), -iu( layout.y0 + dy ) ) );
         out->AddDrawItem( box, false );
 
         wxString name = wxString::FromUTF8( plan[u].name );
         out->GetUnitDisplayNames()[unit] = name;
         result.units.push_back( { name, count } );
-
-        if( u == 0 )
-        {
-            std::copy( layout.bbox, layout.bbox + 4, firstBox );
-            firstX0 = layout.x0;
-        }
     }
 
-    // Reference above unit A's top left, Value below its bottom left, as the datasheet wizard puts them
-    double ty = std::ceil( ( firstBox[3] + 1.27 ) / 1.27 - 1e-9 ) * 1.27;
-    double by = std::floor( ( firstBox[1] - 1.27 ) / 1.27 + 1e-9 ) * 1.27;
-    double x0 = firstX0;   // the body's left edge, not its left pins' ends
+    // Reference above the bodies' top left, Value below the lowest unit, as the datasheet wizard puts them
+    double ty = std::ceil( ( highest + 1.27 ) / 1.27 - 1e-9 ) * 1.27;
+    double by = std::floor( ( bottom - 1.27 ) / 1.27 + 1e-9 ) * 1.27;
+    double x0 = layouts[0].x0;   // the body's left edge, not its left pins' ends
 
     SCH_FIELD& ref = out->GetReferenceField();
     ref.SetPosition( VECTOR2I( iu( x0 ), -iu( ty ) ) );
@@ -279,6 +287,56 @@ SYMBOL_SPLIT_RESULT SplitSymbolIntoUnits( const LIB_SYMBOL& aSymbol, const SYMBO
                                "from the library (Tools > Update Symbols from Library), then place the other units." ) );
     result.symbol = std::move( out );
     return result;
+}
+
+
+int SymbolPinSlots( const LIB_SYMBOL& aSymbol )
+{
+    std::set<std::tuple<int, int, int>> slots;
+
+    for( const SCH_ITEM& item : const_cast<LIB_SYMBOL&>( aSymbol ).GetDrawItems()[SCH_PIN_T] )
+    {
+        const SCH_PIN& pin = static_cast<const SCH_PIN&>( item );
+        slots.insert( { pin.GetUnit(), pin.GetPosition().x, pin.GetPosition().y } );
+    }
+
+    return (int) slots.size();
+}
+
+
+bool SymbolNeedsSplit( const LIB_SYMBOL& aSymbol, int aMorePins )
+{
+    if( aMorePins <= 0 || aSymbol.IsDerived() || aSymbol.IsPower() || aSymbol.GetUnitCount() > 1 )
+        return false;
+
+    return SymbolPinSlots( aSymbol ) > aMorePins;
+}
+
+
+SYMBOL_SPLIT_RESULT AutoSplitSymbol( const LIB_SYMBOL& aSymbol, int aMorePins )
+{
+    if( !SymbolNeedsSplit( aSymbol, aMorePins ) )
+        return SYMBOL_SPLIT_RESULT();
+
+    return SplitSymbolIntoUnits( aSymbol, SYMBOL_SPLIT_OPTIONS() );
+}
+
+
+wxString AutoSplitMessage( const wxString& aName, const SYMBOL_SPLIT_RESULT& aResult, bool aUndoable )
+{
+    wxString names;
+
+    for( const SYMBOL_SPLIT_UNIT& unit : aResult.units )
+        names += ( names.IsEmpty() ? wxString() : wxString( wxS( ", " ) ) ) + unit.name;
+
+    wxString msg = wxString::Format( _( "%s was split into %zu units (%s)." ), aName, aResult.units.size(), names );
+
+    if( aUndoable )
+        msg += wxS( " " ) + _( "Edit > Undo or Edit > Split into Units changes it." );
+    else
+        msg += wxS( " " ) + _( "Edit > Split into Units in the Symbol Editor changes it." );
+
+    return msg;
 }
 
 
@@ -345,10 +403,43 @@ std::string SplitSymbolUnitsJson( const std::string& aRequestJson )
     options.maxPins = request.value( "max_pins", 64 );
     options.stackPower = request.value( "stack_power", false );
 
-    SYMBOL_SPLIT_RESULT r = SplitSymbolIntoUnits( *symbol, options );
+    bool                automatic = request.value( "auto", false );
+    int                 minPins = request.value( "min_pins", AUTO_SPLIT_DEFAULT_PINS );
+    SYMBOL_SPLIT_RESULT r;
+
+    if( automatic && !SymbolNeedsSplit( *symbol, minPins ) )
+    {
+        if( minPins <= 0 )
+            r.error = wxS( "the automatic split is off" );
+        else if( symbol->IsDerived() )
+            r.error = wxS( "the symbol is derived from another one" );
+        else if( symbol->IsPower() )
+            r.error = wxS( "power symbols are not split" );
+        else if( symbol->GetUnitCount() > 1 )
+            r.error = wxS( "the symbol already has several units" );
+        else
+            r.error = wxString::Format( wxS( "%d pins, no more than %d" ), SymbolPinSlots( *symbol ), minPins );
+    }
+    else
+    {
+        r = SplitSymbolIntoUnits( *symbol, options );
+    }
 
     if( !r.symbol )
-        return nlohmann::json( { { "error", r.error.ToStdString( wxConvUTF8 ) } } ).dump();
+    {
+        if( !automatic )
+            return nlohmann::json( { { "error", r.error.ToStdString( wxConvUTF8 ) } } ).dump();
+
+        STRING_FORMATTER same;
+        SCH_IO_KICAD_SEXPR::FormatLibSymbol( symbol, same );
+
+        return nlohmann::json( { { "symbol", same.GetString() },
+                                 { "name", symbol->GetName().ToStdString( wxConvUTF8 ) },
+                                 { "split", false },
+                                 { "pins", SymbolPinSlots( *symbol ) },
+                                 { "reason", r.error.ToStdString( wxConvUTF8 ) } } )
+                .dump();
+    }
 
     STRING_FORMATTER fmt;
     SCH_IO_KICAD_SEXPR::FormatLibSymbol( r.symbol.get(), fmt );
@@ -377,6 +468,7 @@ std::string SplitSymbolUnitsJson( const std::string& aRequestJson )
                              { "name", r.symbol->GetName().ToStdString( wxConvUTF8 ) },
                              { "units", units },
                              { "verified", true },
+                             { "split", true },
                              { "notes", notes } } )
             .dump();
 }
