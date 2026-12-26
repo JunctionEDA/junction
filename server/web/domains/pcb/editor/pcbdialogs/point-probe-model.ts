@@ -5,7 +5,7 @@
 // Pure (no DOM), so point-probe-model.test.ts runs it under node.
 import { niceStep, TRACE_COLORS } from "../../sim/plot";
 
-export type ProbeGroup = "where" | "stackup" | "line" | "dc" | "thermal" | "si";
+export type ProbeGroup = "where" | "stackup" | "line" | "dc" | "states" | "thermal" | "si";
 /** One display-ready row of the answer (spec: `values`). */
 export interface ProbeValue { group: string; name: string; value: number | string | boolean | null; unit?: string; from?: string; estimated?: boolean; note?: string }
 export interface ProbeSeries { name: string; unit?: string; values: (number | null)[] }
@@ -43,8 +43,8 @@ export function answerError(a: ProbeAnswer | null | undefined): string | null {
 }
 
 // ---------------------------------------------------------------- rows
-export const GROUP_ORDER: ProbeGroup[] = ["where", "stackup", "line", "dc", "thermal", "si"];
-export const GROUP_TITLES: Record<string, string> = { where: "Where", stackup: "Stackup here", line: "Line", dc: "DC", thermal: "Thermal", si: "Signal" };
+export const GROUP_ORDER: ProbeGroup[] = ["where", "stackup", "line", "dc", "states", "thermal", "si"];
+export const GROUP_TITLES: Record<string, string> = { where: "Where", stackup: "Stackup here", line: "Line", dc: "DC", states: "Possible states", thermal: "Thermal", si: "Signal" };
 
 /** A number to three significant figures (whole numbers from 1000 up), without trailing zeros; text as it is. */
 export function formatNumber(v: number): string {

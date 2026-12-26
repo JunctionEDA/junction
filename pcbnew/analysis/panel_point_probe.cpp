@@ -861,6 +861,8 @@ wxString PANEL_POINT_PROBE::groupTitle( const std::string& aGroup )
         return _( "Line" );
     if( aGroup == "dc" )
         return _( "DC" );
+    if( aGroup == "states" )
+        return _( "Possible states" );
     if( aGroup == "thermal" )
         return _( "Thermal" );
     if( aGroup == "si" )
@@ -988,7 +990,7 @@ void PANEL_POINT_PROBE::fillGrid( const json& aAnswer )
     if( aAnswer.is_object() && aAnswer.contains( "values" ) && aAnswer["values"].is_array() )
     {
         // the sections in the spec's order, then any other in the order the answer gives them
-        std::vector<std::string> groups = { "where", "stackup", "line", "dc", "thermal", "si" };
+        std::vector<std::string> groups = { "where", "stackup", "line", "dc", "states", "thermal", "si" };
 
         for( const json& v : aAnswer["values"] )
         {

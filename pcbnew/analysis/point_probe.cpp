@@ -23,6 +23,8 @@
 #include "si_topology.h"
 #include "thermal_map.h"
 
+#include <analysis/net_states.h>
+
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -873,6 +875,200 @@ std::string netClass( const std::string& net )
 
     return "signal";
 }
+
+
+// ---------------------------------------------------------------- the net's possible states (shared NET_STATES)
+
+bool rxi( const std::string& s, const char* re )
+{
+    return std::regex_search( s, std::regex( re, std::regex::icase ) );
+}
+
+
+/// The part's class in SIM_MODEL_ESTIMATE::Classify words, from what a board knows (reference and value).
+std::string boardPartKind( const PHYS_FP& f )
+{
+    const std::string& v = f.value;
+
+    if( rxi( f.ref, "^(R|RN)\\d" ) ) return "resistor";
+    if( rxi( f.ref, "^C\\d" ) ) return "capacitor";
+    if( rxi( f.ref, "^(L|FB)\\d" ) ) return "inductor";
+    if( rxi( f.ref, "^(J|P|CN|USB|TP)\\d" ) ) return "connector";
+    if( rxi( f.ref, "^(LED|D)\\d" ) ) return rxi( v, "LED" ) || rxi( f.ref, "^LED" ) ? "led" : "diode";
+    if( rxi( f.ref, "^Q\\d" ) ) return "transistor";
+    if( rxi( v, "STM32|ESP32|ESP8266|RP2040|RP2350|ATMEGA|ATTINY|ATSAM|SAMD|NRF5|CH5\\d|CH32|GD32|PIC\\d|MSP430|EFR32|LPC\\d|IMXRT|MIMXRT|XC7|ICE40|ECP5" ) )
+        return "mcu";
+    if( rxi( v, "LM358|OPA\\d|TL07|MCP60|LMV3|TLV9|AD86|OP\\d{2}" ) ) return "opamp";
+    if( rxi( v, "AMS1117|LDO|TLV7|MCP17|AP2112|XC62|LP59|TPS7" ) ) return "ldo";
+    if( rxi( v, "TPS5|TPS6|LMR|MP\\d{4}|BUCK" ) ) return "buck";
+    if( rxi( f.ref, "^U\\d" ) ) return "ic";
+    return "";
+}
+
+
+/// The net described for NET_STATES from the board: its pads (pin types, names), the parts' supplies, and the
+/// resistors and capacitors on it.  Datasheet I/O facts come from the request's facts[ref].io when given.
+NET_STATE_INPUT boardNetStates( const PHYSICS& m, const std::string& aNet, const json& aFacts )
+{
+    NET_STATE_INPUT in;
+    in.net = aNet;
+
+    if( IsGround( aNet ) )
+        in.rail = { 0, "ground" };
+    else if( IsSupply( aNet ) && VoltsOf( aNet ) > 0 )
+        in.rail = { VoltsOf( aNet ), "its name" };
+
+    auto rowFact = []( const json& r, const char* prefer ) -> NET_STATE_FACT
+    {
+        if( r.is_number() )
+            return { r.get<double>(), "datasheet" };
+
+        if( !r.is_object() )
+            return {};
+
+        auto get = [&]( const char* k ) { return r.contains( k ) && r[k].is_number() ? r[k].get<double>() : NAN; };
+        double v = get( prefer );
+
+        for( const char* k : { "typ", "min", "max", "value" } )
+            if( !std::isfinite( v ) )
+                v = get( k );
+
+        int page = r.contains( "page" ) && r["page"].is_number() ? r["page"].get<int>() : 0;
+        return { v, page > 0 ? "datasheet p." + std::to_string( page ) : std::string( "datasheet" ) };
+    };
+
+    for( const PHYS_PAD& pad : m.pads )
+    {
+        if( pad.net != aNet || pad.fp < 0 || pad.fp >= (int) m.footprints.size() )
+            continue;
+
+        const PHYS_FP& f = m.footprints[pad.fp];
+
+        if( f.dnp )
+            continue;
+
+        const std::string kind = boardPartKind( f );
+
+        if( ( kind == "resistor" || kind == "capacitor" ) && f.pads.size() == 2 )
+        {
+            const PHYS_PAD& other = m.pads[f.pads[0] == (int) ( &pad - &m.pads[0] ) ? f.pads[1] : f.pads[0]];
+            std::optional<double> v = PartValue( f.value, kind == "resistor" ? 'R' : 'C' );
+
+            if( kind == "resistor" )
+            {
+                NET_STATE_RESISTOR r;
+                r.ref = f.ref;
+                r.pin = pad.number;
+                r.ohms = v ? *v : NAN;
+                r.source = "value";
+                r.otherNet = other.net;
+                r.otherPin = other.number;
+
+                if( IsGround( other.net ) )
+                    r.otherV = { 0, "ground" };
+                else if( IsSupply( other.net ) && VoltsOf( other.net ) > 0 )
+                    r.otherV = { VoltsOf( other.net ), "rail " + other.net };
+
+                in.resistors.push_back( r );
+            }
+            else
+            {
+                in.caps.push_back( { f.ref, pad.number, v ? *v : NAN, other.net } );
+            }
+
+            if( !other.net.empty() && !in.rails.count( other.net ) )
+            {
+                if( IsGround( other.net ) )
+                    in.rails[other.net] = { 0, "ground" };
+                else if( IsSupply( other.net ) && VoltsOf( other.net ) > 0 )
+                    in.rails[other.net] = { VoltsOf( other.net ), "its name" };
+            }
+
+            continue;
+        }
+
+        NET_STATE_PIN s;
+        s.ref = f.ref;
+        s.number = pad.number;
+        s.name = pad.pinFunction;
+        s.type = pad.pinType.empty() ? "unspecified" : pad.pinType;
+        s.kind = kind;
+
+        // the part's I/O supply: its power pins on a named rail, an IO supply first, then VDD/VCC
+        int rank = -1;
+
+        for( int pi : f.pads )
+        {
+            const PHYS_PAD& q = m.pads[pi];
+
+            if( q.net.empty() || IsGround( q.net ) || !IsSupply( q.net ) || VoltsOf( q.net ) <= 0 )
+                continue;
+
+            if( q.pinType != "power_in" && !rxi( q.pinFunction, "^(VDD|VCC|DVDD|IOVDD|VDDIO|V\\+|VS)" ) )
+                continue;
+
+            int r = rxi( q.pinFunction, "IO" ) ? 2 : rxi( q.pinFunction, "^(VDD|VCC|DVDD|V\\+|VS)" ) ? 1 : 0;
+
+            if( r > rank || ( r == rank && VoltsOf( q.net ) > s.supply.value ) )
+            {
+                s.supply = { VoltsOf( q.net ), "rail " + q.net };
+                rank = r;
+            }
+        }
+
+        const std::string& nm = pad.pinFunction;
+
+        if( kind == "mcu" && s.type != "power_in" && s.type != "power_out"
+            && ( s.type == "bidirectional" || s.type == "tri_state"
+                 || rxi( nm, "^(P[A-Z]\\d+|P\\d+[._]\\d+|GPIO\\d+|IO\\d+|R[A-G]\\d+)" ) ) )
+        {
+            s.gpio = true;
+        }
+
+        if( rxi( nm, "(^|[/_ ])(ADC\\d*|AIN\\d*|AN\\d+|A\\d+|VREF[+-]?|DAC\\d*|AOUT|ANALOG)($|[/_ ])" )
+            || rxi( nm, "ADC\\d*_IN|_ADC|ADC_" ) || kind == "opamp" )
+        {
+            s.analog = true;
+        }
+
+        if( s.type == "open_collector" || rxi( nm, "(^|[/_ ])(OD|OC)($|[/_ ])" ) )
+            s.openDrain = true;
+
+        if( aFacts.is_object() && aFacts.contains( f.ref ) && aFacts[f.ref].is_object()
+            && aFacts[f.ref].contains( "io" ) && aFacts[f.ref]["io"].is_object() )
+        {
+            const json& io = aFacts[f.ref]["io"];
+            const std::pair<const char*, const char*> keys[] = {
+                { "voh", "min" }, { "vol", "max" }, { "vih", "min" }, { "vil", "max" }, { "pull_up", "typ" },
+                { "pull_down", "typ" }, { "drive", "max" }, { "analog_min", "min" }, { "analog_max", "max" }
+            };
+
+            for( const auto& [k, prefer] : keys )
+            {
+                if( !io.contains( k ) )
+                    continue;
+
+                NET_STATE_FACT fct = rowFact( io[k], prefer );
+
+                if( !fct.has() )
+                    continue;
+
+                std::string key = k;
+                NET_STATE_FACT* to = key == "voh" ? &s.voh : key == "vol" ? &s.vol : key == "vih" ? &s.vih
+                                     : key == "vil" ? &s.vil : key == "pull_up" ? &s.pullUp
+                                     : key == "pull_down" ? &s.pullDown : key == "drive" ? &s.drive
+                                     : key == "analog_min" ? &s.analogMin : &s.analogMax;
+                *to = fct;
+            }
+        }
+
+        NET_STATES::FillTypical( s );
+        in.pins.push_back( s );
+    }
+
+    return in;
+}
+
 
 } // namespace
 
@@ -2008,6 +2204,50 @@ json PointProbe( const PHYSICS& m, const json& rq, const THERMAL_OPTIONS_READER&
         notes.push_back( "The net's copper could not be followed track by track from its "
                          + std::string( ir ? "source" : "driver" )
                          + " to the point (a pour joins them, or it is not routed), so there is no profile." );
+    }
+
+    // ---- every state the net can be in (driven high/low, released, pulled, floating, contention, analog range)
+    const bool wantStates = !net.empty() && ( explicitAnalyses ? asked.count( "states" ) > 0 : true );
+
+    if( wantStates )
+    {
+        NET_STATE_INPUT sin = boardNetStates( m, net, rq.value( "facts", json::object() ) );
+
+        if( out.contains( "dc" ) && out["dc"].contains( "volts" ) && out["dc"]["volts"].is_number() )
+            sin.measured = { out["dc"]["volts"].get<double>(), "DC solve" };
+
+        NET_STATE_RESULT sr = NET_STATES::Analyze( sin );
+        out["states"] = NET_STATES::ToJson( sr );
+
+        for( const NET_STATE& st : sr.states )
+        {
+            std::string note;
+
+            for( const NET_STATE_CURRENT& c : st.currents )
+            {
+                if( std::fabs( c.current ) < 1e-9 )
+                    continue;
+
+                note += ( note.empty() ? "" : "; " ) + c.pin + " " + Num( c.current * 1000, 3 ) + " mA";
+
+                if( !c.note.empty() )
+                    note += " (" + c.note + ")";
+            }
+
+            for( const std::string& c : st.conditions )
+                note += ( note.empty() ? "" : "; " ) + c;
+
+            json v = std::isfinite( st.voltage ) ? json( R3( st.voltage ) )
+                     : ( std::isfinite( st.vmin ) && std::isfinite( st.vmax ) )
+                             ? json( Num( st.vmin, 3 ) + " to " + Num( st.vmax, 3 ) )
+                             : json( st.kind == "floating" ? "floating" : "unknown" );
+
+            values.Add( "states", st.name, v, std::isfinite( st.voltage ) || std::isfinite( st.vmin ) ? "V" : "",
+                        st.source.empty() ? "computed" : st.source, st.estimated, note );
+        }
+
+        for( const std::string& n : sr.notes )
+            notes.push_back( n );
     }
 
     out["values"] = values.rows;

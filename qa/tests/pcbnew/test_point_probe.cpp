@@ -32,6 +32,7 @@
 #include <analysis/si_topology.h>
 
 #include <cmath>
+#include <set>
 
 using namespace ANALYSIS;
 using nlohmann::json;
@@ -184,6 +185,74 @@ BOOST_AUTO_TEST_CASE( BareBoard )
     BOOST_CHECK_EQUAL( a["stackup"]["ref"][0]["layer"].get<std::string>(), "B.Cu" );
     BOOST_CHECK( !a.contains( "dc" ) );
     BOOST_CHECK( !a.contains( "line" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( GpioStates )
+{
+    // an MCU GPIO pulled up by a 10k to +3V3: it can be driven low or high, or released and pulled up
+    auto m = board();
+    auto pad = [&]( int fp, const std::string& num, const std::string& net, const std::string& fn,
+                    const std::string& type )
+    {
+        PHYS_PAD p;
+        p.fp = fp;
+        p.number = num;
+        p.net = net;
+        p.pinFunction = fn;
+        p.pinType = type;
+        p.x = 30;
+        p.y = 30;
+        p.w = p.h = 0.5;
+        p.on = { true, false };
+        m->footprints[fp].pads.push_back( (int) m->pads.size() );
+        m->pads.push_back( p );
+    };
+
+    PHYS_FP u;
+    u.ref = "U2";
+    u.value = "STM32F042K6";
+    m->footprints.push_back( u );
+    int ui = (int) m->footprints.size() - 1;
+    pad( ui, "9", "SW", "PA3", "bidirectional" );
+    pad( ui, "1", "+3V3", "VDD", "power_in" );
+
+    PHYS_FP r;
+    r.ref = "R1";
+    r.value = "10k";
+    m->footprints.push_back( r );
+    int ri = (int) m->footprints.size() - 1;
+    pad( ri, "1", "SW", "", "passive" );
+    pad( ri, "2", "+3V3", "", "passive" );
+
+    PHYS_TRACK t;
+    t.net = "SW";
+    t.li = 0;
+    t.w = 0.2;
+    t.x1 = 0;
+    t.y1 = 8;
+    t.x2 = 20;
+    t.y2 = 8;
+    m->tracks.push_back( t );
+
+    json a = PointProbe( *m, { { "kind", "point_probe" }, { "x", 10 }, { "y", 8 }, { "layer", "F.Cu" },
+                               { "analyses", json::array( { "states" } ) }, { "auto", false } } );
+
+    BOOST_REQUIRE_MESSAGE( a.contains( "states" ), a.dump() );
+    std::set<std::string> kinds;
+
+    for( const json& st : a["states"]["states"] )
+        kinds.insert( st.value( "kind", std::string() ) );
+
+    BOOST_CHECK_MESSAGE( kinds.count( "driven_low" ), a["states"].dump() );
+    BOOST_CHECK_MESSAGE( kinds.count( "pulled" ), a["states"].dump() );
+
+    bool row = false;
+
+    for( const json& v : a["values"] )
+        row |= v.value( "group", std::string() ) == "states";
+
+    BOOST_CHECK( row );
 }
 
 
