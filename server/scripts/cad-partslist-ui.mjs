@@ -169,9 +169,9 @@ try {
   const cross = await alice.$$eval('.cad-features [data-feature-row]', (els) => els.filter((e) => e.querySelector('[data-part-cross]')).map((e) => e.getAttribute('data-feature-row')));
   check('the features that made it are marked in the feature list: its sketch and its extrusion', cross.slice().sort().join() === [F.sk1, F.ex1].sort().join(), cross.length + ' marked');
   await shot(alice, 'selected');
-  await alice.click(row(F.ex3), { modifiers: ['Control'] });
+  await alice.click(row(F.ex3), { modifiers: ['ControlOrMeta'] });
   check('Ctrl adds a row', (await selectedRows(alice)).join() === [F.ex1, F.ex3].join());
-  await alice.click(row(F.ex1), { modifiers: ['Control'] });
+  await alice.click(row(F.ex1), { modifiers: ['ControlOrMeta'] });
   check('… and takes one away', (await selectedRows(alice)).join() === F.ex3);
   await alice.click(row(F.ex1));
   await alice.click(row(F.su1), { modifiers: ['Shift'] });
@@ -253,7 +253,7 @@ try {
   check('a curve is renamed, described, hidden, commented on and looked at', items.map((i) => i.id).join() === 'rename,properties,hide,hide-others,hide-all,comment,zoom', items.map((i) => i.id).join());
   await alice.keyboard.press('Escape');
   await alice.click(row(F.ex1));
-  await alice.click(row(F.ex2), { modifiers: ['Control'] });
+  await alice.click(row(F.ex2), { modifiers: ['ControlOrMeta'] });
   await menu(alice, F.ex2, { several: true });
   items = await menuItems(alice);
   check('with several rows selected the menu is for all of them', (await alice.textContent('.cad-parts-menu [data-menu-head]')) === '2 selected' && !items.some((i) => i.id === 'rename' || i.id === 'properties') && items.some((i) => i.label === 'Delete 2 items…'), items.map((i) => i.label).join(' | '));
@@ -350,7 +350,7 @@ try {
   await alice.waitForFunction((id) => window.JunctionPartStudio.doc.items.get('materials')?.assign?.[id] === 'aluminium', F.ex1, { timeout: 15000 });
   check('the part is of that material, in the document', (await st(alice)).materials.assign[F.ex1] === 'aluminium');
   await alice.click(row(F.ex2));
-  await alice.click(row(F.ex3), { modifiers: ['Control'] });
+  await alice.click(row(F.ex3), { modifiers: ['ControlOrMeta'] });
   await menu(alice, F.ex3, { several: true });
   await choose(alice, 'material');
   await alice.waitForSelector('[data-part-material]');

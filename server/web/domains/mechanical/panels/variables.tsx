@@ -80,9 +80,9 @@ const subscribeProject = (fn: () => void): (() => void) => subscribeViewConfigur
 function Variables({ studio }: { studio: PartStudio }) {
   useStudio(studio, (s) => s.features);   // a new list on every change of the document: re-read the variables
   const canEdit = useStudio(studio, (s) => s.canEdit);
+  useSyncExternalStore(subscribeProject, () => projectTick);   // the project's variables, and the configuration in view
   const doc = studio.doc;
   if (!doc) return null;
-  useSyncExternalStore(subscribeProject, () => projectTick);   // the project's variables, and the configuration in view
   const vars = localVariablesOf(doc);
   // values in the whole scope: the project's variables, then this part studio's as the configuration in view leaves them
   const scope = variablesOf(doc), project = scope.filter((v) => v.project);

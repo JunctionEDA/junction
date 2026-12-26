@@ -301,7 +301,7 @@ try {
   await page.waitForTimeout(500);
   await shot(page, '08-enclosure');
   // look into it from above
-  await page.click('.v3-views [data-view=top]');
+  await viewFrom(page, 'top');
   await page.waitForTimeout(500);
   await shot(page, '09-enclosure-top');
   await viewFrom(page, 'iso');
