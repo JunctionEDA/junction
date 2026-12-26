@@ -1,7 +1,9 @@
 // InsertDialog.tsx — Insert: the project's part studios (one part, several, or the whole studio), its other
 // assemblies as rigid sub-assemblies, and its boards.  A document's parts are read when its row is opened: the
 // source is loaded the same way an instance of it would be, so what is listed is what will be placed.
-// The same dialog replaces an instance's source ("Replace…").
+// The same dialog replaces an instance's source ("Replace…").  It is a true dialog in KiCad's frame (.kd-dialog:
+// title bar, body, buttons at the foot's right), standing over the viewport without blocking it, so the view can
+// still be turned while choosing.
 //
 // Preview: the pane under the list draws what the pointer is over (a part, a whole studio, a board), else the
 // last thing ticked, from the source's own meshes (viewport/preview.ts); what is ticked is shown in the model as
@@ -152,9 +154,10 @@ export function InsertDialog({ assembly }: { assembly: AssemblyEditor }) {
   };
   const addAll = (list: SourceOffer[]) => { if (replacing) return; if (list.length) setLast(docSubject(list[0].source.kind, list[0].source.docId, baseName(assembly.host.docs.find((d) => d.docId === list[0].source.docId)?.path || ""))); setChosen((cur) => { const next = new Map(cur); for (const o of list) next.set(offerKey(o.source), o); return next; }); };
   return (
-    <form className="cad-dialog absolute left-2 top-2 z-[4] w-[320px] max-h-[calc(100%-16px)] flex flex-col rounded-md border border-line bg-bench shadow-panel text-sm" data-insert-dialog
+    <form className="cad-dialog kd-dialog absolute left-2 top-2 z-[4] !min-w-0 w-[328px] max-h-[calc(100%-16px)]" role="dialog" aria-label={replacing ? "Replace" : "Insert"} data-insert-dialog
       onSubmit={(ev) => { ev.preventDefault(); assembly.insert(Array.from(chosen.values())); }} onKeyDown={(ev) => { if (ev.key === "Escape") { ev.stopPropagation(); assembly.closeInsert(); } }}>
-      <header className="flex items-center h-8 px-2 border-b border-line bg-paper rounded-t-md font-semibold text-base">{replacing ? `Replace ${replaceName || "instance"}` : "Insert"}{!replacing ? <SupplierTabs tab={tab} setTab={setTab} /> : null}</header>
+      <header className="kd-title !cursor-default"><span className="flex-1 min-w-0 truncate">{replacing ? `Replace ${replaceName || "instance"}` : "Insert"}</span>{!replacing ? <SupplierTabs tab={tab} setTab={setTab} /> : null}
+        <button type="button" className="kd-x bg-transparent border-0" aria-label="Close" data-insert-close onClick={() => assembly.closeInsert()}>×</button></header>
       {tab === "suppliers" && !replacing ? <SupplierSearch assembly={assembly} /> : null}
       <div className={cx("flex flex-col py-1 overflow-y-auto bg-paper min-h-[120px]", tab === "suppliers" && !replacing && "hidden")} onMouseLeave={() => setPeeked(null)}>
         {docs.map((g) => g.docs.map((d) => (
@@ -164,8 +167,8 @@ export function InsertDialog({ assembly }: { assembly: AssemblyEditor }) {
         {!docs.length ? <p className="note px-2 m-0">This project has no part studio yet. Add one with “+” in the tabs below, draw a part, and come back.</p> : null}
       </div>
       {docs.length && (tab === "project" || replacing) ? <Preview assembly={assembly} subject={peeked || last} /> : null}
-      <footer className="flex items-center justify-end gap-1.5 p-2 border-t border-line">
-        {replacing ? <span className="flex-1 text-ink-3">Click the part to use instead.</span> : <span className="flex-1 text-ink-3">{chosen.size ? `${chosen.size} chosen` : tab === "suppliers" ? "Click a result to place it." : "Tick the parts to place."}</span>}
+      <footer className="kd-foot !px-2 !py-1.5 items-center">
+        {replacing ? <span className="flex-1 text-xs text-ink-3">Click the part to use instead.</span> : <span className="flex-1 text-xs text-ink-3">{chosen.size ? `${chosen.size} chosen` : tab === "suppliers" ? "Click a result to place it." : "Tick the parts to place."}</span>}
         <button type="button" className="btn sm" data-cancel onClick={() => assembly.closeInsert()}>Cancel</button>
         {!replacing ? <button type="submit" className="btn sm primary" data-accept disabled={!chosen.size}>Insert</button> : null}
       </footer>

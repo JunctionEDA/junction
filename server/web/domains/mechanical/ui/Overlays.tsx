@@ -172,7 +172,7 @@ export function Shortcuts({ studio }: { studio: PartStudio }) {
     { title: "Mouse", rows: MOUSE },
     { title: "View", rows: [["F", "Zoom to fit"], ["Z", "Zoom to selection"], ["N", "View normal to the selected face, plane or sketch"], ...VIEW_KEYS, ...tools.filter((t) => t.group === "view").map((t): [string, string] => [k(t.key!), t.title])] },
     { title: "Part studio", rows: [["S", "Search tools, at the pointer"], ["Ctrl+K", "Search tools"], ...featureKeys.map((b): [string, string] => [b.chord!, b.title]), ...tools.filter((t) => t.group !== "sketch" && t.group !== "view").map((t): [string, string] => [k(t.key!), t.title]), ["F2", "Rename the selected feature"], ["↑ ↓ on the rollback bar", "Roll back and forward one feature (Home, End: to the ends)"], ["Ctrl+Z / Ctrl+Y", "Undo / redo"], ["?", "This sheet"]] },
-    { title: "In a dialog", rows: [["Click", "Add to the field that is listening; click again to take out"], ["Tab", "The next field that takes geometry"], ["Esc", "Stop the field listening; again: cancel"], ["Enter", "Accept"], ["↑ ↓ in a number", "One step (Shift: ten)"]] },
+    { title: "In a dialog", rows: [["Click", "Add to the field that is listening; click again to take out"], ["Tab", "The next field that takes geometry"], ["Esc", "Stop the field listening; again: cancel"], ["Enter", "Accept"], ["↑ ↓ in a number", "One step (Shift: a tenth, Ctrl: ten)"], ["Drag a number's label", "Scrub it (Shift: fine, Ctrl: coarse)"]] },
     { title: "In a sketch", rows: [...tools.filter((t) => t.group === "sketch").map((t): [string, string] => [k(t.key!), t.title]), ["Esc", "Put the tool down, then clear the selection"], ["Del", "Delete what is selected"], ["Double click a dimension", "Type its value"]] },
   ];
   return (
