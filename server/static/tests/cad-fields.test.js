@@ -208,3 +208,16 @@ test("the tool search: best first, in the list's own order among equals, with th
   // every tool and feature that has other words has them under the id the registries give it
   for (const id of Object.keys(Q.KEYWORDS)) assert.ok(/^(f:)?[a-z0-9-]+$/.test(id) && Q.KEYWORDS[id].trim().length > 0, id);
 });
+
+test("the tool search: each command says where it is in the menus", () => {
+  const S = Q.MENU_SEP;
+  assert.equal(Q.menuPath("f:extrude", { kind: "feature", section: "solid" }), `Insert${S}Create`);
+  assert.equal(Q.menuPath("f:fillet:x", { kind: "feature", section: "modify" }), `Insert${S}Modify`);
+  assert.equal(Q.menuPath("f:plane", { kind: "feature" , section: "reference" }), `Insert${S}Reference geometry`);
+  assert.equal(Q.menuPath("sketch-line", { kind: "tool", group: "sketch", order: 10 }), `Sketch${S}Draw`);
+  assert.equal(Q.menuPath("sketch-coincident", { kind: "tool", group: "sketch", order: 210 }), `Sketch${S}Constrain`);
+  assert.equal(Q.menuPath("measure", { kind: "tool", group: "inspect" }), "Inspect");
+  assert.equal(Q.menuPath("view:fit", { kind: "view" }), "View");
+  Q.setMenuPath("measure", `Inspect${S}Measure`);
+  assert.equal(Q.menuPath("measure", { kind: "tool", group: "inspect" }), `Inspect${S}Measure`, "the menu bar's own path wins");
+});

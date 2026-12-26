@@ -7,7 +7,7 @@ import { cx } from "../../../shared/util";
 import { useStudio } from "./hooks";
 import { chordOf, conflictsOf, takenBy, type Binding } from "./keymap";
 import { partStudioKeys, type KeymapStore } from "./keymap-store";
-import { Sheet } from "./Sheet";
+import { KdDialog } from "./KdDialog";
 import type { PartStudio } from "./studio";
 
 const WHERE = { model: "Part studio", sketch: "In a sketch", any: "Everywhere" } as const;
@@ -21,7 +21,7 @@ export function KeymapDialog({ studio }: { studio: PartStudio }) {
  * The sheet itself, for any editor's keys: the part studio's (above) and the assembly's.  `where` names the
  * contexts in the second column; `note` is the line at the foot; `file` the name keys are saved under.
  */
-export function KeymapSheet({ open, store, close: shut, toast, where = WHERE, note = "A key may mean one thing in a sketch and another outside it. Your keys are kept in this browser; Save… and Load… carry them to another.", file = "junction-cad-keys" }: {
+export function KeymapSheet({ open, store, close: shut, toast, where = WHERE, note = "A key may mean one thing in a sketch and another outside it. Your keys are kept in this browser; Export… and Import… carry them to another.", file = "junction-cad-keys" }: {
   open: boolean; store: KeymapStore; close(): void; toast(text: string, ms?: number): void; where?: { readonly [context: string]: string }; note?: string; file?: string;
 }) {
   const { setKey, resetKey, resetAll: resetAllKeys, load: loadKeys, overrides: keyOverrides, problem: chordProblem } = store;
@@ -63,21 +63,23 @@ export function KeymapSheet({ open, store, close: shut, toast, where = WHERE, no
   };
   const load = (file: File | undefined) => { if (file) void file.text().then((t) => { try { const v = JSON.parse(t); loadKeys(v && v.keys ? v.keys : v); toast("Keys loaded", 1500); } catch { toast("That file is not a set of keys.", 3000); } }); };
   return (
-    <Sheet title="Keyboard shortcuts" name="keymap" onClose={close} attrs={{ "data-changed": String(changed), "data-conflicts": String(clashing) }}
-      actions={<>
-        <button type="button" className="btn sm ghost" data-keymap-save title="Save your keys as a file, to load in another browser" onClick={save}>Save…</button>
-        <label className="btn sm ghost cursor-pointer" title="Load keys from a file saved here">Load…<input type="file" accept="application/json,.json" className="hidden" data-keymap-load onChange={(ev) => { load(ev.target.files?.[0]); ev.target.value = ""; }} /></label>
-        <button type="button" className="btn sm ghost" data-keymap-reset-all disabled={!changed} onClick={() => resetAllKeys()}>Reset all</button>
+    <KdDialog title="Hotkeys" onClose={close} className="cad-keymap" width="min(820px, 94vw)" bodyClass="!p-0 flex flex-col min-h-0" attrs={{ "data-sheet": "keymap", "data-changed": String(changed), "data-conflicts": String(clashing) }}
+      foot={<>
+        <button type="button" className="btn" data-keymap-save title="Save your keys as a file, to load in another browser" onClick={save}>Export…</button>
+        <label className="btn cursor-pointer" title="Load keys from a file saved here">Import…<input type="file" accept="application/json,.json" className="hidden" data-keymap-load onChange={(ev) => { load(ev.target.files?.[0]); ev.target.value = ""; }} /></label>
+        <button type="button" className="btn" data-keymap-reset-all disabled={!changed} onClick={() => resetAllKeys()}>Reset all to defaults</button>
+        <span className="spacer" />
+        <button type="button" className="btn primary" onClick={close}>Close</button>
       </>}>
       <div className="flex flex-none items-center gap-2 px-3 py-2 border-b border-line">
-        <input type="text" className="flex-1 min-w-0" placeholder="Find a tool, or type a key…" aria-label="Find a tool" value={q} data-keymap-search onChange={(ev) => setQ(ev.target.value)} />
+        <input type="text" className="input flex-1 min-w-0" placeholder="Find a tool, or type a key…" aria-label="Find a tool" value={q} data-keymap-search onChange={(ev) => setQ(ev.target.value)} />
         <span className="seg">
           <button type="button" className={cx(only === "all" && "on")} data-keymap-only="all" onClick={() => setOnly("all")}>All</button>
           <button type="button" className={cx(only === "changed" && "on")} data-keymap-only="changed" onClick={() => setOnly("changed")}>Changed{changed ? ` (${changed})` : ""}</button>
           <button type="button" className={cx(only === "conflicts" && "on")} data-keymap-only="conflicts" onClick={() => setOnly("conflicts")}>Conflicts{clashing ? ` (${clashing})` : ""}</button>
         </span>
       </div>
-      <div className="overflow-y-auto min-h-40" role="table" aria-label="Keys">
+      <div className="overflow-y-auto min-h-40 max-h-[60vh] bg-panel" role="table" aria-label="Keys">
         {rows.length ? rows.map((b) => {
           const cap = capture && capture.id === b.id ? capture : null, clash = conflicts[b.id];
           return (
@@ -100,7 +102,7 @@ export function KeymapSheet({ open, store, close: shut, toast, where = WHERE, no
           );
         }) : <p className="note px-3 py-2 m-0">Nothing here.</p>}
       </div>
-      <p className="note flex-none m-0 px-3 py-1.5 border-t border-line text-xs">{note}</p>
-    </Sheet>
+      <p className="kd-note flex-none m-0 px-3 py-1.5 border-t border-line">{note}</p>
+    </KdDialog>
   );
 }
