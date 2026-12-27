@@ -10,8 +10,9 @@ import { cadEnabled } from "../../shared/cad";
 import { newId, type ItemChange } from "../../shared/itemdoc/itemdoc";
 import type { DocEntry } from "../../shared/store";
 import { toast } from "../home/ui";
+import { askDoc } from "./askdoc";
 import {
-  copyName, createDocument, createPcb, documentFromFile, duplicateDocument, duplicateFolder, freeElementName,
+  copyName, createDocument, createDocumentOf, createPcb, documentFromFile, duplicateDocument, duplicateFolder, freeElementName,
   kindForFile, moveDocument, moveFolder, renameDocument, renamedPath, trashDocuments, uploadFile,
   type TrashTarget,
 } from "./api";
@@ -80,7 +81,7 @@ export interface Creatable { type: string; title: string; icon: string; tint?: s
 export function creatables(summaries: Record<string, string>, cad: boolean): Creatable[] {
   return [
     { type: PCB_ELEMENT.type, title: PCB_ELEMENT.title, icon: PCB_ELEMENT.icon, tint: PCB_ELEMENT.tint, summary: PCB_ELEMENT.summary },
-    ...DOCUMENT_KINDS.filter((k) => k.newName && k.newText !== undefined && kindAvailable(k, cad))
+    ...DOCUMENT_KINDS.filter((k) => k.newName && (k.newText !== undefined || k.fromDoc) && kindAvailable(k, cad))
       .map((k) => ({ type: k.docType, title: k.title, icon: k.icon, tint: k.tint, summary: summaries[k.docType] || "", kind: k })),
   ];
 }
@@ -96,6 +97,15 @@ export function createElement(ctx: ShellContext, type: string, folder = ""): Pro
     }
     const kind = documentKind(type);
     if (!kind) throw new Error("Junction cannot make that here.");
+    if (kind.fromDoc) {
+      // a kind made of another document (a drawing of a part studio or an assembly): ask which one
+      const from = kind.fromDoc, of = ctx.docs.filter((d) => from.docTypes.includes(d.docType));
+      if (!of.length) throw new Error(from.none);
+      const chosen = of.length === 1 ? of[0] : await askDoc(`New ${kind.title.toLowerCase()}`, { label: `Which ${from.title} is it of?`, ok: "Create", docs: of });
+      if (!chosen) return;
+      await ctx.refresh(await createDocumentOf(ctx.projectId, kind, chosen, ctx.docs, folder));
+      return;
+    }
     await ctx.refresh(await createDocument(ctx.projectId, kind, ctx.docs, folder));
   });
 }
@@ -282,7 +292,7 @@ export interface IncomingFile { path: string; file: File }
 const KICAD_DESIGN = /\.(kicad_pro|kicad_sch|kicad_pcb)$/i;
 const ext = (name: string): string => (/\.([^./]+)$/.exec(name) || ["", ""])[1].toLowerCase();
 /** The file types a project stores (server/src/http.rs allowed_file). */
-const STORED = new Set(["kicad_pro", "kicad_sch", "kicad_pcb", "kicad_prl", "kicad_sym", "kicad_mod", "kicad_dru", "kicad_wks", "step", "stp", "wrl", "wrz", "lib", "sub", "cir", "mod", "model", "sp", "spice", "ibs", "in", "equ", "wbk", "jpart", "jasm", "jdrw", "jsys", "jhar"]);
+const STORED = new Set(["kicad_pro", "kicad_sch", "kicad_pcb", "kicad_prl", "kicad_sym", "kicad_mod", "kicad_dru", "kicad_wks", "step", "stp", "stl", "obj", "3mf", "wrl", "wrz", "lib", "sub", "cir", "mod", "model", "sp", "spice", "ibs", "in", "equ", "wbk", "jpart", "jasm", "jdrw", "jsys", "jhar"]);
 const storable = (name: string): boolean => STORED.has(ext(name)) || /^(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(baseOf(name))
   || /(^|\/)[^/]+\.kicad_block\/[^/]+\.json$/i.test(name);   // a design block's metadata (server/src/http.rs design_block_file)
 
@@ -313,13 +323,13 @@ export function planImport(files: readonly IncomingFile[], into: string, intoPcb
     if (ext(f.path) === "kicad_prl") continue;   // a person's own window state: never part of a project
     rest.push(f);
   }
-  const kicad = rest.filter((f) => !/\.(step|stp)$/i.test(f.path) || rest.some((x) => KICAD_DESIGN.test(x.path) && inDir(f.path, dirOf(x.path))));
+  const kicad = rest.filter((f) => !/\.(step|stp|stl|obj|3mf)$/i.test(f.path) || rest.some((x) => KICAD_DESIGN.test(x.path) && inDir(f.path, dirOf(x.path))));
   const hasDesign = kicad.some((f) => KICAD_DESIGN.test(f.path));
   for (const f of rest) if (!kicad.includes(f)) plan.models.push(f);
   if (!hasDesign || intoPcb) {
     // nothing that makes a PCB (or a PCB to join): the files go where they were dropped, STEP files as part studios
     for (const f of kicad) {
-      if (/\.(step|stp)$/i.test(f.path) && !intoPcb) { plan.models.push(f); continue; }
+      if (/\.(step|stp|stl|obj|3mf)$/i.test(f.path) && !intoPcb) { plan.models.push(f); continue; }
       const sub = dirOf(f.path).split("/").slice(norm.every((x) => x.path.includes("/")) ? 1 : 0).join("/");
       plan.loose.push({ folder: [into, sub].filter(Boolean).join("/"), file: f.file, name: baseOf(f.path) });
     }

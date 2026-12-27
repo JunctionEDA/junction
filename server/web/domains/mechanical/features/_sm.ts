@@ -4,7 +4,7 @@ import type { ParamField } from "../core/feature";
 import { toWorld, type GeomRef, type Vec2, type Vec3 } from "../core/geometry";
 import { corner as cornerOp } from "../kernel/ops/sheetmetal-ops";
 import type { EvalContext } from "../kernel/types";
-import { area, bendOfFace, locateEdge, locateFace, locatePoint, minv, modelById, modelOfBody, mpt, placements, sideAt, storeOf, wallOf, type SMBend, type SMModel, type SMWall, type Side } from "../kernel/ops/sheetmetal";
+import { area, bendOfFace, kAt, locateEdge, locateFace, locatePoint, minv, modelById, modelOfBody, mpt, placements, sideAt, storeOf, wallOf, type SMBend, type SMModel, type SMWall, type Side } from "../kernel/ops/sheetmetal";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -107,7 +107,7 @@ export const bendFields: ParamField[] = [
   { key: "kFactor", label: "K-factor", kind: "number", unit: "none", min: 0, max: 1, step: 0.01, visible: (p) => p.useModelK === false },
 ];
 export const radiusOf = (m: SMModel, p: { [k: string]: any }): number => (p.useModelRadius === false && p.radius > 0 ? p.radius : m.radius);
-export const kOf = (m: SMModel, p: { [k: string]: any }): number => (p.useModelK === false && p.kFactor >= 0 ? Math.min(1, p.kFactor) : m.k);
+export const kOf = (m: SMModel, p: { [k: string]: any }): number => (p.useModelK === false && p.kFactor >= 0 ? Math.min(1, p.kFactor) : kAt(m, radiusOf(m, p)));
 
 /** The sketch points and model vertices a field picked, as points of the model. */
 export function pickedPoints(ctx: EvalContext, targets: readonly any[]): Vec3[] {
@@ -153,10 +153,12 @@ export function wallAtPoint(ctx: EvalContext, p: Vec3, models?: SMModel[]): { mo
 
 /**
  * Relieve the corners of a wall where two of its bends now end at one corner, in the model's default way: what
- * Flange and Hem do after adding bends, as Onshape treats corners where flanges meet.
+ * Flange and Hem do after adding bends, as Onshape treats corners where flanges meet.  `skip`: corners that are
+ * mitred, and so need none.
  */
-export function autoCorners(ctx: EvalContext, m0: SMModel, walls: readonly string[]): SMModel {
+export function autoCorners(ctx: EvalContext, m0: SMModel, walls: readonly string[], skip: readonly { wall: string; at: Vec2 }[] = []): SMModel {
   let m = m0;
+  if ((m.corner.type as string) === "none") return m;
   const done = new Set(m.cornersDone || []);
   for (const wall of walls) {
     const mine = m.bends.filter((b) => b.a.wall === wall && b.b);
@@ -171,7 +173,9 @@ export function autoCorners(ctx: EvalContext, m0: SMModel, walls: readonly strin
       if (endGap(A) > reach || endGap(B) > reach) continue;
       const key = `${wall}@${Math.round(c[0] * 100)},${Math.round(c[1] * 100)}`;
       if (done.has(key)) continue;
-      try { m = cornerOp(ctx.k, m, wall, c, m.corner.type, m.corner.size, ctx.own); } catch (e) { if (!(e instanceof Error) || e.name !== "FeatureError") throw e; ctx.warn(`A corner was left as it is: ${e.message}`); }
+      // a mitred corner is left as the flanges cut it
+      if (skip.some((x) => x.wall === wall && Math.hypot(x.at[0] - c[0], x.at[1] - c[1]) < reach)) { done.add(key); continue; }
+      try { m = cornerOp(ctx.k, m, wall, c, m.corner.type as "rectangle" | "round" | "closed", m.corner.size, ctx.own); } catch (e) { if (!(e instanceof Error) || e.name !== "FeatureError") throw e; ctx.warn(`A corner was left as it is: ${e.message}`); }
       done.add(key);
     }
   }

@@ -23,7 +23,9 @@ export function wrapRegion(ctx: EvalContext, sketch: SketchGeometry, region: Ske
   const Y = cross(A, X);
   // u = 0 is on the far side from where the sketch touches, so a wrap of up to a full turn never crosses the seam
   const ax3 = ctx.tmp(new oc.gp_Ax3(ctx.tmp(k.pnt(cyl.origin)), ctx.tmp(k.dir(A)), ctx.tmp(k.dir(scale(X, -1)))));
-  const surface = new oc.Geom_CylindricalSurface(ax3, radius);   // kept alive by the edges and the face on it
+  // a handle (reference-counted): every edge and the face made on it take a reference of their own, so ours is
+  // released with the feature's other temporaries instead of staying alive for ever, once per rebuild
+  const surface = ctx.tmp(new oc.Geom_CylindricalSurface(ax3, radius));
   const uv = (p: Vec3): [number, number] => { const r = sub(p, cyl.origin); return [Math.PI + dot(r, Y) / cyl.radius, dot(r, A)]; };
 
   const wires: Shape[] = [];
@@ -43,7 +45,7 @@ export function wrapRegion(ctx: EvalContext, sketch: SketchGeometry, region: Ske
       if (ad.GetType() === oc.GeomAbs_CurveType.GeomAbs_Line) {
         const a = at(u0), b = at(u1), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
         if (len < 1e-12) continue;
-        const line = new oc.Geom2d_Line(ctx.tmp(new oc.gp_Pnt2d(a[0], a[1])), ctx.tmp(new oc.gp_Dir2d(b[0] - a[0], b[1] - a[1])));
+        const line = ctx.tmp(new oc.Geom2d_Line(ctx.tmp(new oc.gp_Pnt2d(a[0], a[1])), ctx.tmp(new oc.gp_Dir2d(b[0] - a[0], b[1] - a[1]))));   // a handle too: the edge keeps its own
         edge = ctx.tmp(new oc.BRepBuilderAPI_MakeEdge(line, surface, 0, len));
         for (const q of [a, b]) { turn.min = Math.min(turn.min, q[0]); turn.max = Math.max(turn.max, q[0]); }
       } else {

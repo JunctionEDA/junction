@@ -77,4 +77,4 @@ drawing a model around a board (a rigid motion: no mirror). Nothing else convert
 | `driver.ts` | page: keeps the links solved |
 | `Panel.tsx` | the Board panel (`panels/boardlink.tsx` registers it); its first part is `board/ShownBoards.tsx` |
 | `hint.ts` | the note one editor leaves the other for a jump between a board item and its source |
-| `api.ts` | what the board editor imports (re-exported by `mechanical/api.ts`) |
+| `api.ts` | what the board editor imports (re-exported by `mechanical/api.ts`): the link, and for the other direction the enclosure's plan helpers and planner seam (`board/enclosure-plan.ts`, `board/enclosure-follow.ts`) |

@@ -37,6 +37,12 @@ export interface DocumentKind {
    * after the file, starts as `text(file)`.
    */
   fromFile?: { title: string; accept: string[]; folder: string; text(file: StoredFile): string };
+  /**
+   * A kind that is made OF another document of the project (a drawing of a part studio or an assembly): "+" asks
+   * which one (web/platform/doctabs/askdoc.ts), and the new document, named after it, starts as `text(model)`.
+   * `folder` is where it goes, beside the document it is of.
+   */
+  fromDoc?: { title: string; docTypes: string[]; none: string; folder: string; text(of: { docId: string; path: string; docType: string }, newId: () => string): string };
   /** The theme token its tabs and rows are tinted with ("teal" is var(--teal)).  Absent: ink. */
   tint?: ElementTint;
   /**
@@ -64,9 +70,30 @@ export const PCB_ELEMENT: ElementKind = {
 export const KIND_SUMMARY: Record<string, string> = {
   part_studio: "Sketches and features that make solid parts.",
   assembly: "Parts and boards put together with mates.",
+  model_drawing: "Views of a part studio or an assembly on a sheet, with dimensions and a title block.",
   system: "Several boards placed together and connected through their connectors.",
   harness: "Connectors, wires and cables between boards, with drawings and a BOM.",
 };
+
+/** JSON with its keys in order, as an item document's file has it (web/shared/itemdoc/itemdoc.ts stableJson). */
+const sortedJson = (v: unknown): string => Array.isArray(v) ? "[" + v.map(sortedJson).join(",") + "]"
+  : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sortedJson((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
+
+/**
+ * A new drawing of a part studio or an assembly: one A3 sheet and nothing on it yet.  `standard: true` asks the
+ * drawing editor to lay the standard views out (front, top, right, isometric, the overall dimensions; an
+ * assembly's parts list) the first time the drawing is opened by somebody who may edit it, when the model has
+ * been built and its size is known (web/domains/pcb/drawing/mech/editor).  The same items as
+ * drawing/mech/template.ts newModelDrawing(…, { blank: true }) plus that flag (a test compares them).
+ */
+export function modelDrawingOf(of: { docId: string; path: string; docType: string }, sheetId: string): string {
+  const stem = (of.path.split("/").pop() || of.path).replace(/\.[^.]+$/, "");
+  const items = [
+    { id: "drawing", type: "drawing", title: stem, revision: "", company: "", drawnBy: "", checkedBy: "", date: "", units: "mm", model: { docId: of.docId, kind: of.docType === "assembly" ? "assembly" : "part", path: of.path }, projection: "third", standard: true },
+    { id: sheetId, type: "sheet", name: "Sheet 1", order: "a0001", paper: "A3" },
+  ].sort((a, b) => (a.id < b.id ? -1 : 1));
+  return '{"junction":"drawing","version":1,"items":[\n' + items.map(sortedJson).join(",\n") + "\n]}\n";
+}
 
 /** A file stored in a project, as a document made from it refers to it. */
 export interface StoredFile { docId: string; path: string; name: string; bytes: number }
@@ -77,8 +104,11 @@ export function partStudioImporting(file: StoredFile, featureId: string): string
     : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
   const stem = file.name.replace(/\.[^.]+$/, "");
   const format = /\.(brep|brp)$/i.test(file.path) ? "brep" : "step";
+  // a mesh (STL, OBJ, 3MF) is read by the Import mesh feature (web/domains/mechanical/features/import-mesh.ts)
+  const mesh = /\.(stl|obj|3mf)$/i.exec(file.path);
   const items = [
-    { featureType: "import", id: featureId, name: stem, order: "V", params: { file: { ...file, format }, split: "solids" }, type: "feature" },
+    mesh ? { featureType: "import-mesh", id: featureId, name: stem, order: "V", params: { as: "mesh", file: { ...file, format: mesh[1].toLowerCase() }, scale: 1, split: "solids", unit: "file" }, type: "feature" }
+      : { featureType: "import", id: featureId, name: stem, order: "V", params: { file: { ...file, format }, split: "solids" }, type: "feature" },
     { id: "studio", rollback: null, type: "studio", units: "mm" },
   ].sort((a, b) => (a.id < b.id ? -1 : 1));
   return '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n";
@@ -140,7 +170,7 @@ export const DOMAINS: readonly DomainDescriptor[] = [
         // the same text as web/domains/mechanical/document/format.ts newPartStudioText() (a test compares them)
         newText: '{"junction":"part-studio","version":1,"items":[\n{"id":"studio","rollback":null,"type":"studio","units":"mm"}\n]}\n',
         // a STEP file opens as a part studio that imports it (web/domains/mechanical/features/import-file.ts)
-        fromFile: { title: "STEP file", accept: [".step", ".stp"], folder: "models", text: (f) => partStudioImporting(f, crypto.randomUUID()) },
+        fromFile: { title: "STEP or mesh file", accept: [".step", ".stp", ".stl", ".obj", ".3mf"], folder: "models", text: (f) => partStudioImporting(f, crypto.randomUUID()) },
       },
     ],
   },
@@ -149,7 +179,7 @@ export const DOMAINS: readonly DomainDescriptor[] = [
     title: "Assemblies",
     status: "in-progress",
     summary: "Parts and boards put together with mates and joints, with interference checks and a bill of materials.",
-    fileTypes: [".jasm"],
+    fileTypes: [".jasm", ".jmdw"],
     reads: ["mechanical", "pcb"],
     documents: [
       {
@@ -157,6 +187,18 @@ export const DOMAINS: readonly DomainDescriptor[] = [
         icon: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/><path d="M11 7.5h5.5V13"/>',
         // the same text as web/domains/assembly/document/format.ts newAssemblyText() (a test compares them)
         newText: '{"junction":"assembly","version":1,"items":[\n{"id":"assembly","type":"assembly","units":"mm"}\n]}\n',
+      },
+      // a drawing of a part studio or an assembly (web/domains/pcb/drawing/mech): the same document as a board's
+      // drawing, with a type of its own so that it gets a tab; its editor is in the assembly bundle, which already
+      // holds what builds part studios and assemblies outside their own pages (assembly/sources)
+      {
+        docType: "model_drawing", ext: ".jmdw", title: "Drawing", bundle: "/static/dist/assembly.js", newName: "Drawing", cad: true,
+        icon: '<rect x="3.5" y="4.5" width="17" height="15" rx="1"/><path d="M6.5 8h5v4h-5z"/><path d="M14 8h3.5v4H14z"/><path d="M6.5 14.5h5"/><path d="M13 16.5h5v-2h-5z"/>',
+        fromDoc: {
+          title: "part studio or assembly", docTypes: ["part_studio", "assembly"], folder: "drawings",
+          none: "Make a part studio or an assembly first: a drawing shows one of them.",
+          text: (of, newId) => modelDrawingOf(of, newId()),
+        },
       },
     ],
   },

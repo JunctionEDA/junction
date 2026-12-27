@@ -2,6 +2,7 @@
 // instances that are selected.  Each part studio's bodies are measured by the worker that holds them (exact, from
 // the B-rep, with the materials given there); services/mass.ts adds them up where the instances stand.
 import { useEffect, useState } from "react";
+import { PartSources } from "../services/interference-sources";
 import { densities, type Vec3 } from "../../mechanical/api";
 import { massKey, placeMass, totalMass, type BodyMass, type MassRow, type MassTotal } from "../services/mass";
 import { EmptyLine, PaneBody, PropGroup, PropRow } from "../../mechanical/panels/_grid";
@@ -13,35 +14,17 @@ const mass = (kg: number): string => (kg >= 1 ? `${fmt(kg, 3)} kg` : `${fmt(kg *
 const volume = (mm3: number): string => (mm3 >= 1e6 ? `${fmt(mm3 / 1e6, 3)} dm³` : mm3 >= 1000 ? `${fmt(mm3 / 1000, 3)} cm³` : `${fmt(mm3, 2)} mm³`);
 
 interface Result { rows: MassRow[]; total: MassTotal; skipped: number }
-const measured = new WeakMap<AssemblyEditor, Map<string, { version: number; bodies: Map<string, BodyMass> }>>();
+const measured = new WeakMap<AssemblyEditor, PartSources>();
 
-/** Every part instance's row (the selected ones only, when some are selected). */
+/**
+ * Every part's row (of the selected instances only, when some are selected): services/interference-sources.ts
+ * reads each part studio in the configuration its instance uses, and the parts inside sub-assemblies where they
+ * stand (a flexible one's where this assembly keeps them).
+ */
 export async function readMass(a: AssemblyEditor, only: ReadonlySet<string> | null): Promise<Result> {
-  let cache = measured.get(a);
-  if (!cache) { cache = new Map(); measured.set(a, cache); }
-  const rows: MassRow[] = [];
-  let skipped = 0;
-  for (const p of a.placed()) {
-    if (only && !only.has(p.item.id)) continue;
-    const src = p.item.source;
-    if (src.kind !== "part") { skipped++; continue; }
-    const handle = a.sources.handle("part", src.docId);
-    if (!handle) { skipped++; continue; }
-    const snap = handle.snapshot();
-    let read = cache.get(src.docId);
-    if (!read || read.version !== snap.version) {
-      const kernel = handle.ensureKernel ? await handle.ensureKernel() : null;
-      if (!kernel) { skipped++; continue; }
-      const doc = handle.doc ? handle.doc() : null;
-      const r = await kernel.call("mass-properties", { bodies: null, density: densities(doc) } as never) as unknown as { parts: { id: string; volume: number; mass: number | null; centre: Vec3 }[] };
-      read = { version: snap.version, bodies: new Map(r.parts.map((b) => [b.id, { volume: b.volume, mass: b.mass, centre: b.centre }])) };
-      cache.set(src.docId, read);
-    }
-    let any = false;
-    for (const piece of p.pieces) { const b = read.bodies.get(piece.id); if (b) { rows.push(placeMass(p.item.id, p.item.name, b, piece.transform)); any = true; } }
-    if (!any) skipped++;
-  }
-  return { rows, total: totalMass(rows), skipped };
+  let sources = measured.get(a);
+  if (!sources) { sources = new PartSources(a); measured.set(a, sources); }
+  return sources.masses(only);
 }
 
 function Mass({ a }: { a: AssemblyEditor }) {
@@ -68,7 +51,7 @@ function Mass({ a }: { a: AssemblyEditor }) {
         {row("Volume", volume(t.volume), "volume")}
         {row(t.centreBy === "mass" ? "Centre of mass" : "Centre of volume", t.centre ? t.centre.map((v) => fmt(v, 2)).join(", ") + " mm" : "", "centre")}
         {t.unweighed ? <EmptyLine>A part has a mass when it has a material: give it one in its part studio.</EmptyLine> : null}
-        {r && r.skipped ? <EmptyLine attrs={{ "data-mass-skipped": true }}>{r.skipped} instance{r.skipped === 1 ? " is" : "s are"} not counted: boards and sub-assemblies are not weighed yet.</EmptyLine> : null}
+        {r && r.skipped ? <EmptyLine attrs={{ "data-mass-skipped": true }}>{r.skipped} instance{r.skipped === 1 ? " is" : "s are"} not counted: boards and model files are not weighed yet.</EmptyLine> : null}
       </PropGroup> : state.busy ? <EmptyLine>Measuring the parts…</EmptyLine> : null}
       {r && r.rows.length > 1 ? (
         <PropGroup id="asm-mass-instances" title="By instance" right={<span className="mono text-xs text-ink-3">{r.rows.length}</span>}>

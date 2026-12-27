@@ -72,6 +72,12 @@ export interface ModelState {
    * which members of a frame a body is), by a key the family owns.  Treated as immutable, like the rest.
    */
   extras?: { [key: string]: unknown };
+  /**
+   * How many parts and surfaces the features so far have made (and, for a suppressed or failed feature that is
+   * set to make a new part, kept a number for): what a body's default name counts from ("Part 3"), so that the
+   * name does not change when an earlier body is merged away, cut up or deleted, or its feature is suppressed.
+   */
+  named?: { part: number; surface: number };
 }
 
 /** An error a person can act on.  Anything else a feature throws is reported as an internal error. */
@@ -139,6 +145,12 @@ export interface EvalContext {
   info(message: string): void;
   /** Say where a number of the feature can be dragged in the model (protocol.ts DragHandle).  Say it before building, so that a value that fails can still be dragged back. */
   handle(h: import("./protocol").DragHandle): void;
+  /**
+   * Build another feature list (a part studio this feature derives from, as `studioInputs` made it) with this
+   * engine's feature types, and get its model.  It is kept for this feature, so the next call builds only what
+   * changed.  The model is the nested engine's: copy what you take (a moved copy is one), never add its shapes.
+   */
+  build(features: readonly import("./protocol").FeatureInput[], rollback: number): Promise<{ state: ModelState; reports: import("./protocol").FeatureReport[] }>;
 }
 
 export type { Frame, GeomRef, PlaneRef, Vec3 };

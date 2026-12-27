@@ -1,6 +1,6 @@
 // The Flat pattern panel (Onshape's sheet metal table and flat view): every sheet metal model of the part
-// studio laid flat, its bend table (angle, radius, K-factor, allowance, length, up or down) and a DXF of each
-// piece to download.  The worker lays the definition flat (services/sm-flat-pattern.ts), so the drawing is
+// studio laid flat, its bend table (angle, radius, K-factor, allowance, deduction, length, up or down; a row's
+// tooltip is the bend's id, which Sheet metal table takes) and a DXF of each piece to download.  The worker lays the definition flat (services/sm-flat-pattern.ts), so the drawing is
 // the part as it stands, not a picture of its solid.
 import { useEffect, useState } from "react";
 import { definePanel } from "../core/tool";
@@ -13,7 +13,7 @@ import { EmptyLine } from "./_grid";
 import type { FlatPiece } from "../kernel/ops/sheetmetal-ops";
 
 type Piece = FlatPiece & { name: string; dxf?: string };
-interface Model { id: string; name: string; thickness: number; radius: number; k: number; finished: boolean; pieces: Piece[] }
+interface Model { id: string; name: string; thickness: number; radius: number; k: number; material?: string; finished: boolean; pieces: Piece[] }
 
 export const hasSheetMetal = (studio: PartStudio): boolean => studio.getState().features.some((f) => f.featureType === "sm-model");
 
@@ -64,18 +64,18 @@ function FlatPattern({ studio }: { studio: PartStudio }) {
         <section key={m.id + p.root} className="flex flex-col gap-1" data-flat-piece={p.root}>
           <div className="flex items-center gap-1 text-xs">
             <span className="flex-1 font-semibold text-ink truncate">{p.name}{m.finished ? " (finished)" : ""}</span>
-            <button type="button" className="btn sm h-6 px-2 text-xs" data-flat-dxf title="Download the flat pattern as DXF: outline on CUT, bend lines on BEND_UP and BEND_DOWN"
+            <button type="button" className="btn sm h-6 px-2 text-xs" data-flat-dxf title="Download the flat pattern as DXF: outline on CUT, holes on CUT_INNER, bend lines on BEND_UP and BEND_DOWN, the bend table on BEND_TABLE"
               onClick={() => p.dxf && download(p.dxf, `${p.name.replace(/[^\w.-]+/g, "_")}-flat.dxf`, "application/dxf")}>DXF</button>
           </div>
           <FlatView piece={p} />
-          <p className="note m-0 text-xs text-ink-2" data-flat-size>{mm(p.bbox[2] - p.bbox[0])} × {mm(p.bbox[3] - p.bbox[1])} · thickness {mm(m.thickness)} · K {num(m.k, 3)}</p>
+          <p className="note m-0 text-xs text-ink-2" data-flat-size>{mm(p.bbox[2] - p.bbox[0])} × {mm(p.bbox[3] - p.bbox[1])} · thickness {mm(m.thickness)} · {m.material ? m.material : `K ${num(m.k, 3)}`}{p.overlap > 0 ? <span className="text-danger" data-flat-overlap> · overlaps itself</span> : null}</p>
           {p.bends.length ? (
             <table className="w-full border-collapse text-xs whitespace-nowrap" aria-label="Bend table" data-bend-table>
-              <thead><tr className="text-ink-2 text-left"><th>#</th><th>Dir</th><th className="text-right">Angle</th><th className="text-right">Radius</th><th className="text-right">K</th><th className="text-right">Allowance</th><th className="text-right">Length</th></tr></thead>
+              <thead><tr className="text-ink-2 text-left"><th>#</th><th>Dir</th><th className="text-right">Angle</th><th className="text-right">Radius</th><th className="text-right">K</th><th className="text-right">Allowance</th><th className="text-right">Deduction</th><th className="text-right">Length</th></tr></thead>
               <tbody>
                 {p.bends.map((b, i) => (
-                  <tr key={b.id} data-bend={b.id}><td>{i + 1}</td><td>{b.up ? "Up" : "Down"}</td><td className="text-right mono">{deg(b.angle)}</td><td className="text-right mono">{mm(b.radius)}</td>
-                    <td className="text-right mono">{num(b.k, 3)}</td><td className="text-right mono">{mm(b.allowance)}</td><td className="text-right mono">{mm(b.length)}</td></tr>
+                  <tr key={b.id} data-bend={b.id} title={b.id}><td>{i + 1}</td><td>{b.up ? "Up" : "Down"}</td><td className="text-right mono">{deg(b.angle)}</td><td className="text-right mono">{mm(b.radius)}</td>
+                    <td className="text-right mono">{num(b.k, 3)}</td><td className="text-right mono">{mm(b.allowance)}</td><td className="text-right mono">{mm(b.deduction)}</td><td className="text-right mono">{mm(b.length)}</td></tr>
                 ))}
               </tbody>
             </table>

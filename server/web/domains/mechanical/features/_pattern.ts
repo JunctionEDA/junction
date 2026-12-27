@@ -19,8 +19,22 @@ export const copyFields = (verb: string): ParamField[] => [
   { key: "merge", label: "Join to the original", kind: "boolean", hint: "Join each copy to the body it copies, instead of making new bodies.", visible: (p) => p.of === "bodies" },
 ];
 
+/**
+ * Where each pattern feature put its copies (the original left out), as 12 numbers a copy (a 3 × 4 matrix by
+ * rows, in the part studio's space), kept in the model's extras by feature id.  An assembly's feature pattern
+ * reads them, so hardware set in the first hole follows the holes when the pattern's numbers change.
+ */
+export const PATTERN_EXTRA = "pattern-places";
+export type PatternPlaces = { [feature: string]: number[][] };
+function recordPlaces(ctx: EvalContext, instances: readonly Instance[]): void {
+  const clean = (v: number) => (Math.abs(v) < 1e-12 ? 0 : Math.round(v * 1e9) / 1e9);
+  const places = instances.map((inst) => { const t: number[] = []; for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) t.push(clean(inst.trsf.Value(r, c))); return t; });
+  ctx.setExtra(PATTERN_EXTRA, { ...(ctx.extra<PatternPlaces>(PATTERN_EXTRA) || {}), [ctx.feature.id]: places });
+}
+
 /** Run the copy part of a pattern, once its instances are known. */
 export function copyInstances(ctx: EvalContext, p: CopyParams & { [k: string]: any }, instances: Instance[], noun: string, reflect = false): void {
+  if (!reflect) recordPlaces(ctx, instances);
   if (p.of === "bodies") patternBodies(ctx, Array.isArray(p.bodies) ? p.bodies : [], instances, { reflect, merge: !!p.merge });
   else patternFeatures(ctx, Array.isArray(p.features) ? p.features : [], instances, { reflect, noun });
 }

@@ -16,6 +16,7 @@
 import type { Vec3 } from "../../core/geometry";
 import { ShapeIndex, type NamedResult } from "../occ";
 import type { Body, EvalContext, FaceNamer, NamedShape, Shape } from "../types";
+import { THREAD_EXTRA, type ThreadAttribute, type ThreadStore } from "../../features/_hole-standards";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -142,6 +143,8 @@ export function patternFeatures(ctx: EvalContext, featureIds: readonly string[],
     }
   }
   for (const b of created) copyBody(ctx, b, instances, o.reflect);
+  const seeds = new Set(featureIds);
+  copyThreads(ctx, instances, !!o.reflect, (t) => seeds.has(t.feature));
   if (missing) ctx.warn(`${missing === 1 ? "A body" : `${missing} bodies`} the features changed no longer exist${missing === 1 ? "s" : ""} here, so ${missing === 1 ? "it was" : "they were"} left out.`);
 }
 
@@ -159,11 +162,43 @@ export function patternBodies(ctx: EvalContext, bodyIds: readonly string[], inst
   if (!bodies.length) throw ctx.fail(bodyIds.length ? "The bodies to copy no longer exist." : "There is no body to copy.");
   if (bodyIds.length && bodies.length < bodyIds.length) ctx.warn("Some of the bodies to copy no longer exist.");
   if (!instances.length) { ctx.warn("Nothing was copied: every copy is skipped."); return; }
+  const carried = new Set(bodies.flatMap((b) => b.topo.faces.map((f) => f.name)));
   for (const b of bodies) {
     if (!o.merge) { copyBody(ctx, b, instances, o.reflect); continue; }
     const tools = instances.map((inst) => placeTool(ctx, { shape: b.shape, faces: b.topo.faces }, inst, o.reflect));
     settle(ctx, b, booleanMany(ctx, "fuse", { shape: b.shape, faces: b.topo.faces }, tools));
   }
+  copyThreads(ctx, instances, !!o.reflect, (t) => carried.has(t.face));
+}
+
+/**
+ * The thread data of the copies: each thread `pick` chooses (those the seed features made, or those on the
+ * copied bodies) is written again for every copy whose threaded face came through, under the copy's face
+ * name and in the copy's place, so a patterned tapped hole is still a tapped hole to drawings and exports.
+ * A mirrored thread turns the other way.
+ */
+export function copyThreads(ctx: EvalContext, instances: readonly Instance[], reflect: boolean, pick: (t: ThreadAttribute) => boolean): void {
+  const store = ctx.extra<ThreadStore>(THREAD_EXTRA);
+  if (!store) return;
+  const from = Object.values(store).filter(pick);
+  if (!from.length) return;
+  const id = ctx.feature.id, k = ctx.k;
+  const present = new Set<string>();
+  for (const b of ctx.bodies()) for (const f of b.topo.faces) present.add(f.name);
+  const move = (v: Vec3, trsf: any): Vec3 => {
+    const pt = ctx.tmp(k.pnt(v));
+    pt.Transform(trsf);
+    return [pt.X(), pt.Y(), pt.Z()];
+  };
+  const added: ThreadStore = {};
+  for (const inst of instances) for (const t of from) {
+    const face = `${id}:${inst.key}:${t.face}`;
+    if (!present.has(face)) continue;
+    const at = move(t.at, inst.trsf), tip = move([t.at[0] + t.dir[0], t.at[1] + t.dir[1], t.at[2] + t.dir[2]], inst.trsf);
+    const key = `${id}:${inst.key}:${t.key}`;
+    added[key] = { ...t, key, face, at, dir: [tip[0] - at[0], tip[1] - at[1], tip[2] - at[2]], hand: reflect ? (t.hand === "left" ? "right" : "left") : t.hand };
+  }
+  if (Object.keys(added).length) ctx.setExtra(THREAD_EXTRA, { ...store, ...added });
 }
 
 // ---------------------------------------------------------------- transforms

@@ -9,7 +9,7 @@ import type { SketchData } from "./format";
 import type { Ref } from "./model";
 import { resolveEntity, type Resolved } from "./refs";
 
-export type ConstraintKind = "coincident" | "horizontal" | "vertical" | "parallel" | "perpendicular" | "tangent" | "equal" | "midpoint" | "concentric" | "collinear" | "symmetric" | "fix" | "normal" | "curvature";
+export type ConstraintKind = "coincident" | "horizontal" | "vertical" | "parallel" | "perpendicular" | "tangent" | "equal" | "midpoint" | "concentric" | "collinear" | "symmetric" | "fix" | "normal" | "curvature" | "quadrant";
 
 /** What each kind asks for, as shown in the hint line while its tool is in hand. */
 export const NEEDS: Record<ConstraintKind, string> = {
@@ -26,6 +26,7 @@ export const NEEDS: Record<ConstraintKind, string> = {
   symmetric: "Click two points, then the line (or point) they mirror about.",
   fix: "Click what to pin where it is.",
   normal: "Click a line and a curve: the line is square to it (through a circle's centre, or square to a curve where it ends on it).",
+  quadrant: "Click a point and a circle or arc: the point goes to the nearest quadrant (level with the centre, or straight above or below it).",
   curvature: "Click a spline, Bézier curve or conic and the line or Bézier curve it ends on, to join them with matching curvature.",
 };
 
@@ -81,6 +82,10 @@ export function plan(kind: ConstraintKind, data: SketchData, selection: readonly
     case "concentric":
       if (rounds.length !== n) return wrong;
       return n === 1 ? "more" : n === 2 ? one("concentric", rounds[0].id, rounds[1].id) : wrong;
+    case "quadrant":
+      if (n === 1) return lines.length || free.length ? wrong : "more";
+      if (n === 2 && points.length === 1 && rounds.length === 1) return one("quadrant", points[0].id, rounds[0].id);
+      return wrong;
     case "midpoint":
       if (n === 1) return rounds.length ? wrong : "more";
       if (n === 2 && points.length === 1 && lines.length === 1) return one("midpoint", points[0].id, lines[0].id);

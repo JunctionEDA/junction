@@ -6,6 +6,6 @@
   { "id": "analysis", "title": "Checks and simulation", "blurb": "DRC, manufacturing checks, signal and power integrity, thermal, EM and SPICE." },
   { "id": "fab", "title": "Manufacturing", "blurb": "Fabrication packages, drawings, panels, quotes and MCAD exchange." },
   { "id": "ai", "title": "AI and automation", "blurb": "The AI assistant, the MCP connector for Claude and other AI tools, Python scripting and plugins." },
-  { "id": "mech", "title": "Mechanical CAD", "blurb": "Part studios and assemblies next to your board." },
+  { "id": "mech", "title": "Mechanical CAD", "blurb": "Part studios, assemblies and mechanical drawings next to your board." },
   { "id": "reference", "title": "Reference", "blurb": "Shortcuts, file compatibility, terms from other tools and the FAQ." }
 ]

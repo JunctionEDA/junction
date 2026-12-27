@@ -138,7 +138,7 @@ try {
   await page.setViewportSize({ width: 3000, height: 900 });
   await page.waitForTimeout(300);
   const titles = await toolTitles(page, 'feature');
-  const SM = ['Sheet metal model', 'Flange', 'Hem', 'Tab', 'Bend', 'Form', 'Make joint', 'Modify joint', 'Rip', 'Corner', 'Bend relief', 'Corner break', 'Finish sheet metal', 'Flat pattern'];
+  const SM = ['Sheet metal model', 'Flange', 'Hem', 'Tab', 'Bend', 'Jog', 'Form', 'Make joint', 'Modify joint', 'Rip', 'Sheet metal table', 'Corner', 'Bend relief', 'Corner break', 'Finish sheet metal', 'Flat pattern'];
   const FR = ['Frame', 'Trim', 'Gusset', 'End cap', 'Cut list'];
   check('the toolbar has every sheet metal tool', SM.every((t) => titles.includes(t)), SM.filter((t) => !titles.includes(t)).join(', '));
   check('the toolbar has every frame tool', FR.every((t) => titles.includes(t)), FR.filter((t) => !titles.includes(t)).join(', '));

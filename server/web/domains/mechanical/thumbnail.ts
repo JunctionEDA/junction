@@ -17,7 +17,16 @@ const W = THUMB_LONG_SIDE, H = Math.round(THUMB_LONG_SIDE * 0.625);
 
 /** Draw the bodies into a canvas of the thumbnail's size.  Null when there is nothing to draw. */
 export function drawThumbnail(renderer: THREE.WebGLRenderer, bodies: readonly BodyResult[]): HTMLCanvasElement | null {
-  const meshes = bodies.filter((b) => b.mesh && b.mesh.indices.length);
+  let part = 0;
+  return drawPlaced(renderer, bodies.filter((b) => b.mesh && b.mesh.indices.length).map((b) => ({ mesh: b.mesh!, shade: b.reference ? 0 : part++ })));
+}
+
+/** One solid of a thumbnail: its mesh, where it stands (the rows of a 3 × 4 matrix; absent: where the mesh is) and which part colour it takes. */
+export interface ThumbnailPart { mesh: NonNullable<BodyResult["mesh"]>; transform?: readonly number[] | null; shade: number }
+
+/** Draw placed solids (a part studio's bodies, an assembly's instances) as a thumbnail.  Null when there is nothing to draw. */
+export function drawPlaced(renderer: THREE.WebGLRenderer, parts: readonly ThumbnailPart[]): HTMLCanvasElement | null {
+  const meshes = parts.filter((b) => b.mesh.indices.length);
   if (!meshes.length) return null;
   const scene = new THREE.Scene();
   const paper = tokenColor("--paper"), dark = paper.getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
@@ -33,18 +42,25 @@ export function drawThumbnail(renderer: THREE.WebGLRenderer, bodies: readonly Bo
   const edgeMaterial = edgeLineMaterial({ color: edgeColor(dark) });
   const made: THREE.BufferGeometry[] = [];
   const box = new THREE.Box3();
-  let part = 0;
+  const corner = new THREE.Vector3();
   for (const b of meshes) {
-    const m = b.mesh!;
+    const m = b.mesh;
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(m.positions, 3));
     g.setAttribute("normal", new THREE.BufferAttribute(m.normals, 3));
     g.setIndex(new THREE.BufferAttribute(m.indices, 1));
     const eg = new THREE.BufferGeometry(); eg.setAttribute("position", new THREE.BufferAttribute(m.edges.positions, 3));
     shadeEdges(eg, m);
-    scene.add(new THREE.Mesh(g, surface(b.reference ? 0 : part++)), new THREE.LineSegments(eg, edgeMaterial));
+    const solid = new THREE.Mesh(g, surface(b.shade)), lines = new THREE.LineSegments(eg, edgeMaterial);
+    const t = b.transform && b.transform.length === 12 ? b.transform : null;
+    const at = new THREE.Matrix4();
+    if (t) {
+      at.set(t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], 0, 0, 0, 1);
+      for (const o of [solid, lines]) { o.matrixAutoUpdate = false; o.matrix.copy(at); }
+    }
+    scene.add(solid, lines);
     made.push(g, eg);
-    box.union(new THREE.Box3(new THREE.Vector3(m.bbox[0], m.bbox[1], m.bbox[2]), new THREE.Vector3(m.bbox[3], m.bbox[4], m.bbox[5])));
+    for (let i = 0; i < 8; i++) box.expandByPoint(corner.set(m.bbox[i & 1 ? 3 : 0], m.bbox[i & 2 ? 4 : 1], m.bbox[i & 4 ? 5 : 2]).applyMatrix4(at));
   }
   const sphere = box.getBoundingSphere(new THREE.Sphere()), r = Math.max(sphere.radius, 1e-3);
   // frame the box as it looks from the camera, not its bounding sphere: a flat plate would be a speck in it

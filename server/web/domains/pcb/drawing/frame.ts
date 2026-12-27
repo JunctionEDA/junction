@@ -35,7 +35,7 @@ const S = {
   r: null as RenderedDrawing | null,
   sheet: "",
   sel: "" as string,              // an object id, a sheet id, or "" (the drawing)
-  tool: null as F.ObjectType | null,
+  tool: null as F.BoardObjectType | null,
   pending: null as null | { view: string; a: F.Anchor; at: [number, number] },   // a dimension's first end
   view: { s: 2, ox: 40, oy: 40 },
   fitted: "",
@@ -322,7 +322,7 @@ function hitAt(x: number, y: number, types?: string[]): RenderedObject | null {
 
 // ---------------------------------------------------------------- placing
 
-const TOOL_HINT: Record<F.ObjectType, string> = {
+const TOOL_HINT: Record<F.BoardObjectType, string> = {
   board_view: "Click where the centre of the board view goes.",
   detail_view: "Click the area of a board view to enlarge.",
   section_view: "Click a board view where the cut goes (along its width).",
@@ -334,7 +334,7 @@ const TOOL_HINT: Record<F.ObjectType, string> = {
   text: "Click where the text goes.",
   dimension: "Click the first point on a board view (corners, pads and parts snap).",
 };
-function setTool(t: F.ObjectType | null): void { S.tool = t; S.pending = null; if (els) els.canvasWrap.classList.toggle("placing", !!t); renderToolbar(); renderStatus(); paint(); }
+function setTool(t: F.BoardObjectType | null): void { S.tool = t; S.pending = null; if (els) els.canvasWrap.classList.toggle("placing", !!t); renderToolbar(); renderStatus(); paint(); }
 
 async function anchorsNow(): Promise<{ anchor: F.Anchor; x: number; y: number }[]> {
   if (!S.anchors && S.fab && S.ctx) S.anchors = S.fab.drawingAnchors(S.ctx);
@@ -467,7 +467,7 @@ function contextMenu(x: number, y: number): void {
 
 // ---------------------------------------------------------------- chrome
 
-const PLACE_ICONS: Record<F.ObjectType, string> = { board_view: "insert_module_board", detail_view: "zoom_area", section_view: "select_layer_pair", drill_table: "pad_table", layer_stack: "layers_manager", cavity_table: "pad_table", bom_table: "post_bom", notes: "add_textbox", text: "text", dimension: "add_aligned_dimension" };
+const PLACE_ICONS: Record<F.BoardObjectType, string> = { board_view: "insert_module_board", detail_view: "zoom_area", section_view: "select_layer_pair", drill_table: "pad_table", layer_stack: "layers_manager", cavity_table: "pad_table", bom_table: "post_bom", notes: "add_textbox", text: "text", dimension: "add_aligned_dimension" };
 function placeEntries(): MenuEntry[] {
   return F.OBJECT_TYPES.map((o) => ({ id: "drw_" + o.type, label: `Add ${o.title}`, icon: PLACE_ICONS[o.type], tip: o.note, run: () => setTool(o.type), enabled: () => canEdit() && !!S.r, check: () => S.tool === o.type }));
 }

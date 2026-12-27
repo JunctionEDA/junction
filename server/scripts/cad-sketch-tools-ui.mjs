@@ -318,7 +318,7 @@ try {
   d = await data();
   const xs = (got.point || []).map((id) => d.entities[id].x).sort((a, b) => a - b), zs = (got.point || []).map((id) => d.entities[id].y).sort((a, b) => a - b);
   const half = Math.sqrt(cyl.r * cyl.r - cyl.c.y * cyl.c.y);
-  check('Intersection: the plane cuts the cylinder in a rectangle, pinned', (got.line || []).length === 4 && near(xs[0], cyl.c.x - half, 1e-6) && near(xs[xs.length - 1], cyl.c.x + half, 1e-6) && near(zs[0], 0, 1e-9) && near(zs[zs.length - 1], 6, 1e-9) && (await sk()).cons.fix >= 4, JSON.stringify([xs, zs]));
+  check('Intersection: the plane cuts the cylinder in a rectangle that follows the model', (got.line || []).length === 4 && near(xs[0], cyl.c.x - half, 1e-6) && near(xs[xs.length - 1], cyl.c.x + half, 1e-6) && near(zs[0], 0, 1e-9) && near(zs[zs.length - 1], 6, 1e-9) && ((got.line || []).every((id) => d.entities[id].projected) || (await sk()).cons.fix >= 4), JSON.stringify([xs, zs]));
   await key('Escape');
 
   // Pierce: a point, then an edge of the model that passes through the plane (the cylinder's top rim)

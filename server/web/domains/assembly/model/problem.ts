@@ -13,6 +13,7 @@ import { compose, dot, inverse, poseOf, unit, type Pose } from "../solver/math";
 import { solve } from "../solver/solver";
 import type { MateFrame, MateSolve, SolveOptions, SolveResult, SolverBody, SolverMate, SolverRelation } from "../solver/types";
 import { relationDef } from "./relations";
+import { flattenFlexible, type FlexProvider } from "./flexible";
 
 export interface Geometry {
   /**
@@ -21,6 +22,12 @@ export interface Geometry {
    * loading, so nothing can be said yet.
    */
   frame(instance: InstanceItem, ref: GeomRef): MateFrame | null | undefined;
+  /**
+   * The frame of a mate connector made in the part studio (a ref of kind "connector", connectors/studio.ts), in
+   * the instance's own space: null when the feature is gone, undefined while loading.  A geometry without this
+   * answers null for such a ref through `frame`.
+   */
+  connector?(instance: InstanceItem, ref: GeomRef): MateFrame | null | undefined;
   /** The middle of an instance's geometry in its own space, when known: the point the solver turns it about. */
   centre?(instance: InstanceItem): [number, number, number] | null;
 }
@@ -49,7 +56,24 @@ export interface Problem {
 }
 
 /** What else of the document the solver takes besides instances and mates (document/extras.ts). */
-export interface ProblemExtras { relations?: readonly RelationItem[]; patterns?: readonly PatternItem[]; rigids?: readonly RigidItem[] }
+export interface ProblemExtras {
+  relations?: readonly RelationItem[]; patterns?: readonly PatternItem[]; rigids?: readonly RigidItem[];
+  /** what a flexible sub-assembly instance is solved from (model/flexible.ts); absent: every sub-assembly is rigid */
+  flexible?: FlexProvider;
+  /** a mate's angle counted through whole turns, in degrees, where it is now (a drag in progress); absent: its stored value */
+  windings?: ReadonlyMap<string, { [key: string]: number }>;
+}
+
+/** True when a mate value's limits cannot be told apart within one turn: wider than a turn, or beyond ±180°. */
+export function multiTurn(params: { [key: string]: unknown }, key: string, unit: string): boolean {
+  if (unit !== "deg" || !params.limits) return false;
+  const lo = params[key + "Min"], hi = params[key + "Max"];
+  const a = typeof lo === "number" ? lo : -Infinity, b = typeof hi === "number" ? hi : Infinity;
+  if (!Number.isFinite(a) && !Number.isFinite(b)) return false;
+  return Math.max(a, b) > 180 || Math.min(a, b) < -180 || Math.abs(b - a) >= 360;
+}
+/** The angle `wrapped` (radians, any turn) as the one nearest `near` (radians, counted through turns). */
+export const unwrapped = (wrapped: number, near: number): number => wrapped + 2 * Math.PI * Math.round((near - wrapped) / (2 * Math.PI));
 
 /** The id of the weld that holds a pattern copy to its seed, or a rigid group together: in the solver's reports, never in the document. */
 export const patternMateId = (instance: string): string => `pattern:${instance}`;
@@ -72,10 +96,16 @@ export function middleFrame(f: MateFrame, g: MateFrame): MateFrame {
 export function endFrame(end: MateConnector, instance: InstanceItem, connectors: ReadonlyMap<string, ConnectorItem>, geometry: Geometry): MateFrame | null | undefined {
   const explicit = typeof end.connector === "string" ? connectors.get(end.connector) : undefined;
   if (typeof end.connector === "string" && !explicit) return null;
-  let f = geometry.frame(instance, explicit ? explicit.ref : end.ref);
+  const at = (ref: GeomRef): MateFrame | null | undefined => ((ref as { kind?: unknown }).kind === "connector" && geometry.connector ? geometry.connector(instance, ref) : geometry.frame(instance, ref));
+  let f = at(explicit ? explicit.ref : end.ref);
   if (!f) return f;
   if (!explicit && end.ref2) { const g = geometry.frame(instance, end.ref2); if (!g) return g; f = middleFrame(f, g); }
   if (explicit) {
+    // its origin half-way to other geometry; its main axis along another entity's; its second axis towards a third's
+    const more = (ref: unknown): MateFrame | null | undefined => (ref && typeof ref === "object" ? at(ref as GeomRef) : null);
+    if (explicit.between) { const g = more(explicit.between); if (!g) return g; f = { ...f, o: [(f.o[0] + g.o[0]) / 2, (f.o[1] + g.o[1]) / 2, (f.o[2] + g.o[2]) / 2] }; }
+    if (explicit.primary) { const g = more(explicit.primary); if (!g) return g; f = { ...frameFromAxis(f.o, g.z, f.x), surface: f.surface, radius: f.radius }; }
+    if (explicit.secondary) { const g = more(explicit.secondary); if (!g) return g; const hint = Math.abs(dot(g.z, f.z)) < 0.999 ? g.z : g.x; f = { ...frameFromAxis(f.o, f.z, hint), surface: f.surface, radius: f.radius }; }
     if (explicit.flip) f = flipped(f);
     const o = explicit.offset;
     if (Array.isArray(o) && o.length === 3 && o.some((v) => v)) f = shifted(f, [o[0], o[1], o[2]]);
@@ -92,6 +122,11 @@ export function buildProblem(
   instances: readonly InstanceItem[], mates: readonly MateItem[], connectors: ReadonlyMap<string, ConnectorItem>,
   defs: readonly MateDefinition[], geometry: Geometry, poses?: ReadonlyMap<string, Pose>, extras: ProblemExtras = {},
 ): Problem {
+  if (extras.flexible) {
+    // flexible sub-assemblies are opened into the lists first: their parts are bodies, their mates are mates
+    const f = flattenFlexible(instances, mates, connectors, geometry, poses, extras);
+    return buildProblem(f.instances, f.mates, f.connectors, defs, f.geometry, poses, { ...f.extras, windings: extras.windings });
+  }
   const byId = new Map<string, InstanceItem>();
   const bodies: SolverBody[] = [];
   for (const i of instances) {
@@ -116,7 +151,16 @@ export function buildProblem(
     if (!fa || !fb) { const lost = !fa ? ia : ib; say(m, "error", `The face, edge or point this mate used on ${lost.name} no longer exists. Edit the mate and pick it again.`); continue; }
     const params = m.params || {};
     if (def.pairs && (!m.a.ref2 || !m.b.ref2)) { say(m, "error", `${def.title} needs two faces on each part. Edit the mate and pick them.`); continue; }
-    out.push({ id: m.id, solve: def.solve, a: { body: ia.id, frame: prepareA(fa, !!m.a.flip, params) }, b: { body: ib.id, frame: prepareB(fb, !!m.b.flip, params) }, params });
+    const sm: SolverMate = { id: m.id, solve: def.solve, a: { body: ia.id, frame: prepareA(fa, !!m.a.flip, params) }, b: { body: ib.id, frame: prepareB(fb, !!m.b.flip, params) }, params };
+    // limits wider than one turn: the angle is counted through whole turns from the value the mate was left at
+    const turns = (def.solve.values || []).filter((v) => multiTurn(params, v.key, v.unit));
+    if (turns.length) {
+      const pa = bodies.find((b) => b.id === ia.id), pb = bodies.find((b) => b.id === ib.id), base: { [key: string]: number } = {};
+      const kept = extras.windings?.get(m.id) || m.values || {};
+      if (pa && pb) for (const v of turns) base[v.key] = unwrapped(v.measure(frameInWorld(pa.pose, sm.a.frame), frameInWorld(pb.pose, sm.b.frame)), typeof kept[v.key] === "number" ? (kept[v.key] * Math.PI) / 180 : 0);
+      sm.params = { ...params, _turns: base };
+    }
+    out.push(sm);
     names.set(m.id, `“${m.name}”`);
   }
   // a pattern's copies are welded to their seeds, each at its place in the seed's own space
@@ -216,7 +260,8 @@ export function measureMates(p: Problem, poses: ReadonlyMap<string, Pose>): Map<
     if (!pa || !pb || !values || !values.length) continue;
     const a = frameInWorld(pa, m.a.frame), b = frameInWorld(pb, m.b.frame);
     const v: { [key: string]: number } = {};
-    for (const x of values) v[x.key] = x.unit === "deg" ? (x.measure(a, b) * 180) / Math.PI : x.measure(a, b);
+    const turns = m.params._turns as { [key: string]: number } | undefined;
+    for (const x of values) { const raw = x.measure(a, b); v[x.key] = x.unit === "deg" ? ((turns && typeof turns[x.key] === "number" ? unwrapped(raw, turns[x.key]) : raw) * 180) / Math.PI : raw; }
     out.set(m.id, v);
   }
   return out;

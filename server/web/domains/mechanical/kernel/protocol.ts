@@ -93,6 +93,11 @@ export interface DatumView {
   at?: Vec3;
   /** curve: a polyline, x y z after x y z */
   points?: number[];
+  /**
+   * curve: it lies on a face of the model (a cosmetic thread on a hole's wall or on a shaft), so it is drawn like
+   * an edge of the part: hidden where the part is in front of it, instead of over everything
+   */
+  onSurface?: boolean;
 }
 
 export interface RegenResult {

@@ -18,7 +18,13 @@ import type { GeomRef } from "../../mechanical/api";
 import { IDENTITY, instancesOf, isInstance, isMate, matesOf, type InstanceItem, type InstanceSource, type MateConnector, type MateItem, type Transform } from "./format";
 
 export interface GroupItem extends Item { type: "group"; name: string; order: string; collapsed?: boolean }
-export interface ConnectorItem extends Item { type: "connector"; name: string; order: string; instance: string; ref: GeomRef; flip?: boolean; offset?: number[]; rotation?: number }
+export interface ConnectorItem extends Item {
+  type: "connector"; name: string; order: string; instance: string; ref: GeomRef; flip?: boolean; offset?: number[]; rotation?: number;
+  /** the origin is half-way between `ref` and this geometry of the same instance */
+  between?: GeomRef;
+  /** realign: the main axis runs along this geometry's axis; the second axis points along (or towards) this one's */
+  primary?: GeomRef; secondary?: GeomRef;
+}
 export interface PositionItem extends Item { type: "position"; name: string; order: string; transforms: { [instance: string]: number[] } }
 
 export const isGroup = (i: Item | undefined): i is GroupItem => !!i && i.type === "group";
@@ -196,7 +202,7 @@ export function deleteItems(doc: ItemDoc, ids: readonly string[]): ItemChange[] 
     if (!i || done.has(id)) continue;
     if (isGroup(i)) { out.push(...ungroup(doc, id)); done.add(id); }
     else if (isConnector(i)) { for (const m of matesOf(doc)) if (m.a.connector === id || m.b.connector === id) remove(m); remove(i); }
-    else if (isMate(i) || isPosition(i) || i.type === "relation" || i.type === "pattern" || i.type === "explode" || i.type === "rigid") remove(i);
+    else if (isMate(i) || isPosition(i) || i.type === "relation" || i.type === "pattern" || i.type === "explode" || i.type === "rigid" || i.type === "display" || i.type === "view") remove(i);
   }
   for (const i of doc.items.values()) {
     if (done.has(i.id)) continue;
@@ -217,30 +223,36 @@ export function deleteItems(doc: ItemDoc, ids: readonly string[]): ItemChange[] 
 }
 
 // ---------------------------------------------------------------- explicit connectors and named positions
-export function addConnector(doc: ItemDoc, c: { instance: string; ref: GeomRef; name?: string; flip?: boolean; offset?: number[]; rotation?: number }): { changes: ItemChange[]; item: ConnectorItem } {
+export function addConnector(doc: ItemDoc, c: { instance: string; ref: GeomRef; name?: string; flip?: boolean; offset?: number[]; rotation?: number; between?: GeomRef; primary?: GeomRef; secondary?: GeomRef }): { changes: ItemChange[]; item: ConnectorItem } {
   const all = connectorsOf(doc);
   const item: ConnectorItem = { id: newId(), type: "connector", name: c.name || numberedName(all.map((x) => x.name), "Mate connector"), order: orderBetween(lastOrder(all), null), instance: c.instance, ref: c.ref };
   if (c.flip) item.flip = true;
   if (c.offset && c.offset.some((v) => v)) item.offset = c.offset.slice(0, 3);
   if (c.rotation) item.rotation = c.rotation;
+  if (c.between) item.between = c.between;
+  if (c.primary) item.primary = c.primary;
+  if (c.secondary) item.secondary = c.secondary;
   return { changes: [addedChange(item)], item };
 }
 
 /** Move, turn or flip an explicit connector on its geometry. */
-export function updateConnector(doc: ItemDoc, id: string, patch: { offset?: number[]; rotation?: number; flip?: boolean }): ItemChange[] {
+export function updateConnector(doc: ItemDoc, id: string, patch: { offset?: number[]; rotation?: number; flip?: boolean; between?: GeomRef | null; primary?: GeomRef | null; secondary?: GeomRef | null }): ItemChange[] {
   return modify<ConnectorItem>(doc, id, (c) => {
     const o = { ...c } as ConnectorItem;
     if (patch.offset) { if (patch.offset.some((v) => v)) o.offset = patch.offset.slice(0, 3); else delete o.offset; }
     if (patch.rotation !== undefined) { if (patch.rotation) o.rotation = patch.rotation; else delete o.rotation; }
     if (patch.flip !== undefined) { if (patch.flip) o.flip = true; else delete o.flip; }
+    for (const k of ["between", "primary", "secondary"] as const) if (patch[k] !== undefined) { if (patch[k]) o[k] = patch[k] as GeomRef; else delete o[k]; }
     return o;
   });
 }
 
-export function savePosition(doc: ItemDoc, transforms: ReadonlyMap<string, readonly number[]>, name?: string): { changes: ItemChange[]; item: PositionItem } {
+export function savePosition(doc: ItemDoc, transforms: ReadonlyMap<string, readonly number[]>, name?: string, values?: ReadonlyMap<string, { [key: string]: number }>): { changes: ItemChange[]; item: PositionItem } {
   const all = positionsOf(doc);
   const map: { [id: string]: number[] } = {};
   for (const [id, t] of transforms) map[id] = t.map(clean);
   const item: PositionItem = { id: newId(), type: "position", name: name || numberedName(all.map((x) => x.name), "Position"), order: orderBetween(lastOrder(all), null), transforms: map };
+  // the table of mate values (document/display.ts): what the position is reached by, when it has one
+  if (values && values.size) { const v: { [mate: string]: { [key: string]: number } } = {}; for (const [id, o] of values) { const row: { [key: string]: number } = {}; for (const k of Object.keys(o)) row[k] = Math.round(o[k] * 1e6) / 1e6 || 0; if (Object.keys(row).length) v[id] = row; } if (Object.keys(v).length) (item as JsonObject).values = v; }
   return { changes: [addedChange(item)], item };
 }

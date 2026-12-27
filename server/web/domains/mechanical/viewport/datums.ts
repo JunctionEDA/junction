@@ -94,7 +94,7 @@ export class DatumLayer {
       if (seg.length >= 6) {
         drawn.segments = seg;
         const g = new LineSegmentsGeometry(); g.setPositions(seg);
-        const line = new LineSegments2(g, this.fat(color, 1.5, { dashed: d.kind === "axis", depthTest: d.kind === "plane" }));
+        const line = new LineSegments2(g, this.fat(color, 1.5, { dashed: d.kind === "axis", depthTest: d.kind === "plane" || (d.kind === "curve" && !!d.onSurface) }));
         line.computeLineDistances();
         line.renderOrder = 4;
         sub.add(line);

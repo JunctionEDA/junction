@@ -8,7 +8,7 @@ import type { Frame, GeomRef, Vec2 } from "../core/geometry";
 import { toPlane } from "../core/geometry";
 import { resolveRef } from "../kernel/regen";
 import { defineService } from "../kernel/service";
-import { edgeOnPlane, type SketchCurve2 } from "./_sketch-edges";
+import { edgeOnPlane, silhouetteOnPlane, type SketchCurve2 } from "./_sketch-edges";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -26,6 +26,8 @@ export default defineService({
       let found;
       try { found = resolveRef(ctx.state, ref); } catch (e) { skipped.push({ ref, why: k.describe(e) }); continue; }
       if (found.kind === "vertex") { curves.push({ type: "point", p: flat(k.vertexPoint(found.shape)), from: ref }); continue; }
+      // a cylindrical face: its outline as seen square to the sketch plane
+      if (found.kind === "face") { const r = silhouetteOnPlane(oc, k, found.shape, frame, ref); curves.push(...r.curves); if (r.why) skipped.push({ ref, why: r.why }); continue; }
       if (found.kind !== "edge") { skipped.push({ ref, why: "Pick an edge or a vertex." }); continue; }
       const r = edgeOnPlane(oc, k, found.shape, frame, ref);
       curves.push(...r.curves);

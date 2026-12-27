@@ -13,13 +13,16 @@ import { useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { HistoryDrawer, type HistoryHost, type Viewing } from "../../../platform/history/HistoryDrawer";
 import { projectDocRefs, synchronizeProjectBoards } from "../../pcb/editor/board-textvars";
-import { itemDocAt } from "../../../platform/history/api";
+import { itemDocAt, timeline } from "../../../platform/history/api";
 import { onHostedHistory } from "../../../platform/history/request";
+import { boardLinkOf } from "../board/link";
 import { PART_STUDIO_KIND } from "../document/format";
+import { frozenSocket } from "./frozen-board";
+import { boardsText, projectStateAt } from "./state";
 import { useStudio } from "../ui/hooks";
 import type { PartStudio, StudioState } from "../ui/studio";
 
-export interface HistoryUi { open: boolean; viewing: Viewing | null; loading: boolean }
+export interface HistoryUi { open: boolean; viewing: Viewing | null; loading: boolean; /** which revision of each board the version on screen is built with */ boards?: string }
 const NONE: HistoryUi = { open: false, viewing: null, loading: false };
 export const historyUi = (s: StudioState): HistoryUi => ((s.ui && (s.ui.history as HistoryUi)) || NONE);
 const put = (studio: PartStudio, patch: Partial<HistoryUi>): void => studio.setUi({ history: { ...historyUi(studio.getState()), ...patch } });
@@ -32,16 +35,27 @@ let asked = 0;
 export async function viewPast(studio: PartStudio, at: Viewing | null): Promise<void> {
   mount(studio);
   const mine = ++asked;
-  if (!at) { studio.showPast(null); put(studio, { viewing: null, loading: false }); return; }
-  put(studio, { viewing: at, loading: true });
+  const link = boardLinkOf(studio);
+  if (!at) { if (link) link.freeze(null); studio.showPast(null); put(studio, { viewing: null, loading: false, boards: "" }); return; }
+  put(studio, { viewing: at, loading: true, boards: "" });
   try {
-    const got = await itemDocAt(studio.host.doc.docId, at.seq, PART_STUDIO_KIND);
+    const docId = studio.host.doc.docId;
+    // the boards of its Board features are read as they were then too (state.ts): a version freezes the board
+    const [got, lines] = await Promise.all([itemDocAt(docId, at.seq, PART_STUDIO_KIND), timeline(studio.host.project.projectId).catch(() => null)]);
     if (mine !== asked) return;
+    let boards = "";
+    if (link && lines) {
+      const state = projectStateAt(lines, docId, at);
+      link.freeze(frozenSocket((id) => state.seqOf.get(id)));
+      const used = Array.from(got.doc.items.values()).filter((i) => i.type === "feature" && i.featureType === "board-reference").map((i) => String((i.params as { board?: unknown } | undefined)?.board || "")).filter(Boolean);
+      boards = boardsText(lines, state, Array.from(new Set(used)));
+    }
     studio.showPast(got.doc, at.label);
-    put(studio, { loading: false });
+    put(studio, { loading: false, boards });
   } catch (e) {
     if (mine !== asked) return;
-    studio.showPast(null); put(studio, { viewing: null, loading: false });
+    if (link) link.freeze(null);
+    studio.showPast(null); put(studio, { viewing: null, loading: false, boards: "" });
     studio.host.toast(`That version could not be shown: ${e instanceof Error ? e.message : String(e)}`, 5000);
   }
 }
@@ -80,7 +94,7 @@ function Overlay({ studio, canvasHost }: { studio: PartStudio; canvasHost: HTMLE
       {ui.viewing ? (
         <div className="absolute top-2 left-1/2 -translate-x-1/2 z-[3] flex items-center gap-2 px-2.5 py-1 rounded-sm border border-line bg-panel shadow-panel text-sm pointer-events-auto" style={{ marginLeft: ui.open ? "-10rem" : 0 }} role="status" data-history-banner>
           <span className="w-2 h-2 rounded-full bg-warn flex-none" />
-          <span className="truncate max-w-80">{ui.loading ? "Opening " : "Viewing "}<b>{ui.viewing.label}</b>{past ? " · read-only" : ""}</span>
+          <span className="truncate max-w-80" title={ui.boards ? `Built with ${ui.boards}` : undefined}>{ui.loading ? "Opening " : "Viewing "}<b>{ui.viewing.label}</b>{past ? " · read-only" : ""}</span>
           {!ui.open ? <button type="button" className="btn sm" onClick={() => toggleHistory(studio, true)}>History</button> : null}
           <button type="button" className="btn sm primary" data-history-back onClick={() => { void viewPast(studio, null); }}>Back to current</button>
         </div>
@@ -118,6 +132,7 @@ export function followHistoryRequests(studio: PartStudio): () => void {
 /** Called when the part studio closes. */
 export function disposeHistory(studio: PartStudio): void {
   const m = mounted.get(studio); if (!m) return;
+  boardLinkOf(studio)?.freeze(null);
   mounted.delete(studio);
   m.host.style.right = "0";
   m.root.unmount(); m.el.remove();

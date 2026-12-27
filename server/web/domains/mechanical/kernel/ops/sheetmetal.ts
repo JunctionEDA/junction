@@ -62,15 +62,33 @@ export interface SMBend {
   /** inside radius */
   radius: number;
   k: number;
+  /**
+   * What other features cut out of the bend itself (a hole or a slot that crosses it): the material removed, as
+   * a solid in wall a's coordinates (cut from the body again every time it is built), and its outline unrolled
+   * onto the bend's strip of the flat pattern (x along the bend's side frame, y from 0 to the allowance).
+   */
+  voids?: { solid: Shape; flat: Vec2[][] }[];
 }
+/**
+ * A rolled wall that is not a bend between flat walls: a cone (or a cylinder, when both radii are equal) rolled
+ * through `sweep` degrees about the z axis of `place`.  Radii are inside radii, at z = 0 and at z = height.
+ * It unrolls exactly: a cone to a sector of a ring, a cylinder to a rectangle, both at the neutral radius.
+ */
+export interface SMRoll { id: string; place: Mat; r0: number; r1: number; height: number; sweep: number; k: number }
 export interface SMForm { id: string; wall: string; at: Vec2; /** degrees, in the wall's plane */ turn: number; up: boolean; type: "dimple" | "louver"; size: number; width: number; height: number }
 export interface SMModel {
   id: string; name: string;
   thickness: number; radius: number; k: number; gap: number;
   relief: { type: "rectangle" | "obround" | "tear"; width: number; depth: number };
   /** what Corner uses when it is not told otherwise */
-  corner: { type: "rectangle" | "round" | "closed"; size: number };
+  corner: { type: "rectangle" | "round" | "closed" | "none"; size: number };
   walls: SMWall[]; bends: SMBend[]; forms: SMForm[];
+  /** rolled cones and cylinders, each a piece of its own (its body is `bodies[<roll id>]`) */
+  rolls?: SMRoll[];
+  /** K-factor by bend radius ÷ thickness, when the model takes it from a material's table: the first row whose `upTo` is not below the ratio */
+  kTable?: { upTo: number; k: number }[];
+  /** the material the table is for, as the bend table and the DXF say it */
+  material?: string;
   /** the place of one wall of each connected piece: wall id → its plane in the model */
   roots: { [wall: string]: Mat };
   /** root wall → the body built from that piece, and the shape that was built (to see what others did to it since) */
@@ -89,6 +107,18 @@ export type SMStore = { [model: string]: SMModel };
 
 export const wallOf = (m: SMModel, id: string): SMWall => { const w = m.walls.find((x) => x.id === id); if (!w) throw new FeatureError("A wall of the sheet metal model is missing."); return w; };
 export const withWall = (m: SMModel, w: SMWall): SMModel => ({ ...m, walls: m.walls.map((x) => (x.id === w.id ? w : x)) });
+/** The K-factor a bend of this model gets when it is not given one of its own: from the material's table, or the model's. */
+export function kAt(m: SMModel, radius: number): number {
+  if (m.kTable && m.kTable.length) { const ratio = radius / m.thickness; return (m.kTable.find((r) => ratio <= r.upTo + 1e-9) || m.kTable[m.kTable.length - 1]).k; }
+  return m.k;
+}
+/** The K-factor that gives a 90° bend of this radius the allowance, or the deduction, a person measured. */
+export function kFrom(what: "allowance" | "deduction", value: number, radius: number, thickness: number, angle = 90): number {
+  const a = rad(angle), ba = what === "allowance" ? value : 2 * (radius + thickness) * Math.tan(a / 2) - value;
+  return (ba / a - radius) / thickness;
+}
+/** How much shorter the flat is than the two outside lengths added up: the bend deduction. */
+export const deduction = (m: SMModel, b: SMBend): number => 2 * (b.radius + m.thickness) * Math.tan(rad(Math.min(Math.abs(b.angle), 179)) / 2) - allowance(m, b);
 /** The length of a bend's developed arc: what it measures in the flat pattern. */
 export const allowance = (m: SMModel, b: SMBend): number => Math.abs(rad(b.angle)) * (b.radius + b.k * m.thickness);
 /** How far the outside faces of two walls joined at `angle` reach past where the bend starts (the outside setback). */
@@ -264,7 +294,7 @@ function wallSolid(k: Kernel, m: SMModel, w: SMWall, W: Mat, keep: Keep): NamedS
   return out;
 }
 
-function bendSolid(k: Kernel, m: SMModel, b: SMBend, WA: Mat, keep: Keep): NamedShape[] & { shape?: Shape } {
+export function bendSolid(k: Kernel, m: SMModel, b: SMBend, WA: Mat, keep: Keep): NamedShape[] & { shape?: Shape } {
   const oc = k.oc as Any, t = m.thickness;
   const A = sideFrame(b.a), W = mmul(WA, A.m), zc = axisZ(m, b);
   const profile = polyFace(k, [[0, 0, 0], [A.L, 0, 0], [A.L, 0, t], [0, 0, t]].map((p) => mpt(W, p as Vec3)), keep);
@@ -338,6 +368,15 @@ export function buildPieces(k: Kernel, m: SMModel, keep: Keep): Map<string, Name
       const res = k.boolean("fuse", acc, { shape: parts[i].shape!, faces: parts[i] }, m.id, keep);
       acc = { shape: res.shape, faces: k.namedFaces(res.shape, res.names, m.id) };
     }
+    // what was cut out of a bend itself is cut out again (it is in no wall, so nothing else would bring it back)
+    for (const b of m.bends) {
+      if (root.get(b.a.wall) !== r || !b.voids) continue;
+      for (const v of b.voids) {
+        const tool = xform(k, v.solid, mat.get(b.a.wall)!, keep);
+        const res = k.boolean("cut", acc, { shape: tool, faces: k.namedFaces(tool, () => `${m.id}:${b.id}:cut`, m.id) }, m.id, keep);
+        acc = { shape: res.shape, faces: k.namedFaces(res.shape, res.names, m.id) };
+      }
+    }
     for (const f of m.forms) {
       if (root.get(f.wall) !== r) continue;
       const tools = formTools(k, m, f, mat.get(f.wall)!, keep);
@@ -352,7 +391,47 @@ export function buildPieces(k: Kernel, m: SMModel, keep: Keep): Map<string, Name
     for (const f of acc.faces) index.add(f.shape, f.name);
     out.set(r, { shape: solids.length === 1 ? solids[0] : acc.shape, names: (f) => index.get(f) ?? null });
   }
+  for (const roll of m.rolls || []) out.set(roll.id, rollSolid(k, m, roll, keep));
   return out;
+}
+
+/** The half-angle of a roll's cone (0 for a cylinder), and the slant length of its wall. */
+export function rollShape(roll: SMRoll): { alpha: number; slant: number } {
+  const alpha = Math.atan2(roll.r1 - roll.r0, roll.height);
+  return { alpha, slant: Math.hypot(roll.r1 - roll.r0, roll.height) };
+}
+/** A rolled cone or cylinder: its wall's section (square to the surface at both ends) turned about the axis. */
+function rollSolid(k: Kernel, m: SMModel, roll: SMRoll, keep: Keep): NamedResult {
+  const oc = k.oc as Any, t = m.thickness, { alpha } = rollShape(roll);
+  const n: Vec3 = [Math.cos(alpha), 0, -Math.sin(alpha)];
+  const P0: Vec3 = [roll.r0, 0, 0], P1: Vec3 = [roll.r1, 0, roll.height];
+  const quad = [P0, [P0[0] + n[0] * t, 0, P0[2] + n[2] * t], [P1[0] + n[0] * t, 0, P1[2] + n[2] * t], P1].map((p) => mpt(roll.place, p as Vec3));
+  const profile = polyFace(k, quad, keep);
+  const o = k.pnt(mpt(roll.place, [0, 0, 0])), d = k.dir(mvec(roll.place, [0, 0, 1])), ax = new oc.gp_Ax1(o, d);
+  const rev = keep(new oc.BRepPrimAPI_MakeRevol(profile, ax, rad(roll.sweep), true));
+  ax.delete(); d.delete(); o.delete();
+  rev.Build();
+  if (!rev.IsDone()) throw new FeatureError("The rolled wall could not be built.");
+  const shape: Shape = keep(rev.Shape()), first = keep(rev.FirstShape()), last = keep(rev.LastShape());
+  const pre = `${m.id}:${roll.id}`, inv = minv(roll.place);
+  const faces = k.sub(shape, "face"), names: (string | null)[] = faces.map((f) => {
+    if (f.IsSame(first)) return `${pre}:seam-start`;
+    if (f.IsSame(last)) return `${pre}:seam-end`;
+    // a rim face has every corner at one end of the wall: at the same distance along its slant
+    const s0 = roll.r0 * Math.sin(alpha), len = rollShape(roll).slant, tol = 1e-4 * Math.max(1, len);
+    const along = k.sub(f, "vertex").map((v) => { const q = mpt(inv, k.vertexPoint(v)); return q[2] * Math.cos(alpha) + Math.hypot(q[0], q[1]) * Math.sin(alpha) - s0; });
+    if (along.length && along.every((a) => Math.abs(a) < tol)) return `${pre}:bottom`;
+    if (along.length && along.every((a) => Math.abs(a - len) < tol)) return `${pre}:top`;
+    return null;
+  });
+  // of the two walls left, the inside one is the nearer to the axis
+  const rest = faces.map((f, i) => ({ f, i })).filter((x) => names[x.i] === null).map((x) => { const c = mpt(inv, k.centre(x.f, "face")); return { ...x, r: Math.hypot(c[0], c[1]) - c[2] * Math.tan(alpha) }; }).sort((a, b) => a.r - b.r);
+  rest.forEach((x, j) => { names[x.i] = j === 0 ? `${pre}:in` : `${pre}:out`; });
+  k.settleNames(faces, names, `${pre}:edge`, "face");
+  const index = new ShapeIndex<string>(k);
+  faces.forEach((f, i) => index.add(f, names[i]!));
+  const solids = k.solids(shape);
+  return { shape: solids.length === 1 ? solids[0] : shape, names: (f) => index.get(f) ?? null };
 }
 
 // ------------------------------------------------------------------ the store, and a feature's way in and out
@@ -362,7 +441,7 @@ export const storeOf = (ctx: EvalContext): SMStore => ctx.extra<SMStore>(EXTRA) 
 export function commit(ctx: EvalContext, model: SMModel): SMModel {
   const pieces = buildPieces(ctx.k, model, ctx.own);
   const bodies: SMModel["bodies"] = {}, built: SMModel["built"] = {};
-  const roots = Object.keys(model.roots);
+  const roots = [...Object.keys(model.roots), ...(model.rolls || []).map((r) => r.id)];
   for (const [wall, id] of Object.entries(model.bodies)) if (!pieces.has(wall)) { const gone = ctx.body(id); if (gone) ctx.removeBody(gone); }
   roots.forEach((r, i) => {
     const piece = pieces.get(r);
@@ -414,18 +493,84 @@ export function absorb(k: Kernel, m: SMModel, shapeOf: (body: string) => Shape |
     for (const w of m.walls) {
       if (root.get(w.id) !== rootWall) continue;
       const local = xform(k, removed, minv(mat.get(w.id)!), keep);
-      const mid = xform(k, w.face, mtrans(0, 0, m.thickness / 2), keep);
-      const hit = bool(k, "common", mid, local, keep);
-      const hits = k.sub(hit, "face");
+      // what is gone through the whole sheet: gone just inside the bottom face and just inside the top face (a
+      // pocket, or a countersink's cone, is not: the wall has no way to hold it)
+      const e = m.thickness * 0.02;
+      const low = bool(k, "common", xform(k, w.face, mtrans(0, 0, e), keep), local, keep);
+      if (!k.sub(low, "face").length) continue;
+      const high = bool(k, "common", xform(k, w.face, mtrans(0, 0, m.thickness - e), keep), local, keep);
+      if (!k.sub(high, "face").length) continue;
+      const tool = bool(k, "common", xform(k, low, mtrans(0, 0, -e), keep), xform(k, high, mtrans(0, 0, e - m.thickness), keep), keep);
+      const hits = k.sub(tool, "face");
       if (!hits.length) continue;
       for (const f of hits) taken += area(k, f) * m.thickness;
-      const tool = xform(k, hit, mtrans(0, 0, -m.thickness / 2), keep);
       out = withWall(out, { id: w.id, face: oneFace(k, bool(k, "cut", w.face, tool, keep)) });
     }
-    // what was cut away but lies in no wall (in a bend, or not through the sheet) is not carried either
-    if (gone - taken > Math.max(0.01, gone * 0.02)) pending.push(`Part of what another feature cut from ${m.name} (${Math.round((gone - taken) * 10) / 10} of ${Math.round(gone * 10) / 10} mm³) lies in a bend or does not go through the sheet: that part is not carried into the sheet metal part and comes back from this feature on. Cut walls only, or turn the bend into a rip first.`);
+    // what was cut out of a bend is kept with the bend: the material itself (cut again at every build) and its
+    // outline unrolled onto the bend's strip of the flat pattern
+    if (gone - taken > Math.max(0.01, gone * 0.02)) for (const b0 of m.bends) {
+      if (root.get(b0.a.wall) !== rootWall) continue;
+      const b = out.bends.find((x) => x.id === b0.id)!;
+      const WA = mat.get(b.a.wall)!, solid = bendSolid(k, m, b, WA, keep).shape!;
+      const hit = bool(k, "common", solid, removed, keep);
+      const v = k.solids(hit).length ? k.volume(hit) : 0;
+      if (v < 1e-6) continue;
+      const local = xform(k, hit, minv(WA), keep);
+      const flat = unrollOnBend(k, m, b, xform(k, removed, minv(WA), keep), keep);
+      taken += v;
+      out = { ...out, bends: out.bends.map((x) => (x.id === b.id ? { ...x, voids: [...(x.voids || []), { solid: local, flat }] } : x)) };
+    }
+    // what was cut away but lies in no wall and no bend (it does not go through the sheet) is not carried
+    if (gone - taken > Math.max(0.01, gone * 0.02)) pending.push(`Part of what another feature cut from ${m.name} (${Math.round((gone - taken) * 10) / 10} of ${Math.round(gone * 10) / 10} mm³) does not go through the sheet${(m.rolls || []).length ? " or is in a rolled wall made by Roll" : ""}: that part is not carried into the sheet metal part and comes back from this feature on. Cut through the sheet, or make the cut after Finish sheet metal model.`);
   }
   return pending.length ? { ...out, pending: [...(m.pending || []), ...pending] } : out;
+}
+
+/**
+ * Where a solid (in wall a's coordinates) crosses a bend, unrolled: the outlines of what it takes out of the
+ * bend's neutral surface, as polygons on the bend's strip of the flat pattern (x along the side frame, y the
+ * developed distance from the bend's start).  Curved outlines are followed through points along them.
+ */
+export function unrollOnBend(k: Kernel, m: SMModel, b: SMBend, solid: Shape, keep: Keep): Vec2[][] {
+  const oc = k.oc as Any, t = m.thickness, A = sideFrame(b.a), up = b.angle >= 0, zc = axisZ(m, b);
+  const zn = up ? t * (1 - b.k) : t * b.k, rho = b.radius + b.k * t;
+  const p0 = k.pnt(mpt(A.m, [0, 0, zn])), p1 = k.pnt(mpt(A.m, [A.L, 0, zn]));
+  const me = new oc.BRepBuilderAPI_MakeEdge(p0, p1), edge = keep(me.Edge());
+  const o = k.pnt(mpt(A.m, [0, 0, zc])), d = k.dir(mvec(A.m, [up ? 1 : -1, 0, 0])), ax = new oc.gp_Ax1(o, d);
+  const rev = keep(new oc.BRepPrimAPI_MakeRevol(edge, ax, Math.abs(rad(b.angle)), true));
+  for (const x of [ax, d, o, me, p1, p0]) x.delete();
+  rev.Build();
+  if (!rev.IsDone()) return [];
+  const patch = keep(rev.Shape());
+  const inv = minv(A.m), out: Vec2[][] = [];
+  const dev = (p: Vec3): Vec2 => { const q = mpt(inv, p); const phi = Math.atan2(q[1], up ? zc - q[2] : q[2] - zc); return [q[0], Math.max(0, phi) * rho]; };
+  for (const f of k.sub(bool(k, "common", patch, solid, keep), "face")) {
+    const outer = keep(oc.BRepTools.OuterWire(oc.TopoDS.Face(f)));
+    // the wire's edges, each as points along it, then joined end to end into one loop
+    const runs: Vec2[][] = [];
+    for (const e of k.sub(outer, "edge")) {
+      const ad = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(e));
+      try {
+        const u0 = ad.FirstParameter(), u1 = ad.LastParameter();
+        // a straight edge on a cylinder runs along it and stays straight; anything else (an arc, an ellipse) is followed
+        const N = ad.GetType() === oc.GeomAbs_CurveType.GeomAbs_Line ? 1 : 72, run: Vec2[] = [];
+        for (let i = 0; i <= N; i++) { const q = ad.Value(u0 + ((u1 - u0) * i) / N); run.push(dev(k.xyz(q))); q.delete(); }
+        runs.push(run);
+      } finally { ad.delete(); }
+    }
+    const pts: Vec2[] = runs.length ? runs.shift()!.slice() : [];
+    const gap = (p: Vec2, q: Vec2): number => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    while (runs.length) {
+      const tail = pts[pts.length - 1];
+      let best = 0, flip = false, least = Infinity;
+      runs.forEach((r, i) => { const g0 = gap(r[0], tail), g1 = gap(r[r.length - 1], tail); if (g0 < least) { least = g0; best = i; flip = false; } if (g1 < least) { least = g1; best = i; flip = true; } });
+      const r = runs.splice(best, 1)[0];
+      pts.push(...(flip ? r.reverse() : r).slice(1));
+    }
+    if (pts.length > 3 && gap(pts[0], pts[pts.length - 1]) < 1e-6) pts.pop();
+    if (pts.length >= 3) out.push(pts);
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ what a pick in the model means

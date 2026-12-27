@@ -1017,3 +1017,67 @@ test("undoing an accepted MCAD proposal puts the exchange baseline back, and red
   const bare = {}; U.restoreExchange(bare, { sequence: 2 });
   assert.deepEqual(bare, { junction: { mcad_exchange: { sequence: 2 } } });
 });
+
+// ---------------------------------------------------------------- one change_id, more than one document
+
+test("undo by change_id reaches what a change wrote outside its own document: a project variable, a part's properties, a new part studio", async () => {
+  const PL = load("domains/assembly/services/partslist.ts");
+  // a document as the host holds it open: read, and committed to
+  const open = (doc) => ({ commits: 0, doc: async () => doc, async commit(changes) { this.commits++; I.applyChanges(doc, changes); } });
+  // 1. a project variable set by cad_edit_features: the change goes to the project's own document, its inverse into the record
+  const project = I.newItemDoc("project", [{ id: "pvar:1", type: "project-variable", name: "wall", expr: "2 mm", order: "A" }]);
+  const studio = emptyDoc();
+  const plan = M.planEdits(studio, K.FEATURES, [{ op: "set_variable", name: "wall", value: "3 mm", project: true }, { op: "set_variable", name: "lip", value: "wall / 2", project: true }], { projectItems: Array.from(project.items.values()) });
+  assert.deepEqual(plan.problems, []); assert.equal(plan.changes.length, 0, "nothing of the part studio changes"); assert.equal(plan.project.length, 2);
+  const stored = M.applyRecorded(project, plan.project);
+  I.applyChanges(project, stored.applied);
+  const names = () => Array.from(project.items.values()).filter((i) => i.type === "project-variable").map((i) => `${i.name}=${i.expr}`).sort();
+  assert.deepEqual(names(), ["lip=wall / 2", "wall=3 mm"]);
+  const record = { domain: "mechanical", inverse: plan.inverse, also: [{ docId: "shell", inverse: stored.inverse }] };
+  const target = open(project);
+  const undone = await M.undoAlso(record.also, async (id) => (id === "shell" ? target : null));
+  assert.deepEqual(names(), ["wall=2 mm"], "undo takes the project's variables back");
+  assert.equal(undone.changes, 2); assert.deepEqual(undone.missing, []); assert.equal(target.commits, 1);
+  // … and what it hands back is the redo
+  const redone = await M.undoAlso(undone.swap, async () => target);
+  assert.deepEqual(names(), ["lip=wall / 2", "wall=3 mm"]);
+  await M.undoAlso(redone.swap, async () => target);
+  assert.deepEqual(names(), ["wall=2 mm"]);
+  // a document that is gone is said, not thrown, and the others are still undone
+  const partial = await M.undoAlso([{ docId: "gone", inverse: [] }, ...redone.swap.map((x) => ({ ...x, inverse: [] }))], async (id) => (id === "gone" ? null : target));
+  assert.deepEqual(partial.missing, ["gone"]); assert.equal(partial.swap.length, 1);
+
+  // 2. a part's properties set through the assembly: they are the part studio's, and the assembly's change_id takes them back
+  const lid = emptyDoc(), asm = I.parseItemDoc(AF.newAssemblyText(), AF.ASSEMBLY_KIND);
+  await build(apply(lid, M.planEdits(lid, K.FEATURES, BLOCK)));
+  const b = await build(lid), body = b.bodies[0];
+  const geo = { pieces: (source) => ({ status: "ready", pieces: [{ id: body.id, name: body.name, mesh: body.mesh, local: null }] }), studio: (docId) => (docId === "dLid" ? lid : null) };
+  const ctx = (inserts = new Map()) => ({ defs: MATES, geo, inserts });
+  const put = A.planAssemblyEdits(asm, [{ op: "insert", part: "Lid" }], ctx(new Map([[0, { offers: [{ source: { kind: "part", docId: "dLid", body: body.id }, name: "Lid" }] }]])));
+  assert.deepEqual(put.problems, []); I.applyChanges(asm, put.changes);
+  const props = A.planAssemblyEdits(asm, [{ op: "properties", instance: "Lid", part_number: "JN-7", revision: "B" }], ctx());
+  assert.deepEqual(props.problems, []); assert.equal(props.changes.length, 0);
+  const also = [];
+  for (const [docId, cs] of props.studioChanges) { const r = M.applyRecorded(lid, cs); I.applyChanges(lid, r.applied); also.push({ docId, inverse: r.inverse }); }
+  assert.deepEqual(PL.partPropertiesOf(lid)[body.id], { partNumber: "JN-7", revision: "B" });
+  assert.equal(also.length, 1, "the record is kept although nothing of the assembly changed");
+  const back = await M.undoAlso(also, async (id) => (id === "dLid" ? open(lid) : null));
+  assert.deepEqual(PL.partPropertiesOf(lid)[body.id] || {}, {}, "the properties are as they were");
+  await M.undoAlso(back.swap, async () => open(lid));
+  assert.equal(PL.partPropertiesOf(lid)[body.id].partNumber, "JN-7");
+
+  // 3. a part studio a call made (enclosure_from_board): undo puts it in the trash, redo brings that batch back
+  const trash = new Map(), docs = new Set(["board-enclosure.jpart"]);
+  const io = { trash: async (paths) => { for (const x of paths) docs.delete(x); trash.set("b1", paths); return "b1"; }, restore: async (batch, paths) => { for (const x of paths) docs.add(x); trash.delete(batch); } };
+  const gone = await M.undoDocuments({ domain: "mechanical", inverse: [], created: ["board-enclosure.jpart"] }, io);
+  assert.equal(docs.size, 0); assert.deepEqual(gone.swap, { trashed: { batch: "b1", paths: ["board-enclosure.jpart"] } }); assert.match(gone.said, /trash/);
+  const again = await M.undoDocuments(gone.swap, io);
+  assert.deepEqual(Array.from(docs), ["board-enclosure.jpart"]); assert.deepEqual(again.swap, { created: ["board-enclosure.jpart"] });
+  assert.equal(await M.undoDocuments({ domain: "mechanical", inverse: [] }, io), null, "an ordinary record is not a document's");
+  // the hosts leave and take these records
+  const read = (d) => fs.readFileSync(path.join(server, "web", "domains", d, "mcp", "host.ts"), "utf8");
+  assert.match(read("mechanical"), /also\.length \? \{ also \}/); assert.match(read("mechanical"), /undoDocuments\(rec\.undo/);
+  assert.match(read("assembly"), /undo: \{ domain: "assembly", inverse: plan\.inverse, \.\.\.\(also\.length/);
+  assert.match(read("pcb"), /created: \[made\.path\]/);
+});
+

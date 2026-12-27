@@ -35,8 +35,9 @@ export default defineFeature<CircularPatternParams>({
     const n = countOf(ctx, p.count, "count");
     if (!Number.isFinite(p.angle) || p.angle === 0) throw ctx.fail("The angle must be a number other than zero.");
     const axis = axisOf(ctx, p.axis, "axis");
+    // an angle of a whole turn or more is a whole turn, shared evenly (720° with 4 copies steps 90°, not 180°)
     const full = Math.abs(Math.abs(p.angle) - 360) < 1e-9 || Math.abs(p.angle) > 360;
-    const step = (p.equal ? (full ? p.angle / n : n > 1 ? p.angle / (n - 1) : 0) : p.angle) * (p.flip ? -1 : 1) * (Math.PI / 180);
+    const step = (p.equal ? (full ? (Math.sign(p.angle) * 360) / n : n > 1 ? p.angle / (n - 1) : 0) : p.angle) * (p.flip ? -1 : 1) * (Math.PI / 180);
     const skip = skipKeys(p.skip);
     const instances: Instance[] = [];
     for (let i = 1; i < n; i++) {

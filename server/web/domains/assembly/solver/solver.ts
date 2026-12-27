@@ -75,6 +75,9 @@ function evaluate(s: MateSolve, params: JsonObject, a: MateFrame, b: MateFrame, 
         const angle = v.unit === "deg", k = angle ? Math.PI / 180 : 1;
         const lo = params[v.key + "Min"], hi = params[v.key + "Max"];
         if (typeof lo !== "number" && typeof hi !== "number") { out.push(0); continue; }
+        // limits wider than a turn (model/problem.ts sets `_turns`): the angle is the one nearest where the mate stood, counted through turns
+        const base = angle && params._turns && typeof params._turns === "object" ? (params._turns as { [key: string]: unknown })[v.key] : undefined;
+        if (typeof base === "number") { const raw = v.measure(a, b), full = raw + 2 * Math.PI * Math.round((base - raw) / (2 * Math.PI)); out.push(outside(full, num(lo, -Infinity) * k, num(hi, Infinity) * k, false) * reach); continue; }
         out.push(outside(v.measure(a, b), num(lo, -Infinity) * k, num(hi, Infinity) * k, angle) * (angle ? reach : 1));
       }
     }

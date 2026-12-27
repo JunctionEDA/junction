@@ -67,6 +67,8 @@ export default defineFeature<BoardReferenceParams>({
     ctx.addBody(built.board.shape, built.board.names, { suffix: "board", name: ctx.feature.name, reference: true });
     if (built.parts) ctx.addBody(built.parts.shape, built.parts.names, { suffix: "parts", name: `${ctx.feature.name} parts`, reference: true });
     builtFrames.set(ctx.feature.id, { frame, thickness: snap.thickness });
+    // the Board features of the model so far, for features that work on "every board" (board-fit.ts)
+    ctx.setExtra("board-features", [...(ctx.extra<string[]>("board-features") || []).filter((x) => x !== ctx.feature.id), ctx.feature.id]);
     const notes: string[] = [];
     if (snap.fallback) notes.push("The board has no closed outline on Edge.Cuts; a box around its contents stands in.");
     else if (snap.open) notes.push(`${snap.open} Edge.Cuts ${snap.open === 1 ? "piece is" : "pieces are"} on no closed loop and ${snap.open === 1 ? "was" : "were"} left out.`);

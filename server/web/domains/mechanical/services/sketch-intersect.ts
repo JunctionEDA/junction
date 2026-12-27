@@ -7,7 +7,7 @@
 import type { Frame, GeomRef } from "../core/geometry";
 import { resolveRef } from "../kernel/regen";
 import { defineService } from "../kernel/service";
-import { edgeOnPlane, type SketchCurve2 } from "./_sketch-edges";
+import { planeCut, type SketchCurve2 } from "./_sketch-edges";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -17,32 +17,24 @@ export default defineService({
     const a = args as unknown as { refs?: GeomRef[]; bodies?: string[]; frame?: Frame } | null;
     if (!a || !a.frame || (!Array.isArray(a.refs) && !Array.isArray(a.bodies))) throw ctx.fail("Nothing to intersect.");
     const oc = ctx.oc as any, k = ctx.k, frame = a.frame;
-    const plane = new oc.gp_Pln(k.pnt(frame.origin), k.dir(frame.normal));
     const curves: SketchCurve2[] = [], skipped: { ref: GeomRef | string; why: string }[] = [];
+    // (planeCut gives the curves in the order the entities that follow them are numbered by: sketch/follow.ts `part`)
     const cut = (shape: any, from: GeomRef, ref: GeomRef | string) => {
-      const sec = new oc.BRepAlgoAPI_Section(shape, plane, false);
-      try {
-        sec.Approximation(true);
-        sec.Build(new oc.Message_ProgressRange());
-        if (!sec.IsDone()) { skipped.push({ ref, why: "The plane could not be cut through that." }); return; }
-        const edges = k.sub(sec.Shape(), "edge");
-        if (!edges.length) { skipped.push({ ref, why: "The sketch plane does not cut that." }); return; }
-        for (const e of edges) curves.push(...edgeOnPlane(oc, k, e, frame, from).curves);
-      } finally { sec.delete(); }
+      const r = planeCut(oc, k, shape, frame, from);
+      curves.push(...r.curves);
+      if (r.why) skipped.push({ ref, why: r.why });
     };
-    try {
-      for (const ref of a.refs || []) {
-        let found;
-        try { found = resolveRef(ctx.state, ref); } catch (e) { skipped.push({ ref, why: k.describe(e) }); continue; }
-        if (found.kind !== "face") { skipped.push({ ref, why: "Pick a face or a part." }); continue; }
-        cut(found.shape, ref, ref);
-      }
-      for (const id of a.bodies || []) {
-        const body = ctx.state.bodies.find((b) => b.id === id);
-        if (!body) { skipped.push({ ref: id, why: "That part no longer exists." }); continue; }
-        cut(body.shape, { kind: "face", body: id, name: "" }, id);
-      }
-    } finally { plane.delete(); }
+    for (const ref of a.refs || []) {
+      let found;
+      try { found = resolveRef(ctx.state, ref); } catch (e) { skipped.push({ ref, why: k.describe(e) }); continue; }
+      if (found.kind !== "face") { skipped.push({ ref, why: "Pick a face or a part." }); continue; }
+      cut(found.shape, ref, ref);
+    }
+    for (const id of a.bodies || []) {
+      const body = ctx.state.bodies.find((b) => b.id === id);
+      if (!body) { skipped.push({ ref: id, why: "That part no longer exists." }); continue; }
+      cut(body.shape, { kind: "face", body: id, name: "" }, id);
+    }
     return { curves, skipped } as any;
   },
 });

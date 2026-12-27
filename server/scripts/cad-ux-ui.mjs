@@ -492,7 +492,7 @@ try {
   check('F2 renames the selected feature in place', (await rows()).join() === 'Sketch 1,Extrude 1,Soft edges', (await rows()).join());
   // Ctrl and Shift select several
   await page.click('.cad-features [data-feature-type=sketch]');
-  await page.click('.cad-features [data-feature-type=fillet]', { modifiers: ['Control'] });
+  await page.click('.cad-features [data-feature-type=fillet]', { modifiers: ['ControlOrMeta'] });
   check('Ctrl-click selects a second row', (await S(page, () => window.JunctionPartStudio.getState().selectedFeatures.length)) === 2);
   await page.click('.cad-features [data-feature-type=sketch]');
   await page.click('.cad-features [data-feature-type=fillet]', { modifiers: ['Shift'] });

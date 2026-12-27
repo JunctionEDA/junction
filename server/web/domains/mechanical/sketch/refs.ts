@@ -19,6 +19,18 @@
 //   • An entity drawn from the model with the Use tool carries `from: GeomRef` (the edge or vertex it copies)
 //     and is held by a "fix" constraint.  It is a copy: it does not follow the model.
 //   • "fix" pins what it refers to at the coordinates stored in the sketch.
+//   • `projected: true` beside `from` on an entity: it FOLLOWS the model.  The Sketch feature works it out again
+//     from its source on every rebuild (sketch/follow.ts), and the solver holds it fixed with no "fix" constraint.
+//     `via: "intersect" | "silhouette"` says how a face is used (default: an edge or vertex is projected, a face is
+//     cut by the sketch plane); `part` is which of the source's curves this one is.  A "pierce" constraint with
+//     `projected: true` has its place worked out again the same way.
+//   • A whole circle or arc in a "distance" (no `at`) is its edge: the nearest distance to the other circle,
+//     line or point, or the farthest with `mode: "max"`.  `at: "center"` is the centre, as before.
+//   • "arclength" (one arc) is the length along it.  "quadrant" puts a point on a circle or arc level with or
+//     straight above its centre, whichever it is nearer.
+//   • "pattern" keeps copies in step with their originals (sketch/pattern.ts): `kind: "linear"` with `dx`, `dy`
+//     (the step) or `kind: "circular"` with `about` (a point id or "$origin") and `angle` (the step, degrees);
+//     `count`; `map: { point: [its copy in instance 2, 3, …] }` and `curves: { curve: [copies] }`.
 import type { Vec2 } from "../core/geometry";
 import { endsOf, piecesOf, type Piece } from "./curves";
 import type { SketchArc, SketchCircle, SketchConstraint, SketchData, SketchEntity, SketchFreeform, SketchLine, SketchRef } from "./format";
@@ -170,7 +182,14 @@ export function measure(data: SketchData, c: SketchConstraint): number | null {
     if (!a || !b || a.kind !== "line" || b.kind !== "line") return null;
     return (Math.abs(angleFrame(a, b).angle) * 180) / Math.PI;
   }
+  if (c.type === "arclength") {
+    if (!a || a.kind !== "arc") return null;
+    const { a0, a1 } = arcSweep(a.c, a.s, a.en);
+    return a.r * (a1 - a0);
+  }
   if (c.type === "distance") {
+    const rim = a && b ? rimDistance(a, b, c.mode === "max") : null;
+    if (rim) return rim.value;
     if (a && !b && a.kind === "line") return axisDistance(a.a, a.b, c.axis as string | undefined);
     if (!a || !b) return null;
     if (a.kind === "point" && b.kind === "point") return axisDistance(a.p, b.p, c.axis as string | undefined);
@@ -179,6 +198,37 @@ export function measure(data: SketchData, c: SketchConstraint): number | null {
     if (a.kind === "line" && b.kind === "line") return pointLineDistance(b.a, a.a, a.b);
   }
   return null;
+}
+
+type Round = Extract<Resolved, { kind: "circle" | "arc" }>;
+const isRound = (r: Resolved): r is Round => r.kind === "circle" || r.kind === "arc";
+/**
+ * A distance to the edge of a circle or arc (a whole circle in a "distance"): the nearest gap to another
+ * circle, a line or a point, or the farthest reach with `max`.  `ends` are the two points it spans; `form` says
+ * how the value is made of the centre distance D and the radii, for the solver (`nested`: one circle inside
+ * the other, or the point inside the circle).  Null when neither is a circle or arc.
+ */
+export function rimDistance(a: Resolved, b: Resolved, max: boolean): { value: number; ends: [Vec2, Vec2]; nested: boolean; same: boolean } | null {
+  const ra = isRound(a), rb = isRound(b);
+  if (!ra && !rb) return null;
+  const c = (ra ? a : b) as Round, o = ra ? b : a;
+  const dir = (to: Vec2): Vec2 => { const l = dist(c.c, to); return l < 1e-12 ? [1, 0] : [(to[0] - c.c[0]) / l, (to[1] - c.c[1]) / l]; };
+  const on = (k: Round, u: Vec2, s: number): Vec2 => [k.c[0] + u[0] * k.r * s, k.c[1] + u[1] * k.r * s];
+  if (isRound(o)) {
+    const D = dist(c.c, o.c), u = dir(o.c), same = c.e.center === o.e.center;
+    if (max) return { value: D + c.r + o.r, ends: [on(c, u, -1), on(o, u, 1)], nested: false, same };
+    const nested = same || D < Math.abs(c.r - o.r);
+    if (!nested) return { value: D - c.r - o.r, ends: [on(c, u, 1), on(o, u, -1)], nested, same };
+    const s = c.r >= o.r ? 1 : -1;
+    return { value: Math.abs(c.r - o.r) - D, ends: [on(c, u, s), on(o, u, s)], nested, same };
+  }
+  let p: Vec2;
+  if (o.kind === "point") p = o.p;
+  else if (o.kind === "line") { const dx = o.b[0] - o.a[0], dy = o.b[1] - o.a[1], t = ((c.c[0] - o.a[0]) * dx + (c.c[1] - o.a[1]) * dy) / (dx * dx + dy * dy || 1); p = [o.a[0] + dx * t, o.a[1] + dy * t]; }
+  else return null;
+  const D = dist(c.c, p), u = dir(p);
+  if (max) return { value: D + c.r, ends: [on(c, u, -1), p], nested: false, same: false };
+  return { value: Math.abs(D - c.r), ends: [on(c, u, 1), p], nested: D < c.r, same: false };
 }
 
 function axisDistance(a: Vec2, b: Vec2, axis: string | undefined): number {
@@ -201,4 +251,4 @@ export function constraintText(data: SketchData, id: string, c: SketchConstraint
 }
 
 /** True for the constraint types that carry a value and are drawn as dimensions. */
-export const isDimension = (c: SketchConstraint): boolean => c.type === "distance" || c.type === "radius" || c.type === "diameter" || c.type === "angle";
+export const isDimension = (c: SketchConstraint): boolean => c.type === "distance" || c.type === "radius" || c.type === "diameter" || c.type === "angle" || c.type === "arclength";

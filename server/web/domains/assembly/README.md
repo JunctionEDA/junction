@@ -21,6 +21,15 @@ solver/                math.ts (poses), frames.ts (connector frames), linear.ts,
 connectors/infer.ts    implicit mate connectors from a part's tessellation
 model/problem.ts       document + geometry → the solver's input → what to tell a person about each mate
 model/relations.ts     ONE ENTRY PER RELATION (gear, rack and pinion, screw, linear)
+model/flexible.ts      flexible sub-assemblies opened into the parent's problem; Dissolve; Move to new sub-assembly
+model/snap.ts          snap on insert and click-to-place, as numbers        model/mirror.ts   assembly mirror
+model/triad.ts         the manipulator's arithmetic: typed moves, plane handles, Move to origin, Align
+connectors/studio.ts   the mate connectors made in a part studio, offered on the part's instances
+document/display.ts    one person's view (hide, isolate, transparent), display states, named views, exploded views in
+                       steps, named positions as mate values
+services/partslist.ts  structured and flattened parts list, part properties (kept in the part studio), balloons
+services/inertia.ts    volume, area, centre, inertia tensor, principal axes from the tessellation
+mcp/more.ts            the assistant's edits for all of the above
 model/replicate.ts     Replicate: the holes of a part that are like the one a mate is in, which mates of an
                        instance can be replicated, and the copies with their mates (the editor and the assistant share it)
 sources/               where an instance's geometry comes from: part.ts, subassembly.ts, board.ts,
@@ -139,8 +148,49 @@ positions (`position`), folders (`folder`), Replace (`replace`) and saved explod
 `suppress` and `delete` take any of them. `solveAssembly` hands the solver the relations, patterns and groups of the
 document, as the editor does. A conflict names the mates it is with; a drive outside a mate's limits names the
 limits. See "The MCP tools" in the mechanical CONTRACT.md for the rules, and `scripts/cad-mcp-e2e.mjs` for a
-mechanism built with them. Not there yet: explicit connectors as edits, and a saved exploded view in
+mechanism built with them. Flexible sub-assemblies, connectors, snap, mirror, display states, views, part properties and the rest of
+"Structure, reuse and display" are edits too (`mcp/more.ts`). Not there yet: a saved exploded view in
 `cad_render_view` (its `explode` is a number); board and model-file instances are listed but not built.
+
+## Structure, reuse and display (the logic; what the editor still has to wire is listed at the end)
+
+- **Flexible sub-assemblies** (`model/flexible.ts`). An instance of another assembly with `flexible: true` is solved
+  with its parent: `buildProblem(…, extras)` with `extras.flexible` (a `FlexProvider`: the sub-assembly's document
+  and the geometry of its instances, `flexChildOf`) opens it, so its parts are bodies (`<instance>/<id>`), its mates,
+  relations, groups and patterns are the parent's, and what is fixed inside is welded to the instance's own
+  placement. Where its parts stand is kept IN THE PARENT, per instance (`inner`, `innerValues`; `setInner` writes
+  them from a solve); the sub-assembly's document is never written. A parent mate whose `ref.body` is
+  `<id inside>/<piece>` is on that part. `flexibleLocal` gives a piece's place for drawing and analysis. Nested
+  flexible sub-assemblies open the same way. `dissolveSubassembly` and `moveToSubassembly` restructure, keeping
+  placements and re-pointing mates. Toolbar: **Flexible sub-assembly**, **Dissolve sub-assembly**.
+- **Part-studio mate connectors** (`connectors/studio.ts`). A Mate connector feature whose origin is on a body is
+  offered on every instance of that body (its owner); a mate end stores `ref: { kind: "connector", body, name:
+  <feature id> }`; the frame is worked out from the feature's parameters and the tessellation (no kernel), through
+  `Geometry.connector`. A part source's snapshot carries them (`snapshot.connectors`). An assembly's own connector
+  may carry `between`, `primary`, `secondary` (origin between two entities; realign the axes).
+- **Snap and click-to-place** (`model/snap.ts`): `findSnap`, `snapMate`, `snapPlacement`, `snapFrame`, `clickPlacement`.
+- **Mirror** (`model/mirror.ts`): a copy placed by M · T · S, exact for a part that is its own mirror image about a
+  plane of its own (`symmetryPlanes`), reported otherwise. No derived mirrored body is made. Toolbar: **Mirror**.
+- **Patterns**: a linear pattern's second direction (`count2`, `spacing2`, `frames[seed].d2`), and `patternType:
+  "feature"` (the places of a part studio's pattern feature, `featurePatternPlaces`, `featurePatternFrames`).
+- **Parts list** (`services/partslist.ts`): `flattenedBom`, `structuredBom`, `balloons`, `rowOfInstance`,
+  `partsListCsv`; a part's part number, description, vendor, revision, state and "exclude from BOM" are the part
+  studio's (`partPropertiesOf`, `setPartProperties`, stored in its `parts` item's fields), so every assembly sees them.
+  The panel has Structured / Flattened, a Rev column, and a click on a line selects its instances.
+- **Display** (`document/display.ts`): `ViewState` (hidden, transparent, isolated) is one person's and is kept out of
+  the document (`loadView` / `saveView`); `visibility` says how each instance is drawn. `display` items are named
+  display states a person applies; `view` items are named views (camera, section). The document keeps `suppressed`.
+- **Exploded views in steps** (`explodeSteps`, `explodedPlacements(…, upTo)`, `explodeLines`, `setExplodeSteps`) and
+  **named positions as mate values** (`positionValues`, `setPositionValues`, `blendValues`, `sweepValues`).
+- **The manipulator's arithmetic** (`model/triad.ts`): `triadOf`, `moveAlong`, `moveInPlane`, `turnAbout`,
+  `moveToOrigin`, `alignAxis`, `rayOnPlane`, `dragInPlane`, `parseTyped`.
+- **Limits wider than a turn**: a mate whose angle limits pass ±180° or span a turn counts its angle through whole
+  turns from its stored value (`multiTurn`, `unwrapped`; a drag in progress passes `extras.windings`).
+- **Mass properties** (`services/inertia.ts`): `massProperties` (volume, area, mass, centre, inertia tensor about the
+  centre, principal moments and axes; boards' envelopes and sub-assemblies weigh too), `centreOfMassFrame`.
+- **Versions**: `source.version` was never applied; the assistant's next edit removes the field and says so.
+
+Tests: `static/tests/assembly-structure.test.js` (all of the above, on real geometry, with numbers).
 
 ## For tools and panels (interference, bill of materials, …)
 
@@ -278,15 +328,17 @@ The solver runs on the page's thread; it has not needed a worker.
 - **Connectors come from the tessellation**, not the B-rep: planes, cylinders, circles, lines and points are
   recognised; a cone, a sphere or a spline face gives its middle and average normal. Tangent works for a plane
   with a cylinder and for two cylinders only.
-- **Angles are in (−180°, 180°]**: a limit cannot span more than one turn. A relation keeps no phase of its own:
+- **Angles are in (−180°, 180°]** unless a mate's limits are wider than a turn. A relation keeps no phase of its own:
   it holds from where the parts were put, so mesh the teeth, then add it.
 - **Copy in a row** makes plain instances; a pattern's copies follow their seed as one rigid thing with it. A
   pattern has one direction (no second direction, no skipped instances); a copy cannot seed another pattern.
-- **Mirror instances** is not there: a mirrored part needs mirrored geometry, which a placement cannot give.
+- **Mirror** places a copy; a part with a hand (no mirror plane of its own) is placed the same hand and reported: no
+  mirrored body is derived. The copies do not follow their originals.
 - **Replicate** matches round edges and cylindrical faces of the same size on the same part, by one mate: when
   the instance has several that could be replicated the person chooses (Replicate in that mate's menu; `mate` for
   the assistant). The copies are plain instances with plain mates.
-- **A saved exploded view** is one offset per instance: no ordered steps, no explode lines.
+- **A saved exploded view** made in the editor is one offset per instance; steps and lines are in the document and
+  the assistant's edits, not on screen yet.
 - **Section view** is not capped; it cuts the parts and the boards (their materials carry the plane), not what is
   drawn over them: the manipulator, the marks and the clash volumes stay whole. **Mass properties** does not weigh
   boards or sub-assemblies and gives no inertia;
@@ -294,10 +346,13 @@ The solver runs on the page's thread; it has not needed a worker.
 - **Mate limits**: Ball has none (no cone angle); Parallel and Tangent take no offset.
 - **The tree** has no Origin row and no drag of an instance into another assembly; a sub-assembly opens to show its
   parts' names only.
-- **Sub-assemblies are rigid**: their inner freedoms cannot be moved from outside.
+- **Flexible sub-assemblies in the editor**: the solver, the document and the assistant have them; the editor does
+  not pass the provider or draw the inner places yet (see "Structure, reuse and display"). Interference and the
+  bill of materials read a flexible instance's parts where its own document has them. Move to new sub-assembly is
+  the assistant's only (it makes a document).
 - **Freedoms are not counted** for a single connected group of more than 80 moving instances (it still solves).
 - **Replace** keeps the mates' names; a mate whose geometry the new part lacks says so and must be re-picked.
-- **Versions**: `source.version` is carried and ignored; every instance follows its source live.
+- **Versions**: every instance follows its source live; a stored `source.version` is removed by the next edit.
 - **Presence** (who is dragging what) is not drawn. Two people dragging the same instance: the last drop wins.
 - **Each part studio in use costs a worker** while it is being built or was built this session (three kept);
   a project with dozens of studios edited at once has not been profiled.

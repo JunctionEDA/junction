@@ -8,6 +8,11 @@
 //     parameter `$board`, and when an edit of the board changes that data the part studio is regenerated, a
 //     moment after the edits stop, so the features built on the board follow without a rebuild per drag step.
 //
+// An Enclosure from board feature that follows its board is kept here too (enclosure-follow.ts): its board is read
+// like a Board feature's (without a picture of its own), the case is planned again when the board's outline,
+// holes or footprints change, and each fresh plan is written into the feature (not an undo step) with the board
+// change it was planned for, so a version of the part studio holds the case and says which board it fits.
+//
 // `window.JunctionBoardLink` is the open studio's link, for tests and the console (`.stats`, `.boards()`).
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { stableJson } from "../../../shared/itemdoc/itemdoc";
@@ -19,7 +24,8 @@ import { studioExtensions, type PartStudio } from "../ui/studio";
 import { BoardDisplay } from "./display";
 import type { BoardDelta, BoardReader, BoardSnapshotJson, Pt } from "./model";
 import { boardFrame } from "./placement";
-import { BoardSource, type BoardSourceStatus, type BoardTiming } from "./source";
+import { BoardSource, type BoardSourceOptions, type BoardSourceStatus, type BoardTiming } from "./source";
+import { EnclosureFollower, followsBoard } from "./enclosure-follow";
 
 export const BOARD_FEATURE = "board-reference";
 /**
@@ -66,10 +72,22 @@ export class BoardLink {
   private lastFeatures: readonly FeatureItem[] | null = null;
   private lastEditing: unknown = null;
   private lastReports: unknown = null;
+  private storedFor: unknown = null;
   private workerFrames: { [featureId: string]: { frame: Frame; thickness: number } } = {};
+  /** the enclosures that follow a board: their plans (enclosure-follow.ts) */
+  readonly follow: EnclosureFollower;
   readonly stats: LinkStats = { updates: 0, samples: [], regens: 0, lastRegenMs: 0, lastWorkerMs: 0, lastQueueMs: 0, lastRoundtripMs: 0, skipped: 0 };
 
   constructor(readonly studio: PartStudio) {
+    this.follow = new EnclosureFollower({
+      board: (docId) => {
+        const e = this.sources.get(docId); if (!e || !e.source.reader) return null;
+        const doc = this.studio.host.docs.find((d) => d.docId === docId);
+        return { text: () => e.source.text(), seq: e.source.seq, path: doc ? doc.path : undefined };
+      },
+      why: (docId) => { const e = this.sources.get(docId); return e && e.source.status.state === "error" ? e.source.status.text : ""; },
+      changed: (id) => this.planArrived(id),
+    });
     studio.inputFilters.push(this.filter);
     studio.onRegen.push(this.afterRegen);
     const before = studio.view.bodyStyle;
@@ -82,10 +100,24 @@ export class BoardLink {
   close(): void {
     this.closed = true;
     clearTimeout(this.timer); clearTimeout(this.sweepTimer);
+    this.follow.close();
     this.unsubscribe();
     for (const e of this.sources.values()) e.source.close();
     for (const s of this.shown.values()) s.display.dispose();
     this.sources.clear(); this.shown.clear(); this.listeners.clear();
+  }
+
+  /** the socket seams of the boards as they were (history/frozen-board.ts) while an earlier version is on screen; null: live */
+  private frozen: Pick<BoardSourceOptions, "socketUrl" | "fetchTicket" | "WebSocketImpl"> | null = null;
+  /** Read the boards again through `socket` (an earlier version's boards), or live again with null. */
+  freeze(socket: Pick<BoardSourceOptions, "socketUrl" | "fetchTicket" | "WebSocketImpl"> | null): void {
+    if (this.closed || socket === this.frozen) return;
+    this.frozen = socket;
+    for (const e of this.sources.values()) e.source.close();
+    for (const s of this.shown.values()) s.display.dispose();
+    this.sources.clear(); this.shown.clear();
+    this.lastFeatures = null;
+    this.sync();
   }
 
   subscribe = (fn: () => void): (() => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
@@ -100,6 +132,41 @@ export class BoardLink {
       list = s.editing.isNew ? [...list, d] : list.map((f) => (f.id === d.id ? d : f));
     }
     return list.filter((f) => typeof f.params.board === "string" && f.params.board);
+  }
+
+  /** The boards the studio's enclosures follow (the document's features, with the dialog's draft laid over them). */
+  private followedBoards(): string[] {
+    const s = this.studio.getState();
+    let list: FeatureItem[] = s.features;
+    if (s.editing) { const d = s.editing.draft; list = s.editing.isNew ? [...list, d] : list.map((f) => (f.id === d.id ? d : f)); }
+    return EnclosureFollower.boards(list.filter((f) => !f.suppressed));
+  }
+
+  /**
+   * A fresh plan of an enclosure arrived.  It goes into the feature (its recipe and the board change it was planned
+   * for; not an undo step), which rebuilds the model; everybody's page plans the same case, so a second writer
+   * finds it there and sends nothing.  Where the feature cannot be written (a viewer, an open dialog) the model is
+   * just built again with the plan.
+   */
+  private planArrived(id: string): void {
+    if (this.closed) return;
+    this.storePlan(id);
+    this.studio.scheduleRegen();
+    this.tell();
+  }
+
+  /** Write a feature's plan into it when it is not the recipe stored there (or nothing says which board it fits). */
+  private storePlan(id: string): void {
+    const s = this.studio.getState(), doc = this.studio.doc;
+    const f = s.features.find((x) => x.id === id), good = f ? this.follow.planOf(id, f.params) : null;
+    const editing = !!s.editing && s.editing.draft.id === id;
+    if (!good || !f || !doc || !s.canEdit || editing || !followsBoard(f)) return;
+    const same = f.params.bottom === good.bottom && f.params.top === good.top && stableJson({ b: f.params.bodies } as JsonObject) === stableJson({ b: good.bodies } as unknown as JsonObject);
+    if (same && f.params.builtFor) return;
+    this.studio.commit([
+      ...edits.setParamPath(doc, id, ["bodies"], good.bodies as unknown as JsonObject[]), ...edits.setParamPath(doc, id, ["bottom"], good.bottom),
+      ...edits.setParamPath(doc, id, ["top"], good.top), ...edits.setParamPath(doc, id, ["builtFor"], good.builtFor as unknown as JsonObject),
+    ], { undoable: false });
   }
 
   /** What the panel lists. */
@@ -124,11 +191,11 @@ export class BoardLink {
     if (s.features === this.lastFeatures && s.editing === this.lastEditing && s.reports === this.lastReports) return;
     this.lastFeatures = s.features; this.lastEditing = s.editing; this.lastReports = s.reports;
     const features = this.features();
-    const wanted = new Set(features.map((f) => f.params.board as string));
+    const wanted = new Set([...features.map((f) => f.params.board as string), ...this.followedBoards()]);
     for (const docId of wanted) {
       if (this.sources.has(docId)) continue;
       const source = new BoardSource({
-        docId, signedIn: this.studio.host.signedIn,
+        ...(this.frozen || {}), docId, signedIn: this.studio.host.signedIn,
         onChange: (delta, timing) => this.boardChanged(docId, delta, timing),
         onStatus: () => this.tell(),
       });
@@ -154,6 +221,8 @@ export class BoardLink {
       }
       this.place(f, sh, null);
     }
+    // an enclosure whose dialog was just accepted was planned while it was open: its plan goes into it now
+    if (s.features !== this.storedFor && !s.editing) { this.storedFor = s.features; for (const f of s.features) if (followsBoard(f)) this.storePlan(f.id); }
     this.tell();
   }
 
@@ -161,7 +230,7 @@ export class BoardLink {
   private sweep(): void {
     if (this.closed) return;
     const features = this.features();
-    const wanted = new Set(features.map((f) => f.params.board as string)), ids = new Set(features.map((f) => f.id));
+    const wanted = new Set([...features.map((f) => f.params.board as string), ...this.followedBoards()]), ids = new Set(features.map((f) => f.id));
     for (const [docId, e] of Array.from(this.sources)) if (!wanted.has(docId)) { e.source.close(); this.sources.delete(docId); }
     for (const [id, sh] of Array.from(this.shown)) if (!ids.has(id)) { sh.display.dispose(); this.shown.delete(id); }
     this.tell();
@@ -199,6 +268,8 @@ export class BoardLink {
   private boardChanged(docId: string, delta: BoardDelta, timing: BoardTiming): void {
     if (this.closed) return;
     const reader = this.reader(docId); if (!reader) return;
+    // a case is planned again for what it is made from: the outline, the holes, the footprints (not a track)
+    if (delta.all || delta.outline || delta.holes || delta.components.size) this.follow.touch(docId);
     let parts = 0;
     for (const f of this.features()) {
       if (f.params.board !== docId) continue;
@@ -239,6 +310,7 @@ export class BoardLink {
   private settle(): void {
     if (this.closed) return;
     this.pending = false;
+    this.follow.refresh();   // asks for the plans the edits made stale; planArrived follows when one differs
     let changed = false;
     for (const f of this.features()) { const sh = this.shown.get(f.id); if (sh && this.refresh(f, sh)) changed = true; }
     if (changed) { this.waitingRegen = this.pendingSince || performance.now(); this.askedRegen = performance.now(); this.studio.scheduleRegen(); }
@@ -262,7 +334,7 @@ export class BoardLink {
   }
 
   /** The worker's input: each Board feature gets its board as it is now. */
-  private filter = (inputs: FeatureInput[]): FeatureInput[] => { this.sentRegen = performance.now(); return inputs.map(this.withBoard); };
+  private filter = (inputs: FeatureInput[]): FeatureInput[] => { this.sentRegen = performance.now(); return this.follow.filter(inputs.map(this.withBoard)); };
   private withBoard = (f: FeatureInput): FeatureInput => {
     if (f.type !== BOARD_FEATURE || typeof f.params.board !== "string") return f;
     const sh = this.shown.get(f.id); if (!sh) return f;
