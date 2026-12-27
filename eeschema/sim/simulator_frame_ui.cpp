@@ -1024,7 +1024,9 @@ void SIMULATOR_FRAME_UI::InitWorkbook()
         loadFromSchematic = true;
     }
 
-    if( loadFromSchematic && m_simulatorFrame->LoadSimulator( wxEmptyString, 0 ) )
+    // with the options new tabs get, so the first netlist has the estimated models (no "can't find model")
+    if( loadFromSchematic
+        && m_simulatorFrame->LoadSimulator( wxEmptyString, NETLIST_EXPORTER_SPICE::OPTION_SIMULATOR_FLAGS ) )
     {
         wxString schTextSimCommand = circuitModel()->GetSchTextSimCommand();
 

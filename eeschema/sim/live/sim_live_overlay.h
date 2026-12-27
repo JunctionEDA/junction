@@ -46,9 +46,17 @@ public:
         bool             hovered = false;
     };
 
+    /// A net's voltage, drawn at a point of one of its wires.
+    struct TAG
+    {
+        VECTOR2I pos;
+        wxString text;
+    };
+
     SIM_LIVE_OVERLAY();
 
     void SetSegments( std::vector<SEGMENT> aSegments ) { m_segments = std::move( aSegments ); }
+    void SetTags( std::vector<TAG> aTags ) { m_tags = std::move( aTags ); }
     void SetEstimatedOutlines( std::vector<BOX2I> aBoxes ) { m_estimated = std::move( aBoxes ); }
 
     /// The readout lines next to the cursor; empty hides it.
@@ -56,11 +64,23 @@ public:
     {
         m_readoutPos = aPos;
         m_readout = aLines;
+
+        // the stroke font draws a lone "~" as a dash, so "~3.10 V" would read as minus: show "≈"
+        // ("~{" is KiCad's overbar markup in net names and stays)
+        for( wxString& line : m_readout )
+        {
+            for( size_t i = 0; i < line.length(); ++i )
+            {
+                if( line[i] == '~' && ( i + 1 >= line.length() || line[i + 1] != '{' ) )
+                    line[i] = wxUniChar( 0x2248 );
+            }
+        }
     }
 
     void ClearHover()
     {
         m_segments.clear();
+        m_tags.clear();
         m_readout.clear();
     }
 
@@ -82,6 +102,7 @@ public:
 
 private:
     std::vector<SEGMENT> m_segments;
+    std::vector<TAG>     m_tags;
     std::vector<BOX2I>   m_estimated;
     VECTOR2I             m_readoutPos;
     wxArrayString        m_readout;

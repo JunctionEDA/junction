@@ -1227,6 +1227,16 @@ bool TRACE::GetValueAtX( double aX, double* aY ) const
     if( endIdx - startIdx < 2 )
         return false;
 
+    // the last sample has no right neighbour to interpolate with, and a cursor placed on it can
+    // arrive a rounding error past it
+    const double lastX = m_xs[endIdx - 1];
+
+    if( std::abs( aX - lastX ) <= 1e-9 * std::max( 1.0, std::abs( lastX ) ) )
+    {
+        *aY = m_ys[endIdx - 1];
+        return std::isfinite( *aY );
+    }
+
     auto beginIt = m_xs.begin() + startIdx;
     auto endIt = m_xs.begin() + endIdx;
 
@@ -1424,8 +1434,11 @@ void TRACK_CURSOR::Plot( wxDC& aDC, mpWindow& aWindow )
     // each view converts the shared plot-space X with its own margins and scale
     wxCoord mouseX = aWindow.x2p( m_plotX );
 
-    if( mouseX < leftPx || mouseX > rightPx )
+    // the first and last samples sit on the plot's edges, where rounding can land a pixel outside
+    if( mouseX < leftPx - 2 || mouseX > rightPx + 2 )
         return;
+
+    mouseX = std::clamp( mouseX, leftPx, rightPx );
 
     wxColour fg = aWindow.GetForegroundColour();
     wxPen    linePen( fg, 1, wxPENSTYLE_DOT );

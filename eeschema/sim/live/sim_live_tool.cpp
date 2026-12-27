@@ -23,6 +23,7 @@
 
 #include <cmath>
 
+#include <analysis/net_states.h>
 #include <base_units.h>
 #include <gal/graphics_abstraction_layer.h>
 #include <sch_edit_frame.h>
@@ -141,9 +142,9 @@ SIM_LIVE_PANE* SIM_LIVE_TOOL::ensurePane()
                                                       .Layer( 1 )
                                                       .Caption( _( "Simulation" ) )
                                                       .PaneBorder( false )
-                                                      .MinSize( m_frame->FromDIP( wxSize( 480, 140 ) ) )
-                                                      .BestSize( m_frame->FromDIP( wxSize( 900, 260 ) ) )
-                                                      .FloatingSize( m_frame->FromDIP( wxSize( 900, 320 ) ) )
+                                                      .MinSize( m_frame->FromDIP( wxSize( 480, 260 ) ) )
+                                                      .BestSize( m_frame->FromDIP( wxSize( 900, 340 ) ) )
+                                                      .FloatingSize( m_frame->FromDIP( wxSize( 900, 400 ) ) )
                                                       .CloseButton( true )
                                                       .DestroyOnClose( false )
                                                       .Hide() );
@@ -156,6 +157,7 @@ SIM_LIVE_PANE* SIM_LIVE_TOOL::ensurePane()
     m_pane->SetOnResults(
             [this]()
             {
+                m_allIndex = -1;
                 updateEstimatedOutlines();
                 refreshCanvas();
             } );
@@ -216,7 +218,11 @@ int SIM_LIVE_TOOL::Simulate( const TOOL_EVENT& aEvent )
     {
         m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::VOLTAGE_PROBE );
 
+        // the event's own position: the controls' cursor is the previous motion's until it is processed
         VECTOR2I pos = controls->GetCursorPosition( false );
+
+        if( evt->IsMotion() || evt->IsMouseAction() )
+            pos = VECTOR2I( evt->Position() );
 
         if( evt->IsCancelInteractive() || evt->IsActivate() )
         {
@@ -238,6 +244,7 @@ int SIM_LIVE_TOOL::Simulate( const TOOL_EVENT& aEvent )
         else if( evt->IsClick( BUT_LEFT ) )
         {
             onClick( pos, evt->Modifier( MD_ALT ) || evt->Modifier( MD_SHIFT ) );
+            onHover( pos ); // the readout stays where the click was, also where nothing sends motion
         }
         else if( evt->IsClick( BUT_RIGHT ) )
         {
@@ -363,9 +370,21 @@ void SIM_LIVE_TOOL::onHover( const VECTOR2I& aPos )
 
     bool haveResults = m_pane && m_pane->HasEngine() && m_pane->Engine().HasResults();
 
+    std::vector<SIM_LIVE_OVERLAY::TAG> tags;
+    bool                               ac = haveResults && ( m_pane->Engine().GetSimType() == ST_AC
+                                                             || m_pane->Engine().GetSimType() == ST_NOISE );
+
+    // after a run (not AC: magnitudes have no direction) every wire shows its current and every net its voltage
+    if( haveResults && !ac )
+        allNets( segments, tags );
+
+    for( SIM_LIVE_OVERLAY::SEGMENT& s : segments )
+        s.hovered = hit.wire && hit.wire->m_Uuid == s.seg.wire;
+
+    const bool allShown = !segments.empty();
+
     if( !hit.item )
     {
-        m_overlay->ClearHover();
     }
     else if( !haveResults )
     {
@@ -375,7 +394,6 @@ void SIM_LIVE_TOOL::onHover( const VECTOR2I& aPos )
     {
         SIM_LIVE_ENGINE& engine = m_pane->Engine();
         int              index = m_pane->GetCursorIndex();
-        bool             ac = engine.GetSimType() == ST_AC || engine.GetSimType() == ST_NOISE;
         wxString         mag = ac ? wxS( "|" ) : wxString();
         double           value = 0.0;
 
@@ -408,7 +426,8 @@ void SIM_LIVE_TOOL::onHover( const VECTOR2I& aPos )
                                        : wxString( _( "Current in this wire: not known" ) ) );
                 }
 
-                segments.push_back( s );
+                if( !allShown )
+                    segments.push_back( s );
             }
         }
 
@@ -484,6 +503,7 @@ void SIM_LIVE_TOOL::onHover( const VECTOR2I& aPos )
     }
 
     m_overlay->SetSegments( std::move( segments ) );
+    m_overlay->SetTags( std::move( tags ) );
     m_overlay->SetReadout( aPos, lines );
     getView()->Update( m_overlay.get() );
 }
@@ -577,10 +597,71 @@ void SIM_LIVE_TOOL::refreshCanvas()
     if( !m_probing )
         return;
 
-    if( m_hasPos )
-        onHover( m_lastPos );
-    else
-        getView()->Update( m_overlay.get() );
+    // m_lastPos is (0, 0) until the mouse moves: nothing is hovered there, the run's values still show
+    onHover( m_lastPos );
+
+    // a run or a scrub comes from the pane, not a canvas event: nothing else repaints the canvas
+    m_frame->GetCanvas()->Refresh();
+}
+
+
+void SIM_LIVE_TOOL::allNets( std::vector<SIM_LIVE_OVERLAY::SEGMENT>& aSegments,
+                             std::vector<SIM_LIVE_OVERLAY::TAG>&     aTags )
+{
+    SIM_LIVE_ENGINE& engine = m_pane->Engine();
+    SCH_SHEET_PATH&  sheet = m_frame->GetCurrentSheet();
+    int              index = m_pane->GetCursorIndex();
+
+    if( m_allIndex != index || m_allSheet != sheet.Path() )
+    {
+        m_allSegments.clear();
+        m_allTags.clear();
+
+        std::map<wxString, VECTOR2I> nets; // net -> where its voltage goes: its first wire's middle
+
+        for( SCH_ITEM* item : m_frame->GetScreen()->Items().OfType( SCH_LINE_T ) )
+        {
+            SCH_LINE* line = static_cast<SCH_LINE*>( item );
+
+            if( !line->IsWire() )
+                continue;
+
+            if( std::optional<wxString> net = line->GetConnectionName( &sheet ); net && !net->IsEmpty() )
+                nets.emplace( *net, ( line->GetStartPoint() + line->GetEndPoint() ) / 2 );
+        }
+
+        for( const auto& [net, pos] : nets )
+        {
+            // "≈", not "~": on the canvas a tilde reads as a minus sign
+            wxString approx = netHasEstimate( net ) ? wxString( wxS( "\u2248" ) ) : wxString();
+
+            for( const SIM_LIVE_SEGMENT& seg : engine.WireCurrents( sheet, net, index ) )
+            {
+                SIM_LIVE_OVERLAY::SEGMENT s;
+                s.seg = seg;
+
+                if( std::isfinite( seg.current ) )
+                    s.label = approx + SIM_LIVE_ENGINE::FormatValue( std::abs( seg.current ), wxS( "A" ) );
+
+                m_allSegments.push_back( s );
+            }
+
+            double value = 0.0;
+
+            // ground is 0 V by definition: a tag on every ground wire is clutter
+            if( !NET_STATES::IsGroundName( UnescapeString( net ).ToStdString() )
+                && engine.GetValue( SIM_LIVE_ENGINE::NetSignal( net ), index, &value ) )
+            {
+                m_allTags.push_back( { pos, approx + SIM_LIVE_ENGINE::FormatValue( value, wxS( "V" ) ) } );
+            }
+        }
+
+        m_allIndex = index;
+        m_allSheet = sheet.Path();
+    }
+
+    aSegments = m_allSegments;
+    aTags = m_allTags;
 }
 
 

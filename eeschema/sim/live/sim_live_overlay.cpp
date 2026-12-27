@@ -59,6 +59,9 @@ const BOX2I SIM_LIVE_OVERLAY::ViewBBox() const
     for( const BOX2I& b : m_estimated )
         grow( b );
 
+    for( const TAG& t : m_tags )
+        grow( BOX2I( t.pos, VECTOR2I( 0, 0 ) ) );
+
     if( !m_readout.IsEmpty() )
         grow( BOX2I( m_readoutPos, VECTOR2I( 0, 0 ) ) );
 
@@ -187,15 +190,86 @@ void SIM_LIVE_OVERLAY::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
         }
     }
 
-    // The readout: first line in the voltage colour, the rest in the current colour.
+    // Each net's voltage: a small filled tag just above a point of its wire, as the classic OP values
+    if( !m_tags.empty() )
+    {
+        TEXT_ATTRIBUTES attrs;
+        attrs.m_Halign = GR_TEXT_H_ALIGN_CENTER;
+        attrs.m_Valign = GR_TEXT_V_ALIGN_CENTER;
+        attrs.m_Mirrored = gal->IsFlippedX();
+        attrs.m_Size = VECTOR2I( dims.GlyphSize.x * 0.75, dims.GlyphSize.y * 0.75 );
+        attrs.m_StrokeWidth = std::max( 1, KiROUND( dims.StrokeWidth * 0.75 ) );
+
+        for( const TAG& t : m_tags )
+        {
+            VECTOR2I ext = font->StringBoundaryLimits( t.text, attrs.m_Size, attrs.m_StrokeWidth, false, false,
+                                                       KIFONT::METRICS::Default() );
+            VECTOR2D c = VECTOR2D( t.pos ) + VECTOR2D( 0, -( ext.y / 2.0 + 4 * px ) );
+            VECTOR2D half( ext.x / 2.0 + 3 * px, ext.y / 2.0 + 2 * px );
+
+            // the box one step behind the text: at one depth OpenGL may draw either on top
+            gal->SetLayerDepth( gal->GetMinDepth() + 0.1 );
+            gal->SetIsFill( true );
+            gal->SetIsStroke( false );
+            gal->SetFillColor( voltageColour );
+            gal->DrawRectangle( c - half, c + half );
+            gal->SetLayerDepth( gal->GetMinDepth() );
+
+            gal->SetIsFill( false );
+            gal->SetIsStroke( true );
+            gal->SetStrokeColor( KIGFX::PREVIEW::GetShadowColor( voltageColour ) );
+            font->Draw( gal, t.text, c, attrs, KIFONT::METRICS::Default() );
+        }
+    }
+
+    // The readout: a dark panel beside the pointer, as the plot's own readout, kept inside the view
     if( !m_readout.IsEmpty() )
     {
-        VECTOR2D pos = VECTOR2D( m_readoutPos ) + VECTOR2D( 16 * px, 16 * px );
+        TEXT_ATTRIBUTES attrs;
+        attrs.m_Halign = gal->IsFlippedX() ? GR_TEXT_H_ALIGN_RIGHT : GR_TEXT_H_ALIGN_LEFT;
+        attrs.m_Valign = GR_TEXT_V_ALIGN_CENTER;
+        attrs.m_Mirrored = gal->IsFlippedX();
+        attrs.m_Size = dims.GlyphSize;
+        attrs.m_StrokeWidth = dims.StrokeWidth;
+
+        double width = 0;
+
+        for( const wxString& line : m_readout )
+        {
+            VECTOR2I ext = font->StringBoundaryLimits( line, attrs.m_Size, attrs.m_StrokeWidth, false, false,
+                                                       KIFONT::METRICS::Default() );
+            width = std::max( width, (double) ext.x );
+        }
+
+        const double pad = 6 * px;
+        VECTOR2D     size( width + 2 * pad, dims.LinePitch * m_readout.size() + 2 * pad );
+        VECTOR2D     origin = VECTOR2D( m_readoutPos ) + VECTOR2D( 16 * px, 16 * px );
+        BOX2D        view = aView->GetViewport();
+
+        if( origin.x + size.x > view.GetRight() )
+            origin.x = m_readoutPos.x - 16 * px - size.x;
+
+        if( origin.y + size.y > view.GetBottom() )
+            origin.y = std::max( view.GetTop(), view.GetBottom() - size.y );
+
+        gal->SetLayerDepth( gal->GetMinDepth() + 0.1 );
+        gal->SetIsFill( true );
+        gal->SetIsStroke( false );
+        gal->SetFillColor( COLOR4D( 0.11, 0.11, 0.12, 0.94 ) );
+        gal->DrawRectangle( origin, origin + size );
+        gal->SetLayerDepth( gal->GetMinDepth() );
+
+        gal->SetIsFill( false );
+        gal->SetIsStroke( true );
+
+        VECTOR2D pos( gal->IsFlippedX() ? origin.x + size.x - pad : origin.x + pad,
+                      origin.y + pad + dims.LinePitch / 2.0 );
 
         for( size_t i = 0; i < m_readout.size(); ++i )
         {
-            drawText( m_readout[i], pos, i == 0 ? voltageColour : currentColour,
-                      gal->IsFlippedX() ? GR_TEXT_H_ALIGN_RIGHT : GR_TEXT_H_ALIGN_LEFT );
+            // the value line bright, the details a step dimmer
+            gal->SetStrokeColor( i == 0 ? COLOR4D( 1, 1, 1, 1 ) : COLOR4D( 0.80, 0.80, 0.82, 1 ) );
+            font->Draw( gal, m_readout[i], pos, attrs, KIFONT::METRICS::Default() );
             pos.y += dims.LinePitch;
         }
     }

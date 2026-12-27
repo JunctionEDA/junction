@@ -169,6 +169,7 @@ private:
     wxSlider*     m_scrubber = nullptr;
     wxStaticText* m_cursorText = nullptr;
     wxPoint       m_plotDownPos;
+    bool          m_plotCursorStale = false; ///< the plot's X scale is set on its first paint: place it again then
 
     // probes
     wxListCtrl*        m_probeList = nullptr;

@@ -653,6 +653,18 @@ std::vector<SIM_LIVE_NET_STATE> SIM_LIVE_ENGINE::NetStates( const wxString& aNet
         && std::isfinite( v ) )
     {
         in.measured = NET_STATE_FACT( v, "simulation" );
+
+        // a resistor's far end that is no rail still has a simulated voltage
+        for( NET_STATE_RESISTOR& r : in.resistors )
+        {
+            double far = 0.0;
+
+            if( !r.otherV.has() && !in.rails.count( r.otherNet ) && !r.otherNet.empty()
+                && GetValue( NetSignal( wxString::FromUTF8( r.otherNet ) ), aIndex, &far ) && std::isfinite( far ) )
+            {
+                r.otherV = NET_STATE_FACT( far, "simulation" );
+            }
+        }
     }
 
     NET_STATE_RESULT result = NET_STATES::Analyze( in );

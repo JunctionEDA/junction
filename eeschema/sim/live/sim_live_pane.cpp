@@ -132,6 +132,17 @@ constexpr int MAX_AUTO_PROBES = 6;
 constexpr int SWATCH = 16;
 
 
+/// The trace palette is shared with the classic window and empty until one of them fills it, and an empty
+/// palette hands out black: fill it before the first probe picks a colour.
+void ensurePlotColours()
+{
+    SIM_PLOT_COLORS colours;
+
+    if( colours.GetPlotColor( SIM_PLOT_COLORS::COLOR_SET::TRACE ) == wxColour( 0, 0, 0 ) )
+        SIM_PLOT_COLORS::FillDefaultColorList( wxSystemSettings::GetAppearance().IsDark() );
+}
+
+
 wxBitmap makeSwatch( const wxColour& aColour )
 {
     wxBitmap   bmp( SWATCH, SWATCH );
@@ -284,6 +295,7 @@ void SIM_LIVE_PANE::buildPlotArea( wxBoxSizer* aSizer )
     wxBoxSizer* column = new wxBoxSizer( wxVERTICAL );
 
     m_plotHolder = new wxPanel( this, wxID_ANY );
+    m_plotHolder->SetMinSize( wxSize( -1, FromDIP( 180 ) ) ); // room for a readable plot
     m_plotSizer = new wxBoxSizer( wxVERTICAL );
 
     m_plotPlaceholder = new wxStaticText( m_plotHolder, wxID_ANY,
@@ -752,6 +764,10 @@ bool SIM_LIVE_PANE::isLogX() const
 
 double SIM_LIVE_PANE::toPlotX( double aX ) const
 {
+    // the plot's X is in the traces' scaled units (and log for AC): a trace converts exactly
+    if( m_plotTab && !m_plotTab->GetTraces().empty() )
+        return m_plotTab->GetTraces().begin()->second->x2s( aX );
+
     if( !isLogX() )
         return aX;
 
@@ -855,6 +871,13 @@ void SIM_LIVE_PANE::rebuildPlot()
 
     m_plotPlaceholder->Show( !plottable );
 
+    // the spacers that centre the placeholder would take half the room from the plot
+    for( wxSizerItem* item : m_plotSizer->GetChildren() )
+    {
+        if( item->IsSpacer() )
+            item->Show( !plottable );
+    }
+
     if( !plottable )
     {
         m_plotHolder->Layout();
@@ -897,6 +920,8 @@ void SIM_LIVE_PANE::rebuildPlot()
     for( SIM_VIEW* view : m_plotTab->GetViews() )
         view->Fit();
 
+    m_plotCursorStale = true;
+
     m_plotHolder->Layout();
 }
 
@@ -906,6 +931,19 @@ void SIM_LIVE_PANE::bindPlotClicks()
     // A click in the plot (not a zoom drag) moves the cursor there.
     for( SIM_VIEW* view : m_plotTab->GetViews() )
     {
+        // the X scale exists once the plot has painted: only then does the cursor's data X map to the plot
+        view->Bind( wxEVT_PAINT,
+                    [this]( wxPaintEvent& aEvent )
+                    {
+                        aEvent.Skip();
+
+                        if( m_plotCursorStale )
+                        {
+                            m_plotCursorStale = false;
+                            CallAfter( [this]() { setCursorIndex( m_cursorIndex, false ); } );
+                        }
+                    } );
+
         view->Bind( wxEVT_LEFT_DOWN,
                     [this]( wxMouseEvent& aEvent )
                     {
@@ -1090,6 +1128,8 @@ void SIM_LIVE_PANE::AddProbe( PROBE aProbe )
 
     for( const PROBE& probe : m_probes )
         used[probe.label] = probe.colour;
+
+    ensurePlotColours();
 
     SIM_PLOT_COLORS colours;
     aProbe.colour = colours.GenerateColor( used );

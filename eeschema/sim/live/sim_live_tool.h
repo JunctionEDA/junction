@@ -28,7 +28,7 @@ class SCH_ITEM;
 class SCH_LINE;
 class SCH_PIN;
 class SCH_SYMBOL;
-class SIM_LIVE_OVERLAY;
+#include "sim_live_overlay.h"
 class SIM_LIVE_PANE;
 class wxAuiManagerEvent;
 
@@ -74,6 +74,9 @@ private:
     void onHover( const VECTOR2I& aPos );
     void onClick( const VECTOR2I& aPos, bool aSegment );
     void refreshCanvas();
+
+    /// Every net's wire currents and voltage on the sheet at the cursor (cached per run, cursor and sheet).
+    void allNets( std::vector<SIM_LIVE_OVERLAY::SEGMENT>& aSegments, std::vector<SIM_LIVE_OVERLAY::TAG>& aTags );
     void updateEstimatedOutlines();
     void clearOverlay();
 
@@ -86,4 +89,9 @@ private:
     bool                              m_probing;
     bool                              m_hasPos;
     VECTOR2I                          m_lastPos;
+
+    std::vector<SIM_LIVE_OVERLAY::SEGMENT> m_allSegments;
+    std::vector<SIM_LIVE_OVERLAY::TAG>     m_allTags;
+    int                                    m_allIndex = -1; ///< cursor index m_all* are for; -1 = stale
+    KIID_PATH                              m_allSheet;
 };
