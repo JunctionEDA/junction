@@ -83,6 +83,9 @@ pub(crate) fn allowed_file(name: &str) -> bool {
             | "jpart" | "jasm" | "jproj"
             // a drawing document (Draftsman-style fabrication and assembly drawings of a board, web/domains/pcb/drawing)
             | "jdrw"
+            // a drawing of a part studio or an assembly: the same document, opened in a tab of its own
+            // (web/domains/pcb/drawing/mech/editor)
+            | "jmdw"
             // a multi-board system and a cable harness (web/domains/pcb/system)
             | "jsys" | "jhar"
     )
@@ -124,6 +127,7 @@ pub(crate) fn doc_type_for(path: &str) -> &'static str {
         "jasm" => "assembly",
         "jproj" => "project_shell",
         "jdrw" => "drawing",
+        "jmdw" => "model_drawing",
         "jsys" => "system",
         "jhar" => "harness",
         "step" | "stp" | "wrl" | "wrz" => "model3d",
@@ -2915,6 +2919,8 @@ mod tests {
         assert_eq!(doc_type_for("cad/Product.JASM"), "assembly");
         assert!(allowed_file("Enclosure.jpart") && allowed_file("Product.jasm") && allowed_file("drawings/Fabrication.jdrw"));
         assert_eq!(doc_type_for("drawings/Fabrication.JDRW"), "drawing");
+        assert!(allowed_file("drawings/Bracket.jmdw"));
+        assert_eq!(doc_type_for("drawings/Bracket.jmdw"), "model_drawing");
         assert_eq!(doc_type_for("Product.jsys"), "system");
         assert_eq!(doc_type_for("cables/Display.JHAR"), "harness");
         assert!(allowed_file("Product.jsys") && allowed_file("cables/Display.jhar"));

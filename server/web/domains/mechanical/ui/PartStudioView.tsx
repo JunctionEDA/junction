@@ -31,6 +31,8 @@ function Dock({ studio, where }: { studio: PartStudio; where: "left" | "right" }
   usePanels();
   // a panel's `open` and `visible` may read anything of the studio: look again whenever it changes
   useStudio(studio, (s) => s.features); useStudio(studio, (s) => !!s.sketch); useStudio(studio, (s) => s.ui); useStudio(studio, (s) => s.bodies);
+  // every hook before the first return: a dock with no panel yet gets its first when a module registers one
+  const split = useDockSplit();
   const panels = PANELS.filter((p) => p.side === where).slice().sort((a, b) => (a.order ?? 1e6) - (b.order ?? 1e6));
   if (!panels.length) return null;
   const folded = dockFolded(where);
@@ -39,7 +41,6 @@ function Dock({ studio, where }: { studio: PartStudio; where: "left" | "right" }
   const firstOpen = shown.find((p) => panelOpen(studio, p));
   // the bar between the feature list and the open panel under it (the parts list) is dragged to share the room
   const below = where === "left" && firstOpen ? shown.slice(shown.indexOf(firstOpen) + 1).find((p) => panelOpen(studio, p)) : undefined;
-  const split = useDockSplit();
   return (
     <aside className={cx("cad-dock flex min-h-0 bg-bench", edge, folded ? "w-7 flex-col items-center" : "w-60 flex-col")} data-side={where} data-folded={folded || undefined}>
       {folded ? (

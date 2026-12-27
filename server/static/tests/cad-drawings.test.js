@@ -301,7 +301,7 @@ test("the drawings tool: a part drawing with the standard views in one call, geo
   const deps = {
     conn: () => ({ base: "", token: "", agent: "" }), site: "", boardContext: async () => { throw new Error("no board"); },
     open: (e) => ({ doc: async () => { const h = held.get(e.docId); if (!h.doc) h.doc = D.parseItemDoc(h.text, "drawing"); return h.doc; }, commit: async (ch) => { D.applyChanges(held.get(e.docId).doc, ch); } }),
-    create: async (p, text) => { const e = { docId: `d${held.size + 1}`, path: p, docType: "drawing" }; held.set(e.docId, { text, doc: null }); project.docs.push(e); return e; },
+    create: async (p, text) => { const e = { docId: `d${held.size + 1}`, path: p, docType: /\.jmdw$/.test(p) ? "model_drawing" : "drawing" }; held.set(e.docId, { text, doc: null }); project.docs.push(e); return e; },
     store: async () => { throw new Error("not here"); },
     model: async () => st.model({ props: async () => ({ name: "Plate", material: "Aluminium 6061", mass: 0.0209 }) }),
   };
@@ -309,7 +309,9 @@ test("the drawings tool: a part drawing with the standard views in one call, geo
   const list = (await call({ action: "list" })).result;
   assert.ok(JSON.stringify(list).includes("model_view"), "list names the mechanical object types");
   const made = (await call({ action: "create", model: "Plate" })).result;
-  assert.match(made.created, /\.jdrw$/);
+  // a drawing of a model is its own kind of document (.jmdw, "model_drawing"): it opens in its own tab, and the
+  // board's Drawing Editor (.jdrw) never lists it
+  assert.match(made.created, /^drawings\/.*\.jmdw$/);
   const got = (await call({ action: "get" })).result;
   const objs = got.sheets[0].objects;
   assert.equal(objs.filter((o) => o.type === "model_view").length, 2);
@@ -340,4 +342,124 @@ test("the drawings tool: a part drawing with the standard views in one call, geo
   // and the standard views come back in one step
   const again = (await call({ action: "standard_views", hidden: true })).result;
   assert.equal(again.sheets[0].objects.filter((o) => o.type === "projected_view").length, 2);
+});
+
+// ---------------------------------------------------------------- what the drawing editor does with the pointer (mech/ops.ts)
+
+test("the editor: a new drawing from + asks for the standard views; picking, dimensions, moving and deleting", async () => {
+  const O = load("domains/pcb/drawing/mech/ops.ts");
+  const REG = load("domains/registry.ts");
+  const RENDER = load("domains/pcb/drawing/mech/render.ts");
+  // what "+" writes: a drawing of the model with one sheet and the mark that asks for the standard views
+  const kind = REG.documentKind("model_drawing");
+  assert.equal(kind.ext, ".jmdw"); assert.equal(kind.bundle, "/static/dist/assembly.js"); assert.ok(kind.cad);
+  assert.deepEqual(kind.fromDoc.docTypes, ["part_studio", "assembly"]);
+  const text = kind.fromDoc.text({ docId: "m1", path: "cad/Plate.jpart", docType: "part_studio" }, () => "sheet-1");
+  const fresh = D.parseItemDoc(text, "drawing");
+  assert.equal(D.serializeItemDoc(fresh), text, "the text is the canonical form: the first save changes nothing");
+  const set = fresh.items.get("drawing");
+  assert.deepEqual(set.model, { docId: "m1", kind: "part", path: "cad/Plate.jpart" });
+  assert.equal(set.standard, true);
+  assert.deepEqual(F.sheetsOf(fresh).map((s) => [s.id, s.paper]), [["sheet-1", "A3"]]);
+  assert.equal(kind.fromDoc.text({ docId: "a1", path: "Box.jasm", docType: "assembly" }, () => "s").includes('"kind":"assembly"'), true);
+
+  // the standard views of a plate 40 x 20 x 10 with a hole, as the editor lays them out once the model is built
+  const st = await studio(plate(40, true), "Plate");
+  const model = st.model();
+  const doc = D.parseItemDoc(text, "drawing");
+  const sheet = F.sheetsOf(doc)[0];
+  for (const it of TPL.standardViews(doc, sheet, set.model, G.modelSizeOf(model))) doc.items.set(it.id, it);
+  const cache = new G.MechCache();
+  let data = await G.generateMech(doc, async () => model, cache);
+  assert.deepEqual(data.problems, []);
+  const views = MF.viewOrder(doc);
+  assert.equal(views.filter((v) => v.type === "model_view").length, 2); assert.equal(views.filter((v) => v.type === "projected_view").length, 2);
+  // the view that looks down on the plate shows the hole as a circle
+  const isRim = (l) => l.visible && l.geom === "circle" && Math.abs(l.r - 3) < 1e-6;
+  const round = views.find((v) => data.views[v.id].edges.some(isRim));
+  assert.ok(round, "a view shows the hole's rim");
+  const g = data.views[round.id], tf = RENDER.viewTf(doc, round, data);
+  const rim = g.edges.find(isRim);
+  const onRim = RENDER.toPage(tf, rim.c[0] + 3, rim.c[1]);
+  // the rim under the pointer: a diameter
+  const pk = O.pickAt(doc, data, views, onRim[0], onRim[1], 1.5, { points: false });
+  assert.equal(pk.what, "round"); assert.equal(pk.view, round.id); assert.ok(pk.attach.face || pk.attach.edge, "it is named by the model's geometry");
+  const dia = O.dimensionProps(doc, data, pk, null, [onRim[0] + 12, onRim[1] - 9]);
+  assert.equal(dia.kind, "diameter"); assert.equal(dia.view, round.id);
+  const added = O.addChange(doc, "model_dim", dia); D.applyChanges(doc, [added.change]);
+  // nothing near: no pick
+  assert.equal(O.pickAt(doc, data, views, 2, 2, 1.5), null);
+  // a straight edge alone: its length; two points: the distance between them
+  const edge = g.edges.find((l) => l.visible && l.geom === "line" && l.name && Math.abs(Math.hypot(l.pts[2] - l.pts[0], l.pts[3] - l.pts[1]) - 40) < 1e-6);
+  assert.ok(edge, "the 40 mm edge is in the view");
+  // a little off the middle (the middle itself is a point to snap to)
+  const ex = (edge.pts[2] - edge.pts[0]) / 40, ey = (edge.pts[3] - edge.pts[1]) / 40;
+  const mid = RENDER.toPage(tf, (edge.pts[0] + edge.pts[2]) / 2 + 7 * ex, (edge.pts[1] + edge.pts[3]) / 2 + 7 * ey);
+  const line = O.pickAt(doc, data, views, mid[0], mid[1], 1.5);
+  assert.equal(line.what, "line");
+  const vb0 = R.renderDrawing(doc, emptyBoard(), {}, { mech: data }).objects.find((o) => o.id === round.id).box;
+  const len = O.dimensionProps(doc, data, line, null, [mid[0], vb0[1] - 9]);
+  assert.ok(len && (len.kind === "linear" || len.kind === "aligned"));
+  const lenItem = O.addChange(doc, "model_dim", len); D.applyChanges(doc, [lenItem.change]);
+  data = await G.generateMech(doc, async () => model, cache);
+  const drawn = R.renderDrawing(doc, emptyBoard(), {}, { mech: data });
+  const byId = new Map(drawn.objects.map((o) => [o.id, o]));
+  assert.equal(byId.get(added.item.id).problem, undefined); assert.equal(byId.get(added.item.id).facts.text, "Ø6.00");
+  assert.equal(byId.get(lenItem.item.id).problem, undefined); assert.equal(byId.get(lenItem.item.id).facts.value, 40);
+  // the number is on the side of the edge that was clicked
+  const lb = byId.get(lenItem.item.id).box, vb = byId.get(round.id).box;
+  assert.ok(lb[1] < vb[1] - 4 && lb[1] > vb[1] - 16, `the dimension stands above the view, where it was placed (${lb[1]} against ${vb[1]})`);
+
+  // moving a base view takes its projected views along; a projected view moves only along its line of projection
+  const base = views.find((v) => v.type === "model_view" && views.some((c) => c.of === v.id));
+  const kids = views.filter((v) => v.of === base.id);
+  const before = new Map(views.map((v) => [v.id, [v.x, v.y]]));
+  const mv = O.moveChanges(doc, base.id, 7, -3);
+  assert.deepEqual(mv.map((c) => c.id).sort(), [base.id, ...kids.map((k) => k.id)].sort());
+  D.applyChanges(doc, mv);
+  for (const v of [base, ...kids]) { const now = doc.items.get(v.id), was = before.get(v.id); assert.deepEqual([now.x - was[0], now.y - was[1]], [7, -3]); }
+  const kid = kids[0], along = kid.direction === "up" || kid.direction === "down";
+  const one = O.moveChanges(doc, kid.id, 5, 9);
+  D.applyChanges(doc, one);
+  const k2 = doc.items.get(kid.id), was = before.get(kid.id);
+  assert.deepEqual([k2.x - was[0] - 7, k2.y - was[1] + 3], along ? [0, 9] : [5, 0], "it stays in line with its parent");
+  data = await G.generateMech(doc, async () => model, cache);
+  assert.deepEqual(data.problems, [], "the moved views are still drawn");
+
+  // deleting a view takes what was drawn on it and from it; the changes undo as one
+  const n = doc.items.size;
+  const del = O.deleteChanges(doc, round.id);
+  const gone = new Set(del.map((c) => c.id));
+  assert.ok(gone.has(round.id) && gone.has(added.item.id) && gone.has(lenItem.item.id), "its dimensions go with it");
+  for (const v of views) if (v.of === round.id) assert.ok(gone.has(v.id), "and the views projected from it");
+  D.applyChanges(doc, del);
+  assert.equal(doc.items.size, n - del.length);
+  for (const it of doc.items.values()) for (const k of ["view", "of"]) if (typeof it[k] === "string") assert.ok(doc.items.has(it[k]), `${it.type} still has its ${k}`);
+});
+
+test("the editor: a view is drawn again when the model changes, and a dimension whose edge is gone says so", async () => {
+  const O = load("domains/pcb/drawing/mech/ops.ts");
+  const RENDER = load("domains/pcb/drawing/mech/render.ts");
+  const withHole = await studio(plate(40, true), "Plate");
+  const { doc, obj } = drawing();
+  obj("model_view", { id: "v", name: "Top", x: 150, y: 120, orientation: "top", scale: 2 });
+  const cache = new G.MechCache();
+  let model = withHole.model();
+  let data = await G.generateMech(doc, async () => model, cache);
+  const view = doc.items.get("v"), tf = RENDER.viewTf(doc, view, data);
+  const rim = data.views.v.edges.find((l) => l.visible && l.geom === "circle" && Math.abs(l.r - 3) < 1e-6);
+  const at = RENDER.toPage(tf, rim.c[0], rim.c[1] + 3);
+  const pk = O.pickAt(doc, data, [view], at[0], at[1], 1.5, { points: false });
+  const dim = O.addChange(doc, "model_dim", O.dimensionProps(doc, data, pk, null, [at[0] + 15, at[1] + 10])); D.applyChanges(doc, [dim.change]);
+  const w0 = data.views.v.box[2] - data.views.v.box[0];
+  // the same drawing, the model changed: a longer plate with no hole
+  const noHole = await studio(plate(60, false), "Plate");
+  model = noHole.model();
+  assert.notEqual(noHole.revision + "x", withHole.revision + "x");
+  data = await G.generateMech(doc, async () => ({ ...model, revision: "second" }), cache);
+  assert.ok(Math.abs((data.views.v.box[2] - data.views.v.box[0]) - w0 * 1.5) < 1e-6, "the view shows the longer plate");
+  const drawn = R.renderDrawing(doc, emptyBoard(), {}, { mech: data });
+  const o = drawn.objects.find((x) => x.id === dim.item.id);
+  assert.ok(o.problem, "the diameter of the hole that is gone is reported");
+  assert.equal(o.facts && o.facts.dangling, true);
 });

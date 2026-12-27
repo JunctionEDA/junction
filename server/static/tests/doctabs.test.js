@@ -32,6 +32,9 @@ test("tabs: one per element (a PCB with its schematic and board inside it, then 
   // two boards in one KiCad project: the one named like the project first, both views of the one PCB tab
   const two = E.elementsOf([...docs, { docId: "pcb2", path: "panel.kicad_pcb", docType: "kicad_pcb" }], "Amplifier");
   assert.deepEqual(two.filter((t) => t.pcb).map((t) => t.pcb.boards.map((d) => d.path)), [["amp.kicad_pcb", "panel.kicad_pcb"]]);
+  // a drawing of a part studio has its own tab; a board's drawing does not (it is in the PCB's Drawing Editor)
+  const drawn = E.elementsOf([...docs, { docId: "dw", path: "drawings/Part Studio 2.jmdw", docType: "model_drawing" }, { docId: "bd", path: "drawings/amp.jdrw", docType: "drawing" }], "Amplifier");
+  assert.deepEqual(drawn.map((t) => `${t.title}:${t.name}=${t.key}`), ["PCB:amp=pro", "Part Studio:Part Studio 2=p2", "Part Studio:Part Studio 10=p10", "Assembly:Product=asm", "Drawing:Part Studio 2=dw"]);
 });
 
 test("the registry says which kinds can be created, which bundle opens them and what a new one holds", () => {
@@ -40,7 +43,14 @@ test("the registry says which kinds can be created, which bundle opens them and 
   assert.equal(asm.ext, ".jasm"); assert.equal(asm.bundle, "/static/dist/assembly.js");
   assert.equal(R.documentKind("kicad_pcb").bundle, undefined, "the shell draws KiCad's documents itself");
   assert.equal(R.documentKind("footprint"), undefined);
-  assert.deepEqual(R.DOCUMENT_KINDS.filter((k) => k.newName).map((k) => k.docType), ["system", "harness", "part_studio", "assembly"]);
+  assert.deepEqual(R.DOCUMENT_KINDS.filter((k) => k.newName).map((k) => k.docType), ["system", "harness", "part_studio", "assembly", "model_drawing"]);
+  // a drawing of a part studio or an assembly: its own kind of document, opened by the assembly bundle and made from
+  // the model it shows; the board's drawings (.jdrw) stay inside the PCB's Drawing Editor and get no tab
+  const mdw = R.documentKind("model_drawing");
+  assert.equal(mdw.ext, ".jmdw"); assert.equal(mdw.title, "Drawing"); assert.equal(mdw.bundle, "/static/dist/assembly.js");
+  assert.ok(R.isCadDocType("model_drawing")); assert.deepEqual(mdw.fromDoc.docTypes, ["part_studio", "assembly"]);
+  const board = R.documentKind("drawing"); assert.ok(!board || !board.bundle, "a board's drawing is opened by the PCB's Drawing Editor, not in a tab");
+  assert.equal(R.domainForFile("drawings/Lid.jmdw").id, "assembly");
   const sys = R.documentKind("system"), har = R.documentKind("harness");
   assert.equal(sys.ext, ".jsys"); assert.equal(har.ext, ".jhar"); assert.equal(sys.bundle, "/static/dist/system.js"); assert.equal(har.bundle, "/static/dist/system.js");
   assert.ok(!R.isCadDocType("system") && !R.isCadDocType("harness"), "systems and harnesses are electronics: offered with CAD off too");

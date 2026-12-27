@@ -26,6 +26,8 @@ import { bomCsv, bomRowJson, combinedBom, partCount } from "../services/bom";
 import { existingStudio, fileStem, supplierOf, type ModelHit, type ModelSearch } from "../suppliers/model";
 import { assemblyJson, assemblyPath, brokenBy, mateTypesText, planAssemblyEdits, solveAssembly, type AssemblyGeometry, type Piece, type ResolvedInsert, type SourcePieces } from "./model";
 import { overlayGeo } from "./more";
+import { pushThumbnail } from "../thumbnail-host";
+import type { ThumbnailPart } from "../../mechanical/thumbnail";
 import { expandFasten, fastenPage, isFasten, type FastenStanding } from "./fasten";
 import { studioConnectorsOf, type StudioConnector } from "../connectors/studio";
 import { flexibleLocal, isFlexible } from "../model/flexible";
@@ -191,6 +193,26 @@ function partsOf(doc: ItemDoc, g: Gathered, transforms: ReadonlyMap<string, Tran
     }
   }
   return { parts, owners };
+}
+
+/**
+ * The assembly's picture for the project's file list, after the assistant changed it: the solids where the mates
+ * put them, drawn here (thumbnail-host.ts) and posted as the document's preview.  It runs after the reply is
+ * worked out and never fails the call: a picture that could not be made is made by the next page that opens it.
+ */
+async function pushPicture(req: McpRequest, p: McpProject, entry: McpDocEntry): Promise<boolean> {
+  try {
+    const doc = await assemblyOf(req, entry).doc(), g = await gather(req, p, doc);
+    const { parts } = partsOf(doc, g, solveAssembly(doc, MATES, g.geo).transforms, true);
+    // pieces of one mesh share a colour, as on the page (thumbnail.ts thumbnailParts)
+    const shades = new Map<BodyMesh, number>();
+    const solids: ThumbnailPart[] = parts.filter((x) => x.mesh && x.mesh.indices && x.mesh.indices.length).map((x) => {
+      let shade = shades.get(x.mesh);
+      if (shade === undefined) { shade = shades.size; shades.set(x.mesh, shade); }
+      return { mesh: x.mesh, transform: x.transform, shade };
+    });
+    return await pushThumbnail({ base: req.base, token: req.token }, entry.docId, solids);
+  } catch { return false; }
 }
 
 /** Where the parts inside a flexible instance stand relative to it, from a solve's placements (keys `<instance>/<path>`). */
@@ -484,6 +506,9 @@ async function editAssembly(req: McpRequest): Promise<McpReply> {
   const title = plan.done.length === 1 ? plan.done[0] : `${plan.done.length} edits to ${baseName(a.entry.path)}`;
   const reply: McpReply = { result: { document: a.entry.path, applied: plan.done, ...(fastened ? { fastened } : {}), ...say(await a.doc()), notes: plan.notes.length ? plan.notes : undefined, problems: g.problems.length ? g.problems : undefined, ...(made.length ? { created: made } : {}), ...(also.length ? { note: "Part properties were written to the part studios; undo_changes of this change takes them back too." } : {}) } };
   if (plan.changes.length || also.length) reply.record = { docId: a.entry.docId, title: title.slice(0, 200), edits: plan.done, undo: { domain: "assembly", inverse: plan.inverse, ...(also.length ? { also } : {}) } };
+  // the file list shows the assembly as it now stands (and the sub-assemblies this call made)
+  if (plan.changes.length) await pushPicture(req, p, a.entry);
+  for (const path of made) { const entry = p.docs.find((d) => d.path === path); if (entry) await pushPicture(req, p, entry); }
   return reply;
 }
 
@@ -526,7 +551,8 @@ async function undo(req: McpRequest): Promise<McpReply> {
 async function createAssembly(req: McpRequest): Promise<McpReply> {
   const p = needProject(req); needWrite(req, p);
   const path = freePath(p, req.args.name, ".jasm", "Assembly");
-  await createDocument(req, p, path, newAssemblyText(), DOC_TYPE);
+  const entry = await createDocument(req, p, path, newAssemblyText(), DOC_TYPE);
+  await pushPicture(req, p, entry);   // nothing to draw while it is empty: the first edit's picture is the first
   return { result: { created: path, document: path, note: "An empty assembly. Insert parts with cad_edit_assembly (fix the first one), then add mates; cad_reference topic \"mates\" says how." } };
 }
 

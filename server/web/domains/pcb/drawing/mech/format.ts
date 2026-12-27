@@ -35,6 +35,19 @@
 // Pure.  Unknown keys are kept.
 import type { Item, ItemDoc, Json, JsonObject } from "../../../../shared/itemdoc/itemdoc";
 
+/**
+ * A drawing of a part studio or an assembly is a document type of its own (the server's `model_drawing`, a
+ * `.jmdw` file): the same JSON as a board's drawing (a `drawing` item document), opened in a tab of its own by
+ * the drawing editor (./editor) instead of from inside a PCB.
+ */
+export const MODEL_DRAWING_DOC_TYPE = "model_drawing";
+export const MODEL_DRAWING_EXT = ".jmdw";
+/** True for a document a model drawing's tab opens (by type, or by name where only the path is known). */
+export const isModelDrawingDoc = (d: { docType?: string; path: string }): boolean => d.docType === MODEL_DRAWING_DOC_TYPE || /\.jmdw$/i.test(d.path);
+
+/** An empty board: what the page writers are given for a drawing with no board, so the sheet frame and title block are drawn. */
+export const EMPTY_BOARD_TEXT = "(kicad_pcb (version 20241229) (generator \"pcbnew\") (generator_version \"9.0\") (general (thickness 1.6)) (paper \"A4\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\"))";
+
 export type Vec3 = [number, number, number];
 export interface Frame3 { x: Vec3; y: Vec3; z: Vec3 }
 

@@ -304,7 +304,9 @@ export default defineFeature<HoleParams>({
             modelled = true;
           } else if (style === "cosmetic") {
             const from = fromHi ? hiEnd : loEnd, along = fromHi ? scale(cyl.dir, -1) : cyl.dir;
-            curves.push(...cosmeticThread(ctx, from, along, cyl.x, cyl.radius, z.pitch, length, !!p.leftHand, length < span - 1e-6));
+            // drawn like an edge of the part, so it is not seen through the boss the hole is in: a hair inside the
+            // wall, clear of the flat facets the wall is drawn with
+            curves.push(...cosmeticThread(ctx, from, along, cyl.x, cyl.radius - Math.min(0.04 * cyl.radius, 0.08), z.pitch, length, !!p.leftHand, length < span - 1e-6));
           }
         }
         const attr: ThreadAttribute = {
@@ -314,7 +316,7 @@ export default defineFeature<HoleParams>({
         if (chosen.series.unified || chosen.seriesId === "npt" || chosen.seriesId === "bspp") attr.tpi = Math.round((25.4 / z.pitch) * 100) / 100;
         threads[attr.key] = attr;
       }
-      if (curves.length) setCurve(ctx, curves);
+      if (curves.length) setCurve(ctx, curves, { onSurface: true });   // on the hole's wall: not seen through the part round it
       ctx.setExtra(THREAD_EXTRA, { ...(ctx.extra<ThreadStore>(THREAD_EXTRA) || {}), ...threads });
     }
 

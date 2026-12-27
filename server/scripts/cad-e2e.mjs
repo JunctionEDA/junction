@@ -166,11 +166,14 @@ async function clickGeometry(page, kind, name, world, o = {}) {
     const { p, hover } = await hoverAt(page, world);
     if (hover && hover.kind === kind && hover.name === name) { await click(page, p, o); return true; }
   }
-  // behind something from every standard view: look from the other side
-  await S(page, () => { const st = window.JunctionPartStudio, v = st.viewport; v.lookAlong(v.target.clone().set(0.6, 0.7, 0.4), v.target.clone().set(0, 0, 1), false); v.fit(); });
-  await page.waitForTimeout(350);
-  const { p, hover } = await hoverAt(page, world);
-  if (hover && hover.kind === kind && hover.name === name) { await click(page, p, o); return true; }
+  // behind something from every standard view (the model itself, or the open dialog, which lies over the stage):
+  // look from the other sides, as a person turns the model until the thing is under the pointer
+  for (const d of [[0.6, 0.7, 0.4], [-0.6, 0.7, 0.4], [-0.6, -0.7, 0.4], [0.6, -0.7, 0.4]]) {
+    await S(page, (d) => { const st = window.JunctionPartStudio, v = st.viewport; v.lookAlong(v.target.clone().set(d[0], d[1], d[2]), v.target.clone().set(0, 0, 1), false); v.fit(); }, d);
+    await page.waitForTimeout(350);
+    const { p, hover } = await hoverAt(page, world);
+    if (hover && hover.kind === kind && hover.name === name) { await click(page, p, o); return true; }
+  }
   return false;
 }
 const volume = (page) => S(page, async () => { const st = window.JunctionPartStudio; const b = st.getState().bodies.find((x) => !x.reference); const m = await st.kernel.call('mass-properties', { body: b.id }); return m.volume; });

@@ -1,8 +1,8 @@
 // Create drawing: a drawing document of this part studio — front, top, right and isometric views with the
-// overall dimensions on a sheet with a title block — stored beside it under drawings/.  The drawing follows the
-// part as it changes; it is read, added to and exported (PDF, SVG, DXF) through the drawings tool.
+// overall dimensions on a sheet with a title block — stored beside it under drawings/ and opened in its own tab (the drawing editor,
+// pcb/drawing/mech/editor).  The drawing follows the part as it changes.
 import { defineTool } from "../core/tool";
-import { createModelDrawing } from "../../pcb/drawing/mech/create";
+import { createModelDrawing, openWhenListed } from "../../pcb/drawing/mech/create";
 import type { PartStudio } from "../ui/studio";
 
 async function create(studio: PartStudio): Promise<void> {
@@ -11,7 +11,10 @@ async function create(studio: PartStudio): Promise<void> {
   try {
     const made = await createModelDrawing({ projectId: host.project.projectId, docs: host.docs, model: host.doc, kind: "part", size: { box } });
     if (!host.docs.some((d) => d.docId === made.docId)) host.docs.push(made);
-    host.toast(`Drawing created: ${made.path}`, 5000);
+    host.toast(`Drawing created: ${made.path}. Opening it…`, 4000);
+    // the drawing opens in its own tab, once the shell has heard of it
+    const mark = host.el.firstElementChild;
+    openWhenListed((id) => host.openDoc(id), made.docId, () => !!mark && mark.isConnected);
   } catch (e) { host.toast("The drawing could not be created: " + (e instanceof Error ? e.message : String(e)), 5000); }
 }
 

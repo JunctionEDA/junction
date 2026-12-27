@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 
 /// The document types stored as JSON item documents.
 pub fn is_item_doc(doc_type: &str) -> bool {
-    matches!(doc_type, "part_studio" | "assembly" | "project_shell" | "drawing" | "system" | "harness")
+    matches!(doc_type, "part_studio" | "assembly" | "project_shell" | "drawing" | "model_drawing" | "system" | "harness")
 }
 
 /// Apply one change to the items (keyed by id).
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn knows_its_types() {
-        assert!(is_item_doc("part_studio") && is_item_doc("assembly") && is_item_doc("drawing") && is_item_doc("system") && is_item_doc("harness"));
+        assert!(is_item_doc("part_studio") && is_item_doc("assembly") && is_item_doc("drawing") && is_item_doc("model_drawing") && is_item_doc("system") && is_item_doc("harness"));
         assert!(!is_item_doc("kicad_pcb") && !is_item_doc("other"));
     }
 }

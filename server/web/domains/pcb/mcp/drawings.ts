@@ -8,6 +8,7 @@ import * as F from "../drawing/format";
 import { ToolError } from "../ai/design";
 import { newModelDrawing, standardViews } from "../drawing/mech/template";
 import type { MechData } from "../drawing/mech/generate";
+import { MODEL_DRAWING_DOC_TYPE, MODEL_DRAWING_EXT } from "../drawing/mech/format";
 import { MECH_KEYS, MECH_SNAKE, emptyBoardContext, findModel, isMechDrawing, isMechType, isViewType, mechCatalog, mechData, mechNote, modelLine, modelSize, viewGeometry, type ModelSource } from "./drawings-mech";
 import { serializeItemDoc } from "../../../shared/itemdoc/itemdoc";
 
@@ -96,13 +97,13 @@ function opened(entry: Entry, deps: DrawingDeps): { doc(): Promise<ItemDoc>; com
 }
 
 const baseName = (p: string): string => p.split("/").pop() || p;
-const stemOf = (p: string): string => baseName(p).replace(/\.jdrw$/i, "");
-const drawingsOf = (p: Project): Entry[] => p.docs.filter((d) => d.docType === F.DRAWING_DOC_TYPE || /\.jdrw$/i.test(d.path));
+const stemOf = (p: string): string => baseName(p).replace(/\.(jdrw|jmdw)$/i, "");
+const drawingsOf = (p: Project): Entry[] => p.docs.filter((d) => d.docType === F.DRAWING_DOC_TYPE || d.docType === MODEL_DRAWING_DOC_TYPE || /\.(jdrw|jmdw)$/i.test(d.path));
 function findDrawing(p: Project, name: unknown): Entry {
   const docs = drawingsOf(p); const listed = docs.map((d) => d.path).join(", ") || "(none; action \"create\" makes one)";
   if (typeof name !== "string" || !name.trim()) { if (docs.length === 1) return docs[0]; throw new ToolError(docs.length ? `Say which drawing (drawing): ${listed}.` : `This board has no drawing yet. drawings action "create" makes one from a template (${F.TEMPLATES.map((t) => t.id).join(", ")}).`); }
   const q = name.trim().toLowerCase();
-  const hit = docs.find((d) => d.path.toLowerCase() === q || d.docId === q || baseName(d.path).toLowerCase() === q) || docs.filter((d) => stemOf(d.path).toLowerCase() === q.replace(/\.jdrw$/, ""))[0];
+  const hit = docs.find((d) => d.path.toLowerCase() === q || d.docId === q || baseName(d.path).toLowerCase() === q) || docs.filter((d) => stemOf(d.path).toLowerCase() === q.replace(/\.(jdrw|jmdw)$/, ""))[0];
   if (!hit) throw new ToolError(`There is no drawing "${name}". The drawings are: ${listed}.`);
   return hit;
 }
@@ -193,12 +194,13 @@ export async function drawingsTool(req: { args: any; canWrite: boolean; project:
     if (!deps.model) throw new ToolError("Part studios and assemblies are not built here, so a drawing of one cannot be laid out.");
     if (a.paper !== undefined && !F.PAPER_NAMES.includes(String(a.paper))) throw new ToolError(`paper is one of ${F.PAPER_NAMES.join(", ")}.`);
     if (a.template !== undefined && a.template !== "standard" && a.template !== "blank") throw new ToolError("A drawing of a part studio or an assembly starts from template standard (front, top, right and isometric views with overall dimensions) or blank.");
-    let stem = typeof a.name === "string" ? a.name.trim().replace(/\.jdrw$/i, "") : "";
+    // a drawing of a model is a document type of its own (.jmdw): it opens in its own tab, in the drawing editor
+    let stem = typeof a.name === "string" ? a.name.trim().replace(/\.(jdrw|jmdw)$/i, "") : "";
     if (/[\\/:*?"<>|]/.test(stem)) throw new ToolError("The name cannot contain / \\ : * ? \" < > |.");
     const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
     const base = (modelEntry.path.split("/").pop() || "Model").replace(/\.[^.]+$/, "") + " Drawing";
-    if (!stem) { stem = base; for (let n = 2; taken.has(`drawings/${stem}.jdrw`.toLowerCase()); n++) stem = `${base} ${n}`; }
-    const path = `drawings/${stem}.jdrw`;
+    if (!stem) { stem = base; for (let n = 2; taken.has(`drawings/${stem}${MODEL_DRAWING_EXT}`.toLowerCase()); n++) stem = `${base} ${n}`; }
+    const path = `drawings/${stem}${MODEL_DRAWING_EXT}`;
     if (taken.has(path.toLowerCase())) throw new ToolError(`There is already a drawing ${path}. Use it, or choose another name.`);
     const model = await deps.model(modelEntry);
     const made = newModelDrawing(ref, modelSize(model), { title: typeof a.title === "string" ? a.title : "", paper: a.paper ? String(a.paper) : undefined, blank: a.template === "blank", projection: a.projection === "first" ? "first" : "third", hidden: a.hidden === true });

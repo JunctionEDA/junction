@@ -10,6 +10,7 @@
 // nothing.
 import type { Item, ItemDoc } from "../../../../shared/itemdoc/itemdoc";
 import { isModelRef, isViewType, modelOf, orientationFrame, projectedFrame, projectionOf, viewOrder, type Attach, type Frame3, type ModelRef, type Vec3 } from "./format";
+import type { ModelSize } from "./template";
 import { boxOfEdges, dropCovered, lineOf, nameView, placeDir, placePoint, project, resolveAttach, unproject, type MPart, type P2, type RawView, type VEdge, type VHole, type ViewGeom } from "./geometry";
 
 export interface ModelHole { part: string; face: string; center: Vec3; axis: Vec3; diameter: number; depth: number; through: boolean; callout?: string }
@@ -199,4 +200,19 @@ export function modelRefs(doc: ItemDoc): ModelRef[] {
   const out = new Map<string, ModelRef>();
   for (const it of doc.items.values()) { const r = it.type === "drawing" ? (isModelRef(it.model) ? it.model : null) : isModelRef(it.model) ? it.model : null; if (r) out.set(r.docId, r); }
   return [...out.values()];
+}
+
+/** The model's box and, for an assembly, its instances: what a new drawing is laid out for. */
+export function modelSizeOf(m: Pick<DrawingModel, "kind" | "parts">): ModelSize {
+  let box: ModelSize["box"] = null;
+  const owners = new Map<string, string>();
+  for (const p of m.parts()) {
+    if (!owners.has(p.owner)) owners.set(p.owner, p.name);
+    const b = p.mesh && p.mesh.bbox; if (!b || b.length < 6) continue;
+    for (const x of [b[0], b[3]]) for (const y of [b[1], b[4]]) for (const z of [b[2], b[5]]) {
+      const q = placePoint(p.transform, x, y, z);
+      box = box ? [Math.min(box[0], q[0]), Math.min(box[1], q[1]), Math.min(box[2], q[2]), Math.max(box[3], q[0]), Math.max(box[4], q[1]), Math.max(box[5], q[2])] : [q[0], q[1], q[2], q[0], q[1], q[2]];
+    }
+  }
+  return { box, instances: m.kind === "assembly" ? [...owners].map(([id, name]) => ({ id, name })) : undefined };
 }

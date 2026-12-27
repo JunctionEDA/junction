@@ -322,7 +322,7 @@ try {
   await alice.click("[data-insert-dialog] [data-offer='Part 2']");
   await alice.waitForFunction(() => window.JunctionAssembly.getState().instances.find((i) => i.name === 'Lid 2').source.body === 'pin');
   check('Replace points an instance at another part', true);
-  for (const n of ['Lid 2', 'Lid 3', 'Lid 4', 'Lid 5']) await alice.click(`[data-instance='${n}']`, { modifiers: n === 'Lid 2' ? [] : ['Control'] });
+  for (const n of ['Lid 2', 'Lid 3', 'Lid 4', 'Lid 5']) await alice.click(`[data-instance='${n}']`, { modifiers: n === 'Lid 2' ? [] : ['ControlOrMeta'] });
   await alice.focus('.cad-stage canvas');
   await alice.keyboard.press('Delete');
   await settled(alice, 3);

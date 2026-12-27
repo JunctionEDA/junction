@@ -66,6 +66,20 @@ export async function createDocument(projectId: string, kind: DocumentKind, docs
   return made.docId;
 }
 
+/**
+ * Make a document of a kind that is made of another document (a drawing of a part studio); returns its id.  It is
+ * named after that document and goes in the kind's folder beside it, or in `folder` when one is given.
+ */
+export async function createDocumentOf(projectId: string, kind: DocumentKind, of: { docId: string; path: string; docType: string }, docs: readonly DocEntry[], folder = ""): Promise<string> {
+  const from = kind.fromDoc;
+  if (!from) throw new Error(`A ${kind.title} cannot be created here.`);
+  const dir = of.path.includes("/") ? of.path.slice(0, of.path.lastIndexOf("/")) : "";
+  const path = freeFilePath(folder || (dir ? dir + "/" : "") + from.folder, stemOf(of.path) + kind.ext, docs);
+  const made = (await call(`/api/projects/${projectId}/docs`, json({ path }))) as { docId: string };
+  await call(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: from.text(of, () => crypto.randomUUID()) });
+  return made.docId;
+}
+
 /** "models/bracket.step", or "models/bracket 2.step" when the project has that (whatever the letter case). */
 export function freeFilePath(folder: string, name: string, docs: readonly { path: string }[]): string {
   const clean = (base(name).replace(/[\\/:*?"<>|]+/g, "_").trim() || "file").replace(/^\.+/, "_");

@@ -195,7 +195,7 @@
     "name": "compare_versions",
     "title": "Compare with a checkpoint",
     "write": false,
-    "description": "What changed in a schematic sheet or the board since a saved version: each change as one line (added, removed or modified, what it is, what changed about it: \"moved 2.54 mm\", \"Value: 10k to 22k\") with counts, and a picture of the changed area as it is now with every change boxed (green added, amber changed, red removed). Use it to answer \"what did I change since the last checkpoint\", to review somebody's work, or to check your own edits against where you started. Without `with` it compares with the newest named checkpoint.",
+    "description": "What changed in a schematic sheet, the board, a part studio or an assembly since a saved version: each change as one line (added, removed or modified, what it is, what changed about it: \"moved 2.54 mm\", \"Value: 10k to 22k\") with counts, and a picture of the changed area as it is now with every change boxed (green added, amber changed, red removed). Use it to answer \"what did I change since the last checkpoint\", to review somebody's work, or to check your own edits against where you started. Without `with` it compares with the newest named checkpoint.",
     "input_schema": {
       "type": "object",
       "properties": {

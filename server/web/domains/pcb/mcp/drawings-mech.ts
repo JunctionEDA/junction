@@ -4,10 +4,8 @@
 // drawing's are.
 import type { Item, ItemDoc, Json, JsonObject } from "../../../shared/itemdoc/itemdoc";
 import * as F from "../drawing/format";
-import { DIM_KINDS, GDT_SYMBOLS, MECH_OBJECT_TYPES, ORIENTATIONS, isMechType, isModelRef, isViewType, modelOf, type ModelRef } from "../drawing/mech/format";
-import { MechCache, generateMech, type DrawingModel, type MechData } from "../drawing/mech/generate";
-import { placePoint } from "../drawing/mech/geometry";
-import type { ModelSize } from "../drawing/mech/template";
+import { DIM_KINDS, EMPTY_BOARD_TEXT, GDT_SYMBOLS, MECH_OBJECT_TYPES, ORIENTATIONS, isMechType, isModelRef, isViewType, modelOf, type ModelRef } from "../drawing/mech/format";
+import { MechCache, generateMech, modelSizeOf, type DrawingModel, type MechData } from "../drawing/mech/generate";
 import { ToolError } from "../ai/design";
 
 const W = globalThis as any;
@@ -66,7 +64,7 @@ export async function mechData(docId: string, d: ItemDoc, docs: Entry[], model: 
 
 /** A board context for a drawing with no board: an empty board, so the sheet frame and title block are drawn. */
 export function emptyBoardContext(projectName: string): any {
-  const text = "(kicad_pcb (version 20241229) (generator \"pcbnew\") (generator_version \"9.0\") (general (thickness 1.6)) (paper \"A4\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\"))";
+  const text = EMPTY_BOARD_TEXT;
   return { doc: W.KiCadCanvas.parseDoc(text, "kicad_pcb"), setup: text, projectName };
 }
 
@@ -82,20 +80,8 @@ export function findModel(docs: Entry[], name: unknown): { entry: Entry; ref: Mo
 }
 const refOf = (entry: Entry): { entry: Entry; ref: ModelRef } => ({ entry, ref: { docId: entry.docId, kind: entry.docType === "assembly" ? "assembly" : "part", path: entry.path } });
 
-/** The model's box and, for an assembly, its instances: what a new drawing is laid out for. */
-export function modelSize(m: DrawingModel): ModelSize {
-  let box: ModelSize["box"] = null;
-  const owners = new Map<string, string>();
-  for (const p of m.parts()) {
-    if (!owners.has(p.owner)) owners.set(p.owner, p.name);
-    const b = p.mesh && p.mesh.bbox; if (!b || b.length < 6) continue;
-    for (const x of [b[0], b[3]]) for (const y of [b[1], b[4]]) for (const z of [b[2], b[5]]) {
-      const q = placePoint(p.transform, x, y, z);
-      box = box ? [Math.min(box[0], q[0]), Math.min(box[1], q[1]), Math.min(box[2], q[2]), Math.max(box[3], q[0]), Math.max(box[4], q[1]), Math.max(box[5], q[2])] : [q[0], q[1], q[2], q[0], q[1], q[2]];
-    }
-  }
-  return { box, instances: m.kind === "assembly" ? [...owners].map(([id, name]) => ({ id, name })) : undefined };
-}
+/** The model's box and, for an assembly, its instances: what a new drawing is laid out for (drawing/mech/generate.ts). */
+export const modelSize = modelSizeOf;
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
 /** A view's named geometry, for an assistant to attach dimensions and annotations to. */

@@ -6,6 +6,7 @@ import { mountViewportCollab } from "../mechanical/api";
 import { AssemblyEditor } from "./ui/assembly";
 import { AssemblyView } from "./ui/AssemblyView";
 import "./compare/index";                                  // registers the Compare window's renderer for assemblies
+import "../pcb/drawing/mech/editor/index";                 // registers the drawing editor (a drawing of a part studio or an assembly)
 import { disposeHistory, followHistoryRequests } from "./history/index";
 import { attachThumbnail } from "./thumbnail";
 

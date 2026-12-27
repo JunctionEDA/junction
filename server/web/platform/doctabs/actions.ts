@@ -10,8 +10,9 @@ import { cadEnabled } from "../../shared/cad";
 import { newId, type ItemChange } from "../../shared/itemdoc/itemdoc";
 import type { DocEntry } from "../../shared/store";
 import { toast } from "../home/ui";
+import { askDoc } from "./askdoc";
 import {
-  copyName, createDocument, createPcb, documentFromFile, duplicateDocument, duplicateFolder, freeElementName,
+  copyName, createDocument, createDocumentOf, createPcb, documentFromFile, duplicateDocument, duplicateFolder, freeElementName,
   kindForFile, moveDocument, moveFolder, renameDocument, renamedPath, trashDocuments, uploadFile,
   type TrashTarget,
 } from "./api";
@@ -80,7 +81,7 @@ export interface Creatable { type: string; title: string; icon: string; tint?: s
 export function creatables(summaries: Record<string, string>, cad: boolean): Creatable[] {
   return [
     { type: PCB_ELEMENT.type, title: PCB_ELEMENT.title, icon: PCB_ELEMENT.icon, tint: PCB_ELEMENT.tint, summary: PCB_ELEMENT.summary },
-    ...DOCUMENT_KINDS.filter((k) => k.newName && k.newText !== undefined && kindAvailable(k, cad))
+    ...DOCUMENT_KINDS.filter((k) => k.newName && (k.newText !== undefined || k.fromDoc) && kindAvailable(k, cad))
       .map((k) => ({ type: k.docType, title: k.title, icon: k.icon, tint: k.tint, summary: summaries[k.docType] || "", kind: k })),
   ];
 }
@@ -96,6 +97,15 @@ export function createElement(ctx: ShellContext, type: string, folder = ""): Pro
     }
     const kind = documentKind(type);
     if (!kind) throw new Error("Junction cannot make that here.");
+    if (kind.fromDoc) {
+      // a kind made of another document (a drawing of a part studio or an assembly): ask which one
+      const from = kind.fromDoc, of = ctx.docs.filter((d) => from.docTypes.includes(d.docType));
+      if (!of.length) throw new Error(from.none);
+      const chosen = of.length === 1 ? of[0] : await askDoc(`New ${kind.title.toLowerCase()}`, { label: `Which ${from.title} is it of?`, ok: "Create", docs: of });
+      if (!chosen) return;
+      await ctx.refresh(await createDocumentOf(ctx.projectId, kind, chosen, ctx.docs, folder));
+      return;
+    }
     await ctx.refresh(await createDocument(ctx.projectId, kind, ctx.docs, folder));
   });
 }

@@ -313,7 +313,10 @@ test("Mechanical CAD is offered only to somebody who has it on", () => {
   const X = load("platform/doctabs/actions.ts"), R = load("domains/registry.ts"), C = load("shared/cad.ts");
   const kinds = (cad) => X.creatables(R.KIND_SUMMARY, cad).map((k) => k.type);
   assert.deepEqual(kinds(false), ["pcb", "system", "harness"]);
-  assert.deepEqual(kinds(true), ["pcb", "system", "harness", "part_studio", "assembly"]);
+  assert.deepEqual(kinds(true), ["pcb", "system", "harness", "part_studio", "assembly", "model_drawing"]);
+  // a drawing is made of a part studio or an assembly: with none in the project, "+" says what to make first
+  const dw = X.creatables(R.KIND_SUMMARY, true).find((k) => k.type === "model_drawing");
+  assert.equal(dw.title, "Drawing"); assert.deepEqual(dw.kind.fromDoc.docTypes, ["part_studio", "assembly"]); assert.match(dw.kind.fromDoc.none, /part studio or an assembly first/);
   assert.ok(R.isCadDocType("part_studio") && R.isCadDocType("assembly"));
   assert.ok(!R.isCadDocType("kicad_pcb") && !R.isCadDocType("kicad_sch") && !R.isCadDocType("project_shell") && !R.isCadDocType("model3d"));
   // what the store's `me` says, and nothing when signed out (the default is off)
@@ -324,4 +327,7 @@ test("Mechanical CAD is offered only to somebody who has it on", () => {
   // the elements are the project's whatever the setting: only the tab bar leaves CAD's out
   const docs = [doc("Board/Board.kicad_pro"), doc("Board/Board.kicad_sch"), doc("Board/Board.kicad_pcb"), doc("Lid.jpart"), doc("Box.jasm")];
   assert.deepEqual(E.elementsOf(docs, "P").map((e) => e.type), ["pcb", "part_studio", "assembly"]);
+  // a drawing of a model is an element with its own tab, with or without a PCB; a board's drawing is not
+  assert.deepEqual(E.elementsOf([...docs, { docId: "dw", path: "drawings/Lid.jmdw", docType: "model_drawing" }, { docId: "bd", path: "Board/drawings/Board.jdrw", docType: "drawing" }], "P").map((e) => `${e.type}:${e.name}`), ["pcb:Board", "part_studio:Lid", "assembly:Box", "model_drawing:Lid"]);
+  assert.deepEqual(E.elementsOf([doc("Lid.jpart"), { docId: "dw", path: "drawings/Lid.jmdw", docType: "model_drawing" }], "P").map((e) => e.type), ["part_studio", "model_drawing"]);
 });

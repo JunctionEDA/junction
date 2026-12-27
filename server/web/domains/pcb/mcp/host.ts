@@ -1437,9 +1437,11 @@ function drawingDeps(req: Request): DrawingDeps {
       return (await M.drawingModelFor(req as any, entry, { bom: bomTool ? async (e) => (((await bomTool({ ...(req as any), tool: "cad_get_bom", args: { document: e.path } })).result as any).rows || []) : undefined })) as any;
     },
     create: async (path, text) => {
-      const made = await post(`/api/projects/${p.projectId}/docs`, { path, docType: "drawing" });
+      // a drawing of a part studio or an assembly is a document type of its own (.jmdw, drawing/mech/format.ts)
+      const docType = /\.jmdw$/i.test(path) ? "model_drawing" : "drawing";
+      const made = await post(`/api/projects/${p.projectId}/docs`, { path, docType });
       await api(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text });
-      return { docId: made.docId, path: made.path || path, docType: made.docType || "drawing" };
+      return { docId: made.docId, path: made.path || path, docType: made.docType || docType };
     },
   };
 }

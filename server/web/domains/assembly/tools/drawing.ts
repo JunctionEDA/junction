@@ -1,7 +1,8 @@
 // Create drawing: a drawing document of this assembly — front, top, right and isometric views, the overall
-// dimensions, a parts list and its balloons — stored beside it under drawings/.  The drawing follows the assembly.
+// dimensions, a parts list and its balloons — stored beside it under drawings/ and opened in
+// its own tab (the drawing editor, pcb/drawing/mech/editor).  The drawing follows the assembly.
 import { defineAssemblyTool } from "../core/tool";
-import { createModelDrawing } from "../../pcb/drawing/mech/create";
+import { createModelDrawing, openWhenListed } from "../../pcb/drawing/mech/create";
 import type { AssemblyEditor } from "../ui/assembly";
 
 async function create(a: AssemblyEditor): Promise<void> {
@@ -11,7 +12,10 @@ async function create(a: AssemblyEditor): Promise<void> {
   try {
     const made = await createModelDrawing({ projectId: host.project.projectId, docs: host.docs, model: host.doc, kind: "assembly", size: { box, instances } });
     if (!host.docs.some((d) => d.docId === made.docId)) host.docs.push(made);
-    host.toast(`Drawing created: ${made.path}`, 5000);
+    host.toast(`Drawing created: ${made.path}. Opening it…`, 4000);
+    // the drawing opens in its own tab, once the shell has heard of it
+    const mark = host.el.firstElementChild;
+    openWhenListed((id) => host.openDoc(id), made.docId, () => !!mark && mark.isConnected);
   } catch (e) { host.toast("The drawing could not be created: " + (e instanceof Error ? e.message : String(e)), 5000); }
 }
 

@@ -22,7 +22,7 @@ export default defineFeature<JogParams>({
   icon: '<path d="M3 17h7l4-10h7"/><path class="t" d="M10 21v-8M14 11V3"/>',
   hint: "Step a sheet metal wall along a sketch line: two opposite bends that leave the far side parallel, an offset away",
   keywords: "jog joggle step offset z bend two bends sheet metal",
-  toolbarSection: SM_SECTION, toolbarOrder: 25, toolbarKeep: 46,
+  toolbarSection: SM_SECTION, toolbarOrder: 24.5, toolbarKeep: 46,
   defaults: () => ({ line: [], offset: 5, angle: 90, flip: false, fixed: "larger", useModelRadius: true, radius: 1, useModelK: true, kFactor: 0.45 }),
   schema: [
     { key: "line", label: "Jog line", kind: "refs", of: ["edge"], sketch: true, single: false, hint: "A sketch line across a wall, on one of its faces: where the first bend is centred." },

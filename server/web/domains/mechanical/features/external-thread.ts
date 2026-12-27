@@ -114,8 +114,10 @@ export default defineFeature<ExternalThreadParams>({
         leadIn: p.leadIn !== false ? form.depth : 0, runout: ends.fades ? pitch : 0,
       });
     } else if (style === "cosmetic") {
-      const curve = cosmeticThread(ctx, from, along, cyl.x, cyl.radius, pitch, length, !!p.leftHand, !whole);
-      if (curve.length) setCurve(ctx, curve);
+      // drawn like an edge of the part (hidden behind it): a hair outside the shaft, so the straight pieces the
+      // curve is drawn with do not dip under its surface
+      const curve = cosmeticThread(ctx, from, along, cyl.x, cyl.radius * 1.015, pitch, length, !!p.leftHand, !whole);
+      if (curve.length) setCurve(ctx, curve, { onSurface: true });
     }
     ctx.setExtra(THREAD_EXTRA, { ...(ctx.extra<ThreadStore>(THREAD_EXTRA) || {}), [id]: attr });
     ctx.info(callout);
