@@ -58,7 +58,15 @@ const SLOT = studioText([sketch('s1', 'V', poly([[0, 100], [60, 100], [60, 140],
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const errors = [];
 const asm = (page, fn, arg) => page.evaluate(fn, arg);
-const at = (page, p) => page.evaluate((p) => { const v = window.JunctionAssembly.viewport, s = v.project(v.target.clone().set(p[0], p[1], p[2])), r = v.canvas.getBoundingClientRect(); return { x: r.left + s.x, y: r.top + s.y }; }, p);
+// Where a model point is on screen, once the view stands still: a pane opened or closed beside the viewport
+// resizes the canvas, and its camera is fitted to the new size only when the resize is observed, a frame later.
+const at = (page, p) => page.evaluate(async (p) => {
+  const v = window.JunctionAssembly.viewport, frame = () => new Promise((ok) => requestAnimationFrame(() => ok()));
+  const still = () => { const c = v.camera, r = v.canvas.getBoundingClientRect(); return { key: `${r.left},${r.top},${r.width},${r.height}`, fitted: Math.abs((c.right - c.left) / (c.top - c.bottom) - v.width / v.height) < 1e-6 }; };
+  for (let i = 0, last = ''; i < 120; i++) { await frame(); await frame(); const n = still(); if (n.fitted && n.key === last) break; last = n.key; }
+  const s = v.project(v.target.clone().set(p[0], p[1], p[2])), r = v.canvas.getBoundingClientRect();
+  return { x: r.left + s.x, y: r.top + s.y };
+}, p);
 const settled = (page, n) => page.waitForFunction((n) => {
   const a = window.JunctionAssembly, s = a && a.getState();
   return !!s && s.loaded && !s.building && s.instances.length === n && s.instances.every((i) => i.suppressed || s.instanceInfo[i.id]?.status === 'ready') && (!s.canEdit || a.unsettled < 1e-6) && a.session.unsaved === 0;
@@ -290,7 +298,9 @@ try {
   await page.waitForFunction(() => { const s = window.JunctionAssembly.getState(); return s.mating && s.mating.b && s.mateInfo[s.mating.id]?.state === 'ok'; }, null, { timeout: 10000 });
   await page.click('[data-mate-dialog] [data-accept]');
   await settled(page, 6);
-  check('the pin is fastened in the third hole: the tree says held', (await page.textContent('[data-instance=Pin] [data-badge]')) === 'held' && near((await inst(page, 'Pin')).t[3] + 150, HOLES[2][0], 1e-3));
+  { const badge = await page.textContent('[data-instance=Pin] [data-badge]'), pin = await inst(page, 'Pin');
+    const fm = await asm(page, () => { const s = window.JunctionAssembly.getState(), m = s.mates[s.mates.length - 1]; return { type: m.type, info: s.mateInfo[m.id], a: m.a, b: m.b }; });
+    check('the pin is fastened in the third hole: the tree says held', badge === 'held' && near(pin.t[3] + 150, HOLES[2][0], 1e-3), `${badge}; x ${pin.t[3] + 150} y ${pin.t[7] + 30} z ${pin.t[11]}; ${JSON.stringify(fm)}`); }
   await page.click('[data-instance=Pin]');
   await page.click('.cad-toolbar [data-menu=Pattern]');
   await page.waitForSelector('[data-menu-of=Pattern]');

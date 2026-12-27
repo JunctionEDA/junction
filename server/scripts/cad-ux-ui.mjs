@@ -404,7 +404,17 @@ try {
   check('each click adds an edge', (await st()).editing.params.edges.length === 3 && (await page.getAttribute(edges, 'data-count')) === '3');
   await click(page, e2);
   check('a click on a chosen edge takes it out', (await st()).editing.params.edges.map((e) => e.name).join() === [e1.name, e3.name].join());
-  const empty = await S(page, () => { const c = window.JunctionPartStudio.viewport.canvas.getBoundingClientRect(); return { x: c.left + c.width - 120, y: c.top + c.height - 60 }; });
+  // nothing: a spot of bare canvas, off the part and clear of what is drawn over the canvas (the view cube, the
+  // selection's summary in the corner)
+  const empty = await S(page, () => {
+    const st = window.JunctionPartStudio, vp = st.viewport, c = vp.canvas.getBoundingClientRect(), p = vp.target.clone();
+    let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity;
+    for (const b of st.getState().bodies) { const P = b.mesh ? b.mesh.positions : []; for (let i = 0; i < P.length; i += 3) { const q = vp.project(p.set(P[i], P[i + 1], P[i + 2])); lx = Math.min(lx, q.x); hx = Math.max(hx, q.x); ly = Math.min(ly, q.y); hy = Math.max(hy, q.y); } }
+    const spots = [[c.width - 120, c.height - 60], [60, c.height - 60], [60, c.height / 2], [c.width / 2, c.height - 40], [c.width - 60, c.height / 2]];
+    for (const [x, y] of spots) if ((x < lx - 20 || x > hx + 20 || y < ly - 20 || y > hy + 20) && document.elementFromPoint(c.left + x, c.top + y) === vp.canvas) return { x: c.left + x, y: c.top + y };
+    return null;
+  });
+  if (!empty) throw new Error('no bare canvas to click on beside the part');
   await click(page, empty);
   check('a click on nothing neither drops the selection nor closes the dialog', (await st()).editing?.params.edges.length === 2 && (await st()).editing.field === 'edges');
   await previewed(page);
@@ -597,11 +607,27 @@ try {
   await page.waitForTimeout(200);
   check('F fits the model in the view', await S(page, () => window.JunctionPartStudio.viewport.camera.zoom > 2));
   // a box from left to right takes what is wholly inside it; from right to left, what it touches
-  const box = await S(page, () => { const c = window.JunctionPartStudio.viewport.canvas.getBoundingClientRect(); return { l: c.left + 30, t: c.top + 120, r: c.left + c.width - 180, b: c.top + c.height - 30, cx: c.left + c.width / 2, cy: c.top + c.height / 2 }; });
+  // The box is drawn round the part as it is fitted on screen, 24 px clear of it (the canvas sits between the
+  // docks and the toolbars now, so a fixed inset from its edges would cut into a fitted part), and starts on
+  // empty canvas: not on the view cube or any other overlay.
+  const box = await S(page, () => {
+    const st = window.JunctionPartStudio, vp = st.viewport, c = vp.canvas.getBoundingClientRect(), p = vp.target.clone();
+    let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity, total = 0;
+    for (const b of st.getState().bodies) {
+      if (!b.mesh) continue;
+      total += b.mesh.faces.names.length + b.mesh.edges.names.length;
+      const P = b.mesh.positions;
+      for (let i = 0; i < P.length; i += 3) { const s = vp.project(p.set(P[i], P[i + 1], P[i + 2])); lx = Math.min(lx, s.x); hx = Math.max(hx, s.x); ly = Math.min(ly, s.y); hy = Math.max(hy, s.y); }
+    }
+    const l = c.left + Math.max(4, lx - 24), t = c.top + Math.max(4, ly - 24), r = c.left + Math.min(c.width - 4, hx + 24), b = c.top + Math.min(c.height - 4, hy + 24);
+    const free = (x, y) => document.elementFromPoint(x, y) === vp.canvas;
+    return { l, t, r, b, cx: c.left + c.width / 2, cy: c.top + c.height / 2, total, encloses: lx - 24 >= 0 && ly - 24 >= 0 && hx + 24 <= c.width && hy + 24 <= c.height, free: free(l, t) && free(r, b) };
+  });
+  check('the fitted part has room round it on the canvas for a box', box.encloses && box.free, JSON.stringify(box));
   const drag = async (x0, y0, x1, y1) => { await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, { steps: 4 }); await page.mouse.move(x1, y1, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(100); };
   await drag(box.l, box.t, box.r, box.b);
   const all = (await st()).selection;
-  check('a box drawn left to right selects what is wholly inside it', all > 20, `${all} selected`);
+  check('a box drawn left to right round the whole part selects every face and edge of it', all > 20 && all === box.total, `${all} selected of ${box.total}`);
   await key('Escape');
   await drag(box.cx + 10, box.cy + 10, box.cx - 10, box.cy - 10);
   const touched = (await st()).selection;
