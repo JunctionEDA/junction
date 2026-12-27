@@ -104,7 +104,7 @@ export const KEYWORDS: { [id: string]: string } = {
   "render-mode": "raytrace ray tracing raytraced photo photoreal photorealistic picture image turntable video film 360 studio lighting visualize",
   comment: "note annotate review",
   "toggle-planes": "hide show default planes origin",
-  "appearance-view-mode": "shaded wireframe hidden line edges render",
+  "appearance-view-mode": "shaded wireframe hidden line edges style",
   "appearance-projection": "orthographic parallel perspective camera",
   "appearance-hide": "invisible",
   "appearance-isolate": "only solo",

@@ -188,7 +188,7 @@ try {
   check('↓ moves to the next row', (await selectedRows(alice)).join() === F.ex2 && (await alice.evaluate(() => document.activeElement?.getAttribute('data-entry'))) === F.ex2);
   await alice.keyboard.press('Shift+ArrowDown');
   check('Shift+↓ extends the selection', (await selectedRows(alice)).join() === [F.ex2, F.ex3].join());
-  await alice.keyboard.press('Control+a');
+  await alice.keyboard.press('ControlOrMeta+a');
   check('Ctrl+A selects every row', (await selectedRows(alice)).length === 5);
   await alice.keyboard.press('Escape');
   await alice.waitForTimeout(100);

@@ -103,7 +103,7 @@ try {
     await alice.waitForSelector('.cad-keymap');
     const row = (id) => `.cad-keymap [data-key-row="${id}"]`;
     check('the sheet of keys opens the place to change them', (await attr(row('measure'), 'data-key-chord')) === 'M' && (await attr(row('f:extrude'), 'data-key-chord')) === 'Shift+E' && (await attr(row('sketch-mirror'), 'data-key-chord')) === 'M');
-    check('nothing is in conflict to begin with', (await attr('.cad-keymap', 'data-conflicts')) === '0' && (await attr('.cad-keymap', 'data-changed')) === '0');
+    check('nothing is in conflict to begin with', (await attr('[data-sheet=keymap]', 'data-conflicts')) === '0' && (await attr('[data-sheet=keymap]', 'data-changed')) === '0');
     // a free key
     await alice.click(`${row('measure')} [data-key-set]`);
     check('a click on a key waits for the new one', (await count(`${row('measure')} [data-key-waiting]`)) === 1);
@@ -148,7 +148,7 @@ try {
     await cancel();
     await S(alice, () => window.JunctionPartStudio.setUi({ keymap: true }));
     await alice.click('.cad-keymap [data-keymap-reset-all]');
-    check('"Reset all" puts every key back', (await attr('.cad-keymap', 'data-changed')) === '0' && (await attr(row('f:extrude'), 'data-key-chord')) === 'Shift+E');
+    check('"Reset all" puts every key back', (await attr('[data-sheet=keymap]', 'data-changed')) === '0' && (await attr(row('f:extrude'), 'data-key-chord')) === 'Shift+E');
     await alice.click('.cad-keymap [data-sheet-close]');
   }
 

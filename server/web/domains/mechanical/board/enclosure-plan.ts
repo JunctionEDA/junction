@@ -48,7 +48,7 @@ export function enclosureStudioItems(plan: { bodies?: unknown[]; z: { bottom: nu
   const items: { [key: string]: any }[] = [{ featureType: ENCLOSURE_FEATURE, id: "enclosure", name, order: "V", params: enclosureParams(plan, board, builtFor), type: "feature" }];
   if (board) {
     items.unshift({ featureType: "board-reference", id: "board", name: "Board", order: "M", type: "feature",
-      params: { board, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0, angle: 0, flip: false, origin: [0, 0], minHole: 1.5, minHeight: 0.5 } });
+      params: { board, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0, angle: 0, flip: false, origin: [0, 0], minHole: 1.5, minHeight: 0.5, marks: false } });
     items.push({ featureType: "board-fit", id: "fit", name: "Board fit", order: "k", params: { boards: [], targets: [], clearance: 0.1, laminate: true }, type: "feature" });
   }
   return items;

@@ -65,11 +65,11 @@ try {
   let n = 4;
 
   // ---- the drop-down
-  const menu = await page.evaluate(() => { const m = Array.from(document.querySelectorAll('.cad-toolbar [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes('Voronoi pattern')); return m ? { id: m.getAttribute('data-menu'), items: (m.getAttribute('data-items') || '').split('|'), text: m.textContent } : null; });
+  const menu = await page.evaluate(() => { const m = Array.from(document.querySelectorAll('.cad-toolbar [data-group]:not([data-overflowed]) [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes('Voronoi pattern')); return m ? { id: m.getAttribute('data-menu'), items: (m.getAttribute('data-items') || '').split('|'), text: m.textContent } : null; });
   check('the toolbar has one drop-down that holds the custom features', !!menu, menu ? menu.id : 'none');
   const missing = [...PATTERNS, ...UTILITIES].filter((t) => !menu || !menu.items.includes(t));
   check('… with all 26 pattern, texture, geometry and utility tools in it', !missing.length, missing.join(', '));
-  await page.click(`.cad-toolbar [data-menu="${menu.id}"]`);
+  await page.click(`.cad-toolbar [data-group]:not([data-overflowed]) [data-menu="${menu.id}"]`);
   const open = await page.evaluate((id) => { const m = document.querySelector(`.cad-tb-menu[data-menu-of="${id}"]`); return m ? m.textContent : ''; }, menu.id);
   check('… the patterns and textures first, then the geometry and utilities', open.indexOf('Attractor pattern') >= 0 && open.indexOf('Height map') < open.indexOf('Equation curve') && open.indexOf('Equation curve') < open.indexOf('Scale'), menu.id);
   await page.evaluate((id) => { const m = document.querySelector('.cad-tb-menu[data-menu-of="' + id + '"]'); const it = m && m.querySelector('[data-tool="Voronoi pattern"]'); if (it) it.scrollIntoView({ block: 'center' }); }, menu.id);

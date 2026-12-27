@@ -185,7 +185,7 @@ try {
   await alice.check('[data-mate-dialog] input[data-param=limits]');
   await alice.fill('[data-mate-dialog] input[data-param=angleMin]', '-110');
   await alice.fill('[data-mate-dialog] input[data-param=angleMax]', '0');
-  await alice.fill("[data-mate-dialog] input[aria-label='Mate name']", 'Hinge');
+  await alice.fill("[data-mate-dialog] input[data-pane-name]", 'Hinge');
   await alice.click('[data-mate-dialog] [data-accept]');
   await settled(alice, 3);
   let hinge = await mate(alice, 'Hinge');

@@ -68,7 +68,7 @@ export function paramText(field: ParamField, params: JsonObject, s: Pick<StudioS
       const shown = `${fieldText(v, q, s.units)}${unit ? (unit === "°" ? unit : " " + unit) : ""}`;
       return expr ? `${expr} = ${shown}` : shown;
     }
-    case "boolean": return v ? "Yes" : "No";
+    case "boolean": return (v === undefined ? field.unset === true : v) ? "Yes" : "No";
     case "text": return typeof v === "string" && v ? v : null;
     case "enum": return field.options.find((o) => o.value === v)?.label ?? (v === undefined || v === null ? null : String(v));
     case "refs": {

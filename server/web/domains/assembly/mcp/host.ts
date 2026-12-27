@@ -23,7 +23,7 @@ import { multiply } from "../core/transform";
 import { ASSEMBLY_KIND, buildKey, configurationKey, configurationOf, configuredDocument, instancesOf, matesOf, newAssemblyText, pinOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type Transform } from "../document/format";
 import { MATES } from "../generated/mates";
 import { bomCsv, bomRowJson, combinedBom, partCount } from "../services/bom";
-import { existingStudio, fileStem, supplierOf, type ModelHit, type ModelSearch } from "../suppliers/model";
+import { LIBRARY_FOLDER, existingStudio, fileStem, supplierOf, type ModelHit, type ModelSearch } from "../suppliers/model";
 import { assemblyJson, assemblyPath, brokenBy, mateTypesText, planAssemblyEdits, solveAssembly, type AssemblyGeometry, type Piece, type ResolvedInsert, type SourcePieces } from "./model";
 import { overlayGeo } from "./more";
 import { pushThumbnail } from "../thumbnail-host";
@@ -360,7 +360,7 @@ async function modelStudio(req: McpRequest, p: McpProject, hit: ModelHit): Promi
   catch (e) { throw new McpToolError("The supplier's model could not be fetched. Try again."); }
   if (!r.ok) { let m = ""; try { const b = await r.json(); m = b.message || b.error || ""; } catch { /* no body */ } throw new McpToolError(`${hit.title} could not be fetched${m ? ": " + m : ` (${r.status})`}.`); }
   const stem = fileStem(hit);
-  if (r.headers.get("x-model-format") === "jpart") return createDocument(req, p, `${stem}.jpart`, await r.text(), "part_studio");
+  if (r.headers.get("x-model-format") === "jpart") return createDocument(req, p, `${LIBRARY_FOLDER}/${stem}.jpart`, await r.text(), "part_studio");
   const bytes = new Uint8Array(await r.arrayBuffer());
   const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
   let path = `models/${stem}.step`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `models/${stem} ${n}.step`;
@@ -370,7 +370,7 @@ async function modelStudio(req: McpRequest, p: McpProject, hit: ModelHit): Promi
     { id: newId(), type: "feature", featureType: "import", name: stem, order: "V", params: { file: { docId: stored.docId, path: stored.path, name: baseName(stored.path), bytes: bytes.length, format: "step" }, split: "one" } } as Item,
     { ...supplierOf(hit), modelId: hit.id, id: "supplier-part", type: "supplier-part" } as Item,
   ];
-  return createDocument(req, p, `${stem}.jpart`, serializeItemDoc(newItemDoc("part-studio", items)), "part_studio");
+  return createDocument(req, p, `${LIBRARY_FOLDER}/${stem}.jpart`, serializeItemDoc(newItemDoc("part-studio", items)), "part_studio");
 }
 
 /** What an insert edit places: the documents are found (a supplier's model is brought into the project) and built. */
@@ -445,6 +445,9 @@ async function editAssembly(req: McpRequest): Promise<McpReply> {
   // a "fasten" edit is written out as the inserts and mates it stands for, on the assembly as the edits before it leave it (mcp/fasten.ts)
   let fastened: unknown[] | undefined;
   if (list.some(isFasten)) {
+    // the instances the edits before a fasten make get new ids when the list is planned for real: each is named by a
+    // ref, so the mates the fasten writes can say it by that
+    list = list.map((e: any, n: number) => (e && (e.op === "insert" || e.op === "replace") && !(typeof e.ref === "string" && e.ref) ? { ...e, ref: `__insert${n + 1}` } : e));
     const x = await expandFasten(list, (before) => fastenStanding(req, p, a.entry, doc, before));
     if (x.problems.length) throw new McpToolError(`Nothing was changed. ${x.problems.join("; ")}.`);
     list = x.edits; fastened = x.reports;
@@ -517,11 +520,11 @@ async function fastenStanding(req: McpRequest, p: McpProject, self: McpDocEntry,
   const inserts = new Map<number, ResolvedInsert>();
   for (let n = 0; n < before.length; n++) { const e = before[n] as any; if (e && (e.op === "insert" || e.op === "replace")) inserts.set(n, await resolveInsert(req, p, self, e)); }
   const g = await gather(req, p, doc, Array.from(inserts.values()).flatMap((r) => r.offers.map((o) => o.source)));
-  let at = doc, geo = g.geo;
+  let at = doc, geo = g.geo, refs: ReadonlyMap<string, string> | undefined;
   if (before.length) {
     const plan = planAssemblyEdits(doc, before, { defs: MATES, geo: g.geo, inserts, standing: standingOf });
     if (plan.problems.length) return { doc, geo, problems: plan.problems };
-    at = plan.after; geo = overlayGeo(g.geo, plan.created || []);
+    at = plan.after; geo = overlayGeo(g.geo, plan.created || []); refs = plan.refs;
   }
   const threads = new Map<string, { face: string; designation: string; major: number; depth: number | null }[]>();
   for (const i of instancesOf(at)) {
@@ -535,7 +538,7 @@ async function fastenStanding(req: McpRequest, p: McpProject, self: McpDocEntry,
       threads.set(i.source.docId, Object.values(store).filter((t) => t.internal).map((t) => ({ face: t.face, designation: t.designation, major: t.major, depth: t.depth ?? null })));
     } catch { /* a studio that does not build has no threads to say */ }
   }
-  return { doc: at, geo, threads: (docId) => threads.get(docId) || [], path: (docId) => p.docs.find((d) => d.docId === docId)?.path || docId };
+  return { doc: at, geo, refs, threads: (docId) => threads.get(docId) || [], path: (docId) => p.docs.find((d) => d.docId === docId)?.path || docId };
 }
 addReference("fasten", "Assemblies: a screw, washers and nut for a hole in one edit", fastenPage);
 

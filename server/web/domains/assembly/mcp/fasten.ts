@@ -139,7 +139,10 @@ export async function expandFasten(list: readonly unknown[], stand: (before: unk
     if (at.problems && at.problems.length) { problems.push(...at.problems); break; }
     const x = expandOne(e as JsonObject, at, `fasten${n}_`);
     if (x.problem) { problems.push(`edit ${i + 1} (fasten): ${x.problem}`); continue; }
-    out.push(...x.edits);
+    // an instance an edit of this list makes is said by its ref: planned for real, it gets another id
+    const byId = new Map(Array.from(at.refs || [], ([ref, id]) => [id, `$${ref}`]));
+    const named = (v: unknown): unknown => Array.isArray(v) ? v.map(named) : isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, w]) => [k, k === "instance" && typeof w === "string" && byId.has(w) ? byId.get(w) : named(w)])) : v;
+    out.push(...(byId.size ? x.edits.map(named) : x.edits));
     if (x.report) reports.push(x.report);
   }
   return { edits: out, reports, problems };

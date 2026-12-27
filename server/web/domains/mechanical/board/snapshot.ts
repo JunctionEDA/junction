@@ -14,6 +14,8 @@ export interface SnapshotOptions {
   minHole: number;
   /** parts lower than this get no envelope, mm */
   minHeight: number;
+  /** also list the parts with no envelope as flat markers (BoardSnapshot.marks), so each can be picked; a move of one then changes the snapshot */
+  marks?: boolean;
 }
 
 /** A piece of an outline loop.  `n` is its stable name (the Edge.Cuts graphic's uuid, with an index for a polygon's sides). */
@@ -46,12 +48,21 @@ export interface SnapPart {
   pts: Pt[];
   round?: { x: number; y: number; r: number };
 }
+/** A part with no envelope: where its footprint lies, drawn as a flat face named `<f>:part:<n>:mark`. */
+export interface SnapMark {
+  n: string; ref: string;
+  back: boolean;
+  pts: Pt[];
+  round?: { x: number; y: number; r: number };
+}
 export interface BoardSnapshot {
   v: 1;
   thickness: number;
   outlines: SnapOutline[];
   holes: SnapHole[];
   parts: SnapPart[];
+  /** parts too low for an envelope ("Parts from"), or with no measured body: a flat marker on the board's surface so they can still be picked */
+  marks?: SnapMark[];
   /** true when the board has no closed outline and the box around its contents stands in */
   fallback: boolean;
   /** Edge.Cuts pieces that are on no closed loop */

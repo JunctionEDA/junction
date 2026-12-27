@@ -23,6 +23,7 @@
 // off there is no bar, no project document and no room; the page is the PCB editor on one PCB (editor/doc.ts).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { KIND_SUMMARY, PCB_ELEMENT, isCadDocType, type ElementTint } from "../../domains/registry";
+import { LIBRARY_FOLDER } from "../../domains/assembly/suppliers/model";
 import { cadEnabled } from "../../shared/cad";
 import { askConfirm } from "../../shared/components/msgbox";
 import { dispatch, useApp, type DocEntry } from "../../shared/store";
@@ -93,7 +94,8 @@ export function folderMenu(folders: readonly string[], current: string, onPick: 
 }
 
 const COLLAPSED = (projectId: string): string => "kui.tabs.folded." + projectId;
-function readFolded(projectId: string): Set<string> { try { return new Set(JSON.parse(localStorage.getItem(COLLAPSED(projectId)) || "[]") as string[]); } catch (e) { return new Set(); } }
+// the library parts (placed models, standard parts) start folded: one tab for all of them until somebody unfolds it
+function readFolded(projectId: string): Set<string> { try { const v = localStorage.getItem(COLLAPSED(projectId)); return new Set(v ? JSON.parse(v) as string[] : [LIBRARY_FOLDER]); } catch (e) { return new Set([LIBRARY_FOLDER]); } }
 
 export function DocTabs() {
   const view = useApp((s) => s.view);

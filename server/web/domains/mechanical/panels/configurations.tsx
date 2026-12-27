@@ -10,7 +10,6 @@
 import { useState, useSyncExternalStore } from "react";
 import type { Json } from "../../../shared/itemdoc/itemdoc";
 import { cx } from "../../../shared/util";
-import { Select } from "../../../shared/components/Select";
 import { CloseMark } from "../../../shared/components/Icon";
 import { definePanel } from "../core/tool";
 import * as cfg from "../document/configurations";
@@ -19,6 +18,7 @@ import { setViewChoice, subscribeViewConfiguration, viewChoice } from "../docume
 import { localVariablesOf } from "../document/variables";
 import { FilterPopup, type ListOption } from "../ui/FilterList";
 import { useStudio } from "../ui/hooks";
+import { Select } from "../../../shared/components/Select";
 import { featureDef, type PartStudio } from "../ui/studio";
 import { tipHandlers } from "../ui/Tip";
 import { CELL_INPUT, EmptyLine, PaneActions, PaneBody, PropGroup } from "./_grid";

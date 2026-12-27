@@ -246,7 +246,7 @@ try {
   check('a click places it at once: an instance named after the part, built by the kernel to the standard\'s size', !!screw && screw.status === 'ready' && sized(screw.size, [8.5, 8.5, 25]) && screw.source.kind === 'part', JSON.stringify(screw));
   check('it remembers where it came from', screw?.supplier?.provider === 'standard' && screw.supplier.title === 'ISO 4762 M5x20' && screw.supplier.generated === true && screw.supplier.id === 'shcs:M5:20', JSON.stringify(screw?.supplier));
   const docs1 = await docsOf();
-  check('and is a part studio of the project', docs1.includes('ISO 4762 M5x20.jpart') && docs1.length === docs0.length + 1, docs1.join(', '));
+  check('and is a part studio of the project', docs1.includes('Library parts/ISO 4762 M5x20.jpart') && docs1.length === docs0.length + 1, docs1.join(', '));
   check('the dialog closes on the model, as Insert does', !(await page.isVisible('[data-insert-dialog]')));
   await shot(page, '03-screw-placed');
 
@@ -316,7 +316,7 @@ try {
     await settled(3);
     docs2 = await docsOf();
     const mc0 = await inst('McMaster-Carr 91251A431');
-    check('dropping the STEP file places it at once as that part: McMaster\'s file, kept in the project and imported by a part studio', !!mc0 && mc0.status === 'ready' && sized(mc0.size, [9.5, 9.5, 31.75]) && docs2.includes('McMaster-Carr 91251A431.jpart') && docs2.includes('models/McMaster-Carr 91251A431.step') && docs2.length === before.length + 2, JSON.stringify([mc0, docs2]));
+    check('dropping the STEP file places it at once as that part: McMaster\'s file, kept in the project and imported by a part studio', !!mc0 && mc0.status === 'ready' && sized(mc0.size, [9.5, 9.5, 31.75]) && docs2.includes('Library parts/McMaster-Carr 91251A431.jpart') && docs2.includes('models/McMaster-Carr 91251A431.step') && docs2.length === before.length + 2, JSON.stringify([mc0, docs2]));
     check('the instance is McMaster\'s part by number and page, not a generated one', mc0?.supplier?.provider === 'mcmaster' && mc0.supplier.partNumber === '91251A431' && mc0.supplier.name === 'McMaster-Carr' && mc0.supplier.title === 'McMaster-Carr 91251A431' && mc0.supplier.url === 'https://www.mcmaster.com/91251A431/' && !mc0.supplier.generated && !('equivalent' in mc0.supplier), JSON.stringify(mc0?.supplier));
     const studio = await page.evaluate(async (docId) => { const r = await fetch(`/api/docs/${docId}/snapshots/0`); return r.ok ? r.text() : `${r.status}`; }, mc0.source.docId).catch((e) => String(e));
     check('its part studio imports that file and holds no drawn standard part', /"featureType":\s*"import"/.test(studio) && /models\/McMaster-Carr 91251A431\.step/.test(studio) && /"split":\s*"one"/.test(studio) && /supplier-part/.test(studio) && !/standard-part/.test(studio), `${studio.length} characters`);
@@ -343,7 +343,7 @@ try {
   }
   const mc = await inst('McMaster-Carr 91251A431');
   if (WITH) {
-    check('it is placed from McMaster\'s STEP file, kept in the project and imported by a part studio', !!mc && mc.status === 'ready' && mc.supplier.title === 'McMaster-Carr 91251A431' && !mc.supplier.generated && sized(mc.size, [9.5, 9.5, 31.75]) && docs2.includes('McMaster-Carr 91251A431.jpart') && docs2.includes('models/McMaster-Carr 91251A431.step'), JSON.stringify([mc, docs2]));
+    check('it is placed from McMaster\'s STEP file, kept in the project and imported by a part studio', !!mc && mc.status === 'ready' && mc.supplier.title === 'McMaster-Carr 91251A431' && !mc.supplier.generated && sized(mc.size, [9.5, 9.5, 31.75]) && docs2.includes('Library parts/McMaster-Carr 91251A431.jpart') && docs2.includes('models/McMaster-Carr 91251A431.step'), JSON.stringify([mc, docs2]));
   }
   check('a model new to the assembly is set down beside what is there, not on top of it', !!mc && mc.x > second.x + 5, String(mc && mc.x));
   const link = await page.$eval('[data-instance="McMaster-Carr 91251A431"] a[data-supplier-link]', (a) => [a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel')]).catch(() => null);
@@ -361,7 +361,7 @@ try {
   await settled(4);
   const res = await inst('LCSC C25804');
   const docs3 = await docsOf();
-  check('it is stored in models/, imported by a part studio as one part (its file holds several solids) and placed', !!res && res.status === 'ready' && res.supplier.title === 'LCSC C25804' && docs3.includes('models/LCSC C25804.step') && docs3.includes('LCSC C25804.jpart') && res.size[0] > 0.5 && res.size[0] < 3, JSON.stringify([res, docs3]));
+  check('it is stored in models/, imported by a part studio as one part (its file holds several solids) and placed', !!res && res.status === 'ready' && res.supplier.title === 'LCSC C25804' && docs3.includes('models/LCSC C25804.step') && docs3.includes('Library parts/LCSC C25804.jpart') && res.size[0] > 0.5 && res.size[0] < 3, JSON.stringify([res, docs3]));
 
   // ---------------------------------------------------------------- like any other instance
   await page.evaluate((id) => window.JunctionAssembly.setFixed([id], true), screw.id);
