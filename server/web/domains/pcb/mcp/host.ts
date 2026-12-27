@@ -881,6 +881,34 @@ async function thermal3dOf(sess: DocSession, doc: any, ed: any, a: any): Promise
   return { result };
 }
 
+/**
+ * simulate_power mode "point": one point of the board analysed through the stackup (pcbnew/analysis/point_probe.cpp
+ * on the wasm engine in this process, the code the desktop's and the web's Point Analysis pane run): the item and net
+ * there, the stackup and line, the DC voltage, drop and current, the copper's temperature, the signal path, a profile
+ * along the net and the display rows.  Currents and powers left out come from the design and its datasheets (auto).
+ */
+async function pointProbeOf(sess: DocSession, doc: any, ed: any, a: any): Promise<Reply> {
+  if (!nodeEngineAvailable()) throw new ToolError("Point analysis runs on the board engine, which this server does not have.");
+  if (typeof a.x !== "number" || typeof a.y !== "number") throw new ToolError("mode \"point\" needs x and y, the point in mm (Y down) on the board.");
+  const rq: Record<string, unknown> = { kind: "point_probe", x: a.x, y: a.y };
+  for (const k of ["layer", "item", "net", "current", "analyses", "ambient_c", "loads", "source"]) if (a[k] !== undefined) rq[k] = a[k];
+  rq.profile = a.profile !== false;
+  let auto: any;
+  if (a.auto !== false) { const { kind: _k, ...ask } = rq; const d = await designInputsOf(sess, doc, ed, { for: "point_probe", ...ask }); if (d) { rq.facts = d.facts; auto = { values: d.filled && d.filled.auto_filled, datasheets_read: d.datasheets_read, datasheets_not_read: d.datasheets_not_read }; } }
+  else rq.auto = false;
+  const out = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro: ed && ed.proSettings ? ed.proSettings : null, dru: ed && ed.druText ? ed.druText : null }, rq);
+  if (!out) throw new ToolError("The board engine is not available on this server.");
+  if (typeof out.error === "string") throw new ToolError(out.error);
+  const result: any = Object.assign({ document: sess.entry.path }, out);
+  delete result.auto_filled; if (auto && auto.values && Object.keys(auto.values).length) result.auto_filled = auto;
+  // the display rows repeat the structured blocks: a summary keeps the blocks, and the profile only as its ends
+  if (a.summary === true) {
+    delete result.values;
+    if (result.profile && Array.isArray(result.profile.s_mm)) result.profile = { probe_s_mm: result.profile.probe_s_mm, samples: result.profile.s_mm.length, series: (result.profile.series || []).map((s: any) => ({ name: s.name, unit: s.unit, first: s.values && s.values[0], last: s.values && s.values[s.values.length - 1] })) };
+  }
+  return { result };
+}
+
 /** check_signal_integrity and simulate_power: sim/integrity-run.ts on the board as it stands (fills included). */
 function integrityTool(which: "si" | "pi") {
   return async (req: Request): Promise<Reply> => {
@@ -888,6 +916,7 @@ function integrityTool(which: "si" | "pi") {
     return withDocument(req, (req.args && req.args.document) || "board", async (sess, doc, ed) => {
       if (doc.type !== "pcb") throw new ToolError(`${req.tool} works on a board; name the board document.`);
       if (which === "pi" && a.mode === "thermal3d") return thermal3dOf(sess, doc, ed, a);
+      if (which === "pi" && a.mode === "point") return pointProbeOf(sess, doc, ed, a);
       if (which === "pi" && a.mode === "inputs") {
         const d = await designInputsOf(sess, doc, ed, {}, a.datasheets !== false);
         if (!d) throw new ToolError("The inputs are worked out on the board engine, which this server does not have.");

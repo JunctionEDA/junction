@@ -149,6 +149,7 @@ set( QA_COMMON_SRCS
     test_track_width_calculations.cpp
     test_pth_hole_size.cpp
     test_r_divider_solver.cpp
+    test_net_states.cpp
     test_types.cpp
     test_utf8.cpp
     test_wildcards_and_files_ext.cpp

@@ -38,9 +38,22 @@ export interface DatasheetPart {
 }
 
 /** The PDF behind a web address, fetched by the server (most manufacturers' sites do not let a page fetch them). */
+/** A failed datasheet download; `status` is Junction's own answer (401 = this page is not signed in). */
+export class DatasheetFetchError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+  /** Worth trying again later: signed out, rate limited or the server/site was busy. */
+  get passing(): boolean { return this.status === 401 || this.status === 429 || this.status >= 500 || this.status === 0; }
+}
+
+/** The message shown when Junction itself refused because nobody is signed in on this page. */
+export const SIGNED_OUT_DATASHEETS = "sign in to read datasheets";
+
 export async function fetchDatasheetPdf(url: string): Promise<ArrayBuffer> {
-  const r = await fetch("/api/datasheet/pdf", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) });
-  if (!r.ok) { let msg = `The datasheet could not be fetched (${r.status}).`; try { const j = await r.json() as { message?: string; error?: string }; msg = j.message || j.error || msg; } catch { /* not JSON */ } throw new Error(msg); }
+  let r: Response;
+  try { r = await fetch("/api/datasheet/pdf", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }); }
+  catch { throw new DatasheetFetchError("Junction could not be reached", 0); }
+  if (r.status === 401) throw new DatasheetFetchError(SIGNED_OUT_DATASHEETS, 401);
+  if (!r.ok) { let msg = `The datasheet could not be fetched (${r.status}).`; try { const j = await r.json() as { message?: string; error?: string }; msg = j.message || j.error || msg; } catch { /* not JSON */ } throw new DatasheetFetchError(msg, r.status); }
   return r.arrayBuffer();
 }
 
