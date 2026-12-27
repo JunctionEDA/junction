@@ -14,6 +14,7 @@ import { subscribeViewConfiguration } from "../document/live";
 import { commitProject, deleteProjectVariable, projectAvailable, projectItems, setProjectVariable } from "../document/project-variables";
 import { addVariable, deleteVariable, freeName, localVariablesOf, nameProblem, usersOf, variableValues, variablesOf, type VariableItem } from "../document/variables";
 import { useStudio } from "../ui/hooks";
+import { tipHandlers } from "../ui/Tip";
 import { changeVariable } from "../ui/ParametersTable";
 import type { PartStudio } from "../ui/studio";
 import { CloseMark } from "../../../shared/components/Icon";
@@ -85,7 +86,7 @@ function Row({ studio, v, value, error, names, canEdit, hides }: { studio: PartS
         <input className={cx(CELL_INPUT, "flex-1", error && "text-err")} value={expr ?? v.expr} disabled={!canEdit} aria-label={`Value of ${v.name}`} title={error || (hides ? HIDES_TIP(v.name) : undefined)}
           onChange={(ev) => setExpr(ev.target.value)} onBlur={commit} onKeyDown={keys} />
         <span className={cx("flex-none max-w-[45%] truncate mono text-xs pl-1", error ? "text-err" : "text-ink-3")} data-value={value ?? ""} title={used ? `Used by ${used} feature${used === 1 ? "" : "s"}` : "Not used yet"}>{error ? "error" : value !== undefined && String(fmt(value)) !== (expr ?? v.expr).trim() ? `= ${fmt(value)}` : ""}</span>
-        {hides ? <span className="pill info flex-none ml-1" data-hides-mark aria-label={HIDES_TIP(v.name)}>local</span> : null}
+        {hides ? <span className="pill info flex-none ml-1" data-hides-mark aria-label={HIDES_TIP(v.name)} {...tipHandlers({ title: "Hides a project variable", hint: HIDES_TIP(v.name) })}>local</span> : null}
         {used ? <span className="flex-none mono text-2xs text-ink-3 pl-1" data-used={used} title={`Used by ${used} feature${used === 1 ? "" : "s"}`}>×{used}</span> : null}
         <button type="button" className={DEL_BTN} disabled={!canEdit} title={used ? `Delete (used by ${used} feature${used === 1 ? "" : "s"}, which keep their last value)` : "Delete"} aria-label={`Delete ${v.name}`}
           onClick={() => { const doc = studio.doc; if (doc) studio.commit(deleteVariable(doc, v.id)); }}><CloseMark /></button>

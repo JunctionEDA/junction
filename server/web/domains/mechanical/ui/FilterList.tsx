@@ -33,13 +33,18 @@ export function FilterPopup({ options, value, anchor, onPick, onClose, label, em
   const usable = shown.filter((o) => !o.disabled);
   const [hi, setHi] = useState(() => Math.max(0, usable.findIndex((o) => o.value === value)));
   const pop = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
+  // placed once, from the whole list's size; a list that opened above its button keeps its foot on the button
+  // as the filter shortens it (style `bottom`), so it never jumps away from where it was opened
+  const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
   useLayoutEffect(() => {
-    const el = pop.current; if (!el) return;
-    if (!place) setPlace(placeMenu(menuSize(el), { below: anchor }));
+    const el = pop.current; if (!el || place) return;
+    const p = placeMenu(menuSize(el), { below: anchor });
+    setPlace(p.top < anchor.top ? { left: p.left, bottom: window.innerHeight - (anchor.top - 2), maxHeight: p.maxHeight } : p);
   }, [anchor, place]);
-  useEffect(() => { input.current?.focus(); }, []);
-  useEffect(() => { setHi(0); }, [q]);
+  // the box takes the keyboard once it is placed (a hidden element cannot be focused)
+  useEffect(() => { if (place) input.current?.focus(); }, [place]);
+  const first = useRef(true);
+  useEffect(() => { if (first.current) { first.current = false; return; } setHi(0); }, [q]);
   useEffect(() => {
     // the highlighted row in view
     const row = list.current?.querySelector<HTMLElement>(".ksel-opt.hi");
@@ -65,12 +70,14 @@ export function FilterPopup({ options, value, anchor, onPick, onClose, label, em
     const at = usable.indexOf(o);
     rows.push(
       <div key={o.value} role="option" aria-selected={o.value === value} className={cx("ksel-opt", o.group && "ind", o.value === value && "on", at === hi && at >= 0 && "hi", o.disabled && "dis")} title={o.hint} data-list-option={o.value}
-        onPointerMove={() => { if (at >= 0 && at !== hi) setHi(at); }} onClick={() => take(o)}>{o.label}</div>,
+        onPointerMove={() => { if (at >= 0 && at !== hi) setHi(at); }} onClick={() => take(o)}>
+        <span className="flex items-baseline gap-3 min-w-0"><span className="flex-1 truncate">{o.label}</span>{o.hint ? <span className="flex-none max-w-[45%] truncate text-xs opacity-60">{o.hint}</span> : null}</span>
+      </div>,
     );
   });
   return createPortal(
     <div ref={pop} className="ksel-pop kcombo-pop text-sm" role="dialog" aria-label={label} onKeyDown={keys}
-      style={place ? { left: place.left, top: place.top, maxHeight: place.maxHeight, minWidth: Math.max(200, anchor.right - anchor.left), maxWidth: 420 } : { left: anchor.left, top: anchor.bottom, visibility: "hidden", minWidth: 200 }} {...attrs}>
+      style={place ? { left: place.left, top: place.top, bottom: place.bottom, maxHeight: place.maxHeight, minWidth: Math.max(200, anchor.right - anchor.left), maxWidth: 420 } : { left: anchor.left, top: anchor.bottom, visibility: "hidden", minWidth: 200 }} {...attrs}>
       <span className="kcombo-flabel">Filter:</span>
       <input ref={input} className="kcombo-filter input" value={q} aria-label={`Filter ${label}`} data-list-filter onChange={(ev) => setQ(ev.target.value)} />
       <div ref={list} className="kcombo-list" role="listbox" aria-label={label}>

@@ -134,7 +134,7 @@ function Input({ studio, input, canEdit }: { studio: PartStudio; input: cfg.Conf
                     <td className={cx(TD, "pl-[14px] min-w-[7rem]")}>
                       <span className="flex items-center">
                         {input.kind === "list"
-                          ? <Cell value={o.name} disabled={!canEdit} label="Option name" onCommit={(v) => { if (v !== undefined) run(cfg.setConfigOption(doc, input.id, { option: o.id, name: String(v) })); }} />
+                          ? <Cell value={o.name} disabled={!canEdit} label="Option name" className="font-sans" onCommit={(v) => { if (v !== undefined) run(cfg.setConfigOption(doc, input.id, { option: o.id, name: String(v) })); }} />
                           : <span className="px-1">{o.name}</span>}
                         {input.kind === "list" && options.length > 1 && canEdit ? <button type="button" className={cx(X_BTN, "opacity-0 group-hover:opacity-100 focus-visible:opacity-100")} aria-label={`Delete option ${o.name}`} onClick={() => run(cfg.deleteConfigOption(doc, input.id, o.id))}><CloseMark /></button> : null}
                       </span>

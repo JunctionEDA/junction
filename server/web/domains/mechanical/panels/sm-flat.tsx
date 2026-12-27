@@ -88,12 +88,12 @@ function FlatView({ piece, hot, onHot }: { piece: Piece; hot: string | null; onH
 
 // ---------------------------------------------------------------- an editable cell
 /** A number cell: shows `value`, takes a length (any unit) or a plain number; commits on Enter or leaving it. */
-function NumCell({ value, text, label, disabled, changed, onCommit, check }: { value: number; text: string; label: string; disabled: boolean; changed: boolean; onCommit(v: number): void; check(t: string): number | string }) {
+function NumCell({ value, text, label, disabled, changed, onCommit, check, width }: { value: number; text: string; label: string; disabled: boolean; changed: boolean; onCommit(v: number): void; check(t: string): number | string; width: number }) {
   const [typed, setTyped] = useState<string | null>(null);
   const r = typed === null ? value : check(typed), bad = typeof r === "string";
   const done = () => { if (typed !== null && typed.trim() !== text && typeof r === "number") onCommit(r); setTyped(null); };
   return (
-    <input className={cx(CELL_INPUT, "text-right", bad && "text-err", changed && "font-semibold")} value={typed ?? text} disabled={disabled} aria-label={label} aria-invalid={bad || undefined} title={bad ? r as string : undefined}
+    <input className={cx(CELL_INPUT, "text-right", bad && "text-err", changed && "font-semibold")} style={{ width }} value={typed ?? text} disabled={disabled} aria-label={label} aria-invalid={bad || undefined} title={bad ? r as string : undefined}
       onChange={(ev) => setTyped(ev.target.value)} onBlur={done}
       onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Enter") (ev.target as HTMLInputElement).blur(); else if (ev.key === "Escape") { setTyped(null); (ev.target as HTMLInputElement).blur(); } }} />
   );
@@ -119,8 +119,8 @@ function BendTable({ studio, piece, hot, onHot, canEdit }: { studio: PartStudio;
         <td className={cx(TD, "mono text-ink-2")}>{i + 1}</td>
         <td className={TD}>{b.up ? "Up" : "Down"}</td>
         <td className={cx(TD, "text-right mono")}>{deg(b.angle)}</td>
-        <td className={cx(TD, "p-0 min-w-[56px]")}><NumCell value={b.radius} text={fieldText(b.radius, "length", u)} label={`Radius of bend ${i + 1} (${fieldUnit("length", u)})`} disabled={!canEdit} changed={has?.radius !== undefined} check={length} onCommit={(v) => write(b.id, { radius: v })} /></td>
-        <td className={cx(TD, "p-0 min-w-[48px]")}><NumCell value={b.k} text={num(b.k, 3)} label={`K-factor of bend ${i + 1}`} disabled={!canEdit} changed={has?.kFactor !== undefined} check={kf} onCommit={(v) => write(b.id, { kFactor: v })} /></td>
+        <td className={cx(TD, "p-0 min-w-[56px]")}><NumCell value={b.radius} text={fieldText(b.radius, "length", u)} label={`Radius of bend ${i + 1} (${fieldUnit("length", u)})`} disabled={!canEdit} changed={has?.radius !== undefined} width={56} check={length} onCommit={(v) => write(b.id, { radius: v })} /></td>
+        <td className={cx(TD, "p-0 min-w-[48px]")}><NumCell value={b.k} text={num(b.k, 3)} label={`K-factor of bend ${i + 1}`} disabled={!canEdit} changed={has?.kFactor !== undefined} width={48} check={kf} onCommit={(v) => write(b.id, { kFactor: v })} /></td>
         <td className={cx(TD, "p-0 min-w-[64px]")}>
           <Select className="w-full" style={CELL_SELECT} value="bend" label={`Joint of bend ${i + 1}`} disabled={!canEdit} data={{ "bend-joint": b.id }} options={JOINTS}
             onChange={(v) => { if (v !== "bend") write(b.id, { joint: "rip", close: v === "rip" }); }} />

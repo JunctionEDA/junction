@@ -22,14 +22,14 @@ import { tipHandlers } from "./Tip";
 
 type Bend = FlatBend & { model: string };
 const JOINTS = [{ value: "bend", label: "Bend" }, { value: "rip", label: "Rip" }, { value: "rip-open", label: "Rip, open" }];
-const CELL_SELECT = { height: 20, border: 0, borderRadius: 0, background: "transparent", minWidth: 64 };
+const CELL_SELECT = { height: 20, border: 0, borderRadius: 0, background: "transparent", width: "100%" };
 const TH = "px-1 h-[20px] font-semibold text-left whitespace-nowrap border-b border-r border-line-soft bg-bench";
 const TD = "h-[21px] whitespace-nowrap border-b border-r border-line-soft";
 
-function Cell({ text, label, onCommit, placeholder }: { text: string; label: string; placeholder?: string; onCommit(t: string): boolean }) {
+function Cell({ text, label, onCommit, placeholder, width }: { text: string; label: string; placeholder?: string; width: number; onCommit(t: string): boolean }) {
   const [typed, setTyped] = useState<string | null>(null);
   const [bad, setBad] = useState(false);
-  return <input className={cx(CELL_INPUT, "text-right", bad && "text-err")} value={typed ?? text} placeholder={placeholder} aria-label={label} aria-invalid={bad || undefined}
+  return <input className={cx(CELL_INPUT, "text-right", bad && "text-err")} style={{ width }} value={typed ?? text} placeholder={placeholder} aria-label={label} aria-invalid={bad || undefined}
     onChange={(ev) => { setTyped(ev.target.value); setBad(false); }} onBlur={() => { if (typed !== null && typed !== text) { if (!onCommit(typed)) { setBad(true); return; } } setTyped(null); setBad(false); }}
     onKeyDown={(ev) => { if (ev.key === "Enter") { ev.preventDefault(); (ev.target as HTMLInputElement).blur(); } }} />;
 }
@@ -61,9 +61,10 @@ export function BendRowsField({ studio, params }: { studio: PartStudio; params: 
   const features = useStudio(studio, (s) => s.features);
   /** "Walls b2 · 90° up": the feature that made it by name, then the bend's count */
   const shortName = (id: string) => { const f = features.find((x) => x.id === bendFeature(id)); return f ? `${f.name} ${id.slice(bendFeature(id).length + 1)}` : id; };
-  const bendLabel = (b: Bend) => `${shortName(b.id)} · ${Math.round(Math.abs(b.angle) * 10) / 10}° ${b.up ? "up" : "down"}`;
+  const bendLabel = (b: Bend) => shortName(b.id);
+  const bendTitle = (b: Bend) => `${b.id}: ${Math.round(Math.abs(b.angle) * 10) / 10}° ${b.up ? "up" : "down"}, radius ${fieldText(b.radius, "length", u)} ${fieldUnit("length", u)}`;
   const optionsFor = (now: string) => {
-    const known = bends.filter((b) => b.id === now || !rows.some((r) => r.bend === b.id)).map((b) => ({ value: b.id, label: bendLabel(b), group: b.model }));
+    const known = bends.filter((b) => b.id === now || !rows.some((r) => r.bend === b.id)).map((b) => ({ value: b.id, label: bendLabel(b), group: b.model, title: bendTitle(b) }));
     return known.some((o) => o.value === now) ? known : [{ value: now, label: `${shortName(now)} (not a bend now)` }, ...known];
   };
   const free = bends.find((b) => !rows.some((r) => r.bend === b.id));
@@ -74,23 +75,24 @@ export function BendRowsField({ studio, params }: { studio: PartStudio; params: 
   return (
     <span className="flex flex-col gap-1 min-w-0" data-bend-rows={rows.length}>
       <div className="overflow-x-auto border border-line rounded-sm bg-panel">
-        <table className="w-full border-collapse text-sm" aria-label="Rows of the table">
+        <table className="w-full table-fixed border-collapse text-sm" aria-label="Rows of the table">
+          <colgroup><col /><col style={{ width: 50 }} /><col style={{ width: 42 }} /><col style={{ width: 70 }} /><col style={{ width: 20 }} /></colgroup>
           <thead><tr className="text-ink"><th className={TH}>Bend</th><th className={cx(TH, "text-right")}>Radius</th><th className={cx(TH, "text-right")} title="K-factor">K</th><th className={TH}>Joint</th><th className={cx(TH, "border-r-0")} aria-label="Remove" /></tr></thead>
           <tbody>
             {rows.map((r, i) => {
               const b = bends.find((x) => x.id === r.bend), rip = r.joint === "rip";
               return (
                 <tr key={r.bend + i} data-bend-row={r.bend} className="hover:bg-sel-soft" onPointerEnter={() => light(r.bend)} onPointerLeave={() => light(null)}>
-                  <td className={cx(TD, "min-w-[6rem] max-w-[10rem]")}>
+                  <td className={cx(TD, "min-w-[6rem] w-full")}>
                     <Select className="w-full" style={CELL_SELECT} value={r.bend} label={`Bend of row ${i + 1}`} data={{ "bend-row-bend": r.bend }} options={optionsFor(r.bend)}
                       onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, bend: v } : x)))} />
                   </td>
                   <td className={cx(TD, "min-w-[56px]")}>
-                    {rip ? <span className="px-1 text-ink-3">—</span> : <Cell text={r.radius !== undefined ? fieldText(r.radius, "length", u) : ""} placeholder={b ? fieldText(b.radius, "length", u) : unit} label={`Radius of ${r.bend} (${unit})`}
+                    {rip ? <span className="px-1 text-ink-3">—</span> : <Cell text={r.radius !== undefined ? fieldText(r.radius, "length", u) : ""} placeholder={b ? fieldText(b.radius, "length", u) : unit} width={50} label={`Radius of ${r.bend} (${unit})`}
                       onCommit={(t) => { if (!t.trim()) { patch(r.bend, { radius: null }); return true; } const v = parseField(t, "length", u); if (!v || v.value < 0.01) return false; patch(r.bend, { radius: v.value }); return true; }} />}
                   </td>
                   <td className={cx(TD, "min-w-[48px]")}>
-                    {rip ? <span className="px-1 text-ink-3">—</span> : <Cell text={r.kFactor !== undefined ? String(r.kFactor) : ""} placeholder={b ? String(Math.round(b.k * 1000) / 1000) : "0.44"} label={`K-factor of ${r.bend}`}
+                    {rip ? <span className="px-1 text-ink-3">—</span> : <Cell text={r.kFactor !== undefined ? String(r.kFactor) : ""} placeholder={b ? String(Math.round(b.k * 1000) / 1000) : "0.44"} width={42} label={`K-factor of ${r.bend}`}
                       onCommit={(t) => { if (!t.trim()) { patch(r.bend, { kFactor: null }); return true; } const v = Number(t.replace(",", ".")); if (!(v >= 0 && v <= 1)) return false; patch(r.bend, { kFactor: v }); return true; }} />}
                   </td>
                   <td className={cx(TD, "min-w-[72px]")}>
