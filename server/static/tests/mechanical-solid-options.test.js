@@ -498,3 +498,124 @@ test("circular pattern: an angle of more than a turn is a whole turn shared even
   const b = engine.state.bodies.map((x) => box(k, x.shape));
   near(Math.min(...b.map((x) => x[0])), -12, 1e-5); near(Math.max(...b.map((x) => x[3])), 12, 1e-5); near(Math.min(...b.map((x) => x[1])), -12, 1e-5); near(Math.max(...b.map((x) => x[4])), 12, 1e-5);
 });
+
+// ---------------------------------------------------------------- what a feature makes on the way is released
+test("wrap, and text round a cylinder: the cylinder they are laid on and their flat curves are released when the feature is built, again and again", async () => {
+  const k = await boot();
+  // every handle these features make for themselves, as it is made
+  const made = [], restore = [];
+  for (const name of ["Geom_CylindricalSurface", "Geom2d_Line", "Geom2d_BSplineCurve"]) {
+    const Real = k.oc[name];
+    k.oc[name] = function (...a) { const o = new Real(...a); made.push({ name, o }); return o; };
+    restore.push(() => { k.oc[name] = Real; });
+  }
+  try {
+    const cyl = [sketch("s", circle(0, 0, 10, "c")), extrude("e", "s", { depth: 30 })];
+    const tangent = feat("plane", "pl", { ...defaults("plane"), method: "offset", ref: { kind: "plane", plane: "right" }, distance: 10 });
+    const onPlane = { kind: "datum", feature: "pl" };
+    const probe = await run([...cyl, tangent, sketch("sr", rect(0, 0, 1, 1, "r"), onPlane)]);
+    const f = probe.r.sketches.find((x) => x.featureId === "sr").frame;
+    const uv = (p) => [0, 1].map((i) => { const a = i ? f.y : f.x; return (p[0] - f.origin[0]) * a[0] + (p[1] - f.origin[1]) * a[1] + (p[2] - f.origin[2]) * a[2]; });
+    const p0 = uv([10, -3, 10]), p1 = uv([10, 3, 18]);
+    // a rectangle 6 round the cylinder by 8 along it: its straight edges are lines on the cylinder
+    const sk = sketch("sr", rect(Math.min(p0[0], p1[0]), Math.min(p0[1], p1[1]), Math.max(p0[0], p1[0]), Math.max(p0[1], p1[1]), "r"), onPlane);
+    const wrap = (depth) => feat("wrap", "w", { profile: { sketch: "sr", regions: null }, face: face("e", "e:side:c"), result: "emboss", depth });
+    const engine = new K.RegenEngine(k, K.FEATURES);
+    const CYL = PI * 100 * 30;
+    for (const depth of [1, 2, 1.5]) {
+      made.length = 0;
+      const r = await engine.regenerate([...cyl, tangent, sk, wrap(depth)], 5);
+      okAll(r);
+      const R1 = 10 + depth, area = 0.5 * 0.6 * (R1 * R1 - 100) * 8;
+      near(vol(k, engine) - CYL, area, 1e-3);
+      const kinds = new Set(made.map((m) => m.name));
+      assert.ok(kinds.has("Geom_CylindricalSurface") && kinds.has("Geom2d_Line"), `made: ${Array.from(kinds).join(", ")}`);
+      const alive = made.filter((m) => !m.o.isDeleted()).map((m) => m.name);
+      assert.deepEqual(alive, [], `depth ${depth}: every handle the feature made for itself is released`);
+    }
+    engine.dispose();
+    // text round a cylinder (a custom feature's letters: B-spline curves on two cylinders)
+    const text = (t) => feat("cf-geo-text", "t", { ...defaults("cf-geo-text"), target: face("e1", "e1:side:c"), height: 8, text: t });
+    const post = [sketch("s1", circle(0, 0, 20, "c")), extrude("e1", "s1", { depth: 60 })];
+    const eng2 = new K.RegenEngine(k, K.FEATURES);
+    for (const t of ["AB", "ABC"]) {
+      made.length = 0;
+      const r = await eng2.regenerate([...post, text(t)], 3);
+      okAll(r);
+      assert.ok(vol(k, eng2) > PI * 400 * 60 + 1, "the letters stand out of the post");
+      assert.equal(made.filter((m) => m.name === "Geom_CylindricalSurface").length, 2, "one cylinder under the letters and one over them");
+      assert.ok(made.some((m) => m.name === "Geom2d_BSplineCurve"));
+      assert.deepEqual(made.filter((m) => !m.o.isDeleted()).map((m) => m.name), [], `"${t}": released`);
+    }
+    eng2.dispose();
+  } finally { for (const fn of restore) fn(); }
+});
+
+// ---------------------------------------------------------------- default part names
+test("a part keeps its default name: when an earlier part is deleted or merged away, when its feature is suppressed, and no two parts get one name", async () => {
+  const at = (id, x) => sketch(id, rect(x, 0, x + 10, 10, id));
+  const part = (id, sk, o = {}) => extrude(id, sk, { operation: "new", depth: 5, ...o });
+  const doc = () => [at("sa", 0), part("a", "sa"), at("sb", 20), part("b", "sb"), at("sc", 40), part("c", "sc")];
+  const names = (engine) => engine.state.bodies.map((b) => `${b.id}=${b.name}`);
+  const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES);
+  let r = await engine.regenerate(doc(), 6);
+  okAll(r); assert.deepEqual(names(engine), ["a=Part 1", "b=Part 2", "c=Part 3"]);
+  // the first part's feature suppressed: the others are still called what they were (they were renumbered to Part 1 and Part 2)
+  const off = doc(); off[1] = { ...off[1], suppressed: true };
+  r = await engine.regenerate(off, 6);
+  assert.deepEqual(names(engine), ["b=Part 2", "c=Part 3"]);
+  r = await engine.regenerate(doc(), 6);
+  assert.deepEqual(names(engine), ["a=Part 1", "b=Part 2", "c=Part 3"], "and back");
+  // it fails instead (no such sketch): the same
+  const broken = doc(); broken[1] = part("a", "nothing");
+  r = await engine.regenerate(broken, 6);
+  assert.equal(r.features[1].status, "error"); assert.deepEqual(names(engine), ["b=Part 2", "c=Part 3"]);
+  // a part deleted by a later feature: what is made after it does not take its name
+  const del = feat("delete-body", "del", { ...defaults("delete-body"), bodies: ["a"] });
+  r = await engine.regenerate([...doc().slice(0, 4), del, at("sc", 40), part("c", "sc"), at("sd", 60), part("d", "sd")], 9);
+  okAll(r); assert.deepEqual(names(engine), ["b=Part 2", "c=Part 3", "d=Part 4"]);
+  assert.equal(new Set(engine.state.bodies.map((b) => b.name)).size, 3, "no name twice");
+  // two parts joined into one: the part made afterwards is not given the name of the one that remains
+  const overlap = [at("sa", 0), part("a", "sa"), at("sb", 5), part("b", "sb"), feat("boolean", "u", { ...defaults("boolean"), operation: "union", targets: ["a", "b"] }), at("sc", 40), part("c", "sc")];
+  r = await engine.regenerate(overlap, 7);
+  okAll(r);
+  assert.equal(engine.state.bodies.length, 2); assert.equal(engine.state.bodies[1].name, "Part 3");
+  assert.notEqual(engine.state.bodies[0].name, engine.state.bodies[1].name);
+  // a surface and a part are counted apart, as they were; a feature that adds to a part makes no name
+  r = await engine.regenerate([at("sa", 0), part("a", "sa"), at("sb", 5), extrude("b", "sb", { operation: "add", depth: 8 }), at("sc", 40), part("c", "sc")], 6);
+  okAll(r); assert.deepEqual(names(engine), ["a=Part 1", "c=Part 2"]);
+  engine.dispose();
+});
+
+
+// ---------------------------------------------------------------- threads of patterned holes
+test("a patterned or mirrored tapped hole is still a tapped hole: each copy carries the thread under its own face, in its own place", async () => {
+  const doc = [...block(), sketch("hp", { a: { type: "point", x: 5, y: 10 } }, onFace("e1", "e1:end:ra")),
+    hole("h", "hp", { standard: "M4", fit: "tapped", endType: "blind", depth: 8, tipAngle: 180, threadFull: false, threadDepth: 6, threadStyle: "none" })];
+  const lp = feat("linear-pattern", "lp", { ...defaults("linear-pattern"), of: "features", features: ["h"], direction: { kind: "plane", plane: "right" }, spacing: 10, count: 3, skip: "2" });
+  let { k, engine, r } = await run([...doc, lp]);
+  okAll(r);
+  let out = await call(k, engine, "thread-attributes", {});
+  assert.deepEqual(out.threads.map((t) => t.key).sort(), ["h:a", "lp:i3.1:h:a"], "the seed and the third hole; the second is skipped");
+  const copy = out.threads.find((t) => t.key === "lp:i3.1:h:a"), seed = out.threads.find((t) => t.key === "h:a");
+  assert.deepEqual([copy.feature, copy.face, copy.body, copy.designation, copy.pitch, copy.depth, copy.hand, copy.callout], ["h", "lp:i3.1:h:a:wall", "e1", "M4", 0.7, 6, "right", seed.callout]);
+  near(copy.at[0], seed.at[0] + 20); near(copy.at[1], seed.at[1]); near(copy.at[2], seed.at[2]);
+  assert.deepEqual(copy.dir.map((v) => Math.round(v)), [0, 0, -1]);
+  // the pattern rolled back: the copies' threads are gone with it
+  r = await engine.regenerate([...doc, lp], 4);
+  assert.equal((await call(k, engine, "thread-attributes", {})).threads.length, 1);
+  // mirrored: the copy is a left-hand thread
+  const mirror = feat("mirror", "m", { ...defaults("mirror"), of: "features", features: ["h"], plane: { kind: "plane", plane: "right" } });
+  ({ k, engine, r } = await run([...doc.slice(0, 2), sketch("hp", { a: { type: "point", x: 5, y: 10 } }, onFace("e1", "e1:end:ra")), sketch("s9", rect(-40, 0, 0, 20, "w")), extrude("e9", "s9", { operation: "add" }), doc[3], mirror]));
+  okAll(r);
+  out = await call(k, engine, "thread-attributes", {});
+  assert.deepEqual(out.threads.map((t) => `${t.key} ${t.hand}`).sort(), ["h:a right", "m:m:h:a left"]);
+  // whole bodies copied: the threads on them go along
+  const bodies = feat("linear-pattern", "lb", { ...defaults("linear-pattern"), of: "bodies", bodies: ["e1"], merge: false, direction: { kind: "plane", plane: "front" }, spacing: 50, count: 2 });
+  ({ k, engine, r } = await run([...doc, bodies]));
+  okAll(r);
+  out = await call(k, engine, "thread-attributes", {});
+  assert.equal(out.threads.length, 2);
+  const onCopy = out.threads.find((t) => t.key === "lb:i2.1:h:a");
+  assert.ok(onCopy && onCopy.body !== "e1"); near(Math.abs(onCopy.at[1] - seed.at[1]), 50);
+});

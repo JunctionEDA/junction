@@ -61,7 +61,10 @@ export interface BomInput {
   parts?: { [docId: string]: { [bodyId: string]: { name: string; material?: string; props?: BomPartProps } } };
   /** board document → its electronic BOM, or why it could not be read */
   boards?: { [docId: string]: ElectronicBomLine[] | { error: string } };
-  /** sub-assembly document → the instances it places (of every sub-assembly in use, the nested ones too) */
+  /**
+   * sub-assembly document → the instances it places (of every sub-assembly in use, the nested ones too).  One that
+   * is used in another configuration than its default may be given again under `<docId><configurationKey(source)>`.
+   */
   assemblies?: { [docId: string]: readonly InstanceItem[] };
 }
 
@@ -121,7 +124,8 @@ export function combinedBom(input: BomInput): BomRow[] {
       }
       rows.push(row);
       if (g.kind === "assembly") {
-        const inside = input.assemblies?.[g.docId];
+        // a sub-assembly in another configuration than its default has a list of its own, where the caller gave one
+        const inside = input.assemblies?.[g.docId + configurationKey(g.instances[0].source)] || input.assemblies?.[g.docId];
         if (trail.includes(g.docId)) row.note = "It contains itself: its parts are not listed again.";
         else if (!inside) row.note = "Its parts were not read.";
         else level(inside, item + ".", count, row.instances, [...trail, g.docId]);

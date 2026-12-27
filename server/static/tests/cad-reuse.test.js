@@ -402,4 +402,39 @@ test("the assistant's catalogue names the new op, and the reuse page is there", 
   for (const word of ["project: true", "derived", "configure", "configuration"]) assert.ok(page.includes(word), word);
 });
 
+// ---------------------------------------------------------------- a document built once (Compare, the enclosure studio)
+test("a caller that builds once waits for its Derived sources, and for the sources of those: settledInput", async () => {
+  // c derives from b2, which derives from the plate p; every document arrives a little after it is asked for, as from a socket
+  const docs = { p: plate(10), b2: studio([derived("db", "A", "p")]) };
+  const user = studio([derived("dc", "A", "b2", { x: 50 })]);
+  const asked = [];
+  const late = (self) => new DS.DerivedFeed({ self, signedIn: false, changed() {}, nameOf: (id) => id,
+    open: (docId, changed) => { let doc = null; asked.push(docId); setTimeout(() => { doc = docs[docId] || null; changed(); }, 15); return { doc: () => doc, failed: () => null, close() {} }; },
+    filtersFor: () => ({ filters: [], pending: () => false, close() {} }) });
+  // built at once, as Compare and the enclosure studio used to: the source is not there yet, and the feature says so
+  const cold = late("user");
+  const first = await build(user, { filters: [cold.filter] });
+  assert.equal(first.errors.length, 1); assert.match(first.errors[0], /read|wait|not/i);
+  assert.equal(first.engine.state.bodies.length, 0);
+  first.engine.dispose(); cold.close();
+  // waited for: both levels have arrived, and the part is the plate, moved
+  const feed = late("user");
+  let made = 0;
+  const input = await DS.settledInput([feed], () => { made++; return IN.studioInputs(user, { filters: [feed.filter] }); });
+  assert.ok(made >= 2, "the input was made again once the sources had come");
+  assert.ok(!feed.pending);
+  assert.ok(asked.includes("b2") && asked.includes("p"));
+  const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES);
+  const r = await engine.regenerate(input.features, input.rollback);
+  assert.deepEqual(r.features.filter((f) => f.status === "error").map((f) => f.message), []);
+  assert.deepEqual(engine.state.bodies.map((b) => b.id), ["dc:db:e1"]);
+  near(k.volume(engine.state.bodies[0].shape), 40 * 20 * 10, 1e-6);
+  near(r.bodies[0].mesh.bbox[0], 50);
+  engine.dispose(); feed.close();
+  // nothing to wait for: the input is made once
+  const still = feedOf(docs, "user"); made = 0;
+  await DS.settledInput([still], () => { made++; return IN.studioInputs(plate(5), { filters: [still.filter] }); });
+  assert.equal(made, 1);
+});
+
 module.exports = { mod: mod.exports, bracket, plate, studio, build, boot };

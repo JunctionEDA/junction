@@ -264,6 +264,55 @@ export function weld(part: MeshPart, tol = 0): MeshPart & { dropped: number } {
   return { name: part.name, color: part.color, positions: Float32Array.from(out), indices: Uint32Array.from(tri), dropped };
 }
 
+/**
+ * A welded mesh brought down to at most `target` triangles by vertex clustering: space is cut into cubes of
+ * one size, the corners inside a cube become one corner at their middle, and the triangles that then have no
+ * area, or are the same triangle twice, are left out.  The cube is the smallest (found by halving) that gets
+ * under the target, so the result is as fine as it may be.  It is quick and keeps the outline, and it is crude:
+ * detail finer than `cell` is gone, and a wall thinner than `cell` can close up or open, so a closed mesh may
+ * come out open.  A mesh already at or under the target is returned as it is, with cell 0.
+ */
+export function reduceMesh(part: MeshPart, target: number): { mesh: MeshPart; cell: number; from: number; to: number } {
+  const p = part.positions, ix = part.indices, n = p.length / 3, from = ix.length / 3;
+  if (from <= target || !n) return { mesh: part, cell: 0, from, to: from };
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < n; i++) { const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+  const size = Math.max(x1 - x0, y1 - y0, z1 - z0);
+  if (!(size > 0)) return { mesh: part, cell: 0, from, to: from };
+  const cluster = new Uint32Array(n);
+  /** put every corner in its cube; returns how many cubes are used and how many triangles keep three corners apart */
+  const group = (h: number): { cubes: number; left: number } => {
+    const ids = new Map<number, number>(), side = Math.floor(size / h) + 2;
+    for (let i = 0; i < n; i++) {
+      const key = Math.floor((p[i * 3] - x0) / h) + side * (Math.floor((p[i * 3 + 1] - y0) / h) + side * Math.floor((p[i * 3 + 2] - z0) / h));
+      let id = ids.get(key);
+      if (id === undefined) { id = ids.size; ids.set(key, id); }
+      cluster[i] = id;
+    }
+    let left = 0;
+    for (let t = 0; t + 2 < ix.length; t += 3) { const a = cluster[ix[t]], b = cluster[ix[t + 1]], c = cluster[ix[t + 2]]; if (a !== b && b !== c && a !== c) left++; }
+    return { cubes: ids.size, left };
+  };
+  // the cube that is certainly coarse enough, then halving between it and one that is too fine
+  let fine = 0, coarse = size / Math.max(2, Math.cbrt(target));
+  while (group(coarse).left > target) { fine = coarse; coarse *= 2; }
+  for (let k = 0; k < 14 && coarse - fine > coarse * 1e-3; k++) { const mid = (fine + coarse) / 2; if (group(mid).left > target) fine = mid; else coarse = mid; }
+  const { cubes } = group(coarse);
+  const sum = new Float64Array(cubes * 3), count = new Uint32Array(cubes);
+  for (let i = 0; i < n; i++) { const c = cluster[i]; sum[c * 3] += p[i * 3]; sum[c * 3 + 1] += p[i * 3 + 1]; sum[c * 3 + 2] += p[i * 3 + 2]; count[c]++; }
+  const positions = new Float32Array(cubes * 3);
+  for (let c = 0; c < cubes; c++) { positions[c * 3] = sum[c * 3] / count[c]; positions[c * 3 + 1] = sum[c * 3 + 1] / count[c]; positions[c * 3 + 2] = sum[c * 3 + 2] / count[c]; }
+  const seen = new Set<string>(), tri: number[] = [];
+  for (let t = 0; t + 2 < ix.length; t += 3) {
+    const a = cluster[ix[t]], b = cluster[ix[t + 1]], c = cluster[ix[t + 2]];
+    if (a === b || b === c || a === c) continue;
+    const lo = Math.min(a, b, c), hi = Math.max(a, b, c), key = `${lo},${a + b + c - lo - hi},${hi}`;
+    if (seen.has(key)) continue;
+    seen.add(key); tri.push(a, b, c);
+  }
+  return { mesh: { name: part.name, color: part.color, positions, indices: Uint32Array.from(tri) }, cell: coarse, from, to: tri.length / 3 };
+}
+
 export interface MeshStats {
   triangles: number;
   vertices: number;

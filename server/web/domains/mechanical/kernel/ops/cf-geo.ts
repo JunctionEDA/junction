@@ -422,7 +422,7 @@ export function textOnCylinder(ctx: EvalContext, cyl: { origin: Vec3; dir: Vec3;
   let lo = Infinity, hi = -Infinity;
   // the letters on a cylinder of one radius: their faces, and every stroke's edge in the order the strokes come
   const layer = (radius: number): { faces: Shape[]; edges: Shape[] } => {
-    const surface = new oc.Geom_CylindricalSurface(ax3, radius);   // kept alive by the edges and faces on it
+    const surface = ctx.tmp(new oc.Geom_CylindricalSurface(ax3, radius));   // a handle: the edges and faces on it hold their own reference, ours goes with the feature's temporaries
     const edges: Shape[] = [];
     const faces = textShapes(ctx, text, s,
       (pc) => {
@@ -431,7 +431,7 @@ export function textOnCylinder(ctx: EvalContext, cyl: { origin: Vec3; dir: Vec3;
         n.poles.forEach((q, i) => { const m = uv(q); lo = Math.min(lo, m[0]); hi = Math.max(hi, m[0]); poles.SetValue(i + 1, ctx.tmp(new oc.gp_Pnt2d(m[0], m[1]))); });
         const kv = ctx.tmp(new oc.NCollection_Array1_double(1, knots.length)), mv = ctx.tmp(new oc.NCollection_Array1_int(1, mults.length));
         knots.forEach((x, i) => kv.SetValue(i + 1, x)); mults.forEach((x, i) => mv.SetValue(i + 1, x));
-        const edge = ctx.own(ctx.tmp(new oc.BRepBuilderAPI_MakeEdge(new oc.Geom2d_BSplineCurve(poles, kv, mv, n.degree, false), surface, pc.t0, pc.t1)).Edge());
+        const edge = ctx.own(ctx.tmp(new oc.BRepBuilderAPI_MakeEdge(ctx.tmp(new oc.Geom2d_BSplineCurve(poles, kv, mv, n.degree, false)), surface, pc.t0, pc.t1)).Edge());
         oc.BRepLib.BuildCurves3d(edge);
         edges.push(edge);
         return edge;

@@ -24,6 +24,23 @@ const BROKEN = "This would not make a sound part: its faces would cross each oth
 const EMPTY: ModelState = { bodies: [], sketches: {}, datums: {} };
 let nextRev = 1;
 
+/**
+ * Default body names ("Part 2", "Surface 1") are numbered by a count that only goes up (ModelState.named): one
+ * per body the features made so far, whether or not it is still there.  So a part keeps its name when a body
+ * before it is merged into another, split or deleted (the count used to be of the bodies left, which renamed
+ * every later part and could give two parts one name).  A feature that is suppressed or fails makes nothing,
+ * but one set to make a new part (`operation: "new"`) keeps its number, so suppressing it and bringing it back
+ * leaves the parts after it called what they were.  A name a person gave (document/part-items.ts) is the
+ * document's and is laid over this by `namedBodies`.
+ */
+const countOf = (s: ModelState): { part: number; surface: number } => s.named || { part: s.bodies.filter((b) => !b.sheet).length, surface: s.bodies.filter((b) => b.sheet).length };
+function reserved(before: ModelState, f: FeatureInput): ModelState {
+  const p = f.params as { operation?: unknown } | null | undefined;
+  if (!p || p.operation !== "new") return before;
+  const n = countOf(before);
+  return { ...before, named: { part: n.part + 1, surface: n.surface } };
+}
+
 /** Names for every face, edge and vertex of a shape.  An edge is named by the faces it lies between, a vertex by the faces that meet there. */
 export function buildTopo(k: Kernel, shape: Shape, names: FaceNamer, featureId: string): BodyTopo {
   const faces = k.namedFaces(shape, names, featureId);
@@ -101,7 +118,7 @@ export class RegenEngine {
     for (let i = this.entries.length; i < built; i++) {
       const f = features[i];
       const before = i ? this.entries[i - 1].state : EMPTY;
-      if (f.suppressed) { this.entries.push({ json: jsons[i], state: before, owned: [], report: { id: f.id, status: "suppressed" } }); continue; }
+      if (f.suppressed) { this.entries.push({ json: jsons[i], state: reserved(before, f), owned: [], report: { id: f.id, status: "suppressed" } }); continue; }
       progress?.(i, f.id);
       this.entries.push(await this.run(f, jsons[i], before));
     }
@@ -132,7 +149,7 @@ export class RegenEngine {
     // a family of types built by one definition: "script:<id>.<hash>" is the "script" feature (features/script.ts)
     const def = this.defs.get(f.type) || (f.type.includes(":") ? this.defs.get(f.type.slice(0, f.type.indexOf(":"))) : undefined);
     const datums: NonNullable<ModelState["datums"]> = { ...(before.datums || {}) };
-    const state: ModelState = { bodies: before.bodies.slice(), sketches: { ...before.sketches }, datums, extras: before.extras };
+    const state: ModelState = { bodies: before.bodies.slice(), sketches: { ...before.sketches }, datums, extras: before.extras, named: countOf(before) };
     const owned: Deletable[] = [], temp: Deletable[] = [], notes: string[] = [], infos: string[] = [];
     const handles: NonNullable<FeatureReport["handles"]> = [];
     const t0 = Date.now();
@@ -154,7 +171,10 @@ export class RegenEngine {
       addBody: (shape, names, o = {}) => {
         let id = o.suffix ? `${f.id}:${o.suffix}` : f.id;
         for (let n = 2; state.bodies.some((b) => b.id === id); n++) id = `${f.id}:${o.suffix ? o.suffix + "." : ""}${n}`;
-        const body = made({ id, name: o.name || (!o.reference && sheetLike(shape) ? `Surface ${state.bodies.filter((b) => b.sheet).length + 1}` : `Part ${state.bodies.filter((b) => !b.sheet).length + 1}`), rev: nextRev++, shape, topo: buildTopo(k, shape, names, f.id), createdBy: f.id, ...(o.reference ? { reference: true } : {}) });
+        // the count goes up for every body made, named or not, so a default name is never given twice (see `countOf`)
+        const surface = !o.reference && sheetLike(shape), n = state.named!;
+        state.named = surface ? { part: n.part, surface: n.surface + 1 } : { part: n.part + 1, surface: n.surface };
+        const body = made({ id, name: o.name || (surface ? `Surface ${state.named.surface}` : `Part ${state.named.part}`), rev: nextRev++, shape, topo: buildTopo(k, shape, names, f.id), createdBy: f.id, ...(o.reference ? { reference: true } : {}) });
         state.bodies.push(body);
         return body;
       },
@@ -206,8 +226,8 @@ export class RegenEngine {
       }
       report = notes.length ? { id: f.id, status: "warning", message: notes.join(" ") } : { id: f.id, status: "ok" };
     } catch (e) {
-      // the model stays as the feature found it; what it had made so far is released
-      result = before;
+      // the model stays as the feature found it (a feature that would have made a new part keeps its number); what it had made so far is released
+      result = reserved(before, f);
       for (const o of owned.splice(0).reverse()) { try { o.delete(); } catch (x) { /* already gone */ } }
       report = { id: f.id, status: "error", message: e instanceof FeatureError ? e.message : `Internal error: ${k.describe(e)}` };
     }

@@ -24,7 +24,7 @@ import { studioExtensions, type PartStudio } from "../ui/studio";
 import { BoardDisplay } from "./display";
 import type { BoardDelta, BoardReader, BoardSnapshotJson, Pt } from "./model";
 import { boardFrame } from "./placement";
-import { BoardSource, type BoardSourceStatus, type BoardTiming } from "./source";
+import { BoardSource, type BoardSourceOptions, type BoardSourceStatus, type BoardTiming } from "./source";
 import { EnclosureFollower, followsBoard } from "./enclosure-follow";
 
 export const BOARD_FEATURE = "board-reference";
@@ -107,6 +107,19 @@ export class BoardLink {
     this.sources.clear(); this.shown.clear(); this.listeners.clear();
   }
 
+  /** the socket seams of the boards as they were (history/frozen-board.ts) while an earlier version is on screen; null: live */
+  private frozen: Pick<BoardSourceOptions, "socketUrl" | "fetchTicket" | "WebSocketImpl"> | null = null;
+  /** Read the boards again through `socket` (an earlier version's boards), or live again with null. */
+  freeze(socket: Pick<BoardSourceOptions, "socketUrl" | "fetchTicket" | "WebSocketImpl"> | null): void {
+    if (this.closed || socket === this.frozen) return;
+    this.frozen = socket;
+    for (const e of this.sources.values()) e.source.close();
+    for (const s of this.shown.values()) s.display.dispose();
+    this.sources.clear(); this.shown.clear();
+    this.lastFeatures = null;
+    this.sync();
+  }
+
   subscribe = (fn: () => void): (() => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   private tell(): void { for (const fn of Array.from(this.listeners)) fn(); }
 
@@ -182,7 +195,7 @@ export class BoardLink {
     for (const docId of wanted) {
       if (this.sources.has(docId)) continue;
       const source = new BoardSource({
-        docId, signedIn: this.studio.host.signedIn,
+        ...(this.frozen || {}), docId, signedIn: this.studio.host.signedIn,
         onChange: (delta, timing) => this.boardChanged(docId, delta, timing),
         onStatus: () => this.tell(),
       });

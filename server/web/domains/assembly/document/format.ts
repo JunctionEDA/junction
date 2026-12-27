@@ -13,7 +13,8 @@
 //   { kind: "board", docId }           a board of the project, as the electronics domain's 3D model of it
 //   { kind: "assembly", docId }        another assembly, as a rigid sub-assembly
 //   { kind: "file", docId }            a model file of the project (STEP)
-// `version` (optional, on any source) pins the instance to a kept version of that document; absent means "live".
+// `version` (optional) pins a PART instance to a point of its part studio's history: the document's sequence
+// number at that point, as digits (pinOf).  Absent means "live": the instance follows the part studio.
 // `configuration` (optional, on a part or an assembly source) is the configuration of that document the instance
 // uses: a choice by input id with the defaults left out (mechanical document/configurations.ts), so two
 // instances in the same configuration store the same value; absent means the default configuration.
@@ -57,6 +58,22 @@ export function configurationOf(source: InstanceSource | undefined): SourceConfi
 export function configurationKey(source: InstanceSource | undefined): string {
   const c = configurationOf(source);
   return c ? "@" + Object.keys(c).sort().map((k) => `${k}=${String(c[k])}`).join("&") : "";
+}
+/**
+ * The point of its part studio's history a part instance is pinned to: `source.version` holding a sequence
+ * number of that document (as its digits, or a number).  0: the instance follows the part studio live.  Only
+ * parts can be pinned; any other text in `version` means nothing and is taken out by the next edit.
+ */
+export function pinOf(source: InstanceSource | undefined): number {
+  if (!source || source.kind !== "part") return 0;
+  const v = (source as { version?: unknown }).version;
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : 0;
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+/** What tells one build of a source document from another: its configuration, and the point it is pinned to. */
+export function buildKey(source: InstanceSource | undefined): string {
+  const pin = pinOf(source);
+  return configurationKey(source) + (pin ? `@@${pin}` : "");
 }
 /** The configuration in words, as it was when the instance was given it ("" for the default one). */
 export function configurationName(source: InstanceSource | undefined): string {
@@ -139,6 +156,21 @@ export function configuredAssembly(doc: ItemDoc, choice?: SourceConfiguration | 
     else if (column.target === "mate") mates = mates.map((m) => (m.id === column.mate ? { ...m, params: { ...m.params, [column.key]: value } } : m));
   }
   return { instances, mates };
+}
+
+/**
+ * The document as a configuration of the assembly leaves it: a copy whose instances and mates are
+ * `configuredAssembly`'s (every other item is shared with `doc`, which is not changed), so that everything that
+ * reads an assembly through `instancesOf` and `matesOf` (the solver's problem, the bill of materials, mass,
+ * interference, the assistant's scene) reads that configuration.  The same object comes back when the document
+ * has no configuration inputs or the choice changes nothing.  `choice` as in `configuredAssembly`.
+ */
+export function configuredDocument(doc: ItemDoc, choice?: SourceConfiguration | null): ItemDoc {
+  if (!hasConfigurations(doc)) return doc;
+  const { instances, mates } = configuredAssembly(doc, choice);
+  let items: Map<string, Item> | null = null;
+  for (const x of [...instances, ...mates]) if (doc.items.get(x.id) !== x) { if (!items) items = new Map(doc.items); items.set(x.id, x); }
+  return items ? { ...doc, items } : doc;
 }
 
 /** A transform as stored is twelve finite numbers; anything else reads as "where the source put it". */

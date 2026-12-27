@@ -7,8 +7,8 @@ import type { Kernel, Keep } from "../occ";
 import { FeatureError, type Shape } from "../types";
 import { drawingBounds, faceOutline, type Curve2D } from "./exchange-2d";
 import {
-  allowance, area, bool, circleFace, inside, link, minv, mmul, mpt, mtrans, mvec, oneFace, placements, poly2, polyFace, rad, setback, sideFrame, straightEdges, wallOf, withWall, xform,
-  type Mat, type SMBend, type SMModel, type SMWall, type Side,
+  allowance, area, bool, circleFace, deduction, inside, link, minv, mmul, mpt, mtrans, mvec, oneFace, placements, poly2, polyFace, rad, rollShape, setback, sideFrame, straightEdges, wallOf, withWall, xform,
+  type Mat, type SMBend, type SMModel, type SMRoll, type SMWall, type Side,
 } from "./sheetmetal";
 
 const BIG = 1e4, EPS = 1e-3;
@@ -141,6 +141,8 @@ export function reliefCut(k: Kernel, m: SMModel, bend: SMBend, end: 0 | 1, type:
   return out;
 }
 
+/** A plane square to a wall, in the wall's coordinates: what a flange is kept behind (where `n`·(p − `at`) ≤ 0). */
+export interface Trim { at: Vec2; n: Vec2 }
 export interface FlangeOptions {
   /** degrees, signed: positive towards the wall's top */
   angle: number; radius: number; k: number;
@@ -151,6 +153,25 @@ export interface FlangeOptions {
   start: number; end: number;
   /** no wall after the bend (a rolled hem) */
   bendOnly?: boolean;
+  /** the flange's end cut at an angle (degrees from square; more than zero narrows it towards its tip), at the edge's start and its end */
+  mitre?: [number, number];
+  /** planes the flange and its bend stay behind, at the edge's start and its end (the mitre where two flanges meet) */
+  trim?: [Trim | null, Trim | null];
+  /**
+   * How far the bend stops short of each end of the stretch the wall is cut back along: room for the bend of
+   * a flange that is still to come on the next edge round a corner, so that its cut does not shorten this one.
+   */
+  hold?: [number, number];
+}
+/** The part of a convex polygon where n·p ≤ c. */
+function clipHalf(poly: Vec2[], n: Vec2, c: number): Vec2[] {
+  const out: Vec2[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length], dp = p[0] * n[0] + p[1] * n[1] - c, dq = q[0] * n[0] + q[1] * n[1] - c;
+    if (dp <= 1e-12) out.push(p);
+    if ((dp < -1e-12 && dq > 1e-12) || (dp > 1e-12 && dq < -1e-12)) out.push(lerp2(p, q, dp / (dp - dq)));
+  }
+  return out;
 }
 /** Hang a bend and a new wall on a wall's edge. */
 export function flange(k: Kernel, m0: SMModel, side: Side, o: FlangeOptions, featureId: string, keep: Keep): SMModel {
@@ -164,19 +185,60 @@ export function flange(k: Kernel, m0: SMModel, side: Side, o: FlangeOptions, fea
   const outer = abs > 90 ? o.radius + t : setback(abs, o.radius, t), inner = abs > 90 ? o.radius : setback(abs, o.radius, t, false);
   const back = o.alignment === "none" ? 0 : o.alignment === "outer" ? outer : o.alignment === "inner" ? inner : (outer + inner) / 2;
   const d = dirOf(side), n = inOf(side);
+  // a bend that would cross a plane it is kept behind is shortened until it does not
+  const more: [number, number] = [0, 0], hold: [number, number] = [Math.max(0, o.hold?.[0] || 0), Math.max(0, o.hold?.[1] || 0)];
+  const reach = (o.radius + t) * (abs >= 90 ? 1 : Math.sin(rad(abs)));
+  for (const e of [0, 1] as const) {
+    const T = o.trim && o.trim[e];
+    if (!T) continue;
+    const inward: Vec2 = e ? [-d[0], -d[1]] : d, q0 = add2(e ? add2(side.p1, d, -o.end - hold[1]) : add2(side.p0, d, o.start + hold[0]), n, back), den = -(T.n[0] * inward[0] + T.n[1] * inward[1]);
+    if (den < 1e-6) continue;
+    for (const q of [q0, add2(q0, n, -reach)]) more[e] = Math.max(more[e], ((q[0] - T.at[0]) * T.n[0] + (q[1] - T.at[1]) * T.n[1]) / den);
+  }
+  // (the wall is cut back along the whole stretch asked for; only the bend is shorter)
+  const start = o.start + more[0], end = o.end + more[1];
+  if (L - start - end - hold[0] - hold[1] < 0.05) throw new FeatureError("The mitre leaves no edge to flange.");
   let m = m0;
   const box = boxAlong(side, o.start, L - o.end, back);
   if (back > 1e-9) m = cutWall(k, m, side.wall, poly2(k, box, keep), box, keep);
-  const a: Side = { wall: side.wall, p0: add2(add2(side.p0, d, o.start), n, back), p1: add2(add2(side.p1, d, -o.end), n, back) };
+  let a: Side = { wall: side.wall, p0: add2(add2(side.p0, d, start + hold[0]), n, back), p1: add2(add2(side.p1, d, -end - hold[1]), n, back) };
   const Lb = lenOf(a);
   const bend: SMBend = { id: `${featureId}.b${m.seq + 1}`, a, b: null, angle: o.angle, radius: o.radius, k: o.k };
   m = { ...m, seq: m.seq + 1 };
   if (!o.bendOnly) {
     const flat = o.flat ? o.length : o.length - outer;
     if (!(flat > 0.01)) throw new FeatureError(`The flange is too short for its bend: make it longer than ${(outer + 0.01).toFixed(2)} mm.`);
-    const made = addWall(k, m, poly2(k, [[0, 0], [Lb, 0], [Lb, flat], [0, flat]], keep), featureId, null, keep);
+    // the flange's outline in its own plane: x along the bend (0 at the edge's end, Lb at its start), y away from it
+    const far = 3 * flat + o.radius + t, has = (e: 0 | 1): boolean => !!(o.trim && o.trim[e]);
+    let poly: Vec2[] = [[has(1) ? -far : 0, 0], [has(0) ? Lb + far : Lb, 0], [has(0) ? Lb + far : Lb, flat], [has(1) ? -far : 0, flat]];
+    const toB = minv(link(m, { ...bend, b: { wall: "", p0: [0, 0], p1: [Lb, 0] } }, false));
+    for (const e of [0, 1] as const) {
+      const corner: Vec2 = e ? [0, 0] : [Lb, 0];
+      const mu = o.mitre ? o.mitre[e] : 0;
+      if (mu) {
+        if (Math.abs(mu) > 80) throw new FeatureError("A mitre angle is between -80° and 80°.");
+        const nn: Vec2 = [e ? -1 : 1, Math.tan(rad(mu))];
+        poly = clipHalf(poly, nn, nn[0] * corner[0]);
+      }
+      const T = o.trim && o.trim[e];
+      if (!T) continue;
+      // the plane seen in the flange's own coordinates: it must clear both faces of the sheet, and it starts no nearer than the bend's end
+      const P = mpt(toB, [T.at[0], T.at[1], 0]), N = mvec(toB, [T.n[0], T.n[1], 0]);
+      const l = Math.hypot(N[0], N[1]);
+      if (l < 1e-9) continue;
+      const nn: Vec2 = [N[0] / l, N[1] / l], c0 = (N[0] * P[0] + N[1] * P[1] + N[2] * P[2]) / l;
+      const c = Math.min(c0, c0 - (N[2] * t) / l, nn[0] * corner[0] + nn[1] * corner[1]);
+      poly = clipHalf(poly, nn, c);
+      // and never wider than twice the flange's length past the bend's end
+      poly = clipHalf(poly, [e ? -1 : 1, 0], e ? far : Lb + far);
+    }
+    const base = poly.filter((q) => Math.abs(q[1]) < 1e-9).map((q) => q[0]);
+    const xa = Math.max(0, Math.min(...base)), xb = Math.min(Lb, Math.max(...base));
+    if (poly.length < 3 || !(xb - xa > 0.05)) throw new FeatureError("The mitre leaves nothing of the flange. Make the flange shorter or the mitre smaller.");
+    const made = addWall(k, m, poly2(k, poly, keep), featureId, null, keep);
     m = made.model;
-    bend.b = { wall: made.wall.id, p0: [0, 0], p1: [Lb, 0] };
+    bend.b = { wall: made.wall.id, p0: [xa, 0], p1: [xb, 0] };
+    if (xa > 1e-9 || xb < Lb - 1e-9) { a = { wall: a.wall, p0: lerp2(a.p0, a.p1, 1 - xb / Lb), p1: lerp2(a.p0, a.p1, 1 - xa / Lb) }; bend.a = a; }
   }
   m = { ...m, bends: [...m.bends, bend] };
   // an edge flanged for part of its length is relieved beside the bend, so the sheet can turn there
@@ -384,7 +446,10 @@ export function modifyJoint(k: Kernel, m0: SMModel, bendId: string, o: { type: "
     if (!(radius >= 0.01)) throw new FeatureError("The bend radius must be at least 0.01 mm.");
     const by = sb(radius) - sb(b.radius);
     const a = shift(b.a, by), bb = b.b ? shift(b.b, by) : null;
-    return { ...m, bends: m.bends.map((x) => (x.id === bendId ? { ...x, a, b: bb, radius, k: o.k ?? x.k } : x)) };
+    // what was cut out of the bend was cut out of its old shape: with another radius it is no longer where the bend is
+    const stale = !!(b.voids && b.voids.length) && Math.abs(radius - b.radius) > 1e-9;
+    const next: SMModel = { ...m, bends: m.bends.map((x) => (x.id === bendId ? { ...x, a, b: bb, radius, k: o.k ?? x.k, ...(stale ? { voids: undefined } : {}) } : x)) };
+    return stale ? { ...next, pending: [...(next.pending || []), `What other features cut out of the bend ${bendId} was cut for its old radius and is left out now that the radius has changed. Change the radius before the cut (move this feature above it), or cut it again.`] } : next;
   }
   if (!b.b) return { ...m, bends: m.bends.filter((x) => x.id !== bendId) };
   // a rip: the bend goes, and whichever side no longer reaches a root stands on its own where it is
@@ -401,7 +466,15 @@ export function modifyJoint(k: Kernel, m0: SMModel, bendId: string, o: { type: "
 }
 
 // ------------------------------------------------------------------ the flat pattern
-export interface FlatBend { id: string; a: Vec2; b: Vec2; angle: number; up: boolean; radius: number; k: number; allowance: number; length: number }
+export interface FlatBend {
+  id: string; a: Vec2; b: Vec2; angle: number; up: boolean; radius: number; k: number; allowance: number; length: number;
+  /** how much shorter the flat is than the two outside lengths added up */
+  deduction: number;
+  /** the two lines the bend lies between (where the sheet starts and stops turning) */
+  extent: [[Vec2, Vec2], [Vec2, Vec2]];
+  /** the walls it joins (the second is "" for a bend with nothing after it) */
+  walls: [string, string];
+}
 export interface FlatPiece {
   root: string; body: string;
   /** the outline and the holes */
@@ -411,6 +484,10 @@ export interface FlatPiece {
   /** [xmin, ymin, xmax, ymax] */
   bbox: [number, number, number, number];
   area: number;
+  /** the area two walls or bends share in the flat: more than zero means the part cannot be cut from one sheet */
+  overlap: number;
+  /** a rolled cone or cylinder (Roll): what it was rolled from */
+  roll?: { sweep: number; r0: number; r1: number; height: number; k: number };
 }
 const XY = { origin: [0, 0, 0] as Vec3, x: [1, 0, 0] as Vec3, y: [0, 1, 0] as Vec3, normal: [0, 0, 1] as Vec3 };
 
@@ -420,16 +497,26 @@ export function flatPattern(k: Kernel, m: SMModel, keep: Keep): FlatPiece[] {
   const out: FlatPiece[] = [];
   for (const r of Object.keys(m.roots)) {
     const parts: Shape[] = [];
-    const add = (s: Shape) => { parts.push(s); };
+    let sum = 0;
+    const add = (s: Shape) => { parts.push(s); for (const f of k.sub(s, "face")) sum += area(k, f); };
     const bends: FlatBend[] = [];
     for (const w of m.walls) if (root.get(w.id) === r) add(xform(k, w.face, mat.get(w.id)!, keep));
     for (const b of m.bends) {
       if (root.get(b.a.wall) !== r) continue;
       const F = mmul(mat.get(b.a.wall)!, sideFrame(b.a).m), L = lenOf(b.a), ba = allowance(m, b);
       const P = (x: number, y: number): Vec3 => mpt(F, [x, y, 0]);
-      add(polyFace(k, [P(0, 0), P(L, 0), P(L, ba), P(0, ba)], keep));
-      const p = P(0, ba / 2), q = P(L, ba / 2);
-      bends.push({ id: b.id, a: [p[0], p[1]], b: [q[0], q[1]], angle: Math.abs(b.angle), up: b.angle >= 0, radius: b.radius, k: b.k, allowance: ba, length: L });
+      const P2 = (x: number, y: number): Vec2 => { const q = P(x, y); return [q[0], q[1]]; };
+      let strip = polyFace(k, [P(0, 0), P(L, 0), P(L, ba), P(0, ba)], keep);
+      // what was cut out of the bend itself, unrolled
+      for (const v of b.voids || []) for (const poly of v.flat) {
+        if (poly.length < 3) continue;
+        try { strip = bool(k, "cut", strip, polyFace(k, poly.map((q) => P(q[0], q[1])), keep), keep); } catch (e) { if (!(e instanceof FeatureError)) throw e; }
+      }
+      add(strip);
+      bends.push({
+        id: b.id, a: P2(0, ba / 2), b: P2(L, ba / 2), angle: Math.abs(b.angle), up: b.angle >= 0, radius: b.radius, k: b.k, allowance: ba, length: L,
+        deduction: deduction(m, b), extent: [[P2(0, 0), P2(L, 0)], [P2(0, ba), P2(L, ba)]], walls: [b.a.wall, b.b ? b.b.wall : ""],
+      });
     }
     if (!parts.length) continue;
     const acc = parts.reduce((a, s) => bool(k, "fuse", a, s, keep));
@@ -437,35 +524,113 @@ export function flatPattern(k: Kernel, m: SMModel, keep: Keep): FlatPiece[] {
     let total = 0;
     for (const f of k.sub(acc, "face")) { curves.push(...faceOutline(k, f, XY).curves); total += area(k, f); }
     const forms = m.forms.filter((f) => root.get(f.wall) === r).map((f) => { const p = mpt(mat.get(f.wall)!, [f.at[0], f.at[1], 0]); return { at: [p[0], p[1]] as Vec2, type: f.type, size: f.size }; });
-    out.push({ root: r, body: m.bodies[r] || "", curves, bends, forms, bbox: drawingBounds({ curves }), area: total });
+    const overlap = sum - total;
+    out.push({ root: r, body: m.bodies[r] || "", curves, bends, forms, bbox: drawingBounds({ curves }), area: total, overlap: overlap > 1e-4 * Math.max(1, total) ? overlap : 0 });
   }
+  for (const roll of m.rolls || []) out.push(flatRoll(m, roll));
   return out;
 }
 
-/** A flat pattern as DXF (R12): the outline on layer CUT, bend lines on BEND_UP and BEND_DOWN, form centres on FORM. */
-export function flatDxf(piece: FlatPiece, title: string, scale = 1, insunits = 4): string {
+/** A rolled cone laid flat: a sector of a ring about the cone's apex; a cylinder: a rectangle.  Both at the neutral radius, so both are exact. */
+export function flatRoll(m: SMModel, roll: SMRoll): FlatPiece {
+  const { alpha, slant } = rollShape(roll), sweep = rad(roll.sweep), off = roll.k * m.thickness * Math.cos(alpha);
+  const n0 = roll.r0 + off, n1 = roll.r1 + off;   // the neutral radii at the two ends
+  const curves: Curve2D[] = [];
+  let a: number;
+  if (Math.abs(roll.r1 - roll.r0) < 1e-9) {
+    const w = n0 * sweep;
+    const pts: Vec2[] = [[0, 0], [w, 0], [w, slant], [0, slant]];
+    pts.forEach((p, i) => curves.push({ kind: "line", a: p, b: pts[(i + 1) % 4] }));
+    a = w * slant;
+  } else {
+    // distances from the apex along the wall, and the angle the sector opens by
+    const sin = Math.abs(Math.sin(alpha)), s0 = n0 / sin, s1 = n1 / sin, lo = Math.min(s0, s1), hi = Math.max(s0, s1), phi = sweep * sin;
+    const at = (s: number, t: number): Vec2 => [s * Math.cos(t), s * Math.sin(t)];
+    const t0 = Math.PI / 2 - phi / 2, t1 = Math.PI / 2 + phi / 2;
+    curves.push({ kind: "arc", c: [0, 0], r: hi, start: t0, end: t1 }, { kind: "arc", c: [0, 0], r: lo, start: t0, end: t1 },
+      { kind: "line", a: at(lo, t0), b: at(hi, t0) }, { kind: "line", a: at(lo, t1), b: at(hi, t1) });
+    a = (phi / 2) * (hi * hi - lo * lo);
+  }
+  return { root: roll.id, body: m.bodies[roll.id] || "", curves, bends: [], forms: [], bbox: drawingBounds({ curves }), area: a, overlap: 0, roll: { sweep: roll.sweep, r0: roll.r0, r1: roll.r1, height: roll.height, k: roll.k } };
+}
+
+export interface FlatDxfOptions {
+  scale?: number; insunits?: number;
+  /** the lines each bend lies between, on layer BEND_EXTENT (off unless asked for) */
+  extents?: boolean;
+  /** the bend table as text beside the part and a number at each bend line, on layer BEND_TABLE (on unless turned off) */
+  table?: boolean;
+  thickness?: number; material?: string;
+}
+/**
+ * A flat pattern as DXF (R12): the outline on layer CUT (holes on CUT_INNER), bend lines on BEND_UP and
+ * BEND_DOWN, the lines a bend lies between on BEND_EXTENT, form centres on FORM, and the bend table (number,
+ * direction, angle, inside radius, K-factor, allowance, deduction) as text on BEND_TABLE.
+ */
+export function flatDxf(piece: FlatPiece, title: string, scale: number | FlatDxfOptions = 1, insunits = 4): string {
+  const o: FlatDxfOptions = typeof scale === "number" ? { scale, insunits } : scale;
+  const sc = o.scale || 1, units = o.insunits || insunits;
   const out: string[] = [];
   const f = (x: number): string => { const v = Math.round(x * 1e6) / 1e6; return Object.is(v, -0) ? "0" : String(v); };
   const g = (code: number, value: string | number) => { out.push(String(code), typeof value === "number" ? f(value) : value); };
   const TAU = Math.PI * 2, deg = (a: number) => ((((a % TAU) + TAU) % TAU) * 180) / Math.PI;
+  const w = piece.bbox[2] - piece.bbox[0], h = piece.bbox[3] - piece.bbox[1];
+  const table = o.table !== false && piece.bends.length > 0, th = Math.max(1.5, Math.min(5, Math.max(w, h) / 60));   // text height, mm
+  const rows = table ? piece.bends.length + 2 : 0;
   g(999, `Junction flat pattern: ${title.replace(/[\r\n]/g, " ")}`);
-  g(0, "SECTION"); g(2, "HEADER"); g(9, "$ACADVER"); g(1, "AC1009"); g(9, "$INSUNITS"); g(70, insunits);
-  g(9, "$EXTMIN"); g(10, piece.bbox[0] * scale); g(20, piece.bbox[1] * scale); g(30, 0);
-  g(9, "$EXTMAX"); g(10, piece.bbox[2] * scale); g(20, piece.bbox[3] * scale); g(30, 0);
+  g(0, "SECTION"); g(2, "HEADER"); g(9, "$ACADVER"); g(1, "AC1009"); g(9, "$INSUNITS"); g(70, units);
+  g(9, "$EXTMIN"); g(10, piece.bbox[0] * sc); g(20, (piece.bbox[1] - rows * th * 1.6) * sc); g(30, 0);
+  g(9, "$EXTMAX"); g(10, piece.bbox[2] * sc); g(20, piece.bbox[3] * sc); g(30, 0);
   g(0, "ENDSEC");
-  g(0, "SECTION"); g(2, "TABLES"); g(0, "TABLE"); g(2, "LAYER"); g(70, 4);
-  for (const [name, colour] of [["CUT", 7], ["BEND_UP", 5], ["BEND_DOWN", 1], ["FORM", 3]] as [string, number][]) { g(0, "LAYER"); g(2, name); g(70, 0); g(62, colour); g(6, "CONTINUOUS"); }
+  const layers: [string, number][] = [["CUT", 7], ["CUT_INNER", 7], ["BEND_UP", 5], ["BEND_DOWN", 1], ["BEND_EXTENT", 8], ["FORM", 3], ["BEND_TABLE", 2]];
+  g(0, "SECTION"); g(2, "TABLES"); g(0, "TABLE"); g(2, "LAYER"); g(70, layers.length);
+  for (const [name, colour] of layers) { g(0, "LAYER"); g(2, name); g(70, 0); g(62, colour); g(6, "CONTINUOUS"); }
   g(0, "ENDTAB"); g(0, "ENDSEC");
   g(0, "SECTION"); g(2, "ENTITIES");
-  const line = (layer: string, a: Vec2, b: Vec2) => { g(0, "LINE"); g(8, layer); g(10, a[0] * scale); g(20, a[1] * scale); g(30, 0); g(11, b[0] * scale); g(21, b[1] * scale); g(31, 0); };
-  for (const c of piece.curves) {
-    if (c.kind === "line") line("CUT", c.a, c.b);
-    else if (c.kind === "circle") { g(0, "CIRCLE"); g(8, "CUT"); g(10, c.c[0] * scale); g(20, c.c[1] * scale); g(30, 0); g(40, c.r * scale); }
-    else if (c.kind === "arc") { g(0, "ARC"); g(8, "CUT"); g(10, c.c[0] * scale); g(20, c.c[1] * scale); g(30, 0); g(40, c.r * scale); g(50, deg(c.start)); g(51, deg(c.end)); }
-    else for (let i = 1; i < c.points.length; i++) line("CUT", c.points[i - 1], c.points[i]);
+  const line = (layer: string, a: Vec2, b: Vec2) => { g(0, "LINE"); g(8, layer); g(10, a[0] * sc); g(20, a[1] * sc); g(30, 0); g(11, b[0] * sc); g(21, b[1] * sc); g(31, 0); };
+  const text = (at: Vec2, s: string) => { g(0, "TEXT"); g(8, "BEND_TABLE"); g(10, at[0] * sc); g(20, at[1] * sc); g(30, 0); g(40, th * sc); g(1, s); };
+  // the outline is the loop that reaches the piece's box; every other loop is a hole
+  const onBox = (p: Vec2): boolean => Math.abs(p[0] - piece.bbox[0]) < 1e-6 || Math.abs(p[0] - piece.bbox[2]) < 1e-6 || Math.abs(p[1] - piece.bbox[1]) < 1e-6 || Math.abs(p[1] - piece.bbox[3]) < 1e-6;
+  const layerOf = outerCurves(piece.curves, onBox);
+  piece.curves.forEach((c, i) => {
+    const L = layerOf[i] ? "CUT" : "CUT_INNER";
+    if (c.kind === "line") line(L, c.a, c.b);
+    else if (c.kind === "circle") { g(0, "CIRCLE"); g(8, L); g(10, c.c[0] * sc); g(20, c.c[1] * sc); g(30, 0); g(40, c.r * sc); }
+    else if (c.kind === "arc") { g(0, "ARC"); g(8, L); g(10, c.c[0] * sc); g(20, c.c[1] * sc); g(30, 0); g(40, c.r * sc); g(50, deg(c.start)); g(51, deg(c.end)); }
+    else for (let j = 1; j < c.points.length; j++) line(L, c.points[j - 1], c.points[j]);
+  });
+  piece.bends.forEach((b, i) => {
+    line(b.up ? "BEND_UP" : "BEND_DOWN", b.a, b.b);
+    if (o.extents) for (const e of b.extent) line("BEND_EXTENT", e[0], e[1]);
+    if (table) text([(b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2], `B${i + 1}`);
+  });
+  for (const x of piece.forms) { g(0, "POINT"); g(8, "FORM"); g(10, x.at[0] * sc); g(20, x.at[1] * sc); g(30, 0); }
+  if (table) {
+    const n = (v: number, d = 3): string => String(Math.round(v * 10 ** d) / 10 ** d);
+    let y = piece.bbox[1] - th * 2.2;
+    text([piece.bbox[0], y], `${title.replace(/[\r\n]/g, " ")}${o.thickness ? `  T ${n(o.thickness)} mm` : ""}${o.material ? `  ${o.material}` : ""}  FLAT ${n(w, 2)} x ${n(h, 2)} mm`);
+    y -= th * 1.6;
+    text([piece.bbox[0], y], "BEND  DIR   ANGLE  RADIUS  K      ALLOWANCE  DEDUCTION");
+    piece.bends.forEach((b, i) => {
+      y -= th * 1.6;
+      text([piece.bbox[0], y], `${`B${i + 1}`.padEnd(6)}${(b.up ? "UP" : "DOWN").padEnd(6)}${n(b.angle, 2).padEnd(7)}${n(b.radius).padEnd(8)}${n(b.k).padEnd(7)}${n(b.allowance, 4).padEnd(11)}${n(b.deduction, 4)}`);
+    });
   }
-  for (const b of piece.bends) line(b.up ? "BEND_UP" : "BEND_DOWN", b.a, b.b);
-  for (const x of piece.forms) { g(0, "POINT"); g(8, "FORM"); g(10, x.at[0] * scale); g(20, x.at[1] * scale); g(30, 0); }
   g(0, "ENDSEC"); g(0, "EOF");
   return out.join("\n") + "\n";
+}
+/** For each curve of a flat outline: is it on the loop that touches the piece's box (the outside), or on a hole? */
+function outerCurves(curves: readonly Curve2D[], onBox: (p: Vec2) => boolean): boolean[] {
+  const ends = (c: Curve2D): Vec2[] => c.kind === "line" ? [c.a, c.b] : c.kind === "arc" ? [[c.c[0] + c.r * Math.cos(c.start), c.c[1] + c.r * Math.sin(c.start)], [c.c[0] + c.r * Math.cos(c.end), c.c[1] + c.r * Math.sin(c.end)]] : c.kind === "poly" ? [c.points[0], c.points[c.points.length - 1]] : [];
+  const reach = (c: Curve2D): Vec2[] => c.kind === "circle" ? [[c.c[0] - c.r, c.c[1]], [c.c[0] + c.r, c.c[1]], [c.c[0], c.c[1] - c.r], [c.c[0], c.c[1] + c.r]]
+    : c.kind === "arc" ? [...ends(c), ...[0, 0.5, 1, 1.5].map((q) => q * Math.PI).filter((t) => { let s = c.start, e = c.end; while (e < s) e += 2 * Math.PI; let x = t; while (x < s) x += 2 * Math.PI; return x <= e; }).map((t): Vec2 => [c.c[0] + c.r * Math.cos(t), c.c[1] + c.r * Math.sin(t)])]
+    : c.kind === "poly" ? c.points : ends(c);
+  // join the curves into loops by their end points
+  const key = (p: Vec2) => `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
+  const group = curves.map((_, i) => i), find = (i: number): number => (group[i] === i ? i : (group[i] = find(group[i])));
+  const at = new Map<string, number>();
+  curves.forEach((c, i) => { for (const p of ends(c)) { const kk = key(p), j = at.get(kk); if (j === undefined) at.set(kk, i); else group[find(i)] = find(j); } });
+  const outer = new Set<number>();
+  curves.forEach((c, i) => { if (reach(c).some(onBox)) outer.add(find(i)); });
+  return curves.map((_, i) => outer.has(find(i)));
 }

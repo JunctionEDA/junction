@@ -23,9 +23,10 @@
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
-        "document": { "type": "string", "description": "The assembly's path (get_project), e.g. \"Hinge.jasm\"; optional when the project has one." },
+        "document": { "type": "string", "description": "The assembly's path (get_project); optional when the project has one." },
         "compact": { "type": "boolean", "description": "Leave out bodies and mate parameters." },
-        "mass": { "type": "boolean", "description": "Also mass, centre, inertia tensor, principal axes." },
+        "mass": { "type": "boolean", "description": "Also mass, centre and inertia." },
+        "configuration": { "type": "string", "description": "One of the assembly's own: \"Variant=Pro\"." },
         "fields": { "type": "array", "items": { "type": "string" }, "description": "Keep only these keys of each instance and mate (and name), e.g. [\"position\", \"freedoms\", \"state\"]." }
       },
       "required": ["project"],
@@ -37,7 +38,7 @@
     "title": "Edit an assembly",
     "write": true,
     "destructive": true,
-    "description": "Change an assembly. The edits are applied in order as one change, the mates solved after each (everyone who has it open sees the parts move). If any edit is invalid nothing is applied and each problem is listed. The result is the assembly as it then stands with the solve report and a change_id for undo_changes; dry_run changes nothing. Read cad_reference topic \"mates\" once first: every key of every edit, what a connector gives, each mate type's parameters and a hinge in one call. The edits, by op: insert (part: <a part studio's path>, body?, at?, rotate?, fixed?, ref?; or assembly, standard: \"M5x20 socket head\", model from cad_search_models in place of part), replace (instance, then what as for insert), move, fix, copy, rename, suppress, hide, delete; mate (type: fastened, revolute, slider, planar, cylindrical, pin-slot, ball, parallel, tangent or width; a and b are connectors { instance, face | edge | vertex: <name or pick>, flip? }, or { instance, faces: [<face>, <face>] } for the middle of two faces, which width needs; b is brought to a), set_mate, drive (a mate's angle in degrees or distance in millimetres); relation (gear, rack, screw or linear, between two mates' values); group (instances that move as one); pattern (linear or circular copies that follow their seed); replicate (a part mated in a hole goes in every hole like it); position (keep where the parts stand, or go back); folder; explode (an exploded view, also in steps); flexible (a sub-assembly whose own mates move here), dissolve, subassembly (instances into a new one); connector (a mate connector: an end may be { instance, connector }); mirror; snap; display, view; properties (part number, revision…). \"$ref\" names what an earlier edit of the call made. Millimetres and degrees. Only make changes the person asked for.",
+    "description": "Change an assembly. The edits are applied in order as one change, the mates solved after each. If any edit is invalid nothing is applied and each problem is listed. The result is the assembly as it then stands with the solve report and a change_id for undo_changes. Read cad_reference topic \"mates\" once first: every key of every edit, connectors, mate parameters, a hinge in one call. The edits, by op: insert (part: <a part studio's path>, body?, at?, rotate?, fixed?, ref?; or assembly, standard: \"M5x20 socket head\", model from cad_search_models in place of part), replace (instance, then what as for insert), move, fix, copy, rename, suppress, hide, delete; mate (type: fastened, revolute, slider, planar, cylindrical, pin-slot, ball, parallel, tangent or width; a and b are connectors { instance, face | edge | vertex: <name or pick>, flip? }, or { instance, faces: [<face>, <face>] } for the middle of two faces, which width needs), set_mate, drive (a mate's angle in degrees or distance in millimetres); relation (between two mates' values); group (instances that move as one); pattern (linear or circular copies that follow their seed); replicate (a part mated in a hole goes in every hole like it); fasten (a screw, washers and nut for a hole and those like it; cad_reference \"fasten\"); position (keep where the parts stand, or go back); folder; explode (an exploded view, also in steps); flexible (a sub-assembly whose own mates move here), dissolve, subassembly (instances into a new one); connector (a mate connector: an end may be { instance, connector }); mirror; snap; display, view; properties (part number, revision…). \"$ref\" names what an earlier edit of the call made. Millimetres and degrees. Only make changes the person asked for.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -46,11 +47,11 @@
         "edits": {
           "type": "array",
           "minItems": 1,
-          "description": "The edits, applied in order as one change.",
+          "description": "In order, as one change.",
           "items": {
             "type": "object",
             "properties": {
-              "op": { "type": "string", "enum": ["insert", "move", "fix", "rename", "suppress", "hide", "delete", "copy", "mate", "set_mate", "drive", "relation", "group", "pattern", "replicate", "position", "folder", "replace", "explode", "flexible", "dissolve", "subassembly", "connector", "mirror", "snap", "display", "view", "properties"] },
+              "op": { "type": "string", "enum": ["insert", "move", "fix", "rename", "suppress", "hide", "delete", "copy", "mate", "set_mate", "drive", "relation", "group", "pattern", "replicate", "position", "folder", "replace", "explode", "fasten", "flexible", "dissolve", "subassembly", "connector", "mirror", "snap", "display", "view", "properties", "pin"] },
               "part": { "type": "string", "description": "insert, replace: a part studio, by path or name." },
               "body": { "type": "string", "description": "Which body (id, name, or the feature that made it); insert: every solid when omitted." },
               "assembly": { "type": "string", "description": "insert, replace: another assembly, as one rigid instance." },
@@ -79,12 +80,14 @@
               "b": { "type": "object", "description": "mate: the connector brought to a. relation: the other mate." },
               "params": { "type": "object", "description": "mate: offset, rotation, reorient, limits with <value>Min / <value>Max. relation: its numbers." },
               "value": { "type": "number", "description": "drive: degrees or millimetres." },
-              "key": { "type": "string", "description": "drive: which value of the mate when it has several." }
+              "key": { "type": "string", "description": "drive: which value of the mate when it has several." },
+              "hole": { "type": "object", "description": "fasten: { instance, face | edge }." }
             },
             "required": ["op"]
           }
         },
-        "dry_run": { "type": "boolean", "description": "Plan and solve without changing the assembly." }
+        "dry_run": { "type": "boolean", "description": "Plan and solve without changing the assembly." },
+        "atomic": { "type": "boolean", "description": "Refuse the call if it leaves a mate in conflict." }
       },
       "required": ["project", "edits"],
       "additionalProperties": false
@@ -110,14 +113,15 @@
     "name": "cad_get_bom",
     "title": "Bill of materials of an assembly",
     "write": false,
-    "description": "The bill of materials of an assembly: one line per distinct part with its quantity (unsuppressed instances), the part studio it comes from (from), its material, part_number, revision and state (the part's properties, or the supplier's number and page), and balloons (item number per instance). The parts inside a sub-assembly follow its line as 2.1, 2.2, times the number of sub-assemblies. format \"csv\" returns CSV text.",
+    "description": "The bill of materials of an assembly: one line per distinct part with its quantity (unsuppressed instances), the part studio it comes from (from), its material, part_number, revision and state (the part's properties, or the supplier's number and page), and balloons (item number per instance). The parts inside a sub-assembly follow its line as 2.1, 2.2, times the number of sub-assemblies.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
         "document": { "type": "string", "description": "The assembly's path (get_project); optional when the project has one." },
         "format": { "type": "string", "enum": ["json", "csv"], "description": "json when omitted." },
-        "view": { "type": "string", "enum": ["structured", "flattened"], "description": "flattened: every part once, quantities added up (default structured)." }
+        "view": { "type": "string", "enum": ["structured", "flattened"], "description": "flattened: every part once, quantities added up." },
+        "configuration": { "type": "string" }
       },
       "required": ["project"],
       "additionalProperties": false

@@ -260,6 +260,44 @@ test("a round mesh of a few thousand triangles; one that is too large says what 
   assert.equal(r2.features[0].status, "error"); assert.match(r2.features[0].message, /60,001 triangles.*up to 60,000.*Decimat/);
 });
 
+test("a mesh over the limit is brought in reduced when asked: vertex clustering gets under the target, keeps the outline, and the feature says what it did", async () => {
+  const ball = sphere(130, 50), n = ball.indices.length / 3;
+  assert.ok(n > K.Solid.MAX_FACETS, `${n} triangles`);
+  const welded = K.Read.weld(ball);
+  // the reader's own step: as fine as the target allows, no triangle twice, none without area
+  const r = K.Read.reduceMesh(welded, 5000);
+  assert.deepEqual([r.from, r.to === r.mesh.indices.length / 3], [n, true]);
+  assert.ok(r.to <= 5000 && r.to > 2500, `${r.to} triangles: under the target and not far under`);
+  assert.ok(r.cell > 0 && r.cell < 10, `cubes of ${r.cell} mm on a ball of 100`);
+  const seen = new Set();
+  for (let t = 0; t < r.mesh.indices.length; t += 3) { const tri = Array.from(r.mesh.indices.subarray(t, t + 3)); assert.equal(new Set(tri).size, 3); const key = tri.sort((a, b) => a - b).join(","); assert.ok(!seen.has(key)); seen.add(key); }
+  const st = K.Read.meshStats(r.mesh), full = K.Read.meshStats(welded);
+  for (let i = 0; i < 6; i++) assert.ok(Math.abs(st.bbox[i] - full.bbox[i]) < r.cell, "the outline is within one cube");
+  assert.ok(st.area > 0.9 * full.area && st.area < 1.1 * full.area, `area ${st.area} of ${full.area}`);
+  // a mesh within the target is handed back untouched
+  const same = K.Read.reduceMesh(welded, n);
+  assert.ok(same.mesh === welded && same.cell === 0 && same.to === n);
+  // the feature: refused as before without the option (and the sentence names it), brought in with it
+  files.set("fine.stl", K.Mesh.writeStlBinary([ball]));
+  const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES);
+  let out = await engine.regenerate([importMesh("m", "fine.stl")], 1);
+  assert.equal(out.features[0].status, "error"); assert.match(out.features[0].message, /Reduce a large mesh/);
+  const t0 = Date.now();
+  out = await engine.regenerate([importMesh("m", "fine.stl", { reduce: true, split: "one" })], 1);
+  assert.notEqual(out.features[0].status, "error", out.features[0].message);
+  const faces = engine.state.bodies.reduce((t, b) => t + facesOf(k, b.shape), 0);
+  assert.ok(faces <= K.Solid.MAX_FACETS && faces > 20000, `${faces} faces`);
+  const said = JSON.stringify(out.features[0]);
+  assert.match(said, new RegExp(`Reduced from ${n.toLocaleString("en-US")} to [\\d,]+ triangles.*corners nearer than about [\\d.]+ mm were merged`));
+  console.log(`# ${n} triangles reduced to ${faces} and made a body: ${Date.now() - t0} ms`);
+  // a file within the limit is not touched by the option
+  files.set("ball.stl", K.Mesh.writeStlBinary([sphere(24)]));
+  out = await engine.regenerate([importMesh("m", "ball.stl", { reduce: true })], 1);
+  assert.equal(out.features[0].status, "ok", out.features[0].message);
+  assert.equal(facesOf(k, engine.state.bodies[0].shape), sphere(24).indices.length / 3);
+  engine.dispose();
+});
+
 // ---------------------------------------------------------------- DXF and SVG into a sketch
 const dxf = (entities, header = "") => `0\nSECTION\n2\nHEADER\n${header}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n0\nEOF\n`;
 const idMaker = () => { const n = {}; return (p) => p + (n[p] = (n[p] || 0) + 1); };

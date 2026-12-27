@@ -189,6 +189,8 @@ Derived: geometry of another part studio of the project, following it as it chan
   "<derived feature id>:d(<name in the source>)", so picks and references survive edits of the source. The first
   sketch brought in is the Derived feature's own: profile: "$ref" of the Derived feature extrudes it.
 - A part studio cannot derive from itself, directly or through others: the feature fails and names the circle.
+- Pinned: params at: "current" keeps the feature at the source as it is now (stored as a point of the source's
+  history, a number); at: 0 follows the source again (update to latest).
 
 Configurations: one part studio, several variants.
 - { op: "configure", input: "Size", options: ["Small", "Large"] } adds a list input (kind: "list"); kind:

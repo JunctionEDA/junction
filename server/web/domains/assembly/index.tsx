@@ -5,6 +5,9 @@ import { registerDocumentEditor } from "../../platform/documents/host";
 import { mountViewportCollab } from "../mechanical/api";
 import { AssemblyEditor } from "./ui/assembly";
 import { AssemblyView } from "./ui/AssemblyView";
+import "./compare/index";                                  // registers the Compare window's renderer for assemblies
+import { disposeHistory, followHistoryRequests } from "./history/index";
+import { attachThumbnail } from "./thumbnail";
 
 registerDocumentEditor({
   docTypes: ["assembly"],
@@ -21,6 +24,8 @@ registerDocumentEditor({
     const root = createRoot(ctx.el);
     root.render(<AssemblyView assembly={assembly} canvasHost={canvasHost} />);
     (window as unknown as { JunctionAssembly?: AssemblyEditor }).JunctionAssembly = assembly;
-    return { close() { presence.dispose(); assembly.close(); root.unmount(); ctx.el.replaceChildren(); } };
+    // the picture for the project page and the tabs; a point of the history asked for from another editor
+    const stopThumbnail = attachThumbnail(assembly), stopRequests = followHistoryRequests(assembly);
+    return { close() { stopThumbnail(); stopRequests(); disposeHistory(assembly); presence.dispose(); assembly.close(); root.unmount(); ctx.el.replaceChildren(); } };
   },
 });

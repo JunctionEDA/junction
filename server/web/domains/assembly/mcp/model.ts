@@ -19,7 +19,7 @@ import * as extras from "../document/extras";
 import { explodesOf, memberOf, patternsOf, relationsOf, rigidsOf } from "../document/extras";
 import { displaysOf, viewsOf } from "../document/display";
 import { innerMates, innerName, moreJson, overlayGeo } from "./more";
-import { configurationName, IDENTITY, instancesOf, isInstance, isMate, matesOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type MateConnector, type MateItem, type Transform } from "../document/format";
+import { configurationName, IDENTITY, instancesOf, isInstance, isMate, matesOf, pinOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type MateConnector, type MateItem, type Transform } from "../document/format";
 import { buildProblem, measureMates, reachOf, solveProblem, type Geometry, type MateInfo, type Solved as ProblemSolved } from "../model/problem";
 import { RELATIONS, relationDef } from "../model/relations";
 import { planReplicate, replicateChoices } from "../model/replicate";
@@ -45,6 +45,8 @@ export interface AssemblyGeometry {
   studio?(docId: string): ItemDoc | null;
   /** the pieces an instance with this source shows */
   pieces(source: InstanceSource): SourcePieces;
+  /** where the pattern features of a part studio put their copies, by feature id (12 numbers a copy, in the part's space) */
+  patterns?(source: InstanceSource): { [feature: string]: number[][] } | null;
 }
 
 /** A mesh carried by a placement, for picking where the instance stands.  The host caches it; tests need not. */
@@ -227,6 +229,7 @@ export function assemblyJson(doc: ItemDoc, defs: readonly MateDefinition[], geo:
     row.source = (o.docName ? o.docName(s.docId) : s.docId) + (s.kind === "part" ? "" : ` (${s.kind})`);
     if (s.kind === "part" && !o.compact) row.body = src.pieces.find((p) => p.id === s.body)?.name || s.body;
     if (configurationName(s)) row.configuration = configurationName(s);
+    if (pinOf(s)) row.pinned = pinOf(s);
     Object.assign(row, placementJson(solved.transforms.get(i.id) || storedTransform(i)));
     if (i.fixed) row.fixed = true;
     if (i.suppressed) row.suppressed = true;
@@ -298,6 +301,21 @@ export function assemblyJson(doc: ItemDoc, defs: readonly MateDefinition[], geo:
 }
 
 /**
+ * What a list of edits would break: the mates and relations that are in conflict (or cannot be evaluated) in
+ * `after` and were not in `before`, in words.  One that was already in conflict is not this call's doing.  What
+ * `atomic` refuses a call by, as cad_edit_features refuses one that would break a feature.  `geoAfter` is the
+ * geometry `after` is read through when the edits make documents of their own.
+ */
+export function brokenBy(before: ItemDoc, after: ItemDoc, defs: readonly MateDefinition[], geo: AssemblyGeometry, geoAfter: AssemblyGeometry = geo): string[] {
+  const bad = (s: MateInfo | undefined): boolean => !!s && (s.state === "conflict" || s.state === "error");
+  const was = solveAssembly(before, defs, geo), now = solveAssembly(after, defs, geoAfter), out: string[] = [];
+  const nameOf = (id: string): string => { const x = after.items.get(id); return x && typeof x.name === "string" ? x.name : id.includes("/") ? innerName(after, geoAfter, id) : id; };
+  for (const [id, info] of now.mates) if (bad(info) && !bad(was.mates.get(id))) out.push(`mate "${nameOf(id)}" (${info.state}${info.message ? ": " + info.message : ""})`);
+  for (const [id, info] of now.relations) if (bad(info) && !bad(was.relations.get(id))) out.push(`relation "${nameOf(id)}" (${info.state}${info.message ? ": " + info.message : ""})`);
+  return out;
+}
+
+/**
  * The way from assembly `docId` down to assembly `target` through the sub-assemblies it places: the documents on
  * the way, both ends included, or null when `docId` does not contain `target`.  `load` gives the instances of an
  * assembly document (null: it cannot be read).  What stops an assembly from being placed inside one of its own
@@ -353,7 +371,7 @@ export interface PlanContext {
 
 const copyDoc = (doc: ItemDoc): ItemDoc => ({ ...doc, head: { ...doc.head }, items: new Map(doc.items) });
 
-export const ASSEMBLY_OPS = ["insert", "move", "fix", "rename", "suppress", "hide", "delete", "copy", "mate", "set_mate", "drive", "relation", "group", "pattern", "replicate", "position", "folder", "replace", "explode", ...MORE_OPS];
+export const ASSEMBLY_OPS = ["insert", "move", "fix", "rename", "suppress", "hide", "delete", "copy", "mate", "set_mate", "drive", "relation", "group", "pattern", "replicate", "position", "folder", "replace", "explode", "fasten", ...MORE_OPS];
 /** what rename, suppress and delete take besides an instance or a mate, by the key that names it */
 const OTHER_KINDS = ["relation", "group", "pattern", "position", "folder", "exploded_view", "display", "view", "connector"] as const;
 const RELATION_NAMES: { [k: string]: string } = { "rack and pinion": "rack", "rack-and-pinion": "rack", "rack_and_pinion": "rack" };
@@ -413,6 +431,13 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
   // sub-assemblies made by this plan are read from what the plan put in them
   ctx = { ...ctx, geo: overlayGeo(ctx.geo, created) };
   const standing = ctx.standing || move;
+  // feature patterns that name their pattern feature are brought up to what it makes now, before anything else
+  {
+    const f = extras.followFeaturePatterns(work, (host, feature) => { const got = ctx.geo.patterns ? ctx.geo.patterns(host.source) : undefined; return got === undefined || got === null ? undefined : got[feature] || null; });
+    if (f.changes.length) { take(f.changes); settle(); }
+    for (const x of f.followed) notes.push(`Pattern "${x.name}" follows its pattern feature, which changed: it has ${x.copies} cop${x.copies === 1 ? "y" : "ies"} now.`);
+    for (const name of f.lost) notes.push(`Pattern "${name}" follows a pattern feature that is no longer in its part or makes no copies: its copies were left where they are.`);
+  }
 
   list.forEach((raw, n) => {
     const e = raw as JsonObject;
@@ -891,12 +916,15 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
         done.push(`kept exploded view "${made.item.name}" (${Object.keys(made.item.offsets).length} instances pulled from their places)`);
         return;
       }
+      // the tool host writes a fasten edit out as inserts and mates before planning (mcp/fasten.ts expandFasten)
+      case "fasten": bad("fasten needs hole ({ instance, face | edge }) or at ([x, y, z]); it measures the assembly's geometry, so it is written out by cad_edit_assembly before the edits are planned"); return;
       default: bad(`unknown op "${e.op}" (${ASSEMBLY_OPS.join(", ")})`);
     }
   });
   if (problems.length) return empty();
   // `source.version` was stored and never honoured (every instance follows its source live): it is taken out
-  const pinned = instancesOf(work).filter((i) => (i.source as JsonObject).version !== undefined);
+  // (a part pinned to a point of its part studio's history carries a sequence number there: that one is kept)
+  const pinned = instancesOf(work).filter((i) => (i.source as JsonObject).version !== undefined && !pinOf(i.source));
   if (pinned.length && changes.length) { take(pinned.map((i) => ({ id: i.id, kind: "MODIFIED" as const, typeName: "instance", props: [{ path: ["source", "version"], del: true }] }))); notes.push(`${pinned.length} instance${pinned.length === 1 ? "" : "s"} carried a version that was never applied (instances follow their source live): it was removed.`); }
   return { changes, inverse, done, problems, after: work, notes, ...(created.length ? { created } : {}), ...(studioChanges.size ? { studioChanges } : {}) };
 }

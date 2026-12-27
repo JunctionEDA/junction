@@ -12,13 +12,19 @@
 // one's while its own is still being built).  `kernel()`, `ensureKernel()` and `features()` are the default
 // configuration's; `kernelFor(source)` is the one for an instance's own.
 //
+// Pinned instances: a part instance may be kept at a point of the studio's history (`source.version`, a
+// sequence number; document/format.ts pinOf).  That is a variant too, built from the document as the server
+// gives it at that point (read once: the past does not change), with the project's variables, boards and
+// Derived sources as they are now.
+//
 // The studio is built as its own page builds it: the project's variables applied (and built again when one
 // changes), a Derived feature's source part studios read live.
 import { stableJson } from "../../../shared/itemdoc/itemdoc";
 import { ItemDocSession } from "../../../shared/itemdoc/sync";
 import { BoardFeed, DerivedFeed, PART_STUDIO_KIND, choiceKey, hasConfigurations, namedBodies, partNamesOf, projectVariablesFor, sketchesFollow, startedSketchSolver, studioInputs, watchProjectVariables, type ConfigChoice, type FeatureInput } from "../../mechanical/api";
 import { loadSketchSolver } from "../../mechanical/api-solver";
-import { configurationOf, type InstanceSource } from "../document/format";
+import { applyChanges, parseItemDoc, type ItemChange, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
+import { configurationOf, pinOf, type InstanceSource } from "../document/format";
 import { fingerprint, readCached, writeCached } from "./cache";
 import { studioConnectorsOf } from "../connectors/studio";
 import type { KernelPool } from "./kernels";
@@ -29,6 +35,8 @@ const assetV = (): string => String((globalThis as { __kcAssetV?: string }).__kc
 /** One configuration of the studio as this handle has it: the default one ("" key) or one an instance asked for. */
 interface Variant {
   key: string; choice: ConfigChoice;
+  /** a point of the studio's history an instance is pinned to (0: the live document), and the document as it was then, once read */
+  at: number; past: ItemDoc | null;
   builtHash: string; wantHash: string; workerHash: string;
   input: { features: FeatureInput[]; rollback: number } | null;
   inFlight: Promise<unknown> | null;
@@ -36,10 +44,20 @@ interface Variant {
   /** when an instance last asked for it: a configuration nothing uses any more is let go */
   asked: number;
 }
-const variant = (key: string, choice: ConfigChoice): Variant => ({ key, choice, builtHash: "", wantHash: "", workerHash: "", input: null, inFlight: null, pieces: [], asked: Date.now() });
+const variant = (key: string, choice: ConfigChoice, at = 0): Variant => ({ key, choice, at, past: null, builtHash: "", wantHash: "", workerHash: "", input: null, inFlight: null, pieces: [], asked: Date.now() });
 /** which handle a snapshot is of, so that `select` can reach the handle's other configurations */
 const owners = new WeakMap<SourceSnapshot, PartHandle>();
 const UNUSED_MS = 600000;
+
+/** A part studio as it was at a point of its history (the server lays the edits up to there over the stored file). */
+async function studioAt(docId: string, seq: number): Promise<ItemDoc> {
+  const r = await fetch(`/api/docs/${encodeURIComponent(docId)}/at/${seq}`, { credentials: "same-origin" });
+  if (!r.ok) throw new Error(`The server answered ${r.status}.`);
+  const at = (await r.json()) as { file: string; seq: number; ops: { seq: number; changes: ItemChange[] }[] };
+  const doc = parseItemDoc(at.file, PART_STUDIO_KIND);
+  for (const op of at.ops || []) if (op.seq <= at.seq) applyChanges(doc, op.changes);
+  return doc;
+}
 
 class PartHandle implements SourceHandle {
   private snap: SourceSnapshot = { status: "loading", message: "Opening the part studio…", pieces: [], version: 0 };
@@ -96,12 +114,18 @@ class PartHandle implements SourceHandle {
 
   /** The variant of the configuration a source names: made (and its build asked for) the first time; null for the default one. */
   private variantOf(source: InstanceSource): Variant | null {
-    const choice = configurationOf(source), doc = this.session.doc;
-    if (!choice || !doc) return null;
-    const key = choiceKey(doc, choice);
+    const choice = configurationOf(source), pin = pinOf(source), doc = this.session.doc;
+    if ((!choice && !pin) || !doc) return null;
+    // an instance pinned to a point of the studio's history is a variant too: built from the document as it was then
+    const chosen = choice ? choiceKey(doc, choice) : "", key = chosen + (pin ? `@@${pin}` : "");
     if (!key) return null;
     let v = this.variants.get(key);
-    if (!v) { v = variant(key, choice); this.variants.set(key, v); this.schedule(); }
+    if (!v) {
+      const made = (v = variant(key, chosen && choice ? choice : {}, pin));
+      this.variants.set(key, made);
+      if (pin) studioAt(this.docId, pin).then((past) => { made.past = past; this.schedule(); }, () => { /* it shows the live part: the point may be gone from the history */ });
+      this.schedule();
+    }
     v.asked = Date.now();
     return v;
   }
@@ -131,14 +155,14 @@ class PartHandle implements SourceHandle {
     }
     for (const [key, v] of Array.from(this.variants)) {
       // a configuration nothing asked for lately, or one that is the default now that the document changed, is let go
-      if (Date.now() - v.asked > UNUSED_MS || !choiceKey(doc, v.choice)) { this.pool.forget(this.slot(v)); this.variants.delete(key); }
+      if (Date.now() - v.asked > UNUSED_MS || (!v.at && !choiceKey(doc, v.choice))) { this.pool.forget(this.slot(v)); this.variants.delete(key); }
     }
     await this.buildVariant(this.main);
     for (const v of Array.from(this.variants.values())) await this.buildVariant(v);
   }
 
   private async buildVariant(v: Variant): Promise<void> {
-    const doc = this.session.doc;
+    const doc = v.at ? v.past : this.session.doc;
     if (!doc || this.closed) return;
     const isMain = v === this.main;
     // as the studio's own page builds it: the configuration, variables, boards and derived sources (mechanical document/inputs.ts)
@@ -205,7 +229,7 @@ export function partSource(pool: KernelPool): SourceProvider {
     select: (source, snapshot) => {
       if (source.kind !== "part") return [];
       // an instance in another configuration of the studio than the default shows that configuration's pieces
-      const handle = configurationOf(source) ? owners.get(snapshot) : undefined;
+      const handle = configurationOf(source) || pinOf(source) ? owners.get(snapshot) : undefined;
       return (handle ? handle.piecesFor(source) : snapshot.pieces).filter((p) => p.id === source.body);
     },
     // a studio with one part is known by its own name ("Enclosure"), not by the part's default one ("Part 1")

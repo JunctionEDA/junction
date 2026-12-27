@@ -847,11 +847,86 @@ export async function planStaged(doc: ItemDoc, defs: Defs, list: unknown, o: Pla
   return total;
 }
 
+/** What the model answers for a sketch that follows it: the "sketch-follow" worker service's answer. */
+export interface Followed { data: SketchData; changed: boolean; lost: string[] }
+/**
+ * The projections an assistant asked for are written as placeholders (`pending`: a point at 0,0, mcp/sketch.ts)
+ * because the planner has no kernel.  This puts the real curves in the document at edit time: every sketch that
+ * still holds a placeholder is handed to `follow` (the worker's "sketch-follow" service, on the model as it was
+ * just before that sketch), and what comes back is stored.  A placeholder whose source is not in the model is
+ * taken out and named in `lost`.  `follow` answers null for a sketch that was not built (suppressed, failed,
+ * after the rollback bar): its placeholders wait.  The changes are ordinary edits: commit them and keep their
+ * inverse with the call's, so that one change_id takes the whole edit back.
+ */
+export async function resolvePending(doc: ItemDoc, follow: (feature: FeatureItem, data: SketchData) => Promise<Followed | null>): Promise<{ changes: ItemChange[]; resolved: string[]; lost: string[] }> {
+  const changes: ItemChange[] = [], resolved: string[] = [], lost: string[] = [];
+  for (const f of featuresOf(doc)) {
+    const data = f.featureType === "sketch" ? (f.params.sketch as unknown as SketchData | undefined) : undefined;
+    if (!data || !data.entities || !Object.values(data.entities).some((e) => e && (e as { pending?: unknown }).pending === true)) continue;
+    let got: Followed | null = null;
+    try { got = await follow(f, data); } catch (e) { got = null; }
+    if (!got) continue;
+    lost.push(...got.lost.map((m) => `${f.name}: ${m}`));
+    if (!got.changed) continue;
+    const c = edits.setParams(doc, f.id, { ...f.params, sketch: got.data as unknown as JsonObject });
+    if (c.length) { changes.push(...c); resolved.push(f.name); }
+  }
+  return { changes, resolved, lost };
+}
+
 /** What undoes `changes` on `doc` as it is now, and the document afterwards. */
 export function applyRecorded(doc: ItemDoc, changes: readonly ItemChange[]): { applied: ItemChange[]; inverse: ItemChange[] } {
   const work = copyDoc(doc), applied: ItemChange[] = [], inverse: ItemChange[] = [];
   for (const c of changes) { const inv = invertChange(work, c); if (applyChanges(work, [c]).size) { applied.push(c); if (inv) inverse.unshift(inv); } }
   return { applied, inverse };
+}
+
+// ---------------------------------------------------------------- one change_id, more than one document
+
+/** What a change also wrote OUTSIDE its own document, as what takes it back: the project's variables, a part's properties in its part studio. */
+export interface UndoAlso { docId: string; inverse: ItemChange[] }
+/** A document that can be read and committed to: an open part studio, the project's own document. */
+export interface UndoTarget { doc(): Promise<ItemDoc>; commit(changes: ItemChange[]): Promise<void> }
+
+/**
+ * Take back (or put back) what a change wrote in other documents than its own.  `open` gives a document by id
+ * (null: it is no longer in the project, or is of a kind that is not opened here).  Returns what puts it all
+ * back again (the redo record's `also`), how many item changes were made, and the documents that were missing.
+ */
+export async function undoAlso(also: readonly UndoAlso[] | undefined, open: (docId: string) => Promise<UndoTarget | null>): Promise<{ swap: UndoAlso[]; changes: number; missing: string[] }> {
+  const swap: UndoAlso[] = [], missing: string[] = [];
+  let changes = 0;
+  for (const a of Array.isArray(also) ? also : []) {
+    if (!a || typeof a.docId !== "string" || !Array.isArray(a.inverse)) continue;
+    const target = await open(a.docId);
+    if (!target) { missing.push(a.docId); continue; }
+    const { applied, inverse } = applyRecorded(await target.doc(), a.inverse);
+    if (applied.length) await target.commit(applied);
+    changes += applied.length;
+    swap.push({ docId: a.docId, inverse });
+  }
+  return { swap, changes, missing };
+}
+
+/** What a call that MADE documents leaves to be undone by, and what its undo leaves to be redone by. */
+export interface UndoDocuments { created?: string[]; trashed?: { batch: string; paths: string[] } }
+/**
+ * Undo of a change that made documents (enclosure_from_board's new part studio): they go to the project's trash,
+ * with their history, and redo brings that batch back.  `io` is the project's trash (the server's routes).
+ * Null when the record made no document.
+ */
+export async function undoDocuments(undo: UndoDocuments | undefined, io: { trash(paths: string[]): Promise<string>; restore(batch: string, paths: string[]): Promise<void> }): Promise<{ swap: UndoDocuments; said: string } | null> {
+  const created = undo && Array.isArray(undo.created) ? undo.created.filter((x): x is string => typeof x === "string" && !!x) : [];
+  if (created.length) {
+    const batch = await io.trash(created);
+    return { swap: { trashed: { batch, paths: created } }, said: `${created.join(", ")} went to the project's trash (redo_changes brings ${created.length === 1 ? "it" : "them"} back).` };
+  }
+  const t = undo && undo.trashed;
+  if (t && typeof t.batch === "string" && Array.isArray(t.paths)) {
+    await io.restore(t.batch, t.paths);
+    return { swap: { created: t.paths.slice() }, said: `${t.paths.join(", ")} came back from the trash.` };
+  }
+  return null;
 }
 
 export { materialOf };

@@ -18,12 +18,16 @@
 // order.  The order is fixed for a given file and the same options; another file, or the other `as`, gives
 // other faces, and references to them are then lost like any other.
 //
+//   reduce true: a file of more than 60,000 triangles is brought in reduced to that many (vertex clustering,
+//          kernel/ops/exchange-meshread.ts reduceMesh), with a warning that says from how many, to how many and
+//          how coarse.  A file within the limit is not touched.
+//
 // What it does not do: keep a mesh as a mesh.  There is no mesh body in this kernel (see
-// kernel/ops/exchange-meshsolid.ts), so a mesh of more than 60,000 triangles is refused.
+// kernel/ops/exchange-meshsolid.ts), so a mesh of more than 60,000 triangles is refused unless `reduce` is on.
 import { defineFeature } from "../core/feature";
 import { projectFileBytes, type ProjectFileRef } from "../kernel/ops/exchange-files";
 import type { MeshPart } from "../kernel/ops/exchange-mesh";
-import { meshFormat, meshStats, readMeshFile, scaleMesh, weld, type MeshFormat, type MeshStats } from "../kernel/ops/exchange-meshread";
+import { meshFormat, meshStats, readMeshFile, reduceMesh, scaleMesh, weld, type MeshFormat, type MeshStats } from "../kernel/ops/exchange-meshread";
 import { MAX_FACETS, facetBodies, type FacetBody } from "../kernel/ops/exchange-meshsolid";
 import { UNIT_MM, type LengthUnit } from "../kernel/ops/exchange-step";
 import type { EvalContext } from "../kernel/types";
@@ -35,6 +39,8 @@ export interface ImportMeshParams {
   unit: "file" | LengthUnit;
   scale: number;
   split: "solids" | "one";
+  /** bring a mesh over the limit in reduced, instead of refusing it */
+  reduce?: boolean;
 }
 
 const MAX_BODIES = 60;
@@ -58,12 +64,13 @@ export default defineFeature<ImportMeshParams>({
   hint: "An STL, OBJ or 3MF file as a body: its triangles as faces, or converted to a solid with flat faces merged",
   keywords: "stl obj 3mf mesh scan triangles convert solid import",
   toolbar: false,
-  defaults: () => ({ file: null, as: "mesh", unit: "file", scale: 1, split: "solids" }),
+  defaults: () => ({ file: null, as: "mesh", unit: "file", scale: 1, split: "solids" }),   // reduce is off unless the feature has it
   schema: [
     { key: "as", label: "Bring in as", kind: "enum", options: [{ value: "mesh", label: "Mesh (a face per triangle)" }, { value: "solid", label: "Solid (flat faces merged)" }], hint: "Convert to solid merges the triangles that lie in one plane; the mesh must be closed" },
     { key: "unit", label: "File unit", kind: "enum", options: [{ value: "file", label: "As the file says (else mm)" }, { value: "mm", label: "Millimetres" }, { value: "cm", label: "Centimetres" }, { value: "m", label: "Metres" }, { value: "in", label: "Inches" }], hint: "STL and OBJ files do not say their unit" },
     { key: "scale", label: "Scale", kind: "number", unit: "none", min: 1e-6, hint: "A factor on every length of the file" },
     { key: "split", label: "Bodies", kind: "enum", options: [{ value: "solids", label: "One per separate piece" }, { value: "one", label: "One body" }] },
+    { key: "reduce", label: "Reduce a large mesh", kind: "boolean", hint: `A file of more than ${MAX_FACETS.toLocaleString("en-US")} triangles is brought in with that many: nearby corners are merged, so fine detail is lost` },
   ],
   async evaluate(ctx: EvalContext, p: ImportMeshParams) {
     const file = p.file;
@@ -79,18 +86,25 @@ export default defineFeature<ImportMeshParams>({
     const unit: LengthUnit = p.unit && p.unit !== "file" && p.unit in UNIT_MM ? (p.unit as LengthUnit) : read.unit || "mm";
     const factor = UNIT_MM[unit] * scale;
     const total = read.parts.reduce((n, m) => n + m.indices.length / 3, 0);
-    if (total > MAX_FACETS) throw ctx.fail(`“${fileName}” has ${total.toLocaleString("en-US")} triangles; Junction turns each one into a face and takes up to ${MAX_FACETS.toLocaleString("en-US")}. Reduce it first (in MeshLab: Filters › Remeshing › Quadric Edge Collapse Decimation; in Blender: the Decimate modifier) and import it again.`);
+    const reduce = total > MAX_FACETS && p.reduce === true;
+    if (total > MAX_FACETS && !reduce) throw ctx.fail(`“${fileName}” has ${total.toLocaleString("en-US")} triangles; Junction turns each one into a face and takes up to ${MAX_FACETS.toLocaleString("en-US")}. Turn on “Reduce a large mesh” to bring it in with that many (fine detail is lost), or reduce it first with more care (in MeshLab: Filters › Remeshing › Quadric Edge Collapse Decimation; in Blender: the Decimate modifier) and import it again.`);
     const fid = ctx.feature.id;
     const one = p.split === "one";
     const made: { body: FacetBody; name: string }[] = [];
     const lines: string[] = [];
-    let open = 0, lost = 0, dropped = 0;
+    let open = 0, lost = 0, dropped = 0, reducedTo = 0, cell = 0;
     try {
       // "one": the file's parts are one mesh, so that everything is one body
       const meshes: MeshPart[] = one && read.parts.length > 1 ? [merge(read.parts, stem(fileName))] : read.parts;
       for (const raw of meshes) {
-        const mesh = weld(scaleMesh(raw, factor));
+        let mesh = weld(scaleMesh(raw, factor));
         dropped += mesh.dropped;
+        if (reduce) {
+          // each part gets its share of the limit, by how many triangles it has
+          const r = reduceMesh(mesh, Math.max(4, Math.floor((MAX_FACETS * (raw.indices.length / 3)) / total)));
+          mesh = { ...r.mesh, dropped: 0 };
+          reducedTo += r.to; cell = Math.max(cell, r.cell);
+        }
         if (!mesh.indices.length) continue;
         const stats = meshStats(mesh);
         lines.push((meshes.length > 1 ? `${raw.name}: ` : "") + meshSummary(stats));
@@ -120,6 +134,7 @@ export default defineFeature<ImportMeshParams>({
       ctx.addBody(m.body.shape, (_f, index) => `${fid}:${tag}:f${index + 1}`, { suffix: made.length > 1 ? tag : undefined, name: m.name });
     });
     ctx.info(lines.slice(0, 4).join("; ") + (lines.length > 4 ? `; and ${lines.length - 4} more` : ""));
+    if (reduce) ctx.warn(`Reduced from ${total.toLocaleString("en-US")} to ${reducedTo.toLocaleString("en-US")} triangles, since a body takes up to ${MAX_FACETS.toLocaleString("en-US")}: corners nearer than about ${n3(cell)} mm were merged, so detail finer than that is gone and a wall thinner than that may have closed up or opened. For a better result reduce the file in a mesh tool first.`);
     for (const n of read.notes) ctx.warn(n);
     if (open) ctx.warn(`${open === made.length ? (open === 1 ? "The mesh is" : "The pieces of the mesh are") : `${open} of the ${made.length} pieces are`} not closed: ${open === 1 ? "it is a surface" : "they are surfaces"}, with no volume.`);
     if (lost + dropped) ctx.warn(`${lost + dropped} ${lost + dropped === 1 ? "triangle" : "triangles"} with no area ${lost + dropped === 1 ? "was" : "were"} left out.`);

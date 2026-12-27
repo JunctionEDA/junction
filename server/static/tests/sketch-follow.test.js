@@ -187,3 +187,51 @@ test("a board's outline, projected, follows the board", async () => {
     near(vol(k, engine, "e2"), w * 40 * 2);
   }
 });
+
+test("a projection an assistant asked for is drawn into the document at edit time, not left a placeholder until somebody opens the sketch", async () => {
+  const { k, engine } = await engineWithSolver();
+  const I = K.itemdoc, F = K.format;
+  // the part studio as the assistant's planner leaves it: a block, and a sketch on its top that projects two of its
+  // edges (placeholders: points at 0,0 marked pending) and one edge that is not there
+  const item = (f, order) => ({ id: f.id, type: "feature", featureType: f.type, name: f.name, order, params: f.params });
+  const [s1, e1] = block(40);
+  const doc = I.parseItemDoc(F.newPartStudioText(), "part-studio");
+  const tools = K.mcpSketch.sketchTools({ version: 1, entities: {}, constraints: {} }, [{ tool: "project", refs: [topEdge("a"), topEdge("b")], ids: ["ua", "ub"] }, { tool: "project", refs: [{ kind: "edge", body: "e1", name: "edge(no|such)" }], ids: ["ghost"] }], () => ({ entities: {}, problems: [] }));
+  assert.deepEqual(tools.problems, []);
+  assert.equal(tools.data.entities.ua.pending, true); assert.equal(tools.data.entities.ua.type, "point");
+  const s2 = { id: "s2", type: "feature", featureType: "sketch", name: "Outline", order: "C", params: { plane: { kind: "face", ref: { kind: "face", body: "e1", name: "e1:end:ra" } }, sketch: tools.data } };
+  I.applyChanges(doc, [item(s1, "A"), item(e1, "B"), s2].map((it) => ({ id: it.id, kind: "ADDED", typeName: "feature", item: it })));
+  const input = K.inputs.studioInputs(doc);
+  const r = await engine.regenerate(input.features, input.rollback);
+  assert.equal(r.features[2].status, "warning", "the build draws the real curves and says what was lost");
+  // the host, right after committing the edit: the worker's service answers for every sketch that holds a placeholder
+  const svc = K.SERVICES.find((s) => s.name === "sketch-follow"), asked = [];
+  const ctx = { oc: k.oc, k, state: engine.state, before: (id) => engine.before(id), fail: (m) => new Error(m) };
+  const follow = async (f, data) => { asked.push(f.id); const sk = engine.state.sketches[f.id]; return sk ? svc.run(ctx, { data, frame: sk.frame, feature: f.id }) : null; };
+  const got = await K.mcp.resolvePending(doc, follow);
+  assert.deepEqual(asked, ["s2"], "only the sketch that holds placeholders is asked about");
+  assert.deepEqual(got.resolved, ["Outline"]);
+  assert.equal(got.lost.length, 1); assert.match(got.lost[0], /^Outline: The projected entity ghost lost what it/);
+  const { applied, inverse } = K.mcp.applyRecorded(doc, got.changes);
+  I.applyChanges(doc, applied);
+  const d = doc.items.get("s2").params.sketch;
+  // the document now holds the lines the edges are, under the ids the assistant gave, and no placeholder
+  assert.equal(d.entities.ua.type, "line"); assert.equal(d.entities.ub.type, "line");
+  assert.equal(d.entities.ua.projected, true); assert.equal(d.entities.ua.pending, undefined); assert.deepEqual(d.entities.ua.from, topEdge("a"));
+  assert.deepEqual([P(d, d.entities.ub.a), P(d, d.entities.ub.b)].sort((p, q) => p[1] - q[1]), [[40, 0], [40, 20]]);
+  assert.equal(d.entities.ghost, undefined, "a placeholder whose source is not in the model is taken out");
+  assert.ok(!Object.values(d.entities).some((e) => e.pending), "nothing is left pending");
+  // asked again there is nothing to do; and the one change_id's inverse puts the placeholders back
+  const again = await K.mcp.resolvePending(doc, follow);
+  assert.deepEqual([again.changes.length, again.resolved.length, asked.length], [0, 0, 1]);
+  I.applyChanges(doc, inverse);
+  assert.equal(doc.items.get("s2").params.sketch.entities.ua.pending, true);
+  // a sketch that was not built (the model has no answer) keeps its placeholders, and nothing is written
+  const none = await K.mcp.resolvePending(doc, async () => null);
+  assert.deepEqual([none.changes.length, none.lost.length], [0, 0]);
+  // the host does this after every cad_edit_features
+  const host = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "web", "domains", "mechanical", "mcp", "host.ts"), "utf8");
+  assert.match(host, /resolvePending\(drawn, .*"sketch-follow"/);
+  engine.dispose();
+});
+

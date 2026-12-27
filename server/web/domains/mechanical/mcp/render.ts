@@ -35,6 +35,8 @@ export interface RenderOptions {
   edges?: boolean;
   /** one colour per mesh, 0xRRGGBB; the default palette otherwise */
   colors?: number[];
+  /** a colour per vertex of a mesh (r, g, b bytes), in place of its one colour: a result drawn on the part (a stress map) */
+  vertexColors?: (Uint8Array | null | undefined)[];
   background?: number;
   /** where each mesh stands: the rows of a 3 x 4 matrix (an assembly's instances); null or absent is "as it is" */
   transforms?: (readonly number[] | null | undefined)[];
@@ -144,7 +146,8 @@ export function renderMeshes(given: readonly BodyMesh[], o: RenderOptions = {}):
       if (cut && da > 0 && db > 0 && dc > 0) continue;
       // seen from behind through a section: the inside of the solid, drawn as the cut
       const inside = !!cut && dot(n, d) > 1e-9;
-      const tr = hot && hot[t / 3] ? HIGHLIGHT >> 16 : br, tg = hot && hot[t / 3] ? (HIGHLIGHT >> 8) & 255 : bgc, tb = hot && hot[t / 3] ? HIGHLIGHT & 255 : bb;
+      let tr = hot && hot[t / 3] ? HIGHLIGHT >> 16 : br, tg = hot && hot[t / 3] ? (HIGHLIGHT >> 8) & 255 : bgc, tb = hot && hot[t / 3] ? HIGHLIGHT & 255 : bb;
+      const vc = o.vertexColors && o.vertexColors[mi], va = I[t] * 3, vb = I[t + 1] * 3, vd = I[t + 2] * 3;
       // the light at each corner, from the surface's own normal there: a cylinder shades round
       const la = smooth ? lightOf([N[I[t] * 3], N[I[t] * 3 + 1], N[I[t] * 3 + 2]]) : lightOf(n);
       const lb = smooth ? lightOf([N[I[t + 1] * 3], N[I[t + 1] * 3 + 1], N[I[t + 1] * 3 + 2]]) : la;
@@ -164,6 +167,7 @@ export function renderMeshes(given: readonly BodyMesh[], o: RenderOptions = {}):
           if (z < depth[i]) {
             // a little darker with distance, so that a floor reads as below its rim in a view from straight above
             const shade = (inside ? 0.42 : w0 * la + w1 * lb + w2 * lc) * (1 - 0.2 * Math.min(1, Math.max(0, (z - z0) / zr)));
+            if (vc) { tr = w0 * vc[va] + w1 * vc[vb] + w2 * vc[vd]; tg = w0 * vc[va + 1] + w1 * vc[vb + 1] + w2 * vc[vd + 1]; tb = w0 * vc[va + 2] + w1 * vc[vb + 2] + w2 * vc[vd + 2]; }
             depth[i] = z; color[i * 3] = Math.min(255, Math.round(tr * shade)); color[i * 3 + 1] = Math.min(255, Math.round(tg * shade)); color[i * 3 + 2] = Math.min(255, Math.round(tb * shade));
           }
         }

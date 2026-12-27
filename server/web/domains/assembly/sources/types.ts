@@ -51,6 +51,12 @@ export interface SourceHandle {
    * cache, or the worker was retired).  What an analysis tool calls before asking the worker about bodies.
    */
   ensureKernel?(): Promise<KernelClient | null>;
+  /**
+   * As `ensureKernel`, for the configuration of this document an instance's `source` names (a part studio builds
+   * each configuration in use in a worker slot of its own, sources/part.ts).  A source that names none gets the
+   * default one's.  What the analysis tools ask, so a part placed as "Large" is measured as "Large".
+   */
+  kernelFor?(source: InstanceSource): Promise<KernelClient | null>;
   /** the source document itself, when it is an item document (a part studio, a sub-assembly): its materials, its names, its instances */
   doc?(): ItemDoc | null;
   /** a sub-assembly: the open source of one of the instances inside it (what the interference check and the bill of materials read its parts from) */

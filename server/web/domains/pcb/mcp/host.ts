@@ -1317,6 +1317,9 @@ async function renderView(req: Request): Promise<Reply> {
  */
 async function compareVersions(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
+  // a part studio or an assembly is compared by its own domain (web/domains/assembly/history/mcp.ts)
+  const cad = DOMAIN_TOOLS.map((d) => d.tools.cad_compare_versions).find(Boolean);
+  if (cad && typeof a.document === "string" && /\.(jasm|jpart)$/i.test(a.document.trim())) return (await cad(req as any)) as Reply;
   const rows: any[] = (await api(`/api/projects/${p.projectId}/versions`)).versions || [];
   return withDocument(req, a.document, async (sess, doc) => {
     const mine = rows.map((v) => ({ v, d: (v.docs || []).find((x: any) => x.docId === sess.entry.docId) })).filter((x) => x.d);
@@ -2863,7 +2866,9 @@ async function enclosureTool(req: Request): Promise<Reply> {
         const items = [...A.enclosureStudioItems(plan, sess.entry.docId, builtFor), { id: "studio", rollback: null, type: "studio", units: "mm" }].sort((x: any, y: any) => (x.id < y.id ? -1 : 1));
         const made = await M.createDocument(req as never, p as never, path, '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n", "part-studio");
         studioEntry = made;
-        out.part_studio = { path: made.path, updated: false, note: `Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it. ${follows}${where.existing ? ` ${where.existing.path} has no enclosure feature any more, so a new part studio was made.` : ""}` };
+        // the new document is the change: undo_changes puts it in the project's trash, redo_changes brings it back (mechanical/mcp/model.ts undoDocuments)
+        record = { docId: made.docId, title: `Enclosure from board: new part studio ${made.path}`, edits: [`made ${made.path}`], undo: { domain: "mechanical", inverse: [], created: [made.path] } };
+        out.part_studio = { path: made.path, updated: false, note: `Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it; undo_changes takes the new part studio away again. ${follows}${where.existing ? ` ${where.existing.path} has no enclosure feature any more, so a new part studio was made.` : ""}` };
       }
       out.part_studio.built_for = { board: builtFor.path, change: builtFor.seq, fingerprint: builtFor.fingerprint };
       // the Board fit check of that part studio, on the board as it is now

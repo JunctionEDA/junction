@@ -7,7 +7,7 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "topic": { "type": "string", "enum": ["guide", "sketch", "sketch-tools", "references", "variables", "reading", "mates", "features"], "description": "Which page." }
+        "topic": { "type": "string", "enum": ["guide", "sketch", "sketch-tools", "references", "variables", "reading", "mates", "simulation", "features"], "description": "Which page." }
       },
       "required": ["topic"],
       "additionalProperties": false
@@ -39,8 +39,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "The part studio or assembly: its path as listed by get_project (\"Bracket.jpart\", \"Hinge.jasm\"). May be left out when the project has only one." }
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "The part studio or assembly: its path (get_project; \"Bracket.jpart\", \"Hinge.jasm\"); optional when the project has one." }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -54,8 +54,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "Which part studio: its path as listed by get_project (for example \"Bracket.jpart\"). May be left out when the project has only one." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "Which part studio: its path (get_project; for example \"Bracket.jpart\"); optional when the project has one." },
         "feature": { "type": "string", "description": "Only this feature, in full: its id or exact name." },
         "compact": { "type": "boolean", "description": "Leave the parameters out: index, id, name, type and status only." },
         "fields": { "type": "array", "items": { "type": "string" }, "description": "Keep only these keys of each feature (name always stays), for example [\"status\", \"message\"]." },
@@ -76,8 +76,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "Which part studio: its path as listed by get_project. May be left out when the project has only one." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "Which part studio: its path (get_project); optional when the project has one." },
         "body": { "type": "string", "description": "Only this body: its id, its part name, or the name of the feature that made it." },
         "names": { "type": "boolean", "description": "List the names of the faces and edges." },
         "configuration": { "type": "string", "description": "\"Size=Large\" (cad_reference \"reuse\")." }
@@ -94,8 +94,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "The part studio or assembly: its path as listed by get_project. May be left out when the project has only one." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "The part studio or assembly: its path (get_project); optional when the project has one." },
         "kind": { "type": "string", "enum": ["face", "edge", "vertex"], "description": "What to find; face when omitted." },
         "body": { "type": "string", "description": "Part studio: only this body (id, part name, or the feature that made it). Every body when omitted." },
         "instance": { "type": "string", "description": "Assembly: only this instance (name or id). Every instance when omitted." },
@@ -116,8 +116,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "Which part studio: its path as listed by get_project. May be left out when the project has only one." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "Which part studio: its path (get_project); optional when the project has one." },
         "edits": {
           "type": "array",
           "minItems": 1,
@@ -166,8 +166,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "The part studio or assembly: its path as listed by get_project. May be left out when the project has only one." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "The part studio or assembly: its path (get_project); optional when the project has one." },
         "items": { "type": "array", "maxItems": 12, "description": "Faces, edges or vertices to measure: references or picks.", "items": { "type": "object" } },
         "between": { "type": "array", "minItems": 2, "maxItems": 2, "description": "Two bodies (part studio) or instances (assembly), by name or id: the clearance between them.", "items": { "type": "string" } }
       },
@@ -179,19 +179,22 @@
     "name": "cad_check",
     "title": "Check a part studio or assembly",
     "write": false,
-    "description": "Run checks on a part studio or an assembly and list what is wrong in plain sentences (findings; ok is true when there are none). checks, any of: \"validity\" (features that failed, with the reason and a hint; in an assembly also mates that conflict or lost their geometry), \"interference\" (which bodies or instances overlap and by how many mm3, exact), \"clearance\" (the smallest gaps between neighbours; under min_clearance is a finding), \"thickness\" (each part's thinnest wall, sampled; under min_wall is a finding). \"draft\" (each face's lean from pull_direction, \"z\" or \"1,0,0\"; under min_draft is a finding), \"curvature\" (tightest radius; min_radius), \"continuity\" (edges sharp, tangent or smooth; edge: one edge's name, for its curvature too). Validity and interference when checks is left out. Millimetres.",
+    "description": "Run checks on a part studio or an assembly and list what is wrong in plain sentences (findings; ok: true when none). checks, any of: \"validity\" (features that failed, with the reason and a hint; in an assembly also mates that conflict or lost their geometry), \"interference\" (which bodies or instances overlap and by how many mm3, exact), \"clearance\" (the smallest gaps between neighbours; min_clearance), \"thickness\" (each part's thinnest wall, sampled; min_wall). \"draft\" (each face's lean from pull_direction, \"z\" or \"1,0,0\"; min_draft), \"curvature\" (tightest radius; min_radius), \"continuity\" (edges sharp, tangent or smooth; edge: one edge's name, for its curvature too). \"stress\", \"modal\" (deflection, stress and safety factor under study's loads; natural frequencies; cad_reference \"simulation\"). \"print\", \"cnc\", \"sheet\" (3D printing, milling, sheet cutting; cad_reference \"manufacture\"). Under a min_ or a limit is a finding. Validity and interference when checks is left out. Millimetres.",
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "The part studio or assembly: its path as listed by get_project. May be left out when the project has only one." },
-        "checks": { "type": "array", "items": { "type": "string", "enum": ["validity", "interference", "clearance", "thickness", "draft", "curvature", "continuity"] }, "description": "Which checks to run." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "The part studio or assembly: its path (get_project); optional when the project has one." },
+        "checks": { "type": "array", "items": { "type": "string", "enum": ["validity", "interference", "clearance", "thickness", "draft", "curvature", "continuity", "stress", "modal", "print", "cnc", "sheet"] }, "description": "Which checks to run." },
+        "limits": { "type": "object", "description": "print, cnc, sheet: cad_reference \"manufacture\"." },
+        "study": { "type": "object", "description": "stress, modal: cad_reference \"simulation\"." },
         "min_clearance": { "type": "number", "description": "Millimetres." },
         "min_wall": { "type": "number", "description": "Millimetres." },
         "pull_direction": { "type": "string" },
         "min_draft": { "type": "number", "description": "Degrees." },
         "min_radius": { "type": "number", "description": "mm." },
-        "edge": { "type": "string" }
+        "edge": { "type": "string" },
+        "configuration": { "type": "string" }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -205,17 +208,17 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "The part studio or assembly: its path as listed by get_project. May be left out when the project has only one." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "The part studio or assembly: its path (get_project); optional when the project has one." },
         "view": { "description": "Where to look from: a view name, or [x, y, z]; iso when omitted." },
-        "views": { "type": "array", "maxItems": 6, "description": "Several views in one picture, in rows, left to right.", "items": {} },
+        "views": { "type": "array", "maxItems": 6, "description": "In rows, left to right.", "items": {} },
         "section": { "description": "\"top\", \"front\" or \"right\", or { plane, offset?, flip? }, or { normal: [x, y, z], point: [x, y, z] }." },
         "zoom_to": { "description": "A body or instance (name or id), or a list of them, to frame the picture on." },
-        "highlight": { "type": "array", "maxItems": 40, "description": "Faces and edges to draw in orange: references or picks.", "items": { "type": "object" } },
+        "highlight": { "type": "array", "maxItems": 40, "description": "References or picks.", "items": { "type": "object" } },
         "bodies": { "type": "array", "items": { "type": "string" }, "description": "Part studio: draw only these bodies." },
         "instances": { "type": "array", "items": { "type": "string" }, "description": "Assembly: draw only these instances." },
-        "explode": { "type": "number", "description": "Assembly: 0 to 3, how far the instances are pulled apart from the centre; nothing is stored." },
-        "drive": { "type": "object", "description": "Assembly: { mate, values: [..up to 6..], key? }: a cell per value (degrees or mm) of that mate; nothing is stored." },
+        "explode": { "type": "number", "description": "Assembly: 0 to 3." },
+        "drive": { "type": "object", "description": "Assembly: { mate, values: [..up to 6..], key? }, degrees or mm." },
         "width_px": { "type": "number", "description": "Width of the picture in pixels, 300 to 1600 (2000 for several cells); 900 when omitted, 1200 for several cells." },
         "edges": { "type": "boolean", "description": "false leaves the edge lines out." },
         "configuration": { "type": "string" },
@@ -234,8 +237,8 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "document": { "type": "string", "description": "The part studio or assembly: its path as listed by get_project. May be left out when the project has only one." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "document": { "type": "string", "description": "The part studio or assembly: its path (get_project); optional when the project has one." },
         "format": { "type": "string", "enum": ["step", "brep", "stl", "3mf", "obj", "glb", "dxf", "svg"], "description": "step when omitted." },
         "bodies": { "type": "array", "items": { "type": "string" }, "description": "Part studio: only these bodies (ids, part names or the features that made them)." },
         "instances": { "type": "array", "items": { "type": "string" }, "description": "Assembly: only these instances." },
@@ -260,19 +263,20 @@
     "name": "cad_import",
     "title": "Import a STEP or mesh file",
     "write": true,
-    "description": "Bring a file into the project as a new part studio whose first feature imports it. STEP: its solids as exact bodies. STL, OBJ or 3MF mesh (up to 60,000 triangles): each triangle a flat face; a closed mesh is a solid, an open one a surface. Later features can cut, fillet and sketch on the bodies; an assembly can place them. file: a path in the project (get_project). content: the file's text (STEP, ASCII STL, OBJ; up to 8 MB), or base64 of a binary STL or 3MF with format. Returns the part studio's path and its bodies.",
+    "description": "Bring a file into the project as a new part studio whose first feature imports it. STEP: its solids as exact bodies. STL, OBJ or 3MF mesh (over 60,000 triangles: reduce: true): each triangle a flat face; a closed mesh is a solid, an open one a surface. Later features work on the bodies; an assembly can place them. file: a path in the project (get_project). content: the file's text (STEP, ASCII STL, OBJ; up to 8 MB), or base64 of a binary STL or 3MF with format. Returns the part studio's path and its bodies.",
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
-        "file": { "type": "string", "description": "A STEP or mesh file of the project, by path; or an earlier STEP export: its junction://exports/<id> resource or link." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
+        "file": { "type": "string", "description": "A STEP or mesh file's path in the project; or an earlier STEP export: its junction://exports/<id> resource or link." },
         "content": { "type": "string", "description": "The file's text, or base64 with format." },
-        "name": { "type": "string", "description": "The new part studio's name; the file's name when omitted." },
-        "split": { "type": "string", "enum": ["solids", "one"], "description": "solids (each solid or piece a body) when omitted; one for a single body." },
-        "format": { "type": "string", "enum": ["stl", "obj", "3mf"], "description": "content's mesh format (needed for base64)." },
+        "name": { "type": "string", "description": "The new part studio's name; the file's when omitted." },
+        "split": { "type": "string", "enum": ["solids", "one"], "description": "solids (a body per solid or piece) when omitted; one: a single body." },
+        "format": { "type": "string", "enum": ["stl", "obj", "3mf"], "description": "content's mesh format (base64 needs it)." },
         "as": { "type": "string", "enum": ["mesh", "solid"], "description": "Mesh: solid merges coplanar triangles (closed meshes only)." },
-        "unit": { "type": "string", "enum": ["mm", "cm", "m", "in"], "description": "Mesh: the file's unit; its own, else mm, when omitted." },
-        "scale": { "type": "number", "description": "Mesh: a factor on every length." }
+        "unit": { "type": "string", "enum": ["mm", "cm", "m", "in"], "description": "Mesh: the file's unit; its own, else mm." },
+        "scale": { "type": "number", "description": "Mesh: a factor on every length." },
+        "reduce": { "type": "boolean" }
       },
       "required": ["project"],
       "additionalProperties": false
@@ -286,7 +290,7 @@
     "input_schema": {
       "type": "object",
       "properties": {
-        "project": { "type": "string", "description": "Project id or exact name, as listed by list_projects." },
+        "project": { "type": "string", "description": "Project id or exact name (list_projects)." },
         "name": { "type": "string", "description": "The part studio's name, for example \"Bracket\". \"Part Studio N\" when omitted." }
       },
       "required": ["project"],

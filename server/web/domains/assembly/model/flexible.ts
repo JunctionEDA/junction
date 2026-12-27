@@ -237,6 +237,21 @@ export function flexibleLocal(instance: InstanceItem, pieceId: string, local: re
   return multiply(multiply(now, invT(stored)), (local || IDENTITY) as Transform);
 }
 
+/**
+ * Where each piece of an instance stands in the assembly: the instance's placement times the piece's place in
+ * its source, which for a flexible sub-assembly is the one this assembly keeps for it (`flexibleLocal`).  `place`
+ * is the instance's placement as solved, `pieces` its source's pieces (their `transform` in the source's own
+ * space, null: where the mesh is).  What interference and mass place solids by, so a hinge left open in the
+ * parent is checked and weighed open.
+ */
+export function placedPieces(instance: InstanceItem, place: readonly number[], pieces: readonly { id: string; transform: readonly number[] | null }[], docOf: (docId: string) => ItemDoc | null): Transform[] {
+  const flex = isFlexible(instance);
+  return pieces.map((p) => {
+    const local = flex ? flexibleLocal(instance, p.id, p.transform, docOf) : p.transform;
+    return local ? multiply(place as Transform, local as Transform) : (place.slice() as Transform);
+  });
+}
+
 // ---------------------------------------------------------------- restructuring
 
 export interface Dissolved { changes: ItemChange[]; items: InstanceItem[]; /** the mates of the parent that could not be re-pointed (their geometry names no part inside) */ lost: string[] }

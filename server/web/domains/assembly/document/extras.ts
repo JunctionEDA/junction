@@ -15,7 +15,7 @@
 //              { id, type: "explode", name, order, offsets: { <instance id>: [x, y, z] } }
 //
 // Also here: putting instances in another place of the list, and in or out of a folder (a `group` item).
-import { addedChange, byOrder, modifiedChange, newId, orderBetween, removedChange, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
+import { addedChange, applyChanges, byOrder, modifiedChange, newId, orderBetween, removedChange, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { applyPose, compose, inverse, poseOf, qaxis, qconj, qrot, transformOf, unit, type Pose } from "../solver/math";
 import type { Vec3 } from "../../mechanical/api";
 import { deleteItems, freeName, groupsOf, isGroup, numberedName, type GroupItem } from "./edits";
@@ -256,4 +256,35 @@ export function featurePatternFrames(doc: ItemDoc, seeds: readonly string[], hos
     out[id] = { places: places.map((t) => transformOf(compose(compose(rel, poseOf(t as number[])), back)).map(clean)) };
   }
   return out;
+}
+
+/**
+ * Feature patterns that name the pattern feature they follow (`feature`), brought up to what that feature
+ * makes now: `placesOf` gives its copies' places in the host part's space (undefined: the part could not be
+ * read, the pattern is left as it is; null: the part no longer has that feature).  Copies are added, taken
+ * away and moved; a pattern whose feature now makes no copy keeps what it has and is reported in `lost`.
+ */
+export function followFeaturePatterns(doc: ItemDoc, placesOf: (host: InstanceItem, feature: string) => readonly (readonly number[])[] | null | undefined): { changes: ItemChange[]; followed: { pattern: string; name: string; copies: number }[]; lost: string[] } {
+  const changes: ItemChange[] = [], followed: { pattern: string; name: string; copies: number }[] = [], lost: string[] = [];
+  const work: ItemDoc = { ...doc, head: { ...doc.head }, items: new Map(doc.items) };
+  for (const p of patternsOf(doc)) {
+    if (p.patternType !== "feature" || !p.host || !p.feature || p.suppressed) continue;
+    const host = work.items.get(p.host);
+    if (!isInstance(host)) continue;
+    const places = placesOf(host, p.feature);
+    if (places === undefined) continue;
+    if (!places || !places.length) { lost.push(p.name); continue; }
+    const frames = featurePatternFrames(work, p.seeds, p.host, places.slice(0, MAX_PATTERN));
+    const same = p.seeds.every((id) => {
+      const a = p.frames[id]?.places, b = frames[id]?.places;
+      return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((t, n) => Array.isArray(t) && t.length === b[n].length && t.every((v, m) => Math.abs(v - b[n][m]) < 1e-6));
+    });
+    if (same) continue;
+    const cs = updatePattern(work, p.id, { count: places.length + 1, frames });
+    if (!cs.length) continue;
+    applyChanges(work, cs);
+    changes.push(...cs);
+    followed.push({ pattern: p.id, name: p.name, copies: places.length * p.seeds.length });
+  }
+  return { changes, followed, lost };
 }

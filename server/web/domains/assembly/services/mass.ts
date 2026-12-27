@@ -31,8 +31,10 @@ export function placeMass(instance: string, name: string, body: BodyMass, transf
  * every instance whether it is there (suppressed), what it shows (a Replace keeps the id) and WHERE IT STANDS: a
  * part that was dragged, or a named position gone to, moves the centre of mass.
  */
-export function massKey(selection: readonly string[], instances: readonly { id: string; suppressed?: boolean; source?: { kind?: string; docId?: string; body?: string }; transform?: readonly number[] }[], building: unknown): string {
-  return selection.join(" ") + "|" + instances.map((i) => `${i.id}${i.suppressed ? "s" : ""}:${i.source ? `${i.source.kind}/${i.source.docId}/${i.source.body || ""}` : ""}:${Array.isArray(i.transform) ? i.transform.map((v) => Math.round(v * 1e6) / 1e6).join(",") : ""}`).join(" ") + "|" + String(building);
+export function massKey(selection: readonly string[], instances: readonly { id: string; suppressed?: boolean; source?: { kind?: string; docId?: string; body?: string; configuration?: unknown; version?: unknown }; transform?: readonly number[]; inner?: unknown }[], building: unknown): string {
+  // also the configuration of its part an instance uses (another size weighs otherwise), and where the parts inside a flexible sub-assembly stand
+  const more = (i: { source?: { configuration?: unknown; version?: unknown }; inner?: unknown }): string => (i.source && i.source.configuration ? "@" + JSON.stringify(i.source.configuration) : "") + (i.source && i.source.version !== undefined ? "@@" + String(i.source.version) : "") + (i.inner ? "~" + JSON.stringify(i.inner) : "");
+  return selection.join(" ") + "|" + instances.map((i) => `${i.id}${i.suppressed ? "s" : ""}:${i.source ? `${i.source.kind}/${i.source.docId}/${i.source.body || ""}` : ""}${more(i)}:${Array.isArray(i.transform) ? i.transform.map((v) => Math.round(v * 1e6) / 1e6).join(",") : ""}`).join(" ") + "|" + String(building);
 }
 
 export function totalMass(rows: readonly MassRow[]): MassTotal {

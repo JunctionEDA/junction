@@ -72,6 +72,12 @@ export interface ModelState {
    * which members of a frame a body is), by a key the family owns.  Treated as immutable, like the rest.
    */
   extras?: { [key: string]: unknown };
+  /**
+   * How many parts and surfaces the features so far have made (and, for a suppressed or failed feature that is
+   * set to make a new part, kept a number for): what a body's default name counts from ("Part 3"), so that the
+   * name does not change when an earlier body is merged away, cut up or deleted, or its feature is suppressed.
+   */
+  named?: { part: number; surface: number };
 }
 
 /** An error a person can act on.  Anything else a feature throws is reported as an internal error. */

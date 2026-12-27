@@ -14,7 +14,7 @@ import * as edits from "../document/edits";
 import { connectorsOf, numberedName, positionsOf, type ConnectorItem, type PositionItem } from "../document/edits";
 import * as extras from "../document/extras";
 import { addDisplay, addView, displaysOf, explodeSteps, positionValues, setExplodeSteps, setPositionValues, updateDisplay, viewsOf, type ExplodeStep } from "../document/display";
-import { ASSEMBLY_ITEM_ID, ASSEMBLY_KIND, IDENTITY, instancesOf, isInstance, matesOf, transformOf as storedTransform, type InstanceItem, type MateConnector, type MateItem, type Transform } from "../document/format";
+import { ASSEMBLY_ITEM_ID, ASSEMBLY_KIND, IDENTITY, instancesOf, isInstance, matesOf, pinOf, transformOf as storedTransform, type InstanceItem, type MateConnector, type MateItem, type Transform } from "../document/format";
 import { dissolveSubassembly, isFlexible, moveToSubassembly, setFlexible } from "../model/flexible";
 import { mirrorInstances, type MirrorPlane } from "../model/mirror";
 import type { Geometry } from "../model/problem";
@@ -26,7 +26,7 @@ import { poseOf } from "../solver/math";
 import type { MateFrame } from "../solver/types";
 import type { AssemblyGeometry, PlanContext, Solved, SolveOptions, SourcePieces } from "./model";
 
-export const MORE_OPS = ["flexible", "dissolve", "subassembly", "connector", "mirror", "snap", "display", "view", "properties"];
+export const MORE_OPS = ["flexible", "dissolve", "subassembly", "connector", "mirror", "snap", "display", "view", "properties", "pin"];
 
 /** A sub-assembly document a plan makes: the host creates it (or has, when `docId` is real) and writes `items` into it. */
 export interface PlanCreated { edit: number; docId: string; name: string; items: Item[] }
@@ -105,6 +105,7 @@ export function overlayGeo(base: AssemblyGeometry, created: readonly PlanCreated
     },
     assembly: (docId) => { const d = docOf(docId); return d ? { doc: d, geo: self } : base.assembly ? base.assembly(docId) : null; },
     studio: (docId) => (base.studio ? base.studio(docId) : null),
+    patterns: (source) => (base.patterns ? base.patterns(source) : null),
   };
   return self;
 }
@@ -265,6 +266,30 @@ export function planMore(env: MoreEnv): boolean {
       done.push(`set ${Object.keys(patch).join(", ")} of the part "${i.name}" shows, in its part studio: every assembly that places it sees them`);
       return true;
     }
+    case "pin": {
+      // a part instance kept at a point of its part studio's history, or let follow it again
+      const list = e.instances !== undefined ? several(e.instances, 1, "the ones to pin") : (() => { const i = instance(e.instance); return i ? [i] : null; })();
+      if (!list) return true;
+      const off = e.version === undefined || e.version === null || e.version === false || e.version === "latest";
+      const seq = typeof e.version === "number" ? e.version : typeof e.version === "string" && /^\d+$/.test(e.version) ? Number(e.version) : 0;
+      if (!off && !(Number.isSafeInteger(seq) && seq > 0)) { bad("version is a point of the part studio's history: its sequence number, or \"current\" for where the part studio is now; \"latest\" (or no version) lets the instance follow the part studio again"); return true; }
+      const odd = list.find((i) => i.source.kind !== "part");
+      if (odd) { bad(`"${odd.name}" is not a part of a part studio: only those can be pinned (a sub-assembly, a board or a model file always shows as it is now)`); return true; }
+      // the copies a pattern made of a pinned seed are the same part: they go with it
+      const ids = new Set(list.map((i) => i.id));
+      const all = instancesOf(work).filter((i) => ids.has(i.id) || (typeof i.seed === "string" && ids.has(i.seed) && i.source.kind === "part"));
+      if (!off) for (const i of list) {
+        const got = ctx.geo.pieces({ ...i.source, version: String(seq) } as typeof i.source);
+        if (got.status !== "ready") { bad(`"${i.name}" cannot be pinned to ${seq}: ${got.status === "error" && got.message ? got.message : "its part studio could not be built as it was then"}`); return true; }
+      }
+      const before = all.map((i) => pinOf(i.source));
+      take(all.map((i) => ({ id: i.id, kind: "MODIFIED" as const, typeName: "instance", props: [off ? { path: ["source", "version"], del: true } : { path: ["source", "version"], value: String(seq) }] })));
+      settle();
+      const names = list.map((i) => `"${i.name}"`).join(", ");
+      done.push(off ? (before.some((b) => b) ? `${names} ${list.length === 1 ? "follows its" : "follow their"} part studio again (updated to the latest)` : `${names} already followed ${list.length === 1 ? "its" : "their"} part studio: nothing to update`)
+        : `pinned ${names} to point ${seq} of ${list.length === 1 ? "its" : "their"} part studio's history: later changes to the part do not reach ${list.length === 1 ? "it" : "them"} until { op: "pin", instance, version: "latest" }`);
+      return true;
+    }
     case "move": {
       if (e.origin !== true) return false;
       const i = instance(e.instance); if (!i) return true;
@@ -304,13 +329,25 @@ export function planMore(env: MoreEnv): boolean {
         const host = instance(e.host, "host"); if (!host) return true;
         // the feature pattern as numbers, in the host part's own space: its places, or what its dialog says
         let places: number[][] | null = Array.isArray(e.places) && e.places.every((t) => Array.isArray(t) && t.length === 12 && t.every(num)) ? (e.places as number[][]) : null;
-        const f = e.feature as JsonObject | undefined;
+        const f = (isObject(e.feature) ? e.feature : undefined) as JsonObject | undefined;
+        // the pattern feature itself, by its name or id in the host's part studio: the copies follow it from then on
+        const named = text(e.feature) || (isObject(f) && f.type === undefined ? text(f.id) : "");
+        let follows = "";
+        if (!places && named) {
+          const sdoc = host.source.kind === "part" && ctx.geo.studio ? ctx.geo.studio(host.source.docId) : null;
+          const all = sdoc ? Array.from(sdoc.items.values()).filter((x) => x.type === "feature") : [];
+          const hit = all.find((x) => x.id === named) || all.find((x) => x.name === named);
+          const got = ctx.geo.patterns ? ctx.geo.patterns(host.source) : null;
+          if (!hit) { bad(`"${host.name}"'s part studio has no feature "${named}": give a pattern feature's name or id (cad_get_features)`); return true; }
+          if (!got || !got[hit.id] || !got[hit.id].length) { bad(`"${String(hit.name)}" of "${host.name}"'s part studio makes no copies to follow: it has to be a linear, circular or curve pattern that built`); return true; }
+          places = got[hit.id].slice(0, extras.MAX_PATTERN); follows = hit.id;
+        }
         if (!places && isObject(f)) {
           if (f.type === "linear" && vec(f.direction) && num(f.spacing) && num(f.count)) places = extras.featurePatternPlaces({ type: "linear", direction: f.direction, spacing: f.spacing, count: f.count, ...(vec(f.direction2) && num(f.spacing2) && num(f.count2) ? { direction2: f.direction2, spacing2: f.spacing2, count2: f.count2 } : {}) });
           else if (f.type === "circular" && vec(f.axis) && num(f.count)) places = extras.featurePatternPlaces({ type: "circular", origin: vec(f.origin) ? f.origin : [0, 0, 0], axis: f.axis, angle: num(f.angle) ? f.angle : 360 / f.count, count: f.count });
         }
-        if (!places || !places.length) { bad("a feature pattern follows a pattern feature of the host's part: give host (the instance that has the holes) and feature: { type: \"linear\", direction, spacing, count, direction2?, spacing2?, count2? } or { type: \"circular\", axis, origin?, angle?, count } with the numbers of that feature (cad_get_features), in the part's own space; or places: [[12 numbers], …]"); return true; }
-        made = extras.addPattern(work, { patternType: "feature", seeds: ids, count: places.length + 1, frames: extras.featurePatternFrames(work, ids, host.id, places), host: host.id, ...(text(f?.id) ? { feature: text(f?.id) } : {}), name });
+        if (!places || !places.length) { bad("a feature pattern follows a pattern feature of the host's part: give host (the instance that has the holes) and feature: \"<the pattern feature's name or id>\" (the copies then follow it), or its numbers, feature: { type: \"linear\", direction, spacing, count, direction2?, spacing2?, count2? } or { type: \"circular\", axis, origin?, angle?, count } with the numbers of that feature (cad_get_features), in the part's own space; or places: [[12 numbers], …]"); return true; }
+        made = extras.addPattern(work, { patternType: "feature", seeds: ids, count: places.length + 1, frames: extras.featurePatternFrames(work, ids, host.id, places), host: host.id, ...(follows ? { feature: follows } : {}), name });
       }
       if (!made.item.seeds.length) { bad("a copy of a pattern cannot be the seed of another: give the instances the pattern was made from"); return true; }
       take(made.changes); remember(made.item.id); settle();

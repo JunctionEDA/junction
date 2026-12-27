@@ -502,3 +502,212 @@ test("an instance's stored version was never applied: an edit takes the field ou
   assert.equal(byName(doc, "Box").source.version, undefined);
   assert.match(plan.notes.join(" "), /carried a version that was never applied/);
 });
+
+// ---------------------------------------------------------------- configurations, flexible places and atomic edits, where they are read
+
+test("an assembly's own configuration is what its readers see: a part left out, a mate's offset, the bill of materials; the document is not changed", async () => {
+  const C = load("domains/mechanical/document/configurations.ts");
+  const m = await parts(), doc = newDoc(), geo = world(m);
+  edit(doc, geo, [
+    { op: "insert", part: "Box", name: "Base", fixed: true }, { op: "insert", part: "Lid", name: "Cover", at: [0, 0, 40] }, { op: "insert", part: "Bracket", name: "Foot", at: [200, 0, 0] },
+    { op: "mate", type: "fastened", name: "Seat", a: { instance: "Base", face: "top" }, b: { instance: "Cover", face: "bottom" } },
+  ]);
+  assert.equal(F.configuredDocument(doc, {}), doc, "no inputs: the document itself");
+  const ok = (r) => { assert.ok(r.ok, r.error); D.applyChanges(doc, r.changes); return r.id; };
+  const input = ok(C.addConfigInput(doc, { name: "Variant", kind: "list", options: ["Base", "Pro"] }));
+  const pro = C.optionsOf(doc.items.get(input))[1].id;
+  D.applyChanges(doc, C.setConfigCell(doc, input, pro, ok(C.configColumn(doc, input, { target: "suppress", instance: byName(doc, "Foot").id })), true));
+  D.applyChanges(doc, C.setConfigCell(doc, input, pro, ok(C.configColumn(doc, input, { target: "mate", mate: mateByName(doc, "Seat").id, key: "offset" })), 12));
+  const stored = JSON.stringify(Array.from(doc.items));
+  // the default configuration changes nothing, so it is the document; "Pro" is a view of it
+  assert.equal(F.configuredDocument(doc, {}), doc);
+  const view = F.configuredDocument(doc, C.parseChoice(doc, "Variant=Pro").choice);
+  assert.notEqual(view, doc);
+  const base = A.assemblyJson(doc, MATES, geo), read = A.assemblyJson(view, MATES, geo);
+  assert.deepEqual(base.instances.map((i) => !!i.suppressed), [false, false, false]);
+  assert.deepEqual(read.instances.map((i) => [i.name, !!i.suppressed]), [["Base", false], ["Cover", false], ["Foot", true]]);
+  assert.equal(read.solve.ok, true, JSON.stringify(read.solve));
+  // the mate's offset is the row's: the cover stands 12 mm further from the box than in the default configuration
+  const z = (d) => A.solveAssembly(d, MATES, geo).transforms.get(byName(d, "Cover").id)[11];
+  near(Math.abs(z(view) - z(doc)), 12, 1e-4, "the cover moved by the configured offset");
+  assert.equal(A.solveAssembly(view, MATES, geo).transforms.has(byName(doc, "Foot").id), false, "what the configuration leaves out is not solved");
+  // the bill of materials and the mass of that configuration
+  const docs = [{ docId: "dBox", path: "Box.jpart", docType: "part_studio" }, { docId: "dLid", path: "Lid.jpart", docType: "part_studio" }, { docId: "dEll", path: "Bracket.jpart", docType: "part_studio" }];
+  assert.deepEqual(B.combinedBom({ instances: F.instancesOf(doc), docs }).map((r) => r.name), ["Base", "Cover", "Foot"]);
+  assert.deepEqual(B.combinedBom({ instances: F.instancesOf(view), docs }).map((r) => r.name), ["Base", "Cover"]);
+  const volume = (d) => { const s = A.solveAssembly(d, MATES, geo); return IN.massProperties(F.instancesOf(d).filter((i) => !i.suppressed).map((i) => ({ mesh: geo.pieces(i.source).pieces[0].mesh, transform: s.transforms.get(i.id), density: null }))).volume; };
+  near(volume(doc) - volume(view), 8 * (40 * 10 + 10 * 20), 1e-2, "the bracket's volume is not in Pro");
+  assert.equal(JSON.stringify(Array.from(doc.items)), stored, "the document is as it was");
+  // a sub-assembly's rows in the bill of materials are those of the configuration its instance uses
+  const sub = { kind: "assembly", docId: "dSub" }, subPro = { kind: "assembly", docId: "dSub", configuration: { [input]: pro }, configurationName: "Pro" };
+  const inst = (id, source) => ({ id, type: "instance", name: id, order: id, source, transform: F.IDENTITY.slice() });
+  const rows = B.combinedBom({ instances: [inst("s1", sub), inst("s2", subPro)], docs: [...docs, { docId: "dSub", path: "Sub.jasm", docType: "assembly" }], assemblies: { dSub: F.instancesOf(doc), ["dSub" + F.configurationKey(subPro)]: F.instancesOf(view) } });
+  assert.deepEqual(rows.filter((r) => r.item.startsWith("1.")).map((r) => r.name), ["Base", "Cover", "Foot"]);
+  assert.deepEqual(rows.filter((r) => r.item.startsWith("2.")).map((r) => r.name), ["Base", "Cover"]);
+});
+
+test("interference and mass read a part in the configuration its instance uses, and a flexible sub-assembly's parts where the parent keeps them", async () => {
+  const PS = load("domains/assembly/services/interference-sources.ts");
+  const MS = load("domains/assembly/services/mass.ts");
+  const { m, doc: sub } = await hinge();
+  const leaf = byName(sub, "Leaf"), base = byName(sub, "Base"), top = newDoc(), geo = world(m, { dHinge: sub });
+  edit(top, geo, [{ op: "insert", assembly: "dHinge", name: "H", fixed: true, at: [0, 300, 0] }, { op: "flexible", instance: "H" }]);
+  const a0 = A.assemblyJson(top, MATES, geo).inner_mates[0].values.angle;
+  edit(top, geo, [{ op: "drive", mate: "H/Hinge", value: a0 + 40 }]);
+  const H = byName(top, "H"), place = F.transformOf(H);
+  assert.ok(H.inner && H.inner[leaf.id], "the parent keeps the leaf's place");
+  // the workers: each answers for the bodies it holds; the lid's studio has a default build and a "Large" one
+  const box = [0, 0, 0, 1, 1, 1], asked = [];
+  const worker = (name, vol) => ({ name, call: async (service) => (service === "body-brep" ? { bodies: [{ id: "lid", name: "lid", brep: "brep of " + name, bbox: box }, { id: "box", name: "box", brep: "brep of the box", bbox: box }] } : { parts: [{ id: "lid", volume: vol, mass: vol / 1000, centre: [50, 30, 2.5] }, { id: "box", volume: 1000, mass: 1, centre: [50, 30, 20] }] }) });
+  const small = worker("small", 30000), large = worker("large", 90000);
+  const studio = () => ({ snapshot: () => ({ status: "ready", version: 1, pieces: [] }), doc: () => null, ensureKernel: async () => small, kernelFor: async (source) => { asked.push(F.configurationKey(source)); return large; } });
+  const studios = { "part:dLid": studio(), "part:dBox": studio() };
+  const rigid = geo.pieces(H.source).pieces;   // where the sub-assembly's own document has its parts
+  const subHandle = { snapshot: () => ({ status: "ready", version: 1, pieces: rigid.map((p) => ({ id: p.id, name: p.name, mesh: p.mesh, transform: p.local })) }), doc: () => sub, child: (kind, docId) => studios[`${kind}:${docId}`] || null };
+  const lidSource = { kind: "part", docId: "dLid", body: "lid" }, lidLarge = { ...lidSource, configuration: { "cfg:a": "opt2" }, configurationName: "Large" };
+  const at = (x) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0];
+  const inst = (id, source, o = {}) => ({ id, type: "instance", name: id, order: id, source, transform: at(0), ...o });
+  const placed = [
+    // as the editor hands them: a flexible instance's pieces where the sub-assembly's document has them (rigid)
+    { item: H, transform: place, pieces: rigid.map((p) => ({ id: p.id, name: p.name, mesh: p.mesh, transform: require_multiply(place, p.local) })) },
+    { item: inst("s", lidSource), transform: at(500), pieces: [{ id: "lid", transform: at(500) }] },
+    { item: inst("l", lidLarge), transform: at(700), pieces: [{ id: "lid", transform: at(700) }] },
+  ];
+  const editor = { placed: () => placed, sources: { handle: (kind, docId) => (kind === "assembly" && docId === "dHinge" ? subHandle : studios[`${kind}:${docId}`] || null) }, host: { docs: [] } };
+  const src = new PS.PartSources(editor);
+  const { shapes, skipped } = await src.shapes();
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(shapes.map((x) => x.instance), [H.id, H.id, "s", "l"]);
+  const leafShape = shapes.find((x) => x.instance === H.id && x.brep === "brep of small"), baseShape = shapes.find((x) => x.brep === "brep of the box");
+  // the leaf is where the parent keeps it (turned 40° on its hinge), not where the sub-assembly's document has it
+  nearV(leafShape.transform, require_multiply(place, H.inner[leaf.id]), 1e-9, "the leaf's solid");
+  assert.ok(Math.abs(leafShape.transform[11] - require_multiply(place, F.transformOf(leaf))[11]) > 1 || Math.abs(leafShape.transform[5] - 1) > 0.1, "it is not at its stored place");
+  nearV(baseShape.transform, require_multiply(place, F.transformOf(base)), 1e-9, "the base stays");
+  // the instance in "Large" is read from that configuration's worker, under a key of its own
+  assert.deepEqual(asked, ["@cfg:a=opt2"]);
+  assert.equal(shapes[3].brep, "brep of large"); assert.equal(shapes[2].brep, "brep of small");
+  assert.notEqual(shapes[2].key, shapes[3].key); assert.match(shapes[3].key, /@cfg:a=opt2/);
+  // mass: the parts inside the sub-assembly are weighed where they stand, and the large lid weighs as large
+  const mass = await src.masses(null);
+  assert.equal(mass.skipped, 0);
+  assert.deepEqual(mass.rows.map((r) => [r.instance, r.volume]), [[H.id, 1000], [H.id, 30000], ["s", 30000], ["l", 90000]]);
+  const T = require_multiply(place, H.inner[leaf.id]), c = [50, 30, 2.5];
+  nearV(mass.rows[1].centre, [0, 1, 2].map((r) => T[r * 4] * c[0] + T[r * 4 + 1] * c[1] + T[r * 4 + 2] * c[2] + T[r * 4 + 3]), 1e-9, "the leaf's centre of mass");
+  near(mass.total.mass, 1 + 30 + 30 + 90, 1e-9);
+  assert.deepEqual((await src.masses(new Set(["l"]))).rows.map((r) => r.volume), [90000]);
+  // the panel measures again when an instance's configuration or a flexible instance's inner places change
+  const key = (list) => MS.massKey([], list, 0);
+  assert.notEqual(key([inst("s", lidSource)]), key([inst("s", lidLarge)]));
+  assert.notEqual(key([H]), key([{ ...H, inner: { ...H.inner, [leaf.id]: F.transformOf(leaf) } }]));
+  // a piece placed by placedPieces: rigid as it is, flexible where the parent has it
+  nearV(FX.placedPieces({ ...H, flexible: false }, place, [{ id: rigid[1].id, transform: rigid[1].local }], () => sub)[0], require_multiply(place, rigid[1].local), 1e-12);
+  src.dispose();
+});
+
+test("atomic: what an edit would break is named; a mate that was already in conflict is not this call's doing", async () => {
+  const m = await parts(), doc = newDoc(), geo = world(m), ctx = { defs: MATES, geo, inserts: new Map() };
+  edit(doc, geo, [{ op: "insert", part: "Box", name: "Base", fixed: true }, { op: "insert", part: "Lid", name: "Cover", at: [0, 0, 100], fixed: true }, { op: "insert", part: "Bracket", name: "Foot", at: [200, 0, 0] }]);
+  // an edit that holds breaks nothing
+  const fine = A.planAssemblyEdits(doc, [{ op: "mate", type: "fastened", name: "Stand", a: { instance: "Base", face: "top" }, b: { instance: "Foot", face: "bottom" } }], ctx);
+  assert.deepEqual(fine.problems, []); assert.deepEqual(A.brokenBy(doc, fine.after, MATES, geo), []);
+  // two fixed parts cannot be brought together: the planner takes the edit (the mate is stored in conflict), atomic refuses it by name
+  const stuck = A.planAssemblyEdits(doc, [{ op: "mate", type: "fastened", name: "Stuck", a: { instance: "Base", face: "top" }, b: { instance: "Cover", face: "bottom" } }], ctx);
+  assert.deepEqual(stuck.problems, []);
+  const broken = A.brokenBy(doc, stuck.after, MATES, geo);
+  assert.equal(broken.length, 1); assert.match(broken[0], /^mate "Stuck" \(conflict: .*fixed/);
+  assert.equal(F.matesOf(doc).length, 0, "nothing was applied by asking");
+  // once it is in the document, a later edit elsewhere is not blamed for it
+  D.applyChanges(doc, stuck.changes);
+  const later = A.planAssemblyEdits(doc, [{ op: "rename", instance: "Foot", name: "Leg" }], ctx);
+  assert.deepEqual(later.problems, []); assert.deepEqual(A.brokenBy(doc, later.after, MATES, geo), []);
+  // the tool has the argument, and its host asks
+  const tool = JSON.parse(fs.readFileSync(path.join(server, "web", "domains", "assembly", "mcp", "tools.json"), "utf8")).find((t) => t.name === "cad_edit_assembly");
+  assert.equal(tool.input_schema.properties.atomic.type, "boolean");
+  assert.match(fs.readFileSync(path.join(server, "web", "domains", "assembly", "mcp", "host.ts"), "utf8"), /req\.args\.atomic === true/);
+});
+
+
+// ---------------------------------------------------------------- a feature pattern that names its feature
+test("a feature pattern that names the part's pattern feature follows it: the kernel says where the copies are, and the next edit brings the assembly up to date", async () => {
+  const m = await parts();
+  // the part: a plate with a hole, patterned along x (right plane's normal)
+  const lp = (count, spacing) => ({ id: "lp", type: "linear-pattern", name: "Holes", suppressed: false, params: { of: "features", features: ["cut"], bodies: [], merge: false, direction: { kind: "plane", plane: "right" }, spacing, count, flip: false, second: false, direction2: null, spacing2: 10, count2: 2, flip2: false, skip: "" } });
+  const feats = (count, spacing) => [sketch("s1", rect(0, 0, 100, 60, "r")), extrude("box", "s1", 40), sketch("s2", { hc: { type: "point", x: 10, y: 10 }, hole: { type: "circle", center: "hc", r: 3 } }),
+    { id: "cut", type: "extrude", name: "cut", suppressed: false, params: { profile: { sketch: "s2", regions: null }, operation: "remove", endType: "blind", depth: 40, flip: false, targets: [] } }, lp(count, spacing)];
+  const places = async (count, spacing) => { const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES); const r = await engine.regenerate(feats(count, spacing), 5); assert.ok(r.features.every((f) => f.status === "ok"), JSON.stringify(r.features)); const out = engine.state.extras["pattern-places"]; engine.dispose(); return out; };
+  let now = await places(3, 20);
+  assert.deepEqual(Object.keys(now), ["lp"]);
+  assert.deepEqual(now.lp, [[1, 0, 0, 20, 0, 1, 0, 0, 0, 0, 1, 0], [1, 0, 0, 40, 0, 1, 0, 0, 0, 0, 1, 0]], "the two copies, in the part's own space");
+  const studio = D.newItemDoc("part-studio", [{ id: "lp", type: "feature", featureType: "linear-pattern", name: "Holes", order: "b", params: {} }]);
+  const geo = world(m, {}, { dBox: studio });
+  geo.patterns = (source) => (source.docId === "dBox" ? now : {});
+  const doc = newDoc();
+  // the box stands turned a quarter about z and moved: the copies go along the part's x, which is the assembly's y
+  edit(doc, geo, [{ op: "insert", part: "Box", fixed: true, at: [0, 0, 0], rotate: { axis: "z", angle: 90 } }, { op: "insert", part: "Lid", name: "Screw", at: [0, 0, 40] }]);
+  const plan = edit(doc, geo, [{ op: "pattern", type: "feature", instances: ["Screw"], host: "Box", feature: "Holes", name: "Screws" }]);
+  const item = X.patternsOf(doc).find((p) => p.name === "Screws");
+  assert.deepEqual([item.patternType, item.host, item.feature], ["feature", byName(doc, "Box").id, "lp"]);
+  const spots = () => F.instancesOf(doc).filter((i) => i.pattern === item.id).map((i) => [Math.round(i.transform[3]), Math.round(i.transform[7]), Math.round(i.transform[11])]).sort((a, b) => a[1] - b[1]);
+  assert.deepEqual(spots(), [[0, 20, 40], [0, 40, 40]]);
+  // nothing changed in the part: an edit leaves the pattern alone and says nothing
+  let next = edit(doc, geo, [{ op: "rename", instance: "Screw", name: "Screw" }]);
+  assert.ok(!next.notes.some((n) => /follows/.test(n)));
+  assert.equal(next.changes.length, 0);
+  // the part's pattern now makes five holes 15 apart: the next edit, whatever it is, brings the screws along
+  now = await places(5, 15);
+  next = edit(doc, geo, [{ op: "hide", instance: "Box", hidden: false }]);
+  assert.deepEqual(spots(), [[0, 15, 40], [0, 30, 40], [0, 45, 40], [0, 60, 40]]);
+  assert.match(next.notes.join(" "), /Pattern "Screws" follows its pattern feature, which changed: it has 4 copies now/);
+  // and it is one change to take back
+  D.applyChanges(doc, next.inverse);
+  assert.deepEqual(spots(), [[0, 20, 40], [0, 40, 40]]);
+  // the feature is gone from the part: the copies stay, and the plan says so
+  now = {};
+  next = edit(doc, geo, [{ op: "hide", instance: "Box", hidden: false }]);
+  assert.equal(spots().length, 2);
+  assert.match(next.notes.join(" "), /no longer in its part/);
+  // a name the part does not have, and a feature that is no pattern, are refused with a sentence
+  const refuse = (feature) => A.planAssemblyEdits(doc, [{ op: "pattern", type: "feature", instances: ["Screw"], host: "Box", feature }], { defs: MATES, geo, inserts: new Map() }).problems.join(" ");
+  assert.match(refuse("Slots"), /has no feature "Slots"/);
+  assert.match(refuse("Holes"), /makes no copies to follow/);
+});
+
+// ---------------------------------------------------------------- pinned instances
+test("pin: a part instance is kept at a point of its part studio's history, its pattern copies with it, and \"latest\" lets it follow again", async () => {
+  const m = await parts(), doc = newDoc(), base = world(m);
+  // the box as it was at point 41 of its history: half as tall (the lid's mesh stands in for it)
+  const geo = { ...base, pieces(source) { return source.kind === "part" && source.docId === "dBox" && F.pinOf(source) === 41 ? { status: "ready", pieces: [{ id: "box", name: "box", mesh: m.lid, local: null }] } : F.pinOf(source) ? { status: "error", message: "Its source was not built.", pieces: [] } : base.pieces(source); } };
+  assert.deepEqual([F.pinOf({ kind: "part", docId: "d", body: "b", version: "41" }), F.pinOf({ kind: "part", docId: "d", body: "b", version: 41 }), F.pinOf({ kind: "part", docId: "d", body: "b", version: "v3" }), F.pinOf({ kind: "part", docId: "d", body: "b" }), F.pinOf({ kind: "assembly", docId: "d", version: "41" })], [41, 41, 0, 0, 0]);
+  assert.equal(F.buildKey({ kind: "part", docId: "d", body: "b", version: "41", configuration: { s: "L" } }), "@s=L@@41");
+  assert.equal(F.buildKey({ kind: "part", docId: "d", body: "b" }), "");
+  edit(doc, geo, [{ op: "insert", part: "Box", fixed: true }, { op: "insert", part: "Lid", name: "Top", at: [0, 0, 40] }, { op: "pattern", type: "linear", instances: ["Box"], count: 3, step: [150, 0, 0], name: "Row" }]);
+  let plan = edit(doc, geo, [{ op: "pin", instance: "Box", version: 41 }]);
+  assert.match(plan.done[0], /pinned "Box" to point 41/);
+  const boxes = () => F.instancesOf(doc).filter((i) => i.source.docId === "dBox");
+  assert.equal(boxes().length, 3);
+  assert.deepEqual(boxes().map((i) => i.source.version), ["41", "41", "41"], "the seed and the copies the pattern made of it");
+  assert.equal(byName(doc, "Top").source.version, undefined);
+  // what reads the assembly says so, and a later edit keeps the pin (only a version that names no point is taken out)
+  const read = A.assemblyJson(doc, A.solveAssembly(doc, MATES, geo), geo);
+  assert.equal(read.instances.find((i) => i.name === "Box").pinned, 41);
+  assert.equal(read.instances.find((i) => i.name === "Top").pinned, undefined);
+  plan = edit(doc, geo, [{ op: "move", instance: "Top", by: [0, 0, 1] }]);
+  assert.equal(byName(doc, "Box").source.version, "41");
+  assert.ok(!plan.notes.some((n) => /never applied/.test(n)));
+  // it is one change to take back
+  plan = edit(doc, geo, [{ op: "pin", instance: "Box", version: "latest" }]);
+  assert.match(plan.done[0], /follows its part studio again/);
+  assert.deepEqual(boxes().map((i) => i.source.version), [undefined, undefined, undefined]);
+  D.applyChanges(doc, plan.inverse);
+  assert.deepEqual(boxes().map((i) => i.source.version), ["41", "41", "41"]);
+  // refused with a sentence: a point the part studio cannot be built at, a sub-assembly, a version that is no point
+  const refuse = (e) => A.planAssemblyEdits(doc, [e], { defs: MATES, geo, inserts: new Map() }).problems.join(" ");
+  assert.match(refuse({ op: "pin", instance: "Top", version: 7 }), /"Top" cannot be pinned to 7: Its source was not built/);
+  assert.match(refuse({ op: "pin", instance: "Box", version: "v3" }), /version is a point of the part studio's history/);
+  const sub = newDoc(); edit(sub, base, [{ op: "insert", part: "Lid" }]);
+  const top = newDoc(), g2 = world(m, { dSub: sub });
+  edit(top, g2, [{ op: "insert", assembly: "dSub", name: "Unit" }]);
+  assert.match(refuse.call(null, { op: "pin", instance: "nobody", version: 3 }), /pin/);
+  assert.match(A.planAssemblyEdits(top, [{ op: "pin", instance: "Unit", version: 3 }], { defs: MATES, geo: g2, inserts: new Map() }).problems.join(" "), /only those can be pinned/);
+  assert.ok(A.ASSEMBLY_OPS.includes("pin"));
+});

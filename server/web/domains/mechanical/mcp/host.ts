@@ -48,7 +48,9 @@ import type { SketchSolver } from "../sketch/solver/solve";
 import { catalogText, featureCatalog } from "./catalog";
 import { bodyChanges, bodyStamp, datumJson, describeFeature, describePart, minThickness, placedBox, sketchPlacement } from "./describe";
 import { ANALYSIS_CHECKS, analysisChecks } from "./analysis-checks";
-import { applyRecorded, bodiesNamed, definitionFor, documentNamed, featureTypes, findBody, planStaged, treeOf, variablesJson, type KnownBody } from "./model";
+import { SIMULATION_CHECKS, simulationChecks } from "./simulation-check";
+import { mechanicalOf, studiesOf, type Mechanical } from "../simulation/study";
+import { applyRecorded, bodiesNamed, definitionFor, documentNamed, featureTypes, findBody, planStaged, resolvePending, treeOf, undoAlso, undoDocuments, variablesJson, type Followed, type KnownBody, type UndoAlso, type UndoDocuments, type UndoTarget } from "./model";
 import { addReference, reference, referenceTopics } from "./reference";
 import { VIEWS, encodePng, renderMeshes, renderSheet, type RenderOptions, type ViewName } from "./render";
 import { PickError, SIDES, infoJson, pickGeometry, summarise, type GeoKind } from "./select";
@@ -252,7 +254,7 @@ export async function projectItemsOf(conn: Conn, docs: readonly McpDocEntry[]): 
   try { return Array.from((await d.doc()).items.values()); } catch (e) { projectDocs.delete(entry.docId); d.close(); return []; }
 }
 /** Change the project's own document (it is made first when the project has none yet). */
-async function commitProject(req: McpRequest, p: McpProject, changes: ItemChange[]): Promise<void> {
+async function commitProject(req: McpRequest, p: McpProject, changes: ItemChange[]): Promise<UndoAlso | null> {
   let entry = p.docs.find((d) => d.docType === SHELL_DOC_TYPE);
   if (!entry) {
     const made = await api(req, `/api/projects/${p.projectId}/shell`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
@@ -262,7 +264,19 @@ async function commitProject(req: McpRequest, p: McpProject, changes: ItemChange
   await projectItemsOf({ base: req.base, token: req.token, agent: req.agent }, p.docs);
   const d = projectDocs.get(entry.docId);
   if (!d) throw new McpToolError("The project's own document could not be opened, so its variables were not changed.");
-  await d.commit(changes);
+  // what takes the edit back goes into the call's record, so its change_id undoes the project's variables too
+  const { applied, inverse } = applyRecorded(await d.doc(), changes);
+  if (!applied.length) return null;
+  await d.commit(applied);
+  return { docId: entry.docId, inverse };
+}
+
+/** A document a recorded change also wrote besides its own: the project's own document or a part studio, open to be changed. */
+async function alsoDoc(req: McpRequest, docId: string): Promise<UndoTarget | null> {
+  const p = needProject(req), entry = p.docs.find((d) => d.docId === docId);
+  if (!entry) return null;
+  if (entry.docType === SHELL_DOC_TYPE) { await projectItemsOf({ base: req.base, token: req.token, agent: req.agent }, p.docs); return projectDocs.get(docId) || null; }
+  return entry.docType === DOC_TYPE ? studioOf(req, entry) : null;
 }
 
 export class OpenStudio extends OpenDoc {
@@ -341,18 +355,42 @@ export class OpenStudio extends OpenDoc {
     });
   }
 
+  private readonly past = new Map<number, ItemDoc>();
+  /**
+   * This part studio as it was at a point of its history (`seq`: a sequence number of the document; "head":
+   * where it is now), with the project's variables as they are now.  What an instance pinned to a version is
+   * built from (`regen(doc, { at })`).  `head` is the document's latest sequence number.
+   */
+  async docAt(seq: number | "head"): Promise<{ doc: ItemDoc; seq: number; head: number }> {
+    let r: any;
+    try { r = await W.fetch(`${this.conn.base}/api/docs/${encodeURIComponent(this.entry.docId)}/at/${seq}`, { headers: { authorization: `Bearer ${this.conn.token}` } }); }
+    catch (e) { throw new McpToolError("The server could not be reached from the tool host. Try again."); }
+    if (!r.ok) throw new McpToolError(r.status === 404 || r.status === 400 ? `${this.entry.path} has no point ${seq} in its history (its history may have been trimmed that far back).` : `${this.entry.path} could not be read at ${seq} (the server answered ${r.status}).`);
+    const at = await r.json();
+    let doc = this.past.get(at.seq);
+    if (!doc) {
+      doc = parseItemDoc(at.file, PART_STUDIO_KIND);
+      for (const op of at.ops || []) if (op.seq <= at.seq) applyChanges(doc, op.changes);
+      this.past.set(at.seq, doc);
+      while (this.past.size > 6) this.past.delete(this.past.keys().next().value as number);
+    }
+    bindProjectVariables(doc, projectVariablesOf(await projectItemsOf(this.conn, this.projectDocs)));
+    return { doc, seq: at.seq, head: at.head };
+  }
+
   /** Rebuild a document (the live one, or a planned one for a dry run) and say what came of it. */
-  async regen(doc: ItemDoc, o: { configuration?: ConfigChoice } = {}): Promise<Built> {
+  async regen(doc: ItemDoc, o: { configuration?: ConfigChoice; at?: number } = {}): Promise<Built> {
     const k = await kernel();
     if (!this.engine) this.engine = new RegenEngine(k, FEATURES);
     acting = { base: this.conn.base, token: this.conn.token };
     // as the studio's own page builds it (document/inputs.ts): the configuration, the project's and its own
     // variables, the Board features' boards and the Derived features' sources supplied
-    const input = await this.input(doc, o);
+    const input = await this.input(doc, { configuration: o.configuration });
     // a configuration that an assembly instance uses keeps an engine of its own: its shapes stay while another
     // configuration of the same studio is built for the same picture.  A call's own choice uses the studio's engine.
     let engine = this.engine;
-    const key = o.configuration ? choiceKey(doc, o.configuration) : "";
+    // (the same for a point of the studio's history an instance is pinned to)
+    const key = (o.configuration ? choiceKey(doc, o.configuration) : "") + (o.at ? `@@${o.at}` : "");
     if (key) {
       engine = this.variants.get(key) || new RegenEngine(k, FEATURES);
       this.variants.delete(key); this.variants.set(key, engine);
@@ -538,7 +576,8 @@ async function madeBy(doc: ItemDoc, built: Built, f: { id: string; featureType: 
     try {
       const r = await service(built, "frame-cut-list", {});
       const t = (r.tables || []).find((x: any) => x.feature === f.id);
-      if (t) out.cut_list = (t.rows as any[]).map((row) => ({ item: row.item, qty: row.qty, description: row.description, kind: row.kind, length_mm: row.length, end_angles_deg: [row.angle1, row.angle2], bodies: row.bodies }));
+      if (t) out.cut_list = (t.rows as any[]).map((row) => ({ item: row.item, qty: row.qty, description: row.description, kind: row.kind, length_mm: row.length, end_angles_deg: [row.angle1, row.angle2], end_cuts: [row.end1, row.end2], ...(row.mass ? { mass_kg: row.mass } : {}), ...(row.tag ? { tag: row.tag } : {}), bodies: row.bodies }));
+      if (t && t.totals) out.cut_list_totals = { parts: t.totals.parts, members: t.totals.members, members_length_mm: t.totals.length, mass_kg: t.totals.mass };
     } catch (e) { /* the feature's own status says why there is none */ }
   }
   if (f.featureType.startsWith("sm-")) {
@@ -547,7 +586,7 @@ async function madeBy(doc: ItemDoc, built: Built, f: { id: string; featureType: 
       const models = (r.models || []) as any[], own = models.filter((m) => m.id === f.id);
       out.sheet_metal = (own.length ? own : models).map((m) => ({ model: m.name, thickness: m.thickness, bend_radius: m.radius, k_factor: m.k, finished: !!m.finished,
         flat_pieces: (m.pieces as any[]).map((p) => ({ name: p.name, size_mm: [round(p.bbox[2] - p.bbox[0], 3), round(p.bbox[3] - p.bbox[1], 3)], area_mm2: round(p.area, 3),
-          bends: (p.bends as any[]).map((b) => ({ angle_deg: round(b.angle, 3), direction: b.up ? "up" : "down", radius: round(b.radius, 3), k_factor: b.k, allowance_mm: round(b.allowance, 4), length_mm: round(b.length, 3) })), ...(p.forms && p.forms.length ? { forms: p.forms.length } : {}) })) }));
+          bends: (p.bends as any[]).map((b) => ({ id: b.id, angle_deg: round(b.angle, 3), direction: b.up ? "up" : "down", radius: round(b.radius, 3), k_factor: b.k, allowance_mm: round(b.allowance, 4), deduction_mm: round(b.deduction, 4), length_mm: round(b.length, 3) })), ...(p.forms && p.forms.length ? { forms: p.forms.length } : {}), ...(p.overlap ? { overlaps_itself_mm2: round(p.overlap, 2) } : {}), ...(p.roll ? { rolled: p.roll } : {}) })) }));
     } catch (e) { /* no flat pattern (a model that cannot be unfolded): the feature's status stands */ }
   }
   return out;
@@ -600,6 +639,8 @@ export interface ScenePart {
   material?: string;
   /** the feature that made it, in a part studio */
   createdBy?: string;
+  /** stiffness and strength, for a structural study (simulation/study.ts); absent: looked up by the material's name */
+  mech?: Mechanical | null;
 }
 export interface Scene {
   document: string;
@@ -621,6 +662,8 @@ export interface Scene {
   features?: { id: string; name: string }[];
   /** a part studio's sketches and reference geometry as built: cad_describe says where they are, cad_render_view draws them on request */
   drawn?: { sketches: SketchView[]; datums: (DatumView & { shape?: unknown })[] };
+  /** a part studio's stored structural studies ("study" items), for cad_check to run one by name */
+  studies?: { id: string; name: string }[];
 }
 export interface SceneKind {
   docType: string;
@@ -641,7 +684,7 @@ export function studioParts(doc: ItemDoc, b: Built): ScenePart[] {
     const mesh = b.result.bodies.find((x) => x.id === body.id)?.mesh;
     if (!mesh) continue;
     const mat = materialOf(doc, body.id);
-    out.push({ id: body.id, name: names[body.id] || body.name, body: body.id, mesh, shape: body.shape, transform: null, owner: body.id, color: hex(looks[body.id]?.color), density: dens[body.id] ?? null, material: mat?.name, createdBy: body.createdBy });
+    out.push({ id: body.id, name: names[body.id] || body.name, body: body.id, mesh, shape: body.shape, transform: null, owner: body.id, color: hex(looks[body.id]?.color), density: dens[body.id] ?? null, material: mat?.name, createdBy: body.createdBy, mech: mat ? mechanicalOf(doc, body.id) : null });
   }
   return out;
 }
@@ -664,6 +707,7 @@ addSceneKind({
       exact: (refs) => service(built, "measure", { items: refs }),
       features: features.map((f) => ({ id: f.id, name: f.name })),
       drawn: { sketches: built.result.sketches, datums },
+      studies: studiesOf(doc),
     };
   },
 });
@@ -917,6 +961,20 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
   const dry = a.dry_run === true;
   if (!dry) needWrite(req, p);
   if (a.report !== undefined && a.report !== "full" && a.report !== "brief") throw new McpToolError("Nothing was changed. report is \"full\" (every feature and every body) or \"brief\" (only what this call touched and what is not ok); left out, a short tree is listed whole.");
+  // a Derived feature pinned to where its source is now: params.at "current" is the source's latest point, looked up here
+  if (Array.isArray(a.edits) && a.edits.some((e: any) => e && e.params && e.params.at === "current")) {
+    const next: any[] = [];
+    for (const [n, e] of (a.edits as any[]).entries()) {
+      if (!e || !e.params || e.params.at !== "current") { next.push(e); continue; }
+      const had = featuresOf(doc).find((f) => f.id === e.feature) || featuresOf(doc).find((f) => f.name === e.feature);
+      const source = typeof e.params.source === "string" && e.params.source ? e.params.source : had && had.featureType === "derived" ? (had.params as any).source : null;
+      const hit = typeof source === "string" && source ? p.docs.find((d) => d.docId === source && d.docType === DOC_TYPE) || documentNamed(p.docs, [DOC_TYPE], source) : null;
+      if (!hit || !("docId" in hit)) throw new McpToolError(`Nothing was changed. edit ${n + 1}: at: "current" pins a Derived feature to where its source part studio is now; the feature has no source that is a part studio of this project.`);
+      const entry = p.docs.find((d) => d.docId === hit.docId)!;
+      next.push({ ...e, params: { ...e.params, at: (await studioOf(req, entry).docAt("head")).seq } });
+    }
+    a.edits = next;
+  }
   let plan: Awaited<ReturnType<typeof planStaged>>, failedBefore: Set<string>, before: Map<string, { stamp: string; name: string }> | undefined;
   let would: any = null;
   const shape = (r: any): any => {
@@ -951,8 +1009,9 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
     if (e instanceof RebuildPending) throw new McpToolError(`Nothing was changed. ${e.message}`);
     throw e;
   }
-  // the project's variables first: they are the project's own document's, and the change_id does not take them back
-  if (plan.project && plan.project.length) await commitProject(req, p, plan.project);
+  // the project's variables first: they are the project's own document's, and the change_id takes them back too
+  const also: UndoAlso[] = [];
+  if (plan.project && plan.project.length) { const u = await commitProject(req, p, plan.project); if (u) also.push(u); }
   await s.commit(plan.changes);
   // From here on the edit IS applied: whatever happens to the rebuild, the reply says so and carries the record
   // (the change_id undo_changes takes).
@@ -960,7 +1019,7 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
   let inverse = plan.inverse, changes = plan.changes.length;
   const recordOf = (): McpReply["record"] => {
     const title = done.length === 1 ? done[0] : `${done.length} edits to ${baseName(s.entry.path)}`;
-    return changes ? { docId: s.entry.docId, title: title.slice(0, 200), edits: done, undo: { domain: "mechanical", inverse } } : undefined;
+    return changes || also.length ? { docId: s.entry.docId, title: title.slice(0, 200), edits: done, undo: { domain: "mechanical", inverse, ...(also.length ? { also } : {}) } } : undefined;
   };
   try {
     // what Measure to variable features measured goes into their variables, as the page does after a rebuild
@@ -974,6 +1033,17 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
       inverse = [...sync.inverse, ...inverse]; changes += sync.applied.length;
       if (!round) done.push(`wrote the measured value${measured.length === 1 ? "" : "s"} into ${measured.map((m) => `"${m.name}"`).join(", ")}`);
     }
+    // the projections asked for (by this call, or left by an earlier one) are placeholders until the model answers:
+    // it does now, and the document keeps the real curves, under the same change_id (mcp/model.ts resolvePending)
+    const drawn = await s.doc(), model = await s.regen(drawn);
+    const got = await resolvePending(drawn, async (f, data) => { const sk = model.engine.state.sketches[f.id]; return sk ? ((await service(model, "sketch-follow", { data, frame: sk.frame, feature: f.id })) as Followed) : null; });
+    const follow = got.changes.length ? applyRecorded(drawn, got.changes) : null;
+    if (follow && follow.applied.length) {
+      await s.commit(follow.applied);
+      inverse = [...follow.inverse, ...inverse]; changes += follow.applied.length;
+      done.push(`drew what ${got.resolved.map((n) => `"${n}"`).join(", ")} project${got.resolved.length === 1 ? "s" : ""} from the model`);
+    }
+    if (got.lost.length) done.push(...got.lost.slice(0, 6));
     const after = await report(s, await s.doc(), { compact: true, brief: true, before });
     const reply: McpReply = { result: { document: s.entry.path, applied: done, ...shape(after) } };
     reply.record = recordOf();
@@ -993,17 +1063,37 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
 
 /** Take back or put back a recorded change of any item document: what `undo` of a domain's table does. */
 export async function undoRecorded(req: McpRequest, od: OpenDoc, after: () => Promise<any>, domain: string): Promise<McpReply> {
-  const rec = req.args.__record as { docId: string; title: string; undo: { inverse: ItemChange[] } };
+  const rec = req.args.__record as { docId: string; title: string; undo: { inverse: ItemChange[]; also?: UndoAlso[] } };
   const doc = await od.doc();
   const redo = req.tool === "redo_changes", word = redo ? "redone" : "undone";
   const { applied, inverse } = applyRecorded(doc, rec.undo.inverse || []);
   await od.commit(applied);
-  return { result: { [word]: rec.title, document: od.entry.path, changes: applied.length, ...(await after()), note: redo ? "undo_changes takes it back again." : "redo_changes puts it back." }, swap: { domain, inverse } };
+  // what the change wrote in other documents (the project's variables, parts' properties in their part studios)
+  const more = await undoAlso(rec.undo.also, (docId) => alsoDoc(req, docId));
+  return {
+    result: { [word]: rec.title, document: od.entry.path, changes: applied.length + more.changes, ...(await after()), ...(more.missing.length ? { not_undone: `${more.missing.length} other document${more.missing.length === 1 ? "" : "s"} this change wrote to ${more.missing.length === 1 ? "is" : "are"} no longer in the project.` } : {}), note: redo ? "undo_changes takes it back again." : "redo_changes puts it back." },
+    swap: { domain, inverse, ...(more.swap.length ? { also: more.swap } : {}) },
+  };
 }
 
 async function undo(req: McpRequest): Promise<McpReply> {
   const p = needProject(req); needWrite(req, p);
-  const rec = req.args.__record as { docId: string };
+  const rec = req.args.__record as { docId: string; title: string; undo: UndoDocuments };
+  // a change that made a document (enclosure_from_board's new part studio): undo puts it in the trash, redo brings it back
+  const call = (url: string, body: unknown) => api(req, url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const moved = await undoDocuments(rec.undo, {
+    trash: async (paths) => {
+      const r = await call(`/api/projects/${p.projectId}/docs/remove`, { paths, dry_run: false, force: false, permanent: false, confirm: false });
+      if (!r.batch) throw new McpToolError(`Nothing was undone: ${((r.blocked as string[]) || []).join("; ") || "the document could not be removed"}. Remove what names it first (cad_remove_documents dry_run lists them).`);
+      for (const d of (r.removed || []) as { docId: string }[]) { const o = open.get(d.docId); if (o) { try { o.close(); } catch (e) { /* gone */ } open.delete(d.docId); } const i = p.docs.findIndex((x) => x.docId === d.docId); if (i >= 0) p.docs.splice(i, 1); }
+      return String(r.batch);
+    },
+    restore: async (batch, paths) => {
+      const r = await call(`/api/projects/${p.projectId}/doc-trash/restore`, { batch, paths, dry_run: false });
+      for (const d of (r.restored || []) as { docId: string; path: string; doc_type: string }[]) if (!p.docs.some((x) => x.docId === d.docId)) p.docs.push({ docId: d.docId, path: d.path, docType: d.doc_type });
+    },
+  });
+  if (moved) return { result: { [req.tool === "redo_changes" ? "redone" : "undone"]: rec.title, note: moved.said }, swap: { domain: "mechanical", inverse: [], ...moved.swap } };
   const entry = p.docs.find((d) => d.docId === rec.docId);
   if (!entry) throw new McpToolError("The document of that change is no longer in the project.");
   const s = studioOf(req, entry);
@@ -1125,7 +1215,7 @@ async function measure(req: McpRequest): Promise<McpReply> {
 
 async function check(req: McpRequest): Promise<McpReply> {
   const scene = await sceneOf(req), a = req.args || {};
-  const all = ["validity", "interference", "clearance", "thickness", ...ANALYSIS_CHECKS];
+  const all = ["validity", "interference", "clearance", "thickness", ...ANALYSIS_CHECKS, ...SIMULATION_CHECKS];
   const want: string[] = Array.isArray(a.checks) && a.checks.length ? a.checks.map((c: any) => String(c).toLowerCase()) : ["validity", "interference"];
   const odd = want.filter((c) => !all.includes(c));
   if (odd.length) throw new McpToolError(`checks are any of ${all.join(", ")} (validity and interference when left out).`);
@@ -1166,8 +1256,14 @@ async function check(req: McpRequest): Promise<McpReply> {
     out.thickness_note = "An estimate by sampling straight through the material from points of the surface (in the part's own space); it finds thin walls, not every sliver.";
   }
   analysisChecks(scene.k, scene.parts, scene.partWord, a, want, out, findings, (m) => new McpToolError(m));
+  const bent = simulationChecks({ parts: scene.parts, partWord: scene.partWord, mesh: (p) => standingMesh(p), faces: (ref, what) => geometryNamed(scene, ref, what), named: (key) => partsNamed(scene, key), studies: scene.studies, fail: (m) => new McpToolError(m) }, a, want, out, findings);
   out.ok = findings.length === 0;
   out.findings = findings;
+  if (bent) {
+    const v = typeof bent.view === "string" && bent.view.toLowerCase() in VIEWS ? { view: bent.view.toLowerCase() as ViewName } : Array.isArray(bent.view) && bent.view.length === 3 ? { direction: bent.view as [number, number, number] } : { view: "iso" as ViewName };
+    const png = encodePng(renderMeshes(bent.meshes, { ...v, width: 900, height: 675, vertexColors: bent.vertexColors }));
+    return { result: out, png: typeof W.Buffer !== "undefined" ? W.Buffer.from(png).toString("base64") : "" };
+  }
   return { result: out };
 }
 
@@ -1478,7 +1574,7 @@ async function importTool(req: McpRequest): Promise<McpReply> {
     file = await createDocument(req, p, path, text, "model3d"); bytes = text.length;
   };
   // a mesh (STL, OBJ, 3MF): stored as it is and read by the Import mesh feature
-  const meshOptions = (): JsonObject => ({ as: a.as === "solid" ? "solid" : "mesh", unit: ["mm", "cm", "m", "in"].includes(a.unit) ? a.unit : "file", scale: typeof a.scale === "number" && a.scale > 0 ? a.scale : 1, split: a.split === "one" ? "one" : "solids" });
+  const meshOptions = (): JsonObject => ({ as: a.as === "solid" ? "solid" : "mesh", unit: ["mm", "cm", "m", "in"].includes(a.unit) ? a.unit : "file", scale: typeof a.scale === "number" && a.scale > 0 ? a.scale : 1, split: a.split === "one" ? "one" : "solids", ...(a.reduce === true ? { reduce: true } : {}) });
   const meshStudio = async (stored: McpDocEntry, format: MeshFormat, size: number): Promise<McpReply> => {
     const stem = baseName(stored.path).replace(/\.[^.]+$/, "");
     const path = freePath(p, typeof a.name === "string" && a.name.trim() ? a.name : uniqueStem(p, stem, ".jpart"), ".jpart", "Part Studio");
@@ -1509,7 +1605,7 @@ async function importTool(req: McpRequest): Promise<McpReply> {
       data = Uint8Array.from(W.Buffer.from(b64, "base64")); format = want;
     }
     if (data.length > 8 * 1024 * 1024) throw new McpToolError("That mesh file is over 8 MB. The person can add it to the project themselves (drop it on the Home tab); then pass its path as file.");
-    try { const read = await readMeshFile(data, format, "mesh"); const n = read.parts.reduce((t, m) => t + m.indices.length / 3, 0); if (n > MAX_FACETS) throw new Error(`The mesh has ${n} triangles; up to ${MAX_FACETS} can be imported. Reduce it first.`); }
+    try { const read = await readMeshFile(data, format, "mesh"); const n = read.parts.reduce((t, m) => t + m.indices.length / 3, 0); if (n > MAX_FACETS && a.reduce !== true) throw new Error(`The mesh has ${n} triangles; up to ${MAX_FACETS} can be imported. Pass reduce: true to bring it in with that many (fine detail is lost), or reduce it first.`); }
     catch (e) { throw new McpToolError(`content is not a file that can be imported: ${e instanceof Error ? e.message : String(e)} The text of a STEP file starts with ISO-10303-21; a mesh is the text of an ASCII STL or OBJ file, or base64 with format.`); }
     const stem = (typeof a.name === "string" && a.name.trim() ? a.name.trim() : "mesh").replace(/[\\/:*?"<>|]/g, "-").replace(/\.(stl|obj|3mf)$/i, "");
     const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));

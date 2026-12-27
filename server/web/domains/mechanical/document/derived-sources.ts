@@ -168,3 +168,19 @@ export class DerivedFeed {
     for (const w of this.waiters.slice()) w();
   }
 }
+
+/**
+ * For a caller that builds a document ONCE instead of following it (Compare, a picture, the enclosure studio's
+ * first draw): `make` builds the worker input with the feeds' filters, and is asked again for as long as a feed
+ * is still reading something, because a source that has just arrived may name sources (and boards) of its own.
+ * What comes back is the input with every Derived feature's `$source` in it, or, for one that cannot be read,
+ * the reason.  `rounds` bounds the depth of sources of sources that is waited for.
+ */
+export async function settledInput<T>(feeds: readonly { readonly pending: boolean; settled(ms?: number): Promise<void> }[], make: () => T, rounds = 8, ms?: number): Promise<T> {
+  let out = make();
+  for (let i = 0; i < rounds && feeds.some((f) => f.pending); i++) {
+    await Promise.all(feeds.map((f) => f.settled(ms)));
+    out = make();
+  }
+  return out;
+}

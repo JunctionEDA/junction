@@ -40,3 +40,8 @@ export type { CadPresence, Collaborator, SelRef } from "./collab/presence";
 // in no React).
 // A ZIP archive of files (pure), for an export of several files at once.
 export { zip } from "./kernel/ops/exchange-zip";
+
+// An earlier version: which change every document of the project was at then, and a board read as it was
+// (history/state.ts, history/frozen-board.ts), for the assembly's earlier view.
+export { boardsText, projectStateAt, seqAt, timeOf, type ProjectState } from "./history/state";
+export { frozenSocket, type FrozenSocket, type SeqOf } from "./history/frozen-board";
