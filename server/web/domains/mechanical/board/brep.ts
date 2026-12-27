@@ -11,6 +11,9 @@ import { SIDE_NAMES, type BoardSnapshot, type Pt, type SnapSeg } from "./snapsho
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+/** how far a marker face floats off the laminate, mm: enough not to fight the board's own face when drawn */
+const MARK_LIFT = 0.02;
+
 export interface BoardSolids {
   /** the laminate: one solid per closed outline, as one shape; null when the snapshot has no outline */
   board: { shape: Shape; names: FaceNamer } | null;
@@ -136,8 +139,27 @@ export function buildBoard(ctx: EvalContext, snap: BoardSnapshot, frame: Frame, 
     boxes.push(sweep(ctx.tmp(mf.Face()), height, sides, `${prefix}:part:${p.n}:base`, `${prefix}:part:${p.n}:top`));
   }
 
+  // ---- markers for the parts too low for an envelope: a flat face just off the board's surface, so each can be picked
+  const flats: Shape[] = [];
+  for (const p of snap.marks ?? []) {
+    const z = p.back ? -MARK_LIFT : snap.thickness + MARK_LIFT;
+    const sides: { edge: any; name: string }[] = [];
+    let loop: SnapSeg[];
+    if (p.round) loop = [{ k: "c", n: "side", c: [p.round.x, p.round.y], r: p.round.r }];
+    else {
+      if (p.pts.length !== 4) continue;
+      loop = p.pts.map((a, i): SnapSeg => ({ k: "l", n: SIDE_NAMES[i], a, b: p.pts[(i + 1) % 4] }));
+    }
+    const mf = ctx.tmp(new oc.BRepBuilderAPI_MakeFace(planeAt(z), wireOf(ccw(loop), z, sides, () => ""), true));
+    if (!mf.IsDone()) continue;
+    const face = mf.Face();
+    names.add(face, `${prefix}:part:${p.n}:mark`);
+    flats.push(face);
+  }
+  const partShapes = boxes.concat(flats);
+
   return {
     board: slabs.length ? { shape: compound(slabs), names: namer } : null,
-    parts: boxes.length ? { shape: compound(boxes), names: namer, count: boxes.length } : null,
+    parts: partShapes.length ? { shape: compound(partShapes), names: namer, count: boxes.length } : null,
   };
 }

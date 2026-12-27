@@ -70,7 +70,7 @@ class BoardHandle implements SourceHandle {
 
   private async build(): Promise<void> {
     if (this.closed) return;
-    const bare: FeatureInput = { id: FEATURE_ID, type: BOARD_FEATURE_TYPE, name: "Board", suppressed: false, params: { board: this.docId, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0, angle: 0, flip: false, origin: [0, 0], minHole: 1.5, minHeight: 1.5 } };
+    const bare: FeatureInput = { id: FEATURE_ID, type: BOARD_FEATURE_TYPE, name: "Board", suppressed: false, params: { board: this.docId, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0, angle: 0, flip: false, origin: [0, 0], minHole: 1.5, minHeight: 1.5, marks: false } };
     const features = this.feed.filter([bare]);
     const board = features[0].params.$board;
     if (!board) return;                       // not read yet: the feed calls again

@@ -89,10 +89,11 @@ export class BoardFeed {
     const o = f.params.origin as unknown;
     const origin: Pt = Array.isArray(o) && o.length === 2 && typeof o[0] === "number" && typeof o[1] === "number" ? [o[0], o[1]] : reader.centre();
     const minHole = num(f.params.minHole, 1.5), minHeight = num(f.params.minHeight, 1.5);
-    const key = `${reader.rev}|${origin[0]},${origin[1]}|${minHole}|${minHeight}`;
+    const marks = f.params.marks !== false;
+    const key = `${reader.rev}|${origin[0]},${origin[1]}|${minHole}|${minHeight}|${marks}`;
     const had = this.given.get(f.id);
     if (had && had.key === key) return had.snapshot;
-    const snapshot = reader.snapshot({ origin, minHole, minHeight }) as BoardSnapshotJson;
+    const snapshot = reader.snapshot({ origin, minHole, minHeight, marks }) as BoardSnapshotJson;
     const json = stableJson(snapshot as unknown as JsonObject);
     // the same data again (an edit that changes nothing a feature uses): keep the object, so nothing rebuilds
     const now = had && had.json === json ? { key, json, snapshot: had.snapshot } : { key, json, snapshot };

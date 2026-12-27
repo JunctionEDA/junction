@@ -283,6 +283,27 @@ test("reference bodies are left alone by features that act on every body", async
   near(k.volume(bodyOf(engine, "e9").shape), 100 * 4, 1e-6);
 });
 
+test("lower parts get a flat marker face each when asked for, named like the envelopes", async () => {
+  const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES);
+  const reader = read();
+  assert.equal(reader.snapshot(OPTS).marks, undefined, "not unless asked for");
+  const snap = reader.snapshot({ ...OPTS, marks: true });
+  assert.ok(snap.marks.some((m) => m.n === "R1"));
+  assert.ok(!snap.marks.some((m) => snap.parts.some((p) => p.n === m.n)), "a part is an envelope or a marker, never both");
+  const r = await engine.regenerate([boardFeature(snap)], 1);
+  assert.deepEqual(r.features.map((f) => f.status), ["ok"]);
+  const pn = bodyOf(engine, "b1:parts").topo.faces.map((f) => f.name);
+  assert.equal(pn.length, 18 + snap.marks.length);
+  for (const m of snap.marks) assert.equal(pn.filter((n) => n === `b1:part:${m.n}:mark`).length, 1, m.n);
+  // a front marker floats just above the front face, on the footprint
+  const r1 = bodyOf(engine, "b1:parts").topo.faces.find((f) => f.name === "b1:part:R1:mark");
+  const zs = k.sub(r1.shape, "vertex").map((v) => k.vertexPoint(v)[2]);
+  assert.ok(zs.every((z) => Math.abs(z - 1.62) < 1e-6));
+  // moving a marked part is now a change of the snapshot
+  moveRemote(reader, "R1", 141, 61);
+  assert.notDeepEqual(reader.snapshot({ ...OPTS, marks: true }).marks, snap.marks);
+});
+
 test("an opening in the enclosure wall follows the connector when it is moved on the board", async () => {
   const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES);
   const reader = read();

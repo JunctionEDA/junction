@@ -49,3 +49,7 @@ With nothing wrong the note reads like "The board fits: 14 parts clear the 2 bod
 Parts are checked as boxes or cylinders round each part, so the check errs on the safe side.
 
 Add a Board fit to any part studio that shows a board: **Board ▾ → Board fit**. It needs a Board feature before it.
+
+## Lower parts
+
+The Board feature draws an envelope for each part at least **Parts from** tall. With **Mark lower parts** on (the default), every other part gets a flat marker on the board, so it can be selected and shown in the board editor. Moving a marked part on the board rebuilds the features after the Board. Turn the option off if that is too slow on a large board.
