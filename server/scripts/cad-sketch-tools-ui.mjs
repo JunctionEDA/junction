@@ -435,10 +435,13 @@ try {
   await page.waitForFunction(() => window.JunctionSketch && window.JunctionSketch.getState().ready, null, { timeout: 20000 });
   await page.waitForTimeout(600);
   if (SHOTS) {
-    await page.click('.cad-toolbar [data-menu="Spline"]');
+    // the sketch tools are the right toolbar (one of three): the shot is that bar with the Spline palette beside it
+    await page.click('.cad-toolbar[data-bar=right] [data-menu="Spline"]');
+    await page.waitForSelector('.cad-tb-menu[data-menu-of="Spline"]');
     await page.waitForTimeout(200);
-    const tb = await page.locator('.cad-toolbar').boundingBox();
-    await page.screenshot({ path: `${SHOTS}/sketch-toolbar.png`, clip: { x: 0, y: Math.max(0, tb.y - 2), width: 1500, height: tb.height + 230 } });
+    const tb = await page.locator('.cad-toolbar[data-bar=right]').boundingBox(), pal = await page.locator('.cad-tb-menu[data-menu-of="Spline"]').boundingBox();
+    const x0 = Math.max(0, Math.min(tb.x, pal.x) - 2), y0 = Math.max(0, Math.min(tb.y, pal.y) - 2);
+    await page.screenshot({ path: `${SHOTS}/sketch-toolbar.png`, clip: { x: x0, y: y0, width: Math.max(tb.x + tb.width, pal.x + pal.width) + 2 - x0, height: Math.max(tb.y + tb.height, pal.y + pal.height) + 2 - y0 } });
     await key('Escape');
   }
 } catch (e) {
