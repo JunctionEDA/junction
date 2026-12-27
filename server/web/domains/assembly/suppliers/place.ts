@@ -20,7 +20,7 @@ import { isInstance, type Transform } from "../document/format";
 import type { SourceOffer } from "../sources/types";
 import type { AssemblyEditor } from "../ui/assembly";
 import { fetchModel } from "./api";
-import { existingStep, existingStudio, fileStem, stepFileProblem, supplierOf, type ModelHit } from "./model";
+import { LIBRARY_FOLDER, existingStep, existingStudio, fileStem, stepFileProblem, supplierOf, type ModelHit } from "./model";
 
 const HOLDER = "supplier";
 /** The project's documents as they are now: somebody else may have placed the model since the editor opened. */
@@ -62,7 +62,7 @@ async function store(assembly: AssemblyEditor, hit: ModelHit, say: (text: string
   const stem = fileStem(hit);
   const newDoc = async (text: string): Promise<string> => {
     const docs = await fetchDocs(projectId);
-    const made = (await post(`/api/projects/${projectId}/docs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: freeFilePath("", stem + ".jpart", docs) }) })) as { docId: string };
+    const made = (await post(`/api/projects/${projectId}/docs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: freeFilePath(LIBRARY_FOLDER, stem + ".jpart", docs) }) })) as { docId: string };
     await post(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text });
     return made.docId;
   };
@@ -82,7 +82,7 @@ async function store(assembly: AssemblyEditor, hit: ModelHit, say: (text: string
   // the editor was handed the project's documents when it opened: tell it of the new ones
   const known = new Set(assembly.host.docs.map((d) => d.docId));
   for (const d of await fetchDocs(projectId).catch(() => [])) if (!known.has(d.docId)) assembly.host.docs.push({ docId: d.docId, path: d.path, docType: d.docType });
-  if (!assembly.host.docs.some((d) => d.docId === docId)) assembly.host.docs.push({ docId, path: stem + ".jpart", docType: "part_studio" });
+  if (!assembly.host.docs.some((d) => d.docId === docId)) assembly.host.docs.push({ docId, path: `${LIBRARY_FOLDER}/${stem}.jpart`, docType: "part_studio" });
   return docId;
 }
 

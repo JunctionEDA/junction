@@ -682,7 +682,9 @@ try {
   await saved.click();
   await alice.waitForFunction(() => { const s = window.JunctionPartStudio.getState(), b = s.bodies.find((x) => !x.reference); return !!s.past && s.kernel.state === 'ready' && b && b.mesh && Math.abs(b.mesh.bbox[5] - 14) < 1e-6; }, null, { timeout: 90000 });
   await settled(alice, 9);
-  const past = await S(alice, () => { const s = window.JunctionPartStudio.getState(); const b = s.bodies.find((x) => !x.reference); return { z: b.mesh.bbox[5], board: s.reports[s.features[7].id].status, canEdit: s.canEdit }; });
+  // the boards are read again as they were then (history/frozen-board.ts): until that read is in, the Board feature says it has not been read
+  await alice.waitForFunction(() => { const s = window.JunctionPartStudio.getState(); return s.kernel.state === 'ready' && s.reports[s.features[7].id]?.status !== 'error'; }, null, { timeout: 30000 }).catch(() => {});
+  const past = await S(alice, () => { const s = window.JunctionPartStudio.getState(); const b = s.bodies.find((x) => !x.reference); return { z: b.mesh.bbox[5], board: s.reports[s.features[7].id].status, canEdit: s.canEdit, f7: s.features[7].featureType, message: s.reports[s.features[7].id].message }; });
   check('looking at the saved version shows the tray 14 deep, read-only, with its board (read live, as it is not stored)', near(past.z, 14, 1e-6) && past.board !== 'error' && past.canEdit === false, JSON.stringify(past));
   await alice.click('[data-history-compare]');
   await alice.waitForSelector('[data-compare][data-compare-kind="part_studio"]');

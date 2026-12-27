@@ -57,7 +57,7 @@ export default defineFeature<BoardReferenceParams>({
     { key: "flip", label: "Parts side down", kind: "boolean" },
     { key: "minHole", label: "Holes from", kind: "number", unit: "mm", min: 0, hint: "Drills narrower than this are left out of the solid." },
     { key: "minHeight", label: "Parts from", kind: "number", unit: "mm", min: 0, hint: "Parts lower than this get no envelope." },
-    { key: "marks", label: "Mark lower parts", kind: "boolean", hint: "Lower parts get a flat marker on the board so they can be selected and shown in the board editor. Moving one on the board then rebuilds the features after this one." },
+    { key: "marks", label: "Mark lower parts", kind: "boolean", unset: true, hint: "Lower parts get a flat marker on the board so they can be selected and shown in the board editor. Moving one on the board then rebuilds the features after this one." },
   ],
 
   evaluate(ctx: EvalContext, p: BoardReferenceParams) {

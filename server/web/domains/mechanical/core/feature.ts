@@ -12,7 +12,8 @@ import type { GeomKind } from "./geometry";
 /** One field of the generated property dialog.  `key` is the parameter's key in `params`. */
 export type ParamField = { key: string; label: string; hint?: string; visible?: (params: JsonObject) => boolean } & (
   | { kind: "number"; unit?: "mm" | "deg" | "none"; min?: number; max?: number; step?: number }
-  | { kind: "boolean" }
+  /** `unset`: what a feature stored before the field existed (no value) builds as, so its check box shows that */
+  | { kind: "boolean"; unset?: boolean }
   | { kind: "text" }
   | { kind: "enum"; options: { value: string; label: string }[] }
   /**

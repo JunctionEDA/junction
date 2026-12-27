@@ -185,7 +185,7 @@ function Field({ studio, field, params }: { studio: PartStudio; field: ParamFiel
     return (
       <label className={cx(GRID_ROW, "cursor-pointer")} data-field={field.key} {...tip}>
         <span />
-        <span className="flex items-center gap-1.5 h-6 min-w-0"><input type="checkbox" className="m-0" checked={!!value} data-param={field.key} aria-label={field.label} onChange={(ev) => set(ev.target.checked)} /><span className="truncate">{field.label}</span></span>
+        <span className="flex items-center gap-1.5 h-6 min-w-0"><input type="checkbox" className="m-0" checked={value === undefined ? field.unset === true : !!value} data-param={field.key} aria-label={field.label} onChange={(ev) => set(ev.target.checked)} /><span className="truncate">{field.label}</span></span>
       </label>
     );
   }

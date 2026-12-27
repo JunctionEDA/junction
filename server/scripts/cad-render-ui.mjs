@@ -245,7 +245,7 @@ try {
   await samples(page, 6);
   const dark = await measure(page, await picture(page));
   await shot(page, '02-dark');
-  check('the picture is traced again under the new lights: a dark room', again && dark.mean < softbox.mean * 0.45 && dark.std > 4, `mean ${dark.mean.toFixed(0)} (it was ${softbox.mean.toFixed(0)})`);
+  check('the picture is traced again under the new lights: a dark room', again && dark.mean < softbox.mean * 0.45 && dark.std > 4, `mean ${dark.mean.toFixed(0)} (it was ${softbox.mean.toFixed(0)}), std ${dark.std.toFixed(1)}, restarted ${again}`);
   await restarted(page, () => pickOption(page, '[data-render=environment]', 'softbox'));
   m = await mode(page);
   check('back in the softbox studio the ground is the shadow catcher again', m.settings.environment === 'softbox' && m.settings.ground === 'shadow');
@@ -262,7 +262,7 @@ try {
   // ---------------------------------------------------------------- the material
   const stored = await page.evaluate(() => window.JunctionPartStudio.doc.items.get('appearance').bodies.br);
   check('the bracket is brushed aluminium by its appearance\'s id alone (an older document)', stored.appearance === 'aluminium-brushed' && stored.finish === undefined);
-  if (!(await page.$('[data-panel=appearance-library][data-open]'))) await page.click('[data-panel-toggle=appearance-library]');
+  await (await import(new URL('./cad-chrome.mjs', import.meta.url))).openPanel(page, 'appearance-library');
   await page.click('[data-body=br]');
   again = await restarted(page, () => page.click('[data-appearance=paint-gloss-red]'));
   await page.waitForFunction(() => window.JunctionPartStudio.doc.items.get('appearance')?.bodies?.br?.appearance === 'paint-gloss-red', null, { timeout: 15000 });

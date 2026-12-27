@@ -360,6 +360,7 @@ try {
   await page.uncheck('[data-panel=mass-properties] input[type=checkbox]');
 
   // ---------------------------------------------------------------- appearance
+  await openPanel(page, 'appearance');   // a tab of the same group as Mass properties, which is in front
   await page.fill('[data-panel=appearance] [data-body=Block] input[type=color]', '#3d7bd9');
   await page.waitForFunction(() => { const d = window.JunctionPartStudio.doc.items.get('appearance'); return d && d.bodies.Block && d.bodies.Block.color === '#3d7bd9'; }, null, { timeout: 10000 });
   check('a part\'s colour is stored in the document', true);
@@ -394,8 +395,9 @@ try {
   // perspective
   await page.focus('.cad-stage canvas');
   await tool(page, 'Perspective');   // P is the planes now, as in Onshape; the projection is under More and in the view cube's menu
-  await page.click('.cad-toolbar [data-menu=More]');
-  check('Perspective, under More, switches to perspective and is shown checked there', (await S(page, () => window.JunctionPartStudio.viewport.projection)) === 'perspective' && (await page.getAttribute('.cad-tb-menu [data-tool=Perspective]', 'aria-checked')) === 'true');
+  // on the left toolbar (a toggle, pressed while on), or under More when the bar is short
+  const persp = await S(page, () => { const b = document.querySelector('.cad-toolbar [data-group]:not([data-overflowed]) button[data-tool=Perspective]'); return b ? b.getAttribute('aria-pressed') : null; });
+  check('Perspective switches to perspective and is shown pressed on the toolbar', (await S(page, () => window.JunctionPartStudio.viewport.projection)) === 'perspective' && persp === 'true', String(persp));
   await page.keyboard.press('Escape');
   const persHit = await spot(page, 'face', 'Block', 'Block:end:ka');
   check('picking works in perspective', !!persHit);
@@ -490,7 +492,7 @@ try {
   await page.waitForSelector('.asm-bom[data-state=done]', { timeout: 60000 });
   const bom = await page.$$eval('.asm-bom tbody tr', (els) => els.map((e) => [...e.querySelectorAll('td')].map((t) => t.textContent.trim())));
   const row = (item) => (bom.find((r) => r[0] === item) || []).slice(0, 5).join('|');
-  check('the bill of materials: each body once with its quantity and material', row('1') === '1|Part 1|Bracket|2|' && bom[0][7] === 'Steel' && row('2') === '2|Part 2|Bracket|1|' && bom[1][7] === 'Aluminium 6061', JSON.stringify(bom.slice(0, 2)));
+  check('the bill of materials: each body once with its quantity and material', row('1') === '1|Part 1|Bracket|2|' && bom[0].at(-1) === 'Steel' && row('2') === '2|Part 2|Bracket|1|' && bom[1].at(-1) === 'Aluminium 6061', JSON.stringify(bom.slice(0, 2)));
   check('the bill of materials: the board, and its parts times the two boards', row('3') === '3|Controller|Board|2|' && row('3.1') === '3.1|100n|100n|2|C1' && row('3.2') === '3.2|10k|10k|4|R1 R2' && bom.length === 5, JSON.stringify(bom.slice(2)));
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('.asm-bom button:has-text("Export CSV")')]);
   const csv = fs.readFileSync(await download.path(), 'utf8');

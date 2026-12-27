@@ -23,7 +23,7 @@ import { multiply } from "../core/transform";
 import { ASSEMBLY_KIND, buildKey, configurationKey, configurationOf, configuredDocument, instancesOf, matesOf, newAssemblyText, pinOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type Transform } from "../document/format";
 import { MATES } from "../generated/mates";
 import { bomCsv, bomRowJson, combinedBom, partCount } from "../services/bom";
-import { existingStudio, fileStem, supplierOf, type ModelHit, type ModelSearch } from "../suppliers/model";
+import { LIBRARY_FOLDER, existingStudio, fileStem, supplierOf, type ModelHit, type ModelSearch } from "../suppliers/model";
 import { assemblyJson, assemblyPath, brokenBy, mateTypesText, planAssemblyEdits, solveAssembly, type AssemblyGeometry, type Piece, type ResolvedInsert, type SourcePieces } from "./model";
 import { overlayGeo } from "./more";
 import { pushThumbnail } from "../thumbnail-host";
@@ -360,7 +360,7 @@ async function modelStudio(req: McpRequest, p: McpProject, hit: ModelHit): Promi
   catch (e) { throw new McpToolError("The supplier's model could not be fetched. Try again."); }
   if (!r.ok) { let m = ""; try { const b = await r.json(); m = b.message || b.error || ""; } catch { /* no body */ } throw new McpToolError(`${hit.title} could not be fetched${m ? ": " + m : ` (${r.status})`}.`); }
   const stem = fileStem(hit);
-  if (r.headers.get("x-model-format") === "jpart") return createDocument(req, p, `${stem}.jpart`, await r.text(), "part_studio");
+  if (r.headers.get("x-model-format") === "jpart") return createDocument(req, p, `${LIBRARY_FOLDER}/${stem}.jpart`, await r.text(), "part_studio");
   const bytes = new Uint8Array(await r.arrayBuffer());
   const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
   let path = `models/${stem}.step`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `models/${stem} ${n}.step`;
@@ -370,7 +370,7 @@ async function modelStudio(req: McpRequest, p: McpProject, hit: ModelHit): Promi
     { id: newId(), type: "feature", featureType: "import", name: stem, order: "V", params: { file: { docId: stored.docId, path: stored.path, name: baseName(stored.path), bytes: bytes.length, format: "step" }, split: "one" } } as Item,
     { ...supplierOf(hit), modelId: hit.id, id: "supplier-part", type: "supplier-part" } as Item,
   ];
-  return createDocument(req, p, `${stem}.jpart`, serializeItemDoc(newItemDoc("part-studio", items)), "part_studio");
+  return createDocument(req, p, `${LIBRARY_FOLDER}/${stem}.jpart`, serializeItemDoc(newItemDoc("part-studio", items)), "part_studio");
 }
 
 /** What an insert edit places: the documents are found (a supplier's model is brought into the project) and built. */
