@@ -14,10 +14,11 @@
 //
 // What can be picked: the Board feature makes a solid envelope for each part at least "Parts from" tall
 // (mechanical/board/brep.ts, faces `<f>:part:<ref>:top` …) and a wall for each drilled hole (`<f>:hole:<ref>:<pad>`).
-// A footprint with neither (a part lower than "Parts from", a footprint with no part on it) has nothing here to
-// select; the studio then says so.  Geometry that would make every footprint pickable: brep.ts would add, for a
-// part below "Parts from", a flat marker face on the board's surface over the footprint's courtyard (named
-// `<f>:part:<ref>:mark`, in the reference body `<f>:parts`), so the same names select it; nothing else changes.
+// A part below "Parts from" gets a flat marker face on the board's surface over its courtyard instead (named
+// `<f>:part:<ref>:mark`, in the reference body `<f>:parts`), while the Board feature's `marks` is on (the default),
+// so the same names select it.  A part's solid is preferred to its mark (its top face, else any face of it); only a
+// footprint with neither (marks turned off, or a footprint with no part and no courtyard) has nothing here to
+// select, and the studio then says so.
 import { noteBuilt } from "../../../platform/doctabs/boardlinks";
 import { leaveProbe, partOfName, refOfPart, takeProbe } from "../../../platform/doctabs/cadprobe";
 import { rawFetch } from "../../../platform/documents/rawfetch";
@@ -46,8 +47,10 @@ export function picksForRefs(studio: PartStudio, refs: readonly string[], boards
     if (!mesh) continue;
     mesh.faces.names.forEach((name, i) => {
       const p = partOfName(name); if (!p || !want.has(p.ref)) return;
-      const top = /:part:[^:]+:top$/.test(name), had = found.get(p.ref);
-      if (had && !(top && had.kind === "face" && !/:top$/.test(had.name))) return;
+      // the best face of a part: its solid's top, then any face of its solid, then its mark on the board
+      const rank = (n: string): number => (/:part:[^:]+:top$/.test(n) ? 2 : /:part:[^:]+:mark$/.test(n) ? 0 : 1);
+      const had = found.get(p.ref);
+      if (had && had.kind === "face" && rank(had.name) >= rank(name)) return;
       const at = mesh.indices[mesh.faces.start[i]] * 3;
       const point: Vec3 = [mesh.positions[at], mesh.positions[at + 1], mesh.positions[at + 2]];
       found.set(p.ref, { kind: "face", body: b.id, name, point });
@@ -104,7 +107,9 @@ studioExtensions.push((studio: PartStudio) => {
     }
     if (missing.length && (p.explicit || !picks.length)) {
       const names = missing.slice(0, 4).join(", ") + (missing.length > 4 ? ` and ${missing.length - 4} more` : "");
-      studio.host.toast(`${names} ${missing.length === 1 ? "has" : "have"} no solid here to select: lower than the Board feature's Parts from, or no part on the footprint.`, 5000);
+      // only a footprint with neither a solid nor a mark: the Board feature's marks are off, or it has no part and no courtyard
+      const marksOff = studio.getState().features.some((f) => f.featureType === BOARD_FEATURE && !f.suppressed && f.params.marks === false);
+      studio.host.toast(`${names} ${missing.length === 1 ? "has" : "have"} nothing here to select: ${marksOff ? "lower than the Board feature's Parts from, and its Marks are off" : "no part and no courtyard on the footprint"}.`, 5000);
     } else if (picks.length && !p.explicit) studio.host.toast(`${p.refs.length === 1 ? p.refs[0] : `${picks.length} parts`} selected from the board`, 2000);
   };
 

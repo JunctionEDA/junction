@@ -10,7 +10,8 @@ keywords: [assembly, flexible, sub-assembly, dissolve, mirror, mate connector, p
 ## In the editor
 
 - **Dissolve sub-assembly** brings the parts of the selected sub-assembly into this assembly, with their mates.
-- **Mirror** makes a copy of the selected instances on the other side of a plane (yz, xz or xy, through a distance you type). A part that is its own mirror image is mirrored exactly. A part with a hand is placed the same hand and Junction tells you: mirror the part in its part studio and Replace the copy.
+- **Move to origin** and **Move to origin and align**, in an instance's right-click menu in the instance list, put the instance's origin on the assembly's (and its axes along the assembly's). Its mates come along as in a drag; a fixed instance does not move.
+- **Mirror** makes a copy of the selected instances on the other side of a plane (**YZ: left to right**, **XZ: front to back** or **XY: top to bottom**, picked from a list, through a distance you type). Its form, like the other assembly forms (Position, patterns, mate values), opens in the **Properties** pane at the top of the right dock, not over the model. A part that is its own mirror image is mirrored exactly. A part with a hand is placed the same hand and Junction tells you: mirror the part in its part studio and Replace the copy.
 - **Bill of materials** has **Structured** (parts under the sub-assembly they are in) and **Flattened** (every part once, its quantities added up), and a **Rev** column. A click on a line selects its instances.
 - **Flexible sub-assembly** marks the selected sub-assembly as flexible, so its own mates are solved with this assembly's and its parts can move here. Its parts' places are kept in this assembly; the sub-assembly's own document is not changed.
 

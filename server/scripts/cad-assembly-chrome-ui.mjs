@@ -294,7 +294,7 @@ try {
   await page.click('[data-instance=Pin]');
   await page.click('.cad-toolbar [data-menu=Pattern]');
   await page.waitForSelector('[data-menu-of=Pattern]');
-  check('Pattern ▾ lists Linear pattern, Circular pattern, Replicate and Mirror', (await page.$$eval('[data-menu-of=Pattern] [data-tool]', (els) => els.map((e) => e.getAttribute('data-tool')))).sort().join() === 'Circular pattern,Linear pattern,Mirror,Replicate');
+  check('Pattern ▾ lists Linear pattern, Circular pattern, Replicate, Mirror and Fasten', (await page.$$eval('[data-menu-of=Pattern] [data-tool]', (els) => els.map((e) => e.getAttribute('data-tool')))).sort().join() === 'Circular pattern,Fasten,Linear pattern,Mirror,Replicate');
   await shot(page, '06-pattern-menu');
   await page.click('[data-menu-of=Pattern] [data-tool=Replicate]');
   await settled(page, 9);
