@@ -2365,8 +2365,8 @@ last three answers by study, bodies' `rev` and materials.
 
 `simulationOf(studio)` (`simulation/session.ts`) is the page's session, one per studio: `current()`, `show(id)`,
 `run({ field?, mode? })`, `clear()`, and a store whose state is `{ study, busy, error, result, of, stale, field,
-mode }`. `result.bodies[i]` holds `values`, `deformed`, `min`, `max` for whoever draws them; nothing does yet
-(`panels/simulation.tsx` shows numbers). A result goes `stale` when the model, a material or the study changes
+mode }`. `result.bodies[i]` holds `values`, `deformed`, `min`, `max` for whoever draws them: `panels/simulation.tsx` hands them
+to the viewport's colour map (below). A result goes `stale` when the model, a material or the study changes
 and is never run by itself.
 
 `simulation/run.ts` (`runStudy`, `runStatic`, `runModal`, `SimError`) is pure: the worker, the assistant's
@@ -2387,7 +2387,22 @@ With `values: true` each returns a `Float32Array` per vertex, as the analysis se
 
 A finding is `{ kind, severity, text, face?, at?, value?, limit? }`. The assistant has the three checks as
 `cad_check` kinds `print`, `cnc` and `sheet` (`mcp/analysis-checks.ts`, `cad_reference` topic "manufacture").
-There is no panel.
+The page has them in the Manufacturing check panel (`panels/manufacturing-check.tsx`, its session
+`panels/_check-session.ts` `checksOf(studio)`, the tool `tools/manufacturing-check.ts`).
+
+### The colour map (`viewport/fieldmap.ts`, `fieldshow.tsx`, `simmarks.ts`)
+
+One map and one legend for every per-vertex answer. `fieldShowOf(studio).setSource(owner, FieldSource | null)`
+hands in `{ title, unit, bodies: [{ body, rev, values, deformed? }], min, max, invert?, states?, marker?,
+neutral?, capped?, scale?, modal?, note?, marks? }`; the last owner handed in is drawn (`showOwner(owner | null)`
+switches). A body is coloured only while its mesh on screen has that `rev` and as many vertices as `values`;
+NaN is neutral grey. The colour is a ramp texture looked up by each vertex's place on it (`fieldUVs`,
+`rampTexture`), drawn on a copy of the body's triangles, so appearance, section and hidden parts stay
+appearance-display's. The deformed shape moves the copy (the body is hidden meanwhile); a mode swings.
+`MarkLayer` draws `Mark`s: force, pressure, moment and gravity arrows, held-face symbols, labelled dots.
+`panels/_sim-source.ts` (`simulationSource`, `studyMarks`) and `_check-session.ts` (`checkSource`) are what the
+two panels hand in; `static/tests/cad-fieldmap.test.js` runs them. `ModelView.pickTaker` lets a pane take
+clicks in the model first (a study entry's Pick), `setPaneMarks(strong, soft)` lights what a pane points at.
 
 The Board openings feature (`features/board-openings.ts`, type `board-openings`) stores nothing about the parts
 but `overrides`, by reference designator: text or an object, read by `parseOverrides(v)` →

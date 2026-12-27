@@ -4,7 +4,7 @@ summary: Put a screw with its washers and nut into a hole and every hole like it
 section: mech
 order: 16
 new: true
-where: Fasten is in an assembly's Pattern menu. Board openings is in a part studio's Board menu. The manufacturing checks are through the AI assistant.
+where: Fasten is in an assembly's Pattern menu. Board openings is in a part studio's Board menu. The manufacturing checks are Inspect > Manufacturing check in a part studio, and through the AI assistant.
 keywords: [fasten, screw, bolt, nut, washer, fastener, stack, hole, hardware, m3, 3d print, overhang, support, bridge, cnc, milling, undercut, pocket, laser, sheet, manufacturability, dfm, board openings, connector, usb, cutout, switch, led, light pipe]
 ---
 ## Fasten
@@ -40,7 +40,7 @@ Through the assistant, the same step is one edit. Where the parts have no hole a
 
 ## Manufacturing checks
 
-Three checks say whether a part can be made. For now they are available **through the assistant only**: there is no panel and no colour map in the editor.
+Three checks say whether a part can be made. In a part studio, **Inspect > Manufacturing check** (also in the Inspect toolbar and Ctrl+K) opens the **Manufacturing check** panel; the assistant has the same checks.
 
 | Check | What it reports |
 |---|---|
@@ -55,6 +55,22 @@ The numbers in the table are the limits at first. Say your own, for example:
 - "Is the panel fine for laser cutting in 3 mm sheet?"
 
 The answer lists what is wrong in plain sentences with the face and the place, and the assistant can highlight it in a picture.
+
+### In the panel
+
+1. Choose the check in **Made by**: 3D printing, CNC milling or Cut from sheet.
+2. Change the limits if yours differ: the way up on the printer, the overhang angle, nozzle, build volume; the setups (where the tool comes from) and the cutter; the sheet's thickness (empty: measured) and the ratios.
+3. Press **Run check**.
+
+The model is coloured by what the check measures, with a legend at the top left of the view, the same as a simulation's:
+
+| Check | The colour |
+|---|---|
+| 3D printing | How far each surface leans past upright looking down: blue needs nothing under it, red is a ceiling. The legend marks the overhang limit. |
+| CNC milling | Red where no setup's tool reaches, blue where one does. |
+| Cut from sheet | On a cut wall, how much material is behind it: red is narrow. Grey is not a cut wall. The legend marks the narrowest web. |
+
+**Findings** lists what is wrong, each with a dot for how bad it is. Hover a finding to see its face and its place in the model; click it to select the face. For 3D printing, **Ways up** lists the ways the part could stand, best first; **Turn it this way** checks it again standing that way up and turns the view so that way is up. **Show in model** turns the colours off and on; a part rebuilt since keeps its own look until the check is run again.
 
 The checks work on the mesh of the part. The support volume is an estimate.
 
