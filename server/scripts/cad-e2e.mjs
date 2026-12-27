@@ -268,8 +268,10 @@ try {
   await alice.waitForFunction(() => window.JunctionPartStudio && window.JunctionPartStudio.getState().loaded, null, { timeout: 60000 });
   const studioUrl = alice.url();
   const studioDoc = await S(alice, () => window.JunctionPartStudio.host.doc.docId);
-  const bar = await S(alice, () => { const t = document.querySelector('.cad-toolbar'); return { scrolls: t.scrollWidth > t.clientWidth + 1, sections: [...t.querySelectorAll('[data-section]')].map((e) => e.dataset.section).join(' '), more: t.querySelector('[data-menu=More]')?.getAttribute('data-items') || '', search: !!t.querySelector('[data-tool-search]') }; });
-  check('"+" makes a part studio; its toolbar is grouped, fits the window, and ends with More and the tool search', !bar.scrolls && bar.sections === 'edit sketch solid modify combine direct pattern surface reference library board inspect file' && ['Display', 'Planes', 'Import', 'Export'].every((t) => bar.more.split('|').includes(t)) && bar.search, JSON.stringify(bar));
+  // KiCad's three toolbars: file, edit, view and inspect on top, the view toggles on the left, the modelling tools on
+  // the right (their tail under More when the bar is short); the tool search beside them
+  const bar = await S(alice, () => { const bars = [...document.querySelectorAll('.cad-toolbar[data-bar]')]; const of = (b) => [...new Set([...document.querySelectorAll(`.cad-toolbar[data-bar=${b}] [data-group]`)].map((g) => g.dataset.group))].join(' '); return { bars: bars.map((b) => b.dataset.bar).join(' '), scrolls: bars.some((t) => t.scrollWidth > t.clientWidth + 1), top: of('top'), left: of('left'), right: of('right'), search: !!document.querySelector('[data-tool-search]') }; });
+  check('"+" makes a part studio; its three toolbars are grouped, fit the window, with the tool search', !bar.scrolls && bar.bars === 'top left right' && bar.top === 'file edit view inspect' && bar.left === 'view' && /^feature( more)?$/.test(bar.right) && bar.search, JSON.stringify(bar));
   await newSketch(alice, 1);
   await alice.keyboard.press('r');
   await skClick(alice, 0, 0);
@@ -552,7 +554,7 @@ try {
   }, { trayId, boardId, trayBody, floorName: floor.name });
   await alice.waitForSelector('[data-mate-dialog] [data-connector=b][data-set]');
   await alice.fill('[data-mate-dialog] input[data-param=offset]', '4');
-  await alice.fill("[data-mate-dialog] input[aria-label='Mate name']", 'Board on bosses');
+  await alice.fill("[data-mate-dialog] input[data-pane-name]", 'Board on bosses');
   await alice.waitForFunction(() => { const s = window.JunctionAssembly.getState(); return s.mating && s.mateInfo[s.mating.id]?.state === 'ok'; }, null, { timeout: 20000 });
   await alice.click('[data-mate-dialog] [data-accept]');
   await asmSettled(alice, 3);
@@ -581,7 +583,7 @@ try {
   await alice.check('[data-mate-dialog] input[data-param=limits]');
   await alice.fill('[data-mate-dialog] input[data-param=angleMin]', '-110');
   await alice.fill('[data-mate-dialog] input[data-param=angleMax]', '0');
-  await alice.fill("[data-mate-dialog] input[aria-label='Mate name']", 'Hinge');
+  await alice.fill("[data-mate-dialog] input[data-pane-name]", 'Hinge');
   await alice.click('[data-mate-dialog] [data-accept]');
   await asmSettled(alice, 3);
   const lid = await inst(alice, 'Lid');

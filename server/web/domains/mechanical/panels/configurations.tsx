@@ -13,6 +13,7 @@ import { featuresOf } from "../document/format";
 import { setViewChoice, subscribeViewConfiguration, viewChoice } from "../document/live";
 import { localVariablesOf } from "../document/variables";
 import { useStudio } from "../ui/hooks";
+import { Select } from "../../../shared/components/Select";
 import { featureDef, type PartStudio } from "../ui/studio";
 
 let tick = 0;
@@ -71,9 +72,7 @@ function Input({ studio, input, canEdit }: { studio: PartStudio; input: cfg.Conf
       <div className="flex items-center gap-1.5">
         <span className="flex-1 min-w-0 truncate font-medium" title={`In expressions: ${cfg.variableNameOf(input)}`}>{input.name}</span>
         {input.kind === "list" ? (
-          <select className="input h-6 min-w-0 max-w-[55%]" value={String(now)} aria-label={`${input.name}: configuration in view`} onChange={(ev) => choose(ev.target.value)}>
-            {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
+          <Select className="input h-6 min-w-0 max-w-[55%]" value={String(now)} label={`${input.name}: configuration in view`} options={options.map((o) => ({ value: o.id, label: o.name }))} onChange={(v) => choose(v)} />
         ) : input.kind === "checkbox" ? (
           <input type="checkbox" checked={now === true} aria-label={`${input.name}: configuration in view`} onChange={(ev) => choose(ev.target.checked)} />
         ) : (

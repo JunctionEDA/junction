@@ -18,7 +18,7 @@ import type { DocMenu, DocMenuItem, DocMenuNode } from "../../../shared/docmenus
 import { FEATURE_SECTIONS } from "../core/feature";
 import type { ToolDefinition } from "../core/tool";
 import { PANELS } from "../generated/page";
-import { ANGLE_UNITS, LENGTH_UNITS, MAX_PLACES } from "../document/units";
+import { ANGLE_UNITS, LENGTH_UNITS, MAX_PLACES, plural } from "../document/units";
 import { setDualUnit } from "../document/dual-units";
 import { allCommands, displayEntries, featureEntry, toolEntry, viewCommands } from "./commands";
 import { PROPERTIES, panelOpen, propertiesOpen, setPanelOpen, showPanel } from "./panels";
@@ -129,10 +129,10 @@ export function studioMenus(studio: PartStudio): DocMenu[] {
   const u = s.units, prefs = getPrefs();
   const dual = prefs.dualUnit;
   const unitsMenu: DocMenuNode[] = [
-    sub("Length", LENGTH_UNITS.map((x) => check("units:" + x.id, `${x.title}s (${x.id})`, u.length === x.id, () => studio.setUnits({ length: x.id }), ro))),
-    sub("Angle", ANGLE_UNITS.map((x) => check("units:" + x.id, `${x.title}s (${x.id})`, u.angle === x.id, () => studio.setUnits({ angle: x.id }), ro))),
+    sub("Length", LENGTH_UNITS.map((x) => check("units:" + x.id, `${plural(x.title)} (${x.id})`, u.length === x.id, () => studio.setUnits({ length: x.id }), ro))),
+    sub("Angle", ANGLE_UNITS.map((x) => check("units:" + x.id, `${plural(x.title)} (${x.id})`, u.angle === x.id, () => studio.setUnits({ angle: x.id }), ro))),
     sub("Decimal places", Array.from({ length: MAX_PLACES + 1 }, (_, n) => check("places:" + n, (1).toFixed(n), u.places === n, () => studio.setUnits({ places: n }), ro))),
-    sub("Also in", [{ id: "", title: "No second unit" }, ...LENGTH_UNITS.filter((x) => x.id !== u.length).map((x) => ({ id: x.id, title: `${x.title}s (${x.id})` }))].map((x) => check("dual:" + (x.id || "none"), x.title, dual === x.id, () => { setPrefs({ dualUnit: x.id }); setDualUnit(x.id); studio.setUi({ dualUnit: x.id }); }, null, "Only for you: a second unit in brackets after sketch dimensions and measurements."))),
+    sub("Also in", [{ id: "", title: "No second unit" }, ...LENGTH_UNITS.filter((x) => x.id !== u.length).map((x) => ({ id: x.id, title: `${plural(x.title)} (${x.id})` }))].map((x) => check("dual:" + (x.id || "none"), x.title, dual === x.id, () => { setPrefs({ dualUnit: x.id }); setDualUnit(x.id); studio.setUi({ dualUnit: x.id }); }, null, "Only for you: a second unit in brackets after sketch dimensions and measurements."))),
   ];
   const historyView = prefs.timeline ? (prefs.featureList ? "both" : "timeline") : "list";
   const prefsMenu: DocMenuNode[] = [

@@ -398,8 +398,10 @@ try {
   check('and says which component is too tall there', /C1 is [\d.]+ mm tall/.test(await pcb.textContent('[data-panel=boardlink] [data-probe]')), await pcb.textContent('[data-panel=boardlink] [data-probe]'));
   await pcb.waitForFunction(() => window.JunctionPartStudio.view.overlay.children.length > 0, null, { timeout: 10000 });
   const boxAt = await pcb.evaluate(() => { const g = window.JunctionPartStudio.view.overlay.children[0].geometry; g.computeBoundingBox(); const b = g.boundingBox; return [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map((v) => Math.round(v * 100) / 100); });
-  // C1 is at (125, 88) on the sheet, its body 5.5 × 5.5: x 22.25…27.75, y 9.25…14.75 in the model; it stands on the board's front (z = 11 + 1.6) and is 4.95 tall
-  check('the component is drawn in the model where it stands on the board', boxAt.join() === '22.25,9.25,12.6,27.75,14.75,17.55', boxAt.join());
+  // C1 is where the drag left it (about (125, 88): the drop snaps, so it is taken from the board), its body 5.5 × 5.5
+  // around (x − 100, 100 − y) in the model; it stands on the board's front (z = 11 + 1.6) and is 4.95 tall
+  const want = [c1[0] - 100 - 2.75, 100 - c1[1] - 2.75, 12.6, c1[0] - 100 + 2.75, 100 - c1[1] + 2.75, 17.55].map((v) => Math.round(v * 100) / 100);
+  check('the component is drawn in the model where it stands on the board', boxAt.every((v, i) => Math.abs(v - want[i]) < 0.02), `${boxAt.join()} want ${want.join()}`);
   await settled(pcb, 8);
   await pcb.evaluate(() => { const st = window.JunctionPartStudio; st.viewport.setView('iso', false); st.viewport.fit(); });
   await pcb.waitForTimeout(600);

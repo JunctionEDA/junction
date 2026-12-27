@@ -26,7 +26,7 @@ import { awaitsPlane, type PartStudio } from "./studio";
 import { shortcutOf } from "./keymap-store";
 import { BIG_STEP, MOD, NUMBERED_VIEWS, STEP, viewShortcut } from "./viewkeys";
 import { ALL_VIEW_MODES, displayOf, type ViewMode } from "../inspect/appearance-display";
-import { LENGTH_UNITS } from "../document/units";
+import { LENGTH_UNITS, plural } from "../document/units";
 
 export interface Entry {
   id: string; title: string;
@@ -341,7 +341,7 @@ export function displayEntries(studio: PartStudio): { modes: Entry[]; projection
       { id: "view:orthographic", title: "Orthographic", hint: "Parallel lines stay parallel: true lengths on a face looked at square.", on: !ds.perspective, why: inSketch, run: () => { d.setPerspective(false); focus(); } },
     ],
     units: LENGTH_UNITS.filter((u) => u.id === "mm" || u.id === "in").map((u) => ({
-      id: "units:" + u.id, title: `${u.title}s`, text: u.id, hint: `Show and type lengths in ${u.title.toLowerCase()}s. For everybody working on this document; nothing changes size.`,
+      id: "units:" + u.id, title: plural(u.title), text: u.id, hint: `Show and type lengths in ${plural(u.title).toLowerCase()}. For everybody working on this document; nothing changes size.`,
       on: s.units.length === u.id, why: s.canEdit ? null : "View-only access", run: () => studio.setUnits({ length: u.id }),
     })),
   };

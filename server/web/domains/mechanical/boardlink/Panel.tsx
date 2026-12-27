@@ -1,7 +1,7 @@
 // Panel.tsx — the Board panel of a part studio: which board this model drives, where the board lies in the
 // model, and what it drives there (the outline, mounting holes, keep-outs).  Everything it does is an edit of
 // the link item (format.ts); the driver (driver.ts) keeps the link solved, and the board editor follows.
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { newId, type ItemChange, type JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { cx } from "../../../shared/util";
 import { Select } from "../../../shared/components/Select";
@@ -16,6 +16,7 @@ import { ShownBoards } from "../board/ShownBoards";
 import { featuresOf, nextName, orderAt, type FeatureItem } from "../document/format";
 import { addedChange } from "../../../shared/itemdoc/itemdoc";
 import { featureDef } from "../ui/studio";
+import { showPanel } from "../ui/panels";
 import { CELL_INPUT, RowIcon, StateDot } from "../panels/_grid";
 
 const BOARD_FEATURE = "board-reference";
@@ -160,11 +161,17 @@ export function BoardLinkPanel({ studio }: { studio: PartStudio }) {
     const hint = takeHint(studio.host.doc.docId); if (!hint) return;
     const l = linksOf(studio.doc).find((x) => x.id === hint.link); if (!l) return;
     setBoardId(l.board);
+    // the dock may have this panel folded away: the jump is to what it says
+    showPanel("boardlink");
     const d = hint.drive ? l.drives[hint.drive] : null;
     if (d) window.setTimeout(() => showSource(studio, d.source), 300);
     // a clash on the board: the component is drawn in the model where it stands
     if (hint.box && hint.box.length >= 6) { const box = hint.box; setProbe(hint.note || "A component of the board is drawn in the model."); window.setTimeout(() => studio.view.setOverlay(box), 350); }
   }, [loaded, studio]);
+  // a board placed in the model just now: its panel comes to the front of the dock, where the link is made
+  const boardCount = useStudio(studio, (x) => x.features.filter((f) => f.featureType === BOARD_FEATURE).length);
+  const seen = useRef<number | null>(null);
+  useEffect(() => { if (!loaded) return; const before = seen.current; seen.current = boardCount; if (before !== null && boardCount > before) showPanel("boardlink"); }, [loaded, boardCount]);
 
   if (!loaded) return null;
   if (!boards.length) return <p className="note px-2 py-1 m-0">This project has no board.</p>;

@@ -27,6 +27,8 @@ export const LENGTH_UNITS: readonly { id: LengthUnit; title: string; mm: number 
 export const ANGLE_UNITS: readonly { id: AngleUnit; title: string; deg: number }[] = [
   { id: "deg", title: "Degree", deg: 1 }, { id: "rad", title: "Radian", deg: 180 / Math.PI },
 ];
+/** "Inches", "Feet", "Millimetres": a unit's title in the plural. */
+export const plural = (title: string): string => (title === "Inch" ? "Inches" : title === "Foot" ? "Feet" : `${title}s`);
 export const DEFAULT_UNITS: Units = { length: "mm", angle: "deg", places: 3 };
 export const MAX_PLACES = 6;
 
