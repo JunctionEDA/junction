@@ -54,6 +54,7 @@
 #include "si_common.h"
 #include "si_ddr.h"
 #include "pdn_ac.h"
+#include "point_probe.h"
 #include "si_wave.h"
 #include "thermal_map.h"
 #include "thermal_3d.h"
@@ -1803,6 +1804,11 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequestIn )
         if( kind == "supply_nets" )
             return { { "nets", SupplyNets( *phys ) } };
 
+        // Inspect > Analyze Point: the stackup, line, DC drop, temperature and signal path at one point
+        // (point_probe.cpp; it fills its own design inputs, and reads the thermal options as "thermal" does)
+        if( kind == "point_probe" )
+            return PointProbe( *phys, aRequest, thermalOptions );
+
         if( kind == "si_check" )
             return SiJson( SiCheck( *phys, siOptions( aRequest ) ) );
 
@@ -1844,7 +1850,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequestIn )
 
         return { { "error", "Unknown analysis \"" + kind
                                     + "\": design_inputs, ir_drop, thermal, si_check, si_waveform, si_channel, ddr_timing, pdn_ac, em, "
-                                      "dfa, off_grid, reliability, fab_rules, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, thermal3d, enclosure, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute, route_plan, main_paths, sketch_route, sketch_place, active_route, bga_streets, planar_order, lanes, pour_islands, tune_flight, panelize, align_centres, board_areas, layout_reuse, layout_candidates, design_assertions, price_chip or supply_nets." } };
+                                      "dfa, off_grid, reliability, fab_rules, point_probe, clearance_matrix, printed, rule_sets, constraint_manager, body_clearance, thermal3d, enclosure, bga_fanout, retrace, tune_group, testpoints, pin_swap, autoplace, autoroute, route_plan, main_paths, sketch_route, sketch_place, active_route, bga_streets, planar_order, lanes, pour_islands, tune_flight, panelize, align_centres, board_areas, layout_reuse, layout_candidates, design_assertions, price_chip or supply_nets." } };
     }
     catch( const ANALYSIS_ERROR& e )
     {
@@ -1856,7 +1862,7 @@ json RunAnalysisJson( const PHYSICS& aPhys, const json& aRequestIn )
 json AnalysisKinds()
 {
     // keep in step with RunAnalysisJson above: the web editor asks the engine only for the kinds listed here
-    return json::array( { "design_inputs", "ir_drop", "thermal", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
+    return json::array( { "design_inputs", "ir_drop", "thermal", "point_probe", "supply_nets", "si_check", "si_waveform", "si_channel", "ddr_timing",
                           "pdn_ac", "em", "dfa", "off_grid", "reliability", "fab_rules", "clearance_matrix", "printed", "rule_sets",
                           "constraint_manager", "body_clearance", "enclosure", "bga_fanout", "retrace", "tune_group", "testpoints",
                           "pin_swap", "autoplace", "autoroute", "route_plan", "main_paths", "vendor_bom", "thermal3d", "sketch_route", "sketch_place", "active_route",

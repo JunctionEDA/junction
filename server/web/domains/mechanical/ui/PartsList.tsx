@@ -23,7 +23,8 @@ import { Glyph } from "./Glyph";
 import { useStudio } from "./hooks";
 import { anyHidden, entryOutline, entryPicks, entryVisible, menuContext, renameEntry, runPartCommand, selectEntries, setEntriesVisible, showAllEntries, type PartUi } from "./part-actions";
 import { openPartAppearance, openPartMaterial, openPartProperties } from "./PartDialogs";
-import { clickSelection, entriesOf, menuTargets, partMenu, sectionsOf, selectedEntryIds, type PartEntry, type PartKind, type PartSection } from "./parts-model";
+import { clickSelection, entriesOf, menuTargets, partMenu, sectionsOf, selectedEntryIds, type PartEntry, type PartKind, type PartSection, type SectionKind } from "./parts-model";
+import { EmptyLine, RowEye, RowIcon, RowMeta, TREE_INDENT, Twist, treeHeading, treeRow } from "./featurelist/tree";
 import { featureDef, type PartStudio } from "./studio";
 import { tipHandlers } from "./Tip";
 
@@ -32,10 +33,11 @@ const CHEVRON = '<path d="M9 6l6 6-6 6"/>';
 const EYE = '<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/>';
 const EYE_OFF = '<path d="M4 4l16 16"/><path d="M10 5.7a9 9 0 0 1 2-.2c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.8 3.6M6.4 7.5A16.6 16.6 0 0 0 2.5 12s3.5 6.5 9.5 6.5c1.2 0 2.3-.25 3.3-.65"/>';
 /** the icon of each kind of entry: a solid, a sheet, a curve between two ends, shapes held together */
-export const PART_ICONS: { readonly [K in PartKind]: string } = {
+export const PART_ICONS: { readonly [K in SectionKind]: string } = {
   part: '<path class="f" d="M12 3.5l7.5 4v9l-7.5 4-7.5-4v-9z"/><path d="M12 3.5l7.5 4v9l-7.5 4-7.5-4v-9zM4.5 7.5l7.5 4 7.5-4M12 11.5v9"/>',
   surface: '<path class="f" d="M3.5 8.5c4-3.5 9 3 17-1.5v9.5c-8 4.5-13-2-17 1.5z"/><path d="M3.5 8.5c4-3.5 9 3 17-1.5v9.5c-8 4.5-13-2-17 1.5z"/>',
   curve: '<path d="M4 17.5c2.5-11 6.5-10 8.5-4.5s5.5 3 7.5-6.5"/><circle class="s" cx="4" cy="17.5" r="1.7"/><circle class="s" cx="20" cy="6.5" r="1.7"/>',
+  reference: '<path d="M12 3.5l7.5 4v9l-7.5 4-7.5-4v-9zM4.5 7.5l7.5 4 7.5-4M12 11.5v9" stroke-dasharray="2 2"/>',
   composite: '<rect class="f" x="4.5" y="10.5" width="7" height="7" rx="1"/><rect x="4.5" y="10.5" width="7" height="7" rx="1"/><circle class="f" cx="15.5" cy="9" r="3.5"/><circle cx="15.5" cy="9" r="3.5"/><rect class="d t" x="2" y="3.5" width="20" height="17" rx="2.5"/>',
 };
 
@@ -54,16 +56,13 @@ function setListPrefs(patch: Partial<ListPrefs>): void {
 }
 const useListPrefs = (): ListPrefs => useSyncExternalStore((fn) => { prefListeners.add(fn); return () => { prefListeners.delete(fn); }; }, () => prefs);
 
-function Eye({ shown, label, hint, onToggle, always }: { shown: boolean; label: string; hint?: string; onToggle(): void; always?: boolean }) {
-  return (
-    <button type="button" className={cx("btn sm ghost flex-none p-0 w-6 h-6 min-h-0 justify-center", shown ? cx("text-ink-2", !always && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100") : "text-ink-3")} aria-pressed={shown} aria-label={`${shown ? "Hide" : "Show"} ${label}`} data-eye={shown ? "shown" : "hidden"}
-      {...tipHandlers({ title: `${shown ? "Hide" : "Show"} ${label}`, hint: hint || "Only in your view: nobody else's changes." })} onClick={(ev) => { ev.stopPropagation(); onToggle(); }} onDoubleClick={(ev) => ev.stopPropagation()}>
-      <Glyph svg={shown ? EYE : EYE_OFF} size={16} />
-    </button>
-  );
+function Eye(p: { shown: boolean; label: string; hint?: string; onToggle(): void; always?: boolean }) {
+  return <RowEye shown={p.shown} label={p.label} hint={p.hint} onToggle={p.onToggle} always={p.always} />;
 }
 
-type MenuAt = { x: number; y: number } & ({ row: string } | { section: PartKind });
+type MenuAt = { x: number; y: number } & ({ row: string } | { section: SectionKind });
+/** the CadIcon of a section and of its rows */
+const SECTION_ICON: { readonly [K in SectionKind]: string } = { part: "ui:part", surface: "ui:surface", curve: "ui:curve", composite: "ui:composite", reference: "f:board-reference" };
 
 export function PartsList({ studio }: { studio: PartStudio }) {
   const bodies = useStudio(studio, (s) => s.bodies);
@@ -106,11 +105,11 @@ export function PartsList({ studio }: { studio: PartStudio }) {
   const selected = selectedEntryIds(all, selection);
   const byId = new Map(all.map((e) => [e.id, e]));
   const props = lp.props ? partPropsOf(doc) : {};
-  const materials = lp.props ? materialsOf(doc) : null;
+  const materials = materialsOf(doc);
   const hidden = anyHidden(studio, all);
   void ds; void centre;
 
-  if (!all.length) return <p className="note px-2 py-1 m-0" data-empty>No parts yet. A part appears when a feature makes a solid: extrude or revolve a sketch. Surfaces and curves are listed here too.</p>;
+  if (!all.length) return <EmptyLine attrs={{ "data-empty": true }}>No parts yet. Extrude or revolve a sketch to make one.</EmptyLine>;
 
   const ui: PartUi = {
     rename: (id) => setRenaming(id),
@@ -179,9 +178,9 @@ export function PartsList({ studio }: { studio: PartStudio }) {
   if (menu) {
     const item = (label: string, id: string, runIt: () => void, o: { why?: string | null; key?: string; danger?: boolean } = {}) => (
       <button type="button" key={id} role="menuitem" data-menu-item={label} data-command={id} aria-disabled={o.why ? true : undefined} title={o.why || undefined}
-        className={cx(BARE, "flex w-full items-center px-3 h-7 text-left cursor-pointer hover:bg-sel-soft", o.danger && !o.why && "text-err", o.why && "opacity-45")}
+        className={cx(BARE, "flex w-full items-center pl-7 pr-3 py-[3px] text-left whitespace-nowrap cursor-default", o.why ? "text-ink-3" : "hover:bg-accent hover:text-on-accent", o.danger && !o.why && "text-err")}
         onPointerDown={(ev) => ev.stopPropagation()} onClick={() => { if (o.why) return; setMenu(null); runIt(); }}>
-        <span className="flex-1">{label}</span>{o.key ? <span className="mono text-xs text-ink-3 ml-4">{o.key}</span> : null}
+        <span className="flex-1">{label}</span>{o.key ? <span className="mono text-xs opacity-70 ml-6">{o.key}</span> : null}
       </button>
     );
     const rule = (i: number) => <div key={"rule" + i} className="my-1 border-t border-line" role="separator" />;
@@ -207,39 +206,37 @@ export function PartsList({ studio }: { studio: PartStudio }) {
       }
     }
     if (rows.length) menuBody = (
-      <div className="cad-parts-menu fixed z-[55] min-w-56 py-1 rounded-md border border-line bg-panel shadow-panel text-base text-ink" role="menu" data-menu-of={"row" in menu ? menu.row : menu.section}
-        style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 250)), top: Math.max(4, Math.min(menu.y, window.innerHeight - rows.length * 28 - (head ? 40 : 16))) }} onPointerDown={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
-        {head ? <div className="px-3 h-6 text-xs text-ink-3 flex items-center" data-menu-head>{head}</div> : null}
+      <div className="cad-parts-menu fixed z-[55] min-w-[180px] py-1 rounded-md border border-line bg-panel shadow-panel text-sm text-ink select-none" role="menu" data-menu-of={"row" in menu ? menu.row : menu.section}
+        style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 250)), top: Math.max(4, Math.min(menu.y, window.innerHeight - rows.length * 22 - (head ? 34 : 16))) }} onPointerDown={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
+        {head ? <div className="pl-7 pr-3 py-[3px] text-xs text-ink-3" data-menu-head>{head}</div> : null}
         {rows}
       </div>
     );
   }
 
   return (
-    <div ref={list} className="cad-parts flex flex-col pb-1 text-base" role="listbox" aria-label="Parts" aria-multiselectable="true" data-props={lp.props || undefined}>
+    <div ref={list} className="cad-parts flex flex-col pb-1 text-sm bg-paper" role="listbox" aria-label="Parts" aria-multiselectable="true" data-props={lp.props || undefined}>
       {sections.map((s) => {
         const folded = !!lp.folded[s.kind];
         return (
           <div key={s.kind} data-section={s.kind} data-folded={folded || undefined} role="group" aria-label={s.title}>
-            <div className="group flex items-center h-7 pr-1.5 hover:bg-sel-soft select-none" onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, section: s.kind }); }}>
-              <button type="button" className={cx(BARE, "flex flex-1 min-w-0 items-center gap-1.5 h-full pl-2 text-left text-ink font-medium cursor-pointer")} aria-expanded={!folded} data-section-toggle={s.kind}
-                onClick={() => setListPrefs({ folded: { ...lp.folded, [s.kind]: !folded } })}>
-                <span className={cx("flex-none text-ink-2 transition-transform", !folded && "rotate-90")}><Glyph svg={CHEVRON} size={14} /></span>
-                <Glyph svg={PART_ICONS[s.kind]} size={18} />
-                {/* `data-group` and the count in brackets are what scripts read */}
-                <span className="truncate" data-group={s.title.toLowerCase().replace(/ /g, "-")} data-count={s.count}>{s.title} ({s.count})</span>
-              </button>
+            <div className={treeHeading({ className: "pl-1 cursor-pointer" })} onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, section: s.kind }); }}
+              onClick={() => setListPrefs({ folded: { ...lp.folded, [s.kind]: !folded } })} role="button" tabIndex={-1} aria-expanded={!folded} data-section-toggle={s.kind}>
+              <Twist open={!folded} label={folded ? `Expand ${s.title.toLowerCase()}` : `Collapse ${s.title.toLowerCase()}`} onToggle={() => setListPrefs({ folded: { ...lp.folded, [s.kind]: !folded } })} />
+              <RowIcon id={SECTION_ICON[s.kind]} fallback={PART_ICONS[s.kind]} />
+              {/* `data-group` and the count in brackets are what scripts read */}
+              <span className="flex-1 min-w-0 truncate pl-0.5" data-group={s.title.toLowerCase().replace(/ /g, "-")} data-count={s.count}>{s.title} <span className="mono text-xs text-ink-3">({s.count})</span></span>
               {eyeOfSection(s)}
             </div>
             {folded ? null : s.entries.map((e) => {
               const visible = entryVisible(studio, e), on = selected.includes(e.id);
               const through = !!e.body && display.isTransparent(e.body);
-              const material = materials && e.body && materials.assign[e.body] ? materials.library[materials.assign[e.body]]?.name : "";
-              const about = lp.props ? [material, props[e.id]?.description].filter(Boolean).join(" · ") : "";
+              const material = e.body && materials.assign[e.body] ? materials.library[materials.assign[e.body]]?.name || "" : "";
+              const about = lp.props ? props[e.id]?.description || "" : "";
               return (
                 <div key={e.id} role="option" aria-selected={on} tabIndex={on || (!selected.length && e.id === order[0]) ? 0 : -1} data-entry={e.id} data-body={e.body || undefined}
                   data-kind={e.body && e.kind !== "composite" ? (e.kind === "surface" ? "surface" : e.reference ? "reference" : "part") : e.kind} data-visible={visible} data-hover={hoverKey === (e.body || e.id) || undefined} data-transparent={through || undefined}
-                  className={cx("group flex items-center gap-1.5 h-7 pl-7 pr-1.5 cursor-default select-none outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-blue)]", on ? "bg-sel font-medium" : hoverKey === (e.body || e.id) ? "bg-sel-soft" : "hover:bg-sel-soft", (e.reference || !visible) && "text-ink-3")}
+                  className={treeRow({ on, soft: hoverKey === (e.body || e.id), dim: !visible, className: "focus-visible:shadow-[inset_0_0_0_1px_var(--color-blue)]" })} style={{ paddingLeft: 4 + TREE_INDENT }}
                   title={e.reference ? `${e.name}: reference geometry (not a part of this studio)` : undefined}
                   onClick={(ev) => clickRow(e, ev)}
                   onDoubleClick={() => { if (canEdit && !e.reference && !busy) setRenaming(e.id); }}
@@ -250,14 +247,15 @@ export function PartsList({ studio }: { studio: PartStudio }) {
                     if (!busy && !selected.includes(e.id)) { anchor.current = e.id; selectRows([e.id]); }
                     setMenu({ x: ev.clientX, y: ev.clientY, row: e.id });
                   }}>
-                  <Glyph svg={PART_ICONS[e.kind]} size={18} />
+                  <Twist leaf />
+                  <RowIcon id={e.reference ? (features.find((f) => f.id === e.featureId)?.featureType === "board-reference" ? "f:board-reference" : "ui:part") : SECTION_ICON[e.kind]} fallback={PART_ICONS[e.kind]} dim={!visible} />
                   {renaming === e.id
-                    ? <input autoFocus className="input flex-1 min-w-0 h-5" defaultValue={e.name} maxLength={MAX_PART_NAME} aria-label="Name" data-rename onFocus={(ev) => ev.target.select()} onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}
+                    ? <input autoFocus className="input flex-1 min-w-0 h-[18px] px-1 py-0 text-sm" defaultValue={e.name} maxLength={MAX_PART_NAME} aria-label="Name" data-rename onFocus={(ev) => ev.target.select()} onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}
                         onBlur={(ev) => { if (ev.target.dataset.cancel !== "1") renameEntry(studio, e, ev.target.value); setRenaming(null); }}
                         onKeyDown={(ev) => { const t = ev.target as HTMLInputElement; if (ev.key === "Enter") t.blur(); if (ev.key === "Escape") { t.dataset.cancel = "1"; setRenaming(null); } ev.stopPropagation(); }} />
-                    : <span className="flex-1 min-w-0 truncate" data-row-name>{e.name}{about ? <span className="ml-2 text-xs font-normal text-ink-3" data-row-props>{about}</span> : null}</span>}
-                  {e.reference ? <span className="flex-none text-xs text-ink-3">reference</span> : null}
-                  {through ? <span className="flex-none text-xs text-ink-3" data-through {...tipHandlers({ title: "Transparent in your view", hint: "Right-click and choose Make opaque to draw it solid again." })}>see-through</span> : null}
+                    : <span className="flex-1 min-w-0 truncate pl-0.5" data-row-name>{e.name}{about ? <span className="ml-2 text-xs font-normal text-ink-3" data-row-props>{about}</span> : null}</span>}
+                  {material ? <RowMeta attrs={{ "data-row-material": material }} title="Material">{material}</RowMeta> : null}
+                  {through ? <RowMeta attrs={{ "data-through": true }}><span {...tipHandlers({ title: "Transparent in your view", hint: "Right-click and choose Make opaque to draw it solid again." })}>see-through</span></RowMeta> : null}
                   <Eye shown={visible} label={e.name} onToggle={() => setEntriesVisible(studio, [e], !visible)} />
                 </div>
               );
@@ -265,7 +263,7 @@ export function PartsList({ studio }: { studio: PartStudio }) {
           </div>
         );
       })}
-      {hidden ? <button type="button" className="btn sm ghost self-start mx-1.5 mt-0.5 h-5 min-h-0 px-1 text-xs" data-show-all onClick={() => showAllEntries(studio, all)}>Show all parts</button> : null}
+      {hidden ? <button type="button" className="btn sm self-start mx-2 mt-1" data-show-all onClick={() => showAllEntries(studio, all)}>Show all parts</button> : null}
       {menuBody}
     </div>
   );

@@ -88,7 +88,8 @@ test("an M5 × 20 socket head screw: the volume, the shank to mate on, the face 
 test("a nut and a bearing have a bore to mate on; an extrusion keeps its slots", async () => {
   const nut = (await build("nut_M6.jpart")).bodies[0].mesh;
   const bores = (mesh) => mesh.faces.names.map((name) => C.connectorOf(mesh, { kind: "face", name })).filter((f) => f && f.surface === "cylinder").map((f) => +f.radius.toFixed(3)).sort((a, b) => a - b);
-  assert.deepEqual(bores(nut), [2.5], "the tap drill of M6 (6 − 1), since the thread is not cut");
+  assert.deepEqual(bores(nut), [3], "the nominal diameter of M6, as a screw's shank is drawn: the thread is not cut on either");
+  assert.deepEqual(bores((await build("standoff_M3_10.jpart")).bodies[0].mesh), [1.5], "a standoff by the same rule");
   const bearing = (await build("bearing_608.jpart")).bodies[0].mesh;
   const round = bores(bearing);
   assert.equal(round[0], 4, "the bore: ⌀8");
@@ -97,6 +98,35 @@ test("a nut and a bearing have a bore to mate on; an extrusion keeps its slots",
   // a 20 × 20 bar would be 40000 mm³: the four slots and the bore take more than a third of it away
   const v = volume(slot);
   assert.ok(v > 18000 && v < 26000, `volume ${v}`);
+});
+
+test("a standard screw in its standard nut: the bore is the shank's size, so an interference check finds nothing", async () => {
+  // one kernel, two part studios: the screw as drawn, and a nut of the screw's thread.  The fixtures have an M5 screw
+  // and an M6 nut, so the M5 nut is the M6 one's text with the bore the rule gives M5 (its nominal diameter).
+  const k = await boot();
+  const brep = async (file, edit = (t) => t) => {
+    const doc = I.parseItemDoc(edit(fs.readFileSync(path.join(DIR, file), "utf8")), "part-studio");
+    const { features, rollback } = IN.studioInputs(doc, {});
+    const engine = new K.RegenEngine(k, K.FEATURES);
+    const r = await engine.regenerate(features, rollback);
+    for (const f of r.features) assert.equal(f.status, "ok", `${file} ${f.id}: ${f.message || ""}`);
+    const call = (name, args) => K.SERVICES.find((s) => s.name === name).run({ oc: k.oc, k, state: engine.state, fail: (m) => new Error(m) }, args);
+    return { call, body: (await call("body-brep", {})).bodies[0], mesh: r.bodies[0].mesh };
+  };
+  const screw = await brep("shcs_M5_20.jpart");
+  const shank = screw.mesh.faces.names.map((name) => C.connectorOf(screw.mesh, { kind: "face", name })).filter((f) => f && f.surface === "cylinder").map((f) => f.radius).sort((a, b) => a - b)[0];
+  assert.ok(Math.abs(shank - 2.5) < 1e-6, "the shank of an M5 screw is ⌀5");
+  const overlap = async (bore) => {
+    const nut = await brep("nut_M6.jpart", (t) => { assert.ok(t.includes('"r":3.0,'), "the M6 nut's bore is ⌀6"); return t.replace('"r":3.0,', `"r":${bore},`); });
+    // the nut half-way up the shank (which hangs from z 0 to −20)
+    const r = await nut.call("interference", { shapes: [{ key: `nut-${bore}`, brep: nut.body.brep, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -12] }, { key: "screw-m5", brep: screw.body.brep, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }] });
+    assert.equal(r.checked, 1);
+    return r.clashes.map((c) => c.volume);
+  };
+  assert.deepEqual(await overlap(shank), [], "bore = nominal diameter: the screw fills it and nothing overlaps");
+  // what the tap drill (5 − 0.8) did: a ring of the thread's depth through the nut's height, on every bolted joint
+  const was = await overlap(2.1);
+  assert.equal(was.length, 1); assert.ok(Math.abs(was[0] - Math.PI * (2.5 ** 2 - 2.1 ** 2) * 5.2) < 1e-3, `overlap ${was[0]}`);
 });
 
 test("names: what a supplier's model is called in the project and in a bill of materials", () => {

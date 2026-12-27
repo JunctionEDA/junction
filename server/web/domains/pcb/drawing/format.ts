@@ -25,6 +25,7 @@
 // anchored to the board: a corner of the outline, a part, a pad (so the number changes when the board does).
 //
 // Pure: no DOM, no network.  Unknown item types and keys are kept as they are.
+import { MECH_OBJECT_TYPES, isMechType, mechDefaults, mechProblem, type MechType } from "./mech/format";
 import { byOrder, newItemDoc, newId, orderBetween, serializeItemDoc, type Item, type ItemDoc, type Json, type JsonObject } from "../../../shared/itemdoc/itemdoc";
 
 export const DRAWING_KIND = "drawing";
@@ -53,8 +54,10 @@ export const VIEW_PRESETS: { id: ViewPreset; title: string; note: string }[] = [
   { id: "custom", title: "Custom layers", note: "the layers listed in `layers`" },
 ];
 
-export type ObjectType = "board_view" | "detail_view" | "section_view" | "drill_table" | "layer_stack" | "cavity_table" | "bom_table" | "notes" | "text" | "dimension";
-export const OBJECT_TYPES: { type: ObjectType; title: string; note: string }[] = [
+/** The board's object types; a drawing of a part or an assembly has more (mech/format.ts MechType). */
+export type BoardObjectType = "board_view" | "detail_view" | "section_view" | "drill_table" | "layer_stack" | "cavity_table" | "bom_table" | "notes" | "text" | "dimension";
+export type ObjectType = BoardObjectType | MechType;
+export const OBJECT_TYPES: { type: BoardObjectType; title: string; note: string }[] = [
   { type: "board_view", title: "Board View", note: "the board from the top or bottom, at a round scale" },
   { type: "detail_view", title: "Detail View", note: "an area of a board view, enlarged, with a callout on the view" },
   { type: "section_view", title: "Section View", note: "a cut through the board along a line of a board view: the layers, holes and vias" },
@@ -66,7 +69,9 @@ export const OBJECT_TYPES: { type: ObjectType; title: string; note: string }[] =
   { type: "text", title: "Text", note: "a line of text" },
   { type: "dimension", title: "Dimension", note: "a linear dimension between two points of the board in a board view" },
 ];
-export const isObjectType = (t: string): t is ObjectType => OBJECT_TYPES.some((o) => o.type === t);
+/** Every type of object a sheet can hold: the board's and the model's. */
+export const ALL_OBJECT_TYPES: { type: ObjectType; title: string; note: string }[] = [...OBJECT_TYPES, ...MECH_OBJECT_TYPES];
+export const isObjectType = (t: string): t is ObjectType => OBJECT_TYPES.some((o) => o.type === t) || isMechType(t);
 
 /** Where a dimension's end is, on the board. */
 export type Anchor =
@@ -124,7 +129,7 @@ export function pageSize(s: Pick<SheetItem, "paper" | "portrait">): [number, num
 }
 /** The default name of an object of a type: "Board View 2". */
 export function nextName(doc: ItemDoc, type: ObjectType): string {
-  const title = (OBJECT_TYPES.find((o) => o.type === type) || { title: type }).title;
+  const title = (ALL_OBJECT_TYPES.find((o) => o.type === type) || { title: type }).title;
   const taken = new Set([...doc.items.values()].map((i) => strOf(i.name)));
   for (let n = 1; ; n++) if (!taken.has(`${title} ${n}`)) return `${title} ${n}`;
 }
@@ -143,6 +148,7 @@ export function lastOrder(doc: ItemDoc): string {
 
 /** The defaults of each object type, beside what the caller gives. */
 export function defaultsFor(type: ObjectType): JsonObject {
+  if (isMechType(type)) return mechDefaults(type);
   switch (type) {
     case "board_view": return { side: "top", preset: "assembly", scale: 1, rotation: 0, showScale: true, values: false };
     case "detail_view": return { side: "top", preset: "assembly", scale: 4, showScale: true };
@@ -162,14 +168,16 @@ export function newObject(doc: ItemDoc, type: ObjectType, props: JsonObject = {}
   const it: Item = { ...defaultsFor(type), ...props, id: typeof props.id === "string" && props.id ? props.id : newId(), type } as Item;
   if (!strOf(it.name)) it.name = nextName(doc, type);
   if (!strOf(it.order)) it.order = lastOrder(doc);
-  if ((type === "detail_view" || type === "section_view") && !strOf(it.letter)) it.letter = nextLetter(doc);
+  if ((type === "detail_view" || type === "section_view" || type === "model_section" || type === "model_detail") && !strOf(it.letter)) it.letter = nextLetter(doc);
   return it;
 }
 
 /** What is wrong with an object, in words (null when it is fine). */
 export function objectProblem(doc: ItemDoc, it: Item): string | null {
   if (!isObjectType(it.type)) return `unknown object type "${it.type}"`;
+  if (isMechType(it.type)) { const p = mechProblem(doc, it); if (p) return p; }
   const sheet = sheetOf(doc, it);
+  if (isMechType(it.type)) return !sheet || !doc.items.has(sheet) ? `${it.name || it.id} is on no sheet` : null;
   if (!sheet || !doc.items.has(sheet)) return it.type === "dimension" || it.type === "detail_view" || it.type === "section_view" ? `${it.name || it.id} names no board view that is on a sheet` : `${it.name || it.id} is on no sheet`;
   if (it.type === "dimension") {
     const v = doc.items.get(strOf(it.view)); if (!v || (v.type !== "board_view" && v.type !== "detail_view")) return `dimension ${it.name || it.id}: "view" must be a board view or detail view`;

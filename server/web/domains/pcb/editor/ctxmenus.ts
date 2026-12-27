@@ -237,9 +237,12 @@ export const JUNCTION_ACTIONS: Record<string, { label: string; icon?: string }> 
   "SCH_ACTIONS::saveAsBlock": { label: "Save as Block...", icon: "add_hierarchical_subsheet" },
   "PCB_ACTIONS::saveAsBlock": { label: "Save as Block...", icon: "add_hierarchical_subsheet" },
   "PCB_ACTIONS::alignToGrid": { label: "Align to Grid", icon: "align_items" },
+  // the selection's parts in the part studio built round the board (cad-links.ts)
+  "PCB_ACTIONS::showInPartStudio": { label: "Show in Part Studio", icon: "three_d" }, "SCH_ACTIONS::showInPartStudio": { label: "Show in Part Studio", icon: "three_d" },
   "PCB_ACTIONS::assignNetTool": { label: "Assign Net by Clicking" },
   "PCB_ACTIONS::useAsKeepout": { label: "Use as Keep-Out", icon: "add_keepout_area" },
   "PCB_ACTIONS::placeStarNetTie": { label: "Star Net Tie", icon: "" },
+  "PCB_ACTIONS::analyzePoint": { label: "Analyze Point", icon: "sim_probe" },   // BOARD_ANALYSIS_TOOL::AnalyzePoint (pcbdialogs/point-probe.ts)
   "PCB_ACTIONS::bringToFront": { label: "Bring to Front" }, "PCB_ACTIONS::bringForward": { label: "Bring Forward" },
   "PCB_ACTIONS::sendBackward": { label: "Send Backward" }, "PCB_ACTIONS::sendToBack": { label: "Send to Back" },
   "SCH_ACTIONS::distributeH": { label: "Distribute Horizontally with Even Gaps", icon: "distribute_horizontal_gaps" },
@@ -308,7 +311,7 @@ function schSelectionMenu(): CondMenu {
   addTableSelectItems(m, and(tableCellSelection, idle));
   m.sep(100).item("SCH_ACTIONS::drawWire", empty, 100).item("SCH_ACTIONS::drawBus", empty, 100);
   m.sep(100).item("ACTIONS::finishInteractive", drawingLine, 100);
-  m.item("SCH_ACTIONS::enterSheet", and(schSheetSel, idle), 150).item("SCH_ACTIONS::selectOnPCB", and(hasTypes(set("symbol", "sheet")), idle), 150).item("SCH_ACTIONS::leaveSheet", belowRoot, 150);
+  m.item("SCH_ACTIONS::enterSheet", and(schSheetSel, idle), 150).item("SCH_ACTIONS::selectOnPCB", and(hasTypes(set("symbol", "sheet")), idle), 150).item("SCH_ACTIONS::showInPartStudio", and(hasTypes(set("symbol")), idle), 150).item("SCH_ACTIONS::leaveSheet", belowRoot, 150);
   m.sep(200);
   for (const a of ["SCH_ACTIONS::placeJunction", "SCH_ACTIONS::placeLabel", "SCH_ACTIONS::placeClassLabel", "SCH_ACTIONS::placeGlobalLabel", "SCH_ACTIONS::placeHierLabel"]) m.item(a, and(schWireOrBusSel, idle), 250);
   m.item("SCH_ACTIONS::breakWire", and(schLinesSel, idle), 250).item("SCH_ACTIONS::slice", and(schLinesSel, idle), 250);
@@ -426,7 +429,7 @@ const noActiveTool = tool("select");
 const pcbSelectMenu = () => new CondMenu("Select")
   .item("PCB_ACTIONS::filterSelection").sep()
   .item("PCB_ACTIONS::selectConnection").item("PCB_ACTIONS::selectNet").item("PCB_ACTIONS::selectNetChain")
-  .item("PCB_ACTIONS::selectSameSheet").item("PCB_ACTIONS::selectOnSchematic")
+  .item("PCB_ACTIONS::selectSameSheet").item("PCB_ACTIONS::selectOnSchematic").item("PCB_ACTIONS::showInPartStudio", hasTypes(set("footprint", "pad")))
   .item("PCB_ACTIONS::selectUnconnected").item("PCB_ACTIONS::grabUnconnected");
 /** NET_CHAINS_MENU and its REPLACE_TERMINAL_PAD_MENU (filled in by the editor from the selected pad). */
 const TERMINAL_PAD_MENU: MenuDef = { title: "Set terminal pad", entries: [], dynamic: "terminalpad" };
@@ -546,6 +549,8 @@ function pcbSelectionMenu(): CondMenu {
   // PCB_POINT_EDITOR::Init (its corner items live in the Shape Modification sub-menu)
   m.item("ACTIONS::cycleArcEditMode", and(count(1), onlyTypes(set("gr_arc")))).sep();
   m.item("PCB_ACTIONS::packAndMoveFootprints", and(moreThan(1), hasTypes(PCB_FOOTPRINT))).item("PCB_ACTIONS::assignNetClass", and(onlyTypes(PCB_CONNECTED), not(inFpEditor))).item("PCB_ACTIONS::inspectClearance", count(2));
+  // ours (BOARD_ANALYSIS_TOOL::AnalyzePoint): the point the menu opened at, through the stackup (pcbdialogs/point-probe.ts)
+  m.item("PCB_ACTIONS::analyzePoint", and(not(inFpEditor), (c) => !c.busy));
   m.sep();
   m.item("PCB_ACTIONS::editFpInFpEditor", pcbSingleFootprint).item("PCB_ACTIONS::updateFootprint", pcbSingleFootprint).item("PCB_ACTIONS::updateFootprints", pcbMultipleFootprints);
   m.item("PCB_ACTIONS::changeFootprint", pcbSingleFootprint).item("PCB_ACTIONS::changeFootprints", pcbMultipleFootprints).sub(pcbFpAttributesMenu(), or(pcbSingleFootprint, pcbMultipleFootprints));

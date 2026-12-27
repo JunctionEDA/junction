@@ -195,7 +195,7 @@
     "name": "compare_versions",
     "title": "Compare with a checkpoint",
     "write": false,
-    "description": "What changed in a schematic sheet or the board since a saved version: each change as one line (added, removed or modified, what it is, what changed about it: \"moved 2.54 mm\", \"Value: 10k to 22k\") with counts, and a picture of the changed area as it is now with every change boxed (green added, amber changed, red removed). Use it to answer \"what did I change since the last checkpoint\", to review somebody's work, or to check your own edits against where you started. Without `with` it compares with the newest named checkpoint.",
+    "description": "What changed in a schematic sheet, the board, a part studio or an assembly since a saved version: each change as one line (added, removed or modified, what it is, what changed about it: \"moved 2.54 mm\", \"Value: 10k to 22k\") with counts, and a picture of the changed area as it is now with every change boxed (green added, amber changed, red removed). Use it to answer \"what did I change since the last checkpoint\", to review somebody's work, or to check your own edits against where you started. Without `with` it compares with the newest named checkpoint.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -347,9 +347,9 @@
   },
   {
     "name": "drawings",
-    "title": "Fabrication and assembly drawings",
+    "title": "Drawings: fabrication, assembly and mechanical",
     "write": true,
-    "description": "The board's drawings: multi-sheet fabrication and assembly drawing documents (.jdrw, beside the board) with board views (top or bottom, at a scale, showing assembly, fabrication, drill map, silkscreen, copper, outline or chosen layers), detail views, section views (the stack cut through, with its holes and vias), the drill table, the layer stack legend, a bill of materials table, numbered notes (${BOARD_THICKNESS}, ${FINISH} and more filled in from the board), text and dimensions tied to the board (corners, edges, parts, pads). The pages are drawn from the board as it is now, so they follow every change, and the people who have the drawing open in the Drawing Editor (File > Fabrication Outputs > Fabrication Drawings) see edits live. list: the drawings, templates and object types with their defaults; create: a new drawing from a template laid out for this board; get: its sheets and objects, where each sits and what it shows; render: a sheet as a picture; export: the PDF as a download link; add / update / remove: objects; add_sheet. Use it when the person asks for a fab drawing, an assembly drawing, a drill drawing or drawings to send with an order; export_fab outputs [\"drawings\"] puts their PDFs in the package.",
+    "description": "The board's drawings: multi-sheet fabrication and assembly drawing documents (.jdrw, beside the board) with board views (top or bottom, at a scale, showing assembly, fabrication, drill map, silkscreen, copper, outline or chosen layers), detail views, section views (the stack cut through, with its holes and vias), the drill table, the layer stack legend, a bill of materials table, numbered notes (${BOARD_THICKNESS}, ${FINISH} and more filled in from the board), text and dimensions tied to the board (corners, edges, parts, pads). The pages are drawn from the board as it is now, so they follow every change, and the people who have the drawing open in the Drawing Editor (File > Fabrication Outputs > Fabrication Drawings) see edits live. list: the drawings, templates and object types with their defaults; create: a new drawing from a template laid out for this board; get: its sheets and objects, where each sits and what it shows; render: a sheet as a picture; export: the PDF as a download link; add / update / remove: objects; add_sheet. Use it when the person asks for a fab drawing, an assembly drawing, a drill drawing or drawings to send with an order; export_fab outputs [\"drawings\"] puts their PDFs in the package. Mechanical drawings: a drawing can also show a part studio or an assembly (create with model: the .jpart or .jasm path; template standard lays out front, top, right and isometric views with the overall dimensions, and for an assembly a parts list with balloons; standard_views does the same on an existing drawing). Its views are hidden-line drawings made by the modelling kernel (model_view, projected_view in line with its parent, model_section with a hatched cut, model_detail, aux_view), dimensions attach to named edges, faces and vertices and read their value from the model (model_dim with tolerances), and there are centre marks, centrelines, leader notes, GD&T frames, datum tags, hole and thread callouts, balloons, and BOM, hole, revision, cut list and bend tables. view_geometry lists what a view's dimensions can attach to. export takes format pdf (default), svg or dxf. A dimension whose geometry is gone is reported as dangling.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -368,7 +368,9 @@
             "add",
             "update",
             "remove",
-            "add_sheet"
+            "add_sheet",
+            "view_geometry",
+            "standard_views"
           ],
           "description": "What to do (default list)."
         },
@@ -382,9 +384,10 @@
             "fabrication",
             "assembly",
             "fabrication_assembly",
-            "blank"
+            "blank",
+            "standard"
           ],
-          "description": "create: the sheets to start from (default fabrication_assembly: a fabrication sheet with drill map, dimensions, drill table, layer stack, section and notes, then an assembly sheet per populated side with its BOM)."
+          "description": "create: the sheets to start from (default fabrication_assembly: a fabrication sheet with drill map, dimensions, drill table, layer stack, section and notes, then an assembly sheet per populated side with its BOM). With model: standard (default: front, top, right and isometric views with overall dimensions) or blank."
         },
         "name": {
           "type": "string",
@@ -407,7 +410,7 @@
             "string",
             "number"
           ],
-          "description": "render: one sheet (its name, id or number); all sheets (up to 6) when left out."
+          "description": "render: one sheet (its name, id or number); all sheets (up to 6) when left out. standard_views: the sheet to place the views on (default the first)."
         },
         "type": {
           "type": "string",
@@ -421,13 +424,31 @@
             "bom_table",
             "notes",
             "text",
-            "dimension"
+            "dimension",
+            "model_view",
+            "projected_view",
+            "model_section",
+            "model_detail",
+            "aux_view",
+            "model_dim",
+            "center_mark",
+            "centerline",
+            "leader_note",
+            "gdt_frame",
+            "datum_tag",
+            "hole_callout",
+            "model_bom",
+            "balloon",
+            "hole_table",
+            "revision_table",
+            "cut_list",
+            "bend_table"
           ],
           "description": "add: the object's type (or give objects)."
         },
         "props": {
           "type": "object",
-          "description": "add / update: the object's properties. All: name, sheet, x, y (page mm), w. board_view: side, preset (assembly, fabrication, drill_map, silkscreen, copper, outline, custom), layers, scale, rotation, label, show_scale, values, mono. detail_view: of (a board view), area [x0, y0, x1, y1] in board mm, scale, side, preset. section_view: of, axis x|y, at (board mm), scale, exaggerate. drill_table: title, units, symbols. layer_stack: title, columns, graphic. cavity_table: title, columns (cavity, layers, opens, depth, room, dielectric, area, parts). bom_table: title, side all|top|bottom, columns, start_row and max_rows (a long list split over several tables). notes: title, lines [..], numbered, size. text: text, size, bold. dimension: view, a, b (anchors: {corner}, {edge}, {ref, pad?}, {at: [x, y]} or text like \"top_left\", \"left edge\", \"J1.3\"), direction horizontal|vertical|aligned, offset, precision, units, prefix, suffix. null clears a property."
+          "description": "add / update: the object's properties. All: name, sheet, x, y (page mm), w. board_view: side, preset (assembly, fabrication, drill_map, silkscreen, copper, outline, custom), layers, scale, rotation, label, show_scale, values, mono. detail_view: of (a board view), area [x0, y0, x1, y1] in board mm, scale, side, preset. section_view: of, axis x|y, at (board mm), scale, exaggerate. drill_table: title, units, symbols. layer_stack: title, columns, graphic. cavity_table: title, columns (cavity, layers, opens, depth, room, dielectric, area, parts). bom_table: title, side all|top|bottom, columns, start_row and max_rows (a long list split over several tables). notes: title, lines [..], numbered, size. text: text, size, bold. dimension: view, a, b (anchors: {corner}, {edge}, {ref, pad?}, {at: [x, y]} or text like \"top_left\", \"left edge\", \"J1.3\"), direction horizontal|vertical|aligned, offset, precision, units, prefix, suffix. null clears a property. Mechanical objects (list gives every property and its default): model_view: model, orientation (front, back, top, bottom, left, right, iso, dimetric, trimetric, or custom with frame {x, y, z}), scale, hidden, tangent, explode, crop. projected_view: of, direction (up, down, left, right). model_section: of, a, b (the cut line in the parent view's mm), letter, hatch. model_detail: of, center, radius, scale, letter. aux_view: of, edge. model_dim: view, kind (linear, aligned, angular, radius, diameter), a, b (attach: {edge}, {face}, {vertex}, {box: \"top_left\"} or {point: [u, v]}), direction, offset, tol ({type: sym | dev | limits | fit, plus, minus, fit}), prefix, suffix, text. hole_callout, center_mark: view, at. model_bom, hole_table, revision_table, cut_list, bend_table: x, y, w."
         },
         "objects": {
           "type": "array",
@@ -450,6 +471,55 @@
         "dry_run": {
           "type": "boolean",
           "description": "add / update / remove / add_sheet: say what the drawing would be, without changing it."
+        },
+        "model": {
+          "type": "string",
+          "description": "create / standard_views / add: the part studio (.jpart) or assembly (.jasm) the drawing shows: its path or name."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "pdf",
+            "svg",
+            "dxf"
+          ],
+          "description": "export: the file format (default pdf; svg and dxf give one file per sheet)."
+        },
+        "projection": {
+          "type": "string",
+          "enum": [
+            "third",
+            "first"
+          ],
+          "description": "create / standard_views: third angle (default) or first angle projection."
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "create / standard_views: draw hidden lines in the views; view_geometry: list hidden edges too."
+        },
+        "dimensions": {
+          "type": "boolean",
+          "description": "create / standard_views: add the overall dimensions (default true)."
+        },
+        "iso": {
+          "type": "boolean",
+          "description": "create / standard_views: add the isometric view (default true)."
+        },
+        "bom": {
+          "type": "boolean",
+          "description": "create / standard_views: for an assembly, add the parts list and balloons (default true)."
+        },
+        "scale": {
+          "type": "number",
+          "description": "create / standard_views: the views' scale (default: the largest standard scale that fits the sheet)."
+        },
+        "view": {
+          "type": "string",
+          "description": "view_geometry: the view's id or name."
+        },
+        "limit": {
+          "type": "number",
+          "description": "view_geometry: how many edges to list at most."
         }
       },
       "required": [
@@ -1209,9 +1279,9 @@
   },
   {
     "name": "simulate_power",
-    "title": "Simulate power integrity and the board's temperature (DC drop, AC impedance, thermal map, 3D thermal)",
+    "title": "Simulate power integrity and the board's temperature (DC drop, AC impedance, thermal map, 3D thermal, point analysis)",
     "write": false,
-    "description": "Solves the DC resistance network of a supply net's copper (pours, tracks, pads and via barrels on every layer, from the stackup's copper thickness) for the voltage drop from its source to every load and the current density in the copper, and answers the voltage at each load pin, the worst drop against the allowed percentage, the densest current (A/mm2 and A per mm of width), each narrow track's and via's current against IPC-2221 for the allowed temperature rise, copper islands of the net with nothing feeding them, the power lost, and a heat map of the drop (or the density) on one layer. The source is the regulator's output pin (else the connector the supply comes in on) and the current is shared by the load pins unless loads says what each part or pin draws. With no net, every supply net is solved with the defaults and the one with the largest drop is drawn. Reads the zone fills, so fill the zones first. With mode ac it answers the AC impedance of the net's power delivery network instead, against a target, with decoupling capacitor suggestions and an impedance plot. With mode thermal it answers the board's steady temperature instead: a thermal map of every copper layer through the stackup (every net's copper spreading the heat, the laminate and via barrels joining the layers, convection and radiation to the air from both faces), heated by the parts' power (powers, else a part's Power field, else a linear regulator's (Vin - Vout) I) and the Joule heat of the rails' copper (rails: the DC drop solve, I squared R cell by cell), coupled both ways with the drop (copper's resistance follows its temperature, so each rail's drop is given cold and hot). It answers each part's temperature against its limit (limits, else its Max Temp field, else 85 C for a chip and 125 C for a passive; with theta_jb the junction's), the hotspots and what is near them, the heat balance and a heat map. With mode thermal3d it solves the board and its parts in 3D instead (the shared C++ engine the desktop and web dialogs run): every copper layer as a slab of its own thickness, the laminate and via barrels, and each part as a body (Height field, 3D model or class) with its package inside (die, paddle or lead frame or substrate, mould, leads, solder joints, the air under it); heat into the dies; convection (natural, or airflow_ms along airflow_dir, board flat or standing) and radiation from every free face, or heatsinks, a cold plate, clamps and insulated faces. It answers each part's junction, case and board temperature, its theta_ja, theta_jc and theta_jb and how much of its heat goes into the board, the coupling between parts in K/W (T = offset_c + k_per_w x W, for what-if powers), the board's hottest copper, the heat balance, and with sweep, section or profile those too. Inputs left out are worked out from the design (auto, default on): each part's power from its Power field, else its datasheet's supply current (the datasheet is fetched and read) at the rail it sits on, else a typical figure for what it is; regulators' loss from input, output (feedback divider) and efficiency; LED, termination and fuse losses; and each rail's source, loads and current walked up through the regulators. The answer's auto_filled says what was filled and which datasheets were read; mode inputs shows them without solving.",
+    "description": "Solves the DC resistance network of a supply net's copper (pours, tracks, pads and via barrels on every layer, from the stackup's copper thickness) for the voltage drop from its source to every load and the current density in the copper, and answers the voltage at each load pin, the worst drop against the allowed percentage, the densest current (A/mm2 and A per mm of width), each narrow track's and via's current against IPC-2221 for the allowed temperature rise, copper islands of the net with nothing feeding them, the power lost, and a heat map of the drop (or the density) on one layer. The source is the regulator's output pin (else the connector the supply comes in on) and the current is shared by the load pins unless loads says what each part or pin draws. With no net, every supply net is solved with the defaults and the one with the largest drop is drawn. Reads the zone fills, so fill the zones first. With mode ac it answers the AC impedance of the net's power delivery network instead, against a target, with decoupling capacitor suggestions and an impedance plot. With mode thermal it answers the board's steady temperature instead: a thermal map of every copper layer through the stackup (every net's copper spreading the heat, the laminate and via barrels joining the layers, convection and radiation to the air from both faces), heated by the parts' power (powers, else a part's Power field, else a linear regulator's (Vin - Vout) I) and the Joule heat of the rails' copper (rails: the DC drop solve, I squared R cell by cell), coupled both ways with the drop (copper's resistance follows its temperature, so each rail's drop is given cold and hot). It answers each part's temperature against its limit (limits, else its Max Temp field, else 85 C for a chip and 125 C for a passive; with theta_jb the junction's), the hotspots and what is near them, the heat balance and a heat map. With mode thermal3d it solves the board and its parts in 3D instead (the shared C++ engine the desktop and web dialogs run): every copper layer as a slab of its own thickness, the laminate and via barrels, and each part as a body (Height field, 3D model or class) with its package inside (die, paddle or lead frame or substrate, mould, leads, solder joints, the air under it); heat into the dies; convection (natural, or airflow_ms along airflow_dir, board flat or standing) and radiation from every free face, or heatsinks, a cold plate, clamps and insulated faces. It answers each part's junction, case and board temperature, its theta_ja, theta_jc and theta_jb and how much of its heat goes into the board, the coupling between parts in K/W (T = offset_c + k_per_w x W, for what-if powers), the board's hottest copper, the heat balance, and with sweep, section or profile those too. Inputs left out are worked out from the design (auto, default on): each part's power from its Power field, else its datasheet's supply current (the datasheet is fetched and read) at the rail it sits on, else a typical figure for what it is; regulators' loss from input, output (feedback divider) and efficiency; LED, termination and fuse losses; and each rail's source, loads and current walked up through the regulators. The answer's auto_filled says what was filled and which datasheets were read; mode inputs shows them without solving. With mode point it analyses one point of the board (x, y in mm, layer) through the stackup, as Analyze Point in the board editor does: the stackup and line impedance there, the DC voltage, drop, current and density, the copper temperature, the signal path to the point, and a profile of V, I, T and Z0 along the net, each number marked computed, stackup, datasheet, typical, assumed or given.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1224,16 +1294,20 @@
         "source": { "description": "The pads that hold the voltage: a pad U2.5 or a part U2, or a list (default: the regulator's output).", "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] },
         "volts": { "type": "number", "description": "The net's voltage (default: from its name)." },
         "loads": { "type": "object", "additionalProperties": { "type": "number" }, "description": "What each part (U1) or pin (U1.12) draws, A." },
-        "current": { "type": "number", "description": "Total current when loads is not given, A, shared by the load pins (default 1)." },
+        "current": { "type": "number", "description": "Total current when loads is not given, A, shared by the load pins (default 1). mode point: the current through the copper at the point (default: worked out from the loads)." },
         "max_drop_pct": { "type": "number", "description": "Drop allowed, % of the voltage (default 3)." },
         "rise_c": { "type": "number", "description": "Temperature rise allowed in a track or via, K (IPC-2221; default 10)." },
         "temp_c": { "type": "number", "description": "Copper temperature, C (default 25)." },
         "plating": { "type": "number", "description": "Via plating thickness, mm (default 0.025)." },
         "cell": { "type": "number", "description": "Solver cell size, mm (default: chosen for the board)." },
         "map": { "type": "string", "enum": ["drop", "density"], "description": "What the picture shows (default drop)." },
-        "layer": { "type": "string", "description": "The layer the picture shows (default: where the current is densest; mode thermal: the hottest layer)." },
+        "layer": { "type": "string", "description": "The layer the picture shows (default: where the current is densest; mode thermal: the hottest layer). mode point: the copper layer of the point (default: the topmost visible copper with an item under it)." },
         "plot": { "type": "boolean", "description": "false leaves the picture out." },
-        "mode": { "type": "string", "enum": ["dc", "ac", "thermal", "thermal3d", "inputs"], "description": "dc (default): the voltage drop. thermal: the board's temperature map from the parts' power and the rails' copper heat, coupled with the DC drop (powers, rails, ambient_c, airflow_ms, limits, theta_jb, board_max_c, couple). ac: the impedance of the net's power delivery network at its load from 10 kHz to 1 GHz (regulator, every decoupling capacitor with its ESR, ESL, mounting and plane spreading inductance, and the plane pair's capacitance) against the target, the anti-resonances, and the standard capacitors that would bring it under the target (suggestions). thermal3d: the board and its parts solved in 3D (junction, case and board temperature per part, thermal resistances, coupling). inputs: no solve, only the numbers the other modes would be given: each part's power and where it came from (datasheet page, Power field, regulator loss, LED or termination current, estimate), each rail's voltage, source, loads and current, and the datasheets read." },
+        "x": { "type": "number", "description": "mode point: the point's X on the board, mm." },
+        "y": { "type": "number", "description": "mode point: the point's Y on the board, mm (Y down)." },
+        "item": { "type": "string", "description": "mode point: the uuid of the track, arc, via, pad or zone the point is on (default: the copper under the point on layer, else the topmost visible copper)." },
+        "analyses": { "type": "array", "items": { "type": "string", "enum": ["dc", "states", "thermal", "si"] }, "description": "mode point: which analyses to run (default: every one that applies to the net)." },
+        "mode": { "type": "string", "enum": ["dc", "ac", "thermal", "thermal3d", "inputs", "point"], "description": "dc (default): the voltage drop. thermal: the board's temperature map from the parts' power and the rails' copper heat, coupled with the DC drop (powers, rails, ambient_c, airflow_ms, limits, theta_jb, board_max_c, couple). ac: the impedance of the net's power delivery network at its load from 10 kHz to 1 GHz (regulator, every decoupling capacitor with its ESR, ESL, mounting and plane spreading inductance, and the plane pair's capacitance) against the target, the anti-resonances, and the standard capacitors that would bring it under the target (suggestions). thermal3d: the board and its parts solved in 3D (junction, case and board temperature per part, thermal resistances, coupling). inputs: no solve, only the numbers the other modes would be given: each part's power and where it came from (datasheet page, Power field, regulator loss, LED or termination current, estimate), each rail's voltage, source, loads and current, and the datasheets read. point: one point of the board (x, y, layer) analysed through the stackup: the item and net there, copper thickness, reference plane and height, Er, line type, Z0, Zdiff, delay, R, L and C per mm, the DC voltage, drop and current there with the current density against the IPC-2152 limit, the copper temperature, on a signal net the driver, receivers, length and flight time to the point, a profile of V, I, T and Z0 along the net from the source through the point, and values: the display rows with where each number came from (estimated ones marked)." },
         "target_ohm": { "type": "number", "description": "mode ac: the impedance allowed, ohm (default volts x ripple_pct / transient_a)." },
         "ripple_pct": { "type": "number", "description": "mode ac: ripple allowed, % of the voltage (default 5)." },
         "transient_a": { "type": "number", "description": "mode ac: the load's current step, A (default 1)." },
@@ -1267,7 +1341,7 @@
         "sources": {"type": "array", "items": {"type": "object", "properties": {"layer": {"type": "string"}, "x0": {"type": "number"}, "y0": {"type": "number"}, "x1": {"type": "number"}, "y1": {"type": "number"}, "watts": {"type": "number"}}, "required": ["layer", "x0", "y0", "x1", "y1", "watts"]}, "description": "thermal3d: heat put into a box of a copper layer."},
         "coupling": {"type": "boolean", "description": "thermal3d: answer the coupling matrix and each part's thermal resistances (default true)."},
         "section": {"type": "object", "properties": {"axis": {"type": "string", "enum": ["x", "y"]}, "at": {"type": "number"}}, "required": ["at"], "description": "thermal3d: the temperatures of a plane through the board and parts."},
-        "profile": {"type": "object", "properties": {"layer": {"type": "string"}, "x0": {"type": "number"}, "y0": {"type": "number"}, "x1": {"type": "number"}, "y1": {"type": "number"}}, "required": ["x0", "y0", "x1", "y1"], "description": "thermal3d: temperatures along a line on a copper layer."},
+        "profile": {"anyOf": [{"type": "object", "properties": {"layer": {"type": "string"}, "x0": {"type": "number"}, "y0": {"type": "number"}, "x1": {"type": "number"}, "y1": {"type": "number"}}, "required": ["x0", "y0", "x1", "y1"]}, {"type": "boolean"}], "description": "thermal3d: temperatures along a line on a copper layer. point: false leaves out the profile along the net (default true)."},
         "sweep": {"type": "object", "properties": {"param": {"type": "string", "enum": ["ambient_c", "airflow_ms", "power_scale"]}, "values": {"type": "array", "items": {"type": "number"}}}, "required": ["param", "values"], "description": "thermal3d: solve again for each value (1 to 16) and answer each part's junction and the board's maximum."}
       },
       "required": ["project"],
@@ -2665,7 +2739,8 @@
         "format": { "type": "string", "enum": ["plan", "step", "stl"], "description": "plan (default) answers the plan only; step or stl also writes the case as a file." },
         "options": { "type": "object", "description": "Any of, in mm: wall (2), floor (2, also the lid's top), gap (0.5, board edge to wall), top_clearance (2, above the tallest part), bottom_clearance (1), min_standoff (3), lip (true), lip_height (2), lip_clearance (0.2), screw (\"auto\" from the hole, or M2, M2.5, M3, M4), lid_screws (true: lid posts with through holes), openings (true), opening_clearance (0.5), edge_reach (1: how close to the edge a part must be for an opening), vents (false: slots in the lid), vent_width (2), vent_pitch (4), skip (references whose opening is left out)." },
         "recipe": { "type": "boolean", "description": "Also return the solids as the recipe both apps build: bodies, each a list of prisms and cylinders added or cut in order." },
-        "part_studio": { "type": "boolean", "description": "Add the case to the project as a part studio (Enclosure/<board>-enclosure.jpart) for Mechanical CAD and the cad_ tools." }
+        "part_studio": { "type": "boolean", "description": "Put the case in the project as a part studio (Enclosure/<board>-enclosure.jpart) for Mechanical CAD and the cad_ tools. There is one per board: a second call replaces the enclosure in it with the new plan instead of adding another. The part studio holds the board, the enclosure and a Board fit check; the enclosure follows the board (it is planned again when the outline, mounting holes or parts change), and the answer says whether the parts fit (board_fit). Updating an existing one leaves a change_id for undo_changes." },
+        "name": { "type": "string", "description": "With part_studio: the part studio's name (Enclosure/<name>.jpart) instead of the board's, to keep a second enclosure beside the first. The part studio of that name is updated when there is one." }
       },
       "required": ["project"],
       "additionalProperties": false

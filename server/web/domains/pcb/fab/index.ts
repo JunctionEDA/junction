@@ -442,8 +442,8 @@ const drawingDoc = (d: ItemDoc | string): ItemDoc => (typeof d === "string" ? pa
 /** The pages of a drawing document (web/domains/pcb/drawing), drawn from the board of the context. */
 export function drawing(ctx: FabContext, d: ItemDoc | string, o: DrawingRenderOptions = {}) { return renderDrawing(drawingDoc(d), modelOf(ctx), drawingInfo(ctx), o); }
 /** A drawing document as a PDF. */
-export function drawingPdf(ctx: FabContext, d: ItemDoc | string): Uint8Array {
-  const dd = drawingDoc(d); const r = renderDrawing(dd, modelOf(ctx), drawingInfo(ctx));
+export function drawingPdf(ctx: FabContext, d: ItemDoc | string, o: DrawingRenderOptions = {}): Uint8Array {
+  const dd = drawingDoc(d); const r = renderDrawing(dd, modelOf(ctx), drawingInfo(ctx), o);
   const set = dd.items.get("drawing") as { title?: string } | undefined;
   return writePdf({ pages: r.pages, creator: "PCBNEW", title: (set && set.title) || `${projectNameOf(ctx)} drawing`, subject: "Fabrication and assembly drawing", date: ctx.date || new Date() });
 }

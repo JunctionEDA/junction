@@ -128,7 +128,7 @@ test("File > Save (Save version…): the open board is synchronized in place, th
   // the editor's Save command and the History drawers run it
   assert.ok(/saveProjectWithBoards\(\{ openBoard: openBoard\(\)/.test(src("editor", "versions.ts")));
   assert.ok(/if \(host\.beforeSave\) await host\.beforeSave\(\); const r = await api\.saveVersion/.test(src("platform", "history", "HistoryDrawer.tsx")));
-  for (const f of [["domains", "mechanical", "history", "index.tsx"], ["domains", "assembly", "tools", "history.tsx"]]) assert.ok(/beforeSave: async \(\) => synchronizeProjectBoards\(await projectDocRefs\(/.test(src(...f)), f.join("/"));
+  for (const f of [["domains", "mechanical", "history", "index.tsx"], ["domains", "assembly", "history", "index.tsx"]]) assert.ok(/beforeSave: async \(\) => synchronizeProjectBoards\(await projectDocRefs\(/.test(src(...f)), f.join("/"));
 });
 
 test("History drawer (part studio): Save version… with no board open synchronizes every board of the project first", async () => {

@@ -6,12 +6,14 @@
 // top view and a section), lets the person change the numbers and leave openings out, and then:
 //   - Download STEP / STL: the part studio's kernel, headless (mechanical/api.ts KernelClient), builds the plan's
 //     recipe with the board-enclosure feature and writes the files.  Works with Mechanical CAD off too.
-//   - Open as Part Studio (Mechanical CAD on): a .jpart in the project's Enclosure/ folder holding that feature.
+//   - Open as Part Studio (Mechanical CAD on): a .jpart in the project's Enclosure/ folder holding the board, that
+//     feature with this dialog's numbers as its parameters, and a Board fit check.  The case there follows the
+//     board: it is planned again when the outline, a mounting hole or a part changes (mechanical/board/enclosure-follow.ts).
 import { E } from "../state";
 import { state } from "../appstore";
 import { engineAnalysis, engineHasAnalysis, engineUsable } from "../../engine/bridge";
 import { cadEnabled } from "../../../../shared/cad";
-import { KernelClient } from "../../../mechanical/api";
+import { KernelClient, enclosureStudioItems } from "../../../mechanical/api";
 import { allDocs, openDoc, refreshDocs } from "../doc";
 import { download, fileStem } from "../download";
 import { checkField, ensureCss, form, h, lenField, messageBox, openDialog, selectField } from "./ui";
@@ -83,14 +85,15 @@ export async function enclosureFiles(plan: EnclosurePlan, format: "step" | "stl"
   } finally { client.dispose(); }
 }
 
-/** A part studio's text holding the enclosure feature. */
-export function enclosureStudioText(plan: EnclosurePlan, name: string): string {
+/**
+ * A part studio's text holding the enclosure of `board` (a document id): the board itself, the enclosure feature
+ * with the plan's options, which follows the board, and the Board fit check.  Without a board, the plan's copy alone.
+ */
+export function enclosureStudioText(plan: EnclosurePlan, name: string, board: string | null = null): string {
   const sorted = (v: unknown): string => Array.isArray(v) ? "[" + v.map(sorted).join(",") + "]"
     : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
-  const items = [
-    { featureType: "board-enclosure", id: crypto.randomUUID(), name, order: "V", params: { bodies: plan.bodies || [], bottom: plan.z.bottom, top: plan.z.top, printable: false }, type: "feature" },
-    { id: "studio", rollback: null, type: "studio", units: "mm" },
-  ].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const items = [...enclosureStudioItems(plan, board, null, name).map((it) => (it.id === "enclosure" ? { ...it, id: crypto.randomUUID() } : it)),
+    { id: "studio", rollback: null, type: "studio", units: "mm" }].sort((a, b) => (a.id < b.id ? -1 : 1));
   return '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n";
 }
 
@@ -217,7 +220,7 @@ export function openEnclosure(ctx: ToolCtx): void {
     busy = true;
     try {
       const { uploadFile } = await import("../../../../platform/doctabs/api");
-      const made = await uploadFile(pid, "Enclosure", `${stem()}.jpart`, new Blob([enclosureStudioText(plan, "Enclosure from board")], { type: "application/json" }));
+      const made = await uploadFile(pid, "Enclosure", `${stem()}.jpart`, new Blob([enclosureStudioText(plan, "Enclosure from board", state.docId || null)], { type: "application/json" }));
       await refreshDocs();
       const d = allDocs().find((x) => x.docId === made.docId); if (d) await openDoc(d);
     } catch (e) { messageBox("Enclosure from Board", e instanceof Error ? e.message : String(e)); }

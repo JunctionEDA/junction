@@ -111,6 +111,8 @@ export interface MateReport {
   /** the largest residual left, in millimetres */
   residual: number;
   message?: string;
+  /** a conflict: the ids of the mates before it that it cannot hold together with (the fewest that explain it) */
+  against?: string[];
   /** the mate's values as solved: millimetres or degrees */
   values: { [key: string]: number };
 }

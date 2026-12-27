@@ -426,7 +426,8 @@ try {
   await settledSketch();
   d = await data();
   let used = Object.values(d.entities).find((e) => e.type === 'line' && e.from);
-  check('Use draws an edge of the plate in the sketch, pinned', !!used && near(d.entities[used.a].y, 50) && near(d.entities[used.b].y, 50) && near(Math.abs(d.entities[used.a].x - d.entities[used.b].x), 100) && (await sk()).cons.fix === 1, JSON.stringify(used));
+  // Use projects the edge: it follows the model and the solver holds it, with no fix constraint (sketch/refs.ts)
+  check('Use draws an edge of the plate in the sketch, held where the model has it', !!used && near(d.entities[used.a].y, 50) && near(d.entities[used.b].y, 50) && near(Math.abs(d.entities[used.a].x - d.entities[used.b].x), 100) && (used.projected === true || (await sk()).cons.fix === 1), JSON.stringify(used));
   await key('Escape');
 
   // ---- box selection and delete
@@ -437,11 +438,12 @@ try {
   check('Delete removes the selection and the constraints on it', (await sk()).entities === n0 - 5 && !(await sk()).cons.angle, `${n0} → ${(await sk()).entities}`);
 
   // ---- sizes typed while drawing a rectangle; a rectangle about its centre
+  const distBefore = (await sk()).cons.distance || 0;
   await key('r'); await click(64, -56); await move(78, -48);
   await type('40'); await key('Tab'); await type('20');
   await shot('21-rectangle-typed-size');
   await key('Enter'); await settledSketch();
-  check('width, Tab, height typed while drawing: a 40 × 20 rectangle with both dimensions', await hasPoint(104, -36) && (await sk()).cons.distance === 3, JSON.stringify((await sk()).cons));
+  check('width, Tab, height typed while drawing: a 40 × 20 rectangle with both dimensions', await hasPoint(104, -36) && (await sk()).cons.distance === distBefore + 2, JSON.stringify((await sk()).cons));
   await tool('Centre rectangle'); await click(90, -20); await click(100, -14); await settledSketch(); await key('Escape'); await key('Escape'); await key('Escape');
   check('Esc puts the tool down and clears the selection, and never leaves the sketch', !!(await sk()) && (await sk()).tool === 'select');
   check('a centre rectangle: its centre is held at the middle of a construction diagonal', await hasPoint(80, -26) && await hasPoint(100, -14) && (await sk()).cons.midpoint === 1);

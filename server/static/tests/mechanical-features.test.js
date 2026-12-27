@@ -474,4 +474,224 @@ test("an enclosure: box, shell, fillets, bosses with holes; edit the box and eve
   assert.ok(names(engine).includes("holes:b4c:wall"));
   engine.dispose();
 });
+
+// ---------------------------------------------------------------- fixes from the audit of the solid features
+const datum = (f) => ({ kind: "datum", feature: f });
+const offsetPlane = (id, distance) => feat("plane", id, { method: "offset", ref: { kind: "plane", plane: "top" }, distance });
+const valid = (k, s) => new k.oc.BRepCheck_Analyzer(s, true, false).IsValid();
+const bodyOf = (engine, id) => engine.state.bodies.find((b) => b.id === id);
+const area = (k, face) => { const g = new k.oc.GProp_GProps(); try { k.oc.BRepGProp.SurfaceProperties(face, g, false, false); return g.Mass(); } finally { g.delete(); } };
+
+test("extrude: up to next stops at any body in the way, and Add joins only the bodies of the merge scope", async () => {
+  // two plates 18 apart, a post drawn on the lower one's top
+  const doc = [sketch("a", rect(0, 0, 40, 40, "r")), extrude("p1", "a", { depth: 2 }),
+    offsetPlane("pl", 20), sketch("b", rect(0, 0, 40, 40, "q"), datum("pl")), extrude("p2", "b", { depth: 2 }),
+    sketch("c", circle(20, 20, 3, "c"), onFace("p1", "p1:end:ra"))];
+  const PLATE = 40 * 40 * 2, POST = Math.PI * 9 * 18;
+  const post = (targets) => extrude("post", "c", { endType: "upToNext", operation: "add", targets });
+  // scoped to the plate it stands on: it still stops at the other plate, and joins only its own
+  let { k, engine, r } = await run([...doc, post(["p1"])]);
+  okAll(r);
+  assert.equal(engine.state.bodies.length, 2);
+  near(k.volume(bodyOf(engine, "p1").shape), PLATE + POST, 1e-6);
+  near(k.volume(bodyOf(engine, "p2").shape), PLATE, 1e-9);
+  assert.ok(bodyOf(engine, "p1").topo.faces.some((f) => f.name === "post:end:c"), "the stopping face is the end cap");
+  unique(engine);
+  engine.dispose();
+  // scoped to the plate it reaches
+  ({ k, engine, r } = await run([...doc, post(["p2"])]));
+  okAll(r);
+  near(k.volume(bodyOf(engine, "p1").shape), PLATE, 1e-9);
+  near(k.volume(bodyOf(engine, "p2").shape), PLATE + POST, 1e-6);
+  engine.dispose();
+  // an empty scope is every body: both plates and the post become one
+  ({ k, engine, r } = await run([...doc, post([])]));
+  okAll(r);
+  assert.equal(engine.state.bodies.length, 1);
+  near(vol(k, engine), 2 * PLATE + POST, 1e-6);
+  engine.dispose();
+});
+
+test("extrude: a draft tapers away from the sketch on both sides (symmetric, second direction); the field and the check agree on 89°", async () => {
+  const t = Math.tan((5 * Math.PI) / 180);
+  const frustum = (a, h) => { const b = a - 2 * t * h; return (h / 3) * (a * a + a * b + b * b); };
+  const sq = sketch("s1", rect(0, 0, 20, 20, "r"));
+  let { k, engine, r } = await run([sq, extrude("e1", "s1", { depth: 20, endType: "symmetric", draft: true, draftAngle: 5 })]);
+  okAll(r);
+  near(vol(k, engine), 2 * frustum(20, 10), 1e-6);
+  // widest at the sketch: nothing sticks out past the 20 × 20 outline, and both caps are the small ones
+  const bb = r.bodies[0].mesh.bbox;
+  assert.ok(bb[0] > -1e-6 && bb[1] > -1e-6 && bb[3] < 20 + 1e-6 && bb[4] < 20 + 1e-6, `bbox ${bb}`);
+  near(bb[2], -10, 1e-6); near(bb[5], 10, 1e-6);
+  const small = (20 - 2 * t * 10) ** 2;
+  for (const cap of ["e1:start:ra", "e1:end:ra"]) near(area(k, engine.state.bodies[0].topo.faces.find((f) => f.name === cap).shape), small, 1e-6);
+  assert.ok(valid(k, engine.state.bodies[0].shape));
+  unique(engine);
+  engine.dispose();
+
+  ({ k, engine, r } = await run([sq, extrude("e1", "s1", { depth: 10, second: true, secondType: "blind", secondDepth: 4, draft: true, draftAngle: 5 })]));
+  okAll(r);
+  near(vol(k, engine), frustum(20, 10) + frustum(20, 4), 1e-6);
+  near(area(k, engine.state.bodies[0].topo.faces.find((f) => f.name === "e1:start:ra").shape), (20 - 2 * t * 4) ** 2, 1e-6);
+  near(r.bodies[0].mesh.bbox[2], -4, 1e-6);
+  engine.dispose();
+
+  // a negative angle widens both halves
+  ({ k, engine, r } = await run([sq, extrude("e1", "s1", { depth: 20, endType: "symmetric", draft: true, draftAngle: -5 })]));
+  okAll(r);
+  const wide = (a, h) => { const b = a + 2 * t * h; return (h / 3) * (a * a + a * b + b * b); };
+  near(vol(k, engine), 2 * wide(20, 10), 1e-6);
+  engine.dispose();
+
+  const field = K.FEATURES.find((f) => f.type === "extrude").schema.find((f) => f.key === "draftAngle");
+  assert.deepEqual([field.min, field.max], [-89, 89]);
+  ({ engine, r } = await run([sq, extrude("e1", "s1", { depth: 1, draft: true, draftAngle: 89.5 })]));
+  assert.equal(r.features[1].status, "error");
+  assert.match(r.features[1].message, /between 0° and 89°/);
+  engine.dispose();
+  ({ k, engine, r } = await run([sq, extrude("e1", "s1", { depth: 1, draft: true, draftAngle: 60 })]));
+  okAll(r);
+  const t60 = Math.tan(Math.PI / 3), b60 = 20 - 2 * t60;
+  near(vol(k, engine), (1 / 3) * (400 + 20 * b60 + b60 * b60), 1e-6);
+  engine.dispose();
+});
+
+test("sweep: a path with a sharp corner is swept round it, mitred or rounded; a closed path with corners makes a frame", async () => {
+  // the profile stands at the start of an L: 30 along x, then 30 along -y
+  const path = sketch("pa", { a: { type: "point", x: 0, y: -50 }, b: { type: "point", x: 30, y: -50 }, c: { type: "point", x: 30, y: -80 }, l1: { type: "line", a: "a", b: "b" }, l2: { type: "line", a: "b", b: "c" } });
+  const doc = (corners) => [sketch("sp", circle(-50, 0, 2, "c"), { kind: "plane", plane: "right" }), path,
+    feat("sweep", "sw", { profile: { sketch: "sp", regions: null }, path: [{ kind: "sketch", feature: "pa", entity: "l1" }], corners, operation: "new", targets: [] })];
+  const A = Math.PI * 4;
+  let { k, engine, r } = await run(doc("sharp"));
+  okAll(r);
+  near(vol(k, engine), A * 60, 1e-6);   // a mitred round bar has the volume of its centre line
+  assert.ok(valid(k, engine.state.bodies[0].shape));
+  assert.deepEqual(r.bodies[0].mesh.bbox.map((v) => Math.round(v * 1e3) / 1e3), [0, -80, -2, 32, -48, 2]);
+  let n = names(engine);
+  for (const x of ["sw:start:c", "sw:end:c", "sw:side:c", "sw:side:c~2"]) assert.ok(n.includes(x), `${x} in ${n.join(", ")}`);
+  const sharpFaces = n.length;
+  engine.dispose();
+  // round corners: the outside of the bend is turned about the corner, so a little less than the mitre, and more faces
+  ({ k, engine, r } = await run(doc("round")));
+  okAll(r);
+  const round = vol(k, engine);
+  assert.ok(round < A * 60 - 1 && round > A * 60 - 4, `round: ${round}`);
+  assert.ok(valid(k, engine.state.bodies[0].shape));
+  assert.ok(names(engine).length > sharpFaces, "Corners changes the body");
+  engine.dispose();
+
+  // a closed path: the four edges round a block's top, joined into one curve; the profile half way along an edge
+  const E = (c) => ({ kind: "edge", body: "e", name: `edge(${["e:end:p" + "a", "e:side:p" + c].sort().join("|")})` });
+  const frame = (prof, corners) => [sketch("s", rect(-20, -10, 20, 10, "p")), extrude("e", "s"),
+    feat("composite-curve", "cc", { curves: ["a", "b", "c", "d"].map(E) }),
+    sketch("sp", prof, { kind: "plane", plane: "front" }),
+    feat("sweep", "sw", { profile: { sketch: "sp", regions: null }, path: [datum("cc")], corners, operation: "new", targets: [] })];
+  for (const [prof, area] of [[circle(20, 10, 2, "c"), A], [rect(18, 8, 22, 12, "q"), 16], [{ ...rect(18, 8, 22, 12, "q"), ...circle(20, 10, 1, "h") }, 16 - Math.PI]]) {
+    ({ k, engine, r } = await run(frame(prof, "sharp")));
+    okAll(r);
+    const b = bodyOf(engine, "sw");
+    near(k.volume(b.shape), area * 120, 1e-6);
+    assert.ok(valid(k, b.shape));
+    assert.deepEqual(r.bodies.find((x) => x.id === "sw").mesh.bbox.map((v) => Math.round(v * 1e3) / 1e3), [-22, -12, 8, 22, 12, 12]);
+    unique(engine);
+    engine.dispose();
+  }
+  ({ k, engine, r } = await run(frame(circle(20, 10, 2, "c"), "round")));
+  okAll(r);
+  const ring = k.volume(bodyOf(engine, "sw").shape);
+  assert.ok(ring < A * 120 - 2 && ring > A * 120 - 15, `round frame: ${ring}`);
+  assert.ok(valid(k, bodyOf(engine, "sw").shape));
+  engine.dispose();
+  // a sketch rectangle as the path (picking one side picks the loop), and a circle with the profile away from its seam
+  ({ k, engine, r } = await run([sketch("s", rect(-20, -10, 20, 10, "p")), sketch("sp", circle(20, 0, 2, "c"), { kind: "plane", plane: "front" }),
+    feat("sweep", "sw", { profile: { sketch: "sp", regions: null }, path: [{ kind: "sketch", feature: "s", entity: "pc" }], corners: "sharp", operation: "new", targets: [] })]));
+  okAll(r);
+  near(vol(k, engine), A * 120, 1e-6);
+  engine.dispose();
+  ({ k, engine, r } = await run([sketch("s", circle(0, 0, 20, "p")), sketch("sp", circle(-20, 0, 2, "c"), { kind: "plane", plane: "front" }),
+    feat("sweep", "sw", { profile: { sketch: "sp", regions: null }, path: [{ kind: "sketch", feature: "s", entity: "p" }], corners: "round", operation: "new", targets: [] })]));
+  okAll(r);
+  near(vol(k, engine), A * 2 * Math.PI * 20, 1e-5);
+  engine.dispose();
+});
+
+test("loft: a square to a circle (different numbers of curves), holes lofted too, a clear message when it cannot be built", async () => {
+  const sq = rect(100, -60, 120, -40, "r"), H = 20;
+  const loft = (o = {}) => feat("loft", "lo", { profiles: ["a", "b"], ruled: false, operation: "new", targets: [], ...o });
+  // a 20 square to a Ø10 circle 20 above: sections pair up by length round the square and by angle round the
+  // circle, so the volume is H/3 (A0 + A1 + M) with M the mixed area of that pairing
+  const M = 50 * Math.SQRT2 + (200 / Math.PI) * (Math.SQRT2 - (Math.PI / 4) * Math.SQRT2) + (200 * Math.SQRT2) / Math.PI;
+  const expected = (H / 3) * (400 + Math.PI * 25 + M);
+  for (const ruled of [false, true]) for (const order of [["a", "b"], ["b", "a"]]) {
+    const { k, engine, r } = await run([sketch("a", sq), offsetPlane("p", H), sketch("b", circle(110, -50, 5, "c"), datum("p")), loft({ ruled, profiles: order })]);
+    okAll(r);
+    near(vol(k, engine), expected, 1e-4);
+    assert.ok(valid(k, engine.state.bodies[0].shape));
+    const n = names(engine);
+    for (const x of ["lo:start", "lo:end", order[0] === "a" ? "lo:side:ra" : "lo:side:c"]) assert.ok(n.includes(x), `${x} in ${n.join(", ")}`);
+    unique(engine);
+    engine.dispose();
+  }
+  // square to square is still exact, with one face a side
+  let { k, engine, r } = await run([sketch("a", sq), offsetPlane("p", H), sketch("b", rect(105, -55, 115, -45, "q"), datum("p")), loft()]);
+  okAll(r);
+  near(vol(k, engine), (H / 3) * (400 + 100 + 200), 1e-6);
+  assert.deepEqual(names(engine), ["lo:end", "lo:side:ra", "lo:side:rb", "lo:side:rc", "lo:side:rd", "lo:start"]);
+  engine.dispose();
+  // a hole in every profile is lofted and cut: a Ø8 hole narrowing to Ø4 is a cone frustum
+  const cone = (Math.PI * H / 3) * (16 + 4 + 8);
+  ({ k, engine, r } = await run([sketch("a", { ...sq, ...circle(110, -50, 4, "h") }), offsetPlane("p", H), sketch("b", { ...rect(105, -55, 115, -45, "q"), ...circle(110, -50, 2, "g") }, datum("p")), loft()]));
+  okAll(r);
+  near(vol(k, engine), (H / 3) * 700 - cone, 1e-5);
+  assert.ok(names(engine).includes("lo:side:h"), names(engine).join(", "));
+  assert.ok(valid(k, engine.state.bodies[0].shape));
+  engine.dispose();
+  // a hole in one profile only cannot be lofted: the loft is solid, and says so
+  ({ k, engine, r } = await run([sketch("a", { ...sq, ...circle(110, -50, 4, "h") }), offsetPlane("p", H), sketch("b", rect(105, -55, 115, -45, "q"), datum("p")), loft()]));
+  assert.equal(r.features[3].status, "warning");
+  assert.match(r.features[3].message, /holes are ignored/);
+  near(vol(k, engine), (H / 3) * 700, 1e-6);
+  engine.dispose();
+  // two profiles on one plane: nothing between them, and the message says that (and only then)
+  ({ engine, r } = await run([sketch("a", sq), sketch("b", circle(110, -50, 5, "c")), loft()]));
+  assert.equal(r.features[2].status, "error");
+  assert.match(r.features[2].message, /same plane/);
+  engine.dispose();
+});
+
+test("hole: only loose points and circle centres are drilled, not the points other curves are built on", async () => {
+  const P = (x, y) => ({ type: "point", x, y });
+  const construction = Object.fromEntries(Object.entries(circle(35, 10, 1, "k")).map(([id, e]) => [id, e.type === "circle" ? { ...e, construction: true } : e]));
+  const ents = {
+    ...circle(5, 5, 1, "h"), lp: P(35, 15),
+    s1: P(10, 5), s2: P(15, 8), s3: P(20, 5), sh: P(12, 9), sp: { type: "spline", points: ["s1", "s2", "s3"], startHandle: "sh" },
+    b1: P(10, 15), b2: P(15, 18), b3: P(20, 15), b4: P(22, 12), bs: { type: "bspline", poles: ["b1", "b2", "b3", "b4"], degree: 3 },
+    ec: P(30, 5), em: P(34, 5), el: { type: "ellipse", center: "ec", major: "em", minor: 2 },
+    c1: P(25, 12), c2: P(27, 16), c3: P(29, 12), co: { type: "conic", start: "c1", apex: "c2", end: "c3", rho: 0.5 },
+    t1: P(2, 12), t2: P(8, 12), tx: { type: "text", a: "t1", b: "t2", text: "Hi" },
+    i1: P(2, 16), i2: P(8, 16), im: { type: "image", a: "i1", b: "i2", src: "" },
+    ...construction,
+  };
+  const { k, engine, r } = await run([sketch("s", rect(0, 0, 40, 20, "p")), extrude("e", "s", { depth: 10 }), sketch("pts", ents, onFace("e", "e:end:pa")),
+    feat("hole", "h", { points: { sketch: "pts", regions: null }, holeType: "simple", standard: "custom", diameter: 2, endType: "through", depth: 10, tipAngle: 118, flip: false, targets: [] })]);
+  assert.equal(r.features[3].status, "ok", JSON.stringify(r.features[3]));
+  near(vol(k, engine), 40 * 20 * 10 - 2 * Math.PI * 10, 1e-6);
+  assert.deepEqual(names(engine).filter((n) => n.startsWith("h:")), ["h:hc:wall", "h:lp:wall"]);
+  engine.dispose();
+});
+
+test("helix: rebuilt again and again it still sweeps to the same spring (its surface and line are released each time)", async () => {
+  const doc = [feat("helix", "hx", { axis: top, radius: 10, pitch: 8, turns: 3, start: 0, left: false }),
+    feat("plane", "pn", { method: "normal", curve: datum("hx"), position: 0 }), sketch("prof", circle(0, 0, 1.5, "c"), datum("pn")),
+    feat("sweep", "sw", { profile: { sketch: "prof", regions: null }, path: [datum("hx")], operation: "new", targets: [] })];
+  const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES);
+  const turn = Math.hypot(2 * Math.PI * 10, 8), expected = Math.PI * 2.25 * 3 * turn;
+  for (let i = 0; i < 4; i++) {
+    doc[0] = feat("helix", "hx", { ...doc[0].params, start: i * 15 });   // an edit, so the helix is built again
+    const r = await engine.regenerate(doc, doc.length);
+    okAll(r);
+    assert.ok(Math.abs(vol(k, engine) - expected) / expected < 0.02, `${vol(k, engine)} vs ${expected}`);
+  }
+  engine.dispose();
+});
 // END

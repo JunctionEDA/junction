@@ -14,26 +14,97 @@
 // (`resolveInputs`), so a model always follows its variables, even when a stored number is stale.  Editing a
 // variable also rewrites the stored numbers that depend on it, in the same change, so the file stays true.
 //
+// A sketch dimension typed as an expression (a constraint's `expr`, sketch/format.ts) follows the variables the
+// same way, with one more step: the document stores a sketch solved, so a dimension that gets another value
+// means the sketch is solved again (`followVariables`).  That needs the sketch solver, which is started with
+// the first sketch that is opened or changed (sketch/solver/load.ts); until it has started a sketch keeps the
+// shape it was stored with.  A sketch that cannot be solved with the new values keeps its shape and its values.
+//
 // Expressions: numbers with optional units (mm, cm, m, in, ft for lengths, all turned into millimetres; deg and
 // rad for angles, turned into degrees), + − × ÷ ^ and brackets, variables by name ("width", or "#width" as
 // Onshape writes them), the constant pi, and
 // sin cos tan (of degrees), asin acos atan atan2 (in degrees), sqrt abs min max floor ceil round.
 import { addedChange, byOrder, newId, orderBetween, removedChange, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
 import type { FeatureInput } from "../kernel/protocol";
-import { isFeature } from "./format";
+import { tryEvaluate as trySketch } from "../sketch/expr";
+import type { SketchConstraint, SketchData } from "../sketch/format";
+import { sketchChange } from "../sketch/model";
+import { startedSolver, type SketchSolver } from "../sketch/solver/solve";
+import { STUDIO_ITEM_ID, isFeature } from "./format";
 
 export const VARIABLE_TYPE = "variable";
 /** The params key that holds the expressions a feature's numbers were typed as. */
 export const EXPR_KEY = "$expr";
 
-export interface VariableItem extends Item { type: "variable"; name: string; expr: string; order: string }
+export interface VariableItem extends Item {
+  type: "variable"; name: string; expr: string; order: string;
+  /** not an item of this document: a variable of the project (document/project-variables.ts), usable in every part studio of it */
+  project?: true;
+  /** a project variable that a variable of the document itself hides (the document's own wins) */
+  shadowed?: true;
+  /** not an item of this document: the value of a configuration input, or a variable the configuration gives another value (document/configurations.ts) */
+  config?: true;
+}
 
 export const isVariable = (i: Item | undefined): i is VariableItem => !!i && i.type === VARIABLE_TYPE && typeof i.name === "string";
 
-export function variablesOf(doc: ItemDoc): VariableItem[] {
+/** The variables that are items of the document itself, in order: what its Variables panel edits. */
+export function localVariablesOf(doc: ItemDoc): VariableItem[] {
   const out: VariableItem[] = [];
   for (const i of doc.items.values()) if (isVariable(i)) out.push(i);
   return byOrder(out);
+}
+
+// ---------------------------------------------------------------- the scope: what an expression of a document may name
+
+/** The item type of a project variable, in the project's own document (project.jproj). */
+export const PROJECT_VARIABLE_TYPE = "project-variable";
+/** The project's variables among the items of its own document, in order, as variables of a scope (`project: true`). */
+export function projectVariablesOf(items: Iterable<Item>): VariableItem[] {
+  const mine: (Item & { order?: string })[] = [];
+  for (const it of items) if (it.type === PROJECT_VARIABLE_TYPE && typeof it.name === "string" && typeof it.expr === "string") mine.push(it as Item & { order?: string });
+  return byOrder(mine).map((it) => ({ id: it.id, type: "variable", name: it.name as string, expr: it.expr as string, order: typeof it.order === "string" ? it.order : "", project: true as const }));
+}
+
+const boundProject = new WeakMap<ItemDoc, readonly VariableItem[]>();
+/**
+ * Say which project variables a document sees, where there is no page to ask (the assistant's host, a test):
+ * `projectVariablesOf(the project document's items)`.  It holds for that document object; null takes it back.
+ */
+export function bindProjectVariables(doc: ItemDoc, vars: readonly VariableItem[] | null): void { if (vars) boundProject.set(doc, vars); else boundProject.delete(doc); }
+
+/** A copy of a document (a plan worked out on the side) sees the project variables its original does. */
+export function inheritScope(from: ItemDoc, to: ItemDoc): void { const v = boundProject.get(from); if (v) boundProject.set(to, v); }
+
+interface ShellLike { getState(): { items: Item[] } }
+let shellItems: Item[] | null = null, shellVars: VariableItem[] = [];
+/** The project variables a document sees: the ones bound to it, else the open project's (window.JunctionShell, platform/doctabs/shell.ts). */
+export function projectVariablesFor(doc: ItemDoc | null | undefined): readonly VariableItem[] {
+  const bound = doc ? boundProject.get(doc) : undefined;
+  if (bound) return bound;
+  const shell = typeof window !== "undefined" ? (window as unknown as { JunctionShell?: ShellLike }).JunctionShell : undefined;
+  if (!shell) return [];
+  const items = shell.getState().items;
+  if (items !== shellItems) { shellItems = items; shellVars = items.length ? projectVariablesOf(items) : []; }
+  return shellVars;
+}
+
+/** How a configuration changes the document's own variables (document/configurations.ts registers itself here). */
+let configure: ((doc: ItemDoc, locals: VariableItem[], configuration: unknown) => VariableItem[]) | null = null;
+export function setVariableConfigurer(fn: typeof configure): void { configure = fn; }
+
+/**
+ * Every variable an expression of the document may name, in order: the project's (`project`; `shadowed` when the
+ * document has one of the same name, which wins), then the document's own as the configuration in view leaves
+ * them (`config` marks what it adds).  `configuration` is a choice to use in place of the one in view.
+ */
+export function variablesOf(doc: ItemDoc, o: { configuration?: unknown } = {}): VariableItem[] {
+  let locals = localVariablesOf(doc);
+  if (configure) locals = configure(doc, locals, o.configuration);
+  const project = projectVariablesFor(doc);
+  if (!project.length) return locals;
+  const names = new Set(locals.map((v) => v.name));
+  return [...project.map((v) => (names.has(v.name) ? { ...v, shadowed: true as const } : v)), ...locals];
 }
 
 // ---------------------------------------------------------------- expressions
@@ -190,6 +261,99 @@ export const UNIT_KEY = "$unit";
 /** How many millimetres (or degrees) one of a unit is; 1 for a unit this does not know. */
 export const unitFactor = (unit: unknown): number => (typeof unit === "string" && unit in UNITS ? UNITS[unit] : 1);
 
+/**
+ * What a sketch dimension typed as text is worth, in millimetres (or degrees for an angle).  As a number field
+ * reads it (document/units.ts `parseField`): a bare number is in the document's unit (`factor` of them to the
+ * millimetre or degree), 1' 6" and 45° are read by the sketcher's reader, anything else is an expression with
+ * variables.  Throws an ExprError a person can read.
+ */
+export function dimensionValue(text: string, angle: boolean, lookup: Lookup = () => undefined, factor = 1): number {
+  const t = String(text).trim().replace(/(\d),(\d)/g, "$1.$2");
+  if (!t) throw new ExprError("Type a value.");
+  if (isPlainNumber(t)) return Math.round(Number(t) * factor * 1e9) / 1e9;
+  const marks = /["'°]/.test(t);
+  const sketch = () => trySketch(t, angle ? "angle" : "length", factor, lookup);
+  if (marks) { const r = sketch(); if (r) return r.value; }
+  try { return valueIn(t, lookup, factor); }
+  catch (e) {
+    // thou, mil and the like: units only the sketcher's reader knows
+    const r = marks ? null : sketch();
+    if (r) return r.value;
+    throw e instanceof ExprError ? e : new ExprError(e instanceof Error ? e.message : String(e));
+  }
+}
+
+const DIMENSIONS = new Set(["distance", "radius", "diameter", "angle"]);
+/**
+ * A driving dimension typed as an expression that names something (a variable): the ones that are evaluated
+ * again.  "3/8 in + 2 mm" names nothing and is worth what it was when it was typed, whatever happens since.
+ */
+const typedDimension = (c: SketchConstraint | undefined): c is SketchConstraint & { expr: string } => !!c && DIMENSIONS.has(c.type) && c.driving !== false && typeof c.expr === "string" && namesIn(c.expr).length > 0;
+
+/** What a bare number is worth in a document: millimetres to its length unit, degrees to its angle unit. */
+export interface Factors { length: number; angle: number }
+/** The factors of a part studio document (document/units.ts reads the same two keys of the studio item). */
+export function factorsOf(doc: ItemDoc | null | undefined): Factors {
+  const s = doc ? (doc.items.get(STUDIO_ITEM_ID) as { units?: unknown; angleUnits?: unknown } | undefined) : undefined;
+  return { length: s && s.units !== "deg" && s.units !== "rad" ? unitFactor(s.units) : 1, angle: s && (s.angleUnits === "deg" || s.angleUnits === "rad") ? unitFactor(s.angleUnits) : 1 };
+}
+
+/**
+ * The sketch with every dimension that was typed as an expression with variables given the value it has now.  The
+ * same object when no value changes.  An expression that has no value (a variable that was deleted), or a value
+ * a dimension cannot have, keeps the number it had.  The entities are not touched: see `followVariables`.
+ */
+export function dimensionValues(data: SketchData, lookup: Lookup, factors: Factors = { length: 1, angle: 1 }): SketchData {
+  let constraints: SketchData["constraints"] | null = null;
+  for (const id of Object.keys(data.constraints || {})) {
+    const c = data.constraints[id];
+    if (!typedDimension(c)) continue;
+    const angle = c.type === "angle";
+    let v: number;
+    try { v = dimensionValue(c.expr, angle, lookup, angle ? factors.angle : factors.length); } catch (e) { continue; }
+    if (!Number.isFinite(v) || v < 0 || (!angle && v === 0 && c.type !== "distance")) continue;
+    if (typeof c.value === "number" && Math.abs(v - c.value) <= 1e-9) continue;
+    constraints = constraints || { ...data.constraints };
+    constraints[id] = { ...c, value: v };
+  }
+  return constraints ? { ...data, constraints } : data;
+}
+
+export interface Followed {
+  /** the sketch to use: solved with the new values, or as it was */
+  data: SketchData;
+  /**
+   * "same": no dimension has another value.  "solved": some have, and the sketch was solved with them.
+   * "failed": the sketch cannot be solved with them, and is as it was.  "waiting": there is no solver yet.
+   */
+  state: "same" | "solved" | "failed" | "waiting";
+  /** when it failed: the constraints that cannot all hold (may be none) */
+  conflicting: string[];
+}
+
+/** A sketch brought up to date with the variables: its typed dimensions evaluated again, and solved. */
+export function followVariables(data: SketchData, lookup: Lookup, factors: Factors, solver: SketchSolver | null | undefined): Followed {
+  const next = dimensionValues(data, lookup, factors);
+  if (next === data) return { data, state: "same", conflicting: [] };
+  if (!solver) return { data, state: "waiting", conflicting: [] };
+  let r;
+  try { r = solver.solve(next); } catch (e) { return { data, state: "failed", conflicting: [] }; }
+  return r.ok ? { data: r.data, state: "solved", conflicting: [] } : { data, state: "failed", conflicting: r.conflicting };
+}
+
+const sketchIn = (params: JsonObject | undefined): SketchData | null => {
+  const s = params && (params.sketch as unknown as SketchData | undefined);
+  return s && typeof s === "object" && !Array.isArray(s) && s.constraints && typeof s.constraints === "object" && s.entities && typeof s.entities === "object" ? s : null;
+};
+/** True when a sketch has a dimension that follows variables. */
+const hasTyped = (s: SketchData): boolean => Object.keys(s.constraints).some((id) => typedDimension(s.constraints[id]));
+
+/** True when some sketch of the document has a dimension that follows variables (so changing one needs the solver). */
+export function sketchesFollow(doc: ItemDoc): boolean {
+  for (const item of doc.items.values()) { if (!isFeature(item) || item.featureType !== "sketch") continue; const s = sketchIn(item.params); if (s && hasTyped(s)) return true; }
+  return false;
+}
+
 export interface VariableValues {
   values: Map<string, number>;
   /** which variables carry a unit (a length or an angle); the others are plain numbers */
@@ -200,24 +364,35 @@ export interface VariableValues {
 
 /** Every variable's value.  A variable may use any other; a cycle is an error on each variable in it. */
 export function variableValues(vars: readonly VariableItem[]): VariableValues {
-  const byName = new Map<string, VariableItem>();
   const errors = new Map<string, string>();
-  for (const v of vars) { if (byName.has(v.name)) errors.set(v.id, `There is already a variable called “${v.name}”.`); else byName.set(v.name, v); }
-  const values = new Map<string, number>();
-  const dims = new Map<string, 0 | 1>();
-  const visiting = new Set<string>();
-  const value = (name: string): Dimensioned | undefined => {
-    if (values.has(name)) return { v: values.get(name)!, dim: dims.get(name) || 0 };
-    const v = byName.get(name);
-    if (!v) return undefined;
-    if (errors.has(v.id)) throw new ExprError(`“${name}” has no value.`);
-    if (visiting.has(name)) throw new ExprError(`“${name}” is defined in terms of itself.`);
-    visiting.add(name);
-    try { const x = evaluateDim(v.expr, value, 1); values.set(name, x.v); dims.set(name, x.dim); return x; }
-    catch (e) { errors.set(v.id, e instanceof Error ? e.message : String(e)); throw new ExprError(`“${name}” has no value.`); }
-    finally { visiting.delete(name); }
+  // one level of the scope: its variables may use each other, and what the level below it (`base`) holds
+  const level = (list: readonly VariableItem[], base: { values: Map<string, number>; dims: Map<string, 0 | 1> } | null) => {
+    const byName = new Map<string, VariableItem>();
+    for (const v of list) { if (byName.has(v.name)) errors.set(v.id, `There is already a variable called “${v.name}”.`); else byName.set(v.name, v); }
+    const values = new Map<string, number>();
+    const dims = new Map<string, 0 | 1>();
+    const visiting = new Set<string>();
+    const value = (name: string): Dimensioned | undefined => {
+      if (values.has(name)) return { v: values.get(name)!, dim: dims.get(name) || 0 };
+      const v = byName.get(name);
+      if (!v) return base && base.values.has(name) ? { v: base.values.get(name)!, dim: base.dims.get(name) || 0 } : undefined;
+      if (errors.has(v.id)) throw new ExprError(`“${name}” has no value.`);
+      if (visiting.has(name)) throw new ExprError(`“${name}” is defined in terms of itself.`);
+      visiting.add(name);
+      try { const x = evaluateDim(v.expr, value, 1); values.set(name, x.v); dims.set(name, x.dim); return x; }
+      catch (e) { errors.set(v.id, e instanceof Error ? e.message : String(e)); throw new ExprError(`“${name}” has no value.`); }
+      finally { visiting.delete(name); }
+    };
+    for (const v of byName.values()) { try { value(v.name); } catch (e) { /* recorded */ } }
+    return { values, dims };
   };
-  for (const v of byName.values()) { try { value(v.name); } catch (e) { /* recorded */ } }
+  // the project's variables have their values among themselves, whatever a document calls its own
+  if (!vars.some((v) => v.project)) return { ...level(vars, null), errors };
+  const project = level(vars.filter((v) => v.project), null);
+  const own = level(vars.filter((v) => !v.project), project);
+  const values = new Map(project.values), dims = new Map(project.dims);
+  for (const [k, v] of own.values) values.set(k, v);
+  for (const [k, d] of own.dims) dims.set(k, d);
   return { values, dims, errors };
 }
 
@@ -238,16 +413,30 @@ export function exprsOf(params: JsonObject | undefined): { [key: string]: string
   return e && typeof e === "object" && !Array.isArray(e) ? (e as { [key: string]: string }) : {};
 }
 
-/** The features with every expression evaluated again; a feature whose expression fails keeps its stored number. */
-export function resolveInputs(inputs: FeatureInput[], values: ReadonlyMap<string, number>, dims?: ReadonlyMap<string, 0 | 1>): FeatureInput[] {
+export interface ResolveOptions {
+  /** the sketch solver; left out: the one that has started, if any (sketches wait for it as they are stored) */
+  solver?: SketchSolver | null;
+  /** what a bare number in a sketch dimension is worth (`factorsOf` the document) */
+  factors?: Factors;
+}
+
+/**
+ * The features with every expression evaluated again; a feature whose expression fails keeps its stored number.
+ * A sketch with dimensions typed as expressions is solved again when one of them has another value.
+ */
+export function resolveInputs(inputs: FeatureInput[], values: ReadonlyMap<string, number>, dims?: ReadonlyMap<string, 0 | 1>, o: ResolveOptions = {}): FeatureInput[] {
   const lookup = lookupOf({ values, dims });
+  const solver = o.solver !== undefined ? o.solver : startedSolver();
   return inputs.map((f) => {
     const ex = exprsOf(f.params);
     const keys = Object.keys(ex);
-    if (!keys.length) return f;
+    const sketch = f.type === "sketch" ? sketchIn(f.params) : null;
+    const followed = sketch && hasTyped(sketch) ? followVariables(sketch, lookup, o.factors || { length: 1, angle: 1 }, solver) : null;
+    if (!keys.length && !(followed && followed.state === "solved")) return f;
     const params: JsonObject = { ...f.params };
     const units = exprUnitsOf(f.params);
     for (const key of keys) { try { params[key] = units[key] ? valueIn(ex[key], lookup, unitFactor(units[key])) : evaluate(ex[key], lookup); } catch (e) { /* keep the stored number */ } }
+    if (followed && followed.state === "solved") params.sketch = followed.data as unknown as JsonObject;
     return { ...f, params };
   });
 }
@@ -256,24 +445,34 @@ export function resolveInputs(inputs: FeatureInput[], values: ReadonlyMap<string
 
 /** Changes that add a variable at the end of the list. */
 export function addVariable(doc: ItemDoc, name: string, expr: string): { changes: ItemChange[]; variable: VariableItem } {
-  const vars = variablesOf(doc);
+  const vars = localVariablesOf(doc);
   const variable: VariableItem = { id: newId(), type: "variable", name, expr, order: orderBetween(vars.length ? vars[vars.length - 1].order : null, null) };
   return { changes: [addedChange(variable)], variable };
 }
 
 /** A name not taken yet: "v1", "v2", … */
 export function freeName(doc: ItemDoc, stem = "v"): string {
-  const taken = new Set(variablesOf(doc).map((v) => v.name));
+  const taken = new Set(localVariablesOf(doc).map((v) => v.name));
   for (let n = 1; ; n++) if (!taken.has(`${stem}${n}`)) return `${stem}${n}`;
 }
 
 const renameIn = (text: string, from: string, to: string) => text.replace(new RegExp(`(^|[^A-Za-z0-9_])${from}(?![A-Za-z0-9_])`, "g"), (_m, pre) => `${pre}${to}`);
 
+export interface SetVariableOptions {
+  /** the sketch solver; left out: the one that has started, if any */
+  solver?: SketchSolver | null;
+  /** filled with the sketches that could not follow: the feature's id, and the constraints that cannot all hold */
+  failed?: { feature: string; conflicting: string[] }[];
+  /** filled with the ids of the sketches that wait for the solver (they are solved at the next rebuild that has one) */
+  waiting?: string[];
+}
+
 /**
  * Change a variable's name and/or expression.  A rename is carried into every expression that used the old name;
- * either way, the stored numbers of features that depend on the variable are brought up to date.
+ * either way, the stored numbers of features that depend on the variable are brought up to date, and so are the
+ * sketches with a dimension that depends on it: solved with the new value, in the same change.
  */
-export function setVariable(doc: ItemDoc, id: string, patch: { name?: string; expr?: string }): ItemChange[] {
+export function setVariable(doc: ItemDoc, id: string, patch: { name?: string; expr?: string }, o: SetVariableOptions = {}): ItemChange[] {
   const v = doc.items.get(id);
   if (!isVariable(v)) return [];
   const out: ItemChange[] = [];
@@ -286,9 +485,10 @@ export function setVariable(doc: ItemDoc, id: string, patch: { name?: string; ex
   out.push({ id, kind: "MODIFIED", typeName: VARIABLE_TYPE, props });
   const renamed = name !== v.name;
   // the variables as they will be, with the rename carried into the others' expressions
-  const vars = variablesOf(doc).map((x) => {
+  // (what is stored follows the default configuration, whichever one is in view: every reader works the rest out)
+  const vars = variablesOf(doc, { configuration: {} }).map((x) => {
     if (x.id === id) return { ...x, name, expr };
-    if (renamed && namesIn(x.expr).includes(v.name)) {
+    if (renamed && !x.project && !x.config && namesIn(x.expr).includes(v.name)) {
       const next = renameIn(x.expr, v.name, name);
       out.push({ id: x.id, kind: "MODIFIED", typeName: VARIABLE_TYPE, props: [{ path: ["expr"], value: next }] });
       return { ...x, expr: next };
@@ -296,14 +496,30 @@ export function setVariable(doc: ItemDoc, id: string, patch: { name?: string; ex
     return x;
   });
   const vv = variableValues(vars), lookup = lookupOf(vv);
+  const solver = o.solver !== undefined ? o.solver : startedSolver(), factors = factorsOf(doc);
   for (const item of doc.items.values()) {
     if (!isFeature(item)) continue;
     const ex = exprsOf(item.params), units = exprUnitsOf(item.params);
-    const fprops: { path: string[]; value: JsonObject[string] }[] = [];
+    const fprops: { path: string[]; value?: JsonObject[string]; del?: true }[] = [];
     for (const key of Object.keys(ex)) {
       let text = ex[key];
       if (renamed && namesIn(text).includes(v.name)) { text = renameIn(text, v.name, name); fprops.push({ path: ["params", EXPR_KEY, key], value: text }); }
       try { const n = units[key] ? valueIn(text, lookup, unitFactor(units[key])) : evaluate(text, lookup); if (n !== item.params[key]) fprops.push({ path: ["params", key], value: n }); } catch (e) { /* leave the stored number */ }
+    }
+    // a sketch: the rename in its dimensions' expressions, their values, and the shape those values give
+    const stored = item.featureType === "sketch" ? sketchIn(item.params) : null;
+    if (stored && hasTyped(stored)) {
+      let next = stored;
+      if (renamed) {
+        const constraints = { ...stored.constraints };
+        for (const cid of Object.keys(constraints)) { const c = constraints[cid]; if (typedDimension(c) && namesIn(c.expr).includes(v.name)) constraints[cid] = { ...c, expr: renameIn(c.expr, v.name, name) }; }
+        next = { ...stored, constraints };
+      }
+      const f = followVariables(next, lookup, factors, solver);
+      if (f.state === "failed") o.failed?.push({ feature: item.id, conflicting: f.conflicting });
+      if (f.state === "waiting") o.waiting?.push(item.id);
+      const change = sketchChange(item.id, stored, f.data);
+      if (change && "props" in change) fprops.push(...(change.props as typeof fprops));
     }
     if (fprops.length) out.push({ id: item.id, kind: "MODIFIED", typeName: "feature", props: fprops });
   }
@@ -315,11 +531,14 @@ export function deleteVariable(doc: ItemDoc, id: string): ItemChange[] {
   return isVariable(v) ? [removedChange(v)] : [];
 }
 
-/** Which features use a variable (by name), for the panel. */
+/** Which features use a variable (by name), for the panel: in a number field, or in a sketch dimension. */
 export function usersOf(doc: ItemDoc, name: string): string[] {
   const out: string[] = [];
   for (const item of doc.items.values()) {
-    if (isFeature(item) && Object.values(exprsOf(item.params)).some((t) => namesIn(t).includes(name))) out.push(item.id);
+    if (!isFeature(item)) continue;
+    const sketch = item.featureType === "sketch" ? sketchIn(item.params) : null;
+    if (Object.values(exprsOf(item.params)).some((t) => namesIn(t).includes(name))
+      || (sketch && Object.keys(sketch.constraints).some((id) => { const c = sketch.constraints[id]; return typedDimension(c) && namesIn(c.expr).includes(name); }))) out.push(item.id);
   }
   return out;
 }

@@ -3,14 +3,15 @@
 // distance along an axis or an angle about one, snapped to round steps.  It moves nothing itself: the editor
 // feeds what it reports to the solver, so a manipulated part still obeys its mates.
 import * as THREE from "three";
-import { tokenColor, type Viewport3D } from "../../../shared/viewport3d/viewport3d";
+import type { Viewport3D } from "../../../shared/viewport3d/viewport3d";
 import type { Vec3 } from "../../mechanical/api";
 import type { Pose } from "../solver/math";
 
 export interface TriadHandle { kind: "move" | "turn"; axis: 0 | 1 | 2 }
 
 const ARROW = 86, ARC = 58;   // CSS pixels
-const TOKENS = ["--err", "--wire", "--blue"];
+/** KiCad 3D viewer's axis colours (X red, Y green, Z blue), as the view cube's triad: canvas drawing, so literals. */
+const AXIS = ["#d50000", "#008f00", "#0030e6"];
 
 /** A round step no smaller than `min`: 1, 2 or 5 times a power of ten. */
 export function niceStep(min: number): number {
@@ -49,7 +50,7 @@ export class Triad {
   }
 
   private onFrame = (): void => { if (this.group.visible) this.group.scale.setScalar(this.viewport.pixelSize()); };
-  readColors(): void { this.lines.forEach((l, a) => { const m = l.material as THREE.LineBasicMaterial; m.color.copy(tokenColor(TOKENS[a])); m.opacity = !this.active || this.active.axis === a ? 1 : 0.35; }); }
+  readColors(): void { this.lines.forEach((l, a) => { const m = l.material as THREE.LineBasicMaterial; m.color.set(AXIS[a]); m.opacity = !this.active || this.active.axis === a ? 1 : 0.35; }); }
 
   /** Show the manipulator at a pose (its axes are the pose's), or hide it. */
   setPose(pose: Pose | null): void {

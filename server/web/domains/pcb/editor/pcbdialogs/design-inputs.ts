@@ -6,7 +6,7 @@
 // the schematic engine): supply and quiescent current, thermal resistances, Tj max, efficiency, DRAM IDD.  A datasheet
 // is fetched once (the server fetches the PDF) and its facts are kept by address in this browser.
 import { engineAnalysis, engineDatasheet, engineHasAnalysis, engineStats, engineSync, engineUsable } from "../../engine/bridge";
-import { fetchDatasheetPdf } from "../datasheet";
+import { DatasheetFetchError, fetchDatasheetPdf, SIGNED_OUT_DATASHEETS } from "../datasheet";
 import { grid, h, type GridApi } from "./ui";
 
 export interface DiPart {
@@ -47,7 +47,7 @@ function readSheet(s: DiSheet): Promise<Facts | { error: string }> {
   const busy = running.get(key); if (busy) return busy;
   const job = (async (): Promise<Facts | { error: string }> => {
     const urls = /^http:\/\//i.test(s.url) ? [s.url.replace(/^http:/i, "https:"), s.url] : [s.url];
-    let error = "";
+    let error = ""; let passing = false;
     for (const u of urls) {
       try {
         const pdf = await fetchDatasheetPdf(u);
@@ -56,9 +56,13 @@ function readSheet(s: DiSheet): Promise<Facts | { error: string }> {
         if (typeof a.error === "string") { error = a.error; continue; }
         facts.set(key, a); try { localStorage.setItem(KEEP + key, JSON.stringify(a)); } catch { /* the store is full */ }
         return a;
-      } catch (e) { error = e instanceof Error ? e.message : String(e); }
+      } catch (e) {
+        error = e instanceof Error ? e.message : String(e);
+        // Signed out / busy: say so, but keep no answer, so the next run (after signing in) reads it again.
+        if (e instanceof DatasheetFetchError && e.passing) { passing = true; if (e.status === 401) break; }
+      }
     }
-    const out = { error: error || "could not be read" }; facts.set(key, out); return out;
+    const out = { error: error || "could not be read" }; if (!passing) facts.set(key, out); return out;
   })();
   running.set(key, job); void job.finally(() => running.delete(key));
   return job;
@@ -105,9 +109,12 @@ export async function designInputs(request: Record<string, unknown> = {}, progre
   if (progress) progress(d, f.missing.length);
   // two at a time: the server fetches each PDF
   const queue = f.missing.slice();
-  await Promise.all([0, 1].map(async () => { for (let s = queue.shift(); s; s = queue.shift()) await readSheet(s); }));
+  const failed = new Map<DiSheet, string>();
+  await Promise.all([0, 1].map(async () => { for (let s = queue.shift(); s; s = queue.shift()) { const r = await readSheet(s); if ("error" in r && typeof r.error === "string") failed.set(s, r.error); } }));
   f = factsFor(d.datasheets);
-  return (await ask(f.byRef, f.status)) || d;
+  // failures not kept (signed out, busy) still show for this run
+  const status = [...f.status, ...f.missing.map((s) => ({ refs: s.refs, url: s.url, ok: false, error: failed.get(s) || "not read" }))];
+  return (await ask(f.byRef, status)) || { ...d, sheets: status };
 }
 
 /** "U2 datasheet p. 45" style text for a part's source, short enough for a grid cell. */
@@ -121,7 +128,9 @@ export function sheetsLine(d: DesignInputs, reading = 0): string {
   if (reading) return `Reading ${reading} datasheet${reading === 1 ? "" : "s"} for the parts' power…`;
   const ok = d.sheets.filter((s) => s.ok).length; const bad = d.sheets.filter((s) => !s.ok);
   if (!d.sheets.length) return "No datasheet links on the parts: their power is estimated from what they are.";
-  return `${ok} of ${d.sheets.length} datasheets read` + (bad.length ? `; not read: ${bad.map((s) => `${s.refs.join(", ")} (${s.error})`).join("; ")}` : "") + ".";
+  const out = bad.filter((s) => s.error === SIGNED_OUT_DATASHEETS); const other = bad.filter((s) => s.error !== SIGNED_OUT_DATASHEETS);
+  return `${ok} of ${d.sheets.length} datasheets read` + (other.length ? `; not read: ${other.map((s) => `${s.refs.join(", ")} (${s.error})`).join("; ")}` : "")
+    + (out.length ? `; ${out.map((s) => s.refs.join(", ")).join(", ")} not read because this page is signed out. Sign in and run it again to read them` : "") + ".";
 }
 
 // ---------------------------------------------------------------- the heat sources panel (Thermal Map, 3D Thermal)

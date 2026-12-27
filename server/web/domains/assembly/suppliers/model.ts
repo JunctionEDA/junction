@@ -83,6 +83,9 @@ export function fileStem(hit: { title: string }): string {
   return (s || "Model").slice(0, 100);
 }
 
+/** The folder the part studios of placed models and standard parts are made in: one folded tab, not a tab each. */
+export const LIBRARY_FOLDER = "Library parts";
+
 /** The part studio the project already has for this model (placed before, by anybody), so it is not made twice. */
 export function existingStudio<D extends { docId: string; path: string; docType: string }>(docs: readonly D[], hit: { title: string }): D | undefined {
   const want = (fileStem(hit) + ".jpart").toLowerCase();

@@ -102,7 +102,7 @@ export const KEYWORDS: { [id: string]: string } = {
   "render-mode": "raytrace ray tracing raytraced photo photoreal photorealistic picture image turntable video film 360 studio lighting visualize",
   comment: "note annotate review",
   "toggle-planes": "hide show default planes origin",
-  "appearance-view-mode": "shaded wireframe hidden line edges render",
+  "appearance-view-mode": "shaded wireframe hidden line edges style",
   "appearance-projection": "orthographic parallel perspective camera",
   "appearance-hide": "invisible",
   "appearance-isolate": "only solo",
@@ -115,6 +115,40 @@ export const KEYWORDS: { [id: string]: string } = {
 /** What a feature's result choices are also called, for "cut", "boss", "pocket" in the tool search. */
 export const RESULT_WORDS: { [value: string]: string } = { add: "boss pad join", remove: "cut pocket subtract", intersect: "common keep shared", subtract: "cut difference", union: "join merge add" };
 
+// ---------------------------------------------------------------- where a command is in the menus
+/**
+ * The menu path of each command, as the menu bar lays them out ("Insert ▸ Create"): the tool search shows it after
+ * the name, as Junction's Cmd/Ctrl+K does, so a person learns where the command lives.  The menu bar may set the
+ * exact path of a command with `setMenuPath`; otherwise it is found from where the command belongs.
+ */
+const MENU_PATHS = new Map<string, string>();
+export function setMenuPath(id: string, path: string): void { MENU_PATHS.set(id, path); }
+/** The names of the feature sections as the Insert menu has them. */
+const INSERT_PARTS: { [section: string]: string } = { sketch: "Sketch", solid: "Create", modify: "Modify", combine: "Combine", direct: "Direct editing", pattern: "Pattern", surface: "Surface", reference: "Reference geometry", board: "Circuit board", frame: "Frames", sheetmetal: "Sheet metal", library: "Custom features" };
+/** The sketch tools' parts, by their order (as the sketch toolbar has them). */
+const SKETCH_PART = (order: number): string => (order < 100 ? "Draw" : order < 200 ? "Modify" : order < 300 ? "Constrain" : "Dimension");
+export const MENU_SEP = " \u25B8 ";
+/**
+ * Where a command is: `kind` "feature" with its toolbar section, or "tool" with its group (and order, section);
+ * "view" for the view commands.
+ */
+export function menuPath(id: string, o: { kind: "feature" | "tool" | "view"; section?: string; group?: string; order?: number; menu?: string }): string {
+  const set = MENU_PATHS.get(id) || MENU_PATHS.get(id.replace(/:[a-z-]+$/, ""));
+  if (set) return set;
+  const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(MENU_SEP);
+  if (o.kind === "view") return id === "view:shortcuts" ? "Help" : "View";
+  if (o.kind === "feature") return join("Insert", INSERT_PARTS[o.section || "solid"] || "Create");
+  switch (o.group) {
+    case "edit": return "Edit";
+    case "sketch": return join("Sketch", SKETCH_PART(o.order ?? 0));
+    case "feature": return join("Insert", INSERT_PARTS[o.section || "solid"] || "Create");
+    case "inspect": return "Inspect";
+    case "view": return "View";
+    case "file": return "File";
+    default: return "Tools";
+  }
+}
+
 /**
  * How well `q` finds an entry: lower is better; -1 is no match.  Its name counts most (the start of the name,
  * then the start of a word of it), then the other words it is known by ("cut" finds Extrude: remove), then
@@ -124,10 +158,12 @@ export function matchScore(title: string, q: string, keywords = "", meaning = ""
   const t = title.toLowerCase(), s = q.trim().toLowerCase();
   if (!s) return 0;
   if (t.startsWith(s) || meaning.toLowerCase().split(/\s+/).includes(s)) return 0;
+  // a whole other word for a tool is as good as its name: "boss" finds Extrude before Screw boss, "bevel" Chamfer
+  // before Bevel gear (equal scores keep the registry's order, the everyday tools first)
+  const known = keywords.toLowerCase().split(/\s+/).filter(Boolean);
+  if (known.includes(s)) return 0;
   const word = t.split(/[\s:-]+/).findIndex((w) => w.startsWith(s));
   if (word >= 0) return 1 + word;
-  const known = keywords.toLowerCase().split(/\s+/).filter(Boolean);
-  if (known.includes(s)) return 5;
   if (s.length >= 2 && known.some((w) => w.startsWith(s))) return 7;
   const at = t.indexOf(s);
   if (at >= 0) return 10 + at;

@@ -12,11 +12,11 @@ import { defineFeature } from "../core/feature";
 import type { Frame, PlaneRef } from "../core/geometry";
 import type { EvalContext } from "../kernel/types";
 import { at, box, fingers, frameAt, polyPrism, positive, type P2 } from "../kernel/ops/cf-fab";
-import { LASER } from "./_cf-fab";
+import { LASER, originFields, placedFrame } from "./_cf-fab";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export interface BoxParams { [key: string]: any; plane: PlaneRef; width: number; depth: number; height: number; inside: boolean; thickness: number; fingerWidth: number; kerf: number; lid: "none" | "jointed" | "liftoff"; lidClearance: number }
+export interface BoxParams { [key: string]: any; originX: number; originY: number; plane: PlaneRef; width: number; depth: number; height: number; inside: boolean; thickness: number; fingerWidth: number; kerf: number; lid: "none" | "jointed" | "liftoff"; lidClearance: number }
 
 /** One side of a panel: how long, whether this panel keeps the first and last finger, or no joint at all. */
 export interface PanelEdge { len: number; first: boolean; plain?: boolean }
@@ -67,9 +67,10 @@ export default defineFeature<BoxParams>({
   hint: "A finger-jointed box from sheet material, panel by panel, with lid options",
   keywords: "box generator finger joint laser cut box maker enclosure panels plywood tabbed box lid kerf",
   ...LASER, toolbarOrder: 32,
-  defaults: () => ({ plane: { kind: "plane", plane: "top" }, width: 100, depth: 60, height: 40, inside: false, thickness: 3, fingerWidth: 10, kerf: 0, lid: "none", lidClearance: 0.3 }),
+  defaults: () => ({ plane: { kind: "plane", plane: "top" }, originX: 0, originY: 0, width: 100, depth: 60, height: 40, inside: false, thickness: 3, fingerWidth: 10, kerf: 0, lid: "none", lidClearance: 0.3 }),
   schema: [
     { key: "plane", label: "Stands on", kind: "plane" },
+    ...originFields,
     { key: "width", label: "Width", kind: "number", unit: "mm", min: 1, step: 5 },
     { key: "depth", label: "Depth", kind: "number", unit: "mm", min: 1, step: 5 },
     { key: "height", label: "Height", kind: "number", unit: "mm", min: 1, step: 5 },
@@ -91,7 +92,7 @@ export default defineFeature<BoxParams>({
     const W = positive(ctx, p.width, "width") + grow, D = positive(ctx, p.depth, "depth") + grow, H = positive(ctx, p.height, "height") + (p.inside ? (closed ? 2 * t : t) : 0);
     const least = 2 * t + 3 * Math.max(1, Math.abs(kerf) * 2);
     if (Math.min(W, D, H) < least) throw ctx.fail(`The box is too small for material ${t} mm thick: every side must be at least ${Math.round(least * 10) / 10} mm on the outside.`);
-    const base = ctx.frameOf(p.plane);
+    const base = placedFrame(ctx, p.plane, p);
     // which panel wins an edge: front and back, then left and right, then bottom and lid
     const rank = { y: 3, x: 2, z: 1 };
     const edge = (len: number, mine: number, theirs: number, there = true): PanelEdge => (there ? { len, first: mine > theirs } : { len, first: true, plain: true });

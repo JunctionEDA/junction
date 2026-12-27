@@ -113,7 +113,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
         "-", "module:distributeHCenters", "module:distributeH", "module:distributeVCenters", "module:distributeV", "module:distributeLeft", "module:distributeRight", "module:distributeTop", "module:distributeBottom",
         "-", "module:measureBetween"]]]],
     ["&View", [["Panels", ["showProperties", "showSearch", "showLayersManager", "showNetInspector", "showConstraintsPanel", "showGitCommitPane", "showDesignBlockPanel|Design Blocks", "-", "showPeers", "showComments"]], "reopenLastPanel",
-      "-", "showFootprintBrowser", "show3DViewer", "-", "zoomInCenter", "zoomOutCenter", "zoomFitScreen", "zoomFitObjects", "zoomFitSelection", "zoomTool", "zoomRedraw", "-",
+      "-", "showFootprintBrowser", "show3DViewer", ["Mechanical", ["openEnclosure", "newPartStudioWithBoard"]], "-", "zoomInCenter", "zoomOutCenter", "zoomFitScreen", "zoomFitObjects", "zoomFitSelection", "zoomTool", "zoomRedraw", "-",
       ["&Drawing Mode", ["zoneDisplayFilled", "zoneDisplayOutline", "-", "padDisplayMode", "viaDisplayMode", "trackDisplayMode", "-", "graphicsOutlines", "textOutlines"]],
       ["&Contrast Mode", ["highContrastMode", "layerAlphaDec", "layerAlphaInc"]],
       "flipBoard", ["Rotate View", ["rotateViewCCW", "rotateViewCW", "-", "rotateViewAngle", "resetViewRotation"]], "toggleMinimap", "pinRuler", "clearPinnedRulers", "module:boardInsightHud", "module:timingVision", "module:dynamicShapeVoiding", "module:mainPathView"]],
@@ -129,7 +129,7 @@ export const MENUS: Record<Editor, [string, MenuEntry[]][]> = {
       "-", "placeCharacteristics", "placeStackup", "placeDrillChart", "placeDrillMap", "-", "drillOrigin", "drillResetOrigin", "gridSetOrigin", "gridResetOrigin", "-", "placeSubGrid", "-",
       ["Auto-Place Footprints", ["autoplaceOffboardComponents", "autoplaceSelectedComponents"]]]],
     ["Ro&ute", ["selectLayerPair", "-", "routeSingleTrack", "routeDiffPair", "module:sketchRoute", "module:routeBus", "module:routePlanner", "module:routeMultiple", "module:activeRoute", "module:activeRouteGuide", "module:activeRouteSettings", "routerSpreadTracks", "-", "tuneSingleTrack", "tuneDiffPair", "tuneSkew", "module:tuneMatchGroup", "-", "module:retraceSelected", "module:fanoutBga", "module:assignNetTool", "-", "routerSettingsDialog"]],
-    ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "thermal3d", "module:arInspect", "measureTool", "-", "runDRC", "toggleLiveDrc", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "libraryDrift|Library Drift Report...", "offGridItems", "module:alignToGrid", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets", "module:reliabilityAnalysis", "module:requirements"]],
+    ["&Inspect", ["boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "thermal3d", "analyzePoint", "module:arInspect", "measureTool", "-", "runDRC", "toggleLiveDrc", "prevMarker", "nextMarker", "excludeMarker", "-", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint", "libraryDrift|Library Drift Report...", "offGridItems", "module:alignToGrid", "-", "module:manufacturingChecks", "module:clearanceMatrix", "module:constraintManager", "module:bodyClearance", "module:designRuleSets", "module:reliabilityAnalysis", "module:requirements"]],
     ["&Tools", ["updatePcbFromSchematic", "showEeschema", "showProjectManager", "showCalculatorTools", "-", "drcRuleEditor", "showDrillGroups", "-", "showFootprintEditor", "updateFootprints", "migrate3DModels", "editFootprintFields",
       "-", "module:vendorParts", "module:vendorLibraries", "module:vendorBom",
       "-", "zonesManager", "module:printedElectronics", "module:testpointManager", "module:enclosureFromBoard", "module:reuseLayout", "module:layoutCandidates", "-", "cleanupTracksAndVias", "removeUnusedPads", "cleanupGraphics", "repairBoard", "-", "collect3DModels", "-", "boardReannotate", "module:optimizeSwaps", "updateSchematicFromPcb",
@@ -174,7 +174,7 @@ export const FPEDIT_BLOCKED = new Set(["getAndPlace", "routeSingleTrack", "route
   "placeCharacteristics", "placeStackup", "placeDrillChart", "placeDrillMap", "showDrillGroups"]);
 
 /** The icon KiCad gives a sub-menu (ACTION_MENU::SetIcon in the menubars and the tools' context menus), by its title. */
-export const SUBMENU_ICONS: Record<string, string> = { Import: "import", Export: "export_file", "Fabrication Outputs": "fabrication", "Set Language": "language", "Drawing Mode": "add_zone", "Rotate View": "rotate_ccw", "Contrast Mode": "contrast_mode",
+export const SUBMENU_ICONS: Record<string, string> = { Mechanical: "three_d", Import: "import", Export: "export_file", "Fabrication Outputs": "fabrication", "Set Language": "language", "Drawing Mode": "add_zone", "Rotate View": "rotate_ccw", "Contrast Mode": "contrast_mode",
   "Draw Microwave Shapes": "mw_add_line", "Draw Dimensions": "add_aligned_dimension", "Geometric Constraints": "measurement", "Auto-Place Footprints": "mode_module", "Multi-Channel": "mode_module",
   "External Plugins": "puzzle_piece", "Zone Priority": "swap", Zones: "add_zone", Locking: "locked", "Net Inspection Tools": "show_ratsnest", Grouping: "group", "Symbol Unit": "component_select_unit",
   "Positioning Tools": "special_tools", Routing: "special_tools", "Align/Distribute": "align_items", Align: "align_items", "Create from Selection": "convert", Units: "unit_mm", "Text Justification": "text_align_left" };
@@ -383,6 +383,7 @@ export function pcbEnableWhy(id: string, f: PcbEnableFacts, undoCount: number): 
     case "grabUnconnected": return no(f.kinds.length > 0 && f.kinds.every((k) => k === "footprint" || CONNECTED_KINDS.includes(k)), "Select footprints or connected items");
     case "selectSameSheet": return no(onlyKinds(f, ["footprint"]), "Select footprints");
     case "selectOnSchematic": return no(hasKinds(f, ["pad", "footprint", "group"]), "Select footprints, pads or groups");
+    case "showInPartStudio": return no(hasKinds(f, ["pad", "footprint"]), "Select footprints or pads");
     case "zoneDuplicate": case "drawZoneCutout": case "drawSimilarZone": return no(f.kinds.length === 1 && onlyKinds(f, ["zone"]), "Select one zone");
     case "zoneMerge": return no(f.kinds.length > 1 && onlyKinds(f, ["zone"]), "Select more than one zone");
     case "saveSelectionAsDesignBlock": return no(f.kinds.length > 0, "Nothing selected");
@@ -391,9 +392,9 @@ export function pcbEnableWhy(id: string, f: PcbEnableFacts, undoCount: number): 
   }
 }
 /** Entries that never change the document: everything else is greyed out for a view-only visitor, as in a read-only frame. */
-export const READ_ONLY_OK = new Set(["compareSchematicWithFile", "compareSchematicWithHistory", "compareBoardWithFile", "compareBoardWithHistory", "saveCurrSheetCopyAs", "saveCopy", "drawSheetOnClipboard", "exportNetlist", "collabCopyLink", "collabComments", "collabProposals", "collabFollow", "collabHistory", "collabLeave", "showProjectManager", "collabLeaveSession", "collabJoinSession", "collabCompare", "collabGithub", "close", "pluginsReload", "pluginsShowFolder", "showGitCommitPane", "archive", "clone",
+export const READ_ONLY_OK = new Set(["openEnclosure", "showInPartStudio", "compareSchematicWithFile", "compareSchematicWithHistory", "compareBoardWithFile", "compareBoardWithHistory", "saveCurrSheetCopyAs", "saveCopy", "drawSheetOnClipboard", "exportNetlist", "collabCopyLink", "collabComments", "collabProposals", "collabFollow", "collabHistory", "collabLeave", "showProjectManager", "collabLeaveSession", "collabJoinSession", "collabCompare", "collabGithub", "close", "pluginsReload", "pluginsShowFolder", "showGitCommitPane", "archive", "clone",
   "openInKicad", "print", "plot", "home", "copy", "copyAsText", "selectAll", "unselectAll", "selectConnection", "selectNode", "nextNetItem", "previousNetItem", "find", "showDatasheet",
-  "selectNet", "deselectNet", "selectSameSheet", "module:selectAllOnLayer", "selectUnconnected", "filterSelection", "runERC", "runDRC", "clearMarkers", "boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "thermal3d", "offGridItems", "clearPinnedRulers", "pinRuler", "toggleMinimap", "rotateViewCCW", "rotateViewCW", "rotateViewAngle", "resetViewRotation", "toggleLiveDrc", "measureTool", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint",
+  "selectNet", "deselectNet", "selectSameSheet", "module:selectAllOnLayer", "selectUnconnected", "filterSelection", "runERC", "runDRC", "clearMarkers", "boardStatistics", "emSimulation", "signalIntegrity", "powerIntegrity", "thermalMap", "thermal3d", "analyzePoint", "offGridItems", "clearPinnedRulers", "pinRuler", "toggleMinimap", "rotateViewCCW", "rotateViewCW", "rotateViewAngle", "resetViewRotation", "toggleLiveDrc", "measureTool", "inspectClearance", "inspectConstraints", "showFootprintAssociations", "diffFootprint",
   "highlightNetTool", "highlightNet", "clearHighlight", "toggleNetHighlight", "toggleLastNetHighlight", "localRatsnestTool", "hideNetInRatsnest", "showNetInRatsnest", "showPcbNew", "showEeschema", "theme", "themeLight", "themeDark", "themeSystem", "languageEnglish",
   "layerTop", "layerBottom", "layerNext", "layerPrev", ...INNER_LAYER_ACTIONS, "ratsnestModeCycle", "netColorModeCycle", "showNetInspector", "showBusSyntaxHelp", "findNetInInspector", "showPeers", "showComments"]);
 /**
@@ -440,7 +441,7 @@ export const HOME_MENUS: [string, MenuEntry[]][] = [];
 export const LOCAL_LABELS: Record<string, string> = {
   togglePartMarks: "Show Part Lifecycle Warnings", compareVariants: "Compare Variants...", channelPopulation: "Per-Channel Population...", libraryDrift: "Library Drift Report...", classicSimulator: "Classic Simulator...",
   junctionDocs: "Junction Documentation", recordBugReport: "Record Screen for Bug Report", contactSupport: "Email Support...", commandSearch: "Search Commands and Docs...", help: "KiCad Documentation",
-  ledTutorial: "Tutorial: Make an LED Board...", emSimulation: "EM Simulation (openEMS)...", signalIntegrity: "Signal Integrity...", powerIntegrity: "Power Integrity...", thermalMap: "Thermal Map...", thermal3d: "3D Thermal Simulation...", clearPinnedRulers: "Clear Pinned Rulers", toggleMinimap: "Show Minimap", bringToFront: "Bring to Front", bringForward: "Bring Forward", sendBackward: "Send Backward", sendToBack: "Send to Back", toggleLiveDrc: "Live DRC", pinRuler: "Pin Ruler", offGridItems: "Off-Grid Items...", github: "GitHub Sync...", fabPackage: "Fabrication Package...", drillResetOrigin: "Reset Drill Origin", gridResetOrigin: "Reset Grid Origin",
+  ledTutorial: "Tutorial: Make an LED Board...", emSimulation: "EM Simulation (openEMS)...", signalIntegrity: "Signal Integrity...", powerIntegrity: "Power Integrity...", thermalMap: "Thermal Map...", thermal3d: "3D Thermal Simulation...", analyzePoint: "Analyze Point", clearPinnedRulers: "Clear Pinned Rulers", toggleMinimap: "Show Minimap", bringToFront: "Bring to Front", bringForward: "Bring Forward", sendBackward: "Send Backward", sendToBack: "Send to Back", toggleLiveDrc: "Live DRC", pinRuler: "Pin Ruler", offGridItems: "Off-Grid Items...", github: "GitHub Sync...", fabPackage: "Fabrication Package...", drillResetOrigin: "Reset Drill Origin", gridResetOrigin: "Reset Grid Origin", openEnclosure: "Open Enclosure", newPartStudioWithBoard: "New Part Studio with This Board", showInPartStudio: "Show in Part Studio",
   collabCopyLink: "Copy Invite Link", collabComments: "Comments...", collabFollow: "Follow Next Peer", collabHistory: "History",
   collabLeave: "Leave Session", close: "Close", archive: "Download Project (.zip)", clone: "Clone to My Account", openInKicad: "Open in Junction...", home: "Back to Projects",
   showSelectionFilter: "Selection Filter", showHistory: "History", showPeers: "Collaborators", showComments: "Comments", showAppearance: "Appearance",
@@ -463,7 +464,7 @@ export const LINKS: Record<string, string> = {
 
 /** Docked pane ids and the KiCad "show …" action that toggles each. */
 export const PANE_ACTION: Record<string, string> = { libtree: "showLibraryTree", props: "showProperties", hier: "showHierarchy", filter: "showSelectionFilter", history: "showGitCommitPane", peers: "showPeers", comments: "showComments", appearance: "showLayersManager", search: "showSearch", netnav: "showNetNavigator", netinsp: "showNetInspector", designblocks: "showDesignBlockPanel", constraints: "showConstraintsPanel", sim: "showSimulator" };
-export const PANE_TITLES: Record<string, string> = { libtree: "Libraries", props: "Properties", hier: "Schematic Hierarchy", filter: "Selection Filter", history: "History", peers: "Collaborators", comments: "Comments", chat: "Chat", appearance: "Appearance", search: "Search", netnav: "Net Navigator", netinsp: "Net Inspector", designblocks: "Design Blocks", constraints: "Geometric Constraints", sim: "Simulation" };
+export const PANE_TITLES: Record<string, string> = { libtree: "Libraries", props: "Properties", hier: "Schematic Hierarchy", filter: "Selection Filter", history: "History", peers: "Collaborators", comments: "Comments", chat: "Chat", appearance: "Appearance", search: "Search", netnav: "Net Navigator", netinsp: "Net Inspector", designblocks: "Design Blocks", constraints: "Geometric Constraints", probe: "Point Analysis", sim: "Simulation" };
 /**
  * Dock layout per editor, in KiCad's AUI order.  eeschema's left column (Layer 3) stacks Net Navigator (Position 0),
  * Schematic Hierarchy (1), Properties (2) and the Selection Filter (4) (eeschema_settings.cpp:64-125,
@@ -474,10 +475,10 @@ export const PANE_TITLES: Record<string, string> = { libtree: "Libraries", props
  */
 export const DOCKS: Record<Editor, { left: string[]; right: string[]; bottom?: string[] }> = {
   sch: { left: ["netnav", "hier", "props", "filter", "peers", "comments", "appearance"], right: ["designblocks", "history", "chat"], bottom: ["sim", "search"] },
-  pcb: { left: ["props", "peers", "comments"], right: ["appearance", "filter", "designblocks", "history", "chat"], bottom: ["netinsp", "search", "constraints"] },
+  pcb: { left: ["props", "peers", "comments"], right: ["appearance", "filter", "designblocks", "history", "chat"], bottom: ["netinsp", "search", "constraints", "probe"] },
 };
 /** Panes hidden until the user opens them (per editor). */
-export const PANE_DEFAULT_HIDDEN: Record<Editor, string[]> = { sch: ["peers", "comments", "chat", "appearance", "search", "netnav", "history", "designblocks", "sim"], pcb: ["peers", "comments", "chat", "search", "history", "netinsp", "designblocks", "constraints"] };
+export const PANE_DEFAULT_HIDDEN: Record<Editor, string[]> = { sch: ["peers", "comments", "chat", "appearance", "search", "netnav", "history", "designblocks", "sim"], pcb: ["peers", "comments", "chat", "search", "history", "netinsp", "designblocks", "constraints", "probe"] };
 
 export const FILTERS: Record<Editor, [string, string][]> = {
   sch: [["symbols", "Symbols"], ["pins", "Pins"], ["wires", "Wires"], ["labels", "Labels"], ["graphics", "Graphics"], ["images", "Images"], ["text", "Text"], ["other", "Other items"], ["ruleAreas", "Rule Areas"]],

@@ -71,7 +71,7 @@ async function run(features) {
 test("the new features are registered, each with an icon, a hint and a place on the toolbar", () => {
   const byType = new Map(K.FEATURES.map((f) => [f.type, f]));
   for (const t of ["thicken", "enclose", "rib", "wrap", "variable-fillet", "face-blend", "modify-fillet", "delete-face", "move-face", "replace-face", "curve-pattern", "composite-part", "mate-connector",
-    "fit-spline", "projected-curve", "bridging-curve", "composite-curve", "intersection-curve", "trim-curve", "isocline", "routing-curve"]) {
+    "fit-spline", "projected-curve", "bridging-curve", "composite-curve", "intersection-curve", "offset-curve", "trim-curve", "iso-curve", "isocline", "edit-curve", "routing-curve"]) {
     const f = byType.get(t);
     assert.ok(f, t);
     assert.ok(f.icon && f.hint && f.keywords && f.toolbarSection && f.toolbarOrder, `${t} lacks an icon, a hint, keywords or a place`);
@@ -80,7 +80,7 @@ test("the new features are registered, each with an icon, a hint and a place on 
   const menu = (m) => K.FEATURES.filter((f) => f.toolbarMenu === m).sort((a, b) => a.toolbarOrder - b.toolbarOrder).map((f) => f.type);
   assert.deepEqual(menu("Fillet"), ["fillet", "variable-fillet", "face-blend"]);
   assert.deepEqual(menu("Pattern"), ["linear-pattern", "circular-pattern", "curve-pattern"]);
-  assert.deepEqual(menu("Curve"), ["fit-spline", "projected-curve", "bridging-curve", "composite-curve", "intersection-curve", "trim-curve", "isocline", "routing-curve"]);
+  assert.deepEqual(menu("Curve"), ["fit-spline", "projected-curve", "bridging-curve", "composite-curve", "intersection-curve", "offset-curve", "trim-curve", "iso-curve", "isocline", "edit-curve", "routing-curve"]);
 });
 
 // ---------------------------------------------------------------- thicken, enclose
@@ -445,6 +445,35 @@ test("fit spline: a curve through points, open or closed, sweepable", async () =
   assert.ok(curveLen(x.k, curveOf(x, "fs").shape) > 120);
   x = await run([...block(), feature("fs", "fit-spline", { points: pts.slice(0, 1), closed: false })]);
   failed(x.r, "fs", /two or more points/);
+});
+
+test("modify fillet: all four rounded corners of a block at once, to a new radius or removed", async () => {
+  const S = (c) => `e:side:p${c}`;
+  const corners = [edge("e", S("a"), S("b")), edge("e", S("b"), S("c")), edge("e", S("c"), S("d")), edge("e", S("d"), S("a"))];
+  const base = [sketch("s", rect(0, 0, 20, 20, "p")), extrude("e", "s", { depth: 10 }), feature("f", "fillet", { edges: corners, radius: 2 })];
+  const rounds = corners.map((c) => `f:from(${c.name})`);
+  const V = (r) => (400 - (4 - Math.PI) * r * r) * 10;
+  let x = await run(base);
+  allOk(x.r);
+  near(vol(x.k, x.engine), V(2), 1e-6);
+  for (const n of [1, 2, 3, 4]) {
+    const picked = rounds.slice(0, n).map((f) => face("e", f));
+    const lost = (r) => (1 - Math.PI / 4) * r * r * 10;
+    x = await run([...base, feature("m", "modify-fillet", { faces: picked, mode: "radius", radius: 4 })]);
+    allOk(x.r);
+    near(vol(x.k, x.engine), 4000 - n * lost(4) - (4 - n) * lost(2), 1e-5);
+    // every rounding keeps its name, on the corner it was on
+    for (const [i, c] of corners.entries()) {
+      const f = body(x.engine).topo.faces.find((y) => y.name === rounds[i]);
+      assert.ok(f, `${rounds[i]} in ${names(x.engine).join()}`);
+      const at = x.k.centre(f.shape, "face"), corner = [[20, 0], [20, 20], [0, 20], [0, 0]][i];
+      assert.ok(Math.hypot(at[0] - corner[0], at[1] - corner[1]) < 4, `${c.name} is at ${at}`);
+    }
+    x = await run([...base, feature("m", "modify-fillet", { faces: picked, mode: "remove", radius: 4 })]);
+    allOk(x.r);
+    near(vol(x.k, x.engine), 4000 - (4 - n) * lost(2), 1e-6);
+    assert.equal(body(x.engine).topo.faces.length, 10 - n);
+  }
 });
 
 test("composite curve: edges joined into one curve", async () => {

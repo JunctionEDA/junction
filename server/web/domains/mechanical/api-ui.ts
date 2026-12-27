@@ -20,3 +20,21 @@ export { bindingsOf, chordOf, chordProblem, cleanOverrides, commandFor, rebind, 
 export type { KeymapStore } from "./ui/keymap-store";
 export { KeymapSheet } from "./ui/KeymapDialog";
 export { Sheet } from "./ui/Sheet";
+// The file tools' dialog frame and the browser download, for another editor's own Export (the assembly's tools/export.tsx).
+export { download, formatBytes, openDialog, type DialogHandle } from "./tools/_dialog";
+// The frame both editors share (DESIGN.md §1): KiCad's toolbars with group flyouts and the overflow chevron, the
+// wxAUI docks, the message panel, a status bar cell, and a command's icon as markup for the menu bar's menus.
+export { Bar, BarButton, BarGroup, BarMenu, BarSep, CELL as STATUS_CELL, KB, MsgPanel, VariantsContext, CHECK as BAR_CHECK, CROSS as BAR_CROSS, SEARCH as BAR_SEARCH, type Dock as BarDock, type MsgItem, type Variants } from "./ui/Bar";
+export { CadDock, CAPTION, type DockSlot, type PaneDef, type PaneGroup } from "./ui/Dock";
+export { iconMarkup, menuItem } from "./ui/menu-item";
+export { CadIcon } from "./ui/CadIcon";
+// The overlays both editors share, drawn in the board editor's vocabulary: the menu panel (ui/Menu.tsx), the tool
+// search as Junction's Cmd/Ctrl+K, the sheet of keys as a .kd-* dialog (ui/Overlays.tsx), the marking menu's ring
+// (ui/MarkingMenu.tsx), the keys over the toolbar while Alt is held and the status bar's key tips (ui/coach*.ts).
+export { MenuPanel, tidyRows, type MenuItem, type MenuRow } from "./ui/Menu";
+export { KeysSheet, ToolPalette, type KeyGroup, type PaletteAt } from "./ui/Palette";
+export { MarkingRing } from "./ui/marking-ring";
+export { KeyOverlay, useCoachTip } from "./ui/coach-overlay";
+export { addCoachLookup, tipOnce } from "./ui/coach";
+export { menuPath, MENU_SEP } from "./ui/search";
+export { KdDialog } from "./ui/KdDialog";

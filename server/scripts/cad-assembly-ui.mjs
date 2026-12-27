@@ -185,7 +185,7 @@ try {
   await alice.check('[data-mate-dialog] input[data-param=limits]');
   await alice.fill('[data-mate-dialog] input[data-param=angleMin]', '-110');
   await alice.fill('[data-mate-dialog] input[data-param=angleMax]', '0');
-  await alice.fill("[data-mate-dialog] input[aria-label='Mate name']", 'Hinge');
+  await alice.fill("[data-mate-dialog] input[data-pane-name]", 'Hinge');
   await alice.click('[data-mate-dialog] [data-accept]');
   await settled(alice, 3);
   let hinge = await mate(alice, 'Hinge');
@@ -297,7 +297,7 @@ try {
   await menu(alice, "[data-instance='Hinge pin']", 'Unsuppress');
   await settled(alice, 3);
   await alice.click('[data-instance=Lid]');
-  await alice.click("[data-instance='Hinge pin']", { modifiers: ['Control'] });
+  await alice.click("[data-instance='Hinge pin']", { modifiers: ['ControlOrMeta'] });
   await menu(alice, "[data-instance='Hinge pin']", 'New folder');
   await alice.fill("[data-panel=instances] input[aria-label='Name']", 'Moving parts');
   await alice.keyboard.press('Enter');
@@ -322,7 +322,7 @@ try {
   await alice.click("[data-insert-dialog] [data-offer='Part 2']");
   await alice.waitForFunction(() => window.JunctionAssembly.getState().instances.find((i) => i.name === 'Lid 2').source.body === 'pin');
   check('Replace points an instance at another part', true);
-  for (const n of ['Lid 2', 'Lid 3', 'Lid 4', 'Lid 5']) await alice.click(`[data-instance='${n}']`, { modifiers: n === 'Lid 2' ? [] : ['Control'] });
+  for (const n of ['Lid 2', 'Lid 3', 'Lid 4', 'Lid 5']) await alice.click(`[data-instance='${n}']`, { modifiers: n === 'Lid 2' ? [] : ['ControlOrMeta'] });
   await alice.focus('.cad-stage canvas');
   await alice.keyboard.press('Delete');
   await settled(alice, 3);

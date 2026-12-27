@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { describeConnector } from "../connectors/infer";
 import { measureFrames } from "../services/mass";
 import type { MateFrame } from "../solver/types";
+import { EmptyLine, PaneActions, PaneBody, PropGroup, PropRow } from "../../mechanical/panels/_grid";
 import type { AssemblyEditor } from "../ui/assembly";
 import { useAssembly } from "../ui/parts";
 import type { AssemblyPick } from "../viewport/scene";
@@ -29,31 +30,30 @@ function Measure({ a }: { a: AssemblyEditor }) {
   useEffect(() => { arm(); return () => { a.setToolMarks([]); if (a.getState().picking?.prompt === PROMPT) a.pick(null); }; }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const [p, q] = picked;
   const m = p && q ? measureFrames(p.frame, q.frame) : null;
-  const row = (label: string, value: string, name: string) => <div className="grid grid-cols-[104px_minmax(0,1fr)] gap-x-2 min-h-6 items-center"><span className="text-ink-2">{label}</span><span className="mono" data-measure={name}>{value}</span></div>;
+  const row = (label: string, value: string, name: string) => <PropRow label={label}><span className="truncate" data-measure={name}>{value}</span></PropRow>;
   const one = (x: Picked, n: number) => (
-    <div className="flex flex-col" data-measured={n}>
-      <div className="text-ink truncate"><span className="text-ink-3 mono mr-1.5">{n}</span>{x.what}<span className="text-ink-3"> · {x.of}</span></div>
+    <PropGroup title={<span className="font-normal"><span className="mono text-ink-3 mr-1.5">{n}</span><span className="font-semibold">{x.what}</span><span className="text-ink-3"> · {x.of}</span></span>} attrs={{ "data-measured": n }}>
       {!m ? <>{x.frame.radius ? row("Diameter", `${fmt(2 * x.frame.radius)} mm`, "diameter") : null}{row("At", x.frame.o.map((v) => fmt(v, 2)).join(", ") + " mm", "at")}</> : null}
-    </div>
+    </PropGroup>
   );
   return (
-    <div className="flex flex-col gap-1.5 p-2 text-sm" data-measure-panel data-picking={picking || undefined}>
-      {!p ? <p className="note m-0 text-xs">Click a face, an edge or a point in the model; then a second one for the distance and the angle between them.</p> : null}
+    <PaneBody attrs={{ "data-measure-panel": true, "data-picking": picking || undefined }}>
+      {!p ? <EmptyLine>Click a face, an edge or a point in the model; then a second one for the distance and angle.</EmptyLine> : null}
       {p ? one(p, 1) : null}
       {q ? one(q, 2) : null}
       {m ? (
-        <div className="flex flex-col pt-1.5 border-t border-line">
+        <PropGroup title="Between them">
           {row("Distance", `${fmt(m.distance)} mm`, "distance")}
           {row("ΔX, ΔY, ΔZ", m.delta.map((v) => fmt(v, 3)).join(", "), "delta")}
           {m.angle !== null ? row("Angle", `${fmt(m.angle, 2)}°`, "angle") : null}
           {m.apart !== null ? row(p.frame.surface === "plane" ? "Between planes" : "Between axes", `${fmt(m.apart)} mm`, "apart") : null}
-        </div>
+        </PropGroup>
       ) : null}
-      <div className="flex gap-1.5 pt-1">
+      <PaneActions>
         {!picking ? <button type="button" className="btn sm" data-measure-again onClick={arm}>Measure again</button> : null}
-        {p ? <button type="button" className="btn sm ghost" onClick={() => { list.current = []; setPicked([]); a.setToolMarks([]); }}>Clear</button> : null}
-      </div>
-    </div>
+        {p ? <button type="button" className="btn sm" onClick={() => { list.current = []; setPicked([]); a.setToolMarks([]); }}>Clear</button> : null}
+      </PaneActions>
+    </PaneBody>
   );
 }
 

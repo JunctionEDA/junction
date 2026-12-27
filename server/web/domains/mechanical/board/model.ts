@@ -9,7 +9,7 @@
 //
 // Pure: no DOM, no three.js, no kernel.
 import { arcPoints, boardShape, footprintBody, footprintCourtyard, footprintHoles, itemEdges, localPads, pointInPolygon, polyArea, ruleAreas, viaHole, type BoardDoc, type BoardItem, type Body, type EdgeSegment, type PadHole, type Pt, type RuleArea } from "../../pcb/exports/board-geometry";
-import { circleThrough, type BoardSnapshot, type SnapHole, type SnapOutline, type SnapPart, type SnapSeg, type SnapshotOptions } from "./snapshot";
+import { circleThrough, type BoardSnapshot, type SnapHole, type SnapMark, type SnapOutline, type SnapPart, type SnapSeg, type SnapshotOptions } from "./snapshot";
 
 export * from "./snapshot";
 
@@ -214,6 +214,7 @@ export class BoardReader {
 
     const holes: SnapHole[] = [];
     const parts: SnapPart[] = [];
+    const marks: SnapMark[] = [];
     const placed: { x: number; y: number; r: number }[] = [];
     let skipped = 0;
     const comps = this.components().sort((a, b) => (names.get(a.id)! < names.get(b.id)! ? -1 : 1));
@@ -238,14 +239,23 @@ export class BoardReader {
         holes.push(hole);
       }
       const env = this.envelope(c);
-      if (!env || env.height + 1e-9 < o.minHeight) continue;
+      if (!env || env.height + 1e-9 < o.minHeight) {
+        // too low for an envelope: a flat marker over its body, or over its courtyard when it has none
+        const mark: SnapMark = { n: name, ref: c.ref, back: c.side === "back", pts: [] };
+        const mb = env?.box, cy = c.courtyard;
+        if (mb?.round) { const [x, y] = local(fromFootprint(c, [mb.round.x, mb.round.y])); mark.round = { x, y, r: mb.round.r }; }
+        else if (mb) mark.pts = ([[mb.x0, mb.y0], [mb.x1, mb.y0], [mb.x1, mb.y1], [mb.x0, mb.y1]] as Pt[]).map((p) => local(fromFootprint(c, p)));
+        else if (cy && cy[2] - cy[0] > 1e-6 && cy[3] - cy[1] > 1e-6) mark.pts = ([[cy[0], cy[1]], [cy[2], cy[1]], [cy[2], cy[3]], [cy[0], cy[3]]] as Pt[]).map((p) => local(p));   // the courtyard is in board coordinates already
+        if (o.marks && (mark.round || mark.pts.length === 4)) marks.push(mark);
+        continue;
+      }
       const b = env.box;
       const part: SnapPart = { n: name, ref: c.ref, back: c.side === "back", h: r4(env.height), pts: [] };
       if (b.round) { const [x, y] = local(fromFootprint(c, [b.round.x, b.round.y])); part.round = { x, y, r: b.round.r }; }
       else part.pts = ([[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]] as Pt[]).map((p) => local(fromFootprint(c, p)));
       parts.push(part);
     }
-    return { v: 1, thickness: r4(this.thickness), outlines, holes, parts, fallback, open: found.open, skippedHoles: skipped };
+    return { v: 1, thickness: r4(this.thickness), outlines, holes, parts, ...(marks.length ? { marks } : {}), fallback, open: found.open, skippedHoles: skipped };
   }
 }
 

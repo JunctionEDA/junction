@@ -1,7 +1,7 @@
 // _cf-fab.ts — what the fabrication custom features (cf-fab-*.ts) share on the feature side: their two menus,
 // the fit fields, picking two boards, and the finger joint both Laser joint and Box joint cut.
 import type { ParamField } from "../core/feature";
-import { cross, dot, length, type Frame, type GeomRef } from "../core/geometry";
+import { cross, dot, length, type Frame, type GeomRef, type PlaneRef } from "../core/geometry";
 import type { Body, EvalContext, Shape } from "../kernel/types";
 import type { NamedResult } from "../kernel/occ";
 import { combine, scoped, type Operation, type Tool } from "../kernel/ops/combine";
@@ -24,6 +24,18 @@ export function allowance(ctx: EvalContext, p: { clearance?: number; kerf?: numb
   if (kerf < 0) throw ctx.fail("The kerf cannot be less than zero.");
   if (Math.abs(c) > 5 || kerf > 5) throw ctx.fail("The clearance and the kerf must be small (at most 5 mm).");
   return c - kerf;
+}
+
+/** Where on its plane a feature that makes a part of its own stands: a move from the plane's origin, along the plane's x and y. */
+export const originFields: ParamField[] = [
+  { key: "originX", label: "Position X", kind: "number", unit: "mm", step: 10, hint: "Moves it along the plane, away from the plane's origin (and from a model that is there)." },
+  { key: "originY", label: "Position Y", kind: "number", unit: "mm", step: 10 },
+];
+/** The plane's frame moved by the position fields; a feature stored before they were there stays at the origin. */
+export function placedFrame(ctx: EvalContext, plane: PlaneRef, p: { originX?: number; originY?: number }): Frame {
+  const f = ctx.frameOf(plane), x = Number(p.originX) || 0, y = Number(p.originY) || 0;
+  if (!x && !y) return f;
+  return { ...f, origin: [f.origin[0] + f.x[0] * x + f.y[0] * y, f.origin[1] + f.x[1] * x + f.y[1] * y, f.origin[2] + f.x[2] * x + f.y[2] * y] };
 }
 
 /** New or Add, and the bodies Add may join: the fields of a feature that makes material. */

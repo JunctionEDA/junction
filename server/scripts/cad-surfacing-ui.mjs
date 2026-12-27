@@ -130,7 +130,8 @@ try {
   await page.waitForFunction(() => window.JunctionPartStudio && window.JunctionPartStudio.getState().loaded, null, { timeout: 30000 });
   check('a part studio opens', true);
 
-  // ---------------------------------------------------------------- the toolbar
+  // ---------------------------------------------------------------- the toolbar (tall enough for the whole right bar: shorter, its tail is under More)
+  await page.setViewportSize({ width: 1500, height: 2400 }); await page.waitForTimeout(300);
   const titles = await toolTitles(page, 'feature');
   const surfaceTools = ['Offset surface', 'Boundary surface', 'Fill', 'Move boundary', 'Ruled surface', 'Mutual trim', 'Constrained surface'];
   check('the toolbar offers every surface tool', surfaceTools.every((t) => titles.includes(t)), titles.join(', '));
@@ -140,6 +141,7 @@ try {
   await page.waitForSelector('.cad-tb-menu[data-menu-of=Surface]');
   await shot(page, 'surfacing-toolbar');
   await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1500, height: 900 }); await page.waitForTimeout(300);
   await page.mouse.click(5, 450);
   // the tool search finds them
   await page.keyboard.press('Control+k');

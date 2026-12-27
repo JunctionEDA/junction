@@ -127,6 +127,12 @@ PCBNEW_SETTINGS::PCBNEW_SETTINGS() :
     m_params.emplace_back( new PARAM<bool>( "aui.show_net_inspector",
             &m_AuiPanels.show_net_inspector, false ) );
 
+    m_params.emplace_back( new PARAM<bool>( "aui.show_point_probe",
+            &m_AuiPanels.show_point_probe, false ) );
+
+    m_params.emplace_back( new PARAM<int>( "aui.point_probe_panel_height",
+            &m_AuiPanels.point_probe_panel_height, -1 ) );
+
     m_params.emplace_back( new PARAM<bool>( "aui.design_blocks_show",
             &m_AuiPanels.design_blocks_show, false ) );
 

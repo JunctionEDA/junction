@@ -33,6 +33,7 @@ public:
     BOARD_ANALYSIS_TOOL();
     ~BOARD_ANALYSIS_TOOL() override;
 
+    bool Init() override;
     void Reset( RESET_REASON aReason ) override;
 
     int SignalIntegrity( const TOOL_EVENT& aEvent );
@@ -57,6 +58,8 @@ public:
     int VendorLibraries( const TOOL_EVENT& aEvent );    ///< Tools > Part Libraries...
     int BodyClearance( const TOOL_EVENT& aEvent );
     int ArInspect( const TOOL_EVENT& aEvent );
+    /// Inspect > Analyze Point and the canvas's right-click Analyze Point: the Point Analysis pane at that point
+    int AnalyzePoint( const TOOL_EVENT& aEvent );
     int TestpointManager( const TOOL_EVENT& aEvent );
 
     /// Tools > Enclosure from Board... (dialog_enclosure.cpp)

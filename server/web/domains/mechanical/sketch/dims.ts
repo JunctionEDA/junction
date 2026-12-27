@@ -4,7 +4,7 @@ import type { Vec2 } from "../core/geometry";
 import { dualSuffix } from "../document/dual-units";
 import { DEFAULT_UNITS, angleFactor, angleSuffix, lengthFactor, num, type Units } from "../document/units";
 import type { SketchConstraint, SketchData } from "./format";
-import { angleFrame, dist, measure, mid, resolve, type Resolved } from "./refs";
+import { angleFrame, arcSweep, dist, measure, mid, resolve, rimDistance, type Resolved } from "./refs";
 
 export interface DimensionDrawing {
   lines: [Vec2, Vec2][];
@@ -37,7 +37,7 @@ export function dimensionText(data: SketchData, c: SketchConstraint): string {
   const v = driven || typeof c.value !== "number" ? measure(data, c) : c.value;
   if (v === null) return "?";
   // with a second unit chosen (document/dual-units.ts) a length says both: 25.4 [1 in]
-  const body = c.type === "angle" ? angText(v) : `${c.type === "radius" ? "R " : c.type === "diameter" ? "Ø " : ""}${lenNum(v)}${dualSuffix(v, shown)}`;
+  const body = c.type === "angle" ? angText(v) : `${c.type === "radius" ? "R " : c.type === "diameter" ? "Ø " : c.type === "arclength" ? "⌒ " : ""}${lenNum(v)}${dualSuffix(v, shown)}`;
   return driven ? `(${body})` : body;
 }
 
@@ -48,6 +48,8 @@ export function distanceEnds(data: SketchData, c: SketchConstraint): [Vec2, Vec2
   const [a, b] = r as Resolved[];
   if (a && !b && a.kind === "line") return [a.a, a.b];
   if (!a || !b) return null;
+  const rim = rimDistance(a, b, c.mode === "max");   // to the edge of a circle or arc
+  if (rim) return rim.ends;
   if (a.kind === "point" && b.kind === "point") return [a.p, b.p];
   const foot = (p: Vec2, l: Extract<Resolved, { kind: "line" }>): Vec2 => {
     const dx = l.b[0] - l.a[0], dy = l.b[1] - l.a[1], t = ((p[0] - l.a[0]) * dx + (p[1] - l.a[1]) * dy) / (dx * dx + dy * dy || 1);
@@ -63,6 +65,7 @@ export function distanceEnds(data: SketchData, c: SketchConstraint): [Vec2, Vec2
 export function defaultLabel(data: SketchData, c: SketchConstraint, gap: number): Vec2 {
   const r = (c.refs || []).map((ref) => resolve(data, ref));
   const a = r[0];
+  if (c.type === "arclength" && a && a.kind === "arc") { const { a0, a1 } = arcSweep(a.c, a.s, a.en), t = (a0 + a1) / 2; return [a.c[0] + (a.r + gap) * Math.cos(t), a.c[1] + (a.r + gap) * Math.sin(t)]; }
   if ((c.type === "radius" || c.type === "diameter") && a && (a.kind === "circle" || a.kind === "arc")) return [a.c[0] + (a.r + gap) * Math.SQRT1_2, a.c[1] + (a.r + gap) * Math.SQRT1_2];
   if (c.type === "angle" && a && r[1] && a.kind === "line" && r[1].kind === "line") {
     const f = angleFrame(a, r[1]);
@@ -104,6 +107,17 @@ export function drawDimension(data: SketchData, c: SketchConstraint, px: number)
     out.lines.push([from, far]);
     out.arrows.push({ at: rim, dir: dist(label, a.c) > a.r ? [-d[0], -d[1]] : d });
     if (c.type === "diameter") out.arrows.push({ at: from, dir: dist(label, a.c) > a.r ? d : [-d[0], -d[1]] });
+    return out;
+  }
+
+  if (c.type === "arclength") {
+    // an arc drawn beside the one it measures, through the label, with witness lines out from the arc's ends
+    if (a.kind !== "arc") return null;
+    const { a0, a1 } = arcSweep(a.c, a.s, a.en), rad = Math.max(dist(label, a.c), a.r + 8 * px);
+    out.arcs.push({ c: a.c, r: rad, a0, a1 });
+    for (const t of [a0, a1]) out.lines.push([[a.c[0] + (a.r + 3 * px) * Math.cos(t), a.c[1] + (a.r + 3 * px) * Math.sin(t)], [a.c[0] + (rad + over) * Math.cos(t), a.c[1] + (rad + over) * Math.sin(t)]]);
+    const tip = (t: number): Vec2 => [a.c[0] + rad * Math.cos(t), a.c[1] + rad * Math.sin(t)];
+    out.arrows.push({ at: tip(a0), dir: [Math.sin(a0), -Math.cos(a0)] }, { at: tip(a1), dir: [-Math.sin(a1), Math.cos(a1)] });
     return out;
   }
 

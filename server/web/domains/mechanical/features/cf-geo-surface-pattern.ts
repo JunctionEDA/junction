@@ -73,7 +73,7 @@ export default defineFeature<SurfacePatternParams>({
     const closedU = ad.IsUClosed() && b.UMax - b.UMin > ad.LastUParameter() - ad.FirstUParameter() - 1e-9;
     const closedV = ad.IsVClosed() && b.VMax - b.VMin > ad.LastVParameter() - ad.FirstVParameter() - 1e-9;
     // the places along one direction: a whole number of steps from the original, inside the usable range
-    const places = (lo: number, hi: number, x0: number, n: number, closed: boolean): { x: number; i: number }[] => {
+    const places = (lo: number, hi: number, x0: number, n: number, closed: boolean, what: string): { x: number; i: number }[] => {
       const a = closed ? lo : lo + (hi - lo) * p.inset, z = closed ? hi : hi - (hi - lo) * p.inset;
       const step = closed ? (hi - lo) / n : n > 1 ? (z - a) / (n - 1) : 0;
       if (n === 1 || step <= 0) return [{ x: x0, i: 0 }];
@@ -81,11 +81,22 @@ export default defineFeature<SurfacePatternParams>({
       if (closed) { for (let i = 0; i < n; i++) { let x = x0 + i * step; if (x > hi) x -= hi - lo; out.push({ x, i }); } return out; }
       // the original is not moved: it takes the place of the evenly spread row it is nearest, and the row moves
       // with it (where the original is on the surface is found to about a ten-thousandth of the face's extent)
-      const slack = (hi - lo) * 1e-4, mine = Math.max(0, Math.min(n - 1, Math.round((x0 - a) / step)));
-      for (let i = 0; i < n; i++) { const x = x0 + (i - mine) * step; if (x >= lo - slack && x <= hi + slack) out.push({ x: Math.max(lo, Math.min(hi, x)), i: i - mine }); }
+      const slack = (hi - lo) * 1e-4;
+      let mine = Math.max(0, Math.min(n - 1, Math.round((x0 - a) / step))), s = step;
+      // an original that is off those rows would push the last of them past the face's end: rather than lose a
+      // row, the rows close up to the longest step at which all of them fit round the original
+      const fits = (m: number, st: number) => x0 - m * st >= lo - slack && x0 + (n - 1 - m) * st <= hi + slack;
+      if (!fits(mine, s)) {
+        let bestS = 0, bestM = mine;
+        for (let m = 0; m < n; m++) { const st = Math.min(step, m ? (x0 - lo) / m : Infinity, n - 1 - m ? (hi - x0) / (n - 1 - m) : Infinity); if (st > bestS + 1e-12) { bestS = st; bestM = m; } }
+        if (bestS > 0) { mine = bestM; s = bestS; closer.push(what); }
+      }
+      for (let i = 0; i < n; i++) { const x = x0 + (i - mine) * s; if (x >= lo - slack && x <= hi + slack) out.push({ x: Math.max(lo, Math.min(hi, x)), i: i - mine }); }
+      if (out.length < n) lost.push(`${n - out.length} of the ${n} rows of the ${what} direction`);
       return out;
     };
-    const us = places(b.UMin, b.UMax, u0, nu, closedU), vs = places(b.VMin, b.VMax, v0, nv, closedV);
+    const closer: string[] = [], lost: string[] = [];
+    const us = places(b.UMin, b.UMax, u0, nu, closedU, "first"), vs = places(b.VMin, b.VMax, v0, nv, closedV, "second");
     const dist = ctx.tmp(new oc.BRepExtrema_DistShapeShape()), range = ctx.tmp(new oc.Message_ProgressRange());
     dist.LoadS2(face);
     const onFace = (q: Vec3): boolean => {
@@ -102,7 +113,9 @@ export default defineFeature<SurfacePatternParams>({
       instances.push({ key: `u${u.i}.${v.i}`, trsf: frameToFrame(ctx, seed, f) });
     }
     if (off) ctx.warn(`${off} ${off === 1 ? "place is" : "places are"} off the face and ${off === 1 ? "was" : "were"} left out.`);
-    if (!instances.length && !off) ctx.warn("Counts of one make no copies.");
+    if (lost.length) ctx.warn(`${lost.join(" and ")} fall past the face's end and were left out (${nu * nv - 1 - off - instances.length} copies fewer). Move the original, or keep further from the ends.`);
+    if (closer.length) ctx.info(`The rows of the ${closer.join(" and the ")} direction are closer together than an even spread: the original is off the even rows, and the last would fall past the face's end.`);
+    if (!instances.length && !off && !lost.length) ctx.warn("Counts of one make no copies.");
     copyInstances(ctx, p, instances, "pattern");
   },
 });

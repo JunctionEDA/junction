@@ -17,7 +17,7 @@ import type { SketchData } from "../sketch/format";
 import { setParams } from "./edits";
 import { featuresOf, type FeatureItem } from "./format";
 import { DEFAULT_UNITS, fieldText, fieldUnit, parseField, quantityOf, type Quantity, type Units } from "./units";
-import { EXPR_KEY, UNIT_KEY, exprUnitsOf, exprsOf, isVariable, lookupOf, nameProblem, setVariable, variableValues, variablesOf } from "./variables";
+import { EXPR_KEY, UNIT_KEY, exprUnitsOf, exprsOf, isVariable, lookupOf, nameProblem, setVariable, variableValues, localVariablesOf, variablesOf, type SetVariableOptions } from "./variables";
 
 export const NOTES_ID = "parameter-notes";
 export interface NotesItem extends Item { type: "parameter-notes"; comments?: { [key: string]: string }; favourites?: { [key: string]: boolean } }
@@ -55,8 +55,9 @@ export function parameterRows(doc: ItemDoc | null, schemaOf: SchemaOf, u: Units 
   const notes = notesOf(doc), comments = notes?.comments || {}, favourites = notes?.favourites || {};
   const note = (key: string) => ({ comment: typeof comments[key] === "string" ? comments[key] : "", favourite: favourites[key] === true });
   const rows: ParamRow[] = [];
-  const vars = variablesOf(doc), vv = variableValues(vars);
-  for (const v of vars) {
+  // the document's own variables are rows; the project's and the configuration's only give them their values
+  const vv = variableValues(variablesOf(doc));
+  for (const v of localVariablesOf(doc)) {
     const key = `v:${v.id}`, value = vv.values.get(v.name), dim = vv.dims.get(v.name) === 1;
     rows.push({ key, kind: "variable", owner: "Variables", ownerId: "", label: v.name, text: v.expr, value: value === undefined ? null : value, quantity: dim ? "length" : "none", unit: dim ? u.length : "", expression: true, error: vv.errors.get(v.id), ...note(key) });
   }
@@ -91,8 +92,11 @@ export type ParamEdit =
   | { ok: true; solve: { featureId: string; constraint: string; data: SketchData } }
   | { ok: false; error: string };
 
-/** What typing `text` into a row's expression does. */
-export function editParameter(doc: ItemDoc, key: string, text: string, schemaOf: SchemaOf, u: Units = DEFAULT_UNITS): ParamEdit {
+/**
+ * What typing `text` into a row's expression does.  `o`: for a variable, the solver that solves the sketches
+ * that use it, and where to say which could not follow (document/variables.ts `setVariable`).
+ */
+export function editParameter(doc: ItemDoc, key: string, text: string, schemaOf: SchemaOf, u: Units = DEFAULT_UNITS, o: SetVariableOptions = {}): ParamEdit {
   const [kind, a, ...rest] = key.split(":"), b = rest.join(":");
   const t = text.trim();
   if (!t) return { ok: false, error: "Type a number or an expression." };
@@ -103,7 +107,7 @@ export function editParameter(doc: ItemDoc, key: string, text: string, schemaOf:
     // the variable as it would be: it must come to a number, and may not end up needing itself
     const after = variableValues(vars.map((x) => (x.id === a ? { ...x, expr: t } : x)));
     if (after.errors.has(a)) return { ok: false, error: after.errors.get(a)! };
-    return { ok: true, changes: setVariable(doc, a, { expr: t }) };
+    return { ok: true, changes: setVariable(doc, a, { expr: t }, o) };
   }
   const f = doc.items.get(a) as FeatureItem | undefined;
   if (!f || f.type !== "feature") return { ok: false, error: "That feature no longer exists." };
@@ -158,4 +162,4 @@ export function setParamNote(doc: ItemDoc, key: string, patch: { comment?: strin
 }
 
 /** Why a new variable cannot have this name, or null. */
-export const variableNameProblem = (doc: ItemDoc, name: string, but?: string): string | null => nameProblem(name, variablesOf(doc).filter((v) => v.id !== but).map((v) => v.name));
+export const variableNameProblem = (doc: ItemDoc, name: string, but?: string): string | null => nameProblem(name, localVariablesOf(doc).filter((v) => v.id !== but).map((v) => v.name));

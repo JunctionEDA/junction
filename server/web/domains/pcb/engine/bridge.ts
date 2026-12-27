@@ -64,6 +64,8 @@ interface Reply { id: number; ok: boolean; error?: string; [k: string]: unknown 
 const S = {
   host: null as EngineHost | null,
   worker: null as Worker | null,
+  /** Bumped when the board is reopened or the engine stopped: a sync of an older generation that fails was cut short, not broken. */
+  gen: 0,
   nextId: 1,
   waiting: new Map<number, { ok(r: Reply): void; fail(e: Error): void }>(),
   /** what a running job tells before its answer (worker messages { id, event }), by message id */
@@ -126,12 +128,12 @@ function startWorker(): void {
 }
 function failAll(e: Error): void { for (const p of S.waiting.values()) p.fail(e); S.waiting.clear(); if (S.worker) { S.worker.terminate(); S.worker = null; } }
 /** Stop the engine and forget its board (the editor left the board, or the engine was switched off). */
-export function engineStop(): void { failAll(new Error("engine stopped")); S.fonts.clear(); S.phase = "off"; S.baseText = null; S.queue = []; S.local = []; S.header = {}; S.going = null; S.echo.clear(); S.echoGone.clear(); S.routing = false; }
+export function engineStop(): void { S.gen++; failAll(new Error("engine stopped")); S.fonts.clear(); S.phase = "off"; S.baseText = null; S.queue = []; S.local = []; S.header = {}; S.going = null; S.echo.clear(); S.echoGone.clear(); S.routing = false; }
 
 /** The board was (re)opened from `text`: the engine starts over from it. */
 export function engineReset(text: string): void {
   if (!engineEnabled() || !S.host) { if (S.phase !== "off") engineStop(); return; }
-  failAll(new Error("document replaced"));   // a fresh worker: the old board's memory goes with it
+  S.gen++; failAll(new Error("document replaced"));   // a fresh worker: the old board's memory goes with it
   S.fonts.clear();
   S.phase = "base"; S.baseText = text; S.queue = []; S.local = []; S.header = {}; S.going = null; S.echo.clear(); S.echoGone.clear(); S.routing = false;
   whenIdle();
@@ -167,7 +169,8 @@ export function engineSync(): Promise<boolean> {
   return engineSync0();
 }
 function engineSync0(): Promise<boolean> {
-  const p = sync().catch((e: unknown) => { console.warn("engine:", e); S.phase = "failed"; S.stats.failed++; failAll(e instanceof Error ? e : new Error(String(e))); return false; });
+  const gen = S.gen;
+  const p = sync().catch((e: unknown) => { if (gen !== S.gen) return false; console.warn("engine:", e); S.phase = "failed"; S.stats.failed++; failAll(e instanceof Error ? e : new Error(String(e))); return false; });
   S.going = p; void p.then(() => { if (S.going === p) S.going = null; });
   return p;
 }

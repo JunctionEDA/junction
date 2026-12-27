@@ -69,7 +69,11 @@ const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
 const click = async (page, p) => { await page.mouse.move(p.x, p.y, { steps: 3 }); await page.mouse.down(); await page.mouse.up(); };
 const menu = async (page, row, entry) => { await page.click(row, { button: 'right' }); await page.click(`[role=menu] >> text="${entry}"`); };
 /** Look along a direction (z up), then fit. */
-const look = (page, dir) => page.evaluate((d) => { const a = window.JunctionAssembly, v = a.viewport; v.lookAlong(v.target.clone().set(d[0], d[1], d[2]), v.target.clone().set(0, 0, 1), false); a.fit(); }, dir);
+const look = async (page, dir) => {
+  await page.evaluate((d) => { const a = window.JunctionAssembly, v = a.viewport; v.lookAlong(v.target.clone().set(d[0], d[1], d[2]), v.target.clone().set(0, 0, 1), false); a.fit(); }, dir);
+  // the view eases to where it is going: project points only once it is there
+  await page.waitForFunction(() => { const v = window.JunctionAssembly.viewport; return !v.anim && !v.glide; }, null, { timeout: 10000 });
+};
 const canvas = (page) => page.evaluate(() => window.JunctionAssembly.viewport.canvas.focus());
 /** Open the tool search with a key, type, and say what it found first (and by which word). */
 async function search(page, key, text) {
@@ -106,8 +110,8 @@ try {
   await page.waitForFunction(() => window.JunctionAssembly && window.JunctionAssembly.getState().loaded, null, { timeout: 30000 });
 
   // ---------------------------------------------------------------- the bar
-  const bar = await page.$eval('.cad-toolbar', (el) => ({ h: el.offsetHeight, scroll: el.scrollWidth > el.clientWidth + 1, sections: Array.from(el.querySelectorAll('[data-section]')).map((s) => s.getAttribute('data-section')), mates: el.querySelectorAll('[data-mate-tool]').length, moved: el.getAttribute('data-moved') }));
-  check('one row of tools in sections, a button for each of the ten mates, nothing scrolls', bar.h <= 46 && !bar.scroll && bar.mates === 10 && ['edit', 'insert', 'mate', 'connect', 'relation', 'pattern', 'view', 'inspect', 'file'].every((s) => bar.sections.includes(s)), JSON.stringify(bar));
+  const bar = await page.$$eval('.cad-toolbar', (els) => ({ bars: els.map((el) => el.getAttribute('data-bar')), scroll: els.some((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1), right: Array.from(document.querySelectorAll('.cad-toolbar[data-bar=right] [data-section]')).map((s) => s.getAttribute('data-section')), mates: document.querySelectorAll('.cad-toolbar [data-mate-tool]:not([data-overflowed] *)').length, top: document.querySelector('.cad-toolbar[data-bar=top]')?.offsetHeight }));
+  check('KiCad\'s three toolbars: the right one holds Insert, a button for each of the ten mates, connectors, relations and patterns; nothing scrolls', ['top', 'left', 'right'].every((b) => bar.bars.includes(b)) && bar.top <= 40 && !bar.scroll && bar.mates === 10 && ['insert', 'mate', 'connect', 'relation', 'pattern'].every((s) => bar.right.includes(s)), JSON.stringify(bar));
   check('the tool search is at the right end of the bar, and the panel rail at the right edge', await page.isVisible('[data-tool-search]') && (await page.$$('[data-rail] [data-rail-tool]')).length >= 6);
   await page.hover('[data-tool=Insert]');
   await page.waitForSelector('.cad-tip');
@@ -119,14 +123,23 @@ try {
 
   // ---------------------------------------------------------------- the tool search
   const found = {};
-  for (const [key, word] of [['s', 'hinge'], ['Control+k', 'joint'], ['Alt+c', 'ground'], ['s', 'bom'], ['s', 'explode'], ['s', 'gear'], ['s', 'constrain'], ['s', 'weight'], ['s', 'clash'], ['s', 'array']]) {
+  for (const [key, word] of [['s', 'hinge'], ['Alt+c', 'joint'], ['Alt+c', 'ground'], ['s', 'bom'], ['s', 'explode'], ['s', 'gear'], ['s', 'constrain'], ['s', 'weight'], ['s', 'clash'], ['s', 'array']]) {
     found[word] = await search(page, key, word);
     if (word === 'joint') await shot(page, '02-search-joint');
     await page.keyboard.press('Escape');
     await page.waitForSelector('[data-palette-input]', { state: 'detached' });
   }
-  check('S, Ctrl+K and Alt+C open the tool search; it finds tools by other words for them', found.hinge?.title === 'Revolute' && found.hinge.by === 'hinge' && found.joint?.title === 'Fastened' && found.ground?.title === 'Fix' && found.bom?.title === 'Bill of materials' && found.explode?.title === 'Exploded view' && found.gear?.title === 'Gear relation'
+  check('S and Alt+C open the tool search; it finds tools by other words for them', found.hinge?.title === 'Revolute' && found.hinge.by === 'hinge' && found.joint?.title === 'Fastened' && found.ground?.title === 'Fix' && found.bom?.title === 'Bill of materials' && found.explode?.title === 'Exploded view' && found.gear?.title === 'Gear relation'
     && found.constrain?.title === 'Fastened' && found.weight?.title === 'Mass properties' && found.clash?.title === 'Interference' && found.array?.title === 'Linear pattern', JSON.stringify(found));
+  await canvas(page);
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('#commandPalette [data-palette-input]');
+  await page.fill('#commandPalette [data-palette-input]', 'fastened');
+  await page.waitForTimeout(150);
+  const menuHits = await page.$$eval('#palette-list [data-i]', (els) => els.map((e) => e.textContent || ''));
+  check('Ctrl+K searches every menu command, as in the board editor', menuHits.some((t) => /Fastened/.test(t)), menuHits.slice(0, 4).join(' | '));
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#commandPalette', { state: 'detached' });
   const every = await (async () => { await canvas(page); await page.keyboard.press('s'); await page.waitForSelector('[data-palette-input]'); const n = await page.$$eval('#asm-palette-list [role=option]', (els) => els.map((e) => e.getAttribute('data-command'))); await page.keyboard.press('Escape'); return n; })();
   check('with nothing typed it lists every tool, mate and relation', ['Insert', 'Fastened', 'Width', 'Gear relation', 'Rack and pinion relation', 'Screw relation', 'Linear relation', 'Group', 'Replicate', 'Section view', 'Measure', 'Keyboard shortcuts'].every((t) => every.includes(t)), `${every.length} entries`);
   await page.click('[data-tool-search]');
@@ -185,12 +198,13 @@ try {
   await page.waitForTimeout(300);
   await page.click('[data-mate-tool=revolute]');
   await page.waitForSelector('[data-mate-dialog=revolute] [data-connector=a][data-armed]');
-  check('while a mate is open the bar offers Accept and Cancel', await page.isVisible('.cad-toolbar [data-tool=Accept]') && await page.isVisible('.cad-toolbar [data-tool=Cancel]'));
+  check('a mate opens in the Properties pane at the top of the right dock, with Cancel and Accept at its foot, not over the model', await page.isVisible('.cad-dock[data-side=right] [data-panel=properties] [data-mate-dialog] [data-accept]') && await page.isVisible('[data-mate-dialog] [data-cancel]') && !(await page.$('.cad-toolbar [data-tool=Accept]')));
   // edges only: the rim of the hole, not the face round it
   await page.click('[data-mate-dialog] [data-filter=face]');
   await page.click('[data-mate-dialog] [data-filter=vertex]');
   const rim = (c, r, z, a = 2.2) => [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), z];
   await click(page, await at(page, rim(HOLES[0], 3, 10)));
+  await shot(page, '02b-first-pick');
   await page.waitForSelector('[data-mate-dialog] [data-connector=a][data-set]');
   await click(page, await at(page, rim([200, 30], 15, 5)));
   await page.waitForFunction(() => { const s = window.JunctionAssembly.getState(); return s.mating && s.mating.b && s.mateInfo[s.mating.id]?.state === 'ok'; }, null, { timeout: 10000 });
@@ -206,7 +220,7 @@ try {
   await page.check('[data-mate-dialog] input[data-param=offsets]');
   check('every mate has an Offset: X, Y and a turn beside the one along its axis', await page.isVisible('[data-mate-dialog] input[data-param=offsetX]') && await page.isVisible('[data-mate-dialog] input[data-param=offsetY]'));
   await shot(page, '03-mate-dialog');
-  await page.click('.cad-toolbar [data-tool=Accept]');
+  await page.click('[data-mate-dialog] [data-accept]');
   await settled(page, 5);
   disc = await inst(page, 'Disc');
   check('the disc sits on the plate over the first hole, free to turn', near(disc.t[3] + 200, HOLES[0][0], 1e-3) && near(disc.t[7] + 30, HOLES[0][1], 1e-3) && near(disc.t[11], 10, 1e-3) && disc.info.dof === 1, `${disc.t[3] + 200} ${disc.t[7] + 30} ${disc.t[11]} dof ${disc.info.dof}`);
@@ -265,7 +279,7 @@ try {
   await settled(page, 6);
   const rest = await asm(page, () => { const s = window.JunctionAssembly.getState(); return s.mates.map((m) => s.mateInfo[m.id].values.angle); });
   check('Play sweeps it, both discs turning; Stop puts them back', Math.abs(mid[0] - after[0]) > 1 && Math.abs(mid[1] - after[1]) > 1 && near(rest[0], after[0], 1e-3) && near(rest[1], after[1], 1e-3), `${mid.map((v) => v.toFixed(1))} → ${rest.map((v) => v.toFixed(1))}`);
-  await page.click('[data-panel=animate] [aria-label="Close Animate"]');
+  await page.click('[data-pane-close=animate]');
 
   // ---------------------------------------------------------------- a pin fastened in the third hole, then Replicate
   await page.click('[data-mate-tool=fastened]');
@@ -280,7 +294,7 @@ try {
   await page.click('[data-instance=Pin]');
   await page.click('.cad-toolbar [data-menu=Pattern]');
   await page.waitForSelector('[data-menu-of=Pattern]');
-  check('Pattern ▾ lists Linear pattern, Circular pattern and Replicate', (await page.$$eval('[data-menu-of=Pattern] [data-tool]', (els) => els.map((e) => e.getAttribute('data-tool')))).join() === 'Linear pattern,Circular pattern,Replicate');
+  check('Pattern ▾ lists Linear pattern, Circular pattern, Fasten, Replicate and Mirror', (await page.$$eval('[data-menu-of=Pattern] [data-tool]', (els) => els.map((e) => e.getAttribute('data-tool')))).sort().join() === 'Circular pattern,Fasten,Linear pattern,Mirror,Replicate', (await page.$$eval('[data-menu-of=Pattern] [data-tool]', (els) => els.map((e) => e.getAttribute('data-tool')))).sort().join());
   await shot(page, '06-pattern-menu');
   await page.click('[data-menu-of=Pattern] [data-tool=Replicate]');
   await settled(page, 9);
@@ -317,7 +331,7 @@ try {
 
   // ---------------------------------------------------------------- Group: the channel and the tab move as one
   await page.click('[data-instance=Channel]');
-  await page.click('[data-instance=Tab]', { modifiers: ['Control'] });
+  await page.click('[data-instance=Tab]', { modifiers: ['ControlOrMeta'] });
   const dofBefore = await asm(page, () => window.JunctionAssembly.getState().dof);
   await canvas(page);
   await page.keyboard.press('g');
@@ -371,10 +385,10 @@ try {
   await page.waitForSelector('[data-section-bar]');
   await page.click('[data-section-bar] [data-section-axis=y]');
   await page.click('[data-section-bar] [data-section-flip]');
-  check('Section view cuts the model across an axis', (await asm(page, () => window.JunctionAssembly.viewport.renderer.clippingPlanes.length)) === 1 && (await page.getAttribute('[data-section-bar]', 'data-axis')) === 'y');
+  check('Section view cuts the model across an axis', (await asm(page, () => window.JunctionAssembly.scene.clipped)) === 1 && (await asm(page, () => window.JunctionAssembly.viewport.renderer.clippingPlanes.length)) === 0 && (await page.getAttribute('[data-section-bar]', 'data-axis')) === 'y');
   await shot(page, '10-section');
   await page.click('[data-section-bar] >> text=Done');
-  check('…and Done makes it whole again', (await asm(page, () => window.JunctionAssembly.viewport.renderer.clippingPlanes.length)) === 0);
+  check('…and Done makes it whole again', (await asm(page, () => window.JunctionAssembly.scene.clipped)) === 0);
 
   await canvas(page);
   await page.keyboard.press('m');
@@ -387,7 +401,7 @@ try {
   check('Measure: two flat faces, the distance between their planes', /^5 mm$/.test(apartText.trim()) && /^0°$/.test((await page.textContent('[data-measure=angle]')).trim()), apartText);
   await shot(page, '11-measure');
   await page.keyboard.press('Escape');
-  await page.click('[data-panel=measure] [aria-label="Close Measure"]');
+  await page.click('[data-pane-close=measure]');
 
   await page.click('[data-panel=instances] [data-root]');
   await page.click("[data-tool='Mass properties']");

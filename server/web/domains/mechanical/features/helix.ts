@@ -34,11 +34,13 @@ export default defineFeature<HelixParams>({
     const f = frameFromNormal(axis.origin, axis.dir);
     const x = rotateAbout(f.x, f.normal, ((Number(p.start) || 0) * Math.PI) / 180);
     const ax3 = ctx.tmp(new oc.gp_Ax3(ctx.tmp(k.pnt(axis.origin)), ctx.tmp(k.dir(axis.dir)), ctx.tmp(k.dir(x))));
-    // geometry objects are reference-counted by the edges that use them: they are not deleted here
-    const surface = new oc.Geom_CylindricalSurface(ax3, p.radius);
+    // The surface and the line are handles (reference-counted): the edge takes a reference of its own to each
+    // (the count goes from 1 to 2 when the edge is made), so releasing ours when the feature is done does not
+    // free them under the edge.  Not releasing them left both alive for ever, once per rebuild.
+    const surface = ctx.tmp(new oc.Geom_CylindricalSurface(ax3, p.radius));
     // on the cylinder's (angle, height) plane a helix is a straight line
     const du = (p.left ? -1 : 1) * 2 * Math.PI, dv = p.pitch;
-    const line = new oc.Geom2d_Line(ctx.tmp(new oc.gp_Pnt2d(0, 0)), ctx.tmp(new oc.gp_Dir2d(du, dv)));
+    const line = ctx.tmp(new oc.Geom2d_Line(ctx.tmp(new oc.gp_Pnt2d(0, 0)), ctx.tmp(new oc.gp_Dir2d(du, dv))));
     const len = p.turns * Math.hypot(du, dv);
     const mk = ctx.tmp(new oc.BRepBuilderAPI_MakeEdge(line, surface, 0, len));
     if (!mk.IsDone()) throw ctx.fail("The helix could not be built.");

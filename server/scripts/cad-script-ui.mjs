@@ -82,7 +82,7 @@ const editor = '[data-script-editor]';
 /** replace the whole script as a person would: select all, type */
 const setScript = async (page, text) => {
   await page.click(`${editor} .cm-content`);
-  await page.keyboard.press('Control+a');
+  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Delete');
   await page.keyboard.insertText(text);
 };

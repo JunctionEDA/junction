@@ -6,7 +6,9 @@
 // what the result is; the node tests (static/tests/cad-mcp.test.js, cad-mcp-tools.test.js) drive this file
 // directly.  The catalogue is catalog.ts, the sketch shapes and constraints sketch.ts, picking geometry by
 // description select.ts.
-import { applyChanges, invertChange, newId, type ItemChange, type ItemDoc, type Json, type JsonObject } from "../../../shared/itemdoc/itemdoc";
+import { applyChanges, invertChange, newId, newItemDoc, type Item, type ItemChange, type ItemDoc, type Json, type JsonObject } from "../../../shared/itemdoc/itemdoc";
+import * as cfg from "../document/configurations";
+import { deleteProjectVariable, projectVariablesOf, setProjectVariable } from "../document/project-variables";
 import type { FeatureDefinition } from "../core/feature";
 import { isGeomRef } from "../core/geometry";
 import { profileFaces } from "../features/_profile";
@@ -15,13 +17,15 @@ import * as edits from "../document/edits";
 import { featuresOf, nextName, orderAt, rollbackIndex, studioOf, type FeatureItem } from "../document/format";
 import { assignMaterial, materialOf, materialsOf } from "../document/mass-materials";
 import { partNamesOf, updatePart } from "../document/part-items";
-import { EXPR_KEY, addVariable, deleteVariable, evaluate, isPlainNumber, lookupOf, nameProblem, setVariable, usersOf, variableValues, variablesOf } from "../document/variables";
+import { EXPR_KEY, addVariable, bindProjectVariables, deleteVariable, evaluate, followVariables, inheritScope, isPlainNumber, localVariablesOf, lookupOf, nameProblem, setVariable, usersOf, variableValues, variablesOf } from "../document/variables";
 import type { BodyMesh, FeatureReport } from "../kernel/protocol";
+import { SCRIPT_KEY, cleanScriptRef, definitionOf, isScriptType } from "../script/manifest";
 import { emptySketch, type SketchConstraint, type SketchData, type SketchEntity } from "../sketch/format";
+import { constraintText } from "../sketch/refs";
 import type { SketchSolver } from "../sketch/solver/solve";
 import { NAMES_NOTE, UNITS_NOTE, fieldDoc, similarTypes, typeDoc } from "./catalog";
 import { PickError, pickGeometry, type GeoKind } from "./select";
-import { EXTRA_SHAPES, SHAPE_TYPES, defineShapes, extraShape, sketchReport, userConstraints, type ShapeIds, type SketchReport } from "./sketch";
+import { EXTRA_SHAPES, SHAPE_TYPES, defineShapes, extraShape, sketchReport, sketchTools, userConstraints, type ShapeIds, type SketchReport } from "./sketch";
 
 type Defs = readonly FeatureDefinition[];
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -59,9 +63,11 @@ export interface TreeOptions {
 
 /** The variables of a part studio with their values. */
 export function variablesJson(doc: ItemDoc): JsonObject[] {
-  const vars = variablesOf(doc), vv = variableValues(vars);
-  return vars.map((v) => {
+  // the document's own, with the values they have beside the project's (which they may use, and hide)
+  const scope = variablesOf(doc, { configuration: {} }), vv = variableValues(scope);
+  return localVariablesOf(doc).map((v) => {
     const o: JsonObject = { name: v.name, expr: v.expr };
+    if (scope.some((x) => x.project && x.name === v.name)) o.hides_project_variable = true;
     if (vv.values.has(v.name) && !vv.errors.has(v.id)) o.value = vv.values.get(v.name) as number; else o.error = vv.errors.get(v.id) || "It has no value.";
     const users = usersOf(doc, v.name).length;
     if (users) o.used_by = users;
@@ -77,12 +83,15 @@ export function treeOf(doc: ItemDoc, reports: readonly FeatureReport[] | null, o
     const r = by.get(f.id);
     const out: JsonObject = { index: i, id: f.id, name: f.name, type: f.featureType };
     if (f.suppressed) out.suppressed = true;
-    if (r) { out.status = r.status; if (r.message) out.message = r.message; } else if (i >= rollback) out.status = "rolled-back";
+    if (r) { out.status = r.status; if (r.message) out.message = r.message; if (r.info) out.info = r.info; } else if (i >= rollback) out.status = "rolled-back";
     if (o.compact && o.only !== f.id) return out;
     if (f.featureType === "sketch" && !o.entities && o.only !== f.id) {
       const { sketch, ...rest } = f.params as { sketch?: SketchData };
       out.params = { ...rest, sketch: sketchSummary(sketch) };
     } else out.params = f.params;
+    // a custom feature carries its whole script: named here, read with cad_script_read
+    const script = (out.params as JsonObject)[SCRIPT_KEY];
+    if (isObject(script)) out.params = { ...(out.params as JsonObject), [SCRIPT_KEY]: { id: script.id as Json, name: script.name as Json, version: script.hash as Json } };
     return out;
   });
   let list = o.only ? rows.filter((r) => r.id === o.only) : rows;
@@ -199,6 +208,8 @@ export interface Plan {
   sketches: { [name: string]: SketchReport & { shapes?: string[] } };
   /** the features the edits added or changed, by id */
   touched: string[];
+  /** changes to the PROJECT's own document (project variables), to commit there; absent: none */
+  project?: ItemChange[];
 }
 
 /** A body as the edits may name it: by id, by its part name, or by the feature that made it. */
@@ -213,9 +224,29 @@ export interface PlanOptions {
   solver?: SketchSolver | null;
   /** the bodies of the model as built, so that parts can be named and bodies given by name */
   bodies?: readonly KnownBody[];
+  /** the documents of the project, so that a document parameter (a Board feature's board) can be given by its path or name; it is stored by its id */
+  documents?: readonly ProjectDocument[];
+  /** the items of the project's own document (project.jproj), so that project variables can be set; absent: they cannot */
+  projectItems?: readonly Item[];
 }
 
-const copyDoc = (doc: ItemDoc): ItemDoc => ({ ...doc, head: { ...doc.head }, items: new Map(doc.items) });
+/** A document of the project as a document parameter can name it. */
+export interface ProjectDocument { docId: string; path: string; docType: string }
+/**
+ * The document a parameter names, among those of the types it takes: by id, by path, by file name, or by the name
+ * without its extension (letter case does not matter).  `error` says what there is when nothing, or more than one, fits.
+ */
+export function documentNamed(docs: readonly ProjectDocument[], docTypes: readonly string[], name: string): { docId: string } | { error: string } {
+  const of = docs.filter((d) => docTypes.includes(d.docType));
+  const q = name.trim().toLowerCase(), base = (p: string): string => (p.split("/").pop() || p).toLowerCase(), stem = (p: string): string => base(p).replace(/\.[^.]+$/, "");
+  const there = of.map((d) => d.path).join(", ") || "(none in this project)";
+  const hits = [of.filter((d) => d.docId.toLowerCase() === q), of.filter((d) => d.path.toLowerCase() === q), of.filter((d) => base(d.path) === q), of.filter((d) => stem(d.path) === q.replace(/\.[^.]+$/, ""))].find((l) => l.length);
+  if (!hits) return { error: `there is no ${docTypes.join(" or ")} document "${name}". There ${of.length === 1 ? "is" : "are"}: ${there}` };
+  if (hits.length > 1) return { error: `"${name}" could be ${hits.map((d) => d.path).join(" or ")}. Give the whole path` };
+  return { docId: hits[0].docId };
+}
+
+const copyDoc = (doc: ItemDoc): ItemDoc => { const copy: ItemDoc = { ...doc, head: { ...doc.head }, items: new Map(doc.items) }; inheritScope(doc, copy); return copy; };
 
 function validate(def: FeatureDefinition, params: JsonObject, features: FeatureItem[], selfIndex: number): string[] {
   const problems: string[] = [];
@@ -270,8 +301,39 @@ function validate(def: FeatureDefinition, params: JsonObject, features: FeatureI
   return problems;
 }
 
+/**
+ * The definition of a feature's type: a registered one, or, for a custom feature ("script:<id>.<hash>"), the one
+ * its own script declares (the feature carries the script, so its parameters are known without the library).
+ */
+export function definitionFor(defs: Defs, f: { featureType: string; params: JsonObject }): FeatureDefinition | undefined {
+  const def = defs.find((d) => d.type === f.featureType);
+  if (def || !isScriptType(f.featureType)) return def;
+  const ref = cleanScriptRef(f.params[SCRIPT_KEY]);
+  return ref ? { ...definitionOf(ref, { toolbar: false }), type: f.featureType } : undefined;
+}
+
+/**
+ * THE way a word names bodies, for every tool: a body's id, then its part name (the one a person gave it, or the
+ * kernel's "Part 2"), then the feature that made it (its id, its name, "$ref" of an add in the same call).  A
+ * name several bodies share, or a feature that made several, gives them all; nothing found gives none.
+ */
+export function bodiesNamed<T extends { id: string; name: string; createdBy?: string }>(bodies: readonly T[], key: string, features: readonly { id: string; name: string }[], refs: ReadonlyMap<string, string> = new Map(), names: { [id: string]: string } = {}): T[] {
+  const k = key.startsWith("$") && refs.has(key.slice(1)) ? refs.get(key.slice(1))! : key, low = k.trim().toLowerCase();
+  const byId = bodies.filter((b) => b.id === k);
+  if (byId.length) return byId;
+  const named = bodies.filter((b) => (names[b.id] || "").toLowerCase() === low || b.name.toLowerCase() === low);
+  if (named.length) return named;
+  const f = features.find((x) => x.id === k) || features.find((x) => x.name === k) || features.find((x) => x.name.toLowerCase() === low);
+  if (!f) return [];
+  const made = bodies.filter((b) => b.createdBy === f.id);
+  return made.length ? made : bodies.filter((b) => b.id.startsWith(f.id));
+}
+
+/** The feature types that make reference geometry a { kind: "datum", feature } may name. */
+const DATUM_TYPE = /plane|axis|point|curve|helix|spline|spiral|connector|centre-of-mass|measure|cable/;
+
 /** The ops of cad_edit_features, for the message of an unknown one. */
-export const EDIT_OPS = ["add", "set", "rename", "delete", "suppress", "move", "rollback", "set_variable", "delete_variable", "set_part"];
+export const EDIT_OPS = ["add", "set", "rename", "delete", "suppress", "move", "rollback", "set_variable", "delete_variable", "set_part", "configure"];
 
 /**
  * Turn a list of edits into item changes.  Each edit sees the document as the ones before it left it; if any is
@@ -282,6 +344,10 @@ export const EDIT_OPS = ["add", "set", "rename", "delete", "suppress", "move", "
  *   { op: "move", feature, index? | before? | after? } · { op: "rollback", before: feature | null }
  *   { op: "set_variable", name, value, rename? } · { op: "delete_variable", name }
  *   { op: "set_part", body, name?, material?, color?, description? }
+ *   set_variable and delete_variable with project: true act on the project's variables (document/project-variables.ts)
+ *   { op: "configure", input, kind?, options?, default?, min?, max?, unit?, rename?, set?, remove_option?, delete? }
+ *     a configuration input and its table (document/configurations.ts); set is { <option>: { <target>: <cell> } }
+ *     with a target "<feature>.<parameter>", "<feature>.suppressed", "<sketch>.<dimension id>" or "#<variable>"
  * `feature` is an id, an exact name, or "$ref" of an add earlier in the list.  A number parameter given as a
  * string is an expression kept with the feature ("width / 2").  References written as picks must have been
  * resolved first (`planStaged`).
@@ -292,6 +358,9 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
   const refs = o.refs || new Map<string, string>();
   const sketches: Plan["sketches"] = {};
   const touched = new Set<string>();
+  // the project's own document as these edits leave it (project variables), and the changes that make it so
+  const project = o.projectItems ? newItemDoc("project", o.projectItems.slice()) : null, projectChanges: ItemChange[] = [];
+  const takeProject = (cs: ItemChange[]): void => { if (!project) return; applyChanges(project, cs); projectChanges.push(...cs); bindProjectVariables(work, projectVariablesOf(project.items.values())); };
   const empty = (): Plan => ({ changes: [], inverse: [], done: [], problems, after: doc, sketches: {}, touched: [] });
   if (!Array.isArray(list) || !list.length) { problems.push("edits must be a list with at least one edit"); return empty(); }
 
@@ -324,21 +393,27 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
     const lookup = () => lookupOf(variableValues(variablesOf(work)));
     /** the ids of the bodies a word names: a body's id or part name, or the feature that made it */
     const bodyIds = (key: string): string[] => {
-      const known = o.bodies || [], names = partNamesOf(work), low = key.toLowerCase();
-      const k = key.startsWith("$") && refs.has(key.slice(1)) ? refs.get(key.slice(1))! : key;
-      const direct = known.filter((b) => b.id === k);
-      if (direct.length) return [direct[0].id];
-      const named = known.filter((b) => (names[b.id] || b.name).toLowerCase() === low || b.name.toLowerCase() === low);
-      if (named.length) return named.map((b) => b.id);
+      const hit = bodiesNamed(o.bodies || [], key, features, refs, partNamesOf(work));
+      if (hit.length) return hit.map((b) => b.id);
+      // not built (yet): the feature's id is the id its body will have
       const f = byKey(key);
-      if (f) { const made = known.filter((b) => b.createdBy === f.id); return made.length ? made.map((b) => b.id) : [f.id]; }
-      return [k];
+      return [f ? f.id : key.startsWith("$") && refs.has(key.slice(1)) ? refs.get(key.slice(1))! : key];
     };
     /** params as given, with the shorthands a model may use made into what the document stores */
     const normal = (def: FeatureDefinition, base: JsonObject, given: JsonObject, name: string): JsonObject | null => {
       const params: JsonObject = { ...base, ...(subst(isObject(given.params) ? given.params : {}) as JsonObject) };
       const exprs: { [k: string]: string } = { ...(isObject(base[EXPR_KEY]) ? (base[EXPR_KEY] as { [k: string]: string }) : {}) };
       let failed = false;
+      /** { kind: "sketch" | "datum", feature } written with the feature's name or $ref: stored by its id, or refused with the ones there are */
+      const byName = (r: Json | undefined, key: string): Json | undefined => {
+        if (!isObject(r) || typeof r.feature !== "string" || (r.kind !== "sketch" && r.kind !== "datum")) return r;
+        const sketch = r.kind === "sketch", hit = byKey(r.feature);
+        if (hit && (hit.featureType === "sketch") === sketch) return hit.id === r.feature ? r : { ...r, feature: hit.id };
+        const there = features.filter((x) => (sketch ? x.featureType === "sketch" : DATUM_TYPE.test(x.featureType))).map((x) => x.name);
+        bad(`${key}: ${hit ? `"${hit.name}" is a ${hit.featureType}, not ${sketch ? "a sketch" : "reference geometry"}` : `there is no ${sketch ? "sketch" : "feature"} "${r.feature}"`}. ${sketch ? "The sketches are" : "The reference geometry (planes, axes, points, curves) is"}: ${there.join(", ") || "(none above this feature)"}`);
+        failed = true;
+        return r;
+      };
       for (const f of def.schema) {
         const asked = isObject(given.params) && f.key in given.params;
         if (f.kind === "plane") {
@@ -346,6 +421,7 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
           const pv = params[f.key];
           if (typeof pv === "string") { const hit = ["top", "front", "right"].includes(pv.toLowerCase()) ? null : byKey(pv); params[f.key] = hit ? { kind: "datum", feature: hit.id } : { kind: "plane", plane: pv.toLowerCase() }; }
           else if (isGeomRef(pv) && pv.kind === "face") params[f.key] = { kind: "face", ref: pv };
+          else if (isObject(pv) && (asked || given.plane !== undefined)) params[f.key] = byName(pv, f.key) as Json;
         }
         const v = params[f.key];
         if (f.kind === "number" && typeof v === "string" && asked) {
@@ -358,18 +434,36 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
         if (asFaces) params[f.key] = { sketch: null, regions: null, faces: asFaces };
         else if (f.kind === "profile" && (typeof v === "string" || (isObject(v) && typeof v.sketch === "string"))) {
           const key = typeof v === "string" ? v : (v.sketch as string);
-          const hit = features.find((x) => x.id === key) || features.find((x) => x.name === key) || features.find((x) => x.name.toLowerCase() === key.toLowerCase());
+          const hit = byKey(key);
+          if (!hit && asked) { bad(`${f.key}: there is no sketch "${key}". The sketches are: ${features.filter((x) => x.featureType === "sketch").map((x) => x.name).join(", ") || "(none)"}`); failed = true; }
           params[f.key] = { sketch: hit ? hit.id : key, regions: isObject(v) && Array.isArray(v.regions) ? v.regions : null, ...(isObject(v) && v.faces !== undefined && v.faces !== null ? { faces: v.faces } : {}) };
+        }
+        if (f.kind === "document" && o.documents) {
+          // a document given by its path or name is stored by its id; one left out is the project's only one of the kind
+          if (asked && typeof v === "string" && v.trim()) {
+            const hit = documentNamed(o.documents, f.docTypes, v);
+            if ("error" in hit) { bad(`${f.key}: ${hit.error}`); failed = true; } else params[f.key] = hit.docId;
+          } else if (v === null || v === undefined || v === "") {
+            const only = o.documents.filter((d) => f.docTypes.includes(d.docType));
+            if (only.length === 1) params[f.key] = only[0].docId;
+          }
         }
         if (f.kind === "features" && asked) { const l = typeof v === "string" ? [v] : v; if (Array.isArray(l)) params[f.key] = l.map((x): Json => (typeof x === "string" ? (byKey(x) || { id: x }).id : x)); }
         if (f.kind === "bodies" && asked) { const l = typeof v === "string" ? [v] : v; if (Array.isArray(l)) params[f.key] = l.flatMap((x): Json[] => (typeof x === "string" ? bodyIds(x) : [x])); }
         if (f.kind === "refs" && f.single && Array.isArray(v) && v.length === 1 && asked) params[f.key] = v[0];
         if (f.kind === "refs" && !f.single && isObject(v) && asked) params[f.key] = [v];
+        if (f.kind === "refs" && asked) {
+          // only the kinds the field takes: what it does not take is refused below with what it does
+          const named = (x: Json | undefined): Json | undefined => (isObject(x) && ((x.kind === "datum" && !!f.datums && f.datums.length > 0) || (x.kind === "sketch" && !!f.sketch)) ? byName(x, f.key) : x);
+          const l = params[f.key]; params[f.key] = Array.isArray(l) ? l.map((x) => named(x) as Json) : named(l);
+        }
       }
       if (failed) return null;
       if (Object.keys(exprs).length) params[EXPR_KEY] = exprs; else delete params[EXPR_KEY];
       if (def.type === "sketch") {
-        const was = isObject(params.sketch) ? (params.sketch as SketchData) : emptySketch();
+        let was = isObject(params.sketch) ? (params.sketch as SketchData) : emptySketch();
+        // dimensions typed as expressions are worth what the variables make them now: the sketch is solved with those first
+        if (isObject(was.entities) && isObject(was.constraints)) was = followVariables(was, lookup(), { length: 1, angle: 1 }, o.solver).data;
         let entities: { [id: string]: SketchEntity } = { ...(isObject(was.entities) ? was.entities : {}) };
         let constraints: { [id: string]: SketchConstraint } = { ...(isObject(was.constraints) ? was.constraints : {}) };
         let ids: ShapeIds[] = [];
@@ -383,24 +477,40 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
         const entityIssues = checkEntities(entities);
         if (entityIssues.length) { entityIssues.forEach(bad); return null; }
         let data: SketchData = { version: was.version || 1, entities, constraints };
-        const constrained = given.define === true || given.constraints !== undefined;
+        const constrained = given.define === true || given.constraints !== undefined || given.tools !== undefined;
         if (given.define === true) {
           if (!ids.length) { bad("define: true constrains the shapes drawn in the same edit; give shapes too"); return null; }
           data = { ...data, constraints: { ...data.constraints, ...defineShapes(data, ids) } };
         }
+        // tool steps (project, fillet, pattern, …: mcp/sketch.ts), on the sketch as the shapes, entities and define
+        // left it: a fillet then keeps what define said of the corner it rounds
+        let toolsDone: string[] | null = null;
+        if (given.tools !== undefined) {
+          const ran = sketchTools(data, given.tools, (list, into) => shapesToEntities(list, into));
+          if (ran.problems.length) { ran.problems.forEach(bad); return null; }
+          data = ran.data; toolsDone = ran.done;
+        }
+        let added: string[] = [];
         if (given.constraints !== undefined) {
           const issues: string[] = [];
           const more = userConstraints(data, given.constraints, (t) => evaluate(t, lookup()), issues);
           if (issues.length) { issues.forEach(bad); return null; }
+          added = Object.keys(more).filter((id) => !(id in data.constraints));
           data = { ...data, constraints: { ...data.constraints, ...more } };
         }
         if (given.shapes !== undefined || constrained || isObject(given.entities)) {
-          const r = sketchReport(data, constrained ? o.solver : null);
-          if (constrained && o.solver && !r.ok) { bad(`the sketch's constraints cannot all hold${r.report.conflicting ? ` (${r.report.conflicting.join(", ")} conflict)` : ""}. Nothing was changed: give fewer constraints, or values that agree with the shapes`); return null; }
+          // entities written by hand into a sketch that has constraints are checked against them too
+          const patched = isObject(given.entities) && Object.keys(data.constraints).length > 0;
+          const r = sketchReport(data, constrained || patched ? o.solver : null, !constrained);
+          // each constraint as "id: type entities = value"; one this edit adds says so, since the sketch does not have it
+          const said = (list: string[]) => list.map((id) => constraintText(data, id) + (added.includes(id) ? " [new in this edit]" : "")).join(list.length === 2 ? " and " : ", ");
+          if (!r.ok) { bad(`the sketch's constraints cannot all hold${r.conflicting.length ? ` (${said(r.conflicting)} conflict)` : ""}. Nothing was changed: give fewer constraints, or values that agree with the shapes`); return null; }
+          if (!constrained && r.unmet.length) { bad(`the entities given do not agree with what the sketch's constraints say (${said(r.unmet)}). Nothing was changed: give the dimension its new value in the same edit (constraints: [{ id: "${r.unmet[0]}", value: ... }]), or redraw with shapes`); return null; }
           if (r.solved) data = r.solved;
           // each shape's entity ids, in a line: "rectangle: p1 p2 p3 p4 | l1 l2 l3 l4"
           sketches[name] = ids.length ? { ...r.report, shapes: ids.map((s) => `${s.type}: ${s.points.join(" ")}${s.curves.length ? " | " + s.curves.join(" ") : ""}`) } : r.report;
           if (r.report.regions === 0 && Object.values(data.entities).some((x) => x.type !== "point")) sketches[name].note = "The sketch encloses no region: an extrude of it will fail. Close the outline (lines that share end points, or a rectangle, circle or polygon).";
+          if (toolsDone) sketches[name].tools = toolsDone;
         }
         params.sketch = data;
       }
@@ -425,9 +535,12 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
         let at = place(); if (at === null) return;
         if (at < 0) at = rollbackIndex(work, features);
         const name = typeof e.name === "string" && e.name.trim() ? e.name.trim() : nextName(features, def.title);
-        const params = normal(def, def.defaults(), e, name); if (!params) return;
+        const base = def.defaults();
+        const unknown = isObject(e.params) ? Object.keys(e.params).filter((k) => !k.startsWith("$") && k !== "sketch" && !def.schema.some((s) => s.key === k) && !(k in base)) : [];
+        if (unknown.length) bad(`${def.type} has no parameter ${unknown.map((k) => `"${k}"`).join(", ")}. Its parameters are: ${def.schema.map((s) => s.key).join(", ")}`);
+        const params = normal(def, base, e, name); if (!params) return;
         const issues = validate(def, params, features, at);
-        if (issues.length) { issues.forEach(bad); return; }
+        if (issues.length || unknown.length) { issues.forEach(bad); return; }
         const feature: FeatureItem = { id: newId(), type: "feature", featureType: def.type, name, order: orderAt(features, at), params };
         take([{ id: feature.id, kind: "ADDED", typeName: "feature", item: feature }]);
         if (typeof e.ref === "string" && e.ref) refs.set(e.ref.replace(/^\$/, ""), feature.id);
@@ -437,12 +550,14 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
       }
       case "set": {
         const f = find(e.feature); if (!f) return;
-        const def = defs.find((d) => d.type === f.featureType);
+        const def = definitionFor(defs, f);
         if (!def) { bad(`"${f.name}" is of a type this server does not know (${f.featureType})`); return; }
-        if (isObject(e.params)) { const unknown = Object.keys(e.params).filter((k) => !k.startsWith("$") && k !== "sketch" && !def.schema.some((s) => s.key === k) && !(k in f.params)); if (unknown.length) { bad(`"${f.name}" (${def.type}) has no parameter ${unknown.map((k) => `"${k}"`).join(", ")}. Its parameters are: ${def.schema.map((s) => s.key).join(", ")}`); return; } }
+        // every problem of the edit is said at once: a key that is not a parameter, and the values that are wrong
+        const unknown = isObject(e.params) ? Object.keys(e.params).filter((k) => !k.startsWith("$") && k !== "sketch" && !def.schema.some((s) => s.key === k) && !(k in f.params)) : [];
+        if (unknown.length) bad(`"${f.name}" (${def.type}) has no parameter ${unknown.map((k) => `"${k}"`).join(", ")}. Its parameters are: ${def.schema.map((s) => s.key).join(", ")}`);
         const params = normal(def, f.params, e, f.name); if (!params) return;
         const issues = validate(def, params, features, features.findIndex((x) => x.id === f.id));
-        if (issues.length) { issues.forEach(bad); return; }
+        if (issues.length || unknown.length) { issues.forEach(bad); return; }
         const cs = edits.setParams(work, f.id, params);
         if (!cs.length) { done.push(`"${f.name}" already has those parameters`); return; }
         const paths = cs.flatMap((c) => (c.kind === "MODIFIED" ? c.props.map((p) => p.path.slice(1, 4).join(".")) : []));
@@ -485,7 +600,16 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
       }
       case "set_variable": {
         if (typeof e.name !== "string" || !e.name.trim()) { bad("name is required"); return; }
-        const name = e.name.trim().replace(/^#/, ""), vars = variablesOf(work);
+        if (e.project === true) {
+          if (!project) { bad("project variables cannot be reached from here"); return; }
+          const value = num(e.value) ? String(e.value) : typeof e.value === "string" ? e.value.trim() : undefined;
+          const r = setProjectVariable(project.items.values(), e.name, { expr: value, rename: typeof e.rename === "string" ? e.rename : undefined });
+          if (!r.ok) { bad(r.error); return; }
+          takeProject(r.changes);
+          done.push(r.changes.length ? `${r.added ? "added" : "set"} project variable "${(typeof e.rename === "string" && e.rename.trim()) || e.name.trim()}"${value ? ` = ${value}` : ""} (every part studio of the project that uses it follows)` : `project variable "${e.name}" already has that value`);
+          return;
+        }
+        const name = e.name.trim().replace(/^#/, ""), vars = localVariablesOf(work);
         const expr = num(e.value) ? String(e.value) : typeof e.value === "string" ? e.value.trim() : "";
         const has = vars.find((v) => v.name === name);
         if (!has) {
@@ -497,12 +621,15 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
         if (rename && rename !== name) { const why = nameProblem(rename, vars.filter((v) => v.name !== name).map((v) => v.name)); if (why) { bad(why); return; } }
         if (expr) {
           // the expression must have a value with the variables as they will be
-          const others = vars.filter((v) => v.name !== name);
+          const others = variablesOf(work, { configuration: {} }).filter((v) => v.project || v.name !== name);
           const vv = variableValues([...others, { id: "~new", type: "variable", name, expr, order: "~" }]);
           if (vv.errors.has("~new")) { bad(`"${expr}" has no value: ${vv.errors.get("~new")}`); return; }
         }
         if (has) {
-          const cs = setVariable(work, has.id, { ...(expr ? { expr } : {}), ...(rename ? { name: rename } : {}) });
+          // the sketches with a dimension that uses the variable are solved with it, in the same change
+          const stuck: { feature: string; conflicting: string[] }[] = [];
+          const cs = setVariable(work, has.id, { ...(expr ? { expr } : {}), ...(rename ? { name: rename } : {}) }, { solver: o.solver || null, failed: stuck });
+          if (stuck.length) { bad(`variable "${name}"${expr ? ` = ${expr}` : ""}: ${stuck.map((x) => `sketch "${features.find((f) => f.id === x.feature)?.name || x.feature}" cannot be solved with it${x.conflicting.length ? ` (${x.conflicting.join(", ")} conflict)` : ""}`).join("; ")}. Nothing was changed`); return; }
           if (!cs.length) { done.push(`variable "${name}" already has that value`); return; }
           for (const c of cs) if (c.typeName === "feature") touched.add(c.id);
           take(cs); done.push(`set variable "${rename || name}"${expr ? ` to ${expr}` : ""}`);
@@ -511,8 +638,14 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
       }
       case "delete_variable": {
         const name = typeof e.name === "string" ? e.name.trim().replace(/^#/, "") : "";
-        const v = variablesOf(work).find((x) => x.name === name);
-        if (!v) { bad(`there is no variable "${name}". The variables are: ${variablesOf(work).map((x) => x.name).join(", ") || "(none)"}`); return; }
+        if (e.project === true) {
+          const cs = project ? deleteProjectVariable(project.items.values(), name) : [];
+          if (!cs.length) { bad(`there is no project variable "${name}". The project's variables are: ${project ? projectVariablesOf(project.items.values()).map((x) => x.name).join(", ") || "(none)" : "(not reachable from here)"}`); return; }
+          takeProject(cs); done.push(`deleted project variable "${name}" (features that used it keep the number they had)`);
+          return;
+        }
+        const v = localVariablesOf(work).find((x) => x.name === name);
+        if (!v) { bad(`there is no variable "${name}". The variables are: ${localVariablesOf(work).map((x) => x.name).join(", ") || "(none)"}`); return; }
         const users = usersOf(work, name).length;
         take(deleteVariable(work, v.id)); done.push(`deleted variable "${name}"` + (users ? ` (${users} feature${users === 1 ? "" : "s"} used it and keep the number they had)` : ""));
         return;
@@ -544,11 +677,81 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
         done.push(`part ${ids.join(", ")}: ${said.join(", ")}`);
         return;
       }
+      case "configure": {
+        if (typeof e.input !== "string" || !e.input.trim()) { bad("input is required: the configuration input's name"); return; }
+        const q = e.input.trim().toLowerCase();
+        const inputOf = () => cfg.configInputsOf(work).find((i) => i.id === e.input || i.name.toLowerCase() === q);
+        const run = (r: cfg.ConfigEdit): boolean => { if (!r.ok) { bad(r.error); return false; } take(r.changes); return true; };
+        let input = inputOf();
+        if (e.delete === true) {
+          if (!input) { bad(`there is no configuration input "${e.input}"`); return; }
+          take(cfg.deleteConfigInput(work, input.id)); done.push(`deleted configuration input "${input.name}"`);
+          return;
+        }
+        const said: string[] = [];
+        if (!input) {
+          const kind = e.kind === "checkbox" || e.kind === "number" || e.kind === "list" ? e.kind : Array.isArray(e.options) || e.kind === undefined ? "list" : null;
+          if (!kind) { bad("kind is list, checkbox or number"); return; }
+          if (!run(cfg.addConfigInput(work, { name: e.input.trim(), kind, options: Array.isArray(e.options) ? e.options.map(String) : undefined, min: num(e.min) ? e.min : undefined, max: num(e.max) ? e.max : undefined, unit: typeof e.unit === "string" ? e.unit : undefined, default: e.default as never, variable: typeof e.variable === "string" ? e.variable : undefined }))) return;
+          input = inputOf()!; said.push(`added (${kind})`);
+        } else {
+          if (e.kind !== undefined && e.kind !== input.kind) { bad(`"${input.name}" is a ${input.kind}; an input's kind cannot be changed. Delete it and add another`); return; }
+          for (const o2 of Array.isArray(e.options) ? e.options.map(String) : []) if (!cfg.optionsOf(input).some((x) => x.name.toLowerCase() === o2.trim().toLowerCase())) { if (!run(cfg.setConfigOption(work, input.id, { name: o2 }))) return; input = inputOf()!; said.push(`option "${o2}"`); }
+          const patch: Parameters<typeof cfg.setConfigInput>[2] = {};
+          if (typeof e.rename === "string") patch.name = e.rename;
+          if (e.default !== undefined) patch.default = e.default as never;
+          if (e.min !== undefined) patch.min = num(e.min) ? e.min : null;
+          if (e.max !== undefined) patch.max = num(e.max) ? e.max : null;
+          if (typeof e.unit === "string") patch.unit = e.unit;
+          if (typeof e.variable === "string") patch.variable = e.variable;
+          if (Object.keys(patch).length) { const r = cfg.setConfigInput(work, input.id, patch); if (!run(r)) return; if (r.ok && r.changes.length) said.push("changed"); input = cfg.configInputsOf(work).find((i) => i.id === input!.id)!; }
+        }
+        if (typeof e.remove_option === "string") { if (!run(cfg.deleteConfigOption(work, input.id, e.remove_option))) return; said.push(`removed option "${e.remove_option}"`); input = cfg.configInputsOf(work).find((i) => i.id === input!.id)!; }
+        if (e.set !== undefined) {
+          if (!isObject(e.set)) { bad("set is { <option>: { <target>: <value> } }"); return; }
+          let cells = 0;
+          for (const [optName, row] of Object.entries(e.set)) {
+            const t = optName.trim().toLowerCase();
+            const option = cfg.optionsOf(input).find((x) => x.id === optName || x.name.toLowerCase() === t || (input!.kind === "checkbox" && ((x.id === "true" && (t === "on" || t === "yes")) || (x.id === "false" && (t === "off" || t === "no")))));
+            if (!option) { bad(`"${input.name}" has no ${input.kind === "checkbox" ? "state" : "option"} "${optName}". It has: ${cfg.optionsOf(input).map((x) => (input!.kind === "checkbox" ? x.id : x.name)).join(", ") || "(none: it is a number, use its variable)"}`); return; }
+            if (!isObject(row)) { bad(`set.${optName} is { <target>: <value> }`); return; }
+            for (const [key, value] of Object.entries(row)) {
+              const target = configTarget(key, byKey, defs, localVariablesOf(work));
+              if (typeof target === "string") { bad(`${key}: ${target}`); return; }
+              if (value !== null && target.target === "suppress" && typeof value !== "boolean") { bad(`${key}: true (not built) or false`); return; }
+              if (value !== null && (target.target === "dimension" || target.target === "variable") && typeof value !== "number" && typeof value !== "string") { bad(`${key}: a number or an expression`); return; }
+              const col = cfg.configColumn(work, input.id, target);
+              if (!run(col) || !col.ok) return;
+              take(cfg.setConfigCell(work, input.id, option.id, col.id, subst(value as Json) as Json)); cells++;
+              if ("feature" in target && target.feature) touched.add(target.feature);
+            }
+          }
+          said.push(`${cells} cell${cells === 1 ? "" : "s"} set`);
+        }
+        done.push(`configuration input "${input.name}": ${said.join(", ") || "nothing to change"}`);
+        return;
+      }
       default: bad(`unknown op "${e.op}" (${EDIT_OPS.join(", ")})`);
     }
   });
   if (problems.length) return empty();
-  return { changes, inverse, done, problems, after: work, sketches, touched: Array.from(touched) };
+  return { changes, inverse, done, problems, after: work, sketches, touched: Array.from(touched), ...(projectChanges.length ? { project: projectChanges } : {}) };
+}
+
+/** What a key of a configure edit's `set` drives, or why it drives nothing. */
+function configTarget(key: string, byKey: (key: string) => FeatureItem | undefined, defs: Defs, vars: readonly { id: string; name: string }[]): cfg.ConfigTarget | string {
+  const k = key.trim();
+  if (k.startsWith("#")) { const v = vars.find((x) => x.name === k.slice(1)); return v ? { target: "variable", variable: v.id } : `there is no variable "${k.slice(1)}" in this part studio. The variables are: ${vars.map((x) => x.name).join(", ") || "(none)"}`; }
+  const at = k.lastIndexOf(".");
+  if (at <= 0) return 'a target is "<feature>.<parameter>", "<feature>.suppressed", "<sketch>.<dimension id>" or "#<variable>"';
+  const f = byKey(k.slice(0, at)), param = k.slice(at + 1);
+  if (!f) return `there is no feature "${k.slice(0, at)}"`;
+  if (param === "suppressed") return { target: "suppress", feature: f.id };
+  const def = definitionFor(defs, f);
+  if (def && def.schema.some((x) => x.key === param)) return { target: "param", feature: f.id, key: param };
+  const sketch = f.featureType === "sketch" ? (f.params.sketch as unknown as SketchData | undefined) : undefined;
+  if (sketch && sketch.constraints && sketch.constraints[param] && typeof sketch.constraints[param].value === "number") return { target: "dimension", feature: f.id, constraint: param };
+  return `"${f.name}" has no parameter${sketch ? " or dimension" : ""} "${param}". Its parameters are: ${def ? def.schema.map((x) => x.key).join(", ") : "(unknown type)"}${sketch ? `; its dimensions: ${Object.keys(sketch.constraints || {}).filter((c) => typeof sketch.constraints[c].value === "number").join(", ") || "(none)"}` : ""}`;
 }
 
 // ---------------------------------------------------------------- picks: references by description
@@ -572,8 +775,7 @@ export function findBody(bodies: readonly KnownBody[], key: unknown, features: r
   if (typeof key !== "string") throw new PickError("body is a body's id, its part name, or the name of the feature that made it.");
   const k = key.startsWith("$") && refs.has(key.slice(1)) ? refs.get(key.slice(1))! : key, low = k.toLowerCase();
   const f = features.find((x) => x.id === k) || features.find((x) => x.name.toLowerCase() === low);
-  const hit = bodies.find((b) => b.id === k) || bodies.find((b) => (names[b.id] || "").toLowerCase() === low) || bodies.find((b) => b.name.toLowerCase() === low)
-    || (f ? bodies.find((b) => b.createdBy === f.id) || bodies.find((b) => b.id.startsWith(f.id)) : undefined);
+  const hit = bodiesNamed(bodies, key, features, refs, names)[0];
   if (!hit) throw new PickError(`There is no body "${key}"${f ? ` (the feature "${f.name}" made none: it may have failed, or changed a body another feature made)` : ""}. The bodies are: ${listed()}.`);
   return hit;
 }
@@ -612,11 +814,12 @@ export async function planStaged(doc: ItemDoc, defs: Defs, list: unknown, o: Pla
   const refs = o.refs || new Map<string, string>();
   const total: Plan = { changes: [], inverse: [], done: [], problems: [], after: doc, sketches: {}, touched: [] };
   const fail = (problems: string[]): Plan => ({ changes: [], inverse: [], done: [], problems, after: doc, sketches: {}, touched: [] });
-  let work = doc, at = 0;
+  let work = doc, at = 0, projectItems = o.projectItems;
   const run = (edits: unknown[], bodies?: readonly KnownBody[]): string[] | null => {
     if (!edits.length) return null;
-    const p = planEdits(work, defs, edits, { ...o, refs, offset: at, bodies: bodies || o.bodies });
+    const p = planEdits(work, defs, edits, { ...o, refs, offset: at, bodies: bodies || o.bodies, projectItems });
     if (p.problems.length) return p.problems;
+    if (p.project && projectItems) { const d = newItemDoc("project", projectItems.slice()); applyChanges(d, p.project); projectItems = Array.from(d.items.values()); total.project = [...(total.project || []), ...p.project]; }
     total.changes.push(...p.changes); total.inverse.unshift(...p.inverse); total.done.push(...p.done);
     Object.assign(total.sketches, p.sketches); total.touched.push(...p.touched);
     work = p.after; at += edits.length;
@@ -644,11 +847,86 @@ export async function planStaged(doc: ItemDoc, defs: Defs, list: unknown, o: Pla
   return total;
 }
 
+/** What the model answers for a sketch that follows it: the "sketch-follow" worker service's answer. */
+export interface Followed { data: SketchData; changed: boolean; lost: string[] }
+/**
+ * The projections an assistant asked for are written as placeholders (`pending`: a point at 0,0, mcp/sketch.ts)
+ * because the planner has no kernel.  This puts the real curves in the document at edit time: every sketch that
+ * still holds a placeholder is handed to `follow` (the worker's "sketch-follow" service, on the model as it was
+ * just before that sketch), and what comes back is stored.  A placeholder whose source is not in the model is
+ * taken out and named in `lost`.  `follow` answers null for a sketch that was not built (suppressed, failed,
+ * after the rollback bar): its placeholders wait.  The changes are ordinary edits: commit them and keep their
+ * inverse with the call's, so that one change_id takes the whole edit back.
+ */
+export async function resolvePending(doc: ItemDoc, follow: (feature: FeatureItem, data: SketchData) => Promise<Followed | null>): Promise<{ changes: ItemChange[]; resolved: string[]; lost: string[] }> {
+  const changes: ItemChange[] = [], resolved: string[] = [], lost: string[] = [];
+  for (const f of featuresOf(doc)) {
+    const data = f.featureType === "sketch" ? (f.params.sketch as unknown as SketchData | undefined) : undefined;
+    if (!data || !data.entities || !Object.values(data.entities).some((e) => e && (e as { pending?: unknown }).pending === true)) continue;
+    let got: Followed | null = null;
+    try { got = await follow(f, data); } catch (e) { got = null; }
+    if (!got) continue;
+    lost.push(...got.lost.map((m) => `${f.name}: ${m}`));
+    if (!got.changed) continue;
+    const c = edits.setParams(doc, f.id, { ...f.params, sketch: got.data as unknown as JsonObject });
+    if (c.length) { changes.push(...c); resolved.push(f.name); }
+  }
+  return { changes, resolved, lost };
+}
+
 /** What undoes `changes` on `doc` as it is now, and the document afterwards. */
 export function applyRecorded(doc: ItemDoc, changes: readonly ItemChange[]): { applied: ItemChange[]; inverse: ItemChange[] } {
   const work = copyDoc(doc), applied: ItemChange[] = [], inverse: ItemChange[] = [];
   for (const c of changes) { const inv = invertChange(work, c); if (applyChanges(work, [c]).size) { applied.push(c); if (inv) inverse.unshift(inv); } }
   return { applied, inverse };
+}
+
+// ---------------------------------------------------------------- one change_id, more than one document
+
+/** What a change also wrote OUTSIDE its own document, as what takes it back: the project's variables, a part's properties in its part studio. */
+export interface UndoAlso { docId: string; inverse: ItemChange[] }
+/** A document that can be read and committed to: an open part studio, the project's own document. */
+export interface UndoTarget { doc(): Promise<ItemDoc>; commit(changes: ItemChange[]): Promise<void> }
+
+/**
+ * Take back (or put back) what a change wrote in other documents than its own.  `open` gives a document by id
+ * (null: it is no longer in the project, or is of a kind that is not opened here).  Returns what puts it all
+ * back again (the redo record's `also`), how many item changes were made, and the documents that were missing.
+ */
+export async function undoAlso(also: readonly UndoAlso[] | undefined, open: (docId: string) => Promise<UndoTarget | null>): Promise<{ swap: UndoAlso[]; changes: number; missing: string[] }> {
+  const swap: UndoAlso[] = [], missing: string[] = [];
+  let changes = 0;
+  for (const a of Array.isArray(also) ? also : []) {
+    if (!a || typeof a.docId !== "string" || !Array.isArray(a.inverse)) continue;
+    const target = await open(a.docId);
+    if (!target) { missing.push(a.docId); continue; }
+    const { applied, inverse } = applyRecorded(await target.doc(), a.inverse);
+    if (applied.length) await target.commit(applied);
+    changes += applied.length;
+    swap.push({ docId: a.docId, inverse });
+  }
+  return { swap, changes, missing };
+}
+
+/** What a call that MADE documents leaves to be undone by, and what its undo leaves to be redone by. */
+export interface UndoDocuments { created?: string[]; trashed?: { batch: string; paths: string[] } }
+/**
+ * Undo of a change that made documents (enclosure_from_board's new part studio): they go to the project's trash,
+ * with their history, and redo brings that batch back.  `io` is the project's trash (the server's routes).
+ * Null when the record made no document.
+ */
+export async function undoDocuments(undo: UndoDocuments | undefined, io: { trash(paths: string[]): Promise<string>; restore(batch: string, paths: string[]): Promise<void> }): Promise<{ swap: UndoDocuments; said: string } | null> {
+  const created = undo && Array.isArray(undo.created) ? undo.created.filter((x): x is string => typeof x === "string" && !!x) : [];
+  if (created.length) {
+    const batch = await io.trash(created);
+    return { swap: { trashed: { batch, paths: created } }, said: `${created.join(", ")} went to the project's trash (redo_changes brings ${created.length === 1 ? "it" : "them"} back).` };
+  }
+  const t = undo && undo.trashed;
+  if (t && typeof t.batch === "string" && Array.isArray(t.paths)) {
+    await io.restore(t.batch, t.paths);
+    return { swap: { created: t.paths.slice() }, said: `${t.paths.join(", ")} came back from the trash.` };
+  }
+  return null;
 }
 
 export { materialOf };

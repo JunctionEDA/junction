@@ -2858,6 +2858,13 @@ TOOL_ACTION PCB_ACTIONS::arInspect( TOOL_ACTION_ARGS()
         .Tooltip( _( "Draw the board over a photo or the live camera of the real board, to find parts and nets "
                      "at the bench" ) ) );
 
+TOOL_ACTION PCB_ACTIONS::analyzePoint( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.BoardAnalysis.analyzePoint" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Analyze Point" ) )
+        .Tooltip( _( "Analyze the copper, stackup, DC and thermal state at this point" ) )
+        .Icon( BITMAPS::sim_probe ) );
+
 TOOL_ACTION PCB_ACTIONS::inspectClearance( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InspectionTool.InspectClearance" )
         .Scope( AS_GLOBAL )

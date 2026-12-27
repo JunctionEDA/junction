@@ -153,8 +153,11 @@ export function chainEdges(ctx: EvalContext, edges: readonly Shape[], tol = 1e-4
   return wires;
 }
 
-/** Hand curve pieces (edges or wires) to the model as this feature's reference curve. */
-export function setCurve(ctx: EvalContext, pieces: readonly Shape[]): void {
+/**
+ * Hand curve pieces (edges or wires) to the model as this feature's reference curve.  `onSurface`: the curve
+ * lies on a face of the part (a cosmetic thread), and is hidden where the part is in front of it.
+ */
+export function setCurve(ctx: EvalContext, pieces: readonly Shape[], o: { onSurface?: boolean } = {}): void {
   const oc = ctx.oc as any;
   const edges: Shape[] = [];
   for (const p of pieces) edges.push(...(p.ShapeType() === oc.TopAbs_ShapeEnum.TopAbs_EDGE ? [p] : ctx.k.sub(p, "edge")));
@@ -167,7 +170,7 @@ export function setCurve(ctx: EvalContext, pieces: readonly Shape[]): void {
     for (const p of samplePoints(ctx, w, n)) points.push(...p);
   }
   const shape = wires.length === 1 ? wires[0] : compound(ctx.k, wires, ctx.own);
-  ctx.setDatum({ featureId: ctx.feature.id, kind: "curve", shape, points });
+  ctx.setDatum({ featureId: ctx.feature.id, kind: "curve", shape, points, ...(o.onSurface ? { onSurface: true } : {}) });
 }
 
 /** Unit vector square to `v` (any one). */

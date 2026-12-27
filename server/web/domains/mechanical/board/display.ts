@@ -20,6 +20,8 @@ import { toFootprint, type BoardComponent, type BoardDelta, type BoardReader, ty
 const FACE_LAYERS: FaceLayers = { body: true, copper: true, mask: true, silk: true, paste: true, extra: [] };
 /** how long after the last edit the laminate is redone, and then each stale face image, ms */
 const SETTLE_MS = 320, FACE_MS = 480;
+/** A timer this late was held up by the page: what queued behind it is handled before the face is painted, ms. */
+const LATE_MS = 60;
 /** pixels a face image may have: sharp enough to read the silkscreen, small enough to compose in a blink */
 const FACE_BUDGET = 4e6;
 
@@ -55,6 +57,8 @@ export class BoardDisplay {
   private slabDirty = false;
   private faceDirty: Record<Side, boolean> = { F: false, B: false };
   private timer = 0; private faceTimer = 0;
+  /** when the face timer was meant to fire (0: not waiting on an edit) */
+  private faceDue = 0;
   private stopModels: (() => void) | null = null;
   private store: ModelStore | null = null;
   private disposed = false;
@@ -110,7 +114,7 @@ export class BoardDisplay {
     if (!this.slab.length) { this.settle(); this.composeNext(); }   // the first time there is nothing to keep on screen meanwhile
     else {
       if (this.slabDirty) { clearTimeout(this.timer); this.timer = window.setTimeout(() => this.settle(), SETTLE_MS); }
-      if (this.faceDirty.F || this.faceDirty.B) { clearTimeout(this.faceTimer); this.faceTimer = window.setTimeout(() => this.composeNext(), FACE_MS); }
+      if (this.faceDirty.F || this.faceDirty.B) { clearTimeout(this.faceTimer); this.faceDue = now() + FACE_MS; this.faceTimer = window.setTimeout(() => this.composeNext(), FACE_MS); }
     }
     this.viewport.invalidate();
   }
@@ -222,6 +226,11 @@ export class BoardDisplay {
    */
   private composeNext(): void {
     clearTimeout(this.faceTimer); this.faceTimer = 0;
+    // The timer fired late: the page was busy (a regeneration came back, a big mesh was drawn), and the edits that
+    // arrived meanwhile are still waiting behind it.  They are let in first; each one puts the composition off
+    // again, so a face is not painted in the middle of a drag only because the page stalled.
+    if (this.faceDue && now() - this.faceDue > LATE_MS) { this.faceDue = 0; this.faceTimer = window.setTimeout(() => this.composeNext(), LATE_MS); return; }
+    this.faceDue = 0;
     const reader = this.reader, e = this.extent;
     if (this.disposed || !reader || !e) return;
     if (this.slabDirty) { this.faceTimer = window.setTimeout(() => this.composeNext(), SETTLE_MS); return; }   // the laminate first: it may resize the images

@@ -36,7 +36,10 @@ export default defineFeature<CentreOfMassParams>({
     const ids = Array.isArray(p.bodies) ? p.bodies : [];
     const bodies: Body[] = ids.length ? ids.map((b) => ctx.body(b)).filter((b): b is Body => !!b) : ctx.bodies().slice();
     if (!bodies.length) throw ctx.fail(ids.length ? "The bodies no longer exist. Pick them again." : "There is no body to find the centre of mass of.");
-    const { at } = centreOfMass(ctx, bodies);
+    const { at, volume } = centreOfMass(ctx, bodies);
+    // said with the feature: a reference point is in no list of bodies, so this is where its place can be read
+    const r6 = (v: number) => Number(v.toFixed(6));
+    ctx.info(`Centre of mass at (${at.map(r6).join(", ")}) mm, of ${bodies.length} ${bodies.length === 1 ? "body" : "bodies"} with ${r6(volume)} mm³ in all`);
     if (p.output === "connector") ctx.setDatum({ featureId: ctx.feature.id, kind: "plane", frame: { origin: at, x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] }, centre: at, size: 10, mate: true });
     else ctx.setDatum({ featureId: ctx.feature.id, kind: "point", at });
   },

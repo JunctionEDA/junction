@@ -16,29 +16,41 @@
 // it unchanged.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { McpToolError, type McpDocEntry, type McpDomainTools, type McpProject, type McpReply, type McpRequest } from "../../../platform/mcp/host";
-import { newId, newItemDoc, serializeItemDoc, type Item, type ItemChange, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
+import { applyChanges, newId, newItemDoc, parseItemDoc, serializeItemDoc, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { ItemDocSession } from "../../../shared/itemdoc/sync";
-import { BoardFeed } from "../board/feed";
+import { BOARD_FEATURE_TYPE, BoardFeed } from "../board/feed";
 import { looksOf } from "../document/appearance-items";
 import { PART_STUDIO_KIND, featuresOf, newPartStudioText } from "../document/format";
+import { setParams } from "../document/edits";
+import { choiceKey, choiceLabel, configurationsJson, hasConfigurations, parseChoice, type ConfigChoice, type ConfigColumn } from "../document/configurations";
+import { DerivedFeed } from "../document/derived-sources";
 import { studioInputs } from "../document/inputs";
+import { projectVariablesJson } from "../document/project-variables";
+import { bindProjectVariables, localVariablesOf, projectVariablesOf, sketchesFollow } from "../document/variables";
+import { SHELL_DOC_TYPE, SHELL_KIND } from "../../../platform/doctabs/elements";
 import { densities, materialOf } from "../document/mass-materials";
 import { partNamesOf } from "../document/part-items";
 import { FEATURES, SERVICES, RegenEngine, resolveRef, type Kernel, type RegenResult } from "../kernel/index";
 import { loadKernel } from "../kernel/load";
 import { exactBox } from "../kernel/tessellate";
 import { faceOutline, sketchDrawing, writeDxf, writeSvg } from "../kernel/ops/exchange-2d";
-import { RESOLUTIONS, meshOf, triangleCount, write3mf, writeGlb, writeObj, writeStlBinary, type MeshPart } from "../kernel/ops/exchange-mesh";
-import { writeBrep, writeStep, type ExportPart } from "../kernel/ops/exchange-step";
-import type { BodyMesh, FeatureInput } from "../kernel/protocol";
+import { RESOLUTIONS, meshOf, triangleCount, write3mf, writeGlb, writeObj, writeStlAscii, writeStlBinary, type MeshPart, type MeshResolution } from "../kernel/ops/exchange-mesh";
+import { meshFormat, readMeshFile, type MeshFormat } from "../kernel/ops/exchange-meshread";
+import { MAX_FACETS } from "../kernel/ops/exchange-meshsolid";
+import { UNIT_MM, writeBrep, writeStep, type ExportPart, type LengthUnit } from "../kernel/ops/exchange-step";
+import type { BodyMesh, DatumView, FeatureInput, SketchView } from "../kernel/protocol";
+import { measuredChanges, type MeasuredValue } from "../features/_cf-geo-measured";
 import type { Shape } from "../kernel/types";
 import { brepOf, placed } from "../services/_measure-kernel";
 import type { SketchData } from "../sketch/format";
 import { loadSolver } from "../sketch/solver/load";
 import type { SketchSolver } from "../sketch/solver/solve";
 import { catalogText, featureCatalog } from "./catalog";
-import { describeFeature, describePart, minThickness, placedBox } from "./describe";
-import { applyRecorded, featureTypes, findBody, planStaged, treeOf, variablesJson, type KnownBody } from "./model";
+import { bodyChanges, bodyStamp, datumJson, describeFeature, describePart, minThickness, placedBox, sketchPlacement } from "./describe";
+import { ANALYSIS_CHECKS, analysisChecks } from "./analysis-checks";
+import { SIMULATION_CHECKS, simulationChecks } from "./simulation-check";
+import { mechanicalOf, studiesOf, type Mechanical } from "../simulation/study";
+import { applyRecorded, bodiesNamed, definitionFor, documentNamed, featureTypes, findBody, planStaged, resolvePending, treeOf, undoAlso, undoDocuments, variablesJson, type Followed, type KnownBody, type UndoAlso, type UndoDocuments, type UndoTarget } from "./model";
 import { addReference, reference, referenceTopics } from "./reference";
 import { VIEWS, encodePng, renderMeshes, renderSheet, type RenderOptions, type ViewName } from "./render";
 import { PickError, SIDES, infoJson, pickGeometry, summarise, type GeoKind } from "./select";
@@ -94,6 +106,20 @@ export async function api(req: McpRequest, url: string, init: any = {}): Promise
   const text = await r.text(); let body: any = null; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
   if (!r.ok) throw new McpToolError((body && (body.message || body.error)) || `The server refused (${r.status}).`);
   return body;
+}
+
+/**
+ * Replace the parameters of a part studio's first feature of a type (another domain's tool bringing up to date
+ * what it made: the board editor's enclosure).  False when the studio has no such feature; nothing is changed then.
+ * Otherwise what takes the change back, for the caller's undo record ({ domain: "mechanical", inverse }).
+ */
+export async function setFeatureParamsByType(req: McpRequest, entry: McpDocEntry, featureType: string, params: JsonObject): Promise<false | { featureId: string; inverse: ItemChange[]; changes: number }> {
+  const s = studioOf(req, entry), doc = await s.doc();
+  const f = featuresOf(doc).find((x) => x.featureType === featureType);
+  if (!f) return false;
+  const { applied, inverse } = applyRecorded(doc, setParams(doc, f.id, params));
+  if (applied.length) await s.commit(applied);
+  return { featureId: f.id, inverse, changes: applied.length };
 }
 
 /** Add a document to the project with its first content; returns its entry (also added to the request's project). */
@@ -184,37 +210,202 @@ export class OpenDoc {
 
 export interface Built { k: Kernel; engine: RegenEngine; result: RegenResult }
 
+/**
+ * How long one call may spend rebuilding.  A client gives a tool call about a minute; a model that takes longer
+ * (modelled threads) used to end as "timed out, outcome unknown".  A rebuild now stops BEFORE that, between two
+ * features, keeps what it built (the engine's cache) and says so, so the next call goes on from there.
+ */
+const REBUILD_BUDGET_MS = Math.max(5000, Number(process.env.KC_MCP_REBUILD_BUDGET_MS) || 40000);
+const started = new WeakMap<object, number>();
+/** When the call of this request must stop rebuilding (counted from its first use of a document). */
+export function deadlineOf(req: McpRequest): number {
+  let t = started.get(req);
+  if (t === undefined) { t = Date.now(); started.set(req, t); }
+  return t + REBUILD_BUDGET_MS;
+}
+
+/** A rebuild stopped by the call's time budget: what was built so far is kept. */
+export class RebuildPending extends McpToolError {
+  constructor(readonly built: number, readonly total: number, readonly path: string) {
+    super(`${path} takes longer to rebuild than one call may run: ${built} of ${total} features are built so far and are kept. Call again and it goes on from there (cad_get_features { compact: true } is the cheapest way to wait).`);
+    this.name = "McpToolError";
+  }
+}
+
+/**
+ * Rebuild with a time limit: `engine.regenerate` calls `progress` before each feature it evaluates, and a
+ * progress that throws stops it there with every feature built so far still cached.
+ */
+export async function regenerateUntil(engine: RegenEngine, features: readonly FeatureInput[], rollback: number, deadline: number, path = "The part studio"): Promise<RegenResult> {
+  return engine.regenerate(features, rollback, [], deadline ? (i) => { if (Date.now() > deadline) throw new RebuildPending(i, Math.min(rollback, features.length), path); } : undefined);
+}
+
+// ---------------------------------------------------------------- the project's own document (project variables)
+
+const projectDocs = new Map<string, OpenDoc>();
+type Conn = { base: string; token: string; agent: string };
+/** The items of the project's own document (project.jproj): its variables are among them.  None when the project has no such document. */
+export async function projectItemsOf(conn: Conn, docs: readonly McpDocEntry[]): Promise<Item[]> {
+  const entry = docs.find((d) => d.docType === SHELL_DOC_TYPE);
+  if (!entry) return [];
+  let d = projectDocs.get(entry.docId);
+  if (!d) { d = new OpenDoc(entry, conn as unknown as McpRequest, SHELL_KIND); projectDocs.set(entry.docId, d); }
+  d.conn = conn; d.lastUsed = Date.now();
+  try { return Array.from((await d.doc()).items.values()); } catch (e) { projectDocs.delete(entry.docId); d.close(); return []; }
+}
+/** Change the project's own document (it is made first when the project has none yet). */
+async function commitProject(req: McpRequest, p: McpProject, changes: ItemChange[]): Promise<UndoAlso | null> {
+  let entry = p.docs.find((d) => d.docType === SHELL_DOC_TYPE);
+  if (!entry) {
+    const made = await api(req, `/api/projects/${p.projectId}/shell`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    entry = { docId: made.docId, path: "project.jproj", docType: SHELL_DOC_TYPE };
+    p.docs.push(entry);
+  }
+  await projectItemsOf({ base: req.base, token: req.token, agent: req.agent }, p.docs);
+  const d = projectDocs.get(entry.docId);
+  if (!d) throw new McpToolError("The project's own document could not be opened, so its variables were not changed.");
+  // what takes the edit back goes into the call's record, so its change_id undoes the project's variables too
+  const { applied, inverse } = applyRecorded(await d.doc(), changes);
+  if (!applied.length) return null;
+  await d.commit(applied);
+  return { docId: entry.docId, inverse };
+}
+
+/** A document a recorded change also wrote besides its own: the project's own document or a part studio, open to be changed. */
+async function alsoDoc(req: McpRequest, docId: string): Promise<UndoTarget | null> {
+  const p = needProject(req), entry = p.docs.find((d) => d.docId === docId);
+  if (!entry) return null;
+  if (entry.docType === SHELL_DOC_TYPE) { await projectItemsOf({ base: req.base, token: req.token, agent: req.agent }, p.docs); return projectDocs.get(docId) || null; }
+  return entry.docType === DOC_TYPE ? studioOf(req, entry) : null;
+}
+
 export class OpenStudio extends OpenDoc {
   engine: RegenEngine | null = null;
+  /** the configuration the call in hand names (cad_get_bodies { configuration: "Size=Large" }); undefined: the default one */
+  wanted: unknown = undefined;
+  /** engines of the configurations assembly instances use, by their key, most recently used last */
+  private readonly variants = new Map<string, RegenEngine>();
+  /** the part studios its Derived features follow, read over the same socket route (document/derived-sources.ts) */
+  private readonly derived: DerivedFeed;
+  /** when the call in hand must stop rebuilding (0: no limit); `studioOf` sets it from the request */
+  deadline = 0;
   /** the boards of the studio's Board features, read over the same socket route (board/feed.ts) */
   private readonly boards: BoardFeed;
+  /** the project's documents as the call in hand has them: a Board feature's board is looked up among them */
+  projectDocs: readonly McpDocEntry[];
+  /**
+   * An input filter before the boards': a Board feature's board given by its path or name (the document stores an
+   * id) is found, and one that is no board of this project (deleted, mistyped) is built without a board, so that
+   * nothing waits on the socket for a document that cannot be read.
+   */
+  private readonly ownBoards = (inputs: FeatureInput[]): FeatureInput[] => inputs.map((f) => {
+    const board = f.type === BOARD_FEATURE_TYPE ? f.params.board : null;
+    if (typeof board !== "string" || !board || this.projectDocs.some((d) => d.docId === board && d.docType === "kicad_pcb")) return f;
+    const hit = documentNamed(this.projectDocs, ["kicad_pcb"], board);
+    return { ...f, params: { ...f.params, board: "docId" in hit ? hit.docId : null } };
+  });
+  /** As for boards: a Derived feature's source given by its path or name is found; one that is no part studio of the project is built without. */
+  private readonly ownSources = (inputs: FeatureInput[]): FeatureInput[] => inputs.map((f) => {
+    const source = f.type === "derived" ? f.params.source : null;
+    if (typeof source !== "string" || !source || this.projectDocs.some((d) => d.docId === source && d.docType === DOC_TYPE)) return f;
+    const hit = documentNamed(this.projectDocs, [DOC_TYPE], source);
+    return { ...f, params: { ...f.params, source: "docId" in hit ? hit.docId : null } };
+  });
+  private get filters(): ((inputs: FeatureInput[]) => FeatureInput[])[] { return [this.ownBoards, this.boards.filter, this.ownSources, this.derived.filter]; }
+
+  /** The choice the call's `configuration` names in this document; the default one when it names none. */
+  choiceOf(doc: ItemDoc): ConfigChoice {
+    if (this.wanted === undefined || this.wanted === null || this.wanted === "") return {};
+    const r = parseChoice(doc, this.wanted);
+    if (r.errors.length) throw new McpToolError(`${this.entry.path}: ${r.errors.join(" ")}`);
+    return r.choice;
+  }
+  /** The configuration the call names, in words, or undefined when it is the default one. */
+  configurationLabel(doc: ItemDoc): string | undefined { const c = this.choiceOf(doc); return choiceKey(doc, c) ? choiceLabel(doc, c) : undefined; }
+  /** The live document sees the project's variables as they are now (a planned copy keeps the ones its plan left it). */
+  private async scope(doc: ItemDoc): Promise<void> {
+    if (doc !== this.session.doc) return;
+    bindProjectVariables(doc, projectVariablesOf(await projectItemsOf(this.conn, this.projectDocs)));
+  }
+  private async input(doc: ItemDoc, o: { features?: ReturnType<typeof featuresOf>; rollback?: number; configuration?: ConfigChoice } = {}): Promise<ReturnType<typeof studioInputs>> {
+    await this.scope(doc);
+    const { configuration, ...rest } = o;
+    // sketches whose dimensions follow a variable or a configuration are solved as they are built
+    const opts = { ...rest, filters: this.filters, configuration: configuration || this.choiceOf(doc), ...(sketchesFollow(doc) ? { solver: await solver() } : {}) };
+    studioInputs(doc, opts);   // opens the boards and the source part studios it names
+    await Promise.all([this.boards.settled(15000), this.derived.settled(15000)]);
+    return studioInputs(doc, opts);
+  }
 
   constructor(entry: McpDocEntry, req: McpRequest) {
     super(entry, req, PART_STUDIO_KIND);
-    this.boards = new BoardFeed({ signedIn: true, changed: () => {}, socket: { socketUrl: req.base.replace(/^http/, "ws") + "/ws", fetchTicket: async () => this.conn.token, WebSocketImpl: this.socket() } });
+    this.projectDocs = req.project ? req.project.docs : [];
+    const socket = { socketUrl: req.base.replace(/^http/, "ws") + "/ws", fetchTicket: async () => this.conn.token, WebSocketImpl: this.socket() };
+    this.boards = new BoardFeed({ signedIn: true, changed: () => {}, socket });
+    this.derived = new DerivedFeed({
+      self: entry.docId, signedIn: true, changed: () => {}, socket,
+      nameOf: (id) => this.projectDocs.find((d) => d.docId === id)?.path || "a part studio that is not in the project",
+      fetchAt: async (docId, seq) => {
+        const r = await W.fetch(`${this.conn.base}/api/docs/${encodeURIComponent(docId)}/at/${seq}`, { headers: { authorization: `Bearer ${this.conn.token}` } });
+        if (!r.ok) throw new Error(`the server answered ${r.status}`);
+        const at = await r.json(), doc = parseItemDoc(at.file, PART_STUDIO_KIND);
+        for (const op of at.ops || []) if (op.seq <= at.seq) applyChanges(doc, op.changes);
+        return doc;
+      },
+    });
+  }
+
+  private readonly past = new Map<number, ItemDoc>();
+  /**
+   * This part studio as it was at a point of its history (`seq`: a sequence number of the document; "head":
+   * where it is now), with the project's variables as they are now.  What an instance pinned to a version is
+   * built from (`regen(doc, { at })`).  `head` is the document's latest sequence number.
+   */
+  async docAt(seq: number | "head"): Promise<{ doc: ItemDoc; seq: number; head: number }> {
+    let r: any;
+    try { r = await W.fetch(`${this.conn.base}/api/docs/${encodeURIComponent(this.entry.docId)}/at/${seq}`, { headers: { authorization: `Bearer ${this.conn.token}` } }); }
+    catch (e) { throw new McpToolError("The server could not be reached from the tool host. Try again."); }
+    if (!r.ok) throw new McpToolError(r.status === 404 || r.status === 400 ? `${this.entry.path} has no point ${seq} in its history (its history may have been trimmed that far back).` : `${this.entry.path} could not be read at ${seq} (the server answered ${r.status}).`);
+    const at = await r.json();
+    let doc = this.past.get(at.seq);
+    if (!doc) {
+      doc = parseItemDoc(at.file, PART_STUDIO_KIND);
+      for (const op of at.ops || []) if (op.seq <= at.seq) applyChanges(doc, op.changes);
+      this.past.set(at.seq, doc);
+      while (this.past.size > 6) this.past.delete(this.past.keys().next().value as number);
+    }
+    bindProjectVariables(doc, projectVariablesOf(await projectItemsOf(this.conn, this.projectDocs)));
+    return { doc, seq: at.seq, head: at.head };
   }
 
   /** Rebuild a document (the live one, or a planned one for a dry run) and say what came of it. */
-  async regen(doc: ItemDoc): Promise<Built> {
+  async regen(doc: ItemDoc, o: { configuration?: ConfigChoice; at?: number } = {}): Promise<Built> {
     const k = await kernel();
     if (!this.engine) this.engine = new RegenEngine(k, FEATURES);
     acting = { base: this.conn.base, token: this.conn.token };
-    // as the studio's own page builds it (document/inputs.ts): variables applied, the Board features' boards supplied
-    studioInputs(doc, { filters: [this.boards.filter] });   // opens the boards it names
-    await this.boards.settled(15000);
-    const input = studioInputs(doc, { filters: [this.boards.filter] });
-    const result = await this.engine.regenerate(input.features, input.rollback);
-    return { k, engine: this.engine, result };
+    // as the studio's own page builds it (document/inputs.ts): the configuration, the project's and its own
+    // variables, the Board features' boards and the Derived features' sources supplied
+    const input = await this.input(doc, { configuration: o.configuration });
+    // a configuration that an assembly instance uses keeps an engine of its own: its shapes stay while another
+    // configuration of the same studio is built for the same picture.  A call's own choice uses the studio's engine.
+    let engine = this.engine;
+    // (the same for a point of the studio's history an instance is pinned to)
+    const key = (o.configuration ? choiceKey(doc, o.configuration) : "") + (o.at ? `@@${o.at}` : "");
+    if (key) {
+      engine = this.variants.get(key) || new RegenEngine(k, FEATURES);
+      this.variants.delete(key); this.variants.set(key, engine);
+      while (this.variants.size > 8) { const old = this.variants.keys().next().value as string; this.variants.get(old)!.dispose(); this.variants.delete(old); }
+    }
+    const result = await regenerateUntil(engine, input.features, input.rollback, this.deadline, this.entry.path);
+    return { k, engine, result };
   }
 
   /** A feature list of this studio as the worker's input, the boards its Board features name supplied (what `regen` builds from). */
   async inputs(doc: ItemDoc, o: { features?: ReturnType<typeof featuresOf>; rollback?: number } = {}): Promise<ReturnType<typeof studioInputs>> {
-    studioInputs(doc, { ...o, filters: [this.boards.filter] });   // opens the boards it names
-    await this.boards.settled(15000);
-    return studioInputs(doc, { ...o, filters: [this.boards.filter] });
+    return this.input(doc, o);
   }
 
-  override close(): void { super.close(); this.boards.close(); if (this.engine) this.engine.dispose(); this.engine = null; }
+  override close(): void { super.close(); this.boards.close(); this.derived.close(); if (this.engine) this.engine.dispose(); this.engine = null; for (const e of this.variants.values()) e.dispose(); this.variants.clear(); }
 }
 
 const open = new Map<string, OpenStudio>();
@@ -251,9 +442,13 @@ export function studioOf(req: McpRequest, entry: McpDocEntry): OpenStudio {
   let s = open.get(entry.docId);
   if (!s) { s = new OpenStudio(entry, req); open.set(entry.docId, s); }
   s.conn = { base: req.base, token: req.token, agent: req.agent }; s.lastUsed = Date.now();
+  if (req.project) s.projectDocs = req.project.docs;
+  s.deadline = deadlineOf(req);
+  s.wanted = undefined;
   return s;
 }
-export async function studio(req: McpRequest): Promise<OpenStudio> { return studioOf(req, findStudio(needProject(req), req.args && req.args.document)); }
+/** The part studio a call names, in the configuration it names (`configuration`; none: the default one). */
+export async function studio(req: McpRequest): Promise<OpenStudio> { const s = studioOf(req, findStudio(needProject(req), req.args && req.args.document)); s.wanted = req.args && req.args.configuration; return s; }
 
 // ---------------------------------------------------------------- what the kernel says
 
@@ -275,17 +470,18 @@ function knownBodies(doc: ItemDoc, b: Built): KnownBody[] {
   return b.engine.state.bodies.map((x) => ({ id: x.id, name: names[x.id] || x.name, createdBy: x.createdBy, mesh: b.result.bodies.find((r) => r.id === x.id)?.mesh }));
 }
 
-function bodiesOf(doc: ItemDoc, b: Built, o: { names?: boolean; brief?: boolean } = {}, mass?: any): any[] {
+function bodiesOf(doc: ItemDoc, b: Built, o: { names?: boolean; brief?: boolean; only?: ReadonlySet<string> } = {}, mass?: any): any[] {
   const names = partNamesOf(doc);
   const parts: any[] = (mass && mass.parts) || [];
-  return b.engine.state.bodies.map((body) => {
+  return b.engine.state.bodies.filter((body) => !o.only || o.only.has(body.id)).map((body) => {
     const out: any = { id: body.id, name: names[body.id] || body.name, created_by: body.createdBy, ...(body.sheet ? { surface: true } : {}), ...(body.reference ? { reference: true } : {}) };
     const mesh = b.result.bodies.find((x) => x.id === body.id)?.mesh;
     if (mesh) out.bbox_mm = { min: [0, 1, 2].map((i) => round(mesh.bbox[i])), max: [3, 4, 5].map((i) => round(mesh.bbox[i])) };
     const m = parts.find((x) => x.id === body.id);
     if (m) {
       out.volume_mm3 = round(m.volume, 3);
-      if (!o.brief) { out.area_mm2 = round(m.area, 3); out.centre_of_mass = (m.centre as number[]).map((v) => round(v)); }
+      // a surface has no volume, so no centre of mass: the middle of its box stands in for where it is
+      if (!o.brief) { out.area_mm2 = round(m.area, 3); if (!body.sheet || m.volume > 1e-9) out.centre_of_mass = (m.centre as number[]).map((v) => round(v)); else if (mesh) out.centre = [0, 1, 2].map((i) => round((mesh.bbox[i] + mesh.bbox[i + 3]) / 2)); }
       const mat = materialOf(doc, body.id);
       if (mat) { out.material = mat.name; if (typeof m.mass === "number") out.mass_g = round(m.mass * 1000, 3); }
     } else if (!mass) out.mass_properties = "not available";
@@ -296,18 +492,30 @@ function bodiesOf(doc: ItemDoc, b: Built, o: { names?: boolean; brief?: boolean 
   });
 }
 
-async function massOf(doc: ItemDoc, b: Built): Promise<any> {
-  try { return await service(b, "mass-properties", { bodies: null, density: densities(doc) }); } catch (e) { return null; }
+async function massOf(doc: ItemDoc, b: Built, only?: ReadonlySet<string>): Promise<any> {
+  if (only && !only.size) return { parts: [] };
+  try { return await service(b, "mass-properties", { bodies: only ? Array.from(only) : null, density: densities(doc) }); } catch (e) { return null; }
+}
+
+/** What an edit's result compares to say which bodies it changed: each body's stamp, by id. */
+function bodyStamps(doc: ItemDoc, b: Built): Map<string, { stamp: string; name: string }> {
+  const names = partNamesOf(doc), looks = looksOf(doc), out = new Map<string, { stamp: string; name: string }>();
+  for (const body of b.engine.state.bodies) {
+    const name = names[body.id] || body.name;
+    out.set(body.id, { name, stamp: bodyStamp(b.result.bodies.find((x) => x.id === body.id)?.mesh, `${name}|${materialOf(doc, body.id)?.name || ""}|${looks[body.id]?.color || ""}`) });
+  }
+  return out;
 }
 
 /**
  * Keep only the asked keys of each row of a list (`fields`), so a big read costs what is needed of it.  The row's
  * name always stays.  A key no row has is refused with the keys there are.
  */
-export function pickFields(rows: any[], fields: unknown, what: string): any[] {
+export function pickFields(rows: any[], fields: unknown, what: string, sometimes: readonly string[] = []): any[] {
   if (fields === undefined || fields === null) return rows;
   if (!Array.isArray(fields) || !fields.length || !fields.every((f) => typeof f === "string")) throw new McpToolError(`fields is a list of the keys to keep of each ${what}, for example ["name", "status"].`);
-  const known = new Set<string>(); for (const r of rows) for (const k of Object.keys(r)) known.add(k);
+  // `sometimes`: keys a row has only when there is something to say (a feature's message), so asking for one is never wrong
+  const known = new Set<string>(); for (const r of rows) for (const k of Object.keys(r)) known.add(k); for (const k of sometimes) known.add(k);
   const odd = (fields as string[]).filter((f) => rows.length && !known.has(f));
   if (odd.length) throw new McpToolError(`A ${what} has no ${odd.map((f) => `"${f}"`).join(", ")}. Its keys are: ${Array.from(known).join(", ")}.`);
   const keep = new Set<string>(["name", ...(fields as string[])]);
@@ -318,8 +526,10 @@ export function pickFields(rows: any[], fields: unknown, what: string): any[] {
 export function hintFor(message: string, type: string): string {
   const m = message.toLowerCase();
   if (/no longer exists|was lost|is gone|not found|cannot be found/.test(m)) return "What it referred to is gone (a face removed upstream, or a sketch redrawn). Find the new face or edge with cad_find_geometry and set the reference again; a pick ({ kind, body, pick }) does it in one edit.";
+  if (/choose a board|board has not been read/.test(m)) return "Set the feature's board parameter to a board of this project: its path as get_project lists it (a .kicad_pcb), or its id. Left out, the project's only board is used. If the board is named and still not read, it has no stored file yet or could not be opened: try again in a moment.";
   if (/closed region|closed loop|no region|open/.test(m)) return "The sketch must enclose a region. cad_get_features { feature: <the sketch> } says how many regions it has; close the outline or use rectangle, circle or polygon.";
   if (/must be flat|not flat|planar/.test(m)) return "It needs a flat face: cad_find_geometry { kind: \"face\", pick: { type: \"plane\" } } lists them.";
+  if (/(sketch|reference geometry|reference plane) (this feature uses|this sketch is on) is missing/.test(m)) return "The sketch or reference geometry it names is not there. Read the feature (cad_get_features { feature }): the reference's feature must be the id of a sketch, plane, axis, point or curve feature that is above this one, built and not suppressed. Set it again with { op: \"set\" }: the feature's exact name is accepted and stored as its id.";
   if (/suppressed|rolled|not built|comes after|above it/.test(m)) return "It uses a feature that is not built before it: unsuppress that feature, or move this one below it (op \"move\").";
   if (/nothing to (cut|remove)|does not (touch|meet|intersect)|no material|misses|outside/.test(m)) return "The tool does not meet the part. Try flip: true, check the depth, and look where the sketch is with cad_render_view.";
   if (/radius|too large|too big|too small|thickness/.test(m)) return "The size does not fit the geometry: try a smaller value (a fillet radius must be below the neighbouring face widths, a shell thickness below half the thinnest wall).";
@@ -335,15 +545,73 @@ function problemsOf(doc: ItemDoc, result: RegenResult): string[] {
   });
 }
 
-interface ReportOptions { entities?: boolean; names?: boolean; compact?: boolean; only?: string; offset?: number; limit?: number; bodies?: boolean; brief?: boolean }
+/** The exact length of a reference curve (its wire), or null where the kernel cannot say. */
+function curveLength(k: Kernel, shape: unknown): number | null {
+  if (!shape) return null;
+  const oc = k.oc as any, g = new oc.GProp_GProps();
+  try { oc.BRepGProp.LinearProperties(shape, g, false, false); const l = g.Mass(); return Number.isFinite(l) && l > 0 ? l : null; }
+  catch (e) { return null; } finally { g.delete(); }
+}
+
+/** Reference geometry in a few words, for cad_describe. */
+function datumLine(name: string, d: DatumView & { shape?: unknown }, k: Kernel): string {
+  const j: any = datumJson(d as any, d.kind === "curve" ? curveLength(k, d.shape) : null), v = (x: number[]) => `[${x.join(", ")}]`;
+  const what = j.kind === "plane" || j.kind === "mate connector" ? `${j.kind} at ${v(j.origin)}, normal ${v(j.normal)}`
+    : j.kind === "axis" ? `axis through ${v(j.origin)} along ${v(j.direction)}`
+    : j.kind === "point" ? `point at ${v(j.at)}`
+    : `curve ${j.length} mm long` + (j.start ? `, from ${v(j.start)} to ${v(j.end)}${j.closed ? " (closed)" : ""}` : j.pieces ? ` in ${j.pieces.length} pieces` : "");
+  return `${name}: ${what}` + (j.measured ? `; measured ${j.measured.variable} = ${j.measured.value} ${j.measured.unit}` : "");
+}
+
+/** What one feature made, beside its parameters: reference geometry, a sketch's place, its bodies, its table. */
+async function madeBy(doc: ItemDoc, built: Built, f: { id: string; featureType: string }): Promise<any> {
+  const out: any = {};
+  const d = (built.engine.state.datums || {})[f.id] as (DatumView & { shape?: unknown }) | undefined;
+  if (d) out.geometry = datumJson(d as any, d.kind === "curve" ? curveLength(built.k, d.shape) : null);
+  const sk = built.result.sketches.find((x) => x.featureId === f.id);
+  if (sk) out.placement = sketchPlacement(sk);
+  const mine = new Set(built.engine.state.bodies.filter((b) => b.createdBy === f.id).map((b) => b.id));
+  if (mine.size) out.bodies = bodiesOf(doc, built, { brief: true, only: mine }, mine.size <= 12 ? await massOf(doc, built, mine) : { parts: [] }).slice(0, 40).map((b) => { delete b.created_by; delete b.mass_properties; return b; });
+  if (f.featureType === "frame-cut-list") {
+    try {
+      const r = await service(built, "frame-cut-list", {});
+      const t = (r.tables || []).find((x: any) => x.feature === f.id);
+      if (t) out.cut_list = (t.rows as any[]).map((row) => ({ item: row.item, qty: row.qty, description: row.description, kind: row.kind, length_mm: row.length, end_angles_deg: [row.angle1, row.angle2], end_cuts: [row.end1, row.end2], ...(row.mass ? { mass_kg: row.mass } : {}), ...(row.tag ? { tag: row.tag } : {}), bodies: row.bodies }));
+      if (t && t.totals) out.cut_list_totals = { parts: t.totals.parts, members: t.totals.members, members_length_mm: t.totals.length, mass_kg: t.totals.mass };
+    } catch (e) { /* the feature's own status says why there is none */ }
+  }
+  if (f.featureType.startsWith("sm-")) {
+    try {
+      const r = await service(built, "sm-flat-pattern", {});
+      const models = (r.models || []) as any[], own = models.filter((m) => m.id === f.id);
+      out.sheet_metal = (own.length ? own : models).map((m) => ({ model: m.name, thickness: m.thickness, bend_radius: m.radius, k_factor: m.k, finished: !!m.finished,
+        flat_pieces: (m.pieces as any[]).map((p) => ({ name: p.name, size_mm: [round(p.bbox[2] - p.bbox[0], 3), round(p.bbox[3] - p.bbox[1], 3)], area_mm2: round(p.area, 3),
+          bends: (p.bends as any[]).map((b) => ({ id: b.id, angle_deg: round(b.angle, 3), direction: b.up ? "up" : "down", radius: round(b.radius, 3), k_factor: b.k, allowance_mm: round(b.allowance, 4), deduction_mm: round(b.deduction, 4), length_mm: round(b.length, 3) })), ...(p.forms && p.forms.length ? { forms: p.forms.length } : {}), ...(p.overlap ? { overlaps_itself_mm2: round(p.overlap, 2) } : {}), ...(p.roll ? { rolled: p.roll } : {}) })) }));
+    } catch (e) { /* no flat pattern (a model that cannot be unfolded): the feature's status stands */ }
+  }
+  return out;
+}
+
+interface ReportOptions {
+  entities?: boolean; names?: boolean; compact?: boolean; only?: string; offset?: number; limit?: number; bodies?: boolean; brief?: boolean;
+  /** an edit's result: the bodies as they were before it; only those it made or changed are listed, the rest counted */
+  before?: ReadonlyMap<string, { stamp: string; name: string }>;
+}
 
 async function report(s: OpenStudio, doc: ItemDoc, o: ReportOptions = {}): Promise<any> {
   let built: Built;
   try { built = await s.regen(doc); }
-  catch (e) { if (!(e instanceof McpToolError)) throw e; return { ...treeOf(doc, null, o), kernel: e.message }; }
+  catch (e) { if (!(e instanceof McpToolError) || e instanceof RebuildPending) throw e; return { ...treeOf(doc, null, o), kernel: e.message }; }
   const errors = problemsOf(doc, built.result);
   const out: any = { ...treeOf(doc, built.result.features, o) };
-  if (o.bodies !== false) out.bodies = bodiesOf(doc, built, { names: !!o.names, brief: !!o.brief }, await massOf(doc, built));
+  if (o.bodies !== false && o.before) {
+    const now = bodyStamps(doc, built), diff = bodyChanges(o.before, Array.from(now.entries()).map(([id, b]) => ({ id, stamp: b.stamp })));
+    const only = new Set(diff.changed);
+    out.bodies = bodiesOf(doc, built, { names: !!o.names, brief: !!o.brief, only }, await massOf(doc, built, only));
+    out.body_count = now.size;
+    if (diff.removed.length) out.bodies_removed = diff.removed;
+    if (diff.unchanged) out.bodies_note = `bodies lists what this call made or changed; ${diff.unchanged} other ${diff.unchanged === 1 ? "body is" : "bodies are"} as before (report: "full" lists every body).`;
+  } else if (o.bodies !== false) out.bodies = bodiesOf(doc, built, { names: !!o.names, brief: !!o.brief }, await massOf(doc, built));
   out.problems = errors.length ? errors : undefined;
   out.rebuild_ms = built.result.ms;
   return out;
@@ -371,6 +639,8 @@ export interface ScenePart {
   material?: string;
   /** the feature that made it, in a part studio */
   createdBy?: string;
+  /** stiffness and strength, for a structural study (simulation/study.ts); absent: looked up by the material's name */
+  mech?: Mechanical | null;
 }
 export interface Scene {
   document: string;
@@ -382,10 +652,18 @@ export interface Scene {
   notes: string[];
   /** how a part is named in an argument: "body" in a part studio, "instance" in an assembly */
   partWord: string;
+  /** the configuration the scene was built in, in words, when the call named one that is not the default */
+  configuration?: string;
   /** a face, edge or vertex of a part as this kind of document refers to it */
   refOf(part: ScenePart, kind: GeoKind, name: string): any;
   /** exact quantities of named geometry from the kernel (the "measure" service), where the document has one model */
   exact?(refs: { kind: GeoKind; body: string; name: string }[]): Promise<any>;
+  /** a part studio's features, so a body can be named by the feature that made it (model.ts `bodiesNamed`) */
+  features?: { id: string; name: string }[];
+  /** a part studio's sketches and reference geometry as built: cad_describe says where they are, cad_render_view draws them on request */
+  drawn?: { sketches: SketchView[]; datums: (DatumView & { shape?: unknown })[] };
+  /** a part studio's stored structural studies ("study" items), for cad_check to run one by name */
+  studies?: { id: string; name: string }[];
 }
 export interface SceneKind {
   docType: string;
@@ -406,25 +684,39 @@ export function studioParts(doc: ItemDoc, b: Built): ScenePart[] {
     const mesh = b.result.bodies.find((x) => x.id === body.id)?.mesh;
     if (!mesh) continue;
     const mat = materialOf(doc, body.id);
-    out.push({ id: body.id, name: names[body.id] || body.name, body: body.id, mesh, shape: body.shape, transform: null, owner: body.id, color: hex(looks[body.id]?.color), density: dens[body.id] ?? null, material: mat?.name, createdBy: body.createdBy });
+    out.push({ id: body.id, name: names[body.id] || body.name, body: body.id, mesh, shape: body.shape, transform: null, owner: body.id, color: hex(looks[body.id]?.color), density: dens[body.id] ?? null, material: mat?.name, createdBy: body.createdBy, mech: mat ? mechanicalOf(doc, body.id) : null });
   }
   return out;
 }
 
 addSceneKind({
   docType: DOC_TYPE, what: "part studio",
-  async scene(req, entry) {
-    const s = studioOf(req, entry), doc = await s.doc(), built = await s.regen(doc);
+  async scene(req, entry, o) {
+    const s = studioOf(req, entry); s.wanted = o.args.configuration;
+    const doc = await s.doc(), built = await s.regen(doc);
     const features = featuresOf(doc), by = new Map(built.result.features.map((r) => [r.id, r]));
+    const datums = Object.values(built.engine.state.datums || {}) as (DatumView & { shape?: unknown })[];
+    const nameOf = (id: string): string => features.find((f) => f.id === id)?.name || id;
     return {
       document: entry.path, kind: "part studio", k: built.k, parts: studioParts(doc, built), problems: problemsOf(doc, built.result), partWord: "body",
-      notes: [`Features (${features.length}), in build order: ` + (features.map((f) => describeFeature(FEATURES.find((d) => d.type === f.featureType), f, by.get(f.id)?.status, by.get(f.id)?.message)).join("; ") || "none yet"),
+      configuration: s.configurationLabel(doc),
+      notes: [`Features (${features.length}), in build order: ` + (features.map((f) => describeFeature(definitionFor(FEATURES, f), f, by.get(f.id)?.status, by.get(f.id)?.message)).join("; ") || "none yet"),
+        ...(datums.length ? ["Reference geometry: " + datums.slice(0, 30).map((d) => datumLine(nameOf(d.featureId), d, built.k)).join("; ") + (datums.length > 30 ? `; … and ${datums.length - 30} more` : "") + ". cad_get_features { feature } gives one in full."] : []),
         ...(variablesJson(doc).length ? ["Variables: " + variablesJson(doc).map((v) => `${v.name} = ${v.expr}${v.value !== undefined && String(v.value) !== v.expr ? ` (${v.value})` : ""}`).join(", ")] : [])],
       refOf: (part, kind, name) => ({ kind, body: part.body, name }),
       exact: (refs) => service(built, "measure", { items: refs }),
+      features: features.map((f) => ({ id: f.id, name: f.name })),
+      drawn: { sketches: built.result.sketches, datums },
+      studies: studiesOf(doc),
     };
   },
 });
+
+/** The scene of a document a caller already found (a drawing's model: mcp/drawing-model.ts), or null when its kind has none. */
+export function sceneFor(req: McpRequest, entry: McpDocEntry, args: any = {}): Promise<Scene> | null {
+  const kind = SCENE_KINDS.find((k) => k.docType === entry.docType);
+  return kind ? kind.scene(req, entry, { args }) : null;
+}
 
 async function sceneOf(req: McpRequest): Promise<Scene> {
   const p = needProject(req);
@@ -439,8 +731,9 @@ function partsNamed(scene: Scene, key: unknown, what = scene.partWord): ScenePar
   const out: ScenePart[] = [];
   for (const k of list) {
     if (typeof k !== "string" || !k) throw new McpToolError(`${what} is a ${scene.partWord}'s id or name. There ${scene.parts.length === 1 ? "is" : "are"}: ${scene.parts.map((x) => x.name).join(", ") || "(none)"}.`);
-    const low = k.toLowerCase();
-    const hit = scene.parts.filter((x) => x.id === k || x.owner === k || x.name.toLowerCase() === low || x.createdBy === k);
+    // one resolver for every tool (model.ts `bodiesNamed`): id, part name, the feature that made it; an instance also by its owner
+    const owned = scene.parts.filter((x) => x.id === k || x.owner === k);
+    const hit = owned.length ? owned : bodiesNamed(scene.parts, k, scene.features || []);
     if (!hit.length) throw new McpToolError(`There is no ${scene.partWord} "${k}" in ${scene.document}. There ${scene.parts.length === 1 ? "is" : "are"}: ${Array.from(new Set(scene.parts.map((x) => x.name))).join(", ") || "(none)"}.`);
     out.push(...hit);
   }
@@ -532,7 +825,7 @@ export async function clearanceOf(scene: Scene, a: ScenePart, b: ScenePart): Pro
 }
 
 /** Volume, mass and centre of a scene's parts where they stand (exact; mass where there is a material). */
-function massOfScene(scene: Scene): { parts: any[]; total: any } {
+function massOfScene(scene: Scene): { parts: any[]; total: any; /** each part's exact box where it stands */ boxes: number[][] } {
   const k = scene.k, out: any[] = [];
   let volume = 0, mass = 0, known = true; const c = [0, 0, 0]; let weight = 0;
   for (const p of scene.parts) {
@@ -563,9 +856,10 @@ function massOfScene(scene: Scene): { parts: any[]; total: any } {
     let moved: any = null;
     try { moved = placed(k, p.shape as Shape, p.transform); return exactBox(k, moved); } catch (e) { return null; } finally { try { if (moved) moved.delete(); } catch (e) { /* gone */ } }
   };
-  for (const p of scene.parts) { const b = exactPlaced(p) || placedBox(p.mesh, p.transform); for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], b[i]); hi[i] = Math.max(hi[i], b[i + 3]); } }
+  const boxes: number[][] = [];
+  for (const p of scene.parts) { const b = exactPlaced(p) || placedBox(p.mesh, p.transform); boxes.push(b); for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], b[i]); hi[i] = Math.max(hi[i], b[i + 3]); } }
   if (scene.parts.length) total.bbox_mm = { min: lo.map((v) => round(v, 3)), max: hi.map((v) => round(v, 3)), size: [0, 1, 2].map((i) => round(hi[i] - lo[i], 3)) };
-  return { parts: out, total };
+  return { parts: out, total, boxes };
 }
 
 // ---------------------------------------------------------------- the tools: reading
@@ -596,6 +890,8 @@ async function getFeatures(req: McpRequest): Promise<McpReply> {
     const row = r.features[0];
     if (f.featureType === "sketch" && f.params.sketch) row.sketch = sketchReport(f.params.sketch as SketchData, await solver()).report;
     if (row && row.status === "error") row.hint = hintFor(row.message || "", f.featureType);
+    // what it made, as numbers: reference geometry, where a sketch lies, its bodies, a cut list, a bend table
+    if (row && !r.kernel && (row.status === "ok" || row.status === "warning")) Object.assign(row, await madeBy(doc, await s.regen(doc), f));
     const users = features.filter((x) => x.id !== f.id && JSON.stringify(x.params).includes(f.id)).map((x) => x.name);
     return { result: { document: s.entry.path, feature: row, ...(users.length ? { used_by: users } : {}), units: r.units } };
   }
@@ -603,8 +899,17 @@ async function getFeatures(req: McpRequest): Promise<McpReply> {
   const compact = a.compact === true || (a.compact === undefined && many && !a.limit);
   const r = await report(s, doc, { entities: a.entities === true, compact, offset: Number(a.offset) || 0, limit: Number(a.limit) || 0, bodies: a.bodies !== false, brief: compact });
   if (compact && a.compact === undefined) r.note = "The tree is long, so parameters are left out. Ask for one feature with feature, or a page with offset and limit.";
-  r.features = pickFields(r.features, a.fields, "feature");
-  return { result: { document: s.entry.path, ...r } };
+  r.features = pickFields(r.features, a.fields, "feature", ["status", "message", "info", "suppressed", "params"]);
+  // what the part studio can be built as, and the variables every part studio of the project shares
+  const reuse: any = {};
+  if (hasConfigurations(doc)) {
+    const names = new Map(featuresOf(doc).map((f) => [f.id, f.name])), vars = new Map(localVariablesOf(doc).map((v) => [v.id, v.name]));
+    reuse.configurations = configurationsJson(doc, (c: ConfigColumn) => c.target === "variable" ? `#${vars.get(c.variable) || "?"}` : c.target === "suppress" ? `${names.get(c.feature || "") || "?"}.suppressed` : c.target === "param" ? `${names.get(c.feature) || "?"}.${c.key}` : c.target === "dimension" ? `${names.get(c.feature) || "?"}.${c.constraint}` : c.target);
+    if (s.configurationLabel(doc)) reuse.configuration = s.configurationLabel(doc);
+  }
+  const pv = projectVariablesJson(await projectItemsOf(s.conn, s.projectDocs));
+  if (pv.length) reuse.project_variables = pv;
+  return { result: { document: s.entry.path, ...r, ...reuse } };
 }
 
 async function getBodies(req: McpRequest): Promise<McpReply> {
@@ -617,7 +922,7 @@ async function getBodies(req: McpRequest): Promise<McpReply> {
     bodies = bodies.filter((b) => b.id === hit.id);
   }
   const total = bodies.reduce((n, b) => n + (b.volume_mm3 || 0), 0);
-  const out: any = { document: s.entry.path, units: "mm", count: bodies.length, total_volume_mm3: round(total, 3), bodies, problems: problemsOf(doc, built.result) };
+  const out: any = { document: s.entry.path, ...(s.configurationLabel(doc) ? { configuration: s.configurationLabel(doc) } : {}), units: "mm", count: bodies.length, total_volume_mm3: round(total, 3), bodies, problems: problemsOf(doc, built.result) };
   if (bodies.length && bodies.every((b) => typeof b.mass_g === "number")) out.total_mass_g = round(bodies.reduce((n, b) => n + b.mass_g, 0), 3);
   if (req.args.names === true) out.note = "Names are opaque. cad_find_geometry says what each face and edge is and finds them by description.";
   return { result: out };
@@ -655,51 +960,140 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
   const p = needProject(req), s = await studio(req), doc = await s.doc(), a = req.args || {};
   const dry = a.dry_run === true;
   if (!dry) needWrite(req, p);
-  const live = await s.regen(doc).catch((e) => { if (e instanceof McpToolError) return null; throw e; });
-  const failedBefore = new Set(live ? live.result.features.filter((r) => r.status === "error").map((r) => r.id) : []);
-  const plan = await planStaged(doc, FEATURES, a.edits, { solver: await solver(), bodies: live ? knownBodies(doc, live) : [] }, async (d) => {
-    const built = await s.regen(d), features = featuresOf(d);
-    return { bodies: knownBodies(d, built), failed: built.result.features.filter((r) => r.status === "error").map((r) => ({ name: features.find((f) => f.id === r.id)?.name || r.id, message: r.message || "" })) };
-  });
-  if (plan.problems.length) throw new McpToolError(`Nothing was changed. ${plan.problems.join("; ")}.`);
+  if (a.report !== undefined && a.report !== "full" && a.report !== "brief") throw new McpToolError("Nothing was changed. report is \"full\" (every feature and every body) or \"brief\" (only what this call touched and what is not ok); left out, a short tree is listed whole.");
+  // a Derived feature pinned to where its source is now: params.at "current" is the source's latest point, looked up here
+  if (Array.isArray(a.edits) && a.edits.some((e: any) => e && e.params && e.params.at === "current")) {
+    const next: any[] = [];
+    for (const [n, e] of (a.edits as any[]).entries()) {
+      if (!e || !e.params || e.params.at !== "current") { next.push(e); continue; }
+      const had = featuresOf(doc).find((f) => f.id === e.feature) || featuresOf(doc).find((f) => f.name === e.feature);
+      const source = typeof e.params.source === "string" && e.params.source ? e.params.source : had && had.featureType === "derived" ? (had.params as any).source : null;
+      const hit = typeof source === "string" && source ? p.docs.find((d) => d.docId === source && d.docType === DOC_TYPE) || documentNamed(p.docs, [DOC_TYPE], source) : null;
+      if (!hit || !("docId" in hit)) throw new McpToolError(`Nothing was changed. edit ${n + 1}: at: "current" pins a Derived feature to where its source part studio is now; the feature has no source that is a part studio of this project.`);
+      const entry = p.docs.find((d) => d.docId === hit.docId)!;
+      next.push({ ...e, params: { ...e.params, at: (await studioOf(req, entry).docAt("head")).seq } });
+    }
+    a.edits = next;
+  }
+  let plan: Awaited<ReturnType<typeof planStaged>>, failedBefore: Set<string>, before: Map<string, { stamp: string; name: string }> | undefined;
+  let would: any = null;
   const shape = (r: any): any => {
     // a long tree: only what was touched and what is not well, the rest counted
-    if (a.report !== "full" && Array.isArray(r.features) && r.features.length > 40) {
+    if (a.report !== "full" && Array.isArray(r.features) && (a.report === "brief" || r.features.length > 12)) {
       const all = r.features.length;
       r.features = r.features.filter((f: any) => plan.touched.includes(f.id) || (f.status !== "ok" && f.status !== "suppressed"));
-      r.feature_count = all; r.note_features = "Only the features this call touched and those that are not ok are listed (report: \"full\" lists all).";
+      if (r.features.length < all) { r.feature_count = all; r.note_features = "Only the features this call touched and those that are not ok are listed (report: \"full\" lists all)."; }
     }
     if (Object.keys(plan.sketches).length) r.sketches = plan.sketches;
     return r;
   };
   const sayNew = (r: any): string[] => (r.features || []).filter((f: any) => f.status === "error" && !failedBefore.has(f.id)).map((f: any) => `${f.name}: ${f.message || "failed"} Hint: ${hintFor(f.message || "", f.type)}`);
-  if (dry || a.atomic === true) {
-    const after = await report(s, plan.after, { compact: true, brief: true });
-    const newly = sayNew(after);
-    if (a.atomic === true && newly.length) throw new McpToolError(`Nothing was changed (atomic): the edits are valid but ${newly.length === 1 ? "a feature" : `${newly.length} features`} would fail to build. ${newly.join("; ")}`);
-    if (dry) return { result: { document: s.entry.path, dry_run: true, would: plan.done, ...shape(after), would_fail: newly.length ? newly : undefined, note: "Nothing was changed. This is the part studio as it would be." } };
+  try {
+    const live = await s.regen(doc).catch((e) => { if (e instanceof McpToolError && !(e instanceof RebuildPending)) return null; throw e; });
+    failedBefore = new Set(live ? live.result.features.filter((r) => r.status === "error").map((r) => r.id) : []);
+    // the bodies as they are now: the result lists the ones this call makes or changes, and counts the rest
+    before = a.report === "full" || !live ? undefined : bodyStamps(doc, live);
+    plan = await planStaged(doc, FEATURES, a.edits, { solver: await solver(), bodies: live ? knownBodies(doc, live) : [], documents: p.docs, projectItems: await projectItemsOf(s.conn, p.docs) }, async (d) => {
+      const built = await s.regen(d), features = featuresOf(d);
+      return { bodies: knownBodies(d, built), failed: built.result.features.filter((r) => r.status === "error").map((r) => ({ name: features.find((f) => f.id === r.id)?.name || r.id, message: r.message || "" })) };
+    });
+    if (plan.problems.length) throw new McpToolError(`Nothing was changed. ${plan.problems.join("; ")}.`);
+    if (dry || a.atomic === true) {
+      would = await report(s, plan.after, { compact: true, brief: true, before });
+      const newly = sayNew(would);
+      if (a.atomic === true && newly.length) throw new McpToolError(`Nothing was changed (atomic): the edits are valid but ${newly.length === 1 ? "a feature" : `${newly.length} features`} would fail to build. ${newly.join("; ")}`);
+      if (dry) return { result: { document: s.entry.path, dry_run: true, would: plan.done, ...shape(would), would_fail: newly.length ? newly : undefined, note: "Nothing was changed. This is the part studio as it would be." } };
+    }
+  } catch (e) {
+    // out of time before anything was applied: what was built is kept, so the same call gets further next time
+    if (e instanceof RebuildPending) throw new McpToolError(`Nothing was changed. ${e.message}`);
+    throw e;
   }
+  // the project's variables first: they are the project's own document's, and the change_id takes them back too
+  const also: UndoAlso[] = [];
+  if (plan.project && plan.project.length) { const u = await commitProject(req, p, plan.project); if (u) also.push(u); }
   await s.commit(plan.changes);
-  const after = await report(s, await s.doc(), { compact: true, brief: true });
-  const title = plan.done.length === 1 ? plan.done[0] : `${plan.done.length} edits to ${baseName(s.entry.path)}`;
-  const reply: McpReply = { result: { document: s.entry.path, applied: plan.done, ...shape(after) } };
-  if (plan.changes.length) reply.record = { docId: s.entry.docId, title: title.slice(0, 200), edits: plan.done, undo: { domain: "mechanical", inverse: plan.inverse } };
-  return reply;
+  // From here on the edit IS applied: whatever happens to the rebuild, the reply says so and carries the record
+  // (the change_id undo_changes takes).
+  const done = plan.done.slice();
+  let inverse = plan.inverse, changes = plan.changes.length;
+  const recordOf = (): McpReply["record"] => {
+    const title = done.length === 1 ? done[0] : `${done.length} edits to ${baseName(s.entry.path)}`;
+    return changes || also.length ? { docId: s.entry.docId, title: title.slice(0, 200), edits: done, undo: { domain: "mechanical", inverse, ...(also.length ? { also } : {}) } } : undefined;
+  };
+  try {
+    // what Measure to variable features measured goes into their variables, as the page does after a rebuild
+    // (features/_cf-geo-measured.ts); the features that use them are then rebuilt with the value
+    for (let round = 0; round < 3; round++) {
+      const now = await s.doc(), built = await s.regen(now);
+      const measured = Object.values(built.engine.state.datums || {}).map((d) => (d as { measure?: MeasuredValue }).measure).filter((m): m is MeasuredValue => !!m && typeof m.name === "string");
+      const sync = measured.length ? applyRecorded(now, measuredChanges(now, measured)) : null;
+      if (!sync || !sync.applied.length) break;
+      await s.commit(sync.applied);
+      inverse = [...sync.inverse, ...inverse]; changes += sync.applied.length;
+      if (!round) done.push(`wrote the measured value${measured.length === 1 ? "" : "s"} into ${measured.map((m) => `"${m.name}"`).join(", ")}`);
+    }
+    // the projections asked for (by this call, or left by an earlier one) are placeholders until the model answers:
+    // it does now, and the document keeps the real curves, under the same change_id (mcp/model.ts resolvePending)
+    const drawn = await s.doc(), model = await s.regen(drawn);
+    const got = await resolvePending(drawn, async (f, data) => { const sk = model.engine.state.sketches[f.id]; return sk ? ((await service(model, "sketch-follow", { data, frame: sk.frame, feature: f.id })) as Followed) : null; });
+    const follow = got.changes.length ? applyRecorded(drawn, got.changes) : null;
+    if (follow && follow.applied.length) {
+      await s.commit(follow.applied);
+      inverse = [...follow.inverse, ...inverse]; changes += follow.applied.length;
+      done.push(`drew what ${got.resolved.map((n) => `"${n}"`).join(", ")} project${got.resolved.length === 1 ? "s" : ""} from the model`);
+    }
+    if (got.lost.length) done.push(...got.lost.slice(0, 6));
+    const after = await report(s, await s.doc(), { compact: true, brief: true, before });
+    const reply: McpReply = { result: { document: s.entry.path, applied: done, ...shape(after) } };
+    reply.record = recordOf();
+    return reply;
+  } catch (e) {
+    if (!(e instanceof McpToolError)) throw e;
+    const pending = e instanceof RebuildPending;
+    const reply: McpReply = { result: { document: s.entry.path, applied: done, rebuild: pending ? "not finished" : "failed",
+      ...(pending ? { features_built: e.built, feature_count: e.total } : {}),
+      note: pending
+        ? `The edits ARE applied and saved (the change_id undoes them). The model takes longer to rebuild than one call may run: ${e.built} of ${e.total} features are built so far and kept. Call cad_get_features { compact: true } to go on from there and see what each feature reports; do not send the edits again.`
+        : `The edits ARE applied and saved (the change_id undoes them), but the result could not be read: ${e.message} Read it with cad_get_features; do not send the edits again.` } };
+    reply.record = recordOf();
+    return reply;
+  }
 }
 
 /** Take back or put back a recorded change of any item document: what `undo` of a domain's table does. */
 export async function undoRecorded(req: McpRequest, od: OpenDoc, after: () => Promise<any>, domain: string): Promise<McpReply> {
-  const rec = req.args.__record as { docId: string; title: string; undo: { inverse: ItemChange[] } };
+  const rec = req.args.__record as { docId: string; title: string; undo: { inverse: ItemChange[]; also?: UndoAlso[] } };
   const doc = await od.doc();
   const redo = req.tool === "redo_changes", word = redo ? "redone" : "undone";
   const { applied, inverse } = applyRecorded(doc, rec.undo.inverse || []);
   await od.commit(applied);
-  return { result: { [word]: rec.title, document: od.entry.path, changes: applied.length, ...(await after()), note: redo ? "undo_changes takes it back again." : "redo_changes puts it back." }, swap: { domain, inverse } };
+  // what the change wrote in other documents (the project's variables, parts' properties in their part studios)
+  const more = await undoAlso(rec.undo.also, (docId) => alsoDoc(req, docId));
+  return {
+    result: { [word]: rec.title, document: od.entry.path, changes: applied.length + more.changes, ...(await after()), ...(more.missing.length ? { not_undone: `${more.missing.length} other document${more.missing.length === 1 ? "" : "s"} this change wrote to ${more.missing.length === 1 ? "is" : "are"} no longer in the project.` } : {}), note: redo ? "undo_changes takes it back again." : "redo_changes puts it back." },
+    swap: { domain, inverse, ...(more.swap.length ? { also: more.swap } : {}) },
+  };
 }
 
 async function undo(req: McpRequest): Promise<McpReply> {
   const p = needProject(req); needWrite(req, p);
-  const rec = req.args.__record as { docId: string };
+  const rec = req.args.__record as { docId: string; title: string; undo: UndoDocuments };
+  // a change that made a document (enclosure_from_board's new part studio): undo puts it in the trash, redo brings it back
+  const call = (url: string, body: unknown) => api(req, url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const moved = await undoDocuments(rec.undo, {
+    trash: async (paths) => {
+      const r = await call(`/api/projects/${p.projectId}/docs/remove`, { paths, dry_run: false, force: false, permanent: false, confirm: false });
+      if (!r.batch) throw new McpToolError(`Nothing was undone: ${((r.blocked as string[]) || []).join("; ") || "the document could not be removed"}. Remove what names it first (cad_remove_documents dry_run lists them).`);
+      for (const d of (r.removed || []) as { docId: string }[]) { const o = open.get(d.docId); if (o) { try { o.close(); } catch (e) { /* gone */ } open.delete(d.docId); } const i = p.docs.findIndex((x) => x.docId === d.docId); if (i >= 0) p.docs.splice(i, 1); }
+      return String(r.batch);
+    },
+    restore: async (batch, paths) => {
+      const r = await call(`/api/projects/${p.projectId}/doc-trash/restore`, { batch, paths, dry_run: false });
+      for (const d of (r.restored || []) as { docId: string; path: string; doc_type: string }[]) if (!p.docs.some((x) => x.docId === d.docId)) p.docs.push({ docId: d.docId, path: d.path, docType: d.doc_type });
+    },
+  });
+  if (moved) return { result: { [req.tool === "redo_changes" ? "redone" : "undone"]: rec.title, note: moved.said }, swap: { domain: "mechanical", inverse: [], ...moved.swap } };
   const entry = p.docs.find((d) => d.docId === rec.docId);
   if (!entry) throw new McpToolError("The document of that change is no longer in the project.");
   const s = studioOf(req, entry);
@@ -821,7 +1215,7 @@ async function measure(req: McpRequest): Promise<McpReply> {
 
 async function check(req: McpRequest): Promise<McpReply> {
   const scene = await sceneOf(req), a = req.args || {};
-  const all = ["validity", "interference", "clearance", "thickness"];
+  const all = ["validity", "interference", "clearance", "thickness", ...ANALYSIS_CHECKS, ...SIMULATION_CHECKS];
   const want: string[] = Array.isArray(a.checks) && a.checks.length ? a.checks.map((c: any) => String(c).toLowerCase()) : ["validity", "interference"];
   const odd = want.filter((c) => !all.includes(c));
   if (odd.length) throw new McpToolError(`checks are any of ${all.join(", ")} (validity and interference when left out).`);
@@ -861,8 +1255,15 @@ async function check(req: McpRequest): Promise<McpReply> {
     });
     out.thickness_note = "An estimate by sampling straight through the material from points of the surface (in the part's own space); it finds thin walls, not every sliver.";
   }
+  analysisChecks(scene.k, scene.parts, scene.partWord, a, want, out, findings, (m) => new McpToolError(m));
+  const bent = simulationChecks({ parts: scene.parts, partWord: scene.partWord, mesh: (p) => standingMesh(p), faces: (ref, what) => geometryNamed(scene, ref, what), named: (key) => partsNamed(scene, key), studies: scene.studies, fail: (m) => new McpToolError(m) }, a, want, out, findings);
   out.ok = findings.length === 0;
   out.findings = findings;
+  if (bent) {
+    const v = typeof bent.view === "string" && bent.view.toLowerCase() in VIEWS ? { view: bent.view.toLowerCase() as ViewName } : Array.isArray(bent.view) && bent.view.length === 3 ? { direction: bent.view as [number, number, number] } : { view: "iso" as ViewName };
+    const png = encodePng(renderMeshes(bent.meshes, { ...v, width: 900, height: 675, vertexColors: bent.vertexColors }));
+    return { result: out, png: typeof W.Buffer !== "undefined" ? W.Buffer.from(png).toString("base64") : "" };
+  }
   return { result: out };
 }
 
@@ -870,6 +1271,45 @@ async function check(req: McpRequest): Promise<McpReply> {
 
 const PALETTE = [0x9db4cf, 0xd3b58f, 0xa7c9a1, 0xcfa3b8, 0xb0a8d6, 0xc9c48f];
 const SECTION_PLANES: { [k: string]: [number, number, number] } = { top: [0, 0, 1], front: [0, -1, 0], right: [1, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+/** The parts a picture shows: all of them, or the ones `bodies` / `instances` names. */
+function drawnParts(scene: Scene, a: any): ScenePart[] {
+  const only = a[scene.partWord === "body" ? "bodies" : "instances"] ?? a.only;
+  return only !== undefined && only !== null && !(Array.isArray(only) && !only.length) ? partsNamed(scene, only, "only") : scene.parts;
+}
+
+const SHOW = ["sketches", "reference", "planes", "axes", "points", "curves"];
+const SKETCH_BLUE = 0x2563eb, SKETCH_PALE = 0x8fa8d8, DATUM_MAGENTA = 0xb4279a;
+
+/** Sketches and reference geometry as the picture draws them over the model (`show`). */
+export function overlaysOf(drawn: NonNullable<Scene["drawn"]>, show: readonly string[]): { curves: NonNullable<RenderOptions["curves"]>; points: NonNullable<RenderOptions["points"]>; shown: { [k: string]: number } } {
+  const curves: NonNullable<RenderOptions["curves"]> = [], points: NonNullable<RenderOptions["points"]> = [], shown: { [k: string]: number } = {};
+  const want = (k: string): boolean => show.includes(k) || (k !== "sketches" && show.includes("reference"));
+  const count = (k: string): void => { shown[k] = (shown[k] || 0) + 1; };
+  if (want("sketches")) for (const sk of drawn.sketches) {
+    for (const c of sk.curves) curves.push({ points: c.points, color: c.construction ? SKETCH_PALE : SKETCH_BLUE });
+    for (const q of sk.points) points.push({ at: q.position, color: SKETCH_BLUE });
+    count("sketches");
+  }
+  for (const d of drawn.datums) {
+    if (d.kind === "plane" && d.frame && want("planes")) {
+      const c = d.centre || d.frame.origin, h = (d.size || 20) / 2, x = d.frame.x, y = d.frame.y, pts: number[] = [];
+      for (const [u, v] of [[-h, -h], [h, -h], [h, h], [-h, h]]) pts.push(c[0] + x[0] * u + y[0] * v, c[1] + x[1] * u + y[1] * v, c[2] + x[2] * u + y[2] * v);
+      curves.push({ points: pts, color: DATUM_MAGENTA, closed: true }); count("planes");
+    } else if (d.kind === "axis" && d.origin && d.dir && want("axes")) {
+      const h = (d.length || 20) / 2;
+      curves.push({ points: [d.origin[0] - d.dir[0] * h, d.origin[1] - d.dir[1] * h, d.origin[2] - d.dir[2] * h, d.origin[0] + d.dir[0] * h, d.origin[1] + d.dir[1] * h, d.origin[2] + d.dir[2] * h], color: DATUM_MAGENTA }); count("axes");
+    } else if (d.kind === "point" && d.at && want("points")) { points.push({ at: d.at, color: DATUM_MAGENTA }); count("points"); }
+    else if (d.kind === "curve" && d.points && want("curves")) {
+      // a curve of several pieces has a NaN point between them
+      let piece: number[] = [];
+      const flush = (): void => { if (piece.length >= 6) curves.push({ points: piece, color: DATUM_MAGENTA }); piece = []; };
+      for (let i = 0; i + 2 < d.points.length; i += 3) { if (Number.isFinite(d.points[i])) piece.push(d.points[i], d.points[i + 1], d.points[i + 2]); else flush(); }
+      flush(); count("curves");
+    }
+  }
+  return { curves, points, shown };
+}
 
 /** The picture of a scene as cad_render_view asks for it.  `frames` gives each cell of a sheet its own placements. */
 export function renderScene(scene: Scene, a: any, frames?: { transforms: (number[] | null)[]; label: string }[]): { png: string; info: any } {
@@ -880,9 +1320,7 @@ export function renderScene(scene: Scene, a: any, frames?: { transforms: (number
     if (!(name in VIEWS)) throw new McpToolError(`view is one of ${viewNames.join(", ")}, or a direction to look along as [x, y, z].`);
     return name as ViewName;
   };
-  let parts = scene.parts;
-  const only = a[scene.partWord === "body" ? "bodies" : "instances"] ?? a.only;
-  if (only !== undefined && only !== null && !(Array.isArray(only) && !only.length)) parts = partsNamed(scene, only, "only");
+  const parts = drawnParts(scene, a);
   const index = new Map(parts.map((p, i) => [p, i]));
   const o: RenderOptions = { edges: a.edges !== false, colors: parts.map((p, i) => p.color ?? PALETTE[i % PALETTE.length]), transforms: parts.map((p) => p.transform) };
   const info: any = {};
@@ -893,6 +1331,18 @@ export function renderScene(scene: Scene, a: any, frames?: { transforms: (number
     const pad = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.15;
     o.frame = [lo[0] - pad, lo[1] - pad, lo[2] - pad, hi[0] + pad, hi[1] + pad, hi[2] + pad];
     info.zoomed_to = targets.map((p) => p.name);
+  }
+  if (a.show !== undefined && a.show !== null) {
+    const show = asList(a.show).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    const odd = show.filter((x) => !SHOW.includes(x));
+    if (odd.length) throw new McpToolError(`show is a list of ${SHOW.map((x) => `"${x}"`).join(", ")} ("reference" is planes, axes, points and curves together).`);
+    if (!scene.drawn) info.show_note = "Only a part studio has sketches and reference geometry to draw.";
+    else if (show.length) {
+      const over = overlaysOf(scene.drawn, show);
+      o.curves = over.curves; o.points = over.points; info.shown = over.shown;
+      if (!Object.keys(over.shown).length) info.show_note = "The part studio has none of those built.";
+      else info.show_note = "Drawn over the model and seen through it: sketches blue (construction pale), reference geometry magenta.";
+    }
   }
   if (Array.isArray(a.highlight) && a.highlight.length) {
     const lit: NonNullable<RenderOptions["highlight"]> = [];
@@ -915,7 +1365,7 @@ export function renderScene(scene: Scene, a: any, frames?: { transforms: (number
     }
     const normal: [number, number, number] = sct.flip ? [-unit[0], -unit[1], -unit[2]] : unit;
     o.section = { point, normal };
-    info.section = { point: point.map((v) => round(v, 3)), cut_away_side: normal };
+    info.section = { point: point.map((v) => round(v, 3)), cut_away_side: normal, note: "Where the plane cuts through a solid the cut is filled, darker, with hatch lines (each part's lean its own way); an open surface has no fill. Without point the plane goes through the middle of what is drawn; offset moves it from there along the normal." };
   }
   const meshes = parts.map((p) => p.mesh);
   // a section with no view asked for is looked at from the side that was cut away, a little from above: the cut faces the camera
@@ -952,7 +1402,7 @@ async function renderView(req: McpRequest): Promise<McpReply> {
   const { png, info } = renderScene(scene, a, frames);
   const word = scene.partWord === "body" ? "bodies" : "instances";
   return {
-    result: { document: scene.document, ...info, [word]: Array.from(new Set(scene.parts.map((b) => b.name))), problems: scene.problems,
+    result: { document: scene.document, ...info, [word]: Array.from(new Set(drawnParts(scene, a).map((b) => b.name))), ...(drawnParts(scene, a).length < scene.parts.length ? { not_drawn: scene.parts.length - drawnParts(scene, a).length } : {}), problems: scene.problems,
       note: scene.parts.length ? "Orthographic, framed on what is drawn. The triad in the corner is X red, Y green, Z blue (Z up)." : `There is nothing to draw yet.` },
     png,
   };
@@ -965,7 +1415,7 @@ async function describe(req: McpRequest): Promise<McpReply> {
   const word = scene.partWord === "body" ? "bodies" : "instances";
   const count = new Set(scene.parts.map((p) => p.owner)).size;
   lines.push(`${scene.document} (${scene.kind}): ${count} ${count === 1 ? scene.partWord : word}${count !== scene.parts.length ? ` (${scene.parts.length} parts)` : ""}` + (m.total.bbox_mm ? `, ${m.total.bbox_mm.size.join(" × ")} mm overall` : "") + (m.total.mass_g !== undefined ? `, ${m.total.mass_g} g` : "") + ".");
-  scene.parts.slice(0, 40).forEach((p, i) => lines.push("- " + describePart(p.name, p.mesh, { transform: p.transform, volume: m.parts[i].volume_mm3, mass_g: m.parts[i].mass_g, material: p.material })));
+  scene.parts.slice(0, 40).forEach((p, i) => lines.push("- " + describePart(p.name, p.mesh, { transform: p.transform, box: m.boxes[i], volume: m.parts[i].volume_mm3, mass_g: m.parts[i].mass_g, material: p.material })));
   if (scene.parts.length > 40) lines.push(`- … and ${scene.parts.length - 40} more.`);
   lines.push(...scene.notes);
   if (scene.problems.length) lines.push("Problems: " + scene.problems.join(" | "));
@@ -1003,13 +1453,30 @@ async function exportTool(req: McpRequest): Promise<McpReply> {
   if (format === "dxf" || format === "svg") {
     const s = await studio(req), doc = await s.doc(), built = await s.regen(doc);
     let drawing;
+    const unit0: LengthUnit = ["mm", "cm", "m", "in"].includes(a.unit) ? a.unit : "mm";
+    if (a.flat_pattern) {
+      // a sheet metal part laid flat: outline on CUT, bend lines on BEND_UP and BEND_DOWN (kernel/ops/sheetmetal-ops.ts)
+      if (format !== "dxf") throw new McpToolError("A flat pattern is written as dxf.");
+      let r: any;
+      try { r = await service(built, "sm-flat-pattern", { dxf: true, scale: 1 / UNIT_MM[unit0], insunits: { mm: 4, cm: 5, m: 6, in: 1 }[unit0] }); }
+      catch (e) { throw new McpToolError(`The flat pattern could not be made: ${e instanceof Error ? e.message : String(e)}`); }
+      const pieces: any[] = ((r && r.models) || []).flatMap((m: any) => m.pieces || []);
+      if (!pieces.length) throw new McpToolError(`${s.entry.path} has no sheet metal model to lay flat (cad_feature_types { family: "sheetmetal" }).`);
+      const low = typeof a.flat_pattern === "string" ? a.flat_pattern.toLowerCase() : "";
+      const piece = low ? pieces.find((x) => String(x.name).toLowerCase() === low) : pieces[0];
+      if (!piece || !piece.dxf) throw new McpToolError(`There is no flat pattern "${a.flat_pattern}". The flat patterns are: ${pieces.map((x) => x.name).join(", ")}.`);
+      const text: string = piece.dxf;
+      data = new W.TextEncoder().encode(text); stem = `${piece.name} flat`;
+      extra = { flat_pattern: piece.name, size_mm: [round(piece.bbox[2] - piece.bbox[0], 3), round(piece.bbox[3] - piece.bbox[1], 3)], ...(pieces.length > 1 ? { others: pieces.filter((x) => x !== piece).map((x) => x.name) } : {}) };
+      if (text.length <= 12000 && a.inline !== false) extra.content = text;
+    } else {
     if (typeof a.sketch === "string" && a.sketch) {
       const features = featuresOf(doc), low = a.sketch.toLowerCase();
       const f = features.find((x) => x.id === a.sketch) || features.find((x) => x.name.toLowerCase() === low);
       if (!f || f.featureType !== "sketch") throw new McpToolError(`There is no sketch "${a.sketch}". The sketches are: ${features.filter((x) => x.featureType === "sketch").map((x) => x.name).join(", ") || "(none)"}.`);
       drawing = sketchDrawing(f.params.sketch as SketchData, f.name); stem = f.name;
     } else if (a.face) {
-      const scene: Scene = { document: s.entry.path, kind: "part studio", k: built.k, parts: studioParts(doc, built), problems: [], notes: [], partWord: "body", refOf: (part, kind, name) => ({ kind, body: part.body, name }) };
+      const scene: Scene = { document: s.entry.path, kind: "part studio", k: built.k, parts: studioParts(doc, built), problems: [], notes: [], partWord: "body", refOf: (part, kind, name) => ({ kind, body: part.body, name }), features: featuresOf(doc).map((f) => ({ id: f.id, name: f.name })) };
       const found = geometryNamed(scene, { kind: "face", ...(typeof a.face === "object" ? a.face : { pick: a.face }) }, "face");
       const ref = { kind: "face" as const, body: found[0].part.body, name: found[0].name };
       const k = built.k, mine: { delete(): void }[] = []; k.scope = mine;
@@ -1019,19 +1486,21 @@ async function exportTool(req: McpRequest): Promise<McpReply> {
         drawing = faceOutline(k, r.shape, frame);
       } finally { k.scope = null; for (const o of mine.reverse()) { try { o.delete(); } catch (x) { /* gone */ } } }
       stem = `${baseName(s.entry.path).replace(/\.jpart$/, "")} face`;
-    } else throw new McpToolError(`A ${format} is the outline of one flat face or of a sketch: give face ({ kind: "face", body, name } or a pick such as "top") or sketch (a sketch's name).`);
-    const unit = ["mm", "cm", "m", "in"].includes(a.unit) ? a.unit : "mm";
-    const text = format === "dxf" ? writeDxf(drawing, unit) : writeSvg(drawing, unit);
+    } else throw new McpToolError(`A ${format} is the outline of one flat face or of a sketch, or a sheet metal part's flat pattern: give face ({ kind: "face", body, name } or a pick such as "top"), sketch (a sketch's name) or flat_pattern: true.`);
+    const text = format === "dxf" ? writeDxf(drawing, unit0, 1 / UNIT_MM[unit0]) : writeSvg(drawing, unit0, 1 / UNIT_MM[unit0]);
     data = new W.TextEncoder().encode(text);
     extra = { curves: drawing.curves.length };
     if (text.length <= 12000 && a.inline !== false) extra.content = text;
+    }
   } else {
     const scene = await sceneOf(req);
     const key = a[scene.partWord === "body" ? "bodies" : "instances"] ?? a.only;
     const parts = (key === undefined || key === null || (Array.isArray(key) && !key.length) ? scene.parts : partsNamed(scene, key)).filter((x) => x.shape);
     const k = scene.k;
     if (!k || !parts.length) throw new McpToolError(scene.parts.length ? "None of those parts has a solid this host can write." : `There is nothing to export yet in ${scene.document}.`);
-    stem = baseName(scene.document).replace(/\.(jpart|jasm)$/, "");
+    // a file of another configuration than the default says which
+    stem = baseName(scene.document).replace(/\.(jpart|jasm)$/, "") + (scene.configuration ? ` (${scene.configuration})` : "");
+    if (scene.configuration) extra.configuration = scene.configuration;
     const mine: { delete(): void }[] = []; k.scope = mine;
     const made: Shape[] = [];
     try {
@@ -1047,10 +1516,15 @@ async function exportTool(req: McpRequest): Promise<McpReply> {
       if (format === "step") data = writeStep(k, list, { schema: a.schema === "AP242" ? "AP242" : "AP214", unit });
       else if (format === "brep") data = writeBrep(k, list);
       else {
-        const res = RESOLUTIONS[(["coarse", "medium", "fine"].includes(a.resolution) ? a.resolution : "medium") as keyof typeof RESOLUTIONS];
+        // resolution: a name, or the largest gap to the true surface (deflection, mm) and the largest angle between neighbours
+        const named = RESOLUTIONS[(["coarse", "medium", "fine"].includes(a.resolution) ? a.resolution : "medium") as keyof typeof RESOLUTIONS];
+        const res: MeshResolution = typeof a.deflection === "number" || typeof a.angle === "number" ? { deflection: typeof a.deflection === "number" ? a.deflection : named.deflection, angleDeg: typeof a.angle === "number" ? a.angle : named.angleDeg } : named;
         const meshes: MeshPart[] = list.map((x) => meshOf(k, x.shape, res, x.name, x.color));
         extra.triangles = triangleCount(meshes);
-        data = format === "stl" ? writeStlBinary(meshes) : format === "3mf" ? await write3mf(meshes, unit) : format === "obj" ? writeObj(meshes) : writeGlb(meshes);
+        // the file's unit: millimetres are divided by it (glTF is always metres)
+        const scale = 1 / UNIT_MM[unit as LengthUnit];
+        if (format !== "glb" && unit !== "mm") extra.unit = unit;
+        data = format === "stl" ? (a.ascii === true ? writeStlAscii(meshes, scale) : writeStlBinary(meshes, scale)) : format === "3mf" ? await write3mf(meshes, unit, scale) : format === "obj" ? writeObj(meshes, scale) : writeGlb(meshes);
       }
       extra.parts = list.map((x) => x.name);
     } catch (e) { if (e instanceof McpToolError) throw e; throw new McpToolError(`The ${format.toUpperCase()} file could not be written: ${e instanceof Error && e.message ? e.message : k.describe(e)}`); }
@@ -1061,6 +1535,7 @@ async function exportTool(req: McpRequest): Promise<McpReply> {
   let stored: any;
   try { stored = await api(req, `/api/projects/${p.projectId}/exports?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data }); }
   catch (e) { throw new McpToolError(`The file was written (${data.length} bytes) but could not be stored on the server: ${e instanceof Error ? e.message : String(e)}`); }
+  rememberExport(p.projectId, stored.name, stored.id);
   const link = `${a.__site || req.base}${stored.path}`;
   return {
     result: { file: stored.name, format, size_kb: Math.round(stored.bytes / 102.4) / 10, download: link, resource: `junction://exports/${stored.id}`, kept_days: stored.keptDays, ...extra,
@@ -1069,23 +1544,96 @@ async function exportTool(req: McpRequest): Promise<McpReply> {
   } as McpReply;
 }
 
+/** The exports this process wrote, by project and file name: cad_import takes one back by the name cad_export gave it. */
+const madeExports = new Map<string, Map<string, string>>();
+function rememberExport(projectId: string, name: string, id: string): void {
+  let m = madeExports.get(projectId);
+  if (!m) { m = new Map(); madeExports.set(projectId, m); }
+  if (m.size > 200) m.clear();
+  m.set(String(name).toLowerCase(), String(id));
+}
+
+/** The id of an export in what cad_export returned: its resource ("junction://exports/<id>"), its download link, or the id alone. */
+export function exportIdOf(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const id = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+  const m = new RegExp(`(?:junction://exports/|/api/exports/)(${id})(?:[/?#]|$)`, "i").exec(v.trim()) || new RegExp(`^(${id})$`, "i").exec(v.trim());
+  return m ? m[1].toLowerCase() : null;
+}
+
 async function importTool(req: McpRequest): Promise<McpReply> {
   const p = needProject(req), a = req.args || {}; needWrite(req, p);
   let file: McpDocEntry | undefined, bytes = 0;
+  /** a STEP text becomes a stored model of the project, as a file a person dropped on it is */
+  const store = async (text: string, fallback: string): Promise<void> => {
+    if (!/^\s*ISO-10303-21/.test(text)) throw new McpToolError("content must be the text of a STEP file: it starts with ISO-10303-21;");
+    if (text.length > 8 * 1024 * 1024) throw new McpToolError("That STEP file is over 8 MB. The person can add it to the project themselves (drop it on the Home tab); then pass its path as file.");
+    const stem = (typeof a.name === "string" && a.name.trim() ? a.name.trim() : fallback).replace(/[\\/:*?"<>|]/g, "-").replace(/\.(step|stp)$/i, "");
+    const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
+    let path = `models/${stem}.step`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `models/${stem} ${n}.step`;
+    file = await createDocument(req, p, path, text, "model3d"); bytes = text.length;
+  };
+  // a mesh (STL, OBJ, 3MF): stored as it is and read by the Import mesh feature
+  const meshOptions = (): JsonObject => ({ as: a.as === "solid" ? "solid" : "mesh", unit: ["mm", "cm", "m", "in"].includes(a.unit) ? a.unit : "file", scale: typeof a.scale === "number" && a.scale > 0 ? a.scale : 1, split: a.split === "one" ? "one" : "solids", ...(a.reduce === true ? { reduce: true } : {}) });
+  const meshStudio = async (stored: McpDocEntry, format: MeshFormat, size: number): Promise<McpReply> => {
+    const stem = baseName(stored.path).replace(/\.[^.]+$/, "");
+    const path = freePath(p, typeof a.name === "string" && a.name.trim() ? a.name : uniqueStem(p, stem, ".jpart"), ".jpart", "Part Studio");
+    const items: Item[] = [
+      { id: "studio", type: "studio", units: "mm", rollback: null },
+      { id: newId(), type: "feature", featureType: "import-mesh", name: stem, order: "V", params: { file: { docId: stored.docId, path: stored.path, name: baseName(stored.path), ...(size ? { bytes: size } : {}), format }, ...meshOptions() } } as Item,
+    ];
+    const entry = await createDocument(req, p, path, serializeItemDoc(newItemDoc(PART_STUDIO_KIND, items)), DOC_TYPE);
+    const s = studioOf(req, entry);
+    const after = await report(s, await s.doc(), { compact: true });
+    return { result: { created: path, document: path, from: stored.path, ...after, note: "Every triangle is a flat face; a closed mesh is a solid that features can cut and an assembly can place, an open one a surface. as: \"solid\" (or cad_edit_features set params { as: \"solid\" }) merges the triangles in one plane into one face. Lengths are millimetres." } };
+  };
+  if (typeof a.file === "string" && /\.(stl|obj|3mf)$/i.test(a.file.trim())) {
+    const q = a.file.trim().toLowerCase();
+    const meshes = p.docs.filter((d) => /\.(stl|obj|3mf)$/i.test(d.path));
+    const found = meshes.find((d) => d.path.toLowerCase() === q) || meshes.find((d) => baseName(d.path).toLowerCase() === q);
+    if (!found) throw new McpToolError(`There is no mesh file "${a.file}" in ${p.name}. The mesh files are: ${meshes.map((d) => d.path).join(", ") || "(none)"}. Pass a file's text (ASCII STL, OBJ) or its base64 (binary STL, 3MF; with format) as content, or the person can drop the file on the project's Home tab.`);
+    return meshStudio(found, /\.([a-z0-9]+)$/i.exec(found.path)![1].toLowerCase() as MeshFormat, 0);
+  }
+  if (typeof a.content === "string" && a.content.trim() && !/^\s*ISO-10303-21/.test(a.content)) {
+    const want = ["stl", "obj", "3mf"].includes(String(a.format || "").toLowerCase()) ? (String(a.format).toLowerCase() as MeshFormat) : null;
+    const enc = new W.TextEncoder();
+    let data: Uint8Array = enc.encode(a.content), format = want === "3mf" ? null : meshFormat("", data.subarray(0, 256));
+    if (!format || (want && format !== want)) {
+      // not text of a mesh file: base64 of a binary one
+      const b64 = a.content.replace(/\s+/g, "");
+      if (!want || !/^[A-Za-z0-9+/]+=*$/.test(b64)) throw new McpToolError("content must be the text of a STEP file (it starts with ISO-10303-21;), of an ASCII STL or an OBJ file, or the base64 of a binary STL or 3MF file with format: \"stl\" or \"3mf\".");
+      data = Uint8Array.from(W.Buffer.from(b64, "base64")); format = want;
+    }
+    if (data.length > 8 * 1024 * 1024) throw new McpToolError("That mesh file is over 8 MB. The person can add it to the project themselves (drop it on the Home tab); then pass its path as file.");
+    try { const read = await readMeshFile(data, format, "mesh"); const n = read.parts.reduce((t, m) => t + m.indices.length / 3, 0); if (n > MAX_FACETS && a.reduce !== true) throw new Error(`The mesh has ${n} triangles; up to ${MAX_FACETS} can be imported. Pass reduce: true to bring it in with that many (fine detail is lost), or reduce it first.`); }
+    catch (e) { throw new McpToolError(`content is not a file that can be imported: ${e instanceof Error ? e.message : String(e)} The text of a STEP file starts with ISO-10303-21; a mesh is the text of an ASCII STL or OBJ file, or base64 with format.`); }
+    const stem = (typeof a.name === "string" && a.name.trim() ? a.name.trim() : "mesh").replace(/[\\/:*?"<>|]/g, "-").replace(/\.(stl|obj|3mf)$/i, "");
+    const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
+    let path = `models/${stem}.${format}`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `models/${stem} ${n}.${format}`;
+    let stored: McpDocEntry;
+    try { stored = await createDocument(req, p, path, data, "other"); }
+    catch (e) { throw new McpToolError(`The mesh could not be stored with the project: ${e instanceof Error ? e.message : String(e)}`); }
+    return meshStudio(stored, format, data.length);
+  }
   if (typeof a.file === "string" && a.file.trim()) {
     const q = a.file.trim().toLowerCase();
     const models = p.docs.filter((d) => /\.(step|stp)$/i.test(d.path));
     file = models.find((d) => d.path.toLowerCase() === q) || models.find((d) => d.docId === q) || models.find((d) => baseName(d.path).toLowerCase() === q);
-    if (!file) throw new McpToolError(`There is no STEP file "${a.file}" in ${p.name}. The STEP files are: ${models.map((d) => d.path).join(", ") || "(none; pass the file's text as content, or the person can drop a file on the project's Home tab)"}.`);
-  } else if (typeof a.content === "string" && a.content.trim()) {
-    const text = a.content;
-    if (!/^\s*ISO-10303-21/.test(text)) throw new McpToolError("content must be the text of a STEP file: it starts with ISO-10303-21;");
-    if (text.length > 8 * 1024 * 1024) throw new McpToolError("That STEP file is over 8 MB. The person can add it to the project themselves (drop it on the Home tab); then pass its path as file.");
-    const stem = (typeof a.name === "string" && a.name.trim() ? a.name.trim() : "import").replace(/[\\/:*?"<>|]/g, "-").replace(/\.(step|stp)$/i, "");
-    const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
-    let path = `models/${stem}.step`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `models/${stem} ${n}.step`;
-    file = await createDocument(req, p, path, text, "model3d"); bytes = text.length;
-  } else throw new McpToolError("Give file (the path of a STEP file already in the project, as get_project lists it) or content (the text of a STEP file).");
+    // not a file of the project: an earlier export, by its resource, its download link, its id or the name it was written under
+    const exported = file ? null : exportIdOf(a.file) || madeExports.get(p.projectId)?.get(q) || null;
+    if (!file && exported) {
+      let r: any;
+      try { r = await W.fetch(`${req.base}/api/exports/${exported}`, { headers: { authorization: `Bearer ${req.token}` } }); } catch (e) { throw new McpToolError("The server could not be reached from the tool host. Try again."); }
+      if (!r.ok) throw new McpToolError(r.status === 404 ? `The export "${a.file}" is no longer kept (exports are kept for a limited time). Export again, or pass the STEP text as content.` : `The export "${a.file}" could not be read (${r.status}): it must be an export of a project this person is a member of.`);
+      const data = new Uint8Array(await r.arrayBuffer());
+      const head = new W.TextDecoder().decode(data.subarray(0, 64));
+      if (!/^\s*ISO-10303-21/.test(head)) throw new McpToolError(`The export "${a.file}" is not a STEP file. Only a STEP export can be imported: cad_export { format: "step" }, then pass its resource here.`);
+      await store(new W.TextDecoder().decode(data), baseName(a.file).replace(/\.(step|stp)$/i, "").replace(/^[0-9a-f-]{36}$/i, "") || "import");
+    }
+    if (!file) throw new McpToolError(`There is no STEP file "${a.file}" in ${p.name}. The STEP files are: ${models.map((d) => d.path).join(", ") || "(none)"}. An earlier STEP export is imported by its resource ("junction://exports/<id>", as cad_export returned it) or its download link; a file's text can be passed as content; or the person can drop a file on the project's Home tab.`);
+  } else if (typeof a.content === "string" && a.content.trim()) await store(a.content, "import");
+  else throw new McpToolError("Give file (the path of a STEP file already in the project, as get_project lists it; or an earlier STEP export: its resource junction://exports/<id> or download link) or content (the text of a STEP file).");
+  if (!file) throw new McpToolError("The file could not be stored.");
   const stem = baseName(file.path).replace(/\.(step|stp)$/i, "");
   const path = freePath(p, typeof a.name === "string" && a.name.trim() ? a.name : uniqueStem(p, stem, ".jpart"), ".jpart", "Part Studio");
   const items: Item[] = [

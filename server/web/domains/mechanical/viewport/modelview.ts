@@ -7,8 +7,8 @@ import * as THREE from "three";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
-import { dotMaterial, edgeColor, edgeLineMaterial, partColor, shadeEdges, studioSurface } from "../../../shared/viewport3d/look";
-import { tokenColor, type Viewport3D } from "../../../shared/viewport3d/viewport3d";
+import { dotMaterial, edgeColor, edgeLineMaterial, partColor, shadeEdges, studioSurface, viewColor, viewDark } from "../../../shared/viewport3d/look";
+import type { Viewport3D } from "../../../shared/viewport3d/viewport3d";
 import { DEFAULT_PLANES, toPlane, type DefaultPlaneId, type Frame, type Vec2, type Vec3 } from "../core/geometry";
 import type { BodyResult, DatumView, SketchView } from "../kernel/protocol";
 import { DatumLayer } from "./datums";
@@ -115,20 +115,21 @@ export class ModelView {
   }
 
   private readColors(): void {
-    const ink = tokenColor("--ink"), paper = tokenColor("--paper");
-    const dark = paper.getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
+    // the colours made for the backdrop (look.ts viewColor): on KiCad's mid-tone gradient the same in both themes
+    const ink = viewColor("--ink"), paper = viewColor("--paper");
+    const dark = viewDark();
     this.colors.body.copy(partColor(0, dark));
     this.colors.edge.copy(ink);
     // --mark is the theme's colour for annotations on a canvas; the chrome's own selection colour is a neutral
     // that would not show on a grey solid
-    this.colors.select.copy(tokenColor("--mark"));
+    this.colors.select.copy(viewColor("--mark"));
     this.colors.hover.copy(this.colors.select).lerp(this.colors.body, 0.4);
     // what a dialog holds in a field that is not listening: still the selection colour, but quieter
     this.colors.held.copy(this.colors.select).lerp(this.colors.body, 0.3);
-    this.colors.sketch.copy(tokenColor("--ink-2"));
+    this.colors.sketch.copy(viewColor("--ink-2"));
     // Planes and reference geometry: one family of colour, the theme's colour for references (teal) taken half
     // of the way to its secondary ink — a slate that is plainly not a part, a sketch or a selection.
-    this.colors.plane.copy(tokenColor("--ink-2")).lerp(tokenColor("--teal"), 0.55);
+    this.colors.plane.copy(viewColor("--ink-2")).lerp(viewColor("--teal"), 0.55);
     this.colors.dim.copy(ink).lerp(paper, 0.6);
     this.bodyMaterial.color.copy(this.colors.body);
     this.edgeMaterial.color.copy(edgeColor(dark));

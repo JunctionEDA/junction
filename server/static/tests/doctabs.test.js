@@ -32,6 +32,9 @@ test("tabs: one per element (a PCB with its schematic and board inside it, then 
   // two boards in one KiCad project: the one named like the project first, both views of the one PCB tab
   const two = E.elementsOf([...docs, { docId: "pcb2", path: "panel.kicad_pcb", docType: "kicad_pcb" }], "Amplifier");
   assert.deepEqual(two.filter((t) => t.pcb).map((t) => t.pcb.boards.map((d) => d.path)), [["amp.kicad_pcb", "panel.kicad_pcb"]]);
+  // a drawing of a part studio has its own tab; a board's drawing does not (it is in the PCB's Drawing Editor)
+  const drawn = E.elementsOf([...docs, { docId: "dw", path: "drawings/Part Studio 2.jmdw", docType: "model_drawing" }, { docId: "bd", path: "drawings/amp.jdrw", docType: "drawing" }], "Amplifier");
+  assert.deepEqual(drawn.map((t) => `${t.title}:${t.name}=${t.key}`), ["PCB:amp=pro", "Part Studio:Part Studio 2=p2", "Part Studio:Part Studio 10=p10", "Assembly:Product=asm", "Drawing:Part Studio 2=dw"]);
 });
 
 test("the registry says which kinds can be created, which bundle opens them and what a new one holds", () => {
@@ -40,7 +43,14 @@ test("the registry says which kinds can be created, which bundle opens them and 
   assert.equal(asm.ext, ".jasm"); assert.equal(asm.bundle, "/static/dist/assembly.js");
   assert.equal(R.documentKind("kicad_pcb").bundle, undefined, "the shell draws KiCad's documents itself");
   assert.equal(R.documentKind("footprint"), undefined);
-  assert.deepEqual(R.DOCUMENT_KINDS.filter((k) => k.newName).map((k) => k.docType), ["system", "harness", "part_studio", "assembly"]);
+  assert.deepEqual(R.DOCUMENT_KINDS.filter((k) => k.newName).map((k) => k.docType), ["system", "harness", "part_studio", "assembly", "model_drawing"]);
+  // a drawing of a part studio or an assembly: its own kind of document, opened by the assembly bundle and made from
+  // the model it shows; the board's drawings (.jdrw) stay inside the PCB's Drawing Editor and get no tab
+  const mdw = R.documentKind("model_drawing");
+  assert.equal(mdw.ext, ".jmdw"); assert.equal(mdw.title, "Drawing"); assert.equal(mdw.bundle, "/static/dist/assembly.js");
+  assert.ok(R.isCadDocType("model_drawing")); assert.deepEqual(mdw.fromDoc.docTypes, ["part_studio", "assembly"]);
+  const board = R.documentKind("drawing"); assert.ok(!board || !board.bundle, "a board's drawing is opened by the PCB's Drawing Editor, not in a tab");
+  assert.equal(R.domainForFile("drawings/Lid.jmdw").id, "assembly");
   const sys = R.documentKind("system"), har = R.documentKind("harness");
   assert.equal(sys.ext, ".jsys"); assert.equal(har.ext, ".jhar"); assert.equal(sys.bundle, "/static/dist/system.js"); assert.equal(har.bundle, "/static/dist/system.js");
   assert.ok(!R.isCadDocType("system") && !R.isCadDocType("harness"), "systems and harnesses are electronics: offered with CAD off too");
@@ -65,4 +75,64 @@ test("renaming keeps the folder and the extension and refuses names a file canno
   assert.match(A.renamedPath(doc, ".hidden", docs).error, /dot/);
   assert.match(A.renamedPath({ path: "Part Studio 2.jpart" }, "part studio 10", docs).error, /already has/);
   assert.equal(A.stemOf("cad/Enclosure lid.jpart"), "Enclosure lid");
+});
+
+test("deleting goes to the project's trash: any kind of document or a folder, and a removal is named by what went", () => {
+  // the tab bar and the Home tab ask for every kind (any) and do not stop at documents that name what goes (force)
+  assert.deepEqual(JSON.parse(A.trashRequest({ paths: ["cad/Lid.jpart"] }).body), { paths: ["cad/Lid.jpart"], any: true, force: true });
+  assert.deepEqual(JSON.parse(A.trashRequest({ folder: "Main" }).body), { folder: "Main", any: true, force: true });
+  assert.equal(A.trashRequest({ folder: "Main" }).method, "POST");
+  const batch = (...paths) => ({ documents: paths.map((path) => ({ path })) });
+  assert.equal(A.trashLabel(batch("cad/Lid.jpart")), "cad/Lid.jpart");
+  assert.equal(A.trashLabel(batch("Main/Main.kicad_pro", "Main/Main.kicad_pcb", "Main/lib/R.kicad_mod")), "Main (3 files)");
+  assert.equal(A.trashLabel(batch("a/b/x.md", "a/b/c/y.md")), "a/b (2 files)");
+  assert.equal(A.trashLabel(batch("x.md", "notes/y.md")), "2 files");
+  assert.equal(A.trashLabel(batch()), "Nothing");
+});
+
+test("board relations: a part studio that shows a board, and an assembly that instances it, are tabs of that board's PCB", () => {
+  const BL = load("platform/doctabs/boardlinks.ts");
+  const E = load("platform/doctabs/elements.ts");
+  const Act = load("platform/doctabs/actions.ts");
+  // what a document names: the Board feature's board, a board-link item's board, an assembly's instances
+  const studio = Act.partStudioWithBoardText("pcb", "f1");
+  assert.deepEqual(BL.usesOf(studio), { boards: ["pcb"], docs: [] });
+  assert.equal(JSON.parse(studio).items[0].featureType, "board-reference");
+  const linked = '{"junction":"part-studio","version":1,"items":[{"id":"L","type":"board-link","board":"pcb2"},{"id":"studio","type":"studio","units":"mm","rollback":null}]}';
+  assert.deepEqual(BL.usesOf(linked).boards, ["pcb2"]);
+  const asm = '{"junction":"assembly","version":1,"items":[{"id":"assembly","type":"assembly","units":"mm"},{"id":"i1","type":"instance","source":{"kind":"part","docId":"p2","body":"b"}},{"id":"i2","type":"instance","source":{"kind":"board","docId":"pcb"}}]}';
+  assert.deepEqual(BL.usesOf(asm), { boards: ["pcb"], docs: ["p2"] });
+  // edits on top of the stored text count (a Board feature added in the browser)
+  const empty = '{"junction":"part-studio","version":1,"items":[{"id":"studio","type":"studio","units":"mm","rollback":null}]}';
+  assert.deepEqual(BL.usesOf(empty, [{ id: "f", kind: "ADDED", typeName: "feature", item: { id: "f", type: "feature", featureType: "board-reference", params: { board: "pcb" } } }]).boards, ["pcb"]);
+  assert.deepEqual(BL.usesOf("not json"), { boards: [], docs: [] });
+
+  const els = E.elementsOf(docs, "Amplifier");
+  const uses = new Map([["p2", { boards: ["pcb"], docs: [] }], ["asm", { boards: [], docs: ["p2"] }], ["p10", { boards: [], docs: [] }]]);
+  const { owners, groups } = BL.relationsOf(els, uses);
+  // Part Studio 2 uses the board itself, the assembly through it; Part Studio 10 uses no board and keeps its own tab
+  assert.deepEqual(Array.from(owners.entries()), [["p2", "pro"], ["asm", "pro"]]);
+  assert.deepEqual(groups.get("pro").map((e) => e.name), ["Part Studio 2", "Product"]);
+  assert.equal(owners.has("p10"), false);
+  assert.equal(BL.usesText("asm", els, uses), "uses amp");
+  assert.equal(BL.usesText("p10", els, uses), "");
+  // a cycle of instances ends
+  assert.deepEqual(BL.boardsUsedBy("a", new Map([["a", { boards: [], docs: ["b"] }], ["b", { boards: ["x"], docs: ["a"] }]])), ["x"]);
+});
+
+test("the attention mark: a board that changed after the part studio last rebuilt with it", () => {
+  const BL = load("platform/doctabs/boardlinks.ts");
+  const at = new Map([["pcb", "2026-12-26T10:05:00Z"], ["pcb2", "2026-12-26T09:00:00Z"]]);
+  assert.deepEqual(BL.staleBoards("s", ["pcb", "pcb2"], at, { pcb: "2026-12-26T10:00:00Z", pcb2: "2026-12-26T09:00:00Z" }), ["pcb"]);
+  // nothing known about a board (this browser never saw the studio rebuild with it): no mark
+  assert.deepEqual(BL.staleBoards("s", ["pcb"], at, {}), []);
+});
+
+test("cross-probe names: the part a face, an edge or a hole wall of a Board feature is on", () => {
+  const P = load("platform/doctabs/cadprobe.ts");
+  assert.deepEqual(P.partOfName("f1:part:J1:top"), { feature: "f1", ref: "J1" });
+  assert.deepEqual(P.partOfName("f1:hole:J3:2"), { feature: "f1", ref: "J3" });
+  assert.deepEqual(P.partOfName("edge(f1:part:R?~1a2b3c4d:x+|f1:part:R?~1a2b3c4d:top)"), { feature: "f1", ref: "R?" });
+  assert.equal(P.partOfName("f1:front"), null);
+  assert.equal(P.partOfName("55e5:side:l1"), null);
 });

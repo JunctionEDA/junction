@@ -3,15 +3,18 @@
 // says what happened; none of them knows which of the three called it.
 //
 // Deleting waits a few seconds before it reaches the server: the thing is hidden at once and a toast offers
-// Undo.  (The server deletes a document with its history, for good; there is nothing to undo afterwards.)
+// Undo.  After that it is in the project's trash (server/src/doc_trash.rs) with its history, and the Home tab's
+// Trash puts it back or deletes it for good; nothing empties the trash by itself.
 import { DOCUMENT_KINDS, PCB_ELEMENT, documentKind, kindAvailable, type DocumentKind } from "../../domains/registry";
 import { cadEnabled } from "../../shared/cad";
 import { newId, type ItemChange } from "../../shared/itemdoc/itemdoc";
 import type { DocEntry } from "../../shared/store";
 import { toast } from "../home/ui";
+import { askDoc } from "./askdoc";
 import {
-  copyName, createDocument, createPcb, deleteDocument, deleteFolder, documentFromFile, duplicateDocument, duplicateFolder, freeElementName,
-  kindForFile, moveDocument, moveFolder, renameDocument, renamedPath, uploadFile,
+  copyName, createDocument, createDocumentOf, createPcb, documentFromFile, duplicateDocument, duplicateFolder, freeElementName,
+  kindForFile, moveDocument, moveFolder, renameDocument, renamedPath, trashDocuments, uploadFile,
+  type TrashTarget,
 } from "./api";
 import { emptyFoldersOf, freeFolderPath, nameProblem, type ProjectElement } from "./elements";
 import { baseOf, dirOf, inDir } from "./pcbs";
@@ -43,6 +46,13 @@ const hiddenSubs = new Set<() => void>();
 export const pendingDeletes = { get: (): ReadonlySet<string> => hidden, subscribe: (fn: () => void): (() => void) => { hiddenSubs.add(fn); return () => { hiddenSubs.delete(fn); }; } };
 const setHidden = (next: Set<string>): void => { hidden = next; for (const fn of Array.from(hiddenSubs)) fn(); };
 const UNDO_MS = 6000;
+/** What the confirmation says happens to a deleted thing (the tab bar and the Home tab ask with it). */
+export const TRASH_NOTE = "You can put it back from Trash on the Home tab; it stays there until someone deletes it for good.";
+/** Move to the trash, and say which documents still refer to what went. */
+async function toTrash(ctx: ShellContext, what: TrashTarget, keepalive: boolean): Promise<void> {
+  const still = await trashDocuments(ctx.projectId, what, { keepalive });
+  if (still.length) toast(`${still.slice(0, 3).map(baseOf).join(", ")}${still.length > 3 ? ` and ${still.length - 3} more` : ""} still ${still.length === 1 ? "refers" : "refer"} to it. Restore it from Trash on the Home tab if that was not meant.`);
+}
 const flushers = new Set<() => void>();
 if (typeof window !== "undefined") window.addEventListener("pagehide", () => { for (const f of Array.from(flushers)) f(); });
 
@@ -71,7 +81,7 @@ export interface Creatable { type: string; title: string; icon: string; tint?: s
 export function creatables(summaries: Record<string, string>, cad: boolean): Creatable[] {
   return [
     { type: PCB_ELEMENT.type, title: PCB_ELEMENT.title, icon: PCB_ELEMENT.icon, tint: PCB_ELEMENT.tint, summary: PCB_ELEMENT.summary },
-    ...DOCUMENT_KINDS.filter((k) => k.newName && k.newText !== undefined && kindAvailable(k, cad))
+    ...DOCUMENT_KINDS.filter((k) => k.newName && (k.newText !== undefined || k.fromDoc) && kindAvailable(k, cad))
       .map((k) => ({ type: k.docType, title: k.title, icon: k.icon, tint: k.tint, summary: summaries[k.docType] || "", kind: k })),
   ];
 }
@@ -87,7 +97,32 @@ export function createElement(ctx: ShellContext, type: string, folder = ""): Pro
     }
     const kind = documentKind(type);
     if (!kind) throw new Error("Junction cannot make that here.");
+    if (kind.fromDoc) {
+      // a kind made of another document (a drawing of a part studio or an assembly): ask which one
+      const from = kind.fromDoc, of = ctx.docs.filter((d) => from.docTypes.includes(d.docType));
+      if (!of.length) throw new Error(from.none);
+      const chosen = of.length === 1 ? of[0] : await askDoc(`New ${kind.title.toLowerCase()}`, { label: `Which ${from.title} is it of?`, ok: "Create", docs: of });
+      if (!chosen) return;
+      await ctx.refresh(await createDocumentOf(ctx.projectId, kind, chosen, ctx.docs, folder));
+      return;
+    }
     await ctx.refresh(await createDocument(ctx.projectId, kind, ctx.docs, folder));
+  });
+}
+
+/** The text of a new part studio whose first feature is a Board feature showing `boardId` (mechanical/features/board-reference.ts, its defaults). */
+export function partStudioWithBoardText(boardId: string, featureId = newId()): string {
+  const feature = { featureType: "board-reference", id: featureId, name: "Board 1", order: "V", type: "feature",
+    params: { angle: 0, board: boardId, flip: false, minHeight: 1.5, minHole: 1.5, origin: null, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0 } };
+  return '{"junction":"part-studio","version":1,"items":[\n' + JSON.stringify(feature) + ',\n{"id":"studio","rollback":null,"type":"studio","units":"mm"}\n]}\n';
+}
+
+/** "+ New part studio" with the board already in it: the same path as createElement, named "Enclosure 1", … */
+export function createStudioWithBoard(ctx: ShellContext, boardId: string, folder = ""): Promise<boolean> {
+  return attempt(async () => {
+    const kind = documentKind("part_studio");
+    if (!kind) throw new Error("Junction cannot make a part studio here.");
+    await ctx.refresh(await createDocument(ctx.projectId, { ...kind, newName: "Enclosure", newText: partStudioWithBoardText(boardId) }, ctx.docs, folder));
   });
 }
 
@@ -146,17 +181,13 @@ export function moveElement(ctx: ShellContext, el: ProjectElement<DocEntry>, fol
   });
 }
 
-/** Delete an element (after the caller's confirmation), with a few seconds to undo it. */
+/** Delete an element (after the caller's confirmation): to the project's trash, with a few seconds to undo it. */
 export function deleteElement(ctx: ShellContext, el: ProjectElement<DocEntry>): void {
   if (el.pcb && !el.pcb.dir) { toast("This PCB is the project's own KiCad files. Delete the project to delete it.", { kind: "err" }); return; }
   // leave the tab that is going away
   const mine = el.pcb ? el.pcb.docs.some((d) => d.docId === ctx.current) || ctx.current === "bom:" + el.key : ctx.current === el.key;
   if (mine) ctx.openTab("home");
-  deleteLater(ctx, el.key, el.name, async (keepalive) => {
-    if (el.pcb) await deleteFolder(ctx.projectId, el.pcb.dir);
-    else if (keepalive) await fetch(`/api/docs/${el.doc!.docId}`, { method: "DELETE", keepalive: true, headers: { "content-type": "application/json" } }).then(() => undefined);
-    else await deleteDocument(el.doc!);
-  });
+  deleteLater(ctx, el.key, el.name, (keepalive) => toTrash(ctx, el.pcb ? { folder: el.pcb.dir } : { paths: [el.doc!.path] }, keepalive));
 }
 
 // ---------------------------------------------------------------- folders
@@ -204,12 +235,12 @@ export function relocateFolder(ctx: ShellContext, from: string, to: string): Pro
   });
 }
 
-/** Delete a folder and everything in it (after the caller's confirmation), with a few seconds to undo it. */
+/** Delete a folder and everything in it (after the caller's confirmation): to the project's trash, with a few seconds to undo it. */
 export function removeFolder(ctx: ShellContext, path: string): void {
   const inside = ctx.docs.filter((d) => inDir(d.path, path));
   if (inside.some((d) => d.docId === ctx.current)) ctx.openTab("home");
-  deleteLater(ctx, "folder:" + path, baseOf(path), async () => {
-    if (inside.length) await deleteFolder(ctx.projectId, path);
+  deleteLater(ctx, "folder:" + path, baseOf(path), async (keepalive) => {
+    if (inside.length) await toTrash(ctx, { folder: path }, keepalive);
     const changes = folderItemChanges(ctx, path, null);
     if (changes.length && ctx.shell) ctx.shell.commit(changes);
   });
@@ -252,10 +283,7 @@ export function duplicateFile(ctx: ShellContext, doc: DocEntry): Promise<boolean
 }
 
 export function deleteFile(ctx: ShellContext, doc: DocEntry): void {
-  deleteLater(ctx, doc.docId, baseOf(doc.path), async (keepalive) => {
-    if (keepalive) await fetch(`/api/docs/${doc.docId}`, { method: "DELETE", keepalive: true, headers: { "content-type": "application/json" } }).then(() => undefined);
-    else await deleteDocument(doc);
-  });
+  deleteLater(ctx, doc.docId, baseOf(doc.path), (keepalive) => toTrash(ctx, { paths: [doc.path] }, keepalive));
 }
 
 // ---------------------------------------------------------------- files coming in
@@ -264,7 +292,7 @@ export interface IncomingFile { path: string; file: File }
 const KICAD_DESIGN = /\.(kicad_pro|kicad_sch|kicad_pcb)$/i;
 const ext = (name: string): string => (/\.([^./]+)$/.exec(name) || ["", ""])[1].toLowerCase();
 /** The file types a project stores (server/src/http.rs allowed_file). */
-const STORED = new Set(["kicad_pro", "kicad_sch", "kicad_pcb", "kicad_prl", "kicad_sym", "kicad_mod", "kicad_dru", "kicad_wks", "step", "stp", "wrl", "wrz", "lib", "sub", "cir", "mod", "model", "sp", "spice", "ibs", "in", "equ", "wbk", "jpart", "jasm", "jdrw", "jsys", "jhar"]);
+const STORED = new Set(["kicad_pro", "kicad_sch", "kicad_pcb", "kicad_prl", "kicad_sym", "kicad_mod", "kicad_dru", "kicad_wks", "step", "stp", "stl", "obj", "3mf", "wrl", "wrz", "lib", "sub", "cir", "mod", "model", "sp", "spice", "ibs", "in", "equ", "wbk", "jpart", "jasm", "jdrw", "jsys", "jhar"]);
 const storable = (name: string): boolean => STORED.has(ext(name)) || /^(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(baseOf(name))
   || /(^|\/)[^/]+\.kicad_block\/[^/]+\.json$/i.test(name);   // a design block's metadata (server/src/http.rs design_block_file)
 
@@ -295,13 +323,13 @@ export function planImport(files: readonly IncomingFile[], into: string, intoPcb
     if (ext(f.path) === "kicad_prl") continue;   // a person's own window state: never part of a project
     rest.push(f);
   }
-  const kicad = rest.filter((f) => !/\.(step|stp)$/i.test(f.path) || rest.some((x) => KICAD_DESIGN.test(x.path) && inDir(f.path, dirOf(x.path))));
+  const kicad = rest.filter((f) => !/\.(step|stp|stl|obj|3mf)$/i.test(f.path) || rest.some((x) => KICAD_DESIGN.test(x.path) && inDir(f.path, dirOf(x.path))));
   const hasDesign = kicad.some((f) => KICAD_DESIGN.test(f.path));
   for (const f of rest) if (!kicad.includes(f)) plan.models.push(f);
   if (!hasDesign || intoPcb) {
     // nothing that makes a PCB (or a PCB to join): the files go where they were dropped, STEP files as part studios
     for (const f of kicad) {
-      if (/\.(step|stp)$/i.test(f.path) && !intoPcb) { plan.models.push(f); continue; }
+      if (/\.(step|stp|stl|obj|3mf)$/i.test(f.path) && !intoPcb) { plan.models.push(f); continue; }
       const sub = dirOf(f.path).split("/").slice(norm.every((x) => x.path.includes("/")) ? 1 : 0).join("/");
       plan.loose.push({ folder: [into, sub].filter(Boolean).join("/"), file: f.file, name: baseOf(f.path) });
     }

@@ -99,6 +99,14 @@ export function tessellate(k: Kernel, body: Body, q: MeshQuality = qualityFor(k,
   // mesh's own box is the fallback when the kernel cannot box the shape.
   const bbox: BodyMesh["bbox"] = exactBox(k, body.shape) || [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   if (!isFinite(bbox[0])) for (let i = 0; i < positions.length; i += 3) for (let a = 0; a < 3; a++) { const v = positions[i + a]; if (v < bbox[a]) bbox[a] = v; if (v > bbox[a + 3]) bbox[a + 3] = v; }
+  else if (positions.length) {
+    // A face trimmed out of a swept surface is boxed by the whole strip of surface it was cut from: a spring with
+    // ground ends read a wire radius too long at each end.  No point of the body lies further out than its mesh
+    // by more than the mesh's chord error, so a side of the box that does is taken from the mesh instead.
+    const m = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], slack = 4 * q.linear + 1e-4;
+    for (let i = 0; i < positions.length; i += 3) for (let a = 0; a < 3; a++) { const v = positions[i + a]; if (v < m[a]) m[a] = v; if (v > m[a + 3]) m[a + 3] = v; }
+    for (let a = 0; a < 3; a++) { if (bbox[a] < m[a] - slack) bbox[a] = m[a]; if (bbox[a + 3] > m[a + 3] + slack) bbox[a + 3] = m[a + 3]; }
+  }
   if (!isFinite(bbox[0])) bbox.fill(0);
 
   return { positions, normals, indices, faces, edges, vertices: { names: body.topo.vertices.map((v) => v.name), positions: vpos }, bbox };

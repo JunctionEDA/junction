@@ -130,7 +130,7 @@ try {
   const menus = await S(page, () => Object.fromEntries(Array.from(document.querySelectorAll('.cad-toolbar [data-group] [data-menu]')).map((m) => [m.getAttribute('data-menu'), (m.getAttribute('data-items') || '').split('|')])));
   check('Fillet ▾ holds Fillet, Variable fillet and Face blend', JSON.stringify(menus.Fillet) === JSON.stringify(['Fillet', 'Variable fillet', 'Face blend']), JSON.stringify(menus.Fillet));
   check('Pattern ▾ holds Linear, Circular and Curve pattern', JSON.stringify(menus.Pattern) === JSON.stringify(['Linear pattern', 'Circular pattern', 'Curve pattern']), JSON.stringify(menus.Pattern));
-  check('Curve ▾ holds the eight curve tools', (menus.Curve || []).length === 8 && menus.Curve[0] === 'Fit spline', JSON.stringify(menus.Curve));
+  check('Curve ▾ holds the eleven curve tools', (menus.Curve || []).length === 11 && menus.Curve[0] === 'Fit spline', JSON.stringify(menus.Curve));
   const order = await S(page, () => Array.from(document.querySelectorAll('.cad-toolbar [data-group] [data-tool]:not([data-variant]), .cad-toolbar [data-group] [data-menu]')).map((b) => b.getAttribute('data-menu') || b.getAttribute('data-tool')));
   const at = (t) => order.indexOf(t);
   check('the toolbar runs in Onshape\'s order: … Loft, Thicken, Enclose │ Fillet ▾ … Rib, Shell │ … │ Direct edit ▾ │ Pattern ▾ │ Plane ▾, Curve ▾ …',

@@ -39,6 +39,7 @@ import * as library from "../ai/library";
 import { simulinkScript } from "../sim/simulink";
 import { buildProposal, getPath, setPath, staleReason, writeRules } from "../ai/proposals";
 import { planFixes } from "./fixes";
+import { installEnclosurePlanner } from "./enclosure-studio";
 import { eng, fftOf, findVector, measurements, plotOf, runKibisDeckNode, runSpice, stepValues, summarize, type SimRun, type Vector } from "./simulate";
 import { monteCarloRuns, optimizeRuns, smokeOf } from "./simulate-advanced";
 import { mergeEstimates, vectorsAt, type EstimatedPart } from "./sim-estimate";
@@ -89,7 +90,7 @@ const W = globalThis as any;
 const K = (): any => W.KiCadCanvas;
 
 interface Project { projectId: string; name: string; role: string; docs: DocEntry[] }
-interface Request { /** the run this call is (the server's get_run / cancel_run name it) */ run?: string; id: number; base: string; token: string; agent: string; canWrite: boolean; user: { id: number; login: string; name: string }; tool: string; project: Project | null; args: any }
+interface Request { /** the run this call is (the server's get_run / cancel_run name it) */ run?: string; id: number; base: string; /** the public origin the client reached the server on: what a link for a person starts with */ site?: string; token: string; agent: string; canWrite: boolean; user: { id: number; login: string; name: string }; tool: string; project: Project | null; args: any }
 interface Reply { result: unknown; record?: unknown; records?: unknown[]; swap?: unknown; svg?: string; svgs?: string[] }
 
 const SESSION_IDLE_MS = 5 * 60 * 1000, PROCESS_IDLE_MS = 15 * 60 * 1000;
@@ -996,6 +997,34 @@ async function thermal3dOf(sess: DocSession, doc: any, ed: any, a: any): Promise
   return { result };
 }
 
+/**
+ * simulate_power mode "point": one point of the board analysed through the stackup (pcbnew/analysis/point_probe.cpp
+ * on the wasm engine in this process, the code the desktop's and the web's Point Analysis pane run): the item and net
+ * there, the stackup and line, the DC voltage, drop and current, the copper's temperature, the signal path, a profile
+ * along the net and the display rows.  Currents and powers left out come from the design and its datasheets (auto).
+ */
+async function pointProbeOf(sess: DocSession, doc: any, ed: any, a: any): Promise<Reply> {
+  if (!nodeEngineAvailable()) throw new ToolError("Point analysis runs on the board engine, which this server does not have.");
+  if (typeof a.x !== "number" || typeof a.y !== "number") throw new ToolError("mode \"point\" needs x and y, the point in mm (Y down) on the board.");
+  const rq: Record<string, unknown> = { kind: "point_probe", x: a.x, y: a.y };
+  for (const k of ["layer", "item", "net", "current", "analyses", "ambient_c", "loads", "source"]) if (a[k] !== undefined) rq[k] = a[k];
+  rq.profile = a.profile !== false;
+  let auto: any;
+  if (a.auto !== false) { const { kind: _k, ...ask } = rq; const d = await designInputsOf(sess, doc, ed, { for: "point_probe", ...ask }); if (d) { rq.facts = d.facts; auto = { values: d.filled && d.filled.auto_filled, datasheets_read: d.datasheets_read, datasheets_not_read: d.datasheets_not_read }; } }
+  else rq.auto = false;
+  const out = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro: ed && ed.proSettings ? ed.proSettings : null, dru: ed && ed.druText ? ed.druText : null }, rq);
+  if (!out) throw new ToolError("The board engine is not available on this server.");
+  if (typeof out.error === "string") throw new ToolError(out.error);
+  const result: any = Object.assign({ document: sess.entry.path }, out);
+  delete result.auto_filled; if (auto && auto.values && Object.keys(auto.values).length) result.auto_filled = auto;
+  // the display rows repeat the structured blocks: a summary keeps the blocks, and the profile only as its ends
+  if (a.summary === true) {
+    delete result.values;
+    if (result.profile && Array.isArray(result.profile.s_mm)) result.profile = { probe_s_mm: result.profile.probe_s_mm, samples: result.profile.s_mm.length, series: (result.profile.series || []).map((s: any) => ({ name: s.name, unit: s.unit, first: s.values && s.values[0], last: s.values && s.values[s.values.length - 1] })) };
+  }
+  return { result };
+}
+
 /** check_signal_integrity and simulate_power: sim/integrity-run.ts on the board as it stands (fills included). */
 function integrityTool(which: "si" | "pi") {
   return async (req: Request): Promise<Reply> => {
@@ -1003,6 +1032,7 @@ function integrityTool(which: "si" | "pi") {
     return withDocument(req, (req.args && req.args.document) || "board", async (sess, doc, ed) => {
       if (doc.type !== "pcb") throw new ToolError(`${req.tool} works on a board; name the board document.`);
       if (which === "pi" && a.mode === "thermal3d") return thermal3dOf(sess, doc, ed, a);
+      if (which === "pi" && a.mode === "point") return pointProbeOf(sess, doc, ed, a);
       if (which === "pi" && a.mode === "inputs") {
         const d = await designInputsOf(sess, doc, ed, {}, a.datasheets !== false);
         if (!d) throw new ToolError("The inputs are worked out on the board engine, which this server does not have.");
@@ -1078,11 +1108,21 @@ async function undoChanges(req: Request): Promise<Reply> {
       const pro = p.docs.find((d) => d.docType === "kicad_pro");
       if (pro) { proNow = proSections(await projectFile(p, true)); const saved = await editProjectFile(conn, pro.docId, (j) => restoreSections(j, u.pro), "Constraints"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); }
     }
+    // an accepted MCAD proposal: the exchange baseline, sequence and inbox as they were (mcp/exchange-undo.ts)
+    let mcadNow: unknown;
+    if (u.mcad && typeof u.mcad === "object") {
+      const pro = p.docs.find((d) => d.docType === "kicad_pro");
+      if (pro) {
+        const E = await import("./exchange-undo");
+        const saved = await editProjectFile(conn, pro.docId, (j) => { mcadNow = E.restoreExchange(j, u.mcad); }, "MCAD exchange"); proCache.set(pro.docId, { at: Date.now(), text: saved.text });
+      }
+    }
     let back: UndoRecord = { inverse: [], after: {} };
     if (rec.undo.inverse && rec.undo.inverse.length) back = await sess.commit(rec.undo.inverse);
     return { result: { [word]: rec.title, document: entry.path, changes: (rec.undo.inverse || []).length, [redo ? "board_rules_set_again" : "board_rules_restored"]: rec.undo.rules ? true : undefined,
+        [redo ? "mcad_baseline_set_again" : "mcad_baseline_restored"]: mcadNow ? true : undefined,
         note: redo ? "undo_changes takes it back again." : "redo_changes puts it back." },
-      swap: Object.assign({}, back, rulesNow ? { rules: rulesNow } : {}, druNow ? { dru: druNow } : {}, proNow ? { pro: proNow } : {}) };
+      swap: Object.assign({}, back, rulesNow ? { rules: rulesNow } : {}, druNow ? { dru: druNow } : {}, proNow ? { pro: proNow } : {}, mcadNow ? { mcad: mcadNow } : {}) };
   });
 }
 
@@ -1421,6 +1461,9 @@ async function renderView(req: Request): Promise<Reply> {
  */
 async function compareVersions(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
+  // a part studio or an assembly is compared by its own domain (web/domains/assembly/history/mcp.ts)
+  const cad = DOMAIN_TOOLS.map((d) => d.tools.cad_compare_versions).find(Boolean);
+  if (cad && typeof a.document === "string" && /\.(jasm|jpart)$/i.test(a.document.trim())) return (await cad(req as any)) as Reply;
   const rows: any[] = (await api(`/api/projects/${p.projectId}/versions`)).versions || [];
   return withDocument(req, a.document, async (sess, doc) => {
     const mine = rows.map((v) => ({ v, d: (v.docs || []).find((x: any) => x.docId === sess.entry.docId) })).filter((x) => x.d);
@@ -1531,10 +1574,18 @@ function drawingDeps(req: Request): DrawingDeps {
       const r = await W.fetch(`/api/projects/${p.projectId}/exports?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: data });
       if (!r.ok) throw new ToolError("The PDF was written but could not be stored on the server. Try again."); return r.json();
     },
+    // a drawing of a part studio or an assembly: the model as this host builds it (mechanical/mcp/drawing-model.ts)
+    model: async (entry) => {
+      const M = await import("../../mechanical/mcp/drawing-model");
+      const bomTool = DOMAIN_TOOLS.map((d) => d.tools.cad_get_bom).find(Boolean);
+      return (await M.drawingModelFor(req as any, entry, { bom: bomTool ? async (e) => (((await bomTool({ ...(req as any), tool: "cad_get_bom", args: { document: e.path } })).result as any).rows || []) : undefined })) as any;
+    },
     create: async (path, text) => {
-      const made = await post(`/api/projects/${p.projectId}/docs`, { path, docType: "drawing" });
+      // a drawing of a part studio or an assembly is a document type of its own (.jmdw, drawing/mech/format.ts)
+      const docType = /\.jmdw$/i.test(path) ? "model_drawing" : "drawing";
+      const made = await post(`/api/projects/${p.projectId}/docs`, { path, docType });
       await api(`/api/docs/${made.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: text });
-      return { docId: made.docId, path: made.path || path, docType: made.docType || "drawing" };
+      return { docId: made.docId, path: made.path || path, docType: made.docType || docType };
     },
   };
 }
@@ -2903,8 +2954,12 @@ async function designAssertionsTool(req: Request): Promise<Reply> {
 /**
  * enclosure_from_board: Tools > Enclosure from Board (editor/pcbdialogs/enclosure.ts, pcbnew/analysis/enclosure.cpp) on the
  * board engine here.  The plan always; with format step or stl the case itself, built by the part studio's kernel
- * (the board-enclosure feature) and stored as a download; with part_studio a .jpart holding it in the project.
+ * (the board-enclosure feature) and stored as a download; with part_studio a .jpart holding it in the project:
+ * the same one on every call (mcp/enclosure-studio.ts), brought up to date (an undo record is left).  The part studio
+ * holds the board, the enclosure with the plan's options and a Board fit check; the enclosure follows the board
+ * (mechanical/board/enclosure-follow.ts), planned again by the engine here whenever a cad_ tool builds the studio.
  */
+installEnclosurePlanner();
 async function enclosureTool(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
   if (!nodeEngineAvailable()) throw new ToolError("The enclosure planner runs on KiCad's board engine, which is not available on this server.");
@@ -2920,7 +2975,8 @@ async function enclosureTool(req: Request): Promise<Reply> {
     if (doc.type !== "pcb") throw new ToolError("enclosure_from_board works on a board; name the board document.");
     const pro = await projectFile(p), dru = await rulesFile(p);
     const need = format !== "plan" || a.part_studio === true || a.recipe === true;
-    const plan: any = await nodeEngineAnalysis({ pcb: engineBoardText(sess, doc), pro, dru }, { kind: "enclosure", options, recipe: need });
+    const boardText = engineBoardText(sess, doc);
+    const plan: any = await nodeEngineAnalysis({ pcb: boardText, pro, dru }, { kind: "enclosure", options, recipe: need });
     if (!plan) throw new ToolError("This server's board engine has no enclosure planner yet; it comes with the next engine build.");
     if (plan.error) throw new ToolError(plan.error);
     const stem = (sess.entry.path.split("/").pop() || "board").replace(/\.kicad_pcb$/, "") + "-enclosure";
@@ -2936,16 +2992,43 @@ async function enclosureTool(req: Request): Promise<Reply> {
         note: format === "stl" ? "Laid out to print: the base on its floor, the lid beside it turned over onto its top." : "Base and Lid as named parts, in the frame of the board's own STEP export (z = 0 at the board's back face)." };
     }
     if (a.part_studio === true) {
-      const M = await import("../../mechanical/mcp/api");
-      const taken = new Set(p.docs.map((d) => d.path.toLowerCase()));
-      let path = `Enclosure/${stem}.jpart`; for (let n = 2; taken.has(path.toLowerCase()); n++) path = `Enclosure/${stem} ${n}.jpart`;
-      const sorted = (v: unknown): string => Array.isArray(v) ? "[" + v.map(sorted).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
-      const items = [{ featureType: "board-enclosure", id: "enclosure", name: "Enclosure from board", order: "V", params: { ...params, printable: false, spread: 0 }, type: "feature" }, { id: "studio", rollback: null, type: "studio", units: "mm" }];
-      const made = await M.createDocument(req as never, p as never, path, '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n", "part-studio");
-      out.part_studio = { path: made.path, note: "Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it." };
+      const M = await import("../../mechanical/mcp/api"), A = await import("../../mechanical/api");
+      // one part studio per board (or per `name`): a second call brings it up to date instead of adding another
+      const S = await import("./enclosure-studio");
+      const where = S.enclosureStudio(p.docs, stem, a.name);
+      // which board the recipe was planned for: kept in the feature, so a version of the part studio says so
+      const builtFor = { board: sess.entry.docId, path: sess.entry.path, seq: Number((sess as any).seq ?? (sess as any).lastSeq) || 0, fingerprint: A.fingerprint(boardText), at: new Date().toISOString() };
+      const follows = "The enclosure in the part studio follows the board: it is planned again when the board's outline, mounting holes or parts change, in an open part studio and whenever a cad_ tool builds it. Its options (wall, gap, lip, vents, ...) are the feature's parameters (cad_edit_features). The Board fit feature there reports parts that run into the case or come too close (cad_get_features shows its note).";
+      const fresh = A.enclosureParams(plan, sess.entry.docId, builtFor);
+      let studioEntry: any = null, record: any;
+      const updated = where.existing ? await M.setFeatureParamsByType(req as never, where.existing as never, "board-enclosure", fresh as never) : false;
+      if (where.existing && updated) {
+        studioEntry = where.existing;
+        if (updated.changes) record = { docId: where.existing.docId, title: `Enclosure from board in ${where.existing.path}`, edits: ["replaced the enclosure's plan"], undo: { domain: "mechanical", inverse: updated.inverse } };
+        out.part_studio = { path: where.existing.path, updated: true, note: `The enclosure in this part studio was replaced by the new plan (features added after it are rebuilt on it; undo_changes takes it back). ${follows} Give name to make a second enclosure beside it.` };
+      } else {
+        const path = where.existing ? S.freeEnclosurePath(p.docs, where.path) : where.path;
+        const sorted = (v: unknown): string => Array.isArray(v) ? "[" + v.map(sorted).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + sorted((v as Record<string, unknown>)[k])).join(",") + "}" : JSON.stringify(v);
+        const items = [...A.enclosureStudioItems(plan, sess.entry.docId, builtFor), { id: "studio", rollback: null, type: "studio", units: "mm" }].sort((x: any, y: any) => (x.id < y.id ? -1 : 1));
+        const made = await M.createDocument(req as never, p as never, path, '{"junction":"part-studio","version":1,"items":[\n' + items.map(sorted).join(",\n") + "\n]}\n", "part-studio");
+        studioEntry = made;
+        // the new document is the change: undo_changes puts it in the project's trash, redo_changes brings it back (mechanical/mcp/model.ts undoDocuments)
+        record = { docId: made.docId, title: `Enclosure from board: new part studio ${made.path}`, edits: [`made ${made.path}`], undo: { domain: "mechanical", inverse: [], created: [made.path] } };
+        out.part_studio = { path: made.path, updated: false, note: `Open it in the editor with Mechanical CAD on; cad_export writes it as STEP, STL or 3MF, and the cad_ tools edit it; undo_changes takes the new part studio away again. ${follows}${where.existing ? ` ${where.existing.path} has no enclosure feature any more, so a new part studio was made.` : ""}` };
+      }
+      out.part_studio.built_for = { board: builtFor.path, change: builtFor.seq, fingerprint: builtFor.fingerprint };
+      // the Board fit check of that part studio, on the board as it is now
+      try {
+        const st = M.studioOf(req as never, studioEntry as never), built = await st.regen(await st.doc());
+        const fit = Object.values(((built.engine.state as any).extras || {})["board-fit"] || {})[0] as any;
+        if (fit) out.part_studio.board_fit = { fits: !fit.findings.length, clearance_mm: fit.clearance, parts_checked: fit.parts, problems: fit.findings.slice(0, 20).map((x: any) => ({ part: x.part, body: x.body, problem: x.kind, distance_mm: x.distance, ...(x.overlap ? { overlap_mm3: x.overlap } : {}) })), tightest: fit.nearest };
+        else out.part_studio.board_fit = { note: "This part studio has no Board fit feature (it was made before the check existed); add one with cad_edit_features { add: { type: \"board-fit\" } } after a Board feature." };
+      } catch (e) { out.part_studio.board_fit = { note: `The fit could not be checked now: ${e instanceof Error ? e.message : String(e)} cad_get_features on the part studio shows the Board fit feature's note.` }; }
+      if (record) out.__record = record;
     }
     out.summary = `Outside ${plan.size.map((v: number) => Math.round(v * 10) / 10).join(" x ")} mm; ${plan.holes.length} standoff${plan.holes.length === 1 ? "" : "s"} ${plan.standoffHeight} mm high; ${plan.openings.length} opening${plan.openings.length === 1 ? "" : "s"} (${plan.openings.map((o: any) => `${o.ref} ${o.side}`).join(", ") || "none"})${plan.screws.size ? `; ${plan.screws.count} x ${plan.screws.size} x ${plan.screws.length || "?"} mm screws` : ""}.`;
-    return { result: out };
+    const record = out.__record; delete out.__record;
+    return record ? { result: out, record } : { result: out };
   });
 }
 
@@ -3152,9 +3235,11 @@ async function mcadExchange(req: Request): Promise<Reply> {
       const decided = ps.map((q) => ({ p: q, accepted: take(q) && !failed.has(q.id), comment: !take(q) ? (reason(q) || q.why || "Rejected in ECAD") : failed.has(q.id) ? r.skipped.find((x: any) => x.p.id === q.id).why : undefined }));
       const now = await sess.current(); const next = X.afterProposal(now, state, decided);
       const resp = X.responseExport(f, decided, next.sequence); const out = a.inline === true ? { file: resp.file, idx: resp.xml } : await storeExport(p, resp.file, resp.xml, a.__site); await save(next);
+      // the exchange state as it was goes into the same change, so that undo_changes takes the baseline back with the board (mcp/exchange-undo.ts)
+      const mcadWas = (await import("./exchange-undo")).exchangeBefore(state as never, next as never);
       return { result: Object.assign({ took: decided.filter((d) => d.accepted).length, of: ps.length, board_changes: r.changes.length, response: resp.file }, out,
-        { failed: r.skipped.filter((x: any) => chosen.includes(x.p)).map((x: any) => `${x.p.text}: ${x.why}`), note: "Give the person the response file's link for the MCAD side. undo_changes takes the board changes back." }),
-        record: r.changes.length ? { docId: sess.entry.docId, title: `MCAD proposal (${chosen.length} change${chosen.length === 1 ? "" : "s"})`, edits: chosen.map((q) => q.text), undo } : undefined };
+        { failed: r.skipped.filter((x: any) => chosen.includes(x.p)).map((x: any) => `${x.p.text}: ${x.why}`), note: "Give the person the response file's link for the MCAD side. undo_changes takes the board changes back, and the exchange baseline with them (the MCAD side has the response already: tell it)." }),
+        record: r.changes.length ? { docId: sess.entry.docId, title: `MCAD proposal (${chosen.length} change${chosen.length === 1 ? "" : "s"})`, edits: chosen.map((q) => q.text), undo: mcadWas ? Object.assign({}, undo, { mcad: mcadWas }) : undo } : undefined };
     }
     throw new ToolError("action is status, get_baseline, send_baseline, send_changes or import.");
   });
@@ -3702,6 +3787,9 @@ async function handle(req: Request): Promise<any> {
   currentRun = typeof req.run === "string" ? req.run : "";
   useFontProject(req.project ? req.project.projectId : "");
   conn = { base: req.base, token: req.token, agent: req.agent || "" };
+  // Links a tool gives a person are on the site the client reached (the server's `site`), never on `base`, which
+  // is this machine's own loopback address: every tool reads it as args.__site.
+  if (req.site && req.args && typeof req.args === "object" && !req.args.__site) req.args.__site = req.site;
   // the electronics tools are this file's; every other domain brings its own table (web/domains/mcp-tools.ts)
   const tool = TOOLS[req.tool] || DOMAIN_TOOLS.map((d) => d.tools[req.tool]).find(Boolean);
   if (!tool) return { id: req.id, ok: false, error: `Unknown tool ${req.tool}.` };

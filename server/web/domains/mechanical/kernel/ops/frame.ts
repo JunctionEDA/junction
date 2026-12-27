@@ -9,94 +9,122 @@ import type { Vec2, Vec3 } from "../../core/geometry";
 import type { Kernel, Keep } from "../occ";
 import { FeatureError, type EvalContext, type Shape } from "../types";
 import { distance } from "./shapes";
+import { LIBRARY, sizeLabel, type Family } from "./frame-profiles";
 import { bool, circleFace, mframe, minv, mpt, poly2, xform, type Mat } from "./sheetmetal";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // ------------------------------------------------------------------ the profile library
 export interface ProfileDef {
-  /** stored in documents: `<family>:<size>` */
+  /** stored in documents: `<family>:<size>`, or `custom:<sketch id>` */
   id: string; family: string; size: string;
   /** what the cut list calls it */
   label: string;
+  /** g/cm³ */
+  density: number;
+  /** a profile drawn in a sketch: its face in XY (its box centred on the origin), half its box, and where the sketch's origin lies in it */
+  custom?: { face: Shape; half: [number, number]; origin: Vec2 };
 }
 type Ring = { poly: Vec2[] } | { circle: number };
 interface Outline { outer: Ring; holes: Ring[]; cuts?: Vec2[][] }
 
-export const FAMILIES: { id: string; label: string }[] = [
-  { id: "square-tube", label: "Square tube" }, { id: "rect-tube", label: "Rectangular tube" }, { id: "round-tube", label: "Round tube" },
-  { id: "angle", label: "Angle" }, { id: "channel", label: "Channel" }, { id: "i-beam", label: "I-beam" }, { id: "t-slot", label: "T-slot" },
-];
+export const FAMILIES: { id: string; label: string }[] = LIBRARY.map((f) => ({ id: f.id, label: f.label }));
 /** Sizes of each family, as text: what a person picks and what the cut list prints. */
-export const SIZES: { [family: string]: string[] } = {
-  "square-tube": ["20x20x2", "25x25x2", "30x30x3", "40x40x3", "50x50x4"],
-  "rect-tube": ["40x20x2", "50x30x3", "60x40x3", "80x40x4"],
-  "round-tube": ["21.3x2.3", "26.9x2.6", "33.7x3.2", "42.4x3.2", "48.3x3.6", "60.3x4"],
-  angle: ["20x20x3", "30x30x3", "40x40x4", "50x50x5"],
-  channel: ["UPN50", "UPN80", "UPN100"],
-  "i-beam": ["IPE80", "IPE100", "IPE120", "IPE160"],
-  "t-slot": ["20", "30", "40"],
-};
-const CHANNEL: { [s: string]: number[] } = { UPN50: [50, 38, 5, 7], UPN80: [80, 45, 6, 8], UPN100: [100, 50, 6, 8.5] };
-const IPE: { [s: string]: number[] } = { IPE80: [80, 46, 3.8, 5.2], IPE100: [100, 55, 4.1, 5.7], IPE120: [120, 64, 4.4, 6.3], IPE160: [160, 82, 5, 7.4] };
-/** T-slot series: side, slot opening, lip, cavity width, cavity depth, centre bore */
-const TSLOT: { [s: string]: number[] } = { "20": [20, 6.2, 1.8, 11, 4.3, 4.2], "30": [30, 8.2, 2.2, 16.5, 6.5, 6.8], "40": [40, 8.2, 4.3, 20, 8, 10] };
+export const SIZES: { [family: string]: string[] } = Object.fromEntries(LIBRARY.map((f) => [f.id, Object.keys(f.sizes)]));
+const familyOf = (id: string): Family | undefined => LIBRARY.find((x) => x.id === id);
 
 export function profileDef(family: string, size: string): ProfileDef {
-  const f = FAMILIES.find((x) => x.id === family);
-  if (!f || !(SIZES[family] || []).includes(size)) throw new FeatureError("Pick a profile and a size from the library.");
-  const label = family === "t-slot" ? `T-slot ${size} series` : `${f.label} ${size.replace(/x/g, "×")}`;
-  return { id: `${family}:${size}`, family, size, label };
+  const f = familyOf(family);
+  if (!f || !f.sizes[size]) throw new FeatureError("Pick a profile and a size from the library.");
+  return { id: `${family}:${size}`, family, size, label: sizeLabel(f, size), density: f.density };
+}
+/**
+ * A profile drawn in a sketch: its regions (in the sketch's plane) as one face in XY, centred on its box.
+ * `faces` are the regions' faces in the model; `toSketch` takes the model to the sketch's own coordinates.
+ */
+export function customProfile(k: Kernel, id: string, label: string, faces: Shape[], toSketch: Mat, density: number, keep: Keep): ProfileDef {
+  if (!faces.length) throw new FeatureError("The profile sketch has no closed region.");
+  let f = xform(k, faces[0], toSketch, keep);
+  for (let i = 1; i < faces.length; i++) f = bool(k, "fuse", f, xform(k, faces[i], toSketch, keep), keep);
+  const all = k.sub(f, "face");
+  if (all.length !== 1) throw new FeatureError("The profile's regions must touch: a profile is one outline (with holes), not several apart.");
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const oc = k.oc as any, box = new oc.Bnd_Box();
+  oc.BRepBndLib.AddOptimal(all[0], box, false, false);
+  const lo = box.CornerMin(), hi = box.CornerMax();
+  x0 = lo.X(); y0 = lo.Y(); x1 = hi.X(); y1 = hi.Y();
+  lo.delete(); hi.delete(); box.delete();
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const centred = xform(k, all[0], [1, 0, 0, -cx, 0, 1, 0, -cy, 0, 0, 1, 0], keep);
+  return { id: `custom:${id}`, family: "custom", size: id, label, density, custom: { face: keep(oc.TopoDS.Face(k.sub(centred, "face")[0])), half: [(x1 - x0) / 2, (y1 - y0) / 2], origin: [-cx, -cy] } };
 }
 
 const box = (w: number, h: number, x = 0, y = 0): Vec2[] => [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2]];
 const shiftAll = (pts: Vec2[], dx: number, dy: number): Vec2[] => pts.map((p) => [p[0] + dx, p[1] + dy]);
 
 function outlineOf(p: ProfileDef): Outline {
-  const n = p.size.split("x").map(Number);
-  switch (p.family) {
-    case "square-tube": return { outer: { poly: box(n[0], n[1]) }, holes: [{ poly: box(n[0] - 2 * n[2], n[1] - 2 * n[2]) }] };
-    case "rect-tube": return { outer: { poly: box(n[0], n[1]) }, holes: [{ poly: box(n[0] - 2 * n[2], n[1] - 2 * n[2]) }] };
-    case "round-tube": return { outer: { circle: n[0] / 2 }, holes: [{ circle: n[0] / 2 - n[1] }] };
+  const f = familyOf(p.family), n = f && f.sizes[p.size];
+  if (!f || !n) throw new FeatureError("That profile is not in the library.");
+  switch (f.shape) {
+    case "box": return { outer: { poly: box(n[0], n[1]) }, holes: [{ poly: box(n[0] - 2 * n[2], n[1] - 2 * n[2]) }] };
+    case "ring": return { outer: { circle: n[0] / 2 }, holes: [{ circle: n[0] / 2 - n[1] }] };
+    case "flat": return { outer: { poly: box(n[0], n[1]) }, holes: [] };
+    case "disc": return { outer: { circle: n[0] / 2 }, holes: [] };
     case "angle": { const [a, b, t] = n; return { outer: { poly: shiftAll([[0, 0], [a, 0], [a, t], [t, t], [t, b], [0, b]], -a / 2, -b / 2) }, holes: [] }; }
     case "channel": {
-      const [h, b, tw, tf] = CHANNEL[p.size];
+      const [h, b, tw, tf] = n;
       return { outer: { poly: shiftAll([[0, 0], [b, 0], [b, tf], [tw, tf], [tw, h - tf], [b, h - tf], [b, h], [0, h]], -b / 2, -h / 2) }, holes: [] };
     }
-    case "i-beam": {
-      const [h, b, tw, tf] = IPE[p.size], x = b / 2, w = tw / 2, y = h / 2;
+    case "beam": {
+      const [h, b, tw, tf] = n, x = b / 2, w = tw / 2, y = h / 2;
       return { outer: { poly: [[-x, -y], [x, -y], [x, -y + tf], [w, -y + tf], [w, y - tf], [x, y - tf], [x, y], [-x, y], [-x, y - tf], [-w, y - tf], [-w, -y + tf], [-x, -y + tf]] }, holes: [] };
     }
-    case "t-slot": {
-      const [s, open, lip, cw, cd, bore] = TSLOT[p.size];
-      const cuts: Vec2[][] = [];
-      for (let i = 0; i < 4; i++) {
-        const a = (i * Math.PI) / 2, c = Math.cos(a), sn = Math.sin(a);
-        const rot = (pts: Vec2[]): Vec2[] => pts.map((q) => [q[0] * c - q[1] * sn, q[0] * sn + q[1] * c]);
-        cuts.push(rot(box(open, lip + 1, 0, s / 2 - lip / 2 + 0.5)));
-        // the cavity behind the lip narrows towards the core, leaving the webs to the corners
+    case "tslot": {
+      const [s, open, lip, cw, cd, bore, nx, ny] = n, W = s * nx, H = s * ny;
+      const cuts: Vec2[][] = [], holes: Ring[] = [];
+      // one slot: its opening through the lip and the cavity behind it, drawn for the top face of a module at the origin
+      const slot = (): Vec2[][] => {
         const y1 = s / 2 - lip + 1e-3, y0 = s / 2 - lip - cd;
-        cuts.push(rot([[-open / 2, y0], [open / 2, y0], [cw / 2, y1], [-cw / 2, y1]]));
+        return [box(open, lip + 1, 0, s / 2 - lip / 2 + 0.5), [[-open / 2, y0], [open / 2, y0], [cw / 2, y1], [-cw / 2, y1]]];   // the cavity narrows towards the core, leaving the webs to the corners
+      };
+      const place = (pts: Vec2[], turn: number, dx: number, dy: number): Vec2[] => { const c = Math.cos(turn), sn = Math.sin(turn); return pts.map((q) => [q[0] * c - q[1] * sn + dx, q[0] * sn + q[1] * c + dy]); };
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+        const cx = (i - (nx - 1) / 2) * s, cy = (j - (ny - 1) / 2) * s;
+        if (bore > 0) holes.push({ poly: place(Array.from({ length: 24 }, (_, q): Vec2 => [(bore / 2) * Math.cos((q * Math.PI) / 12), (bore / 2) * Math.sin((q * Math.PI) / 12)]), 0, cx, cy) });
+        // a slot on every side of the module that is an outside face of the profile
+        const sides: [boolean, number][] = [[j === ny - 1, 0], [i === 0, Math.PI / 2], [j === 0, Math.PI], [i === nx - 1, -Math.PI / 2]];
+        for (const [outside, turn] of sides) if (outside) for (const c of slot()) cuts.push(place(c, turn, cx, cy));
       }
-      return { outer: { poly: box(s, s) }, holes: [{ circle: bore / 2 }], cuts };
+      // one module keeps its round bore (as it always was); several have theirs as polygons, placed
+      return nx * ny === 1 ? { outer: { poly: box(W, H) }, holes: [{ circle: bore / 2 }], cuts } : { outer: { poly: box(W, H) }, holes, cuts };
     }
   }
   throw new FeatureError("That profile is not in the library.");
 }
 
-/** The profile as a planar face in XY, centred on its box. */
-export function profileFace(k: Kernel, p: ProfileDef, keep: Keep): Shape {
+/** The profile as a planar face in XY, centred on its box.  `filled`: its outline without its holes and slots (what a member coped to it is cut by). */
+export function profileFace(k: Kernel, p: ProfileDef, keep: Keep, filled = false): Shape {
+  const oc = k.oc as any;
+  if (p.custom) {
+    if (!filled) return p.custom.face;
+    const outer = oc.BRepTools.OuterWire(oc.TopoDS.Face(p.custom.face)), mf = new oc.BRepBuilderAPI_MakeFace(outer, true), out = keep(mf.Face());
+    mf.delete(); outer.delete();
+    return out;
+  }
   const o = outlineOf(p);
   const ring = (r: Ring): Shape => ("circle" in r ? circleFace(k, [0, 0, 0], [0, 0, 1], r.circle, keep) : poly2(k, r.poly, keep));
   let f = ring(o.outer);
-  for (const h of o.holes) f = bool(k, "cut", f, ring(h), keep);
-  for (const c of o.cuts || []) f = bool(k, "cut", f, poly2(k, c, keep), keep);
+  if (!filled) {
+    for (const h of o.holes) f = bool(k, "cut", f, ring(h), keep);
+    for (const c of o.cuts || []) f = bool(k, "cut", f, poly2(k, c, keep), keep);
+  }
   const faces = k.sub(f, "face");
   if (faces.length !== 1) throw new FeatureError("The profile could not be drawn.");
-  return keep((k.oc as any).TopoDS.Face(faces[0]));
+  return keep(oc.TopoDS.Face(faces[0]));
 }
 /** The profile's box: half its width and half its height. */
 export function profileHalf(p: ProfileDef): [number, number] {
+  if (p.custom) return p.custom.half;
   const o = outlineOf(p);
   if ("circle" in o.outer) return [o.outer.circle, o.outer.circle];
   let x = 0, y = 0;
@@ -117,6 +145,12 @@ export interface FrameItem {
   /** a straight member's axis, start to end */
   axis?: [Vec3, Vec3];
   half?: [number, number];
+  /** how each end is cut: "square", "mitre", "cope" (cut to the outside of the member it meets), "trim" */
+  ends?: [string, string];
+  /** g/cm³, for the cut list's mass */
+  density?: number;
+  /** a word of the person's own, printed in the cut list and kept apart there ("left side", a supplier, a finish) */
+  tag?: string;
 }
 export type FrameStore = { [body: string]: FrameItem };
 export const FRAME_EXTRA = "frame";
@@ -178,7 +212,19 @@ export interface Segment {
   /** the profile's "up" at the start */
   up: Vec3;
 }
-export interface MemberOptions { profile: ProfileDef; angle: number; mirror: boolean; align: string; corner: "miter" | "butt" | "none" }
+export interface MemberOptions {
+  profile: ProfileDef; angle: number; mirror: boolean;
+  /** which of the profile's nine points lies on the path ("center", "top-left"…), or "origin": the origin of the sketch a custom profile was drawn in */
+  align: string;
+  /**
+   * miter: both members are cut at the plane that halves the corner.  butt: one runs through, the other stops
+   * square at its side.  cope: one runs through, the other is cut to its outside shape (a tube on a round tube
+   * gets a saddle).  none: both run to the corner point as they are.
+   */
+  corner: "miter" | "butt" | "cope" | "none";
+  /** butt and cope: the later segment of the path runs through instead of the earlier one */
+  flip?: boolean;
+}
 
 /** A curve edge as a segment (its ends and tangents). */
 export function segmentOf(k: Kernel, edge: Shape, up: Vec3 | null): Segment {
@@ -209,26 +255,27 @@ export function profileFrame(s: Segment, o: MemberOptions): Mat {
   const c = Math.cos((o.angle * Math.PI) / 180), sn = Math.sin((o.angle * Math.PI) / 180);
   const x = add3([x0[0] * c, x0[1] * c, x0[2] * c], y0, sn), y = add3([y0[0] * c, y0[1] * c, y0[2] * c], x0, -sn);
   const [hx, hy] = profileHalf(o.profile);
-  const dx = o.align.includes("left") ? hx : o.align.includes("right") ? -hx : 0, dy = o.align.includes("bottom") ? hy : o.align.includes("top") ? -hy : 0;
+  const own = o.align === "origin" && o.profile.custom ? o.profile.custom.origin : null;
+  const dx = own ? -own[0] : o.align.includes("left") ? hx : o.align.includes("right") ? -hx : 0, dy = own ? -own[1] : o.align.includes("bottom") ? hy : o.align.includes("top") ? -hy : 0;
   const origin = add3(add3(s.a, x, dx), y, dy);
   return o.mirror ? mframe(origin, [-x[0], -x[1], -x[2]], y, [-z[0], -z[1], -z[2]]) : mframe(origin, x, y, z);
 }
 
 /** The bare member along a segment, extended by `ext0` before its start and `ext1` past its end (straight segments only). */
-export function memberSolid(k: Kernel, s: Segment, o: MemberOptions, ext0: number, ext1: number, keep: Keep): Shape {
+export function memberSolid(k: Kernel, s: Segment, o: MemberOptions, ext0: number, ext1: number, keep: Keep, filled = false): Shape {
   const oc = k.oc as any;
   const F = profileFrame(s, o);
   if (s.straight) {
     const L = Math.hypot(...sub3(s.b, s.a)) + ext0 + ext1;
     const start = mframe(add3([F[3], F[7], F[11]], s.ta, -ext0), [F[0], F[4], F[8]], [F[1], F[5], F[9]], [F[2], F[6], F[10]]);
-    const face = xform(k, profileFace(k, o.profile, keep), start, keep);
+    const face = xform(k, profileFace(k, o.profile, keep, filled), start, keep);
     const v = k.vec([s.ta[0] * L, s.ta[1] * L, s.ta[2] * L]);
     const pr = new oc.BRepPrimAPI_MakePrism(face, v, false, true);
     const out = keep(pr.Shape());
     pr.delete(); v.delete();
     return out;
   }
-  const face = xform(k, profileFace(k, o.profile, keep), F, keep);
+  const face = xform(k, profileFace(k, o.profile, keep, filled), F, keep);
   const mw = new oc.BRepBuilderAPI_MakeWire(oc.TopoDS.Edge(s.edge));
   const pipe = new oc.BRepOffsetAPI_MakePipe(mw.Wire(), face);
   try {
@@ -251,15 +298,17 @@ export function reachToward(s: Segment, o: MemberOptions, atEnd: boolean, dir: V
 /** The degrees between a cut's normal and the member's axis: 0 for a square cut. */
 export const cutAngle = (axis: Vec3, normal: Vec3): number => (Math.acos(Math.min(1, Math.abs(dot3(unit3(axis), unit3(normal))))) * 180) / Math.PI;
 
+export interface BuiltMember { shape: Shape; seg: Segment; length: number; angles: [number, number]; ends: [string, string] }
 /** A frame's members: each segment swept, the ends trimmed where segments meet. */
-export function buildMembers(k: Kernel, segs: Segment[], o: MemberOptions, keep: Keep): { shape: Shape; seg: Segment; length: number; angles: [number, number] }[] {
+export function buildMembers(k: Kernel, segs: Segment[], o: MemberOptions, keep: Keep): BuiltMember[] {
   const near = (p: Vec3, q: Vec3) => Math.hypot(...sub3(p, q)) < 1e-4;
   const [hx, hy] = profileHalf(o.profile), big = 2 * Math.hypot(hx, hy) + 1;
-  const out: { shape: Shape; seg: Segment; length: number; angles: [number, number] }[] = [];
+  const out: BuiltMember[] = [];
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
-    // the segment joined at each end, and the cut there
-    const joins: ({ normal: Vec3; at: Vec3; ext: number } | null)[] = [null, null];
+    // the segment joined at each end, and the cut there: a plane, or (coped) the outside of the member that runs through
+    const joins: ({ normal: Vec3; at: Vec3; ext: number; cope?: Segment } | null)[] = [null, null];
+    const ends: [string, string] = ["square", "square"];
     for (const end of [0, 1] as const) {
       const P = end ? s.b : s.a, t = end ? s.tb : s.ta;   // t: travel direction at that end
       for (let j = 0; j < segs.length; j++) {
@@ -274,12 +323,14 @@ export function buildMembers(k: Kernel, segs: Segment[], o: MemberOptions, keep:
         if (o.corner === "miter") {
           const n = unit3(add3(into, away));
           joins[end] = { normal: n, at: P, ext: s.straight ? big : 0 };
+          ends[end] = "mitre";
         } else {
-          // butt: the earlier segment of the path runs through, the later one stops at its side
-          const qOpts = o, firstHere = i < j;
+          // butt and cope: the earlier segment of the path runs through (the later one, flipped), the other stops at its side
+          const through = (i < j) !== !!o.flip;
           const qSeg: Segment = near(q.a, P) ? q : reversed(q, k);
-          if (firstHere) joins[end] = { normal: into, at: add3(P, into, reachToward(qSeg, qOpts, false, into)), ext: s.straight ? big : 0 };
-          else joins[end] = { normal: into, at: add3(P, into, -reachToward(qSeg, qOpts, false, [-into[0], -into[1], -into[2]])), ext: s.straight ? big : 0 };
+          if (through) joins[end] = { normal: into, at: add3(P, into, reachToward(qSeg, o, false, into)), ext: s.straight ? big : 0 };
+          else if (o.corner === "cope") { joins[end] = { normal: into, at: add3(P, into, reachToward(qSeg, o, false, into)), ext: s.straight ? big : 0, cope: qSeg }; ends[end] = "cope"; }
+          else joins[end] = { normal: into, at: add3(P, into, -reachToward(qSeg, o, false, [-into[0], -into[1], -into[2]])), ext: s.straight ? big : 0 };
         }
         break;
       }
@@ -292,11 +343,24 @@ export function buildMembers(k: Kernel, segs: Segment[], o: MemberOptions, keep:
       const outward: Vec3 = end ? j.normal : [-j.normal[0], -j.normal[1], -j.normal[2]];
       const dirOut: Vec3 = end ? s.tb : [-s.ta[0], -s.ta[1], -s.ta[2]];
       shape = cutBeyond(k, shape, j.at, dot3(outward, dirOut) >= 0 ? outward : [-outward[0], -outward[1], -outward[2]], keep);
-      angles[end] = cutAngle(end ? s.tb : s.ta, j.normal);
+      if (j.cope) {
+        // the member reached to the far side of the one that runs through; that one's outside (its holes filled) is cut out of it
+        const q = j.cope, tool = memberSolid(k, q, o, q.straight ? big : 0, q.straight ? big : 0, keep, true);
+        const cut = bool(k, "cut", shape, tool, keep), parts = k.solids(cut);
+        if (!parts.length) throw new FeatureError("A coped member would be cut away entirely.");
+        // of what is left, the part on this member's own side (the far side is a sliver, or nothing)
+        const mid = s.straight ? add3(s.a, sub3(s.b, s.a), 0.5) : (end ? s.a : s.b);
+        shape = parts.map((x) => ({ x, d: distanceTo(k, x, mid) })).sort((a, b) => a.d - b.d)[0].x;
+      }
+      angles[end] = j.cope ? 0 : cutAngle(end ? s.tb : s.ta, j.normal);
     });
-    out.push({ shape, seg: s, length: s.straight ? (() => { const [lo, hi] = extentAlong(k, shape, s.a, s.ta); return hi - lo; })() : edgeLength(k, s.edge), angles });
+    out.push({ shape, seg: s, length: s.straight ? (() => { const [lo, hi] = extentAlong(k, shape, s.a, s.ta); return hi - lo; })() : edgeLength(k, s.edge), angles, ends });
   }
   return out;
+}
+function distanceTo(k: Kernel, shape: Shape, p: Vec3): number {
+  const oc = k.oc as any, pt = k.pnt(p), mv = new oc.BRepBuilderAPI_MakeVertex(pt), v = mv.Vertex();
+  try { return distance(k, v, shape); } finally { v.delete(); mv.delete(); pt.delete(); }
 }
 export function edgeLength(k: Kernel, e: Shape): number {
   const oc = k.oc as any, g = new oc.GProp_GProps();

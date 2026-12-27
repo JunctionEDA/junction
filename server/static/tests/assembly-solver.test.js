@@ -24,6 +24,7 @@ const mk = (id, type, a, fa, b, fb, params = {}, flips = {}) => {
 const world = (r, m, side) => FR.frameInWorld(r.poses.get(m[side].body), m[side].frame);
 const near = (a, b, eps = 1e-6, what = "") => assert.ok(Math.abs(a - b) <= eps, `${what} ${a} is not ${b}`);
 const nearV = (a, b, eps = 1e-6, what = "") => a.forEach((v, i) => near(v, b[i], eps, `${what}[${i}]`));
+const rad = (d) => (d * Math.PI) / 180;
 let seed = 7;
 const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
 const scrambled = () => ({ p: [rnd() * 80, rnd() * 80, rnd() * 80], q: M.qnorm([rnd(), rnd(), rnd(), rnd() + 0.8]) });
@@ -204,6 +205,68 @@ test("conflicting mates are named, and the rest still hold", () => {
   const r2 = S.solve([body("base", pose(), true), body("s", pose([0, 0, 6]))], lim, { analyze: true });
   assert.deepEqual([r2.ok, r2.mates.get("slide").status, r2.mates.get("stop").status], [false, "ok", "conflict"]);
   near(r2.mates.get("slide").values.distance, 6, 2.001, "inside its limits");
+});
+
+test("a conflict says which mates it is with, and two fixed parts say so instead", () => {
+  const mates = [
+    mk("first", "fastened", "base", frame([0, 0, 10]), "part", frame([0, 0, 0])),
+    mk("hinge", "revolute", "base", frame([40, 0, 10], [1, 0, 0]), "arm", frame([0, 0, 0], [1, 0, 0])),
+    mk("second", "fastened", "base", frame([0, 0, 30]), "part", frame([0, 0, 0])),
+    mk("pin", "ball", "base", frame([40, 5, 10]), "arm", frame([0, 0, 0])),
+  ];
+  const r = S.solve([body("base", pose(), true), body("part", scrambled()), body("arm", scrambled())], mates, { analyze: true });
+  // each conflict is with the one mate that holds the same part elsewhere, not with every mate before it
+  assert.deepEqual(r.mates.get("second").against, ["first"]);
+  assert.deepEqual(r.mates.get("pin").against, ["hinge"]);
+  assert.equal(r.mates.get("first").against, undefined);
+  // a loop: the third mate conflicts with the two before it together, and with neither alone
+  const loop = [
+    mk("slideA", "slider", "base", frame([0, 0, 0], [1, 0, 0]), "a", frame([0, 0, 0], [1, 0, 0])),
+    mk("weldAB", "fastened", "a", frame([0, 10, 0]), "b", frame([0, 0, 0])),
+    mk("free", "ball", "base", frame([200, 200, 200]), "other", frame([0, 0, 0])),
+    mk("stop", "ball", "base", frame([0, 50, 0]), "b", frame([0, 0, 0])),
+  ];
+  const r3 = S.solve([body("base", pose(), true), body("a", pose()), body("b", pose([0, 10, 0])), body("other", pose())], loop, { analyze: true });
+  assert.equal(r3.mates.get("stop").status, "conflict");
+  assert.deepEqual(r3.mates.get("stop").against.slice().sort(), ["slideA", "weldAB"], "not the mate of another part");
+  // both parts fixed: no mate before it is to blame, and the message says what is
+  const fixed = [mk("m", "fastened", "base", frame([0, 0, 10]), "part", frame([0, 0, 0]))];
+  for (const analyze of [true, false]) {
+    const r4 = S.solve([body("base", pose(), true), body("part", pose([5, 5, 5]), true)], fixed, { analyze });
+    assert.equal(r4.mates.get("m").status, "conflict");
+    assert.match(r4.mates.get("m").message, /Both of its instances are fixed/);
+    assert.equal(r4.mates.get("m").against, undefined);
+  }
+  // where they already stand as the mate wants, two fixed parts are no conflict
+  assert.equal(S.solve([body("base", pose(), true), body("part", pose([0, 0, 10]), true)], fixed, { analyze: true }).ok, true);
+  // a mate that cannot hold even alone (a value driven outside its limits) says that
+  const lim = [mk("hinge", "revolute", "base", frame([0, 0, 0]), "p", frame([0, 0, 0]), { limits: true, angleMin: -30, angleMax: 90 })];
+  const r5 = S.solve([body("base", pose(), true), body("p", pose())], lim, { analyze: true, drives: [{ mate: "hinge", key: "angle", value: (120 * Math.PI) / 180 }] });
+  assert.equal(r5.mates.get("hinge").status, "conflict"); assert.match(r5.mates.get("hinge").message, /even on its own/);
+});
+
+test("a new Parallel mate only turns its part: it stays where it is and keeps its spin", () => {
+  // a block standing far from the base, tilted 37° about x: the old seed step put it ON the base, as Fastened would
+  const centre = [10, 7.5, 5], start = pose([100, 100, 30], [1, 0, 0], 37);
+  const par = mk("par", "parallel", "base", frame([30, 30, 6]), "p", frame([10, 7.5, 10]));
+  for (const seed of ["par", undefined]) {
+    const r = S.solve([body("base", pose(), true), { id: "p", pose: start, fixed: false, centre }], [par], { analyze: true, seed });
+    assert.equal(r.ok, true); assert.equal(r.dof, 4);
+    nearV(world(r, par, "b").z, [0, 0, 1], 1e-6, "the two axes are parallel");
+    nearV(M.applyPose(r.poses.get("p"), centre), M.applyPose(start, centre), 1e-4, `the middle of the part has not moved (seed ${seed})`);
+  }
+  // turned about z as well: that spin is not the mate's business and is kept
+  const spun = M.compose(pose([100, 100, 30], [0, 0, 1], 50), pose([0, 0, 0], [1, 0, 0], 37));
+  const r = S.solve([body("base", pose(), true), { id: "p", pose: spun, fixed: false, centre }], [par], { seed: "par" });
+  nearV(M.qrot(r.poses.get("p").q, [1, 0, 0]), [Math.cos(rad(50)), Math.sin(rad(50)), 0], 1e-6, "its x axis is where the spin put it");
+  // facing the other way round (a half turn away): still only turned
+  const over = S.solve([body("base", pose(), true), { id: "p", pose: pose([100, 100, 30], [1, 0, 0], 180), fixed: false, centre }], [par], { seed: "par" });
+  assert.equal(over.ok, true);
+  nearV(M.applyPose(over.poses.get("p"), centre), M.applyPose(pose([100, 100, 30], [1, 0, 0], 180), centre), 1e-4);
+  // a mate that does hold a position is still brought to its place by the seed
+  const rev = mk("rev", "revolute", "base", frame([30, 30, 6]), "p", frame([10, 7.5, 0]));
+  const r2 = S.solve([body("base", pose(), true), { id: "p", pose: start, fixed: false, centre }], [rev], { seed: "rev" });
+  assert.equal(r2.ok, true); nearV(world(r2, rev, "b").o, [30, 30, 6], 1e-6);
 });
 
 test("a mate with a missing instance or to itself is an error, and is left out", () => {
