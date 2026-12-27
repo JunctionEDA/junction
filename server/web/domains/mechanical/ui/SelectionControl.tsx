@@ -45,6 +45,8 @@ export function SelectionControl({ studio }: { studio: PartStudio }) {
   useStudio(studio, (s) => s.ui?.selectionTick);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  // where the window hangs: fixed above the button, since the status bar clips what overflows it
+  const [at, setAt] = useState<{ right: number; bottom: number } | null>(null);
   useEffect(() => {
     if (!open) return;
     const away = () => setOpen(false);
@@ -65,11 +67,11 @@ export function SelectionControl({ studio }: { studio: PartStudio }) {
   return (
     <div className="relative flex-none" onPointerDown={(ev) => ev.stopPropagation()}>
       <button type="button" className={cx("btn sm ghost h-6 min-h-0 px-1.5 gap-1 text-sm", (open || kinds) && "on")} aria-haspopup="dialog" aria-expanded={open} data-selection-control data-selection-filter={kinds ? kinds.join(" ") : "all"}
-        {...tipHandlers({ title: "Selection", hint: "Which kinds of thing a click selects, and selections kept by name." })} onClick={() => setOpen(!open)}>
+        {...tipHandlers({ title: "Selection", hint: "Which kinds of thing a click selects, and selections kept by name." })} onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); setAt({ right: Math.max(4, window.innerWidth - r.right), bottom: window.innerHeight - r.top + 4 }); setOpen(!open); }}>
         <span className="text-ink-2">Select:</span><span className="text-ink">{filterLabel(kinds)}</span>
       </button>
       {open ? (
-        <div className="cad-selection absolute right-0 bottom-full mb-1 z-[50] w-72 p-2.5 flex flex-col gap-2 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="dialog" aria-label="Selection">
+        <div style={at ? { right: at.right, bottom: at.bottom } : undefined} className="cad-selection fixed z-[50] w-72 p-2.5 flex flex-col gap-2 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="dialog" aria-label="Selection">
           <div className="flex items-center"><span className="flex-1 font-semibold">A click selects</span><button type="button" className="btn sm ghost" disabled={!kinds} data-filter-all onClick={() => studio.setUi({ selectionFilter: null })}>Everything</button></div>
           <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
             {SELECT_KINDS.map((k) => <label key={k.id} className="flex items-center gap-1.5"><input type="checkbox" checked={!kinds || kinds.includes(k.id)} data-filter-kind={k.id} onChange={() => studio.setUi({ selectionFilter: toggleKind(kinds, k.id) })} /><span>{k.title}</span></label>)}

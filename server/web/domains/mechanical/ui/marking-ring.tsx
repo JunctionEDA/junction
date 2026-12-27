@@ -3,7 +3,10 @@
 import { cx } from "../../../shared/util";
 import type { Entry } from "./commands";
 import { CadIcon } from "./CadIcon";
-import { ACCEPT, CANCEL, DEAD, DIRECTIONS, FINISH, NEXT_FIELD, REPEAT, wedgeAt, wedgePlace } from "./marking";
+import { ACCEPT, CANCEL, DEAD, DIRECTIONS, FINISH, NEXT_FIELD, RADIUS, REPEAT, wedgeAt, wedgePlace } from "./marking";
+
+/** How far from the middle a click still counts as a click in a direction: out to the inner ends of the rows. */
+const HIT = RADIUS - 8;
 
 /**
  * The ring itself, flat in the menus' vocabulary: a 1px hairline circle round the pointer, eight rows at fixed
@@ -14,9 +17,11 @@ import { ACCEPT, CANCEL, DEAD, DIRECTIONS, FINISH, NEXT_FIELD, REPEAT, wedgeAt, 
 export function MarkingRing({ at, entries, hot, run }: { at: { cx: number; cy: number }; entries: readonly (Entry | null)[]; hot: number; run(e: Entry | null): void }) {
   return (
     <div className="cad-marking fixed z-[56] w-0 h-0" style={{ left: at.cx, top: at.cy }} role="menu" aria-label="Marking menu" data-marking data-hot={hot >= 0 ? DIRECTIONS[hot] : undefined} onContextMenu={(ev) => ev.preventDefault()}>
-      {/* the ring: a click in a direction is a click on that direction's tool */}
-      <div className="absolute rounded-full border border-line-2 bg-panel shadow-panel" style={{ left: -DEAD, top: -DEAD, width: DEAD * 2, height: DEAD * 2 }} data-marking-ring
-        onPointerDown={(ev) => { const i = wedgeAt(ev.clientX - at.cx, ev.clientY - at.cy); if (i >= 0 && entries[i] && !entries[i]!.why) { ev.stopPropagation(); run(entries[i]); } }}>
+      {/* a click in a direction is a click on that direction's tool, anywhere out to the rows: the drawn ring is
+          only the dead middle, where a click chooses nothing */}
+      <div className="absolute rounded-full" style={{ left: -HIT, top: -HIT, width: HIT * 2, height: HIT * 2 }} data-marking-hit
+        onPointerDown={(ev) => { if (ev.button !== 0) return; const i = wedgeAt(ev.clientX - at.cx, ev.clientY - at.cy); if (i >= 0 && entries[i] && !entries[i]!.why) { ev.stopPropagation(); run(entries[i]); } }} />
+      <div className="absolute rounded-full border border-line-2 bg-panel shadow-panel pointer-events-none" style={{ left: -DEAD, top: -DEAD, width: DEAD * 2, height: DEAD * 2 }} data-marking-ring>
         {hot >= 0 && entries[hot] ? <span className="absolute left-1/2 top-1/2 w-px -ml-px origin-top bg-accent" style={{ height: DEAD + 10, transform: `rotate(${hot * 45 + 180}deg)` }} aria-hidden="true" /> : null}
         <span className="absolute left-1/2 top-1/2 w-1 h-1 -ml-0.5 -mt-0.5 bg-ink-2" aria-hidden="true" />
       </div>
