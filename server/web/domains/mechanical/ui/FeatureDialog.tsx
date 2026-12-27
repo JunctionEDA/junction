@@ -37,6 +37,7 @@ import { describeKinds, explainFailure, fieldGroups, heldItems, nextEmptyField, 
 import { useStudio } from "./hooks";
 import { awaitsPlane, featureDef, type PartStudio } from "./studio";
 import { tipHandlers } from "./Tip";
+import { FEATURE_EXTRAS } from "./feature-extras";
 
 /** The step ↑, ↓ and scrubbing move a number by, in the unit the field shows. */
 function stepOf(field: Extract<ParamField, { kind: "number" }>, u: Units): number {
@@ -441,7 +442,10 @@ export function FeatureDialog({ studio }: { studio: PartStudio }) {
   const failed = !!report && report.status === "error";
   // a new feature that has not been given its geometry yet is not in error: it is waiting, and says for what
   const waiting = failed && editing.isNew && !!def && nextEmptyField(def.schema, params) !== null;
-  const { groups, changed } = def ? fieldGroups(def.schema, params, def.defaults() as JsonObject) : { groups: [], changed: [] };
+  // a feature with a box of its own (feature-extras.tsx) leaves out the fields the box draws
+  const extra = FEATURE_EXTRAS[editing.draft.featureType];
+  const schema = def ? (extra?.replaces ? def.schema.filter((f) => !extra.replaces!.includes(f.key)) : def.schema) : [];
+  const { groups, changed } = def ? fieldGroups(schema, params, def.defaults() as JsonObject) : { groups: [], changed: [] };
   const box = (g: (typeof groups)[number]) => (
     <PaneBox key={g.id} title={g.title} attrs={{ "data-box": g.id }}
       check={g.toggle ? { key: g.toggle.key, on: !!params[g.toggle.key], set: (on) => studio.setDraft({ params: { [g.toggle!.key]: on } }), hint: g.toggle.hint } : undefined}>
@@ -468,6 +472,7 @@ export function FeatureDialog({ studio }: { studio: PartStudio }) {
       ) : null}>
       <div ref={body} className="contents">
         {def ? main.map(box) : <p className="note m-0">This Junction does not know the feature type “{editing.draft.featureType}”.</p>}
+        {def && extra ? extra.render(studio) : null}
         {more.length ? <MoreOptions count={changed.length}>{more.map(box)}</MoreOptions> : null}
         {report && report.info && !failed ? <p className="note m-0 text-sm" role="status" data-feature-info>{report.info}</p> : null}
         {report && report.message && (waiting || !failed) ? (

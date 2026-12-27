@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { setDocMenus, type DocMenuProvider } from "../../../shared/docmenus";
 import { Select } from "../../../shared/components/Select";
 import { cx } from "../../../shared/util";
-import type { AssemblyEditor, FormDefinition, PanelDefinition } from "./assembly";
+import { listView, type AssemblyEditor, type FormDefinition, type PanelDefinition } from "./assembly";
 import { ExplodeBar, SectionBar } from "./Bars";
 import { assemblyMenus, bindKeys } from "./commands";
 import { InsertDialog } from "./InsertDialog";
@@ -22,37 +22,41 @@ import { CommandPalette, ContextMenu, Shortcuts } from "./Overlays";
 import { useAssembly } from "./parts";
 import { LeftToolbar, RightToolbar, TopToolbar } from "./Toolbar";
 import { CadDock, MsgPanel, STATUS_CELL, TipHost, ViewCubeControl, type DockSlot, type MsgItem } from "../../mechanical/api-ui";
+import { DialogShell, GRID_LABEL, GRID_ROW, PaneBox } from "../../mechanical/ui/DialogShell";
 
-function FormDialog({ assembly, form }: { assembly: AssemblyEditor; form: FormDefinition }) {
+/** A tool's small form ("how many copies?"), in the Properties pane at the top of the right dock: never over the model. */
+function FormPane({ assembly, form }: { assembly: AssemblyEditor; form: FormDefinition }) {
   const [values, setValues] = useState<{ [key: string]: string | boolean }>(() => Object.fromEntries(form.fields.map((f) => [f.key, f.kind === "boolean" ? !!f.value : String(f.value)])));
   const bad = form.fields.some((f) => f.kind === "number" && (String(values[f.key]).trim() === "" || !Number.isFinite(Number(values[f.key]))));
   const set = (key: string, v: string | boolean) => setValues({ ...values, [key]: v });
+  const accept = () => { if (bad) return; assembly.ask(null); form.accept(Object.fromEntries(form.fields.map((f) => [f.key, f.kind === "number" ? Number(values[f.key]) : values[f.key]]))); };
   return (
-    <form className="cad-dialog absolute left-2 top-2 z-[5] w-[300px] flex flex-col rounded-md border border-line bg-bench shadow-panel text-sm" data-form={form.title}
-      onSubmit={(ev) => { ev.preventDefault(); if (bad) return; assembly.ask(null); form.accept(Object.fromEntries(form.fields.map((f) => [f.key, f.kind === "number" ? Number(values[f.key]) : values[f.key]]))); }}
-      onKeyDown={(ev) => { if (ev.key === "Escape") { ev.stopPropagation(); assembly.ask(null); } }}>
-      <header className="flex items-center h-8 px-2 border-b border-line bg-paper rounded-t-md font-semibold text-base">{form.title}</header>
-      <div className="flex flex-col gap-1.5 p-2">
+    <DialogShell className="cad-dialog" iconId={form.iconId} name={form.title} attrs={{ "data-form": form.title }} onAccept={accept} onCancel={() => assembly.ask(null)}
+      acceptLabel={form.acceptLabel || "Done"} acceptAttrs={{ "data-accept": true }} cancelAttrs={{ "data-cancel": true }}
+      acceptTip={{ title: form.acceptLabel || "Done", shortcut: "Enter", why: bad ? "Type a number in every number field" : null }} cancelTip={{ title: "Cancel", shortcut: "Esc", hint: "Close and change nothing." }}>
+      <PaneBox title="">
         {form.fields.map((f, i) => (
-          <label key={f.key} className="grid grid-cols-[112px_minmax(0,1fr)] items-center gap-x-2 min-h-7" title={f.hint}>
-            <span className="text-ink-2 truncate">{f.label}</span>
-            {f.kind === "choice" ? <Select className="input w-full" value={String(values[f.key])} label={f.label} data={{ param: f.key }} options={f.options || []} onChange={(v) => set(f.key, v)} />
-              : f.kind === "boolean" ? <input type="checkbox" className="justify-self-start" checked={!!values[f.key]} data-param={f.key} aria-label={f.label} onChange={(ev) => set(f.key, ev.target.checked)} />
-              : (
-                <span className="flex items-center gap-1.5">
-                  <input autoFocus={i === 0} className={cx("input w-full", f.kind === "number" && "mono")} inputMode={f.kind === "number" ? "decimal" : undefined} value={String(values[f.key])} data-param={f.key} aria-label={f.label} onChange={(ev) => set(f.key, ev.target.value)} />
-                  {f.unit ? <span className="text-ink-3 font-mono text-xs w-5">{f.unit === "deg" ? "°" : f.unit}</span> : null}
-                </span>
-              )}
-          </label>
+          f.kind === "boolean" ? (
+            <label key={f.key} className={cx(GRID_ROW, "cursor-pointer")} title={f.hint}>
+              <span />
+              <span className="flex items-center gap-1.5 h-6 min-w-0"><input type="checkbox" className="m-0" checked={!!values[f.key]} data-param={f.key} aria-label={f.label} onChange={(ev) => set(f.key, ev.target.checked)} /><span className="truncate">{f.label}</span></span>
+            </label>
+          ) : (
+            <label key={f.key} className={cx(GRID_ROW, "items-center")} title={f.hint}>
+              <span className={GRID_LABEL}>{f.label}</span>
+              {f.kind === "choice" ? <Select className="input h-6 min-h-0 py-0 px-1.5 text-sm w-full" value={String(values[f.key])} label={f.label} data={{ param: f.key }} options={f.options || []} onChange={(v) => set(f.key, v)} />
+                : (
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <input autoFocus={i === 0} className={cx("input h-6 min-h-0 py-0 px-1.5 text-sm w-full", f.kind === "number" && "mono")} inputMode={f.kind === "number" ? "decimal" : undefined} value={String(values[f.key])} data-param={f.key} aria-label={f.label} onChange={(ev) => set(f.key, ev.target.value)} />
+                    {f.unit ? <span className="text-ink-3 font-mono text-xs w-5 flex-none">{f.unit === "deg" ? "°" : f.unit}</span> : null}
+                  </span>
+                )}
+            </label>
+          )
         ))}
-        {form.note ? <p className="note m-0 text-xs">{form.note}</p> : null}
-      </div>
-      <footer className="flex justify-end gap-1.5 p-2 border-t border-line">
-        <button type="button" className="btn sm" onClick={() => assembly.ask(null)}>Cancel</button>
-        <button type="submit" className="btn sm primary" data-accept disabled={bad}>{form.acceptLabel || "Done"}</button>
-      </footer>
-    </form>
+      </PaneBox>
+      {form.note ? <p className="note m-0 text-xs">{form.note}</p> : null}
+    </DialogShell>
   );
 }
 
@@ -77,7 +81,8 @@ function useSlots(assembly: AssemblyEditor, panels: PanelDefinition[]): { right:
 
 /** What is selected, in KiCad's message panel; with nothing selected, the assembly. */
 function AssemblyMsgPanel({ assembly }: { assembly: AssemblyEditor }) {
-  const s = useAssembly(assembly, (x) => x);
+  // an earlier version on screen: what is selected in its lists
+  const s = useAssembly(assembly, listView);
   let items: MsgItem[];
   const name = (id: string) => s.instances.find((i) => i.id === id)?.name || s.mates.find((m) => m.id === id)?.name || "";
   if (s.mating) items = [{ title: s.mating.isNew ? "New mate" : "Editing", value: s.mating.name }, { title: "Type", value: s.mating.mateType }];
@@ -86,6 +91,7 @@ function AssemblyMsgPanel({ assembly }: { assembly: AssemblyEditor }) {
     items = inst ? [{ title: "Instance", value: inst.name }, { title: "Type", value: String((inst.source as { kind?: string }).kind || "part") }, { title: "State", value: inst.suppressed ? "Suppressed" : inst.fixed ? "Fixed" : inst.hidden ? "Hidden" : "Free" }]
       : mate ? [{ title: "Mate", value: mate.name }, { title: "Type", value: String((mate as { mateType?: string }).mateType || "") }] : [{ title: "Selected", value: name(s.selection[0]) }];
   } else if (s.selection.length > 1) items = [{ title: "Selected", value: String(s.selection.length) }];
+  else if (s.past) items = [{ title: "Version", value: s.past.label }, { title: "Instances", value: String(s.instances.length) }, { title: "Mates", value: String(s.mates.length) }, { title: "State", value: "Read-only" }];
   else items = [{ title: "Assembly", value: (assembly.host.doc.path.split("/").pop() || "").replace(/\.jasm$/, "") }, { title: "Instances", value: String(s.instances.length) }, { title: "Mates", value: String(s.mates.length) }, { title: "Freedoms", value: s.dof === null ? "" : String(s.dof) }];
   return <MsgPanel items={items} />;
 }
@@ -138,8 +144,11 @@ export function AssemblyView({ assembly, canvasHost }: { assembly: AssemblyEdito
   const form = useAssembly(assembly, (s) => s.form);
   const { right, bottom } = useSlots(assembly, panels);
   const mating = useAssembly(assembly, (s) => !!s.mating);
-  // a mate's form is the Properties pane at the top of the right dock, as a feature's is in the part studio: never over the model
-  const properties: DockSlot = { id: "properties", title: "Properties", shown: mating, weight: 2, body: <MateDialog assembly={assembly} /> };
+  const pane = useAssembly(assembly, (s) => s.pane);
+  // a mate's form, a tool's form (Fasten) and a tool's small question are the Properties pane at the top of the right
+  // dock, as a feature's is in the part studio: never over the model
+  const body = mating ? <MateDialog assembly={assembly} /> : pane ? <div className="contents" key={pane.id} data-tool-pane={pane.id}>{pane.render(assembly)}</div> : form ? <FormPane key={form.title} assembly={assembly} form={form} /> : null;
+  const properties: DockSlot = { id: "properties", title: "Properties", shown: !!body, weight: 2, body };
   return (
     <div className="cad-root grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto_auto] text-ink" data-doc-kind="assembly"
       onKeyDown={(ev) => { const t = ev.target as HTMLElement; if (t === assembly.viewport.canvas || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable) return; assembly.handleKey(ev.nativeEvent); }}>
@@ -150,7 +159,6 @@ export function AssemblyView({ assembly, canvasHost }: { assembly: AssemblyEdito
         <div className="flex flex-col flex-1 min-w-0 min-h-0">
           <div ref={stage} className="cad-stage relative flex-1 min-w-0 min-h-0 overflow-hidden">
             <InsertDialog assembly={assembly} />
-            {form ? <FormDialog key={form.title} assembly={assembly} form={form} /> : null}
             <ExplodeBar assembly={assembly} />
             <SectionBar assembly={assembly} />
             <ViewCubeControl viewport={assembly.viewport} fit={() => assembly.fit()} />

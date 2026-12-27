@@ -8,7 +8,7 @@ import { cx } from "../../../shared/util";
 import { tipHandlers } from "../../mechanical/api-ui";
 import { memberOf } from "../document/extras";
 import type { InstanceItem } from "../document/format";
-import type { AssemblyEditor, AssemblyState, InstanceInfo } from "./assembly";
+import { listView, type AssemblyEditor, type AssemblyState, type InstanceInfo } from "./assembly";
 import { askEditPattern, askPattern } from "./forms";
 import { Caption, ContextMenu, Glyph, ICONS, useAssembly, type MenuItem, type MenuState } from "./parts";
 import { SupplierMark, supplierMenu } from "./SupplierSearch";
@@ -58,7 +58,8 @@ const kindIcon = (i: InstanceItem): string => (i.source.kind === "assembly" ? IC
 const kindIconId = (i: InstanceItem): string => (i.source.kind === "assembly" ? "ui:composite" : i.source.kind === "board" ? "f:board-reference" : "ui:part");
 
 export function InstanceList({ assembly }: { assembly: AssemblyEditor }) {
-  const s = useAssembly(assembly, (x) => x);
+  // while an earlier version is on screen, its lists (assembly.ts listView)
+  const s = useAssembly(assembly, listView);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -118,13 +119,15 @@ export function InstanceList({ assembly }: { assembly: AssemblyEditor }) {
       { label: all((i) => !!i.suppressed) ? "Unsuppress" : "Suppress", run: () => assembly.setSuppressed(ids, !all((i) => !!i.suppressed)), disabled: ro },
       { label: one && one.source.kind !== "part" ? "Open its source" : "Edit the part", run: () => assembly.openSource(one!.id), disabled: !one },
       { label: "Replace…", run: () => assembly.openInsert(one!.id), disabled: ro || !one || copy, rule: true },
+      { label: "Move to origin", run: () => assembly.moveToOrigin(one!.id), disabled: ro || !one || !!s.instanceInfo[one.id]?.grounded },
+      { label: "Move to origin and align", run: () => assembly.moveToOrigin(one!.id, true), disabled: ro || !one || !!s.instanceInfo[one.id]?.grounded },
       { label: "Group", run: () => assembly.groupRigid(ids), disabled: ro || ids.length < 2 },
       { label: "New folder", run: () => assembly.group(ids), disabled: ro || copy },
       ...s.groups.filter((g) => !items.every((i) => i.group === g.id)).map((g): MenuItem => ({ label: `Move to ${g.name}`, run: () => assembly.moveInstances(ids, null, g.id), disabled: ro || copy })),
       ...(items.some((i) => typeof i.group === "string") ? [{ label: "Move out of the folder", run: () => assembly.moveInstances(ids, null, null), disabled: ro } as MenuItem] : []),
       { label: "Move up", run: () => assembly.moveInstances(ids, s.instances[at - 1].id), disabled: ro || at <= 0 || copy },
       { label: "Move down", run: () => assembly.moveInstances(ids, end + 2 < s.instances.length ? s.instances[end + 2].id : null), disabled: ro || end >= s.instances.length - 1 || copy },
-      { label: "Copy in a row…", rule: true, run: () => assembly.ask({ title: "Copy in a row", acceptLabel: "Copy", fields: [{ key: "count", label: "Copies", kind: "number", value: 2 }, { key: "x", label: "Step X", kind: "number", value: 50, unit: "mm" }, { key: "y", label: "Step Y", kind: "number", value: 0, unit: "mm" }, { key: "z", label: "Step Z", kind: "number", value: 0, unit: "mm" }], accept: (v) => assembly.copyInRow(ids, Number(v.count), [Number(v.x), Number(v.y), Number(v.z)]) }), disabled: ro },
+      { label: "Copy in a row…", rule: true, run: () => assembly.ask({ iconId: "asm:pattern-linear", title: "Copy in a row", acceptLabel: "Copy", fields: [{ key: "count", label: "Copies", kind: "number", value: 2 }, { key: "x", label: "Step X", kind: "number", value: 50, unit: "mm" }, { key: "y", label: "Step Y", kind: "number", value: 0, unit: "mm" }, { key: "z", label: "Step Z", kind: "number", value: 0, unit: "mm" }], accept: (v) => assembly.copyInRow(ids, Number(v.count), [Number(v.x), Number(v.y), Number(v.z)]) }), disabled: ro },
       { label: "Linear pattern…", run: withSelection(() => askPattern(assembly, "linear")), disabled: ro || copy },
       { label: "Circular pattern…", run: withSelection(() => askPattern(assembly, "circular")), disabled: ro || copy },
       { label: "Replicate", run: () => { const n = assembly.replicate(one!.id); if (n === 0) assembly.host.toast("Nothing to replicate: the instance needs a mate on a round edge or a hole of a part that has more holes of that size.", 6000); }, disabled: ro || !one },
@@ -176,6 +179,11 @@ export function InstanceList({ assembly }: { assembly: AssemblyEditor }) {
       <Caption right={<button type="button" className="btn sm ghost px-0.5 h-5" disabled={!s.canEdit} aria-label="New folder" data-new-folder {...tipHandlers({ title: "New folder", hint: "A folder in the list. Drag instances into it." })} onClick={() => assembly.newFolder()}><Glyph svg={ICONS.folderPlus} size={15} /></button>}>
         Instances <span className="font-normal text-ink-3" data-count>({s.instances.length})</span>
       </Caption>
+      {s.past ? (
+        <div className="flex flex-none items-center gap-1.5 h-6 px-1.5 border-b border-line bg-bench text-xs text-ink-2" data-past-list={s.past.label} title="The lists show this earlier version: select a row to light it in the picture. Back to current returns to the live assembly.">
+          <span className="w-2 h-2 rounded-full bg-warn flex-none" aria-hidden="true" /><span className="truncate">{s.past.label}</span><span className="ml-auto flex-none text-ink-3">read-only</span>
+        </div>
+      ) : null}
       <div className="flex-none px-1 py-1 border-b border-line bg-bench">
         <input className="input w-full h-6 text-sm" type="search" placeholder="Filter by name" aria-label="Filter instances by name" value={filter} data-tree-filter onChange={(ev) => setFilter(ev.target.value)} onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Escape") setFilter(""); }} />
       </div>

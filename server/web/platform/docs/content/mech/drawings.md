@@ -26,19 +26,27 @@ The tree of sheets and objects is on the left, the sheet in the middle with a ta
 
 The views are projected from the model as it stands. When the model changes they are projected again; a view that is being drawn shows a spinner and keeps what was drawn before until the new projection arrives. **View → Redraw from the Model** projects everything again. Two people in one drawing see each other's edits, and undo is per person.
 
+The others who have the drawing open are listed at the right of the menu bar, each with their colour. Hover over a name to see which sheet they are on and what they have selected, and click it to go there. What they have selected on your sheet is outlined in their colour.
+
 | Tool | What it does |
 |---|---|
 | **Model View** | Front, Top, Right, Left, Back, Bottom, Isometric, Dimetric or Trimetric. Click where it goes. |
 | **Projected View** | A view in line with a selected view. |
 | **Section View** | A cut through a view, hatched. |
 | **Detail View** | A circle of a view, enlarged: click its middle, then its size. |
+| **Auxiliary View** | The model seen square to a slanted edge: click a straight edge of a view, then where the new view goes. |
 | **Dimension** | A length, a distance, an angle, a radius or a diameter read from the model. Click an edge or a circle, or two points, then where the number goes. |
 | **Note** | Text with an arrow to the model. |
 | **Centre Mark** | The cross at the middle of a circle or a hole. **Centre Marks on Every Hole** does a whole view. |
 | **Hole Callout** | A hole's diameter, depth and thread, read from the model. |
+| **Feature Control Frame** | A geometric tolerance. Click the edge or face it is on (or an empty place, for a frame with no leader), then where the frame goes. Set the symbol, tolerance and datums in the properties. |
+| **Datum** | A datum letter on an edge or a face: click it, then where the letter goes. The next free letter is used. |
 | **Bill of Materials** | The assembly's parts with item numbers. Only in a drawing of an assembly. |
 | **Balloons** | An item number of the parts list on every part of the selected view. Add the bill of materials first. |
 | **Hole Table** | Every hole of a view with X, Y and size. |
+| **Bend Table** | The bends of a sheet metal flat pattern: select the flat view, then click where the table goes. |
+| **Cut List** | The frame members of a part studio, with profile, length and end angles. Only in a drawing of a part studio. |
+| **Revision Table** | The drawing's revisions. It starts with one row. Right-click it and choose **Add Revision...** for the next; that also sets the title block's revision. |
 | **Title Block**, **Add Sheet** | The title, revision, company and names; more sheets. |
 
 In the properties you can set a view's scale, hidden lines, tangent edges and label, a dimension's decimals, tolerance, prefix and suffix, and first or third angle projection and millimetres or inches for the whole drawing.
@@ -51,8 +59,7 @@ A dimension whose edge is gone from the model says so, so you know to attach it 
 
 ## Not finished
 
-- **Presence.** You do not see who else has the drawing open or where they are working.
 - **Hole data for assemblies.** Hole callouts and hole tables read their holes from a part studio. In a drawing of an assembly they have no hole data.
 - **Earlier drawings.** A model drawing made on 2026-12-26 was stored as a `.jdrw` file and does not open in this editor. Make it again with Create drawing.
 - Broken views.
-- Auxiliary views, GD&T frames, datum tags, revision tables, cut lists and bend tables can be in a drawing (the assistant can add them) and are drawn and editable in the properties, but have no tool in the toolbar.
+- A revision table's rows are added from its right-click menu. To change or remove a row, ask the assistant.

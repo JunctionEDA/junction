@@ -17,10 +17,10 @@ An assembly now has a picture on the project page, the project's card and its ta
 
 - The instances are drawn where the document had them then. Nothing is solved again.
 - Part studios, sub-assemblies and **boards are drawn as they were** at that version, not as they are now.
-- A banner reads "Viewing … · read-only · the lists show the current assembly". **Back to current** takes the picture away.
-
-> [!warn]
-> The earlier version is a picture over the viewport. The instance list, the mate list and the tools beside it stay the current assembly's.
+- A banner reads "Viewing … · read-only · the lists show this version". **Back to current** takes the earlier version away.
+- The **instance list** and the **mate list** show the earlier version's instances and mates. A strip at the top of the instance list names the version and says it is read-only.
+- Click an instance in the list to pick it out: it is drawn in the selection colour and the others fade. The properties at the bottom show what it was.
+- The editing tools are off while an earlier version is shown.
 
 A part that came from a model file is not drawn in an earlier version; Junction says so. A Derived feature inside a part reads its source as it is now, unless the feature pins it.
 
@@ -42,4 +42,4 @@ The assistant gets the same list as text when asked what changed since a version
 ## Limits
 
 - **Compare draws both sides with the parts and boards as they are now.** It shows what changed in the assembly, not in its parts. The window says "Parts and boards are drawn as they are now."
-- The earlier version on screen cannot be selected, measured or edited.
+- The earlier version on screen is selected from the lists only, not by clicking in the viewport. It cannot be measured or edited.
