@@ -1420,7 +1420,7 @@ assistant's tools over `/mcp` in a project with two PCBs: each reads and edits t
 Two directions, each with its README; what joins them is here.
 
 - **PCB → CAD.** The Board feature (`features/board-reference.ts`) shows a board of the project in a part
-  studio as two reference bodies with stable names (`<feature>:front`, `:hole:H1`, `:part:J1:top`, `:part:R1:mark` for the flat marker of a part lower than "Parts from" when the feature's "Mark lower parts" is on, …) under a
+  studio as two reference bodies with stable names (`<feature>:front`, `:hole:H1`, `:part:J1:top`, `:part:R1:mark` for the flat marker of a part lower than "Parts from" when the feature's "Mark lower parts" is on (off by default; never for a part with a hole in the solid), …) under a
   picture of the board as it looks, and follows the board while it is edited. Opening and Standoffs hang off
   those names. [`board/README.md`](board/README.md).
 - **CAD → PCB.** A `board-link` item per board says what the model drives on it: the outline, mounting holes,

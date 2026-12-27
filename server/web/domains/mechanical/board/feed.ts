@@ -89,7 +89,7 @@ export class BoardFeed {
     const o = f.params.origin as unknown;
     const origin: Pt = Array.isArray(o) && o.length === 2 && typeof o[0] === "number" && typeof o[1] === "number" ? [o[0], o[1]] : reader.centre();
     const minHole = num(f.params.minHole, 1.5), minHeight = num(f.params.minHeight, 1.5);
-    const marks = f.params.marks !== false;
+    const marks = f.params.marks === true;
     const key = `${reader.rev}|${origin[0]},${origin[1]}|${minHole}|${minHeight}|${marks}`;
     const had = this.given.get(f.id);
     if (had && had.key === key) return had.snapshot;

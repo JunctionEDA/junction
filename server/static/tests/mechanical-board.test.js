@@ -290,6 +290,7 @@ test("lower parts get a flat marker face each when asked for, named like the env
   const snap = reader.snapshot({ ...OPTS, marks: true });
   assert.ok(snap.marks.some((m) => m.n === "R1"));
   assert.ok(!snap.marks.some((m) => snap.parts.some((p) => p.n === m.n)), "a part is an envelope or a marker, never both");
+  assert.ok(!snap.marks.some((m) => snap.holes.some((h) => h.part === m.n)), "a part with a hole in the solid is picked by the hole: no marker over it");
   const r = await engine.regenerate([boardFeature(snap)], 1);
   assert.deepEqual(r.features.map((f) => f.status), ["ok"]);
   const pn = bodyOf(engine, "b1:parts").topo.faces.map((f) => f.name);

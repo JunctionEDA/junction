@@ -324,10 +324,10 @@ export class BoardLink {
     const reader = this.reader(sh.docId); if (!reader) return false;
     const p = f.params;
     const origin = this.originOf(f as FeatureItem, reader);
-    const key = `${reader.rev}|${origin[0]},${origin[1]}|${num(p.minHole, 1.5)}|${num(p.minHeight, 1.5)}|${p.marks !== false}`;
+    const key = `${reader.rev}|${origin[0]},${origin[1]}|${num(p.minHole, 1.5)}|${num(p.minHeight, 1.5)}|${p.marks === true}`;
     if (key === sh.key) return false;
     sh.key = key;
-    const snapshot = reader.snapshot({ origin, minHole: num(p.minHole, 1.5), minHeight: num(p.minHeight, 1.5), marks: p.marks !== false }) as BoardSnapshotJson;
+    const snapshot = reader.snapshot({ origin, minHole: num(p.minHole, 1.5), minHeight: num(p.minHeight, 1.5), marks: p.marks === true }) as BoardSnapshotJson;
     const json = stableJson(snapshot as unknown as JsonObject);
     if (json === sh.json) return false;
     sh.json = json; sh.snapshot = snapshot;

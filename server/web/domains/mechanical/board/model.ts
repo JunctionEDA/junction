@@ -215,6 +215,7 @@ export class BoardReader {
     const holes: SnapHole[] = [];
     const parts: SnapPart[] = [];
     const marks: SnapMark[] = [];
+    const holed = new Set<string>();   // parts with a hole in the solid: picked by the hole's wall, a marker would lie over it
     const placed: { x: number; y: number; r: number }[] = [];
     let skipped = 0;
     const comps = this.components().sort((a, b) => (names.get(a.id)! < names.get(b.id)! ? -1 : 1));
@@ -236,7 +237,7 @@ export class BoardReader {
         const hole: SnapHole = { n: hn, part: name, pad: h.pad, x, y, d: r4(d), plated: h.plated, outline: polys.indexOf(home) };
         // KiCad turns clockwise on a Y-down sheet, which is counter-clockwise seen in the board's Y-up frame
         if (h.oval) { hole.slot = { w: r4(h.w), h: r4(h.h), rot: r4(h.rot) }; }
-        holes.push(hole);
+        holes.push(hole); holed.add(name);
       }
       const env = this.envelope(c);
       if (!env || env.height + 1e-9 < o.minHeight) {
@@ -246,7 +247,7 @@ export class BoardReader {
         if (mb?.round) { const [x, y] = local(fromFootprint(c, [mb.round.x, mb.round.y])); mark.round = { x, y, r: mb.round.r }; }
         else if (mb) mark.pts = ([[mb.x0, mb.y0], [mb.x1, mb.y0], [mb.x1, mb.y1], [mb.x0, mb.y1]] as Pt[]).map((p) => local(fromFootprint(c, p)));
         else if (cy && cy[2] - cy[0] > 1e-6 && cy[3] - cy[1] > 1e-6) mark.pts = ([[cy[0], cy[1]], [cy[2], cy[1]], [cy[2], cy[3]], [cy[0], cy[3]]] as Pt[]).map((p) => local(p));   // the courtyard is in board coordinates already
-        if (o.marks && (mark.round || mark.pts.length === 4)) marks.push(mark);
+        if (o.marks && !holed.has(name) && (mark.round || mark.pts.length === 4)) marks.push(mark);
         continue;
       }
       const b = env.box;

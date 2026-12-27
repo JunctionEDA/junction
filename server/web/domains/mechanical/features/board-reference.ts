@@ -46,7 +46,7 @@ export default defineFeature<BoardReferenceParams>({
   title: "Board",
   icon: '<rect class="f" x="2.5" y="5" width="19" height="14" rx="1.5"/><rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path class="t" d="M6.5 15.5v-4l3-2.5h3.5"/><circle class="s" cx="6.5" cy="15.5" r="1.4"/><rect class="s" x="13" y="11.5" width="5.5" height="4.5" rx="0.5"/><circle class="s" cx="13.5" cy="9" r="1.2"/>',
   toolbarOrder: 15, toolbarSection: "board", toolbarMenu: "Board", toolbarKeep: 60,
-  defaults: () => ({ board: null, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0, angle: 0, flip: false, origin: null, minHole: 1.5, minHeight: 1.5, marks: true }),
+  defaults: () => ({ board: null, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0, angle: 0, flip: false, origin: null, minHole: 1.5, minHeight: 1.5, marks: false }),
   schema: [
     { key: "board", label: "Board", kind: "document", docTypes: ["kicad_pcb"], hint: "A board of this project. The part studio follows it as it is edited." },
     { key: "plane", label: "Lies on", kind: "plane", hint: "The plane or flat face the board's back rests on." },
@@ -57,7 +57,7 @@ export default defineFeature<BoardReferenceParams>({
     { key: "flip", label: "Parts side down", kind: "boolean" },
     { key: "minHole", label: "Holes from", kind: "number", unit: "mm", min: 0, hint: "Drills narrower than this are left out of the solid." },
     { key: "minHeight", label: "Parts from", kind: "number", unit: "mm", min: 0, hint: "Parts lower than this get no envelope." },
-    { key: "marks", label: "Mark lower parts", kind: "boolean", unset: true, hint: "Lower parts get a flat marker on the board so they can be selected and shown in the board editor. Moving one on the board then rebuilds the features after this one." },
+    { key: "marks", label: "Mark lower parts", kind: "boolean", hint: "Lower parts get a flat marker on the board so they can be selected and shown in the board editor. Moving one on the board then rebuilds the features after this one. A part with a drilled hole in the solid is picked by its hole instead." },
   ],
 
   evaluate(ctx: EvalContext, p: BoardReferenceParams) {
