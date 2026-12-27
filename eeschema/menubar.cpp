@@ -353,6 +353,7 @@ void SCH_EDIT_FRAME::doReCreateMenuBar()
     inspectMenu->Add( SCH_ACTIONS::diffSymbol );
 
     inspectMenu->AppendSeparator();
+    inspectMenu->Add( SCH_ACTIONS::simulateLive, ACTION_MENU::CHECK );
     inspectMenu->Add( SCH_ACTIONS::showSimulator );
     inspectMenu->Add( SCH_ACTIONS::requirements );
 

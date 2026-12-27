@@ -340,6 +340,7 @@ public:
     static TOOL_ACTION exportPlotToClipboard;
     static TOOL_ACTION exportPlotToSchematic;
     static TOOL_ACTION showSimulator;
+    static TOOL_ACTION simulateLive;
     static TOOL_ACTION simProbe;
     static TOOL_ACTION simTune;
     static TOOL_ACTION toggleSimConsole;

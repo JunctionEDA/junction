@@ -3,6 +3,8 @@
 // VectorToSignal (spice_circuit_model.cpp), the signal list of SIMULATOR_FRAME_UI::rebuildSignalsList, ngspice's
 // ASCII raw file and the workbook (.wbk, SIMULATOR_FRAME_UI::SaveWorkbook / loadJsonWorkbook).
 
+import { measurableSignal, quoteNetNames } from "./sim-signal";
+
 // ---------------------------------------------------------------- SPICE_VALUE
 const PREFIX_EXP: Record<string, number> = { f: -15, p: -12, n: -9, u: -6, m: -3, k: 3, meg: 6, g: 9, t: 12 };
 /** SPICE_VALUE( const wxString& ): sscanf "%lf%7s" (the units may follow a space, and are at most 7 characters), the
@@ -232,12 +234,15 @@ export function currentNames(it: CircuitItem): string[] {
 }
 export const OPT_SAVE_V = 0x0040, OPT_SAVE_I = 0x0080, OPT_SAVE_P = 0x0100, OPT_SAVE_EVENTS = 0x0800, OPT_FIX_INCLUDES = 0x0010;
 /** SIMULATOR_FRAME_UI::rebuildSignalsList: the signals the grid offers for an analysis. */
-export function signalsFor(type: SimType, circuit: { items: CircuitItem[]; nets: string[]; directives: string[] }, options: number, userSignals: string[] = [], smith = false): string[] {
+export function signalsFor(type: SimType, circuit: { items: CircuitItem[]; nets: string[]; directives: string[] }, options: number, userSignals: string[] = [], smith = false, deviceVoltages: string[] = []): string[] {
   const t = type === "Custom" ? "TRAN" : type, out: string[] = [], seen = new Set<string>();
   // a Smith chart's rows carry no suffix: the trace is the complex reflection coefficient
   const add = (s: string): void => { if (seen.has(s.toUpperCase())) return; seen.add(s.toUpperCase()); if (t === "AC") out.push(s + " (gain)", s + " (phase)"); else if (t === "SP" && !smith) out.push(s + " (amplitude)", s + " (phase)"); else out.push(s); };
   if (options & OPT_SAVE_V && (t === "TRAN" || t === "DC" || t === "AC" || t === "FFT"))
     for (const n of circuit.nets) { if (/^gnd$/i.test(n) || n === "0" || n.startsWith("unconnected-_")) continue; add(`V(${n})`); }
+  // rebuildDeviceVoltages (sim-signal.ts DeviceVoltages): the voltage across each two-pin part, V(R1), listed when
+  // all voltages are saved
+  if (options & OPT_SAVE_V && (t === "TRAN" || t === "DC" || t === "AC" || t === "FFT")) for (const d of deviceVoltages) add(d);
   if (options & OPT_SAVE_I && (t === "TRAN" || t === "DC" || t === "AC")) for (const it of circuit.items) for (const c of currentNames(it)) add(c);
   if (options & OPT_SAVE_P && (t === "TRAN" || t === "DC")) for (const it of circuit.items) if (it.nodes.length >= 2) add(`P(${it.name})`);
   if (t === "NOISE") { add("inoise_spectrum"); add("onoise_spectrum"); }
@@ -389,6 +394,12 @@ export function findVector(plot: RawPlot, signalOrVec: string): RawVector | null
   for (const vec of plot.vectors) { const n = vec.name.toLowerCase(); if (alts.has(n)) return vec; const s = vectorToSignal(vec.name).signal.toLowerCase(); if (s === want) return vec; }
   return null;
 }
+/** A vector KiCad made with `let` (user<n>, kicad_vdev<n>, meas_signal_<n>): ngspice's `write` names one that
+ *  carries a voltage or current type "v(<name>)" / "i(<name>)", one without a type "<name>". */
+export function derivedVector(plot: RawPlot, name: string): RawVector | null {
+  const n = name.toLowerCase();
+  return plot.vectors.find((v) => { const k = v.name.toLowerCase(); return k === n || k === `v(${n})` || k === `i(${n})`; }) || null;
+}
 /** A complex vector as the AC page plots it: gain in dB (20·log10|x|) or phase in degrees. */
 /** MagnitudeToDb (sim_types.h): 20·log10 of the magnitude, NaN where there is no signal (a magnitude of 0 or NaN).
  *  mathplot leaves a non-finite point out of the axis range (mpFiniteRange) and draws a gap there. */
@@ -426,21 +437,23 @@ export function measCommand(text: string, type: SimType, row: number): string {
   if (m && m[2].toUpperCase().startsWith("P")) t = m[1].toUpperCase() + " " + m[3] + ":power";
   return `meas ${typeToName(type, true)} meas_result_${row} ${t}`;
 }
-/** SIGNALS_GRID_TRICKS addMeasurement: "<FN> <signal>", a gain row measured in dB (vdb(…)), a phase row never. */
+/** onSignalsTreeMenuSelection's measurements: "<FN> <signal>" with SIMULATOR_FRAME_UI::measurementSignal /
+ *  SIM_SIGNAL::MeasurableSignal (sim-signal.ts): a gain row in dB (vdb(V…) or db(…)), an amplitude row mag(…), a
+ *  phase row never. */
 export function measurementFor(fn: string, signal: string): string | null {
   const { base, part } = splitSignal(signal);
-  if (part === "phase") return null;
-  let s = base; if ((part === "gain" || part === "amplitude") && /^V\(/i.test(s)) s = "vdb" + s.slice(1);
-  return fn + " " + s;
+  const s = measurableSignal(base, part || "value");
+  return s === null ? null : fn + " " + s;
 }
 
 // ---------------------------------------------------------------- user-defined signals
 /** DIALOG_USER_DEFINED_SIGNALS / SIMULATOR_FRAME_UI::applyUserDefinedSignals: "user<id>" vectors made with `let`. */
 export const userVectorName = (id: number): string => `user${id}`;
 /** The `let` line a user-defined signal runs: its V(x) / I(x) / P(x) terms in ngspice's spellings. */
-export function userSignalLet(id: number, expr: string): string {
-  const e = expr.replace(/\bP\(([^)]*)\)/gi, (_m, d: string) => `${d.toLowerCase()}:power`).replace(/\b([VI])\(([^)]*)\)/gi, (_m, k: string, a: string) => `${k.toLowerCase()}(${a})`);
-  return `let ${userVectorName(id)} = ${e}`;
+export function userSignalLet(id: number, expr: string, expandDevices: (e: string) => string = (e) => e, netnames: string[] = []): string {
+  // applyUserDefinedSignals: the device voltages expanded (V(R1) → V(a) - V(b)), net names quoted for ngspice
+  const e = expandDevices(expr).replace(/\bP\(([^)]*)\)/gi, (_m, d: string) => `${d.toLowerCase()}:power`).replace(/\b([VI])\(([^)]*)\)/gi, (_m, k: string, a: string) => `${k.toLowerCase()}(${a})`);
+  return `let ${userVectorName(id)} = ${quoteNetNames(e, netnames)}`;
 }
 
 // ---------------------------------------------------------------- plotting from an operating point
@@ -502,7 +515,7 @@ export function plotCommandForOp(netlist: string): { command: string; note: stri
 
 // ---------------------------------------------------------------- the workbook
 export interface WbTrace { trace_type?: number; signal: string; color?: string; view?: number; yScaleView?: number }
-export interface WbTab { analysis?: string; commands: string[]; traces?: WbTrace[]; measurements?: { expr: string; format: string }[]; dottedSecondary?: boolean; showGrid?: boolean; legend?: { x: number; y: number }; fixedY1scale?: { min: number; max: number }; fixedY2scale?: { min: number; max: number }; fixedY3scale?: { min: number; max: number }; margins?: { left: number; right: number; top: number; bottom: number }; smithMode?: boolean; smithZoom?: number; smithPanX?: number; smithPanY?: number; smithStashedTraces?: { vector: string; name?: string; base_type?: number }[]; smithStashedCursors?: { id: number; vector: string; base_type?: number; sub_type?: number; frequency?: number }[] }
+export interface WbTab { analysis?: string; commands: string[]; traces?: WbTrace[]; measurements?: { expr: string; format: string }[]; dottedSecondary?: boolean; showGrid?: boolean; showTrackCursor?: boolean; legend?: { x: number; y: number }; fixedY1scale?: { min: number; max: number }; fixedY2scale?: { min: number; max: number }; fixedY3scale?: { min: number; max: number }; margins?: { left: number; right: number; top: number; bottom: number }; smithMode?: boolean; smithZoom?: number; smithPanX?: number; smithPanY?: number; smithStashedTraces?: { vector: string; name?: string; base_type?: number }[]; smithStashedCursors?: { id: number; vector: string; base_type?: number; sub_type?: number; frequency?: number }[] }
 export interface Workbook { version: number; tabs: WbTab[]; user_defined_signals: string[]; custom_cursors?: number; last_sch_text_sim_command?: string }
 /** The options a tab's command lines carry (".save all", ".probe alli", ".probe allp", ".kicad esavenone", ".kicad adjustpaths"). */
 export function optionsFromCommands(cmds: string[]): { command: string; options: number } {

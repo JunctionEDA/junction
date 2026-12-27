@@ -103,7 +103,7 @@ export const RECIPES = [
   { name: 'an-si-eye', open: 'pcb', steps: async (h) => { await h.run('Inspect', 'signalIntegrity'); await h.wait(1500); await h.text('Eye / Channel'); await h.wait(1000); await h.pick('c-net', '/DP'); await h.page.locator('[data-k="c-rate"]').first().fill('0.48'); await h.page.keyboard.press('Tab'); await h.btn('Run'); await h.wait(12000); }, clip: 'dialog' },
   { name: 'an-thermal-map', open: 'pcb', steps: async (h) => { await h.run('Inspect', 'thermalMap'); await h.wait(1500); await h.btn('Run'); await h.wait(15000); }, clip: 'dialog' },
   { name: 'an-em-simulation', open: 'pcb', steps: async (h) => { await h.run('Inspect', 'emSimulation'); await h.wait(1500); }, clip: 'dialog' },
-  { name: 'an-simulator', open: 'sch', steps: async (h) => { await h.run('Inspect', 'showSimulator'); await h.wait(3000); } },
+  { name: 'an-simulator', open: 'sch', steps: async (h) => { await h.run('Inspect', 'classicSimulator'); await h.wait(3000); } },
   { name: 'an-body-clearance', open: 'pcb', steps: async (h) => { await h.run('Inspect', 'module:bodyClearance'); await h.wait(1500); }, clip: 'dialog' },
   { name: 'an-reliability', open: 'pcb', steps: async (h) => { await h.run('Inspect', 'module:reliabilityAnalysis'); await h.wait(1500); }, clip: 'dialog' },
 
@@ -118,8 +118,8 @@ export const RECIPES = [
   { name: 'ai-connect', open: '/connect', settle: 2000 },
   { name: 'ai-plugins-menu', open: 'pcb', steps: async (h) => { await h.menu('Tools', 'External Plugins', 'module:autoroute'); }, clip: 'menu' },
 
-  { name: 'an-sim-menu', open: 'sch', steps: async (h) => { await h.run('Inspect', 'showSimulator'); await h.wait(3000); await h.click('.se-mb[data-menu="Simulation"]'); await h.wait(500); }, clip: { x: 0, y: 0, width: 520, height: 400 } },
-  { name: 'an-sim-file-menu', open: 'sch', steps: async (h) => { await h.run('Inspect', 'showSimulator'); await h.wait(3000); await h.click('.se-mb[data-menu="File"]'); await h.wait(500); }, clip: { x: 0, y: 0, width: 520, height: 400 } },
+  { name: 'an-sim-menu', open: 'sch', steps: async (h) => { await h.run('Inspect', 'classicSimulator'); await h.wait(3000); await h.click('.se-mb[data-menu="Simulation"]'); await h.wait(500); }, clip: { x: 0, y: 0, width: 520, height: 400 } },
+  { name: 'an-sim-file-menu', open: 'sch', steps: async (h) => { await h.run('Inspect', 'classicSimulator'); await h.wait(3000); await h.click('.se-mb[data-menu="File"]'); await h.wait(500); }, clip: { x: 0, y: 0, width: 520, height: 400 } },
 
   // ---------------------------------------------------------------- reference
   { name: 'ref-hotkeys', open: 'pcb', steps: async (h) => { await h.run('Help', 'listHotKeys'); await h.wait(1500); }, clip: 'dialog' },

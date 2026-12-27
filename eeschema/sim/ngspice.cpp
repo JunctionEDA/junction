@@ -586,15 +586,9 @@ void NGSPICE::init_dll()
         m_ngSpice_UnlockRealloc = (ngSpice_UnlockRealloc) m_dll.GetSymbol( "ngSpice_UnlockRealloc" );
     }
 
-    // Don't let ngspice read a system-wide 'spinit' from a separate ngspice install: KiCad
-    // sends everything it needs itself, and a foreign spinit pops up unrelated errors
-    // (KiCad #25494). ngSpice_nospinit() exists since ngspice 40.
-    if( m_dll.HasSymbol( "ngSpice_nospinit" ) )
-    {
-        typedef int ( *ngSpice_nospinit )( void );
-        auto noSpinit = (ngSpice_nospinit) m_dll.GetSymbol( "ngSpice_nospinit" );
-        noSpinit();
-    }
+    // No ngSpice_nospinit() here (KiCad #25494): before ngSpice_Init() it sets a variable through
+    // cp_vset -> if_option -> ft_find_analysis, which dereferences the not yet created simulator
+    // and crashes ngspice 47 at address 0x110 on the first simulation.
 
     m_ngSpice_Init( &cbSendChar, &cbSendStat, &cbControlledExit, nullptr, nullptr,
                     &cbBGThreadRunning, this );

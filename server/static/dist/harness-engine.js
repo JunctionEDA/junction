@@ -171295,7 +171295,7 @@ var init_tables = __esm({
           "drawLines",
           "placeImage"
         ]],
-        ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "toggleLiveDrc|Live Duplicate References", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "libraryDrift|Library Drift Report...", "-", "showSimulator", "module:reliabilityAnalysis", "module:requirements"]],
+        ["&Inspect", ["showBusSyntaxHelp", "-", "runERC", "toggleLiveDrc|Live Duplicate References", "prevMarker", "nextMarker", "excludeMarker", "-", "diffSymbol", "libraryDrift|Library Drift Report...", "-", "showSimulator|Simulate", "classicSimulator", "module:reliabilityAnalysis", "module:requirements"]],
         ["&Tools", [
           "updatePcbFromSchematic",
           "showPcbNew",
@@ -171901,7 +171901,7 @@ var init_tables = __esm({
       donate: "https://go.kicad.org/app-donate",
       reportBug: "https://github.com/JunctionEDA/junction/issues/new"
     };
-    PANE_DEFAULT_HIDDEN = { sch: ["peers", "comments", "chat", "appearance", "search", "netnav", "history", "designblocks"], pcb: ["peers", "comments", "chat", "search", "history", "netinsp", "designblocks", "constraints", "probe"] };
+    PANE_DEFAULT_HIDDEN = { sch: ["peers", "comments", "chat", "appearance", "search", "netnav", "history", "designblocks", "sim"], pcb: ["peers", "comments", "chat", "search", "history", "netinsp", "designblocks", "constraints", "probe"] };
     ZOOM_LIST = {
       sch: [0.05, 0.07, 0.1, 0.15, 0.2, 0.3, 0.5, 0.7, 1, 1.5, 2, 3, 4.5, 6.5, 10, 15, 20, 30, 45, 65, 100],
       pcb: [0.13, 0.22, 0.35, 0.6, 1, 1.5, 2.2, 3.5, 5, 8, 13, 20, 35, 50, 80, 130, 220, 300]
@@ -172061,8 +172061,8 @@ var init_panes = __esm({
     init_units();
     init_pane_tabs();
     init_tables();
-    PANE_NAMES = ["props", "hier", "filter", "history", "peers", "comments", "chat", "appearance", "search", "netnav", "netinsp", "libtree", "designblocks", "constraints", "probe"];
-    PANE_EDITOR_ONLY = { hier: "sch", netnav: "sch", netinsp: "pcb", constraints: "pcb", probe: "pcb" };
+    PANE_NAMES = ["props", "hier", "filter", "history", "peers", "comments", "chat", "appearance", "search", "netnav", "netinsp", "libtree", "designblocks", "constraints", "probe", "sim"];
+    PANE_EDITOR_ONLY = { hier: "sch", netnav: "sch", netinsp: "pcb", constraints: "pcb", probe: "pcb", sim: "sch" };
     editorId2 = () => isSch() ? "sch" : "pcb";
     paneKey = (ed) => "kui.panes." + (ed || "x");
     E.hooks.showPane = (name, show6) => showPane(name, show6);
@@ -213929,6 +213929,28 @@ var init_swap_nets = __esm({
   }
 });
 
+// web/domains/pcb/sim/sim-signal.ts
+var init_sim_signal = __esm({
+  "web/domains/pcb/sim/sim-signal.ts"() {
+    "use strict";
+  }
+});
+
+// web/domains/pcb/sim/sim-logic.ts
+var OPT_SAVE_V, OPT_SAVE_I, OPT_SAVE_P, OPT_SAVE_EVENTS, OPT_FIX_INCLUDES, DEFAULT_OPTIONS;
+var init_sim_logic = __esm({
+  "web/domains/pcb/sim/sim-logic.ts"() {
+    "use strict";
+    init_sim_signal();
+    OPT_SAVE_V = 64;
+    OPT_SAVE_I = 128;
+    OPT_SAVE_P = 256;
+    OPT_SAVE_EVENTS = 2048;
+    OPT_FIX_INCLUDES = 16;
+    DEFAULT_OPTIONS = OPT_FIX_INCLUDES | OPT_SAVE_V | OPT_SAVE_I | OPT_SAVE_P | OPT_SAVE_EVENTS;
+  }
+});
+
 // web/domains/pcb/sim/plot.ts
 function niceStep2(span, n3) {
   if (!(span > 0)) return 1;
@@ -213939,6 +213961,7 @@ var PLOT_COLORS, TRACE_COLORS;
 var init_plot2 = __esm({
   "web/domains/pcb/sim/plot.ts"() {
     "use strict";
+    init_sim_logic();
     PLOT_COLORS = {
       light: { bg: "#ffffff", fg: "#000000", axis: "rgb(130,130,130)" },
       dark: { bg: "#000000", fg: "#ffffff", axis: "rgb(130,130,130)" }
@@ -213991,7 +214014,7 @@ function formatNumber2(v) {
   if (t.includes(".")) t = t.replace(/0+$/, "").replace(/\.$/, "");
   return t;
 }
-function formatValue(v) {
+function formatValue2(v) {
   if (v === null || v === void 0) return "-";
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (typeof v === "number") return formatNumber2(v);
@@ -214004,7 +214027,7 @@ function displayRow(v) {
   const est = !!v.estimated, source = sourceText(v.from);
   const tipParts = [est ? `Estimated: ${source}` : `From: ${source}`];
   if (v.note) tipParts.push(v.note);
-  return { key: rowKey(v), group: v.group, name: displayName(v.name), value: (est ? "~" : "") + formatValue(v.value), unit: v.unit || "", source, estimated: est, tip: tipParts.join(". "), raw: v.value };
+  return { key: rowKey(v), group: v.group, name: displayName(v.name), value: (est ? "~" : "") + formatValue2(v.value), unit: v.unit || "", source, estimated: est, tip: tipParts.join(". "), raw: v.value };
 }
 function groupRows(values) {
   const by = /* @__PURE__ */ new Map();

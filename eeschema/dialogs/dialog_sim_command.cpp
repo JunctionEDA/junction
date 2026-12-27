@@ -72,6 +72,24 @@ DIALOG_SIM_COMMAND::DIALOG_SIM_COMMAND( SIMULATOR_FRAME* aParent,
 {
     m_simPages->Hide();
 
+    // Junction: estimate parts with no simulation model (sim/sim_model_estimate.h), under "Save all digital
+    // event data".  Made here rather than in the .fbp so upstream's dialog file merges untouched.
+    m_estimateModels = new wxCheckBox( m_netlistOptionsSizer->GetStaticBox(), wxID_ANY,
+                                       _( "Estimate missing models" ) );
+    m_estimateModels->SetValue( true );
+    m_estimateModels->SetToolTip( _( "Build a model from the datasheet or typical values for parts that have "
+                                     "none, as the Simulate pane does." ) );
+
+    if( wxSizer* box = m_saveAllEvents->GetContainingSizer() )
+    {
+        size_t at = 0;
+
+        while( at < box->GetItemCount() && box->GetItem( at )->GetWindow() != m_saveAllEvents )
+            ++at;
+
+        box->Insert( at + 1, m_estimateModels, 0, wxBOTTOM | wxRIGHT | wxLEFT, 5 );
+    }
+
     m_posIntValidator.SetMin( 1 );
 
     m_acPointsNumber->SetValidator( m_posIntValidator );
@@ -622,6 +640,9 @@ void DIALOG_SIM_COMMAND::ApplySettings( SIM_TAB* aTab )
 
     if( !m_saveAllEvents->GetValue() )
         options &= ~NETLIST_EXPORTER_SPICE::OPTION_SAVE_ALL_EVENTS;
+
+    if( m_estimateModels->GetValue() )
+        options |= NETLIST_EXPORTER_SPICE::OPTION_ESTIMATE_MODELS;
 
     aTab->SetSimOptions( options );
     m_simulatorFrame->ReloadSimulator( m_simCommand, options );

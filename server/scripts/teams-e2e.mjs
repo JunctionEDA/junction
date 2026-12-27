@@ -34,7 +34,7 @@ const stub = http.createServer((req, res) => {
   req.on('data', (c) => (body += c));
   req.on('end', () => {
     const form = Object.fromEntries(new URLSearchParams(body));
-    stripeCalls.push({ method: req.method, path: req.url, form, auth: req.headers.authorization });
+    stripeCalls.push({ method: req.method, path: req.url, form, auth: req.headers.authorization, version: req.headers['stripe-version'] });
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/v1/checkout/sessions') return res.end(JSON.stringify({ id: 'cs_1', url: 'https://checkout.stripe.test/cs_1' }));
     if (req.url === '/v1/billing_portal/sessions') return res.end(JSON.stringify({ id: 'bps_1', url: 'https://billing.stripe.test/p_1' }));
@@ -163,6 +163,7 @@ check('checkout asks for the yearly price, 4 seats, a 14-day trial, tax', co && 
              : co.form['automatic_tax[enabled]'] === 'true')
   && co.form.client_reference_id === T, JSON.stringify(co?.form));
 check('checkout authenticates with the secret key', co?.auth === 'Basic ' + Buffer.from('sk_test_x:').toString('base64'));
+check('checkout pins the Stripe API version', co?.version === '2025-03-31.basil', co?.version);
 check('a bad interval is refused', (await call(own, 'POST', `/api/teams/${T}/billing/checkout`, { interval: 'week' })).status === 400);
 
 // ---------------------------------------------------------------- webhooks

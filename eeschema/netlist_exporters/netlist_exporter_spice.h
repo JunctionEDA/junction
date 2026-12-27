@@ -28,8 +28,12 @@
 #include <sim/sim_model.h>
 #include <sim/sim_model_multiunit.h>
 #include <sim/spice_generator.h>
+#include <sim/sim_model_estimate.h>
 
 #include <list>
+#include <memory>
+
+#include <nlohmann/json_fwd.hpp>
 
 
 class wxWindow;
@@ -66,12 +70,19 @@ public:
         OPTION_CUR_SHEET_AS_ROOT     = 0x0200,
         OPTION_SIM_COMMAND           = 0x0400,
         OPTION_SAVE_ALL_EVENTS       = 0x0800,
+
+        /// Junction: a symbol with no simulation model gets one estimated from its datasheet facts or typical
+        /// values (sim/sim_model_estimate.h).  Not part of the defaults: kicad-cli writes the netlist it always
+        /// wrote.  The classic simulator's tabs start with it on (OPTION_SIMULATOR_FLAGS, a checkbox in their
+        /// analysis dialog).
+        OPTION_ESTIMATE_MODELS       = 0x1000,
         OPTION_DEFAULT_FLAGS =   OPTION_ADJUST_INCLUDE_PATHS
                                | OPTION_ADJUST_PASSIVE_VALS
                                | OPTION_SAVE_ALL_VOLTAGES
                                | OPTION_SAVE_ALL_CURRENTS
                                | OPTION_SAVE_ALL_DISSIPATIONS
-                               | OPTION_SAVE_ALL_EVENTS
+                               | OPTION_SAVE_ALL_EVENTS,
+        OPTION_SIMULATOR_FLAGS = OPTION_DEFAULT_FLAGS | OPTION_ESTIMATE_MODELS
     };
 
     NETLIST_EXPORTER_SPICE( SCHEMATIC* aSchematic, KIWAY* aKiway );
@@ -139,6 +150,20 @@ public:
     const SPICE_ITEM* FindItem( const wxString& aRefName ) const;
 
     const std::vector<wxString>& GetDirectives() { return m_directives; }
+
+    /**
+     * The datasheet power facts used by OPTION_ESTIMATE_MODELS, by reference: { "U1": <PowerFactsJson>, ... }.
+     */
+    void SetDatasheetFacts( const nlohmann::json& aFacts );
+
+    /**
+     * The estimates of the last netlist made with OPTION_ESTIMATE_MODELS: one per symbol that had no model,
+     * the ones left out of the netlist (connectors, parts nothing could be made for) included.
+     */
+    const std::vector<SIM_ESTIMATE>& GetEstimates() const { return m_estimates; }
+
+    /// The estimate of a reference in the last netlist, or nullptr.
+    const SIM_ESTIMATE* FindEstimate( const wxString& aRefName ) const;
 
 protected:
     void ReadDirectives( unsigned aNetlistOptions );
@@ -211,6 +236,9 @@ private:
     void writeModels( OUTPUTFORMATTER& aFormatter );
     void writeItems( OUTPUTFORMATTER& aFormatter );
 
+    /// OPTION_ESTIMATE_MODELS: give an item with no model its estimated subcircuit (or leave it out).
+    void estimateModel( SCH_SHEET_PATH& aSheet, SCH_SYMBOL& aSymbol, SPICE_ITEM& aItem, const wxString& aVariant );
+
 private:
     SIM_LIB_MGR             m_libMgr;             ///< Holds libraries and models
     NAME_GENERATOR          m_modelNameGenerator; ///< Generates unique model names
@@ -224,6 +252,11 @@ private:
 
     /// Owns the synthesized repeat-per-unit wrappers referenced by m_items.
     std::vector<std::unique_ptr<SIM_MODEL_MULTIUNIT>> m_multiunitModels;
+
+    /// OPTION_ESTIMATE_MODELS: the datasheet facts by reference, the estimates and the models made from them.
+    std::shared_ptr<nlohmann::json>         m_datasheetFacts;
+    std::vector<SIM_ESTIMATE>               m_estimates;
+    std::vector<std::unique_ptr<SIM_MODEL>> m_estimatedModels;
 };
 
 

@@ -68,6 +68,7 @@ public:
         m_saveAllDissipations->SetValue( aOptions &
                                          NETLIST_EXPORTER_SPICE::OPTION_SAVE_ALL_DISSIPATIONS );
         m_saveAllEvents->SetValue( aOptions & NETLIST_EXPORTER_SPICE::OPTION_SAVE_ALL_EVENTS );
+        m_estimateModels->SetValue( aOptions & NETLIST_EXPORTER_SPICE::OPTION_ESTIMATE_MODELS );
     }
 
     void SetPlotSettings( const SIM_TAB* aSimTab );
@@ -188,6 +189,7 @@ private:
     wxString                             m_simCommand;
     std::shared_ptr<SPICE_CIRCUIT_MODEL> m_circuitModel;
     std::shared_ptr<SPICE_SETTINGS>      m_settings;
+    wxCheckBox*                          m_estimateModels = nullptr; ///< made in code: the _base is generated
     SPICE_VALIDATOR                      m_spiceValidator;
     SPICE_VALIDATOR                      m_spiceEmptyValidator;
     wxIntegerValidator<int>              m_posIntValidator;

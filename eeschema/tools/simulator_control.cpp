@@ -85,7 +85,7 @@ int SIMULATOR_CONTROL::NewAnalysisTab( const TOOL_EVENT& aEvent )
     }
 
     dlg.SetSimCommand( wxS( "*" ) );
-    dlg.SetSimOptions( NETLIST_EXPORTER_SPICE::OPTION_DEFAULT_FLAGS );
+    dlg.SetSimOptions( NETLIST_EXPORTER_SPICE::OPTION_SIMULATOR_FLAGS );
 
     if( dlg.ShowModal() == wxID_OK )
     {
@@ -137,9 +137,7 @@ wxString SIMULATOR_CONTROL::getDefaultFilename()
 
 wxString SIMULATOR_CONTROL::getDefaultPath()
 {
-    wxFileName path = m_simulator->Settings()->GetWorkbookFilename();
-
-    path.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS, m_simulatorFrame->Prj().GetProjectPath() );
+    wxFileName path = m_simulatorFrame->GetWorkbookFullPath( m_simulator->Settings()->GetWorkbookFilename() );
     return path.GetPath();
 }
 
@@ -171,7 +169,7 @@ int SIMULATOR_CONTROL::SaveWorkbook( const TOOL_EVENT& aEvent )
             return -1;
     }
 
-    m_simulatorFrame->SaveWorkbook( m_simulatorFrame->Prj().AbsolutePath( filename ) );
+    m_simulatorFrame->SaveWorkbook( m_simulatorFrame->GetWorkbookFullPath( filename ) );
     return 0;
 }
 

@@ -3,12 +3,26 @@ title: SPICE simulation
 summary: Simulate the schematic with ngspice in the browser, including Monte Carlo and smoke analysis.
 section: analysis
 order: 5
-where: Inspect → Simulator
-keywords: [spice, ngspice, simulation, simulator, transient, ac, dc, operating point, monte carlo, tolerance, smoke, stress, models]
+where: Inspect → Simulate
+keywords: [spice, ngspice, simulate, probe, wire current, estimated models, simulation, simulator, transient, ac, dc, operating point, monte carlo, tolerance, smoke, stress, models]
 ---
-**Inspect → Simulator** in the schematic editor is KiCad's simulator, running ngspice in your browser. Set up an analysis (operating point, DC sweep, AC, transient, noise), run it and probe nets and pins on the schematic to plot them. **View → Show OP Voltages / Currents** writes the operating point onto the schematic.
+**Inspect → Simulate** (or the simulator button on the top toolbar) turns the schematic editor into a simulator, running ngspice in your browser. The **Simulation** pane opens at the bottom of the editor:
 
-![The simulator](an-simulator.webp)
+- On the left, pick the analysis (operating point, transient, DC sweep, AC, noise or FFT), fill in its few settings and press **Run**.
+- In the middle is the plot. Drag its cursor, or the slider under it, to move through time or frequency.
+- On the right is the list of what is plotted, with each value at the cursor.
+
+While the pane is open, the schematic is live:
+
+- **Hover** a wire to see its net's voltage at the cursor, and the current in that wire segment. Every segment of the hovered net shows its own current with an arrow, drawn thicker where more current flows.
+- **Click** a wire to plot its voltage, a pin to plot the current into it, or a part to plot its power. **Alt-click** or **Shift-click** a wire to plot the current through that one segment.
+- The operating point texts (**View → Show OP Voltages / Currents**) follow the cursor as you scrub.
+
+**Estimate missing models** (on by default in the pane) gives parts with no SPICE model one worked out from their datasheet, or from typical values when there is no datasheet. Those parts get a dashed outline, their values start with `~`, and hovering them says where the estimate came from. Treat these values as estimates.
+
+KiCad's own simulator window is still under **Inspect → Classic Simulator...**.
+
+![The classic simulator](an-simulator.webp)
 
 ## Junction additions
 

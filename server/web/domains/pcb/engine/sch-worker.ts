@@ -6,6 +6,8 @@
 // from another tool — and is answered with the files the job wrote.  The job is run by EESCHEMA_JOBS_HANDLER, the
 // code kicad-cli runs, so the netlist made here is the netlist the desktop makes.
 //
+// A "sim" message runs the simulator's shared core (jx_sim) on the project's files the same way.
+//
 // Messages are { id, t, ... } and every one is answered with { id, ok, ... }; they run strictly in order.
 import { clearDir, putFiles, runJob, type EngineFS } from "./jobfs";
 declare function importScripts(...urls: string[]): void;
@@ -58,6 +60,16 @@ async function handle(d: Msg): Promise<Record<string, unknown>> {
     };
     const r = runJob(m.FS, run, request, d.inputs);
     return { answer: r.answer, files: r.files, transfer: r.files.map((f) => f.data.buffer) };
+  }
+  if (d.t === "sim") {
+    // the simulator's shared core (jx_sim): estimated models, the SPICE netlist, the current in a net's wires
+    clearDir(m.FS, "/work"); putFiles(m.FS, "/work", d.project); putFiles(m.FS, "/jx-fp", d.footprints);
+    const request = { ...(d.request || {}) } as Record<string, unknown>;
+    if (typeof request.root === "string" && request.root) { request.input = "/work/" + request.root; delete request.root; }
+    let text: string;
+    try { text = String(m.ccall("jx_sim", "string", ["string"], [JSON.stringify(request)])); }
+    catch (e) { throw new Error("this schematic engine has no simulator core (jx_sim): " + String((e as Error).message || e)); }
+    return { answer: JSON.parse(text) };
   }
   if (d.t === "datasheet") {
     // the Symbol and Footprint from Datasheet wizard (common/datasheet/datasheet_part.h): read a PDF, build a part

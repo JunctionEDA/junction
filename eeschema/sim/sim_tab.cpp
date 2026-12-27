@@ -28,7 +28,7 @@
 
 SIM_TAB::SIM_TAB() :
         m_simCommand( wxEmptyString ),
-        m_simOptions( NETLIST_EXPORTER_SPICE::OPTION_DEFAULT_FLAGS )
+        m_simOptions( NETLIST_EXPORTER_SPICE::OPTION_SIMULATOR_FLAGS )
 {
 }
 
@@ -36,7 +36,7 @@ SIM_TAB::SIM_TAB() :
 SIM_TAB::SIM_TAB( const wxString& aSimCommand, wxWindow* parent ) :
         wxWindow( parent, wxID_ANY ),
         m_simCommand( aSimCommand ),
-        m_simOptions( NETLIST_EXPORTER_SPICE::OPTION_DEFAULT_FLAGS )
+        m_simOptions( NETLIST_EXPORTER_SPICE::OPTION_SIMULATOR_FLAGS )
 {
 }
 
