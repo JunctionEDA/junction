@@ -18,6 +18,10 @@ import { awaitsPlane, type PartStudio } from "./studio";
 import { hideTip, tipHandlers } from "./Tip";
 import { useStore } from "../inspect/store";
 import { displayOf } from "../inspect/appearance-display";
+import { configInputsOf, hasConfigurations } from "../document/configurations";
+import { subscribeViewConfiguration } from "../document/live";
+import { InputChooser } from "../panels/configurations";
+import { showPanel } from "./panels";
 
 export { CHECK, CROSS, SEARCH };
 const VARIANTS = { last: lastUsed, remember: rememberUsed };
@@ -48,6 +52,29 @@ function SearchField({ studio }: { studio: PartStudio }) {
   );
 }
 
+let configTick = 0;
+const subscribeConfig = (fn: () => void): (() => void) => subscribeViewConfiguration(() => { configTick++; fn(); });
+/**
+ * The configuration in view, when the part studio has configurations: a chooser per input (the first three;
+ * the rest, and the tables, are in the Configurations panel, which the caption opens).  Kept in this browser.
+ */
+function ConfigChooser({ studio }: { studio: PartStudio }) {
+  useSyncExternalStore(subscribeConfig, () => configTick);
+  useStudio(studio, (s) => s.features);
+  const doc = studio.doc;
+  if (!doc || !hasConfigurations(doc)) return null;
+  const inputs = configInputsOf(doc), shown = inputs.slice(0, 3);
+  return (
+    <div className="flex flex-none items-center gap-1.5 px-1.5 border-l border-line my-1 text-sm" data-fixed data-config-chooser>
+      <button type="button" className="appearance-none bg-transparent border-0 m-0 p-0 [font-family:inherit] text-sm text-ink-2 hover:text-ink cursor-pointer"
+        {...tipHandlers({ title: "Configuration", hint: "The configuration you look at: it changes the model here only. The inputs and their tables are in the Configurations panel." })}
+        onClick={() => showPanel("configurations")}>Configuration</button>
+      {shown.map((i) => <InputChooser key={i.id} studio={studio} input={i} compact />)}
+      {inputs.length > shown.length ? <button type="button" className="btn sm ghost h-6 min-h-0 px-1.5" onClick={() => showPanel("configurations")}>+{inputs.length - shown.length}</button> : null}
+    </div>
+  );
+}
+
 /** In a sketch: Finish sketch (the view's one ink primary) and Cancel, at the right end of the top bar. */
 function SketchConfirm({ studio }: { studio: PartStudio }) {
   const sketch = useStudio(studio, (s) => !!s.sketch), waiting = useStudio(studio, (s) => awaitsPlane(s));
@@ -70,7 +97,7 @@ function SketchConfirm({ studio }: { studio: PartStudio }) {
 export function TopToolbar({ studio }: { studio: PartStudio }) {
   const mode = useBarState(studio);
   return <VariantsContext.Provider value={VARIANTS}><Bar dock="top" sections={barSections(studio, "top")} mode={mode} label="Part studio" className="cad-top-bar min-h-8.5 border-b border-line"
-    tail={<><SearchField studio={studio} /><SketchConfirm studio={studio} /></>} /></VariantsContext.Provider>;
+    tail={<><ConfigChooser studio={studio} /><SearchField studio={studio} /><SketchConfirm studio={studio} /></>} /></VariantsContext.Provider>;
 }
 export function LeftToolbar({ studio }: { studio: PartStudio }) {
   const mode = useBarState(studio);

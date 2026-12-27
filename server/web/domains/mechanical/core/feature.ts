@@ -14,7 +14,8 @@ export type ParamField = { key: string; label: string; hint?: string; visible?: 
   | { kind: "number"; unit?: "mm" | "deg" | "none"; min?: number; max?: number; step?: number }
   | { kind: "boolean" }
   | { kind: "text" }
-  | { kind: "enum"; options: { value: string; label: string }[] }
+  /** with `group` on its options (consecutive runs), or many of them, the dialog draws a list with group captions and a filter box */
+  | { kind: "enum"; options: { value: string; label: string; group?: string }[] }
   /**
    * a sketch made earlier in the tree: stores `{ sketch: <feature id>, regions: null | string[] }`.  With
    * `faces` it also takes flat faces of bodies, alone or beside the sketch, and stores them as

@@ -30,12 +30,17 @@ export interface FrameParams {
 
 /** g/cm³ */
 export const FRAME_DENSITY: { [m: string]: number } = { steel: 7.85, stainless: 8, aluminium: 2.7 };
+/** The caption a size sits under in the dialog's list: its standard, and for channels and beams its series (UPN, UPE; IPE, HEA, HEB). */
+function groupOf(f: (typeof LIBRARY)[number], s: string): string {
+  const std = sizeGroup(f, s) === "inch" ? "Inch" : "Metric", series = f.shape === "channel" || f.shape === "beam" ? /^[A-Z]+/.exec(s)?.[0] : undefined;
+  return series ? `${std} · ${series}` : std;
+}
 /** A family's sizes as a person reads down them: metric before inch, small before large. */
 function sizeOptions(family: string): { value: string; label: string }[] {
   const f = LIBRARY.find((x) => x.id === family)!;
   const rank = (s: string): number[] => [sizeGroup(f, s) === "inch" ? 1 : 0, /^(UPE|HEA|S\d)/.test(s) ? 1 : /^HEB/.test(s) ? 2 : 0, ...(f.shape === "tslot" ? [f.sizes[s][0] * f.sizes[s][7], f.sizes[s][0]] : f.sizes[s])];
   const cmp = (a: number[], b: number[]): number => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] || 0) - (b[i] || 0); if (Math.abs(d) > 1e-9) return d; } return 0; };
-  return Object.keys(f.sizes).sort((a, b) => cmp(rank(a), rank(b))).map((s) => ({ value: s, label: f.shape === "tslot" || sizeGroup(f, s) === "inch" ? sizeLabel(f, s) : s.replace(/x/g, " × ") }));
+  return Object.keys(f.sizes).sort((a, b) => cmp(rank(a), rank(b))).map((s) => ({ value: s, label: f.shape === "tslot" || sizeGroup(f, s) === "inch" ? sizeLabel(f, s) : s.replace(/x/g, " × "), group: groupOf(f, s) }));
 }
 
 /** The parameter that holds the size of a family's profile (one per family, so each has its own list). */

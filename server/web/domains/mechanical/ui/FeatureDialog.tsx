@@ -15,19 +15,23 @@
 //     it (Shift: a tenth of a step, Ctrl: ten steps);
 //   • Tab goes down the form, Esc puts the active field down and then cancels, Enter accepts;
 //   • a feature that failed says why at the top, in plain words, with what to do (FailureCallout).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { cx } from "../../../shared/util";
 import { Select } from "../../../shared/components/Select";
 import type { ParamField } from "../core/feature";
 import { DEFAULT_PLANES, type DefaultPlaneId } from "../core/geometry";
 import { suppressItems } from "../document/folders";
+import { columnsOf, configInputsOf, type ConfigInput } from "../document/configurations";
+import { subscribeViewConfiguration, viewChoice } from "../document/live";
 import { fieldFactor, fieldText, fieldUnit, num, parseField, quantityOf, type Units } from "../document/units";
 import { EXPR_KEY, UNIT_KEY, exprUnitsOf, exprsOf, lookupOf, variableValues, variablesOf } from "../document/variables";
 import { targetsIn } from "../features/_refs";
 import { makeProfile, profileFaces } from "../features/_profile";
 import type { Pick } from "../viewport/modelview";
+import { BendRowsField } from "./BendRowsField";
 import { CadIcon } from "./CadIcon";
+import { FilterSelect } from "./FilterList";
 import { DialogShell, GRID_LABEL, GRID_ROW, PaneBox } from "./DialogShell";
 import { describeKinds, explainFailure, fieldGroups, heldItems, nextEmptyField, pickKindsFor, scrubber, stepScale, takesPicks, type HeldItem } from "./fields";
 import { useStudio } from "./hooks";
@@ -44,7 +48,7 @@ function stepOf(field: Extract<ParamField, { kind: "number" }>, u: Units): numbe
 
 const INPUT = "input h-6 min-h-0 py-0 px-1.5 text-sm";
 
-function NumberField({ studio, field, params }: { studio: PartStudio; field: Extract<ParamField, { kind: "number" }>; params: JsonObject }) {
+function NumberField({ studio, field, params, mark }: { studio: PartStudio; field: Extract<ParamField, { kind: "number" }>; params: JsonObject; mark?: ReactNode }) {
   const u = useStudio(studio, (s) => s.units);
   const q = quantityOf(field.unit), factor = fieldFactor(q, u);
   const value = params[field.key];
@@ -100,7 +104,7 @@ function NumberField({ studio, field, params }: { studio: PartStudio; field: Ext
   return (
     <div className={GRID_ROW} data-field={field.key}>
       <span className={cx(GRID_LABEL, "cursor-ew-resize hover:text-ink", scrubbing && "text-ink")} data-scrub={field.key}
-        {...tipHandlers({ title: field.label, hint: `${field.hint ? field.hint + " " : ""}Drag to change it (Shift: fine, Ctrl: coarse), or use ↑ and ↓ in the box.` })} onPointerDown={scrub}>{field.label}</span>
+        {...tipHandlers({ title: field.label, hint: `${field.hint ? field.hint + " " : ""}Drag to change it (Shift: fine, Ctrl: coarse), or use ↑ and ↓ in the box.` })} onPointerDown={scrub}>{field.label}{mark}</span>
       <span className="flex flex-col min-w-0">
         <span className="flex items-center gap-1 h-6">
           <input className={cx(INPUT, "mono w-full", bad && "bad")} inputMode="decimal" value={text} data-param={field.key} aria-label={field.label} aria-invalid={bad || undefined}
@@ -168,12 +172,58 @@ function PickField({ studio, param, armed, items, empty, prompt, onArm, onClear,
 
 const PLANE_SEG = "seg [&>button]:h-6 [&>button]:min-h-0 [&>button]:px-2 [&>button]:text-sm";
 
-function Field({ studio, field, params }: { studio: PartStudio; field: ParamField; params: JsonObject }) {
+/** Fields that need a control of their own, by `<feature type>:<key>`. */
+const OWN_CONTROLS: { [typeKey: string]: (p: { studio: PartStudio; params: JsonObject }) => JSX.Element } = {
+  "sm-table:table": BendRowsField,
+};
+/** An enum this long, or with groups, is a list with a filter box and captions (ui/FilterList.tsx). */
+const LONG_LIST = 12;
+
+/** What drives a field from a configuration: the input and the value it has in the configuration in view. */
+export interface ConfigMark { input: string; value: string; option: string }
+/**
+ * The fields of feature `featureId` that a configuration input's table drives, with the input, its option in view
+ * and the value (`suppressed` for a suppression column).  Pure: static/tests/cad-fields.test.js checks it.
+ */
+export function configMarks(inputs: readonly ConfigInput[], featureId: string, choice: { [input: string]: string | boolean | number }): Map<string, ConfigMark> {
+  const out = new Map<string, ConfigMark>();
+  for (const input of inputs) {
+    if (input.kind === "number") continue;
+    const now = choice[input.id];
+    const option = input.kind === "checkbox" ? (now === true ? "true" : "false") : String(now ?? "");
+    const optionName = input.kind === "checkbox" ? (now === true ? "on" : "off") : (input.options && input.options[option]?.name) || option;
+    for (const c of columnsOf(input)) {
+      const col = c as { target: string; feature?: string; key?: string };
+      if (col.feature !== featureId) continue;
+      const v = input.values && input.values[option] ? input.values[option][c.id] : undefined;
+      if (v === undefined || v === null) continue;
+      const key = col.target === "param" ? col.key! : col.target === "suppress" ? "suppressed" : null;
+      if (key) out.set(key, { input: input.name, option: optionName, value: String(v) });
+    }
+  }
+  return out;
+}
+function MarkOf({ m }: { m: ConfigMark | undefined }) {
+  if (!m) return null;
+  return <span className="pill info ml-1 align-middle" data-configured={m.input} {...tipHandlers({ title: `Set by ${m.input}`, hint: `The configuration input ${m.input} drives this field: ${m.value} in ${m.option}, the configuration in view. Its table is in the Configurations panel.` })}>{m.input}</span>;
+}
+
+function Field({ studio, field, params, mark }: { studio: PartStudio; field: ParamField; params: JsonObject; mark?: ConfigMark }) {
   const armed = useStudio(studio, (s) => s.editing?.field === field.key);
+  const featureType = useStudio(studio, (s) => s.editing?.draft.featureType);
   const features = useStudio(studio, (s) => s.features);
   const bodies = useStudio(studio, (s) => s.bodies);
   const draftId = useStudio(studio, (s) => s.editing?.draft.id);
-  if (field.kind === "number") return <NumberField studio={studio} field={field} params={params} />;
+  if (field.kind === "number") return <NumberField studio={studio} field={field} params={params} mark={<MarkOf m={mark} />} />;
+  const Own = OWN_CONTROLS[`${featureType}:${field.key}`];
+  if (Own) {
+    return (
+      <div className="flex flex-col gap-0.5 min-w-0" data-field={field.key}>
+        <span className="text-ink-2 truncate leading-5" {...(field.hint ? tipHandlers({ title: field.label, hint: field.hint }) : {})}>{field.label}<MarkOf m={mark} /></span>
+        <Own studio={studio} params={params} />
+      </div>
+    );
+  }
   const value = params[field.key];
   const set = (v: JsonObject[string]) => studio.setDraft({ params: { [field.key]: v } });
   const arm = (on?: boolean) => studio.setField((on ?? !armed) ? field.key : null);
@@ -185,7 +235,7 @@ function Field({ studio, field, params }: { studio: PartStudio; field: ParamFiel
     return (
       <label className={cx(GRID_ROW, "cursor-pointer")} data-field={field.key} {...tip}>
         <span />
-        <span className="flex items-center gap-1.5 h-6 min-w-0"><input type="checkbox" className="m-0" checked={!!value} data-param={field.key} aria-label={field.label} onChange={(ev) => set(ev.target.checked)} /><span className="truncate">{field.label}</span></span>
+        <span className="flex items-center gap-1.5 h-6 min-w-0"><input type="checkbox" className="m-0" checked={!!value} data-param={field.key} aria-label={field.label} onChange={(ev) => set(ev.target.checked)} /><span className="truncate">{field.label}</span><MarkOf m={mark} /></span>
       </label>
     );
   }
@@ -193,7 +243,9 @@ function Field({ studio, field, params }: { studio: PartStudio; field: ParamFiel
   switch (field.kind) {
     case "text": control = <input className={cx(INPUT, "w-full")} value={String(value ?? "")} data-param={field.key} aria-label={field.label} onChange={(ev) => set(ev.target.value)} />; break;
     case "enum":
-      control = field.options.length <= 4
+      control = field.options.length > LONG_LIST || field.options.some((o) => o.group)
+        ? <FilterSelect className={cx(INPUT, "w-full")} value={String(value ?? "")} data={{ param: field.key }} label={field.label} onChange={(v) => set(v)} options={field.options} />
+        : field.options.length <= 4
         ? <span className={cx(PLANE_SEG, "max-w-full justify-self-start self-start")} data-param={field.key}>{field.options.map((o) => <button key={o.value} type="button" className={cx(value === o.value && "on")} aria-pressed={value === o.value} onClick={() => set(o.value)}>{o.label}</button>)}</span>
         : <Select className={cx(INPUT, "w-full")} value={String(value ?? "")} data={{ param: field.key }} label={field.label} onChange={(v) => set(v)} options={field.options.map((o) => ({ value: o.value, label: o.label }))} />;
       break;
@@ -298,7 +350,7 @@ function Field({ studio, field, params }: { studio: PartStudio; field: ParamFiel
     || field.kind === "bodies" || field.kind === "profile" || (field.kind === "refs" && !field.single);
   return (
     <label className={wide ? "flex flex-col gap-0.5 min-w-0" : GRID_ROW} data-field={field.key} onClick={(ev) => { if (field.kind !== "text") ev.preventDefault(); }}>
-      <span className={wide ? "text-ink-2 truncate leading-5" : GRID_LABEL} {...tip}>{field.label}</span>
+      <span className={wide ? "text-ink-2 truncate leading-5" : GRID_LABEL} {...tip}>{field.label}<MarkOf m={mark} /></span>
       {control}
     </label>
   );
@@ -363,11 +415,25 @@ export function FailureCallout({ studio, featureId, editing }: { studio: PartStu
   );
 }
 
+let configTick = 0;
+const subscribeConfig = (fn: () => void): (() => void) => subscribeViewConfiguration(() => { configTick++; fn(); });
+const NO_MARKS = new Map<string, ConfigMark>();
+function marksFor(studio: PartStudio, featureId: string | undefined): Map<string, ConfigMark> {
+  const doc = studio.doc;
+  if (!doc || !featureId) return NO_MARKS;
+  const inputs = configInputsOf(doc);
+  return inputs.length ? configMarks(inputs, featureId, viewChoice(studio)) : NO_MARKS;
+}
+
 export function FeatureDialog({ studio }: { studio: PartStudio }) {
   const editing = useStudio(studio, (s) => s.editing);
   const report = useStudio(studio, (s) => (s.editing ? s.reports[s.editing.draft.id] : undefined));
   const later = useStudio(studio, (s) => (s.editing && !s.editing.isNew ? s.features.findIndex((f) => f.id === s.editing!.draft.id) < s.rollback - 1 : false));
   const body = useRef<HTMLDivElement>(null);
+  // the configuration in view: which fields an input's table drives (marked, and saying which input)
+  useSyncExternalStore(subscribeConfig, () => configTick);
+  useStudio(studio, (s) => s.features);   // a new list on every change of the document
+  const marks = marksFor(studio, editing?.draft.id);
   // a new sketch that waits for its plane has the sketch's own form (SketchDialog.tsx)
   if (!editing || awaitsPlane({ editing })) return null;
   const def = featureDef(editing.draft.featureType);
@@ -379,7 +445,7 @@ export function FeatureDialog({ studio }: { studio: PartStudio }) {
   const box = (g: (typeof groups)[number]) => (
     <PaneBox key={g.id} title={g.title} attrs={{ "data-box": g.id }}
       check={g.toggle ? { key: g.toggle.key, on: !!params[g.toggle.key], set: (on) => studio.setDraft({ params: { [g.toggle!.key]: on } }), hint: g.toggle.hint } : undefined}>
-      {g.fields.map((f) => <Field key={f.key} studio={studio} field={f} params={params} />)}
+      {g.fields.map((f) => <Field key={f.key} studio={studio} field={f} params={params} mark={marks.get(f.key)} />)}
     </PaneBox>
   );
   const main = groups.filter((g) => !g.advanced), more = groups.filter((g) => g.advanced);
@@ -392,7 +458,10 @@ export function FeatureDialog({ studio }: { studio: PartStudio }) {
         // Esc puts the listening field down first, then cancels
         if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); if (editing.field) studio.setField(null); else studio.cancelFeature(); }
       }}
-      top={failed && !waiting ? <FailureCallout studio={studio} featureId={editing.draft.id} editing /> : null}
+      top={(failed && !waiting) || marks.get("suppressed") ? <>
+        {failed && !waiting ? <FailureCallout studio={studio} featureId={editing.draft.id} editing /> : null}
+        {marks.get("suppressed") ? <div className="callout m-0 text-sm" data-configured-suppressed={marks.get("suppressed")!.input}>{marks.get("suppressed")!.value === "true" ? "Suppressed" : "Not suppressed"} in {marks.get("suppressed")!.option}, by the configuration input {marks.get("suppressed")!.input}.</div> : null}
+      </> : null}
       footNote={editing.field ? <span data-listening={editing.field}>Listening</span> : null}
       extra={later ? (
         <button type="button" className={cx("btn sm ghost flex-none h-6 min-h-0 px-1.5 text-xs", editing.final && "on")} aria-pressed={!!editing.final} data-final {...tipHandlers({ title: "Final", hint: "Show the finished model, with every later feature built, instead of the model as far as this feature." })} onClick={() => studio.setFinal(!editing.final)}>Final</button>

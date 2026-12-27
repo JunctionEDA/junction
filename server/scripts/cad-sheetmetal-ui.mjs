@@ -287,7 +287,7 @@ try {
   check('the cut list counts the members, the gusset and the cap', qty === 5 && rows.some((r) => r.qty === 2), rows.map((r) => r.text).join(' | '));
   const [csv] = await Promise.all([page.waitForEvent('download'), page.click('[data-panel="frame-cut-list"] [data-cut-csv]')]);
   const csvText = fs.readFileSync(await csv.path(), 'utf8');
-  check('the cut list downloads as CSV', /^Item,Qty,Description/.test(csvText) && csvText.trim().split('\n').length === rows.length + 1, csv.suggestedFilename());
+  check('the cut list downloads as CSV, with a line of totals', /^Item,Qty,Description/.test(csvText) && csvText.trim().split('\n').length === rows.length + 2 && /^Total,/.test(csvText.trim().split('\n').pop()), csv.suggestedFilename());
   await page.click('.v3-views [data-view=fit]').catch(() => {});
   await page.waitForTimeout(400);
   await shot(page, 'frames-model');

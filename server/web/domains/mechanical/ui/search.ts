@@ -46,6 +46,8 @@ export const KEYWORDS: { [id: string]: string } = {
   "f:board-reference": "pcb circuit electronics",
   "f:board-cutout": "pcb cutout connector hole",
   "f:board-standoffs": "pcb posts mounting bosses",
+  "f:sm-jog": "joggle step offset z-bend sheet metal",
+  "f:sm-table": "bend table radius k-factor k factor rip override sheet metal bends",
   variable: "parameter expression #name equation value design table",
   "sketch-line": "segment polyline",
   "sketch-rectangle": "corner box square",
