@@ -3,7 +3,7 @@
 // (every mate that has a place for one), and the values it leaves free, which can be typed or animated.
 // Nothing is in the document until Accept; the model shows the draft solved.  The frame is the part studio's
 // Properties form (mechanical/ui/DialogShell.tsx): icon, name and type at the head, KiCad's label | value grid in
-// boxes, Cancel at the foot's left edge and Accept at its right; it floats over the assembly's viewport.
+// boxes, Cancel at the foot's left edge and Accept at its right; it is the Properties pane at the top of the right dock (AssemblyView.tsx).
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { cx } from "../../../shared/util";
 import { Select } from "../../../shared/components/Select";
@@ -72,7 +72,7 @@ export function MateDialog({ assembly }: { assembly: AssemblyEditor }) {
   const offsetSet = offsets.some((f) => !!d.params[f.key]);
   const failed = ready && info && (info.state === "conflict" || info.state === "error");
   return (
-    <DialogShell className="cad-dialog" floating iconId={`m:${d.mateType}`} icon={def?.icon} name={d.name} type={def ? `${def.title} mate` : "Mate"} onName={(name) => assembly.setMateDraft({ name })}
+    <DialogShell className="cad-dialog" iconId={`m:${d.mateType}`} icon={def?.icon} name={d.name} type={def ? `${def.title} mate` : "Mate"} onName={(name) => assembly.setMateDraft({ name })}
       attrs={{ "data-mate-dialog": d.mateType }} onAccept={() => assembly.acceptMate()} onCancel={() => assembly.cancelMate()} acceptAttrs={{ "data-accept": true }} cancelAttrs={{ "data-cancel": true }}
       acceptTip={{ title: "Accept", shortcut: "Enter", hint: "Keep the mate as it is solved.", why: ready ? null : "Choose both connectors first" }} cancelTip={{ title: "Cancel", shortcut: "Esc", hint: "Close and change nothing." }}
       top={failed ? <p className="callout err m-0 text-sm" role="alert" data-mate-error>{info!.message}</p> : null}>

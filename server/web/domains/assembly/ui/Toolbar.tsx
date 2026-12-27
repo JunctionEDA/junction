@@ -1,14 +1,13 @@
 // Toolbar.tsx — the assembly's three toolbars, KiCad's, drawn as the part studio's are (mechanical ui/Bar.tsx;
 // ui/commands.ts barSections says what goes on each, from the registries):
 //
-//   top    Undo Redo │ Zoom to fit Hide │ Named position Render                        Search tools… S  (Cancel Accept)
+//   top    Undo Redo │ Zoom to fit Hide │ Named position Render                        Search tools… S
 //   left   Bill of materials Interference Mass properties Measure Section view │ Animate Exploded view │ History
 //   right  Insert │ the ten mates │ Mate connector Group Fix │ Relations ▸ │ Pattern ▸
 //
 // 30 px square buttons with their CadIcon; a family is KiCad's group button (corner triangle, press-and-hold); a
 // bar too small for its tools hides the tail behind the overflow chevron.  The left bar keeps the panel rail's
 // hooks (data-rail, data-rail-tool).
-import { cx } from "../../../shared/util";
 import { Bar, BAR_CHECK, BAR_CROSS, BAR_SEARCH, CadIcon, VariantsContext, hideTip, tipHandlers } from "../../mechanical/api-ui";
 import type { AssemblyEditor } from "./assembly";
 import { barSections, lastUsed, rememberUsed } from "./commands";
@@ -27,7 +26,6 @@ function useMode(a: AssemblyEditor): string {
 }
 
 function Tail({ assembly }: { assembly: AssemblyEditor }) {
-  const mating = useAssembly(assembly, (s) => !!s.mating);
   return (
     <>
       <div className="flex flex-none items-center px-1.5" data-fixed>
@@ -37,14 +35,6 @@ function Tail({ assembly }: { assembly: AssemblyEditor }) {
           <CadIcon id="ui:search" size={16} fallback={SEARCH} /><span className="flex-1 text-left truncate">Search tools…</span><span className="kbd">S</span>
         </button>
       </div>
-      {mating ? (
-        <div className="flex flex-none items-center gap-1.5 pl-1.5 pr-1.5 border-l border-line my-1" data-group="confirm" data-fixed>
-          <button type="button" className="btn sm ghost h-6 min-h-0 px-2 text-sm" aria-label="Cancel" data-tool="Cancel" {...tipHandlers({ title: "Cancel", shortcut: "Esc", hint: "Close the mate and change nothing." })} onClick={() => { hideTip(); assembly.cancelMate(); assembly.viewport.canvas.focus(); }}>Cancel</button>
-          <button type="button" className={cx("btn sm primary h-6 min-h-0 px-2.5 text-sm gap-1")} aria-label="Accept" data-tool="Accept" {...tipHandlers({ title: "Accept", shortcut: "Enter", hint: "Keep the mate." })} onClick={() => { hideTip(); assembly.acceptMate(); assembly.viewport.canvas.focus(); }}>
-            <span className="flex"><CadIcon id="ui:accept" size={16} fallback={CHECK} /></span>Accept
-          </button>
-        </div>
-      ) : null}
     </>
   );
 }

@@ -56,6 +56,8 @@ export function UnitsControl({ studio }: { studio: PartStudio }) {
   const u = useStudio(studio, (s) => s.units);
   const canEdit = useStudio(studio, (s) => s.canEdit);
   const [open, setOpen] = useState(false);
+  // where the popover hangs: fixed above the cell, since the status bar clips what overflows it
+  const [at, setAt] = useState<{ right: number; bottom: number } | null>(null);
   useEffect(() => {
     if (!open) return;
     const away = () => setOpen(false);
@@ -68,11 +70,11 @@ export function UnitsControl({ studio }: { studio: PartStudio }) {
   return (
     <div className={cx(CELL, "relative px-0")} onPointerDown={(ev) => ev.stopPropagation()}>
       <button type="button" className={cx("appearance-none m-0 border-0 bg-transparent h-full px-2.5 flex items-center gap-1 mono text-xs text-ink-2 cursor-default hover:bg-paper hover:text-ink", open && "bg-paper text-ink")} aria-haspopup="dialog" aria-expanded={open} aria-label={`Units: ${u.length}, ${u.angle}, ${u.places} decimal places. Change`} data-units={`${u.length} ${u.angle} ${u.places}`}
-        {...tipHandlers({ title: "Units", hint: "The length unit, the angle unit and the decimal places this document is worked in. Any field also takes a unit typed with the number: 1 in, 25.4 mm." })} onClick={() => setOpen(!open)}>
+        {...tipHandlers({ title: "Units", hint: "The length unit, the angle unit and the decimal places this document is worked in. Any field also takes a unit typed with the number: 1 in, 25.4 mm." })} onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); setAt({ right: Math.max(4, window.innerWidth - r.right), bottom: window.innerHeight - r.top + 4 }); setOpen(!open); }}>
         <span data-units-length>{u.length}</span><span className="text-ink-3">·</span><span data-units-angle>{u.angle}</span><span className="text-ink-3">·</span><span data-units-places>{example}</span>
       </button>
       {open ? (
-        <div className="cad-units absolute right-0 bottom-full mb-1 z-[50] w-72 p-2.5 flex flex-col gap-2 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="dialog" aria-label="Units of this document">
+        <div style={at ? { right: at.right, bottom: at.bottom } : undefined} className="cad-units fixed z-[50] w-72 p-2.5 flex flex-col gap-2 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="dialog" aria-label="Units of this document">
           <div className="font-semibold">Units of this document</div>
           <label className="flex items-center gap-2"><span className="w-16 text-ink-2">Length</span>
             <span className="seg">{LENGTH_UNITS.map((x) => <button key={x.id} type="button" className={cx(u.length === x.id && "on")} disabled={!canEdit} title={x.title} data-unit-length={x.id} onClick={() => studio.setUnits({ length: x.id })}>{x.id}</button>)}</span>

@@ -161,10 +161,14 @@ function slotsOf<T>(list: T[], menuOf: (x: T) => string | undefined, entry: (x: 
   return slots.map((s) => (s.menu !== null && s.entries.length === 1 ? { ...s, menu: null, family: s.menu } : s));
 }
 
-/** The parts of the sketch toolbar, by the tools' `order`: draw, modify, constrain, dimension. */
+/**
+ * The parts of the sketch toolbar, by the tools' `order`: draw, dimension, modify, constrain.  Dimension comes
+ * right after the drawing tools (as Smart Dimension does in other CAD) so a short window, whose bar hides its tail
+ * behind the chevron, keeps it.
+ */
 const SKETCH_PARTS: { id: string; title: string; from: number; to: number }[] = [
-  { id: "sketch-draw", title: "Draw", from: 1, to: 100 }, { id: "sketch-modify", title: "Modify", from: 100, to: 200 },
-  { id: "sketch-constrain", title: "Constrain", from: 200, to: 300 }, { id: "sketch-dimension", title: "Dimension", from: 300, to: 900 },
+  { id: "sketch-draw", title: "Draw", from: 1, to: 100 }, { id: "sketch-dimension", title: "Dimension", from: 300, to: 900 },
+  { id: "sketch-modify", title: "Modify", from: 100, to: 200 }, { id: "sketch-constrain", title: "Constrain", from: 200, to: 300 },
 ];
 /**
  * The specialist sections, each one button and a caret on the bar, as Onshape groups them: the face runs the

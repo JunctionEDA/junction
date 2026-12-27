@@ -137,6 +137,9 @@ export function AssemblyView({ assembly, canvasHost }: { assembly: AssemblyEdito
   const panels = useAssembly(assembly, (s) => s.panels);
   const form = useAssembly(assembly, (s) => s.form);
   const { right, bottom } = useSlots(assembly, panels);
+  const mating = useAssembly(assembly, (s) => !!s.mating);
+  // a mate's form is the Properties pane at the top of the right dock, as a feature's is in the part studio: never over the model
+  const properties: DockSlot = { id: "properties", title: "Properties", shown: mating, weight: 2, body: <MateDialog assembly={assembly} /> };
   return (
     <div className="cad-root grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto_auto] text-ink" data-doc-kind="assembly"
       onKeyDown={(ev) => { const t = ev.target as HTMLElement; if (t === assembly.viewport.canvas || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable) return; assembly.handleKey(ev.nativeEvent); }}>
@@ -146,7 +149,6 @@ export function AssemblyView({ assembly, canvasHost }: { assembly: AssemblyEdito
         <CadDock side="left" k="assembly" width={264} slots={[{ id: "tree", title: "Instances", shown: true, bare: true, body: <div className="flex flex-col flex-1 min-h-0 bg-bench"><InstanceList assembly={assembly} /><MateList assembly={assembly} /></div> }]} />
         <div className="flex flex-col flex-1 min-w-0 min-h-0">
           <div ref={stage} className="cad-stage relative flex-1 min-w-0 min-h-0 overflow-hidden">
-            <MateDialog assembly={assembly} />
             <InsertDialog assembly={assembly} />
             {form ? <FormDialog key={form.title} assembly={assembly} form={form} /> : null}
             <ExplodeBar assembly={assembly} />
@@ -155,7 +157,7 @@ export function AssemblyView({ assembly, canvasHost }: { assembly: AssemblyEdito
           </div>
           <CadDock side="bottom" k="assembly" slots={bottom} />
         </div>
-        <CadDock side="right" k="assembly" width={300} slots={right} />
+        <CadDock side="right" k="assembly" width={300} slots={[properties, ...right]} />
         <RightToolbar assembly={assembly} />
       </div>
       <AssemblyMsgPanel assembly={assembly} />

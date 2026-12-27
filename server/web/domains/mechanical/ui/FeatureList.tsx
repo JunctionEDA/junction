@@ -418,6 +418,8 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   const selectedRows = selected.filter((id) => features.some((f) => f.id === id) || folders.has(id));
   return (
     <div ref={list} className="cad-features flex flex-col text-sm min-h-full bg-paper" role="listbox" aria-label="Features" aria-multiselectable="true"
+      // dragenter is taken too: a row entered last, with no dragover after it, would otherwise end the drag with no drop
+      onDragEnter={(ev) => { if (dragIds.current) ev.preventDefault(); }}
       onDragOver={(ev) => { if (dragIds.current) { ev.preventDefault(); const d = dropAt(ev.clientY); if (!drop || d.before !== drop.before || d.into !== drop.into) setDrop(d); } }}
       onDrop={(ev) => {
         ev.preventDefault();

@@ -1,5 +1,14 @@
 [
   {
+    "id": "2026-12-27",
+    "date": "2026-12-27",
+    "items": [
+      { "title": "Mechanical CAD looks and works like the board editor", "summary": "Part studios and assemblies now use the board editor's frame: a File to Help menu bar, KiCad's three toolbars with new icons for every CAD tool, docked panes you can resize, close and bring back from View > Panels, a Properties pane that holds the feature or mate being edited (Cancel on the left, Accept on the right) or what is selected, KiCad's message panel and status bar, and the 3D viewer's background. Ctrl+K searches every menu command, S searches tools, and a whole other word for a tool (boss, bevel) finds the everyday tool first." },
+      { "title": "Boards and their mechanical designs sit together", "summary": "A part studio or assembly that uses a board sits in that board's tab group. Right-click a part to show it in the board, or choose View > Mechanical in the board editor to find the CAD that uses it." },
+      { "title": "Feature list and viewport polish", "summary": "Dragging several selected features moves them all. The view cube is flat, has Home and back/forward camera steps (Alt+Left/Right), and orbiting turns about the point under the pointer. Hold Alt to see every key on the toolbars." }
+    ]
+  },
+  {
     "id": "2026-12-26",
     "date": "2026-12-26",
     "items": [

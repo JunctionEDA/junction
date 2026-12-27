@@ -172,7 +172,7 @@ test("the tool search: a name's start, a word of it, another word for it, its in
   assert.equal(Q.matchScore("Extrude", "ext"), 0);
   assert.equal(Q.matchScore("Centre rectangle", "rect"), 2, "the start of its second word");
   assert.equal(Q.matchScore("Extrude: remove", "rem"), 2, "a preset's choice is a word of its name");
-  assert.equal(Q.matchScore("Fillet", "round", "round blend radius edge"), 5, "another word for it");
+  assert.equal(Q.matchScore("Fillet", "round", "round blend radius edge"), 0, "another word for it, whole, is as good as its name");
   assert.equal(Q.matchScore("Opening", "cut", "pcb cutout connector hole"), 7, "the start of another word for it");
   assert.equal(Q.matchScore("Centre rectangle", "cr"), 50, "the first letters of its words");
   assert.equal(Q.matchScore("Circular pattern", "cut"), -1, "letters scattered through a name find nothing");

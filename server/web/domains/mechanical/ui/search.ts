@@ -158,10 +158,12 @@ export function matchScore(title: string, q: string, keywords = "", meaning = ""
   const t = title.toLowerCase(), s = q.trim().toLowerCase();
   if (!s) return 0;
   if (t.startsWith(s) || meaning.toLowerCase().split(/\s+/).includes(s)) return 0;
+  // a whole other word for a tool is as good as its name: "boss" finds Extrude before Screw boss, "bevel" Chamfer
+  // before Bevel gear (equal scores keep the registry's order, the everyday tools first)
+  const known = keywords.toLowerCase().split(/\s+/).filter(Boolean);
+  if (known.includes(s)) return 0;
   const word = t.split(/[\s:-]+/).findIndex((w) => w.startsWith(s));
   if (word >= 0) return 1 + word;
-  const known = keywords.toLowerCase().split(/\s+/).filter(Boolean);
-  if (known.includes(s)) return 5;
   if (s.length >= 2 && known.some((w) => w.startsWith(s))) return 7;
   const at = t.indexOf(s);
   if (at >= 0) return 10 + at;
