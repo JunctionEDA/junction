@@ -90,9 +90,9 @@ try {
     'Timing pulley', 'Timing belt', 'V-belt pulley', 'Chain sprocket', 'Roller chain', 'Ratchet and pawl', 'Geneva wheel', 'Plate cam', 'Keyway', 'Stepped shaft', 'D-cut',
     'Retaining ring groove', 'Bearing seat', 'Spline', 'Compression spring', 'Extension spring', 'Torsion spring'];
   check('the toolbar offers all 26 power transmission features', mine.every((t) => titles.includes(t)), mine.filter((t) => !titles.includes(t)).join(', '));
-  const menu = await S(page, () => { const m = Array.from(document.querySelectorAll('.cad-toolbar [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes('Spur gear')); return m ? m.getAttribute('data-menu') : null; });
+  const menu = await S(page, () => { const m = Array.from(document.querySelectorAll('.cad-toolbar [data-group]:not([data-overflowed]) [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes('Spur gear')); return m ? m.getAttribute('data-menu') : null; });
   // library features never take room on the bar (toolbarKeep 0): they are under More, in its Custom features part
-  await page.click(`.cad-toolbar [data-menu="${menu}"]`);
+  await page.click(`.cad-toolbar [data-group]:not([data-overflowed]) [data-menu="${menu}"]`);
   await page.waitForSelector(`.cad-tb-menu[data-menu-of="${menu}"] [data-tool="Spur gear"]`);
   await page.locator(`.cad-tb-menu[data-menu-of="${menu}"] [data-tool="Torsion spring"]`).scrollIntoViewIfNeeded();
   const heads = await S(page, (menu) => document.querySelector(`.cad-tb-menu[data-menu-of="${menu}"]`).textContent, menu);

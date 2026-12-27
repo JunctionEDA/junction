@@ -88,12 +88,12 @@ try {
   check('the toolbar offers every thread and fastener feature', THREADS.every((t) => titles.includes(t)), THREADS.filter((t) => !titles.includes(t)).join(', '));
   check('the toolbar offers every enclosure and hardware feature', HARDWARE.every((t) => titles.includes(t)), HARDWARE.filter((t) => !titles.includes(t)).join(', '));
   const menu = await S(page, () => {
-    const m = Array.from(document.querySelectorAll('.cad-toolbar [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes('Enclosure'));
+    const m = Array.from(document.querySelectorAll('.cad-toolbar [data-group]:not([data-overflowed]) [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes('Enclosure'));
     return m ? m.getAttribute('data-menu') : null;
   });
   // one Custom features drop-down; in a window too narrow for it, a Custom features part of More
   check('they are in the Custom features drop-down (or under More)', menu === 'Custom features' || menu === 'More', String(menu));
-  await page.click(`.cad-toolbar [data-menu="${menu}"]`);
+  await page.click(`.cad-toolbar [data-group]:not([data-overflowed]) [data-menu="${menu}"]`);
   await page.waitForSelector(`.cad-tb-menu[data-menu-of="${menu}"]`);
   const groups = await S(page, (menu) => Array.from(document.querySelectorAll(`.cad-tb-menu[data-menu-of="${menu}"] [role=group]`)).map((g) => Array.from(g.querySelectorAll('[data-tool]')).map((b) => b.getAttribute('data-tool'))), menu);
   check('each family is a group of the drop-down, in order', groups.some((g) => THREADS.every((t, i) => g[i] === t) || THREADS.every((t) => g.includes(t))) && groups.some((g) => HARDWARE.every((t) => g.includes(t))), JSON.stringify(groups).slice(0, 400));

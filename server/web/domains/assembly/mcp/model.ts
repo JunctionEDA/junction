@@ -354,6 +354,8 @@ export interface AssemblyPlan {
   /** what the plan needs written OUTSIDE this assembly: new sub-assembly documents, parts' properties in their part studios */
   created?: PlanCreated[];
   studioChanges?: Map<string, ItemChange[]>;
+  /** the instance (or mate) id each edit's ref names */
+  refs?: ReadonlyMap<string, string>;
 }
 
 /** What an insert places, worked out before planning (the host builds the source and asks the suppliers). */
@@ -926,5 +928,5 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
   // (a part pinned to a point of its part studio's history carries a sequence number there: that one is kept)
   const pinned = instancesOf(work).filter((i) => (i.source as JsonObject).version !== undefined && !pinOf(i.source));
   if (pinned.length && changes.length) { take(pinned.map((i) => ({ id: i.id, kind: "MODIFIED" as const, typeName: "instance", props: [{ path: ["source", "version"], del: true }] }))); notes.push(`${pinned.length} instance${pinned.length === 1 ? "" : "s"} carried a version that was never applied (instances follow their source live): it was removed.`); }
-  return { changes, inverse, done, problems, after: work, notes, ...(created.length ? { created } : {}), ...(studioChanges.size ? { studioChanges } : {}) };
+  return { changes, inverse, done, problems, after: work, notes, refs, ...(created.length ? { created } : {}), ...(studioChanges.size ? { studioChanges } : {}) };
 }

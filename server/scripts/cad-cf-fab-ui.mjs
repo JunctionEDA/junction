@@ -89,12 +89,12 @@ try {
   check('the toolbar offers every Laser & CNC feature', LASER.every((t) => titles.includes(t)), LASER.filter((t) => !titles.includes(t)).join(', '));
   check('the toolbar offers every 3D printing feature', PRINT.every((t) => titles.includes(t)), PRINT.filter((t) => !titles.includes(t)).join(', '));
   const menuOf = (title) => S(page, (title) => {
-    const m = Array.from(document.querySelectorAll('.cad-toolbar [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes(title));
+    const m = Array.from(document.querySelectorAll('.cad-toolbar [data-group]:not([data-overflowed]) [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes(title));
     return m ? m.getAttribute('data-menu') : null;
   }, title);
   const menu = await menuOf('Laser joint');
   check('they are in a drop-down of the toolbar', !!menu, String(menu));
-  await page.click(`.cad-toolbar [data-menu="${menu}"]`);
+  await page.click(`.cad-toolbar [data-group]:not([data-overflowed]) [data-menu="${menu}"]`);
   await page.waitForSelector(`.cad-tb-menu[data-menu-of="${menu}"]`);
   const listed = await S(page, (menu) => {
     const box = document.querySelector(`.cad-tb-menu[data-menu-of="${menu}"]`);
@@ -103,7 +103,8 @@ try {
   check('the drop-down lists all 25, each with its icon', [...LASER, ...PRINT].every((t) => listed.tools.includes(t)) && listed.icons >= 25, `${listed.tools.length} tools, ${listed.icons} icons`);
   // each family is a part of the list under its own heading, Laser & CNC before 3D printing
   const laserAt = listed.groups.findIndex((g) => g.includes('Laser joint')), printAt = listed.groups.findIndex((g) => g.includes('Snap-fit hook'));
-  check('each family is a part of the list of its own, Laser & CNC before 3D printing', laserAt >= 0 && printAt > laserAt && LASER.every((t) => listed.groups[laserAt].includes(t)) && PRINT.every((t) => listed.groups[printAt].includes(t)), `${laserAt}, ${printAt}`);
+  // under More (a bar too short for its tools) the custom features are one section of its list, Laser & CNC first
+  check('each family is a part of the list of its own, Laser & CNC before 3D printing', laserAt >= 0 && (printAt > laserAt || (menu === 'More' && printAt === laserAt && listed.groups[laserAt].indexOf('Laser joint') < listed.groups[laserAt].indexOf('Snap-fit hook'))) && LASER.every((t) => listed.groups[laserAt].includes(t)) && PRINT.every((t) => listed.groups[printAt].includes(t)), `${laserAt}, ${printAt}`);
   await S(page, (menu) => document.querySelector(`.cad-tb-menu[data-menu-of="${menu}"] [data-tool="Dogbone"]`).scrollIntoView({ block: 'start' }), menu);
   await shot(page, 'menu');
   await S(page, (menu) => document.querySelector(`.cad-tb-menu[data-menu-of="${menu}"] [data-tool="Honeycomb pockets"]`).scrollIntoView({ block: 'end' }), menu);
