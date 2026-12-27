@@ -189,6 +189,9 @@ async function newSketch(page, count) {
   if (await page.locator('.cad-sketch-dialog[data-sketch-waiting]').count()) await page.click('.cad-features [data-default-geometry=top]');
   await page.waitForFunction((count) => { const s = window.JunctionPartStudio.getState(); return s.sketch && s.features.length === count && window.JunctionSketch && window.JunctionSketch.getState().ready && window.JunctionSketch.frame; }, count, { timeout: 120000 });
   await page.waitForTimeout(800);   // the camera turns to face the plane
+  // the plane fills the view when it faces you: step back so the corners the steps click are clear of the view cube
+  const c = await page.evaluate(() => { const r = window.JunctionPartStudio.viewport.canvas.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  await page.mouse.move(c.x, c.y); await page.mouse.wheel(0, 500); await page.waitForTimeout(600);
 }
 const finishSketch = async (page, count) => { await page.keyboard.press('Escape'); await tool(page, 'Finish sketch'); await settled(page, count); };
 
@@ -263,7 +266,7 @@ try {
   const studioUrl = alice.url();
   const studioDoc = await S(alice, () => window.JunctionPartStudio.host.doc.docId);
   const bar = await S(alice, () => { const t = document.querySelector('.cad-toolbar'); return { scrolls: t.scrollWidth > t.clientWidth + 1, sections: [...t.querySelectorAll('[data-section]')].map((e) => e.dataset.section).join(' '), more: t.querySelector('[data-menu=More]')?.getAttribute('data-items') || '', search: !!t.querySelector('[data-tool-search]') }; });
-  check('"+" makes a part studio; its toolbar is grouped, fits the window, and ends with More and the tool search', !bar.scrolls && bar.sections === 'edit sketch solid modify combine pattern reference board inspect file' && ['Display', 'Planes', 'Import', 'Export'].every((t) => bar.more.split('|').includes(t)) && bar.search, JSON.stringify(bar));
+  check('"+" makes a part studio; its toolbar is grouped, fits the window, and ends with More and the tool search', !bar.scrolls && bar.sections === 'edit sketch solid modify combine direct pattern surface reference library board inspect file' && ['Display', 'Planes', 'Import', 'Export'].every((t) => bar.more.split('|').includes(t)) && bar.search, JSON.stringify(bar));
   await newSketch(alice, 1);
   await alice.keyboard.press('r');
   await skClick(alice, 0, 0);

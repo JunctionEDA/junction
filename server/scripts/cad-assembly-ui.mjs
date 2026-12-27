@@ -297,7 +297,7 @@ try {
   await menu(alice, "[data-instance='Hinge pin']", 'Unsuppress');
   await settled(alice, 3);
   await alice.click('[data-instance=Lid]');
-  await alice.click("[data-instance='Hinge pin']", { modifiers: ['Control'] });
+  await alice.click("[data-instance='Hinge pin']", { modifiers: ['ControlOrMeta'] });
   await menu(alice, "[data-instance='Hinge pin']", 'New folder');
   await alice.fill("[data-panel=instances] input[aria-label='Name']", 'Moving parts');
   await alice.keyboard.press('Enter');

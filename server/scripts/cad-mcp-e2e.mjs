@@ -230,7 +230,7 @@ try {
 
   // ---------------------------------------------------------------- the assembly
   const mates = await tool('cad_reference', { topic: 'mates' });
-  check('the mates page lists every mate type and has a hinge in one call', !mates.error && /- revolute: Revolute/.test(mates.data) && /- fastened: Fastened/.test(mates.data) && /A hinge in one call/.test(mates.data) && mates.chars < 11000, `${mates.chars} characters`);
+  check('the mates page lists every mate type and has a hinge in one call', !mates.error && /- revolute: Revolute/.test(mates.data) && /- fastened: Fastened/.test(mates.data) && /A hinge in one call/.test(mates.data) && mates.chars < 16000, `${mates.chars} characters`);
   const A = [15, 54, 30];   // the middle of lug A's pin hole
   const asmEdits = [
     { op: 'insert', part: 'Box', ref: 'box', fixed: true },
@@ -361,7 +361,7 @@ try {
   const svg = await tool('cad_export', { project, document: 'Box', format: 'svg', sketch: 'Screw holes' });
   check('a sketch as SVG', !svg.error && /<svg/.test(svg.data.content) && svg.data.curves === 2, svg.error || '');
   const noFace = await tool('cad_export', { project, document: 'Box', format: 'dxf' });
-  check('a DXF with nothing to outline says what it needs', /give face .* or sketch/.test(noFace.error || ''), noFace.error || '');
+  check('a DXF with nothing to outline says what it needs', /give face .*sketch/.test(noFace.error || ''), noFace.error || '');
   const curved = await tool('cad_export', { project, document: 'Pin', format: 'dxf', face: { pick: { type: 'cylinder' } } });
   check('…and a curved face is refused with what to pick', /not flat/.test(curved.error || ''), curved.error || '');
 

@@ -197,7 +197,7 @@ try {
   await alice.keyboard.press('Escape');
   check('… until the selection is cleared', (await alice.locator('.cad-features [data-feature-row][data-cross]').count()) === 0);
   await alice.click(rowOf('Sketch 1'));
-  await alice.click(rowOf('Sketch 2'), { modifiers: ['Control'] });
+  await alice.click(rowOf('Sketch 2'), { modifiers: ['ControlOrMeta'] });
   check('Ctrl selects several rows', (await st()).selected.length === 2);
   await alice.click(rowOf('Sketch 1'));
   await alice.click(rowOf('Extrude 2'), { modifiers: ['Shift'] });
@@ -214,13 +214,13 @@ try {
 
   // several rows dragged as one
   await alice.click(rowOf('Sketch 3'));
-  await alice.click(rowOf('Extrude 3'), { modifiers: ['Control'] });
+  await alice.click(rowOf('Extrude 3'), { modifiers: ['ControlOrMeta'] });
   await dragRow(rowOf('Extrude 3'), rowOf('Sketch 2'));
   check('the selected rows are dragged to another place together', (await st()).order.join() === 'Sketch 1,Extrude 1,Sketch 3,Extrude 3,Sketch 2,Extrude 2', (await st()).order.join());
   await undo();
   check('… as one step', (await st()).order.join() === ALL.join(), (await st()).order.join());
   await alice.click(rowOf('Extrude 1'));
-  await alice.click(rowOf('Sketch 3'), { modifiers: ['Control'] });
+  await alice.click(rowOf('Sketch 3'), { modifiers: ['ControlOrMeta'] });
   await dragRow(rowOf('Sketch 3'), BAR, 0.5);
   check('rows that are not next to each other move too, keeping their order', (await st()).order.join() === 'Sketch 1,Sketch 2,Extrude 2,Extrude 3,Extrude 1,Sketch 3', (await st()).order.join());
   await undo();
@@ -229,7 +229,7 @@ try {
   // ================================================================ folders
   check('with nothing selected the folder button waits', await alice.isDisabled('.cad-features [data-new-folder]'));
   await alice.click(rowOf('Sketch 2'));
-  await alice.click(rowOf('Extrude 2'), { modifiers: ['Control'] });
+  await alice.click(rowOf('Extrude 2'), { modifiers: ['ControlOrMeta'] });
   await alice.click('.cad-features [data-new-folder]');
   await alice.waitForSelector('[data-folder-dialog] [data-folder-name]');
   check('the folder button asks for a name', (await alice.inputValue('[data-folder-dialog] [data-folder-name]')) === 'Folder 1');
