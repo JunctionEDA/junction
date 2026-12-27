@@ -70,7 +70,8 @@ try {
   });
   check('the planes fill about the middle two thirds of the view', Math.max(fill.w, fill.h) > 0.55 && Math.max(fill.w, fill.h) < 0.8 && near(fill.cx, 0.5, 0.05) && near(fill.cy, 0.5, 0.05), JSON.stringify(fill));
   const rest = await outline(alice, 'top');
-  check('a plane has a thin pale blue outline', rest.color === '#a9bcdc' && rest.width <= 2, JSON.stringify(rest));
+  // on KiCad's backdrop (the default viewport, DESIGN.md "Viewport"; viewport/planes.ts PALETTE.kicad) the outline is a deeper blue
+  check('a plane has a thin blue outline, made for KiCad\'s backdrop', rest.color === '#4d679e' && rest.width <= 2, JSON.stringify(rest));
   await shot('planes-default');
 
   // ================================================================ the plane under the pointer
@@ -79,7 +80,7 @@ try {
   await alice.mouse.move(onTop.x, onTop.y, { steps: 3 });
   await alice.waitForTimeout(120);
   const over = await outline(alice, 'top'), others = [await outline(alice, 'front'), await outline(alice, 'right')];
-  check('the plane under the pointer gets an orange outline, a little heavier', over.color === '#f0b97a' && over.width > rest.width, JSON.stringify(over));
+  check('the plane under the pointer gets an orange outline, a little heavier', over.color === '#ffb43a' && over.width > rest.width, JSON.stringify(over));
   check('… and the others stay as they were', others.every((o) => o.color === rest.color && o.width === rest.width), JSON.stringify(others));
   await shot('planes-hover');
 
@@ -331,8 +332,17 @@ try {
     await p.waitForFunction(() => { const s = window.JunctionPartStudio && window.JunctionPartStudio.getState(); return s && s.loaded && s.bodies.length === 1; }, null, { timeout: 90000 });
     await p.mouse.move(5, SIZE.height - 5);
     const dark = await outline(p, 'front');
-    check('dark: the planes have their dark outline', dark.color !== '#a9bcdc', JSON.stringify(dark));
+    // KiCad's backdrop is the same in both themes, and so are the planes drawn on it
+    check('dark: on KiCad\'s backdrop the planes keep the outline made for it', dark.color === rest.color, JSON.stringify(dark));
     await shot('planes-dark', p);
+    // the studio backdrop (a preference) follows the theme: there the planes take the dark theme's outline
+    await p.evaluate(() => { const v = JSON.parse(localStorage.getItem('junction.cad.view') || '{}'); localStorage.setItem('junction.cad.view', JSON.stringify({ ...v, backdrop: 'studio' })); });
+    await p.reload();
+    await p.waitForFunction(() => { const s = window.JunctionPartStudio && window.JunctionPartStudio.getState(); return s && s.loaded && s.bodies.length === 1; }, null, { timeout: 90000 });
+    await p.mouse.move(5, SIZE.height - 5);
+    const studio = await outline(p, 'front');
+    check('dark, studio backdrop: the planes have their dark outline', studio.color === '#5d77a6', JSON.stringify(studio));
+    await shot('planes-dark-studio', p);
     const cb = await cubeBox(p);
     await shot('viewcube-dark', p, { x: cb.x - 16, y: cb.y - 8, width: cb.width + 24, height: cb.height + 24 });
     check('dark: no script errors', p.errors.length === 0, p.errors.join(' | '));

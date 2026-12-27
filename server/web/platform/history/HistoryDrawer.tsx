@@ -10,6 +10,7 @@
 // The host is the domain's editor; this file knows nothing about what a document holds.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "../../shared/components/Select";
+import { previewUrl } from "../documents/thumbnail";
 import * as api from "./api";
 import type { Branch, Branches, DocRef, Entry, MergeConflict, MergePlan, Side, Timeline } from "./api";
 
@@ -69,6 +70,21 @@ function useHistory(projectId: string, signedIn: boolean) {
 function branchUrl(projectId: string, docs: readonly DocRef[] | undefined, path: string): string {
   const twin = docs && docs.find((d) => d.path === path);
   return `/p/${projectId}/edit` + (twin ? `?doc=${twin.docId}` : "");
+}
+
+/**
+ * The document's picture (platform/documents/thumbnail.ts: the doc_previews store, the one the tabs and the project
+ * page show), small on the Current row; the server keeps the latest picture only, so the earlier rows have none.
+ * Nothing is drawn while it loads or when the document has no picture yet.
+ */
+function Picture({ docId, stamp }: { docId: string; stamp?: number }) {
+  const src = previewUrl(docId, stamp);
+  const [seen, setSeen] = useState<{ src: string; ok: boolean } | null>(null);
+  const ok = !!seen && seen.src === src && seen.ok;
+  return (
+    <img className={cx("flex-none h-6 w-auto max-w-12 rounded-xs border border-line bg-canvas", !ok && "hidden")} alt="" draggable={false} decoding="async" src={src} data-history-thumb={docId}
+      onLoad={() => setSeen({ src, ok: true })} onError={() => setSeen({ src, ok: false })} />
+  );
 }
 
 export function HistoryDrawer({ host }: { host: HistoryHost }) {
@@ -181,6 +197,7 @@ export function HistoryDrawer({ host }: { host: HistoryHost }) {
           <div role="listitem" data-history-row="now" aria-current={!host.viewing || undefined}
             className={cx("flex items-center gap-2 px-2 h-8 border-b border-line cursor-default", !host.viewing ? "bg-sel font-semibold" : "hover:bg-sel-soft")} onClick={() => host.view(null)}>
             <span className="w-2 h-2 rounded-full bg-wire flex-none" />Current{head ? <span className="text-ink-3 font-normal ml-auto">edit {head.head}</span> : null}
+            <Picture docId={host.doc.docId} stamp={head ? head.head : undefined} />
           </div>
         ) : null}
         {entries.map((e) => {
