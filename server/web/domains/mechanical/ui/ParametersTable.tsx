@@ -7,24 +7,51 @@ import { useEffect, useMemo, useState } from "react";
 import { cx } from "../../../shared/util";
 import { editParameter, filterRows, parameterRows, setParamNote, storeSolvedSketch, type ParamRow } from "../document/parameters";
 import { formatAngle, formatLength, num } from "../document/units";
-import { addVariable, deleteVariable, freeName, setVariable, usersOf } from "../document/variables";
+import { addVariable, deleteVariable, freeName, setVariable, sketchesFollow, usersOf, type SetVariableOptions } from "../document/variables";
 import { loadSolver } from "../sketch/solver/load";
+import { startedSolver } from "../sketch/solver/solve";
 import { useStudio } from "./hooks";
 import { Sheet } from "./Sheet";
 import { featureDef, type PartStudio } from "./studio";
 
 const STAR = "★", HOLLOW = "☆";
 
+/** The sketches that could not follow a variable, in words; null when all did. */
+function notFollowing(studio: PartStudio, failed: NonNullable<SetVariableOptions["failed"]>): string | null {
+  if (!failed.length) return null;
+  const names = failed.map((f) => studio.getState().features.find((x) => x.id === f.feature)?.name || "A sketch");
+  return `${names.join(", ")} cannot follow: with that value ${names.length === 1 ? "its" : "their"} constraints cannot all hold. ${names.length === 1 ? "It keeps" : "They keep"} the shape ${names.length === 1 ? "it" : "they"} had.`;
+}
+
+/**
+ * Change a variable's name or expression, as one undoable change.  The sketches with a dimension that uses the
+ * variable are solved with its new value in that change, so the solver is started first when there are any
+ * (with none, the change is made at once).  Resolves with what could not follow, or null.
+ */
+export async function changeVariable(studio: PartStudio, id: string, patch: { name?: string; expr?: string }): Promise<string | null> {
+  const solver = startedSolver() || (studio.doc && sketchesFollow(studio.doc) ? await loadSolver().catch(() => null) : null);
+  const doc = studio.doc; if (!doc) return null;
+  const failed: NonNullable<SetVariableOptions["failed"]> = [];
+  const changes = setVariable(doc, id, patch, { solver, failed });
+  if (changes.length) studio.commit(changes);
+  const why = notFollowing(studio, failed);
+  if (why) studio.host.toast(why, 6000);
+  return why;
+}
+
 /** Type into a row's expression; resolves with why it could not be done, or null. */
 export async function applyParameter(studio: PartStudio, key: string, text: string): Promise<string | null> {
-  const doc = studio.doc; if (!doc) return "The part studio has not arrived yet.";
+  if (!studio.doc) return "The part studio has not arrived yet.";
   if (!studio.getState().canEdit) return "You can look at this part studio but not change it.";
-  const r = editParameter(doc, key, text, (t) => featureDef(t)?.schema, studio.getState().units);
+  // a variable's sketches, and a sketch dimension, are solved before they are stored (the document keeps solved coordinates)
+  const needs = key.startsWith("d:") || (key.startsWith("v:") && sketchesFollow(studio.doc));
+  const solver = startedSolver() || (needs ? await loadSolver() : null);
+  const doc = studio.doc; if (!doc) return "The part studio has not arrived yet.";
+  const failed: NonNullable<SetVariableOptions["failed"]> = [];
+  const r = editParameter(doc, key, text, (t) => featureDef(t)?.schema, studio.getState().units, { solver, failed });
   if (!r.ok) return r.error;
-  if ("changes" in r) { if (r.changes.length) studio.commit(r.changes); return null; }
-  // a sketch dimension: the document stores solved coordinates, so the sketch is solved with the new value first
-  const solver = await loadSolver();
-  const solved = solver.solve(r.solve.data);
+  if ("changes" in r) { if (r.changes.length) studio.commit(r.changes); return notFollowing(studio, failed); }
+  const solved = (solver || await loadSolver()).solve(r.solve.data);
   if (!solved.ok) return solved.conflicting.length ? "That value conflicts with the sketch's other constraints." : "The sketch cannot be solved with that value.";
   const now = studio.doc; if (!now) return null;
   const changes = storeSolvedSketch(now, r.solve.featureId, solved.data);
@@ -93,7 +120,7 @@ export function ParametersTable({ studio }: { studio: PartStudio }) {
                 <button type="button" className={cx("appearance-none border-0 bg-transparent m-0 p-0 w-5 text-base leading-none cursor-pointer", r.favourite ? "text-[var(--mark)]" : "text-ink-3 hover:text-ink")} aria-pressed={r.favourite} aria-label={r.favourite ? "Remove the star" : "Star this parameter"} disabled={!canEdit} data-param-star onClick={() => commitNote(r.key, { favourite: !r.favourite })}>{r.favourite ? STAR : HOLLOW}</button>
                 <span className="w-44 min-w-0" role="cell">
                   {r.kind === "variable"
-                    ? <Cell value={r.label} mono disabled={!canEdit} attr={{ "data-param-name": r.label, "aria-label": "Variable name" }} onCommit={(name) => { const id = r.key.slice(2); const c = setVariable(studio.doc!, id, { name }); if (c.length) studio.commit(c); }} />
+                    ? <Cell value={r.label} mono disabled={!canEdit} attr={{ "data-param-name": r.label, "aria-label": "Variable name" }} onCommit={(name) => { void changeVariable(studio, r.key.slice(2), { name }); }} />
                     : <span className="block truncate px-1.5 text-ink-2" title={r.label}>{r.label}</span>}
                 </span>
                 <span className="flex-[2] min-w-0" role="cell">

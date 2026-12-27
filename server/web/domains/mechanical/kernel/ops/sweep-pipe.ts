@@ -18,9 +18,13 @@ export function sweepRegion(ctx: EvalContext, spine: Shape, r: SketchRegion, cor
   const named = new ShapeIndex<string>(k);
   const sideNames = (history: any) => { for (const e of r.edges) for (const side of k.list(history.Generated(e.edge))) if (!named.has(side)) named.add(side, `${id}:side:${e.entity}`); };
 
-  // smooth paths: one pipe of the whole face
+  // a closed path is swept from where the profile stands, wherever its curves happen to start
+  spine = startNear(ctx, spine, k.centre(r.face, "face"));
+
+  // smooth paths: one pipe of the whole face.  Not for a path with a sharp corner: MakePipe may "succeed" there
+  // with the profile not turned at the corner, so the legs past it are flat sheets with no volume.
   let pipe: any = null;
-  try {
+  if (!hasCorner(ctx, spine)) try {
     pipe = ctx.tmp(new oc.BRepOffsetAPI_MakePipe(oc.TopoDS.Wire(spine), r.face));
     pipe.Build(ctx.tmp(new oc.Message_ProgressRange()));
   } catch (e) { pipe = null; }
@@ -69,6 +73,91 @@ export function sweepRegion(ctx: EvalContext, spine: Shape, r: SketchRegion, cor
     current = k.boolean("cut", { shape: current.shape, faces: k.namedFaces(current.shape, current.names, id) }, { shape: tool, faces: toolFaces }, id, ctx.own);
   }
   return current;
+}
+
+/** Whether a path turns sharply where two of its curves join (the joint of a closed path too). */
+export function hasCorner(ctx: EvalContext, spine: Shape): boolean {
+  const oc = ctx.oc as any, k = ctx.k;
+  // every end of every edge: where it is, and which way the edge leaves it
+  const ends: { edge: number; p: Vec3; away: Vec3 }[] = [];
+  k.sub(spine, "edge").forEach((e, edge) => {
+    const ad = ctx.tmp(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(e)));
+    [ad.FirstParameter(), ad.LastParameter()].forEach((u, which) => {
+      const p = ctx.tmp(new oc.gp_Pnt(0, 0, 0)), v = ctx.tmp(new oc.gp_Vec(0, 0, 0));
+      ad.D1(u, p, v);
+      const t = k.xyz(v), n = (length(t) || 1) * (which ? -1 : 1);
+      ends.push({ edge, p: k.xyz(p), away: [t[0] / n, t[1] / n, t[2] / n] });
+    });
+  });
+  // at a smooth joint the two edges leave in opposite directions
+  for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) {
+    const a = ends[i], b = ends[j];
+    if (length(sub(a.p, b.p)) > 1e-6) continue;
+    if (a.edge === b.edge && length(a.away) < 0.5) continue;
+    if (a.away[0] * b.away[0] + a.away[1] * b.away[1] + a.away[2] * b.away[2] > -Math.cos(1e-3)) return true;
+  }
+  return false;
+}
+
+/**
+ * A closed path as a wire that starts (and ends) at its point nearest `at`: the curve that point is on is cut
+ * in two there.  An open path, or a closed one that already starts there, comes back as it is.
+ */
+export function startNear(ctx: EvalContext, spine: Shape, at: Vec3): Shape {
+  const oc = ctx.oc as any, k = ctx.k;
+  const edges = k.sub(spine, "edge");
+  if (!edges.length) return spine;
+  const ads = edges.map((e) => ctx.tmp(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(e))));
+  const pt = (ad: any, u: number): Vec3 => { const q = ad.Value(u); const out = k.xyz(q); q.delete(); return out; };
+  const [first, last] = pathEnds(ctx, spine);
+  if (length(sub(first, last)) > 1e-6) return spine;
+  // the nearest point: a coarse walk along every curve, then a search between its neighbours
+  let best = { i: 0, u: 0, d: Infinity };
+  ads.forEach((ad, i) => {
+    const a = ad.FirstParameter(), b = ad.LastParameter(), N = 64;
+    const dist = (u: number) => length(sub(pt(ad, u), at));
+    let u0 = a, d0 = Infinity;
+    for (let j = 0; j <= N; j++) { const u = a + ((b - a) * j) / N, d = dist(u); if (d < d0) { d0 = d; u0 = u; } }
+    let lo = Math.max(a, u0 - (b - a) / N), hi = Math.min(b, u0 + (b - a) / N);
+    for (let j = 0; j < 60; j++) { const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3; if (dist(m1) < dist(m2)) hi = m2; else lo = m1; }
+    const u = (lo + hi) / 2, d = dist(u);
+    if (d < best.d - 1e-9) best = { i, u, d };
+  });
+  const ad = ads[best.i], a = ad.FirstParameter(), b = ad.LastParameter();
+  const q = pt(ad, best.u);
+  const atEnd = length(sub(q, pt(ad, a))) < 1e-6 || length(sub(q, pt(ad, b))) < 1e-6;
+  if (atEnd && length(sub(q, first)) < 1e-6) return spine;
+  let cut: Shape[] = [];
+  if (!atEnd) {
+    // the two halves of the curve, on the curve itself (put back where the edge is, if it was moved)
+    const type = ad.GetType(), T = oc.GeomAbs_CurveType;
+    if (type === T.GeomAbs_Line) {
+      cut = [[q, pt(ad, b)], [pt(ad, a), q]].map(([m, n]) => ctx.own(ctx.tmp(new oc.BRepBuilderAPI_MakeEdge(ctx.tmp(k.pnt(m)), ctx.tmp(k.pnt(n)))).Edge()));
+    } else {
+      try {
+        const curve = ctx.tmp(ctx.tmp(ad.Curve()).Curve()), trsf = ctx.tmp(ad.Trsf());
+        cut = [[best.u, b], [a, best.u]].map(([m, n]) => {
+          const e = ctx.tmp(ctx.tmp(new oc.BRepBuilderAPI_MakeEdge(curve, m, n)).Edge());
+          return ctx.own(ctx.tmp(new oc.BRepBuilderAPI_Transform(e, trsf, true)).Shape());
+        });
+      } catch (x) { return spine; }
+    }
+  }
+  // from the cut, round the loop: each curve starts where the one before ended
+  const rest = edges.filter((_, i) => atEnd || i !== best.i).map((e) => { const d = ctx.tmp(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(e))); return { e, ends: [pt(d, d.FirstParameter()), pt(d, d.LastParameter())] as [Vec3, Vec3] }; });
+  const order: Shape[] = cut.length ? [cut[0]] : [];
+  let tip: Vec3 = cut.length ? pt(ad, b) : q;
+  while (rest.length) {
+    const j = rest.findIndex((x) => length(sub(x.ends[0], tip)) < 1e-5 || length(sub(x.ends[1], tip)) < 1e-5);
+    if (j < 0) return spine;
+    const x = rest.splice(j, 1)[0];
+    order.push(x.e);
+    tip = length(sub(x.ends[0], tip)) < 1e-5 ? x.ends[1] : x.ends[0];
+  }
+  if (cut.length) order.push(cut[1]);
+  const mw = ctx.tmp(new oc.BRepBuilderAPI_MakeWire());
+  for (const e of order) { mw.Add(oc.TopoDS.Edge(e)); if (!mw.IsDone()) return spine; }
+  return ctx.own(mw.Wire());
 }
 
 function pathEnds(ctx: EvalContext, spine: Shape): [Vec3, Vec3] {

@@ -26,6 +26,15 @@ export function placeMass(instance: string, name: string, body: BodyMass, transf
   return { instance, name, volume: body.volume, mass: body.mass, centre: apply(transform, body.centre) };
 }
 
+/**
+ * What the panel's numbers depend on, as one string: it measures again when this changes.  The selection, and of
+ * every instance whether it is there (suppressed), what it shows (a Replace keeps the id) and WHERE IT STANDS: a
+ * part that was dragged, or a named position gone to, moves the centre of mass.
+ */
+export function massKey(selection: readonly string[], instances: readonly { id: string; suppressed?: boolean; source?: { kind?: string; docId?: string; body?: string }; transform?: readonly number[] }[], building: unknown): string {
+  return selection.join(" ") + "|" + instances.map((i) => `${i.id}${i.suppressed ? "s" : ""}:${i.source ? `${i.source.kind}/${i.source.docId}/${i.source.body || ""}` : ""}:${Array.isArray(i.transform) ? i.transform.map((v) => Math.round(v * 1e6) / 1e6).join(",") : ""}`).join(" ") + "|" + String(building);
+}
+
 export function totalMass(rows: readonly MassRow[]): MassTotal {
   let volume = 0, mass = 0, unweighed = 0;
   for (const r of rows) { volume += r.volume; if (r.mass === null) unweighed++; else mass += r.mass; }

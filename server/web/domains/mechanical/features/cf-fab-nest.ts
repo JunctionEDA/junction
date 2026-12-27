@@ -13,11 +13,11 @@ import type { Frame, PlaneRef } from "../core/geometry";
 import type { Body, EvalContext } from "../kernel/types";
 import { scoped } from "../kernel/ops/combine";
 import { at, box, frameAt, moved, place, plateOf, positive, type Plate } from "../kernel/ops/cf-fab";
-import { LASER } from "./_cf-fab";
+import { LASER, originFields, placedFrame } from "./_cf-fab";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export interface NestParams { [key: string]: any; bodies: string[]; plane: PlaneRef; sheetLength: number; sheetWidth: number; spacing: number; margin: number; grain: boolean; move: boolean; sheets: boolean }
+export interface NestParams { [key: string]: any; originX: number; originY: number; bodies: string[]; plane: PlaneRef; sheetLength: number; sheetWidth: number; spacing: number; margin: number; grain: boolean; move: boolean; sheets: boolean }
 
 export interface Placed { index: number; sheet: number; x: number; y: number; turned: boolean }
 
@@ -70,10 +70,11 @@ export default defineFeature<NestParams>({
   hint: "Lay flat parts out on sheets for cutting, with spacing and grain lock",
   keywords: "auto layout nest nesting sheet flat pattern laser cnc cut list arrange pack plywood grain",
   ...LASER, toolbarOrder: 30,
-  defaults: () => ({ bodies: [], plane: { kind: "plane", plane: "top" }, sheetLength: 600, sheetWidth: 300, spacing: 3, margin: 5, grain: false, move: false, sheets: true }),
+  defaults: () => ({ bodies: [], plane: { kind: "plane", plane: "top" }, originX: 0, originY: 0, sheetLength: 600, sheetWidth: 300, spacing: 3, margin: 5, grain: false, move: false, sheets: true }),
   schema: [
     { key: "bodies", label: "Parts", kind: "bodies", hint: "Leave empty for every body." },
     { key: "plane", label: "Layout plane", kind: "plane", hint: "The parts are laid on this plane, the first sheet's corner at its origin." },
+    ...originFields,
     { key: "sheetLength", label: "Sheet length", kind: "number", unit: "mm", min: 1, step: 10 },
     { key: "sheetWidth", label: "Sheet width", kind: "number", unit: "mm", min: 1, step: 10 },
     { key: "spacing", label: "Spacing", kind: "number", unit: "mm", min: 0, step: 0.5, hint: "Between two parts." },
@@ -91,7 +92,7 @@ export default defineFeature<NestParams>({
     const parts = scoped(ctx, p.bodies);
     if (!parts.length) throw ctx.fail("There is no part to lay out.");
     if (parts.length > 300) throw ctx.fail("That is too many parts at once (at most 300).");
-    const base = ctx.frameOf(p.plane);
+    const base = placedFrame(ctx, p.plane, p);
     const flat: { body: Body; plate: Plate }[] = parts.map((body) => ({ body, plate: plateOf(ctx, body) }));
     const where = packRows(flat.map((f) => ({ w: f.plate.size[0], h: f.plate.size[1] })), L, W, gap, margin, !p.grain);
     const lost = where.findIndex((w) => !w);

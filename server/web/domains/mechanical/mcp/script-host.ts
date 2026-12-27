@@ -96,7 +96,7 @@ async function described(source: unknown): Promise<{ source: string; manifest: S
 
 async function guide(): Promise<McpReply> {
   return { result: { guide: PROMPTS.guide, api: { file: "feature-api.d.ts", text: API_DTS }, examples: EXEMPLARS.map((e) => ({ name: e.id, source: e.source })),
-    how: "Write a script, check it with cad_script_validate, run it on a part studio with cad_script_run until the report and the picture are right (try the parameter values most likely to break it), then save it with cad_script_write. cad_script_run with add: true also puts the feature into the part studio." } };
+    how: "Write a script, check it with cad_script_validate, run it on a part studio with cad_script_run until the report and the picture are right (try the parameter values most likely to break it), then save it with cad_script_write. cad_script_write with add_to also puts the feature into a part studio; cad_edit_features { op: \"set\", feature, params } changes its parameters afterwards." } };
 }
 
 async function list(req: McpRequest): Promise<McpReply> {

@@ -23,6 +23,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <vector>
 
 #include <kicommon.h>
@@ -34,6 +36,8 @@
 #include <wx/string.h>
 
 class PROJECT;
+class wxMenu;
+class wxWindow;
 
 
 /**
@@ -159,5 +163,30 @@ KICOMMON_API std::map<std::string, nlohmann::json>& QuoteCache();
 
 /// "vendor:vendor_id" of a result, or empty.
 KICOMMON_API std::string Key( const nlohmann::json& aResult );
+
+/**
+ * Show in Search: the part sources this person turned off ("kicad" for KiCad's own libraries, "lcsc", "mouser",
+ * "digikey", "farnell"), kept on the server (GET/PUT /api/parts/sources) so the web choosers follow the same choice.
+ * Empty until FetchHiddenSources has answered.
+ */
+KICOMMON_API const std::set<std::string>& HiddenSources();
+
+/// Ask the server which sources are off, in the background; aChanged runs on the main thread when that differs
+/// from what was known.
+KICOMMON_API void FetchHiddenSources( const wxString& aServerUrl, const wxString& aToken,
+                                      std::function<void()> aChanged );
+
+/// The Vendors group's name: the vendors searched, as "Vendors (LCSC, DigiKey)".
+KICOMMON_API wxString VendorsGroupName();
+
+/// Append the "Show in Search" submenu (a check item per source) to a chooser's context menu.
+KICOMMON_API void AppendShowInSearch( wxMenu& aMenu );
+
+/**
+ * The person picked aId from the menu AppendShowInSearch built: turn that source on or off on the server.
+ * aChanged runs on the main thread once the server has it; a refusal (the last vendor) is shown over aParent.
+ */
+KICOMMON_API void PickShowInSearch( int aId, wxWindow* aParent, const wxString& aServerUrl, const wxString& aToken,
+                                    std::function<void()> aChanged );
 
 } // namespace COLLAB_VENDOR_PARTS

@@ -289,10 +289,19 @@ test("the simulator's copy for this ngspice: line ends only (POLY and unknown mo
   const poly = "E1 1 0 POLY(1)\n+ 2 0 0 3\n.model LASER D(Is=1e-22 Iave=160m)"; assert.strictEqual(W.forWasmNgspice(poly), poly);
 });
 
+test("plotting from an operating point: a transient for time-varying sources, else a DC sweep up to the source", () => {
+  assert.deepStrictEqual(L.plotCommandForOp("V1 /in 0 DC 1\nR1 /in /out 1k\n.op\n.end").command, ".dc V1 0 1 10m");
+  assert.strictEqual(L.plotCommandForOp("V1 in 0 SIN( 0 1 1k )\nV2 b 0 DC 3\n.end").command, ".tran 5u 5m");
+  assert.strictEqual(L.plotCommandForOp("V1 in 0 PULSE( 0 5 1u 1n 1n 0.5m 1m )\n.end").command, ".tran 10u 10m");
+  assert.strictEqual(L.plotCommandForOp("I1 a 0 2m\n.end").command, ".dc I1 0 2m 20u");
+  assert.strictEqual(L.plotCommandForOp("V1 a 0 0\n.end").command, ".dc V1 0 1 10m");
+  assert.strictEqual(L.plotCommandForOp(".subckt X a b\nV9 a b SIN(0 1 1)\n.ends\nR1 a 0 1k\n.end").command, ".tran 1u 1m");
+});
+
 // ---------------------------------------------------------------- through ngspice
 const ENGINE = path.join(__dirname, "..", "dist", "pyodide", "ngspice.mjs");
 let sp = null;
-async function simulate(file, extra, pre) {
+async function simulate(file, extra, pre, edit) {
   // a fatal error ends ngspice (as it ends the desktop's libngspice): the next case gets a new one
   if (sp.dead) sp = await M.SPICE.open(pathToFileURL(ENGINE).href);
   const dir = path.dirname(file); const { out, msgs } = exportFile(file);
@@ -300,7 +309,7 @@ async function simulate(file, extra, pre) {
     const b = BL.builtinLibrary(m[1]); if (b !== null) { sp.write(m[1], W.forWasmNgspice(b)); continue; }
     const f = path.join(dir, m[1]); if (fs.existsSync(f)) sp.write("/" + m[1], W.forWasmNgspice(fs.readFileSync(f, "utf8")));
   }
-  let net = W.forWasmNgspice(out).replace(/^\.include "(?!\/)/gm, '.include "/'); if (extra) net = net.replace(/^\.end$/m, extra + "\n.end");
+  let net = W.forWasmNgspice(out).replace(/^\.include "(?!\/)/gm, '.include "/'); if (extra) net = net.replace(/^\.end$/m, extra + "\n.end"); if (edit) net = edit(net);
   sp.write("/t.cir", net);
   await sp.exec(["destroy all", "remcirc"]);
   const r = await sp.exec([...pre, "setseed 1", "source /t.cir", "run", "linearize"]);
@@ -339,6 +348,18 @@ if (fs.existsSync(ENGINE)) {
       assert.ok(r.plot, r.r.err.join("\n") + "\n" + r.net);
       // TestTranPoint / TestACPoint: within MAX_DEFAULT_REL_ERROR (2e-2) of the reference, absolutely
       for (const [x, sigs] of points) for (const [s, want] of Object.entries(sigs)) { const got = at(r.plot, x, s); assert.ok(Math.abs(got - want) <= 2e-2 + Math.abs(want) * 0.02, `${s} at ${x}: ${got}, KiCad's QA expects ${want}`); }
+    });
+  }
+  {
+    const file = path.join(QA, "potentiometers", "potentiometers.kicad_sch");
+    if (fs.existsSync(file)) test("ngspice: plotting qa potentiometers' operating point sweeps its source and ends at the operating point", async () => {
+      const { command } = L.plotCommandForOp(exportFile(file).out);
+      assert.ok(/^\.dc /.test(command), command);
+      // the simulator runs the new tab's command in place of the schematic's .op (circuitFor)
+      const r = await simulate(file, command, ["set ngbehavior=ps"], (net) => net.replace(/^\.op\s*$/m, ""));
+      assert.ok(r.plot && /^dc/i.test(r.plot.plotname), (r.plot ? r.plot.plotname : "no plot") + " | " + r.r.err.join("\n"));
+      const n = r.plot.vectors[0].re.length; assert.ok(n > 50, `${n} points`);
+      for (const [s, want] of Object.entries({ "V(/out1)": 0.5, "V(/out2)": 0.7, "V(/out3)": 0.9 })) { const got = at(r.plot, r.plot.vectors[0].re[n - 1], s); assert.ok(Math.abs(got - want) < 2e-2, `${s} at the sweep's end: ${got}, the operating point is ${want}`); }
     });
   }
   if (haveDemos) {

@@ -9,9 +9,10 @@
 // Struts are square (fast to build and to slice) or round.
 //
 // Bounded: the struts along the axes are cut in one boolean and each of the four families of diagonals in one
-// more, and a lattice of more than 150 struts along the axes or 64 diagonals is refused with a sentence rather
+// more, and a lattice of more than 150 struts along the axes or 128 diagonals is refused with a sentence rather
 // than left to run for minutes (the default, 27 struts in a 30 mm cube, takes about half a second; diagonals are
-// several times slower per strut, because four of them cross in one point).  A true gyroid (a triply periodic
+// several times slower per strut, because four of them cross in one point: about 0.15 s each, so the 92 of the
+// default cell in a 40 × 40 × 20 block take some 15 s).  A true gyroid (a triply periodic
 // surface) is not offered: the kernel would have to carry thousands of spline faces for what a slicer's infill
 // does better.
 // Names: the part's faces keep theirs; struts are `<id>:x<j>.<k>:…`, `:y…`, `:z…`, `:dpp<i>.<j>.<k>:…` (and `dpn`, `dnp`, `dnn`).  Pieces of
@@ -28,7 +29,7 @@ import { PRINT } from "./_cf-fab";
 
 export interface LatticeParams { [key: string]: any; bodies: string[]; kind: "cubic" | "diagonal" | "both"; cell: number; strut: number; section: "square" | "round"; skin: number }
 
-const MAX_STRAIGHT = 150, MAX_SLANTED = 64;
+const MAX_STRAIGHT = 150, MAX_SLANTED = 128;
 
 export default defineFeature<LatticeParams>({
   type: "cf-fab-lattice",
@@ -100,7 +101,7 @@ export default defineFeature<LatticeParams>({
     const slantedCount = slanted.reduce((a, f) => a + f.length, 0);
     if (!straight.length && !slantedCount) throw ctx.fail("The part is smaller than one cell. Use a smaller cell.");
     if (straight.length > MAX_STRAIGHT) throw ctx.fail(`That lattice would have ${straight.length} struts along the axes (at most ${MAX_STRAIGHT}). Use a larger cell.`);
-    if (slantedCount > MAX_SLANTED) throw ctx.fail(`That lattice would have ${slantedCount} diagonal struts (at most ${MAX_SLANTED}). Use a larger cell.`);
+    if (slantedCount > MAX_SLANTED) throw ctx.fail(`That lattice would have ${slantedCount} diagonal struts (at most ${MAX_SLANTED}). Use a larger cell${cell * 1.5 > Math.min(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) ? "" : ` (${Math.ceil(cell * 1.5)} mm or so)`}.`);
     const bar = (b: Bar): NamedResult => {
       const f = frameAt(b.from, Math.abs(b.dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], b.dir);
       return p.section === "round" ? cylinder(ctx, f, [0, 0], h, 0, b.len, `${id}:${b.key}`) : box(ctx, f, [-h, -h, 0], [h, h, b.len], `${id}:${b.key}`);

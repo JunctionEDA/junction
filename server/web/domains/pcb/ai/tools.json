@@ -325,7 +325,7 @@
   },
   {
     "name": "find_parts",
-    "description": "Find parts that are not on the design yet. Searches KiCad's official libraries by name (symbols, or footprints with kind \"footprint\") and, for symbols, the part vendors (LCSC/JLCPCB, and Mouser and DigiKey when keys are set) by description or part number. With `library`, lists what that KiCad library holds, filtered by the query. With `recent: true`, lists the vendor parts the person placed lately (newest first, in the web editor or the desktop app), the same list the choosers show under Vendors while the search box is empty. Returns library ids written Library:Name, which add_symbol and the Footprint field take as they are, and vendor parts as {vendor, id} with their stock, unit_price and currency (the smallest price break), price_breaks [{qty, price}] and price_text, the same price and stock the Choose Symbol vendor rows show.",
+    "description": "Find parts that are not on the design yet. Searches KiCad's official libraries by name (symbols, or footprints with kind \"footprint\") and, for symbols, the part vendors (LCSC/JLCPCB, and Mouser and DigiKey when keys are set) by description or part number. With `library`, lists what that KiCad library holds, filtered by the query. The vendor search asks only the vendors the person keeps in part search (search_sources in the answer; vendor names one anyway), and show_in_search changes that choice. With `recent: true`, lists the vendor parts the person placed lately (newest first, in the web editor or the desktop app), the same list the choosers show under Vendors while the search box is empty. Returns library ids written Library:Name, which add_symbol and the Footprint field take as they are, and vendor parts as {vendor, id} with their stock, unit_price and currency (the smallest price break), price_breaks [{qty, price}] and price_text, the same price and stock the Choose Symbol vendor rows show.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -346,11 +346,23 @@
         },
         "vendor": {
           "type": "string",
-          "description": "Limit the vendor search to one of lcsc, mouser, digikey, or \"none\" to skip vendors."
+          "description": "Limit the vendor search to one of lcsc, mouser, digikey, farnell (asked even when the person turned it off in part search), or \"none\" to skip vendors."
         },
         "recent": {
           "type": "boolean",
           "description": "List the person's recently used vendor parts instead of searching (no query needed)."
+        },
+        "show_in_search": {
+          "type": "object",
+          "description": "Change which sources the person's part search shows (the choosers' right-click > Show in Search, web and desktop, and the Vendor Parts dialog's All vendors): {kicad?, lcsc?, mouser?, digikey?, farnell?} each true to show or false to leave out; kicad is KiCad's own libraries in the symbol and footprint choosers (project libraries always show). Only when the person asks for it. At least one vendor stays on. The answer's search_sources says what is shown now; no query needed.",
+          "properties": {
+            "kicad": { "type": "boolean" },
+            "lcsc": { "type": "boolean" },
+            "mouser": { "type": "boolean" },
+            "digikey": { "type": "boolean" },
+            "farnell": { "type": "boolean" }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

@@ -1,6 +1,7 @@
 // hole.ts — the Hole feature: simple, counterbored or countersunk holes, through or to a depth, at the points
-// of a sketch.  A hole goes at every point of the sketch that is on no curve, and at the centre of every circle,
-// drilling into the material from the sketch's plane (against its normal: a sketch on a face drills into the
+// of a sketch.  A hole goes at every point of the sketch that no curve is built on (a spline's through-points, an
+// ellipse's centre, the corners of text are not such points), and at the centre of every circle that is not a
+// construction circle, drilling into the material from the sketch's plane (against its normal: a sketch on a face drills into the
 // body).  Standard metric sizes come from a table (kernel/ops/holes.ts): clearance holes for a bolt (close,
 // normal, loose fit) or the tap drill for a thread.
 //
@@ -14,6 +15,7 @@ import { holeTool, METRIC, standardHole, type HoleFit, type HoleKind, type HoleS
 import { reachPast } from "../kernel/ops/shapes";
 import { scoped } from "../kernel/ops/combine";
 import { pointOf } from "../sketch/format";
+import { pointsOf } from "../sketch/refs";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -70,12 +72,11 @@ export default defineFeature<HoleParams>({
     if (!p.points || !p.points.sketch) throw ctx.fail("Pick a sketch whose points place the holes.");
     const sketch = ctx.sketch(p.points.sketch);
     const data = sketch.data;
-    // loose points and circle centres
+    // loose points and circle centres: a point any other curve is built on (a line's ends, an arc's centre and
+    // ends, a spline's through-points and handles, a Bézier's poles, an ellipse's or conic's points, the corners
+    // of text or an image) is part of that curve, not a place for a hole
     const used = new Set<string>();
-    for (const e of Object.values(data.entities)) {
-      if (e.type === "line") { used.add(e.a); used.add(e.b); }
-      else if (e.type === "arc") { used.add(e.center); used.add(e.start); used.add(e.end); }
-    }
+    for (const e of Object.values(data.entities)) if (e.type !== "point" && e.type !== "circle") for (const pid of pointsOf(e)) used.add(pid);
     const at: string[] = [];
     for (const [eid, e] of Object.entries(data.entities).sort(([a], [b]) => (a < b ? -1 : 1))) {
       if (e.type === "point" && !used.has(eid) && !Object.values(data.entities).some((c) => c.type === "circle" && c.center === eid && c.construction)) {

@@ -5,7 +5,7 @@ import type { GeomRef } from "../core/geometry";
 import type { EvalContext } from "../kernel/types";
 import { commit } from "../kernel/ops/sheetmetal";
 import { modifyJoint } from "../kernel/ops/sheetmetal-ops";
-import { bendFields, bendPicks, kOf, radiusOf, SM_SECTION } from "./_sm";
+import { bendFields, bendPicks, kOf, radiusOf, SM_SECTION, bodiesOnLargest } from "./_sm";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -28,7 +28,8 @@ export default defineFeature<ModifyJointParams>({
 
   evaluate(ctx: EvalContext, p: ModifyJointParams) {
     let { model: m, bends } = bendPicks(ctx, p.bends);
-    for (const b of bends) m = modifyJoint(ctx.k, m, b.id, p.jointType === "rip" ? { type: "rip", close: p.close !== false } : { type: "bend", radius: radiusOf(m, p), k: kOf(m, p) }, ctx.own);
+    // (a rip that leaves two parts: the larger keeps the part there was, as Rip does)
+    for (const b of bends) m = bodiesOnLargest(ctx, m, modifyJoint(ctx.k, m, b.id, p.jointType === "rip" ? { type: "rip", close: p.close !== false } : { type: "bend", radius: radiusOf(m, p), k: kOf(m, p) }, ctx.own));
     commit(ctx, m);
   },
 });

@@ -9,6 +9,7 @@
 // The part is a definition (kernel/ops/sheetmetal.ts), from which the body and the flat pattern both come.
 import { defineFeature } from "../core/feature";
 import { cross, normalize, sub, toWorld, type GeomRef, type Vec2, type Vec3 } from "../core/geometry";
+import { ShapeIndex } from "../kernel/occ";
 import type { EvalContext, Shape } from "../kernel/types";
 import { commit, mframe, minv, mpt, placements, poly2, sideAt, storeOf, wallOf, xform, type Mat, type SMModel } from "../kernel/ops/sheetmetal";
 import { addWall, joinBend, newModel, ripTrim, touching } from "../kernel/ops/sheetmetal-ops";
@@ -178,10 +179,13 @@ export default defineFeature<SMModelParams>({
       if (!wallOfFace.size) throw ctx.fail("Every face is excluded: nothing is left to convert.");
       // the part's edges between two walls, longest first, so the bends go where they matter most
       const joints: { a: string; b: string; p: [Vec3, Vec3]; rip: boolean; len: number }[] = [];
+      // the faces on each edge, found once (by the edges' hashes) rather than by looking through every face for every edge
+      const facesOn = new ShapeIndex<string[]>(k);
+      for (const f of body.topo.faces) for (const x of k.sub(f.shape, "edge")) { const on = facesOn.get(x); if (!on) facesOn.add(x, [f.name]); else if (!on.includes(f.name)) on.push(f.name); }
       for (const e of body.topo.edges) {
-        const faces = body.topo.faces.filter((f) => k.sub(f.shape, "edge").some((x) => x.IsSame(e.shape)));
+        const faces = facesOn.get(e.shape) || [];
         if (faces.length !== 2) continue;
-        const a = wallOfFace.get(faces[0].name), b = wallOfFace.get(faces[1].name);
+        const a = wallOfFace.get(faces[0]), b = wallOfFace.get(faces[1]);
         if (!a || !b) continue;
         const vs = k.sub(e.shape, "vertex");
         if (vs.length !== 2) continue;

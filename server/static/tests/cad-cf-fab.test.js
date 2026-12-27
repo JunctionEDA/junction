@@ -233,6 +233,11 @@ test("auto layout: parts laid flat in rows on a sheet, copied or moved, turned u
   allOk(moved.r);
   assert.deepEqual(moved.all.map((b) => b.id), ["flat", "wall"]);
   assert.deepEqual(moved.box("wall"), [5, 68, 0, 65, 118, 4]);
+  // the sheet laid out beside the model instead of over it
+  const beside = await run([...corner(), cf("n", "cf-fab-nest", { originX: 300, originY: -100 })]);
+  allOk(beside.r);
+  assert.deepEqual(beside.box("n:flat"), [305, -95, 0, 405, -35, 4]);
+  assert.deepEqual(beside.box("n:wall"), [408, -95, 0, 458, -35, 4]);
   const turned = await run([...corner(), cf("n", "cf-fab-nest", { sheetLength: 70, sheetWidth: 200 })]);
   allOk(turned.r);
   assert.deepEqual(turned.box("n:flat"), [5, 5, 0, 65, 105, 4]);
@@ -266,6 +271,11 @@ test("box generator: panels that fill the walls exactly once, open, closed or wi
   allOk(lift.r);
   assert.deepEqual(lift.box("b:lid"), [-50, -30, 40, 50, 30, 43]);
   assert.deepEqual(lift.box("b:lid-key"), [-46.7, -26.7, 37, 46.7, 26.7, 40]);
+  const moved = await run([cf("b", "cf-fab-box", { originX: 200, originY: 100 })]);
+  allOk(moved.r);
+  assert.deepEqual(moved.box("b:front"), [150, 70, 0, 250, 73, 40]);
+  assert.deepEqual(moved.box("b:left"), [150, 70, 0, 153, 130, 40]);
+  near(ids.reduce((a, id) => a + moved.vol(id), 0), 100 * 60 * 40 - 94 * 54 * 37, 1e-9);
   failed((await run([cf("b", "cf-fab-box", { width: 8 })])).r, "b", /too small/);
 });
 
@@ -279,6 +289,11 @@ test("press-fit test comb: slots a step apart around the nominal thickness", asy
   allOk(five.r);
   // widths 5.8, 5.9, 6, 6.1, 6.2
   near(five.vol("c"), (90 * 22 - 18 - 2.25 - 30 * 12) * 6, 1e-9);
+  // moved along its plane, away from the origin (and from a model that is there): the same comb
+  const away = await run([cf("c", "cf-fab-fit-comb", { originX: 200, originY: -50 })]);
+  allOk(away.r);
+  assert.deepEqual(away.box("c"), [157.5, -50, 0, 242.5, -32, 3]);
+  near(away.vol("c"), vol("c"), 1e-9);
   failed((await run([cf("c", "cf-fab-fit-comb", { thickness: 1, step: 0.5, count: 7 })])).r, "c", /no width/);
 });
 
@@ -327,6 +342,15 @@ test("dowel and biscuit holes: the same holes in both boards across the joint fa
   near(b.vol("rail"), 100 * 100 * 18 - seg * 4, 1e-7);
   near(b.vol("stile"), 18 * 140 * 60 - seg * 4, 1e-7);
   failed((await run([...butt(), cf("d", "cf-fab-dowel", { face: railEnd, kind: "biscuit" })])).r, "d", /fewer or smaller biscuits/);
+  // a #0 slot is 2·√(50² − 42²) = 54.26 mm long and wants 3 mm of board at each end: 60.26 mm of joint.  A joint
+  // exactly that long takes it; one of 60 mm does not, and is told the length to a tenth (not "need 60; this one is 60")
+  const need = 2 * Math.sqrt(2500 - 42 * 42) + 6;
+  const exact = await run([...butt(need), cf("d", "cf-fab-dowel", { face: railEnd, kind: "biscuit", count: 1, biscuit: "0" })]);
+  allOk(exact.r);
+  const seg0 = 2500 * Math.acos(42 / 50) - 42 * Math.sqrt(2500 - 42 * 42);
+  near(exact.vol("rail"), 100 * need * 18 - seg0 * 4, 1e-7);
+  failed((await run([...butt(60), cf("d", "cf-fab-dowel", { face: railEnd, kind: "biscuit", count: 1, biscuit: "0" })])).r, "d", /^1 #0 biscuit needs 60\.3 mm of joint; this one is 60 mm\. Use a smaller biscuit\.$/);
+  failed((await run([...butt(100), cf("d", "cf-fab-dowel", { face: railEnd, kind: "biscuit", count: 2, biscuit: "0" })])).r, "d", /^2 #0 biscuits need 120\.5 mm of joint; this one is 100 mm\. Use fewer or smaller biscuits\.$/);
   failed((await run([...butt(), cf("d", "cf-fab-dowel", { face: railEnd, diameter: 17 })])).r, "d", /too thick/);
 });
 
@@ -455,6 +479,11 @@ test("print-in-place hinge: two leaves that interleave and never touch, on cone 
   const seven = await run([cf("h", "cf-fab-pip-hinge", { length: 70, knuckles: 7, barrel: 10, thickness: 4, gap: 0.3, clearance: 0.2, plane: front })]);
   allOk(seven.r);
   near(seven.common("h:a", "h:b"), 0, 1e-9);
+  const off = await run([cf("h", "cf-fab-pip-hinge", { originX: 100, originY: 50 })]);
+  allOk(off.r);
+  assert.deepEqual([0, 3].map((i) => off.box("h:a")[i]), [80, 120]);
+  near(off.box("h:b")[1], 50 - 24.4, 1e-9); near(off.box("h:a")[4], 50 + 24.4, 1e-3);
+  near(off.vol("h:a"), vol("h:a"), 1e-9);
   failed((await run([cf("h", "cf-fab-pip-hinge", { knuckles: 4 })])).r, "h", /odd/);
   failed((await run([cf("h", "cf-fab-pip-hinge", { knuckles: 15 })])).r, "h", /too short/);
 });
@@ -571,7 +600,14 @@ test("lattice infill: struts through every node, trimmed by the part or inside a
   allOk(diag.r);
   assert.ok(diag.vol("blk") > 1500 && diag.vol("blk") < 9000 && diag.all.length === 1, `diagonal lattice of ${diag.vol("blk")}`);
   failed((await run([...cube, cf("l", "cf-fab-lattice", { cell: 3, strut: 0.5 })])).r, "l", /at most 150/);
-  failed((await run([...cube, cf("l", "cf-fab-lattice", { kind: "both", cell: 9, strut: 1 })])).r, "l", /diagonal struts \(at most 64\)/);
+  failed((await run([...cube, cf("l", "cf-fab-lattice", { kind: "both", cell: 9, strut: 1 })])).r, "l", /148 diagonal struts \(at most 128\)\. Use a larger cell \(14 mm or so\)/);
+  // the defaults on a small flat block: 15 struts along the axes and 92 diagonals, within the bound
+  const flat = await run([sketch("s1", rect(0, 0, 40, 40, "p")), extrude("blk", "s1", { depth: 20 }), cf("l", "cf-fab-lattice", { kind: "both" })]);
+  allOk(flat.r);
+  assert.ok(flat.valid("blk") && flat.all.length === 1);
+  // the cubic struts alone are 1536 mm³ (nine 20 long, six 40 long, 2 × 2, less where they cross); the diagonals bring it to a quarter of the block
+  near(flat.vol("blk"), 8105.5258, 1e-5);
+  assert.deepEqual(flat.box("blk"), [0, 0, 0, 40, 40, 20]);
   failed((await run([...cube, cf("l", "cf-fab-lattice", { strut: 7 })])).r, "l", /too thick/);
   failed((await run([...corner(), cf("l", "cf-fab-lattice")])).r, "l", /Pick the part/);
 });

@@ -28,7 +28,7 @@ import { askConfirm } from "../../shared/components/msgbox";
 import { dispatch, useApp, type DocEntry } from "../../shared/store";
 import { cx } from "../../shared/util";
 import { Menu, toast, type MenuAt, type MenuEntry } from "../home/ui";
-import { createElement, creatables, deleteElement, duplicateElement, importFiles, moveElement, newFolder, pickFiles, renameElement, type IncomingFile } from "./actions";
+import { createElement, creatables, deleteElement, duplicateElement, importFiles, moveElement, newFolder, pickFiles, renameElement, TRASH_NOTE, type IncomingFile } from "./actions";
 import { askName } from "./askname";
 import { ensureShellDoc } from "./api";
 import { FOLDER_ICON, HOME_ICON, elementOfTab, foldersOf, moveTabChanges, nameProblem, pcbViewOf, type ProjectElement } from "./elements";
@@ -40,7 +40,6 @@ import { refreshProject, setHandles, shellDocOf, useProjectShell } from "./usesh
 
 type El = ProjectElement<DocEntry>;
 const TINT: Record<ElementTint, string> = { wire: "text-wire", teal: "text-teal", copper: "text-copper", warn: "text-warn" };
-const TINT_BAR: Record<ElementTint, string> = { wire: "var(--wire)", teal: "var(--teal)", copper: "var(--copper)", warn: "var(--warn)" };
 
 export function Glyph({ svg, size = 15, className }: { svg: string; size?: number; className?: string }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className={cx("flex-none fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round]", className)} strokeWidth={1.7} dangerouslySetInnerHTML={{ __html: svg }} />;
@@ -248,8 +247,8 @@ export function DocTabs() {
   const startRename = (e: El) => { if (canEdit && e.managed) setRenaming(e.key); };
   const rename = (e: El, name: string) => { setRenaming(null); if (name.trim() && name.trim() !== e.name) void run(() => renameElement(ctx, e, name)); };
   const remove = async (e: El) => {
-    const what = e.pcb ? `“${e.name}”, its schematic, board, libraries and their history are` : `“${e.name}” and its history are`;
-    if (!(await askConfirm(`Delete ${e.name}?`, `${what} deleted for everyone in this project.`, { ok: "Delete", danger: true }))) return;
+    const what = e.pcb ? `“${e.name}”, its schematic, board and libraries go` : `“${e.name}” goes`;
+    if (!(await askConfirm(`Delete ${e.name}?`, `${what} to the project's trash, for everyone in this project. ${TRASH_NOTE}`, { ok: "Delete", danger: true }))) return;
     deleteElement(ctx, e);
   };
   const makeFolder = async (then?: (path: string) => void) => {
@@ -373,7 +372,7 @@ export function DocTabs() {
         {marker(e.key) ? <i className="absolute left-0 top-0.5 bottom-0.5 w-0.5 -ml-px bg-blue z-10" data-tab-drop /> : null}
         <div role="tab" aria-selected={on} tabIndex={0} data-el-tab={e.key} data-doc-tab={e.key} data-doc-type={e.type} data-tab-name={e.name} title={e.pcb ? (e.pcb.dir ? `${e.title} · ${e.pcb.dir}` : `${e.title} · the project's KiCad files`) : `${e.title} · ${e.doc!.path}`}
           className={cx("flex flex-none items-center gap-1.5 pl-2.5 pr-2.5 border-r border-line cursor-default touch-none", !expanded && "max-w-56", on ? "bg-paper text-ink" : "text-ink-2 hover:bg-paper hover:text-ink", drag && drag.key === e.key && "opacity-50")}
-          style={on ? { boxShadow: `inset 0 2px 0 ${e.tint ? TINT_BAR[e.tint] : "var(--blue)"}` } : undefined}
+          style={on ? { boxShadow: "inset 0 2px 0 var(--blue)" } : undefined}
           onClick={() => {
             unhover();
             if (suppressClick.current || on) return;
@@ -459,7 +458,7 @@ export function DocTabs() {
       {notice ? <span className="flex flex-none items-center px-3 text-ink-2 truncate max-w-[40%]" role="status" data-docs-notice>{notice}</span> : null}
       {thumb && !menu && !renaming && !adding && !manager && !drag ? (
         <div className="fixed z-[55] p-1 rounded-md border border-line bg-panel shadow-panel pointer-events-none" data-doc-thumb={thumb.docId} style={{ left: Math.min(thumb.x, window.innerWidth - 260), bottom: window.innerHeight - thumb.y + 4 }}>
-          <img className="block w-60 h-auto rounded-sm bg-paper" alt="" src={`/api/docs/${thumb.docId}/preview.svg?v=${thumb.v}`} onError={() => setThumb(null)} />
+          <img className="block w-60 h-auto rounded-sm bg-canvas" alt="" src={`/api/docs/${thumb.docId}/preview.svg?v=${thumb.v}`} onError={() => setThumb(null)} />
         </div>
       ) : null}
       {menu ? <Menu items={menu.items} at={menu.at} title={menu.title} onClose={() => setMenu(null)} /> : null}
@@ -500,10 +499,10 @@ function AddMenu({ at, kinds, onFolder, onImport, onImportFolder, onClose }: {
     return () => { window.removeEventListener("pointerdown", away); window.removeEventListener("blur", onClose); document.removeEventListener("keydown", key, true); };
   }, []);
   const row = (key: string, label: string, icon: string, hint: string, run: () => void, tint?: ElementTint) => (
-    <button type="button" key={key} role="menuitem" data-add={key} className="appearance-none border-0 bg-transparent p-0 m-0 flex items-center gap-2.5 w-full text-left px-2.5 py-1.5 rounded-sm hover:bg-sel-soft focus:bg-sel-soft outline-none"
+    <button type="button" key={key} role="menuitem" data-add={key} className="appearance-none border-0 bg-transparent p-0 m-0 flex items-center gap-2.5 w-full text-left px-2.5 py-1.5 rounded-sm text-ink hover:bg-sel-soft focus:bg-sel outline-none"
       onClick={() => { onClose(); run(); }}>
-      <Glyph svg={icon} size={18} className={tint ? TINT[tint] : "text-ink-2"} />
-      <span className="flex flex-col min-w-0"><span className="text-ink">{label}</span>{hint ? <span className="text-xs text-ink-3 truncate">{hint}</span> : null}</span>
+      <Glyph svg={icon} size={16} className={tint ? TINT[tint] : "text-ink-2"} />
+      <span className="flex flex-col min-w-0"><span className="font-medium">{label}</span>{hint ? <span className="text-sm text-ink-2 truncate">{hint}</span> : null}</span>
     </button>
   );
   return (
@@ -560,18 +559,18 @@ function TabManager({ anchor, elements, current, people, onOpen, onClose }: {
           const e = row.e, head = row.folder !== lastFolder && !!row.folder; lastFolder = row.folder;
           return (
             <div key={e ? e.key : "home"}>
-              {head ? <div className="flex items-center gap-1.5 px-2 pt-2 pb-0.5 text-2xs uppercase font-mono text-ink-3"><Glyph svg={FOLDER_ICON} size={12} />{row.folder}</div> : null}
+              {head ? <div className="flex items-center gap-1.5 px-2 pt-2 pb-1 font-mono text-xs text-ink-3"><Glyph svg={FOLDER_ICON} size={12} /><span className="truncate">{row.folder}</span></div> : null}
               <button type="button" role="option" aria-selected={(e ? e.key : HOME_TAB) === current} data-row={i} data-list-tab={e ? e.key : HOME_TAB}
-                className={cx("appearance-none border-0 bg-transparent p-0 m-0 flex items-center gap-2 w-full text-left px-2 h-7 rounded-sm outline-none", i === at ? "bg-sel-soft" : "hover:bg-sel-soft", (e ? e.key : HOME_TAB) === current && "font-medium")}
+                className={cx("appearance-none border-0 p-0 m-0 flex items-center gap-2 w-full text-left px-2 h-7 rounded-sm outline-none text-ink", (e ? e.key : HOME_TAB) === current ? "bg-sel font-medium" : i === at ? "bg-sel-soft" : "bg-transparent")}
                 onPointerEnter={() => setAt(i)} onClick={() => onOpen(e)}>
                 <Glyph svg={e ? e.icon : HOME_ICON} className={e && e.tint ? TINT[e.tint] : "text-ink-2"} />
                 <span className="truncate flex-1">{e ? e.name : "Home"}</span>
                 <TabPeople people={people(e)} />
-                <span className="flex-none text-xs text-ink-3">{e ? e.title : "Files"}</span>
+                <span className="pill flex-none">{e ? e.title : "Files"}</span>
               </button>
             </div>
           );
-        }) : <div className="empty px-2 py-4">No tab is called that.</div>}
+        }) : <div className="px-2 py-4 text-center text-ink-2">No tab is called that.</div>}
       </div>
     </div>
   );

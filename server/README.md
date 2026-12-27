@@ -317,9 +317,10 @@ collaborator's edit; without one it opens the library manager.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/parts/vendors` | vendors and whether each is usable |
+| GET | `/api/parts/vendors` | vendors and whether each is usable and shown in search |
+| GET, PUT | `/api/parts/sources` | Show in Search: `{hidden}` part sources (kicad, lcsc, mouser, digikey, farnell) left out of the choosers and "all" searches |
 | PUT/DELETE | `/api/parts/keys/{vendor}` | save (after a test search) · remove your key |
-| GET | `/api/parts/search?q=&vendor=` | search one vendor or all |
+| GET | `/api/parts/search?q=&vendor=&drawn=&chooser=` | search one vendor or all (all and chooser=1 skip the hidden vendors) |
 | GET | `/api/parts/part?vendor=&id=&lib=&refresh=` | listing, symbol, footprint |
 | PUT | `/api/parts/cad` | use another LCSC part's drawings for a part |
 | GET | `/api/parts/model.step?vendor=&id=` | 3D model |

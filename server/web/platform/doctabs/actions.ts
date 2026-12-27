@@ -3,15 +3,17 @@
 // says what happened; none of them knows which of the three called it.
 //
 // Deleting waits a few seconds before it reaches the server: the thing is hidden at once and a toast offers
-// Undo.  (The server deletes a document with its history, for good; there is nothing to undo afterwards.)
+// Undo.  After that it is in the project's trash (server/src/doc_trash.rs) with its history, and the Home tab's
+// Trash puts it back or deletes it for good; nothing empties the trash by itself.
 import { DOCUMENT_KINDS, PCB_ELEMENT, documentKind, kindAvailable, type DocumentKind } from "../../domains/registry";
 import { cadEnabled } from "../../shared/cad";
 import { newId, type ItemChange } from "../../shared/itemdoc/itemdoc";
 import type { DocEntry } from "../../shared/store";
 import { toast } from "../home/ui";
 import {
-  copyName, createDocument, createPcb, deleteDocument, deleteFolder, documentFromFile, duplicateDocument, duplicateFolder, freeElementName,
-  kindForFile, moveDocument, moveFolder, renameDocument, renamedPath, uploadFile,
+  copyName, createDocument, createPcb, documentFromFile, duplicateDocument, duplicateFolder, freeElementName,
+  kindForFile, moveDocument, moveFolder, renameDocument, renamedPath, trashDocuments, uploadFile,
+  type TrashTarget,
 } from "./api";
 import { emptyFoldersOf, freeFolderPath, nameProblem, type ProjectElement } from "./elements";
 import { baseOf, dirOf, inDir } from "./pcbs";
@@ -43,6 +45,13 @@ const hiddenSubs = new Set<() => void>();
 export const pendingDeletes = { get: (): ReadonlySet<string> => hidden, subscribe: (fn: () => void): (() => void) => { hiddenSubs.add(fn); return () => { hiddenSubs.delete(fn); }; } };
 const setHidden = (next: Set<string>): void => { hidden = next; for (const fn of Array.from(hiddenSubs)) fn(); };
 const UNDO_MS = 6000;
+/** What the confirmation says happens to a deleted thing (the tab bar and the Home tab ask with it). */
+export const TRASH_NOTE = "You can put it back from Trash on the Home tab; it stays there until someone deletes it for good.";
+/** Move to the trash, and say which documents still refer to what went. */
+async function toTrash(ctx: ShellContext, what: TrashTarget, keepalive: boolean): Promise<void> {
+  const still = await trashDocuments(ctx.projectId, what, { keepalive });
+  if (still.length) toast(`${still.slice(0, 3).map(baseOf).join(", ")}${still.length > 3 ? ` and ${still.length - 3} more` : ""} still ${still.length === 1 ? "refers" : "refer"} to it. Restore it from Trash on the Home tab if that was not meant.`);
+}
 const flushers = new Set<() => void>();
 if (typeof window !== "undefined") window.addEventListener("pagehide", () => { for (const f of Array.from(flushers)) f(); });
 
@@ -146,17 +155,13 @@ export function moveElement(ctx: ShellContext, el: ProjectElement<DocEntry>, fol
   });
 }
 
-/** Delete an element (after the caller's confirmation), with a few seconds to undo it. */
+/** Delete an element (after the caller's confirmation): to the project's trash, with a few seconds to undo it. */
 export function deleteElement(ctx: ShellContext, el: ProjectElement<DocEntry>): void {
   if (el.pcb && !el.pcb.dir) { toast("This PCB is the project's own KiCad files. Delete the project to delete it.", { kind: "err" }); return; }
   // leave the tab that is going away
   const mine = el.pcb ? el.pcb.docs.some((d) => d.docId === ctx.current) || ctx.current === "bom:" + el.key : ctx.current === el.key;
   if (mine) ctx.openTab("home");
-  deleteLater(ctx, el.key, el.name, async (keepalive) => {
-    if (el.pcb) await deleteFolder(ctx.projectId, el.pcb.dir);
-    else if (keepalive) await fetch(`/api/docs/${el.doc!.docId}`, { method: "DELETE", keepalive: true, headers: { "content-type": "application/json" } }).then(() => undefined);
-    else await deleteDocument(el.doc!);
-  });
+  deleteLater(ctx, el.key, el.name, (keepalive) => toTrash(ctx, el.pcb ? { folder: el.pcb.dir } : { paths: [el.doc!.path] }, keepalive));
 }
 
 // ---------------------------------------------------------------- folders
@@ -204,12 +209,12 @@ export function relocateFolder(ctx: ShellContext, from: string, to: string): Pro
   });
 }
 
-/** Delete a folder and everything in it (after the caller's confirmation), with a few seconds to undo it. */
+/** Delete a folder and everything in it (after the caller's confirmation): to the project's trash, with a few seconds to undo it. */
 export function removeFolder(ctx: ShellContext, path: string): void {
   const inside = ctx.docs.filter((d) => inDir(d.path, path));
   if (inside.some((d) => d.docId === ctx.current)) ctx.openTab("home");
-  deleteLater(ctx, "folder:" + path, baseOf(path), async () => {
-    if (inside.length) await deleteFolder(ctx.projectId, path);
+  deleteLater(ctx, "folder:" + path, baseOf(path), async (keepalive) => {
+    if (inside.length) await toTrash(ctx, { folder: path }, keepalive);
     const changes = folderItemChanges(ctx, path, null);
     if (changes.length && ctx.shell) ctx.shell.commit(changes);
   });
@@ -252,10 +257,7 @@ export function duplicateFile(ctx: ShellContext, doc: DocEntry): Promise<boolean
 }
 
 export function deleteFile(ctx: ShellContext, doc: DocEntry): void {
-  deleteLater(ctx, doc.docId, baseOf(doc.path), async (keepalive) => {
-    if (keepalive) await fetch(`/api/docs/${doc.docId}`, { method: "DELETE", keepalive: true, headers: { "content-type": "application/json" } }).then(() => undefined);
-    else await deleteDocument(doc);
-  });
+  deleteLater(ctx, doc.docId, baseOf(doc.path), (keepalive) => toTrash(ctx, { paths: [doc.path] }, keepalive));
 }
 
 // ---------------------------------------------------------------- files coming in

@@ -79,13 +79,17 @@ export default defineFeature<FrameParams>({
     const items: FrameItem[] = [];
     members.forEach((mb, i) => {
       const pre = `${id}.m${i + 1}`, F = profileFrame(mb.seg, o);
+      // An end face is a flat face that faces along the member where it is: at the start it is judged by the
+      // direction the member sets off in, at the far end by the direction it arrives in (on a 90° arc those are
+      // square to each other, and a mirrored profile's own z runs backwards, so neither end is judged by the start's).
+      const s = mb.seg, dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
       const names = (f: Shape): string => {
-        const c = localOf(F, k.centre(f, "face")), fr = k.faceFrame(f as any);
-        const len = mb.seg.straight ? Math.hypot(mb.seg.b[0] - mb.seg.a[0], mb.seg.b[1] - mb.seg.a[1], mb.seg.b[2] - mb.seg.a[2]) : Infinity;
+        const cw = k.centre(f, "face"), c = localOf(F, cw), fr = k.faceFrame(f as any);
         if (fr) {
-          const n = [F[2] * fr.normal[0] + F[6] * fr.normal[1] + F[10] * fr.normal[2]];
-          if (Math.abs(n[0]) > 0.3 && c[2] < len / 2) return `${pre}:start`;
-          if (Math.abs(n[0]) > 0.3) return `${pre}:end`;
+          const atStart = s.straight
+            ? dot([cw[0] - (s.a[0] + s.b[0]) / 2, cw[1] - (s.a[1] + s.b[1]) / 2, cw[2] - (s.a[2] + s.b[2]) / 2], s.ta) < 0
+            : Math.hypot(cw[0] - s.a[0], cw[1] - s.a[1], cw[2] - s.a[2]) <= Math.hypot(cw[0] - s.b[0], cw[1] - s.b[1], cw[2] - s.b[2]);
+          if (Math.abs(dot(fr.normal, atStart ? s.ta : s.tb)) > 0.3) return atStart ? `${pre}:start` : `${pre}:end`;
         }
         return `${pre}:side@${Math.round((Math.atan2(c[1], c[0]) * 180) / Math.PI)}:${Math.round(Math.hypot(c[0], c[1]) * 100) / 100}`;
       };

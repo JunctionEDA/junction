@@ -20,6 +20,8 @@ import pg from 'pg';
 const BASE = (process.env.E2E_BASE || 'http://127.0.0.1:8099').replace(/\/$/, '');
 const SECRET = process.env.E2E_JWT_SECRET, PG_URL = process.env.E2E_PG_URL;
 const WHSEC = process.env.E2E_WEBHOOK_SECRET || 'whsec_test';
+// Run the server with KC_STRIPE_MANAGED=1 and set E2E_STRIPE_MANAGED=1 to test Managed Payments checkout.
+const MANAGED = process.env.E2E_STRIPE_MANAGED === '1';
 if (!SECRET || !PG_URL) { console.error('E2E_JWT_SECRET and E2E_PG_URL are required.'); process.exit(2); }
 
 let pass = 0, fail = 0;
@@ -157,7 +159,9 @@ check('checkout answers a Stripe URL', r.status === 200 && r.json.url === 'https
 const co = stripeCalls.find((c) => c.path === '/v1/checkout/sessions');
 check('checkout asks for the yearly price, 4 seats, a 14-day trial, tax', co && co.form['line_items[0][price]'] === 'price_y'
   && co.form['line_items[0][quantity]'] === '4' && co.form['subscription_data[trial_period_days]'] === '14'
-  && co.form['automatic_tax[enabled]'] === 'true' && co.form.client_reference_id === T, JSON.stringify(co?.form));
+  && (MANAGED ? co.form['managed_payments[enabled]'] === 'true' && !('automatic_tax[enabled]' in co.form) && !('tax_id_collection[enabled]' in co.form)
+             : co.form['automatic_tax[enabled]'] === 'true')
+  && co.form.client_reference_id === T, JSON.stringify(co?.form));
 check('checkout authenticates with the secret key', co?.auth === 'Basic ' + Buffer.from('sk_test_x:').toString('base64'));
 check('a bad interval is refused', (await call(own, 'POST', `/api/teams/${T}/billing/checkout`, { interval: 'week' })).status === 400);
 

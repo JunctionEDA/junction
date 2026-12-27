@@ -30,7 +30,7 @@ import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import type { Vec3 } from "../../mechanical/api";
 import { frameInWorld, framePose } from "./frames";
 import { EnvelopeMatrix, pivotedCholesky, rankOf } from "./linear";
-import { add, applyPose, compose, cross, inverse, len, qconj, qexp, qlog, qmul, qnorm, qrot, sub, wrapAngle, type Pose } from "./math";
+import { add, applyPose, compose, cross, dot, inverse, len, qaxis, qconj, qexp, qlog, qmul, qnorm, qrot, sub, unit, wrapAngle, type Pose } from "./math";
 import type { BodyReport, DragGoal, MateFrame, MateReport, MateSolve, MateValue, RelationReport, SolveOptions, SolveResult, SolverBody, SolverMate, SolverRelation } from "./types";
 
 /** below this (mm) a mate holds */
@@ -42,6 +42,10 @@ const DRAG_WEIGHT = 0.05;       // a pointer goal against a mate: the mate wins
 const HOLD_WEIGHT = 0.08;       // keeping a dragged body's orientation against following the pointer: the pointer wins
 const ANALYZE_MAX = 480;        // unknowns in one component above which freedoms are not counted
 const CONFLICT_MAX = 120;       // mates above which conflicts are named by residual only
+
+const CULPRITS_MAX = 24;        // mates that hold above which the ones a conflict is with are not searched for
+const BOTH_FIXED = "Both of its instances are fixed, so neither can move to where this mate needs it. Unfix one of them, or move it there.";
+const ALONE = "This mate cannot hold even on its own: its two connectors cannot be put together this way. Check what was picked, its offset and its limits.";
 
 const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 const num = (v: unknown, d = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -224,7 +228,17 @@ class Core {
         const ra = this.find(p.ia), rb = this.find(p.ib);
         const moved = !this.ground[rb] ? rb : ra;
         const before = this.members[moved].map((i) => this.rel[i]);
-        if (this.snap(p) && this.residual(p, scratch) > 1e-3) this.members[moved].forEach((i, k) => { this.rel[i] = before[k]; });   // coincident frames do not satisfy this mate (Tangent): leave it to the solver
+        const back = (): void => { this.members[moved].forEach((i, k) => { this.rel[i] = before[k]; }); };
+        // First only turned where it stands, about its own middle, until the primary axes agree: all a mate that holds
+        // no position asks (Parallel), so the part is not carried onto the other one.
+        let placed = false;
+        if (!this.ground[moved]) {
+          const [a, b] = this.frames(p), from = moved === rb ? b : a, to = moved === rb ? a : b;
+          const c = dot(from.z, to.z), axis = c < -1 + 1e-12 ? from.x : unit(cross(from.z, to.z));
+          const q = c > 1 - 1e-12 ? null : qaxis(axis, Math.acos(Math.max(-1, Math.min(1, c))));
+          if (q) { const pv = this.pivot(moved); this.moveGroup(moved, { q, p: sub(pv, qrot(q, pv)) }); placed = this.residual(p, scratch) <= 1e-3; if (!placed) back(); }
+        }
+        if (!placed && this.snap(p) && this.residual(p, scratch) > 1e-3) back();   // coincident frames do not satisfy this mate (Tangent): leave it to the solver
       }
     }
     // 2. what is left to solve, and the components it falls into
@@ -434,7 +448,7 @@ class Core {
       for (const v of p.m.solve.values || []) values[v.key] = v.unit === "deg" ? (v.measure(a, b) * 180) / Math.PI : v.measure(a, b);
       const good = top < FAILED;
       if (!good) ok = false;
-      this.reports.set(p.m.id, good ? { status: "ok", residual: top, values } : { status: "conflict", residual: top, values, message: "This mate cannot hold together with the others." });
+      this.reports.set(p.m.id, good ? { status: "ok", residual: top, values } : { status: "conflict", residual: top, values, message: this.bodies[p.ia].fixed && this.bodies[p.ib].fixed ? BOTH_FIXED : "This mate cannot hold together with the others." });
     }
     for (const q of this.rels) {
       const top = Math.abs(this.relationResidual(q));
@@ -524,6 +538,17 @@ export function solve(bodies: readonly SolverBody[], mates: readonly SolverMate[
   if (opts.seed) order.sort((p, q) => (p.id === opts.seed ? 1 : 0) - (q.id === opts.seed ? 1 : 0));
   let kept: SolverMate[] = [];
   const conflicts = new Set<string>();
+  // the mates a conflicting one cannot hold together with: the fewest of the ones that held before it ([]: it
+  // cannot hold even alone; absent: not searched for)
+  const against = new Map<string, string[]>();
+  const culprits = (m: SolverMate, held: readonly SolverMate[], state: readonly SolverBody[]): string[] | undefined => {
+    if (held.length > CULPRITS_MAX) return undefined;
+    const holds = (list: readonly SolverMate[]): boolean => { const t = new Core(state, [...list, m], { ...opts, drag: undefined, seed: undefined }); const good = t.run(); iterations += t.iterations; return good; };
+    if (!holds([])) return [];
+    let set = held.slice();
+    for (const k of held) { const without = set.filter((x) => x !== k); if (!holds(without)) set = without; }
+    return set.map((x) => x.id);
+  };
   if (order.length > CONFLICT_MAX) {
     for (const [id, r] of core.reports) if (r.status === "conflict") conflicts.add(id);
     kept = order.filter((m) => !conflicts.has(m.id));
@@ -534,7 +559,7 @@ export function solve(bodies: readonly SolverBody[], mates: readonly SolverMate[
       const good = trial.run();
       iterations += trial.iterations;
       if (good) { kept.push(m); state = bodies.map((b, i) => ({ ...b, pose: trial.worldPose(i) })); }
-      else conflicts.add(m.id);
+      else { conflicts.add(m.id); const c = culprits(m, kept, state); if (c) against.set(m.id, c); }
     }
   }
   // then the relations, one at a time over the mates that hold: one that breaks them is the conflict, not a mate
@@ -561,7 +586,14 @@ export function solve(bodies: readonly SolverBody[], mates: readonly SolverMate[
   }
   for (const [id, r] of core.reports) {
     if (r.status === "error") last.reports.set(id, r);
-    else if (conflicts.has(id)) last.reports.set(id, { status: "conflict", residual: r.residual, values: r.values, message: "This mate conflicts with the mates before it: they cannot all hold. Suppress or delete one of them, or change its connectors." });
+    else if (conflicts.has(id)) {
+      const with_ = against.get(id), p = core.live.find((x) => x.m.id === id);
+      const bothFixed = !!p && core.bodies[p.ia].fixed && core.bodies[p.ib].fixed;
+      last.reports.set(id, {
+        status: "conflict", residual: r.residual, values: r.values, ...(with_ && with_.length && !bothFixed ? { against: with_ } : {}),
+        message: bothFixed ? BOTH_FIXED : with_ && !with_.length ? ALONE : "This mate conflicts with the mates before it: they cannot all hold. Suppress or delete one of them, or change its connectors.",
+      });
+    }
   }
   return finish(last, false, true, t0, iterations + last.iterations);
 }

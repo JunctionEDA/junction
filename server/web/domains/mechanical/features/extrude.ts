@@ -84,7 +84,7 @@ export default defineFeature<ExtrudeParams>({
     { key: "secondType", label: "Second end", kind: "enum", options: [{ value: "blind", label: "Depth" }, { value: "through", label: "Through all" }], visible: (p) => !!p.second && p.endType !== "symmetric" },
     { key: "secondDepth", label: "Second depth", kind: "number", unit: "mm", min: 0.001, step: 1, visible: (p) => !!p.second && p.endType !== "symmetric" && p.secondType !== "through" },
     { key: "draft", label: "Draft", kind: "boolean" },
-    { key: "draftAngle", label: "Draft angle", kind: "number", unit: "deg", min: -45, max: 45, step: 0.5, hint: "Positive narrows the extrusion as it goes.", visible: (p) => !!p.draft },
+    { key: "draftAngle", label: "Draft angle", kind: "number", unit: "deg", min: -89, max: 89, step: 0.5, hint: "Positive narrows the extrusion as it goes (away from the sketch on both sides, when it goes both ways). Up to 89°.", visible: (p) => !!p.draft },
     { key: "thin", label: "Thin wall", kind: "boolean" },
     { key: "thickness", label: "Wall", kind: "number", unit: "mm", min: 0.001, step: 0.5, visible: (p) => !!p.thin },
     { key: "thinSide", label: "Wall side", kind: "enum", options: [{ value: "inside", label: "Inside" }, { value: "outside", label: "Outside" }, { value: "both", label: "Both" }], visible: (p) => !!p.thin },
@@ -102,7 +102,7 @@ export default defineFeature<ExtrudeParams>({
     const second = !!p.second && end !== "symmetric";
     if (second && p.secondType !== "through" && !(Number(p.secondDepth) > 0)) throw ctx.fail("The second depth must be more than zero.");
     if (p.thin && !(Number(p.thickness) > 0)) throw ctx.fail("The wall must be thicker than zero.");
-    if (p.draft && !(Math.abs(Number(p.draftAngle)) > 0 && Math.abs(Number(p.draftAngle)) < 89)) throw ctx.fail("The draft angle must be between 0° and 89°.");
+    if (p.draft && !(Math.abs(Number(p.draftAngle)) > 0 && Math.abs(Number(p.draftAngle)) <= 89)) throw ctx.fail("The draft angle must be between 0° and 89°.");
 
     const regions = resolveProfile(ctx, p.profile, "extrude").regions;
     const upFace = end === "upToFace" ? ctx.resolve(p.face as GeomRef) : null;
@@ -120,15 +120,31 @@ export default defineFeature<ExtrudeParams>({
       // how far forward (along n) and back the extrusion reaches before any trimming
       const fwd = end === "blind" ? p.depth : end === "symmetric" ? p.depth / 2 : far;
       const back = end === "symmetric" ? p.depth / 2 : second ? (p.secondType === "through" ? far : Number(p.secondDepth)) : 0;
-      let t: NamedResult = p.thin
-        ? thinPrism(ctx, region, Number(p.thickness), p.thinSide || "inside", scale(n, fwd + back))
-        : k.prism(region.face, scale(n, fwd + back), id, region.id, region.edges, ctx.own);
-      if (back) t = moveNamed(k, t.shape, t.names, { translate: scale(n, -back) }, ctx.own);
-      if (p.draft) {
+      const prism = (along: Vec3): NamedResult => (p.thin
+        ? thinPrism(ctx, region, Number(p.thickness), p.thinSide || "inside", along)
+        : k.prism(region.face, along, id, region.id, region.edges, ctx.own));
+      // the neutral plane is the sketch (or the face); a positive angle narrows the extrusion away from it
+      const drafted = (t: NamedResult, pull: Vec3): NamedResult => {
         const named = k.namedFaces(t.shape, t.names, id);
         const sides = named.filter((f) => !f.name.startsWith(`${id}:start:`) && !f.name.startsWith(`${id}:end:`)).map((f) => f.shape);
-        // the neutral plane is the sketch (or the face); a positive angle narrows the extrusion away from it
-        t = draftFaces(k, t.shape, named, sides, n, Number(p.draftAngle), { origin: region.frame.origin, normal: region.frame.normal }, id, ctx.own);
+        return draftFaces(k, t.shape, named, sides, pull, Number(p.draftAngle), { origin: region.frame.origin, normal: region.frame.normal }, id, ctx.own);
+      };
+      let t: NamedResult;
+      if (p.draft && back) {
+        // both sides of the sketch taper away from it: each half is made and drafted on its own, then joined.
+        // The half behind the sketch ends in the start cap, as the undrafted extrusion does.
+        const ahead = drafted(prism(scale(n, fwd)), n);
+        const behind = drafted(prism(scale(n, -back)), scale(n, -1));
+        const endTag = `${id}:end:`, flipped = (nm: string | null) => (nm && nm.startsWith(endTag) ? `${id}:start:${nm.slice(endTag.length)}` : nm);
+        const r = k.boolean("fuse", { shape: ahead.shape, faces: k.namedFaces(ahead.shape, ahead.names, id) },
+          { shape: behind.shape, faces: k.namedFaces(behind.shape, behind.names, id).map((f) => ({ name: flipped(f.name)!, shape: f.shape })) }, id, ctx.own);
+        const joined = k.solids(r.shape);
+        if (joined.length !== 1) throw ctx.fail("The two drafted halves of the extrusion could not be joined. Try a smaller draft angle.");
+        t = { shape: joined[0], names: r.names };
+      } else {
+        t = prism(scale(n, fwd + back));
+        if (back) t = moveNamed(k, t.shape, t.names, { translate: scale(n, -back) }, ctx.own);
+        if (p.draft) t = drafted(t, n);
       }
       const endName = `${id}:end:${region.id}`;
       if (end === "upToFace" && upFace) {
@@ -140,7 +156,9 @@ export default defineFeature<ExtrudeParams>({
           for (const piece of trimAtBodies(ctx, t, [upFace.body], op === "remove", region.face, endName)) tools.push({ ...piece, suffix: region.id });
         }
       } else if (end === "upToNext") {
-        const others = scoped(ctx, op === "new" ? [] : p.targets);
+        // adding, the extrusion stops at whatever body is in its way, in the merge scope or not (the scope
+        // only says which bodies it is then joined to); removing, it runs to the end of the material it cuts
+        const others = op === "remove" || op === "intersect" ? scoped(ctx, p.targets) : ctx.bodies();
         for (const piece of trimAtBodies(ctx, t, others, op === "remove" || op === "intersect", region.face, endName)) tools.push({ ...piece, suffix: region.id });
       } else tools.push({ ...t, suffix: region.id });
     }

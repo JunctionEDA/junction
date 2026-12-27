@@ -128,6 +128,8 @@ protected:
     // vendor source)
     void onSearchText( wxCommandEvent& aEvent );
     void onVendorTimer( wxTimerEvent& aEvent );
+    /// Show in Search changed (or became known): libraries and vendors are listed again as it says
+    void applyShownSources();
     void setVendorGroup( const wxString& aDesc, bool aSearching = false );
     void showVendorResults( const nlohmann::json& aAnswer, bool aDone = true );
     /// Lists the vendor parts placed lately in the Vendors group (the search box is empty).

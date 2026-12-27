@@ -38,6 +38,7 @@
 #include <wx/statline.h>
 #include <wx/tooltip.h>
 #include <wx/popupwin.h>
+#include <wx/menu.h>
 
 #include <eda_doc.h>                    // for GetAssociatedDocument()
 #include <pgm_base.h>                   // for PROJECT
@@ -1180,10 +1181,41 @@ void LIB_TREE::onItemContextMenu( wxDataViewEvent& aEvent )
         TOOL_EVENT evt( TC_MOUSE, TA_MOUSE_CLICK, BUT_RIGHT );
         tool->GetManager()->DispatchContextMenu( evt );
     }
+    else if( LIB_TREE_NODE* current = GetCurrentTreeNode();
+             m_adapter->HasLibraryMenu() && current && current->m_Type == LIB_TREE_NODE::TYPE::LIBRARY
+             && !current->m_IsRecentlyUsedGroup && !current->m_IsAlreadyPlacedGroup )
+    {
+        // Junction: Pin / Unpin Library and the chooser's Show in Search (which libraries and vendors it lists)
+        wxMenu menu;
+        bool   canPin = !current->m_IsSourceGroup && !current->m_IsExternalResultsGroup && m_adapter->CanPinLibraries();
+        const int pinId = wxID_HIGHEST + 7090;
+
+        if( canPin )
+        {
+            menu.Append( pinId, current->m_Pinned ? ACTIONS::unpinLibrary.GetMenuItem()
+                                                  : ACTIONS::pinLibrary.GetMenuItem() );
+            menu.AppendSeparator();
+        }
+
+        m_adapter->BuildLibraryMenu( menu );
+
+        int id = GetPopupMenuSelectionFromUser( menu );
+
+        if( id == pinId && canPin )
+        {
+            if( current->m_Pinned )
+                m_adapter->UnpinLibrary( current );
+            else
+                m_adapter->PinLibrary( current );
+        }
+        else if( id != wxID_NONE )
+        {
+            m_adapter->PickLibraryMenu( id );
+        }
+    }
     else
     {
-        LIB_TREE_NODE* current = GetCurrentTreeNode();
-
+        // `current` is the if-statement's own GetCurrentTreeNode(), still in scope here
         if( current && current->m_Type == LIB_TREE_NODE::TYPE::LIBRARY && !current->m_IsSourceGroup
             && m_adapter->CanPinLibraries() )
         {

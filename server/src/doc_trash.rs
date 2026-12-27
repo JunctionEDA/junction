@@ -1,8 +1,10 @@
 //! Removing whole documents from a project safely: part studios (`.jpart`), assemblies (`.jasm`), stored 3D models
 //! (`.step`, `.stp`) and PCB folders, as an assistant asks over MCP (`cad_remove_documents`, `cad_trash`,
-//! `create_pcb` action remove) and as the Home tab could.
+//! `create_pcb` action remove) and as the tab bar and the Home tab do (`any: true`: every kind of document and
+//! folder; web/platform/doctabs/actions.ts).  Nothing empties the trash by itself: a document stays in it until
+//! someone restores it or deletes it for good.
 //!
-//!   POST /api/projects/{id}/docs/remove    {paths?, folder?, dry_run?, force?, permanent?, confirm?}
+//!   POST /api/projects/{id}/docs/remove    {paths?, folder?, dry_run?, force?, permanent?, confirm?, any?}
 //!   GET  /api/projects/{id}/doc-trash      what is in the project's trash, by batch
 //!   POST /api/projects/{id}/doc-trash/restore {batch, paths?}
 //!   POST /api/projects/{id}/doc-trash/purge   {batch?, all?, confirm: true}
@@ -96,6 +98,40 @@ pub(crate) fn plan_targets<'a>(docs: &'a [Document], paths: &[String], folder: O
     Ok(out)
 }
 
+/// The documents a removal from the project's own pages takes (`any`: the tab bar and the Home tab): any folder
+/// with everything in it, and any document that can be deleted on its own (a PCB's schematic, board and project
+/// file go with the PCB's folder; the project's own document never goes).
+pub(crate) fn plan_any<'a>(docs: &'a [Document], paths: &[String], folder: Option<&str>) -> Result<Vec<&'a Document>, String> {
+    let mut out: Vec<&Document> = Vec::new();
+    if let Some(f) = folder {
+        let f = f.trim().trim_matches('/');
+        if f.is_empty() {
+            return Err("the project's root is not a folder that can be removed".into());
+        }
+        let prefix = format!("{f}/");
+        out.extend(docs.iter().filter(|d| d.path.starts_with(&prefix)));
+        if out.is_empty() {
+            return Err(format!("there is no folder “{f}” in this project (paths are exact)"));
+        }
+        if out.iter().any(|d| d.doc_type == "project_shell") {
+            return Err("that folder holds the project's own document".into());
+        }
+    }
+    for p in paths {
+        let d = exact(docs, p)?;
+        if matches!(d.doc_type.as_str(), "kicad_pro" | "kicad_sch" | "kicad_pcb" | "project_shell") {
+            return Err(format!("“{}” is a {}; it goes with the PCB it belongs to (remove the PCB's folder)", d.path, d.doc_type));
+        }
+        if !out.iter().any(|x| x.id == d.id) {
+            out.push(d);
+        }
+    }
+    if out.is_empty() {
+        return Err("name the documents to remove (paths) or a folder (folder)".into());
+    }
+    Ok(out)
+}
+
 /// Whether `text` names `target`: by id always; a 3D model also by its path or file name (a footprint's model line).
 pub(crate) fn mentions(text: &str, target: &Document) -> bool {
     if text.contains(&target.id.to_string()) {
@@ -177,6 +213,10 @@ pub struct RemoveRequest {
     /// only when no document has been edited since it was made (an assistant taking back its own create_pcb)
     #[serde(default)]
     pub untouched: bool,
+    /// from the project's own pages: any document that can be deleted on its own and any folder (`plan_any`),
+    /// not only part studios, assemblies, 3D models and PCB folders
+    #[serde(default)]
+    pub any: bool,
 }
 
 /// POST /api/projects/{id}/docs/remove
@@ -188,7 +228,8 @@ pub async fn remove(
 ) -> AppResult<Response> {
     editor(&state, &user, id).await?;
     let docs = persist::project_documents(&state.pool, id).await?;
-    let targets = plan_targets(&docs, &req.paths, req.folder.as_deref()).map_err(AppError::BadRequest)?;
+    let planned = if req.any { plan_any(&docs, &req.paths, req.folder.as_deref()) } else { plan_targets(&docs, &req.paths, req.folder.as_deref()) };
+    let targets = planned.map_err(AppError::BadRequest)?;
     let deps = dependents(&state, &docs, &targets).await;
     let mut edited = Vec::new();
     if req.untouched {
@@ -371,6 +412,18 @@ mod tests {
         assert!(plan_targets(&docs, &[], Some("main")).is_err(), "folders are exact too");
         // named twice, taken once
         assert_eq!(plan_targets(&docs, &["Lid.jpart".into(), "Lid.jpart".into()], None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_projects_own_pages_remove_any_loose_document_and_any_folder() {
+        let docs = vec![doc("Lid.jpart"), doc("notes/readme.md"), doc("notes/deep/a.step"), doc("Main/Main.kicad_pro"), doc("Main/Main.kicad_pcb"), doc("project.jproj")];
+        assert_eq!(plan_any(&docs, &["notes/readme.md".into(), "Lid.jpart".into()], None).unwrap().len(), 2);
+        assert_eq!(plan_any(&docs, &[], Some("notes")).unwrap().len(), 2);
+        assert_eq!(plan_any(&docs, &[], Some("Main")).unwrap().len(), 2);
+        assert!(plan_any(&docs, &["Main/Main.kicad_pcb".into()], None).unwrap_err().contains("PCB"));
+        assert!(plan_any(&docs, &["project.jproj".into()], None).is_err());
+        assert!(plan_any(&docs, &[], Some("nowhere")).is_err());
+        assert!(plan_any(&docs, &[], None).is_err());
     }
 
     #[test]

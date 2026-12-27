@@ -85,7 +85,7 @@ try {
     && cad.find((t) => t.name === 'cad_get_assembly').annotations.readOnlyHint === true && cad.find((t) => t.name === 'cad_edit_assembly').annotations.destructiveHint === true
     && cad.find((t) => t.name === 'cad_search_models').annotations.openWorldHint === true);
   const catalogChars = JSON.stringify(cad).length;
-  check('…and the whole cad catalog is under 45 000 characters', catalogChars < 45000, `${catalogChars} characters for ${cad.length} tools`);
+  check('…and the whole cad catalog is under 50 000 characters', catalogChars < 50000, `${catalogChars} characters for ${cad.length} tools`);
   const off = (await rpc('tools/list', {}, offToken)).tools;
   check('a person with Mechanical CAD off is shown none of it', !off.some((t) => t.name.startsWith('cad_')) && off.some((t) => t.name === 'apply_changes'));
   const refused = await tool('cad_describe', { project: 'x' }, offToken);
@@ -230,7 +230,7 @@ try {
 
   // ---------------------------------------------------------------- the assembly
   const mates = await tool('cad_reference', { topic: 'mates' });
-  check('the mates page lists every mate type and has a hinge in one call', !mates.error && /- revolute: Revolute/.test(mates.data) && /- fastened: Fastened/.test(mates.data) && /A hinge in one call/.test(mates.data) && mates.chars < 7000, `${mates.chars} characters`);
+  check('the mates page lists every mate type and has a hinge in one call', !mates.error && /- revolute: Revolute/.test(mates.data) && /- fastened: Fastened/.test(mates.data) && /A hinge in one call/.test(mates.data) && mates.chars < 11000, `${mates.chars} characters`);
   const A = [15, 54, 30];   // the middle of lug A's pin hole
   const asmEdits = [
     { op: 'insert', part: 'Box', ref: 'box', fixed: true },

@@ -29,7 +29,7 @@ const UNIT: Frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], normal: [0,
 export default defineFeature<LithophaneParams>({
   type: "cf-geo-lithophane",
   title: "Height map",
-  hint: "A plate whose thickness follows a picture (a lithophane) or an equation z(x, y).",
+  hint: "A plate whose thickness follows a picture (a lithophane) or an equation z(x, y). A picture needs a sketch with an image in it; an equation needs nothing picked.",
   keywords: "lithophane height map heightmap image picture photo relief displacement bump map terrain equation surface z(x,y) emboss image",
   icon: '<path class="f" d="M3 18.500l4-6 3.500 3 3.500-7 3 4.500 4-2.500v8z"/><path d="M3 18.500l4-6 3.500 3 3.500-7 3 4.500 4-2.500v8z"/><circle class="t" cx="7" cy="6.500" r="2"/>',
   toolbarOrder: 311, toolbarSection: "library", toolbarMenu: "Patterns & texture", toolbarKeep: 0,
@@ -66,7 +66,7 @@ export default defineFeature<LithophaneParams>({
     } else {
       if (!(p.max > p.min)) throw ctx.fail("The thickest place must be thicker than the thinnest.");
       const sid = Array.isArray(p.picture) ? p.picture[0] : null;
-      if (!sid) throw ctx.fail("Pick the sketch that holds the picture.");
+      if (!sid) throw ctx.fail("Pick the sketch that holds the picture: one with an image in it, put there with the sketch's Image tool in the part studio. With no picture to hand, set Heights from to Equation (source: \"equation\"): that builds a plate from z(x, y) with nothing picked.");
       const sk = ctx.sketch(sid), found = pictureIn(sk.data);
       if (!found) throw ctx.fail("That sketch has no picture in it. Put one there with the sketch's Image tool.");
       let pic: Picture;

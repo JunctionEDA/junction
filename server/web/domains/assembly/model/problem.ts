@@ -32,6 +32,8 @@ export interface MateInfo {
   message?: string;
   /** the mate's values as solved (mm, degrees) */
   values: { [key: string]: number };
+  /** a conflict: the ids of the mates (or `pattern:` / `rigid:` welds) it cannot hold together with */
+  against?: string[];
 }
 
 export interface Problem {
@@ -42,6 +44,8 @@ export interface Problem {
   /** the relations between mate values that are applied, and what is known of the ones that are not */
   relations: SolverRelation[];
   relationInfo: Map<string, MateInfo>;
+  /** what a person calls each mate and each weld the solver makes for itself: for a conflict's message */
+  names?: Map<string, string>;
 }
 
 /** What else of the document the solver takes besides instances and mates (document/extras.ts). */
@@ -97,6 +101,7 @@ export function buildProblem(
     bodies.push({ id: i.id, pose: poses?.get(i.id) || poseOf(storedTransform(i)), fixed: !!i.fixed, ...(centre ? { centre } : {}) });
   }
   const out: SolverMate[] = [];
+  const names = new Map<string, string>();
   const info = new Map<string, MateInfo>();
   const say = (m: MateItem, state: MateState, message?: string) => info.set(m.id, { state, message, values: {} });
   for (const m of mates) {
@@ -112,6 +117,7 @@ export function buildProblem(
     const params = m.params || {};
     if (def.pairs && (!m.a.ref2 || !m.b.ref2)) { say(m, "error", `${def.title} needs two faces on each part. Edit the mate and pick them.`); continue; }
     out.push({ id: m.id, solve: def.solve, a: { body: ia.id, frame: prepareA(fa, !!m.a.flip, params) }, b: { body: ib.id, frame: prepareB(fb, !!m.b.flip, params) }, params });
+    names.set(m.id, `“${m.name}”`);
   }
   // a pattern's copies are welded to their seeds, each at its place in the seed's own space
   const patterns = new Map((extras.patterns || []).filter((p) => !p.suppressed).map((p) => [p.id, p]));
@@ -119,6 +125,7 @@ export function buildProblem(
     const m = memberOf(i), p = m && patterns.get(m.pattern), seed = m && byId.get(m.seed);
     if (!m || !p || !seed || i.suppressed || seed.suppressed) continue;
     const at = patternOffset(p, m.seed, m.index);
+    if (at) names.set(patternMateId(i.id), `the pattern “${p.name}” (which holds ${i.name} to ${seed.name})`);
     if (at) out.push({ id: patternMateId(i.id), solve: WELD, a: { body: seed.id, frame: frameOfPose(at) }, b: { body: i.id, frame: frameOfPose({ p: [0, 0, 0], q: [0, 0, 0, 1] }) }, params: {} });
   }
   // a rigid group's instances are welded to the first of them that is there, each at the place the group keeps
@@ -127,6 +134,7 @@ export function buildProblem(
     const members = g.instances.map((id) => byId.get(id)).filter((i): i is InstanceItem => !!i && !i.suppressed && Array.isArray(g.places[i.id]) && g.places[i.id].length === 12);
     if (members.length < 2) continue;
     const first = poseOf(g.places[members[0].id]), back = inverse(first);
+    for (const i of members.slice(1)) names.set(rigidMateId(g.id, i.id), `the group “${g.name}”`);
     for (const i of members.slice(1)) out.push({ id: rigidMateId(g.id, i.id), solve: WELD, a: { body: members[0].id, frame: frameOfPose(compose(back, poseOf(g.places[i.id]))) }, b: { body: i.id, frame: frameOfPose({ p: [0, 0, 0], q: [0, 0, 0, 1] }) }, params: {} });
   }
   // relations between the values of mates that are applied
@@ -148,7 +156,7 @@ export function buildProblem(
     if (ma === mb && r.a.key === r.b.key) { tell("error", "A relation ties two different values. Choose another mate for one side."); continue; }
     relations.push({ id: r.id, a: { mate: r.a.mate, key: r.a.key }, b: { mate: r.b.mate, key: r.b.key }, ratio: def.ratio(r.params || {}) });
   }
-  return { bodies, mates: out, info, relations, relationInfo };
+  return { bodies, mates: out, info, relations, relationInfo, names };
 }
 
 export interface Solved { result: SolveResult; mates: Map<string, MateInfo>; relations: Map<string, MateInfo> }
@@ -188,7 +196,13 @@ export function solveProblem(p: Problem, opts: SolveOptions = {}): Solved {
   }
   if (!result) result = solve(p.bodies, p.mates, withRelations);
   const mates = new Map(p.info);
-  for (const [id, r] of result.mates) if (!isPatternMate(id)) mates.set(id, { state: r.status, message: r.message, values: r.values });
+  for (const [id, r] of result.mates) {
+    if (isPatternMate(id)) continue;
+    // a conflict names the mates it is with, as a person knows them
+    const with_ = r.against ? Array.from(new Set(r.against.map((x) => p.names?.get(x) || "another mate"))) : [];
+    const message = with_.length ? `This mate conflicts with ${with_.length > 1 ? with_.slice(0, -1).join(", ") + " and " + with_[with_.length - 1] : with_[0]}: they cannot ${with_.length > 1 ? "all" : "both"} hold. Suppress or delete one of them, or change its connectors.` : r.message;
+    mates.set(id, { state: r.status, message, values: r.values, ...(r.against ? { against: r.against } : {}) });
+  }
   const relations = new Map(p.relationInfo);
   for (const [id, r] of result.relations) relations.set(id, { state: r.status, message: r.message, values: {} });
   return { result, mates, relations };

@@ -681,7 +681,10 @@ fn draw(spec: &Spec) -> Drawn {
             let t = spec.thread.expect("thread");
             let across = if t.nut[0] > 0.0 && spec.kind == Kind::Nut { t.nut[0] } else if t.hex[0] > 0.0 { t.hex[0] } else { t.nut[0] };
             let (s, h) = (t.mm(across), if spec.kind == Kind::Nut { t.mm(t.nut[1]) } else { len });
-            let bore = t.dia() - t.pitch_mm();   // the tap drill: the thread is not cut
+            // The thread is not cut, on a screw or in a nut: both are drawn at the thread's nominal diameter, so the
+            // screw of this size fills the bore exactly (they touch, and an interference check finds no overlap).
+            // The tap drill (d − pitch) made every bolted joint a clash of the thread's depth.
+            let bore = t.dia();
             let mut sk = Sk::default();
             sk.poly(&hexagon(s));
             st.sketch("outline", "Outline", json!({ "kind": "plane", "plane": "top" }), sk);

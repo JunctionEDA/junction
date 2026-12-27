@@ -14,9 +14,9 @@ import { commandForEvent } from "../ui/keymap-store";
 import { DEFAULT_PLANES, type Frame, type PlaneRef, type Vec2 } from "../core/geometry";
 import { getPrefs, subscribePrefs } from "../ui/prefs";
 import type { PartStudio } from "../ui/studio";
-import { evaluate } from "./expr";
 import { dimensionText, drawDimension, lenNum, angNum, setSketchUnits, sketchUnits, typedFactor } from "./dims";
 import { angleSuffix } from "../document/units";
+import { dimensionValue, dimensionValues, factorsOf, isPlainNumber, lookupOf, variableValues, variablesOf, type Lookup } from "../document/variables";
 import type { SketchData } from "./format";
 import { nearestOn } from "./infer";
 import { Draft, normalise, sketchChange } from "./model";
@@ -95,6 +95,9 @@ export class SketchEditor {
   private editingId: string | null = null;
   /** the result of the solve an edit was committed with, so the sketch that comes back is not solved again */
   private expected: { json: string; result: SolveResult } | null = null;
+  /** the sketch that could not follow its variables, and the variables it could not follow: not tried again as long as both stand */
+  private stuck: { data: SketchData; variables: string } | null = null;
+  private following = 0;
   /** the last pointer event over the viewport, for tools that redraw on a key */
   lastPointer: PointerEvent | null = null;
 
@@ -147,6 +150,7 @@ export class SketchEditor {
       // the studio put the tool down (Esc), or picked one this editor has not been told about
       if (s.sketch.tool !== this.state.tool) this.adopt(s.sketch.tool, selectTool(this), "");
       this.install();
+      this.followSoon();
     } finally { this.syncing = false; }
   }
 
@@ -158,7 +162,7 @@ export class SketchEditor {
     this.state = { ...this.state, open: true, featureId, data: EMPTY, selection: [], hover: null, tool: "select", hint: "", defined: null, construction: false };
     this.studio.viewport.canvas.focus();   // the sketch shortcuts (L, R, C, D, …) work at once
     (window as unknown as { JunctionSketch?: SketchEditor }).JunctionSketch = this;   // for tests and the console, as window.JunctionPartStudio
-    if (!this.solver) void loadSolver().then((solver) => { this.solver = solver; this.set({ ready: true }); if (this.state.open) this.diagnose(); }, () => this.studio.host.toast("The sketch solver could not be started. Reload the page.", 6000));
+    if (!this.solver) void loadSolver().then((solver) => { this.solver = solver; this.set({ ready: true }); if (this.state.open) { this.diagnose(); this.followSoon(); } }, () => this.studio.host.toast("The sketch solver could not be started. Reload the page.", 6000));
     this.set({});
   }
 
@@ -171,7 +175,7 @@ export class SketchEditor {
     this.studio.viewport.canvas.style.cursor = "";
     this.painter?.clear();
     this.dragData = null; this.preview = null; this.box = null; this.docRef = null;
-    clearTimeout(this.probe);
+    clearTimeout(this.probe); clearTimeout(this.following); this.following = 0;
     this.set({ open: false, featureId: null, data: EMPTY, selection: [], hover: null, tool: "select", hint: "" });
   }
 
@@ -217,6 +221,53 @@ export class SketchEditor {
       this.probe = window.setTimeout(run, 0);
     };
     this.probe = window.setTimeout(run, 30);
+  }
+
+  // ---------------------------------------------------------------- variables
+  /** The part studio's variables, as an expression looks them up. */
+  private variables(): Lookup {
+    const doc = this.studio.doc;
+    return lookupOf(variableValues(doc ? variablesOf(doc) : []));
+  }
+
+  /** What was typed into a dimension: its value in millimetres or degrees.  Throws an Error a person can read. */
+  typed(text: string, angle: boolean): { value: number; isExpression: boolean } {
+    const t = text.trim();
+    return { value: dimensionValue(t, angle, this.variables(), typedFactor(angle)), isExpression: !isPlainNumber(t.replace(/(\d),(\d)/g, "$1.$2")) };
+  }
+
+  /**
+   * A dimension typed as an expression is worth what its variables make it.  Changing a variable solves the
+   * sketches that use it in the same change (document/variables.ts `setVariable`), so there is normally nothing
+   * to do here; this is for a sketch stored with a value its expression no longer has (the variable was changed
+   * where no solver was running).  The sketch is solved with the values of now and stored, as one undo step.
+   */
+  private follow(): void {
+    this.following = 0;
+    const id = this.state.featureId, doc = this.studio.doc;
+    if (!this.solver || !this.state.open || !id || !doc || this.dragData || !this.studio.getState().canEdit) return;
+    const data = this.state.data;
+    const next = dimensionValues(data, this.variables(), factorsOf(doc));
+    if (next === data) { this.stuck = null; return; }
+    const variables = JSON.stringify(variablesOf(doc).map((v) => [v.name, v.expr]));
+    if (this.stuck && this.stuck.data === data && this.stuck.variables === variables) return;
+    const r = this.solver.solve(next);
+    if (!r.ok) {
+      // it stays as it is drawn, and says so once
+      this.stuck = { data, variables };
+      this.studio.host.toast("This sketch cannot follow its variables: with their values of now its constraints cannot all hold. It is shown as it was.", 6000);
+      return;
+    }
+    this.stuck = null;
+    const change = sketchChange(id, data, r.data);
+    if (!change) return;
+    this.expected = { json: JSON.stringify(r.data), result: r };
+    this.studio.commit([change]);
+  }
+
+  /** `follow`, once the part studio has finished telling everybody what changed (a commit from inside that would nest). */
+  private followSoon(): void {
+    if (!this.following && this.solver && !this.disposed) this.following = window.setTimeout(() => this.follow(), 0);
   }
 
   // ---------------------------------------------------------------- edits
@@ -418,13 +469,13 @@ export class SketchEditor {
     // the value as the document's units have it, with the unit written out; typing a bare number means that unit
     const angle = c.type === "angle", u = sketchUnits();
     input.value = typeof c.expr === "string" && c.expr ? c.expr : angle ? `${angNum(shownValue)}${angleSuffix(u.angle).trim() === "°" ? "°" : " rad"}` : `${lenNum(shownValue)} ${u.length}`;
-    input.title = `In ${angle ? (u.angle === "deg" ? "degrees" : "radians") : u.length}. Type another unit to convert: 1 in, 25.4 mm, 3/8 in + 2 mm.`;
+    input.title = `In ${angle ? (u.angle === "deg" ? "degrees" : "radians") : u.length}. Type another unit to convert: 1 in, 25.4 mm, 3/8 in + 2 mm. A variable's name makes the dimension follow it: width / 2.`;
     let closed = false;
     const finish = (apply: boolean) => {
       if (closed) return;
       if (apply) {
         let parsed;
-        try { parsed = evaluate(input.value, angle ? "angle" : "length", typedFactor(angle)); }
+        try { parsed = this.typed(input.value, angle); }
         catch (err) { input.classList.add("bad"); input.title = (err as Error).message; this.studio.host.toast((err as Error).message, 3000); return; }
         if ((c.type !== "angle" && !(parsed.value > 0) && !(c.type === "distance" && parsed.value === 0)) || parsed.value < 0) { input.classList.add("bad"); this.studio.host.toast("A dimension must be more than zero.", 3000); return; }
         const text = input.value.trim();
@@ -446,7 +497,7 @@ export class SketchEditor {
       else if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
       else input.classList.remove("bad");
     });
-    input.addEventListener("blur", () => { if (!closed) finish(!!tryValue(input.value, angle)); if (!closed) finish(false); });
+    input.addEventListener("blur", () => { if (!closed) finish(this.tryTyped(input.value, angle)); if (!closed) finish(false); });
     for (const t of ["pointerdown", "pointerup", "dblclick", "wheel"]) input.addEventListener(t, (ev) => ev.stopPropagation());
     this.studio.viewport.host.appendChild(input);
     this.input = input; this.editingId = id;
@@ -482,11 +533,12 @@ export class SketchEditor {
     });
   }
 
+  private tryTyped(text: string, angle: boolean): boolean { try { this.typed(text, angle); return true; } catch { return false; } }
+
   /** The text of a dimension, as it is drawn. */
   textOf(id: string): string { const c = this.state.data.constraints[id]; return c ? dimensionText(this.state.data, c) : ""; }
 }
 
-function tryValue(text: string, angle: boolean): boolean { try { evaluate(text, angle ? "angle" : "length", typedFactor(angle)); return true; } catch { return false; } }
 
 /** What a double click on an entity of a type opens (sketch text's own editor, sketch/insert.ts). */
 export const ENTITY_EDITORS: { [type: string]: (ed: SketchEditor, id: string) => void } = {};

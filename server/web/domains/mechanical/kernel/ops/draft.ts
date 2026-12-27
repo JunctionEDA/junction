@@ -15,7 +15,7 @@ type Any = any;
 export function draftFaces(k: Kernel, shape: Shape, named: readonly NamedShape[], faces: readonly Shape[], pull: Vec3, angle: number, neutral: { origin: Vec3; normal: Vec3 }, featureId: string, keep: Keep): NamedResult {
   const oc = k.oc as Any;
   if (!faces.length) throw new FeatureError("Pick the faces to draft.");
-  if (!(Math.abs(angle) > 1e-9) || Math.abs(angle) >= 89) throw new FeatureError("The draft angle must be between 0° and 89°.");
+  if (!(Math.abs(angle) > 1e-9) || Math.abs(angle) > 89) throw new FeatureError("The draft angle must be between 0° and 89°.");
   const mk = keep(new oc.BRepOffsetAPI_DraftAngle(shape));
   const dir = keep(k.dir(pull));
   const pln = keep(new oc.gp_Pln(keep(k.pnt(neutral.origin)), keep(k.dir(neutral.normal))));

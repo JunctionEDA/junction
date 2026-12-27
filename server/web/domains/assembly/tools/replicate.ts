@@ -8,6 +8,7 @@ export default defineAssemblyTool({
   disabled: (a) => (!a.getState().canEdit ? "View-only access" : a.selectedInstances().length === 1 ? null : "Select one instance that is mated in a hole"),
   run: (a) => {
     const n = a.replicate(a.selectedInstances()[0].id);
+    if (n < 0) return;   // several mates could be replicated: the editor has said how to choose one
     a.host.toast(n ? `${n} cop${n === 1 ? "y" : "ies"} placed, each with its mate.` : "Nothing to replicate: the instance needs a mate on a round edge or a hole of another part that has more holes of that size.", n ? 2500 : 6000);
   },
 });

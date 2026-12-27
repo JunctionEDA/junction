@@ -2,7 +2,7 @@
 // board, its electronic parts, in one table (services/bom.ts), with a CSV export.
 import { useEffect, useState } from "react";
 import { cx } from "../../../shared/util";
-import { bomCsv, type BomRow } from "../services/bom";
+import { bomCsv, partCount, type BomRow } from "../services/bom";
 import { readBom } from "../services/bom-sources";
 import { partSourcesOf, ready } from "../services/interference-view";
 import type { AssemblyEditor } from "../ui/assembly";
@@ -27,7 +27,7 @@ function Bom({ a }: { a: AssemblyEditor }) {
     catch (e) { setError(e instanceof Error ? e.message : String(e)); setState("error"); }
   };
   useEffect(() => { void read(); return () => src.release(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
-  const parts = rows.filter((r) => r.kind !== "component").reduce((n, r) => n + r.quantity, 0);
+  const parts = partCount(rows);
   const electronic = rows.filter((r) => r.kind === "component").reduce((n, r) => n + r.quantity, 0);
   return (
     <div className="asm-bom flex flex-col min-h-0 h-full text-sm" data-state={state}>
@@ -44,19 +44,19 @@ function Bom({ a }: { a: AssemblyEditor }) {
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="text-left text-ink-2 border-b border-line">
-                {["Item", "Name", "Description", "Qty", "References", "Footprint", "MPN", "Material"].map((h) => <th key={h} className={cx("px-2 py-1 font-semibold", h === "Qty" && "text-right")}>{h}</th>)}
+                {["Item", "Name", "Description", "Qty", "References", "Footprint", "Part number", "Material"].map((h) => <th key={h} className={cx("px-2 py-1 font-semibold", h === "Qty" && "text-right")}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.item} data-kind={r.kind} className={cx("border-b border-line last:border-b-0", r.kind === "component" ? "text-ink-2" : "text-ink")}>
                   <td className="px-2 py-0.5 mono">{r.item}</td>
-                  <td className={cx("px-2 py-0.5", r.kind === "component" && "pl-5")}>{r.link ? <a href={r.link} target="_blank" rel="noopener noreferrer" className="underline decoration-line hover:decoration-current" title="Open the supplier's page" data-supplier-link>{r.name}</a> : r.name}</td>
+                  <td className={cx("px-2 py-0.5", r.item.includes(".") && "pl-5")}>{r.link ? <a href={r.link} target="_blank" rel="noopener noreferrer" className="underline decoration-line hover:decoration-current" title="Open the supplier's page" data-supplier-link>{r.name}</a> : r.name}</td>
                   <td className="px-2 py-0.5">{r.description}{r.note ? <span className="text-ink-3"> — {r.note}</span> : null}</td>
                   <td className="px-2 py-0.5 text-right mono">{r.quantity}</td>
                   <td className="px-2 py-0.5 mono">{r.refs || ""}</td>
                   <td className="px-2 py-0.5 mono">{r.footprint ? r.footprint.split(":").pop() : ""}</td>
-                  <td className="px-2 py-0.5 mono">{r.mpn || r.vendorPart || ""}</td>
+                  <td className="px-2 py-0.5 mono">{r.mpn || r.vendorPart || r.partNumber || ""}</td>
                   <td className="px-2 py-0.5">{r.material || ""}</td>
                 </tr>
               ))}

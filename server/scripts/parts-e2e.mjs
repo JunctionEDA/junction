@@ -6,7 +6,7 @@
 //   V=http://127.0.0.1:8097
 //   DATABASE_URL=postgres://postgres@127.0.0.1:55432/collabtest JWT_SECRET=testsecret \
 //   PUBLIC_URL=http://127.0.0.1:8099 PORT=8099 KC_DEV_LOGIN=1 \
-//   EASYEDA_BUDGET=100000 EASYEDA_PAUSE_SECS=1 EASYEDA_API_URL=$V LCEDA_API_URL=$V EASYEDA_MODELS_URL=$V JLCPCB_API_URL=$V JLCSEARCH_URL=$V MOUSER_API_URL=$V DIGIKEY_API_URL=$V \
+//   EASYEDA_BUDGET=100000 EASYEDA_PAUSE_SECS=1 EASYEDA_API_URL=$V LCEDA_API_URL=$V EASYEDA_MODELS_URL=$V JLCPCB_API_URL=$V JLCSEARCH_URL=$V MOUSER_API_URL=$V DIGIKEY_API_URL=$V FARNELL_API_URL=$V \
 //     cargo run --manifest-path server/Cargo.toml
 //
 //   cd server/scripts && npm install && \
@@ -272,6 +272,21 @@ let stm;
   eq('searching everywhere returns hits from all three vendors', [...new Set(all.j.results.map((x) => x.vendor))].sort(), ['digikey', 'lcsc', 'mouser']);
   check('… and marks the LCSC hit as already cached', all.j.results.find((x) => x.vendor_id === 'C8734').cached === true);
   eq('bob, without keys, searches LCSC only', [...new Set((await call(bob, 'GET', '/api/parts/search?q=STM32F103C8T6')).j.results.map((x) => x.vendor))], ['lcsc']);
+
+  // Show in Search: the sources a person keeps in part search (src/parts/sources.rs)
+  eq('every source is shown at first', (await call(alice, 'GET', '/api/parts/sources')).j, { hidden: [], shown: ['kicad', 'lcsc', 'mouser', 'digikey', 'farnell'] });
+  const only = await call(alice, 'PUT', '/api/parts/sources', { shown: ['digikey'] });
+  eq('keeping DigiKey only hides the rest', [only.status, only.j.hidden], [200, ['kicad', 'lcsc', 'mouser', 'farnell']]);
+  eq('the vendor list says which are shown', (await call(alice, 'GET', '/api/parts/vendors')).j.vendors.map((x) => x.shown), [false, false, true, false]);
+  eq('… and that KiCad libraries are off', (await call(alice, 'GET', '/api/parts/vendors')).j.kicad_shown, false);
+  eq('"all" asks DigiKey only', [...new Set((await call(alice, 'GET', '/api/parts/search?q=STM32F103C8T6')).j.results.map((x) => x.vendor))], ['digikey']);
+  const skipped = await call(alice, 'GET', '/api/parts/search?q=STM32F103C8T6&vendor=lcsc&drawn=1&chooser=1');
+  eq('a chooser asking a hidden vendor gets nothing, no error', [skipped.status, skipped.j.results.length, skipped.j.errors.length, skipped.j.skipped], [200, 0, 0, ['lcsc']]);
+  eq('naming a hidden vendor outside a chooser still searches it', (await call(alice, 'GET', '/api/parts/search?q=STM32F103C8T6&vendor=lcsc')).j.results[0].vendor_id, 'C8734');
+  eq('the last vendor cannot go', (await call(alice, 'PUT', '/api/parts/sources', { hidden: ['lcsc', 'mouser', 'digikey', 'farnell'] })).status, 400);
+  eq('an unknown source is refused', (await call(alice, 'PUT', '/api/parts/sources', { hidden: ['octopart'] })).status, 400);
+  eq('bob still sees everything', (await call(bob, 'GET', '/api/parts/sources')).j.hidden, []);
+  eq('turning them back on', (await call(alice, 'PUT', '/api/parts/sources', { hidden: [] })).j.shown.length, 5);
 }
 
 // ---------------------------------------------------------------- saved libraries

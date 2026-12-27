@@ -678,6 +678,27 @@ void LIB_TREE_MODEL_ADAPTER::UpdateSearchString( const wxString& aSearch, bool a
 
         m_tree.UpdateScore( termMatchers, m_filter );
 
+        // Libraries of a source turned off in Show in Search go out of view
+        if( !m_hiddenOrigins.empty() )
+        {
+            for( std::unique_ptr<LIB_TREE_NODE>& lib : m_tree.m_Children )
+            {
+                if( lib->m_IsSourceGroup || lib->m_IsExternalResultsGroup || lib->m_IsRecentlyUsedGroup
+                    || lib->m_IsAlreadyPlacedGroup || lib->m_Children.empty() )
+                {
+                    continue;
+                }
+
+                if( m_hiddenOrigins.contains( OriginOf( lib->m_Children.front().get() ) ) )
+                {
+                    lib->m_Score = 0;
+
+                    for( std::unique_ptr<LIB_TREE_NODE>& child : lib->m_Children )
+                        child->m_Score = 0;
+                }
+            }
+        }
+
         m_tree.SortNodes( m_sort_mode == BEST_MATCH );
 
         // AfterReset rebuilds the view from GetParent(), which reports no parents while frozen

@@ -10,6 +10,13 @@ import { api, type Part, type PartInfo } from "./api";
 import { placePart } from "./place";
 import { listingPrice } from "./price-chip";
 import { closeParts, isOpen, openParts, setCtxSource } from "./ui";
+import { hiddenSources, hiddenSourcesNow, onShownSourcesChanged, PART_SOURCES, VENDOR_IDS } from "../library/shown-sources";
+
+/** The chooser group's name: the vendors part search asks, as "Vendors (LCSC, DigiKey)". */
+function vendorsLabel(hide: Set<string> | null): string {
+  const names = PART_SOURCES.filter((s) => s.id !== "kicad" && !(hide && hide.has(s.id))).map((s) => s.label);
+  return `Vendors (${names.join(", ")})`;
+}
 
 interface LibrarySource {
   id: string; label: string; kinds: ("symbol" | "footprint")[];
@@ -47,23 +54,26 @@ function registerSource(): boolean {
   const lib = W.KiCadLibrary; if (!lib || !lib.registerSource) return false;
   const split = (id: string): [string, string] => { const i = id.indexOf(":"); return [id.slice(0, i), id.slice(i + 1)]; };
   lib.registerSource({
-    id: "vendors", label: "Vendors (LCSC, Mouser, DigiKey, Farnell)", kinds: ["symbol", "footprint"],
+    // names the vendors this person keeps in part search (right-click > Show in Search registers it again)
+    id: "vendors", label: vendorsLabel(hiddenSourcesNow()), kinds: ["symbol", "footprint"],
     async search(query, _kind, partial) {
       const q = query.trim();
       // the row leads with the unit price and stock (Description column); the details pane lists the price breaks
       const row = (p: PartInfo) => ({ id: `${p.vendor}:${p.vendor_id}`, name: p.mpn || p.vendor_id, description: [listingPrice(p.prices, p.stock).text, p.manufacturer, p.description].filter(Boolean).join(" — "), keywords: `${p.vendor_id} ${p.package}`, library: p.vendor_name, origin: p.vendor,
         listing: { vendor_name: p.vendor_name, vendor_id: p.vendor_id, prices: p.prices, stock: p.stock, url: p.url, lead_weeks: (p as PartInfo & { lead_weeks?: number | null }).lead_weeks ?? null } });
       // An empty search box lists the vendor parts this person placed lately (also in the desktop choosers)
-      if (!q) { try { return (await api.recent()).map(row); } catch { return []; } }
+      if (!q) { try { const hide = await hiddenSources(); return (await api.recent()).filter((p) => !hide.has(p.vendor)).map(row); } catch { return []; } }
       if (q.length < 2) return [];
       // Each vendor is asked on its own and its parts show as soon as it answers (LCSC first); only parts
       // with a symbol and footprint are listed, since only those can be placed from here.  An LCSC number
       // names one LCSC part: the others' keyword search would only find noise.
-      const vendors = /^c\d+$/i.test(q) ? ["lcsc"] : ["lcsc", "mouser", "digikey", "farnell"];
+      const hide = await hiddenSources();
+      const vendors = (/^c\d+$/i.test(q) ? ["lcsc"] : VENDOR_IDS).filter((v) => !hide.has(v));
+      if (!vendors.length) return [];
       const got: PartInfo[][] = vendors.map(() => []);
       const failures: string[] = [];
       const flat = () => got.flat().map(row);
-      await Promise.all(vendors.map((v, i) => api.search(q, v, { drawn: true }).then((r) => {
+      await Promise.all(vendors.map((v, i) => api.search(q, v, { drawn: true, chooser: true }).then((r) => {
         got[i] = r.results;
         for (const e of r.errors || []) if (e.code !== "vendor_not_configured") failures.push(e.message);
         if (partial) partial(flat());
@@ -98,6 +108,10 @@ W.KiCadParts = {
 installActions();
 // the board tools arrive after the page has started (web/domains/pcb/editor/pcbtools-loader.ts): their menu gets the entries then
 window.addEventListener("kc-pcb-tools", installActions);
+// the group's name follows the vendors kept in part search
+const relabel = () => { if (W.KiCadLibrary && W.KiCadLibrary.registerSource) registerSource(); };
+onShownSourcesChanged(relabel);
+void hiddenSources().then((h) => { if (h.size) relabel(); });
 if (!registerSource()) {
   // the library module may load after this script
   let tries = 0; const t = setInterval(() => { if (registerSource() || ++tries > 40) clearInterval(t); }, 250);

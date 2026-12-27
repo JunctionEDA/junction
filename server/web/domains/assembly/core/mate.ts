@@ -1,10 +1,10 @@
 // mate.ts — the mate contract: what one file under mates/ exports.
 //
 // A mate type is a MateDefinition: an id, a name, default parameters, the fields of its dialog, the freedoms it
-// leaves, and `place`, which says where the second instance must be for this one mate to hold.  That is enough
-// for assemblies built one mate at a time against a fixed part.  Solving several mates at once (loops, mates
-// that only together fix a part) needs a constraint solver over the placements; when one is added it reads the
-// same definitions, so `place` stays as the single-mate case and the solver's own hook is added beside it.
+// leaves, `place`, which says where the second instance must be for this one mate to hold, and `solve`, the
+// residuals the assembly solver (solver/solver.ts) holds together with every other mate's: loops, mates that
+// only together fix a part, limits, driven values and relations are all the solver's.  `place` is the
+// single-mate case of the same residuals (mates/_residuals.ts placeWith).
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import type { Frame, ParamField } from "../../mechanical/api";
 import type { Transform } from "../document/format";

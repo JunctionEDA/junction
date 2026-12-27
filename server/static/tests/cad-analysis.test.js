@@ -230,6 +230,43 @@ test("interference of assembly instances, through the worker services: keys firs
   assert.deepEqual((await AI.checkInterference([shape("i1", at(0)), shape("i3", at(0, 100))], worker)).clashes, []);
 });
 
+test("interference looks inside a sub-assembly: its parts are checked against everything else", async () => {
+  const PS = load("domains/assembly/services/interference-sources.ts");
+  const { call } = await model(plate());
+  const worker = { call: (service, args) => call(service, args) };
+  const at = (x, y = 0) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0];
+  const inst = (id, source, o = {}) => ({ id, type: "instance", name: id, order: id, source, transform: at(0), ...o });
+  const items = (list) => ({ items: new Map(list.map((i) => [i.id, i])) });
+  // a part studio open at the top level, and the same studio (another document id) open inside the sub-assembly
+  const part = () => ({ snapshot: () => ({ status: "ready", version: 1, pieces: [] }), ensureKernel: async () => worker });
+  const inner = { "part:Q": part(), "assembly:T": { snapshot: () => ({ status: "ready", version: 1, pieces: [] }), doc: () => items([inst("deep", { kind: "part", docId: "Q", body: "e1" })]), child: (kind, docId) => inner[`${kind}:${docId}`] || null } };
+  const sub = {
+    snapshot: () => ({ status: "ready", version: 1, pieces: [] }),
+    doc: () => items([inst("in1", { kind: "part", docId: "Q", body: "e1" }), inst("in2", { kind: "assembly", docId: "T" }), inst("gone", { kind: "part", docId: "Lost", body: "e1" })]),
+    child: (kind, docId) => inner[`${kind}:${docId}`] || null,
+  };
+  const top = { "part:P": part(), "assembly:S": sub };
+  const placed = [
+    { item: inst("plate", { kind: "part", docId: "P", body: "e1" }), pieces: [{ id: "e1", transform: at(0) }] },
+    // the sub-assembly: one part reaching 10 mm into the plate, one of a nested assembly far away, one whose source is not open
+    { item: inst("sub", { kind: "assembly", docId: "S" }), pieces: [{ id: "in1/e1", transform: at(30) }, { id: "in2/deep/e1", transform: at(0, 200) }, { id: "gone/e1", transform: at(0, 400) }] },
+    { item: inst("far", { kind: "part", docId: "P", body: "e1" }), pieces: [{ id: "e1", transform: at(0, 195) }] },
+  ];
+  const editor = { placed: () => placed, sources: { handle: (kind, docId) => top[`${kind}:${docId}`] || null }, host: { docs: [] } };
+  const src = new PS.PartSources(editor);
+  const { shapes, skipped } = await src.shapes();
+  assert.deepEqual(shapes.map((x) => x.instance), ["plate", "sub", "sub", "far"], "both readable parts of the sub-assembly are solids of its instance");
+  assert.deepEqual(skipped, [{ instance: "sub", why: "1 of its 3 parts could not be read" }]);
+  const r = await AI.checkInterference(shapes, src.call);
+  assert.deepEqual(r.clashes.map((c) => `${c.a}|${c.b}`).sort(), ["plate|sub", "sub|far"].sort(), "the part inside, and the one inside the nested assembly, both clash with what is outside");
+  near(r.clashes.find((c) => c.a === "plate").volume, (10 * 20 - 4.5 * Math.PI) * 10, 1e-6);
+  // the two parts of one sub-assembly are not checked against each other: it is one rigid thing
+  assert.equal(r.candidates, 2);
+  // the instances of every sub-assembly in use, the nested one too: what the bill of materials expands
+  assert.deepEqual(Object.fromEntries(Object.entries(src.assemblies()).map(([k, v]) => [k, v.map((i) => i.id)])), { S: ["gone", "in1", "in2"], T: ["deep"] });
+  src.dispose();
+});
+
 // ---------------------------------------------------------------- the combined bill of materials
 require(path.join(server, "static", "kicad-canvas.js"));
 const PB = load("domains/pcb/parts/bom-export.ts");
@@ -274,13 +311,64 @@ test("the combined bill of materials: parts by body with quantities, then each b
   assert.equal(rows[0].material, "Steel"); assert.deepEqual(rows[0].instances, ["a", "b"]);
   assert.equal(rows[5].refs, "R1 R2"); assert.equal(rows[5].vendorPart, "lcsc C25804");
   const csv = BOM.bomCsv(rows).split("\r\n");
-  assert.equal(csv[0], "Item,Type,Name,Description,Quantity,References,Footprint,MPN,Manufacturer,Vendor part,Material");
-  assert.equal(csv[1], "1,Part,Bracket,Bracket,2,,,,,,Steel");
-  assert.equal(csv[6], "4.2,Electronic part,10k,10k,4,R1 R2,Resistor_SMD:R_0603_1608Metric,,,lcsc C25804,");
+  assert.equal(csv[0], "Item,Type,Name,Description,Quantity,References,Footprint,MPN,Manufacturer,Vendor part,Material,Part number");
+  assert.equal(csv[1], "1,Part,Bracket,Bracket,2,,,,,,Steel,");
+  assert.equal(csv[6], "4.2,Electronic part,10k,10k,4,R1 R2,Resistor_SMD:R_0603_1608Metric,,,lcsc C25804,,");
   // a board that could not be read says why; a quote in a name is escaped
   const bad = BOM.combinedBom({ instances: [inst("x", 'Odd "name" <1>', { kind: "part", docId: "Z", body: "q" }), inst("y", "B", { kind: "board", docId: "B" })], docs, boards: { B: { error: "The board has no stored file yet." } } });
   assert.equal(bad[1].note, "The board has no stored file yet.");
   assert.ok(BOM.bomCsv(bad).includes('"Odd ""name"""'));
+});
+
+test("the bill of materials looks inside sub-assemblies, and standard hardware has its part number", () => {
+  const inst = (id, name, source, o = {}) => ({ id, type: "instance", name, order: id, source, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], ...o });
+  const docs = [
+    { docId: "P", path: "Parts.jpart", docType: "part_studio" }, { docId: "S", path: "Sub.jasm", docType: "assembly" }, { docId: "T", path: "Tiny.jasm", docType: "assembly" },
+    { docId: "H", path: "ISO 4762 M3x12.jpart", docType: "part_studio" }, { docId: "N", path: "ISO 4032 M3.jpart", docType: "part_studio" }, { docId: "B", path: "Controller.kicad_pcb", docType: "kicad_pcb" },
+  ];
+  const screw = { supplier: { provider: "standard", id: "shcs:M3:12", name: "Standard part", partNumber: "ISO 4762 M3x12", title: "ISO 4762 M3x12", description: "Socket head cap screw M3 × 12 mm", generated: true } };
+  const bought = { supplier: { provider: "mcmaster", id: "91251A431", name: "McMaster-Carr", partNumber: "91251A431", title: "McMaster-Carr 91251A431", url: "https://www.mcmaster.com/91251A431" } };
+  const main = [
+    inst("a", "Base", { kind: "part", docId: "P", body: "base" }), inst("b", "Sub <1>", { kind: "assembly", docId: "S" }), inst("c", "Sub <2>", { kind: "assembly", docId: "S" }),
+    inst("d", "Screw", { kind: "part", docId: "H", body: "body" }, screw), inst("e", "Nut", { kind: "part", docId: "N", body: "body" }, bought),
+  ];
+  // the sub-assembly: two blocks, a post, a screw of its own, one suppressed block, a board, and a smaller assembly inside it
+  const sub = [
+    inst("s1", "Block <1>", { kind: "part", docId: "P", body: "block" }), inst("s2", "Block <2>", { kind: "part", docId: "P", body: "block" }), inst("s3", "Post", { kind: "part", docId: "P", body: "post" }),
+    inst("s4", "Screw", { kind: "part", docId: "H", body: "body" }, screw), inst("s5", "Block <3>", { kind: "part", docId: "P", body: "block" }, { suppressed: true }),
+    inst("s6", "Controller", { kind: "board", docId: "B" }), inst("s7", "Tiny", { kind: "assembly", docId: "T" }),
+  ];
+  const tiny = [inst("t1", "Post", { kind: "part", docId: "P", body: "post" }), inst("t2", "Loop", { kind: "assembly", docId: "S" })];
+  const input = {
+    instances: main, docs, assemblies: { S: sub, T: tiny },
+    parts: { P: { base: { name: "Base", material: "Aluminium" }, block: { name: "Block" }, post: { name: "Post", material: "Steel" } } },
+    boards: { B: PB.electronicBom(boardText, "kicad_pcb", globalThis.KiCadCanvas) },
+  };
+  const rows = BOM.combinedBom(input);
+  assert.deepEqual(rows.map((r) => [r.item, r.kind, r.name, r.quantity]), [
+    ["1", "part", "Base", 1], ["2", "part", "ISO 4762 M3x12", 1], ["3", "part", "McMaster-Carr 91251A431", 1],
+    ["4", "assembly", "Sub", 2],
+    ["4.1", "part", "Block", 4], ["4.2", "part", "ISO 4762 M3x12", 2], ["4.3", "part", "Post", 2],
+    ["4.4", "assembly", "Tiny", 2], ["4.4.1", "part", "Post", 2], ["4.4.2", "assembly", "Sub", 2],
+    ["4.5", "board", "Controller", 2], ["4.5.1", "component", "100n", 2], ["4.5.2", "component", "10k", 4],
+  ]);
+  assert.equal(rows[4].material, undefined); assert.equal(rows[6].material, "Steel");
+  assert.deepEqual(rows[4].instances, ["b", "c"], "a part inside counts for the sub-assembly instances that hold it");
+  assert.match(rows[9].note, /contains itself/, "an assembly that comes round to itself is listed once and not followed");
+  // 1 base + 1 screw + 1 nut + (2 blocks + 1 screw + 1 post + 1 post in Tiny + 1 board) × 2, and the looped row once per Tiny
+  assert.equal(BOM.partCount(rows), 3 + 6 * 2 + 2);
+  // standard hardware: its designation is its part number, and `from` is the part studio, not the description
+  const json = rows.map(BOM.bomRowJson);
+  assert.deepEqual(json[1], { item: "2", name: "ISO 4762 M3x12", quantity: 1, kind: "part", from: "ISO 4762 M3x12", description: "Socket head cap screw M3 × 12 mm", part_number: "ISO 4762 M3x12" });
+  assert.deepEqual(json[2], { item: "3", name: "McMaster-Carr 91251A431", quantity: 1, kind: "part", from: "ISO 4032 M3", part_number: "91251A431", supplier: "McMaster-Carr", link: "https://www.mcmaster.com/91251A431" });
+  assert.deepEqual(json[0], { item: "1", name: "Base", quantity: 1, kind: "part", from: "Parts", material: "Aluminium" });
+  const csv = BOM.bomCsv(rows).split("\r\n");
+  assert.equal(csv[2], "2,Part,ISO 4762 M3x12,Socket head cap screw M3 × 12 mm,1,,,,,,,ISO 4762 M3x12");
+  assert.equal(csv[3], "3,Part,McMaster-Carr 91251A431,ISO 4032 M3,1,,,,,McMaster-Carr 91251A431,,91251A431");
+  assert.equal(csv[5], "4.1,Part,Block,Parts,4,,,,,,,");
+  // a sub-assembly whose instances were not read says so, as a board does
+  const unread = BOM.combinedBom({ instances: main, docs });
+  assert.equal(unread.find((r) => r.kind === "assembly").note, "Its parts were not read."); assert.equal(BOM.partCount(unread), 5);
 });
 
 // ---------------------------------------------------------------- the page's pure parts: readout, document items, section plane

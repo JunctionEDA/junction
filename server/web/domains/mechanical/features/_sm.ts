@@ -4,7 +4,7 @@ import type { ParamField } from "../core/feature";
 import { toWorld, type GeomRef, type Vec2, type Vec3 } from "../core/geometry";
 import { corner as cornerOp } from "../kernel/ops/sheetmetal-ops";
 import type { EvalContext } from "../kernel/types";
-import { bendOfFace, locateEdge, locateFace, locatePoint, minv, modelById, modelOfBody, mpt, placements, sideAt, storeOf, wallOf, type SMBend, type SMModel, type SMWall, type Side } from "../kernel/ops/sheetmetal";
+import { area, bendOfFace, locateEdge, locateFace, locatePoint, minv, modelById, modelOfBody, mpt, placements, sideAt, storeOf, wallOf, type SMBend, type SMModel, type SMWall, type Side } from "../kernel/ops/sheetmetal";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -63,6 +63,37 @@ export function bendPicks(ctx: EvalContext, refs: readonly GeomRef[]): { model: 
 /** Every sheet metal model that can still be changed, with what other features did to its bodies read in. */
 export function openModels(ctx: EvalContext): SMModel[] {
   return Object.values(storeOf(ctx)).filter((m) => !m.finished).map((m) => modelById(ctx, m.id));
+}
+
+/**
+ * After a rip has split a piece in two: the body the piece had (its id and name, what "the model" means to
+ * whoever picks by it) stays with the larger of the pieces, and the smaller one becomes the new part.  Without
+ * this the body stays with whichever piece holds the wall the model happened to start from, so ripping one
+ * wall off a tray could leave the tray's name on that wall.
+ */
+export function bodiesOnLargest(ctx: EvalContext, before: SMModel, after: SMModel, split?: string): SMModel {
+  const was = placements(before).root, now = placements(after).root;
+  const size = new Map<string, number>(), origin = new Map<string, string>();   // a piece now → the area of its walls, and the piece it was part of
+  for (const w of after.walls) {
+    const r = now.get(w.id);
+    if (!r) continue;
+    size.set(r, (size.get(r) || 0) + area(ctx.k, w.face));
+    const o = was.get(w.id);
+    if (o && !origin.has(r)) origin.set(r, o);
+  }
+  // a piece made only of new walls (the far half of a wall ripped along a line) comes from the piece of the wall that was split
+  const fallback = split ? was.get(split) : undefined;
+  const bodies = { ...after.bodies };
+  for (const [root, body] of Object.entries(before.bodies)) {
+    const parts = Array.from(size.keys()).filter((r) => (origin.get(r) ?? fallback) === root);
+    if (parts.length < 2) continue;
+    let best = root, most = size.get(root) ?? -1;   // it stays where it is unless another piece is larger
+    for (const r of parts) if ((size.get(r) || 0) > most + 1e-6) { most = size.get(r) || 0; best = r; }
+    if (best === root || bodies[best]) continue;
+    delete bodies[root];
+    bodies[best] = body;
+  }
+  return { ...after, bodies };
 }
 
 /** A point of the model in a wall's own coordinates. */

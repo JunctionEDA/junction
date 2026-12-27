@@ -176,6 +176,100 @@ test("a reference dimension, an unknown constraint and a constraint on something
   assert.equal(r.dof, 8);
 });
 
+/** A pinned point with a circle on it, a second circle, and three loose lines a0-b0, a1-b1, a2-b2. */
+const loose = (p2, c2r, ends) => {
+  const e = { p1: pt(0, 0), c1: { type: "circle", center: "p1", r: 5 }, p2: pt(...p2), c2: { type: "circle", center: "p2", r: c2r } };
+  ends.forEach(([ax, ay, bx, by], i) => { e["a" + i] = pt(ax, ay); e["b" + i] = pt(bx, by); e["l" + i] = { type: "line", a: "a" + i, b: "b" + i }; });
+  return e;
+};
+const lengthOf = (r, l) => { const e = r.data.entities[l], a = P(r, e.a), b = P(r, e.b); return Math.hypot(b[0] - a[0], b[1] - a[1]); };
+
+test("the nearest the solver gets is not a solution: the sketch fails and stays as it was", async () => {
+  const s = await L.loadSolver();
+  // l1 is to be both horizontal and vertical, which only a line of no length is.  The solver's first answer to
+  // this moves the pinned point by 1.4 mm and leaves the circle 2.3 mm off its diameter; it used to be taken
+  const before = sketch(loose([11.3, 19], 9, [[-10.6, 23.4, 18.9, -23.6], [-12, 16.2, 16.5, -9.1], [-16.7, 2.1, 11, 14.5]]), {
+    k1: { type: "fix", refs: [{ entity: "p1" }] },
+    k2: { type: "diameter", refs: [{ entity: "c2" }], value: 20 },
+    k3: { type: "equal", refs: [{ entity: "l1" }, { entity: "l2" }] },
+    k4: { type: "horizontal", refs: [{ entity: "l1" }] },
+    k5: { type: "tangent", refs: [{ entity: "l2" }, { entity: "c2" }] },
+    k6: { type: "vertical", refs: [{ entity: "l1" }] },
+    k7: { type: "coincident", refs: [{ entity: "a2" }, { entity: "c1" }] },
+  });
+  const kept = JSON.stringify(before);
+  const r = s.solve(before);
+  assert.equal(r.ok, false);
+  assert.equal(r.data, before, "the sketch that comes back is the one that went in");
+  assert.equal(JSON.stringify(before), kept);
+  // the two to blame are named: without either the sketch solves.  (Not the pin and the diameter, which are
+  // what the solver's answer gave up.)
+  assert.deepEqual(r.conflicting, ["k4", "k6"]);
+});
+
+test("lengths that make no triangle: no solution, all three dimensions named, nothing moved", async () => {
+  const s = await L.loadSolver();
+  const tri = sketch({ p1: pt(0, 0), p2: pt(10, 0), p3: pt(5, 8), l1: { type: "line", a: "p1", b: "p2" }, l2: { type: "line", a: "p2", b: "p3" }, l3: { type: "line", a: "p3", b: "p1" } },
+    { d1: { type: "distance", refs: [{ entity: "l1" }], value: 10 }, d2: { type: "distance", refs: [{ entity: "l2" }], value: 3 }, d3: { type: "distance", refs: [{ entity: "l3" }], value: 4 } });
+  const r = s.solve(tri);
+  assert.equal(r.ok, false);
+  assert.equal(r.data, tri);
+  assert.deepEqual(r.conflicting, ["d1", "d2", "d3"]);
+  // with a third side that reaches, it solves
+  const fits = s.solve({ ...tri, constraints: { ...tri.constraints, d3: { ...tri.constraints.d3, value: 8 } } });
+  assert.ok(fits.ok);
+  near(R.measure(fits.data, tri.constraints.d2), 3); near(R.measure(fits.data, fits.data.constraints.d3), 8);
+});
+
+test("where a solution exists it is found, and it keeps the pinned point, the dimensions and every line's length", async () => {
+  const s = await L.loadSolver();
+  // the solver's first answer here moved the pinned point 5.9 mm and folded l0 to a point
+  const k = {
+    k1: { type: "fix", refs: [{ entity: "p1" }] },
+    k2: { type: "concentric", refs: [{ entity: "c1" }, { entity: "c2" }] },
+    k3: { type: "diameter", refs: [{ entity: "c2" }], value: 20 },
+    k4: { type: "tangent", refs: [{ entity: "l2" }, { entity: "c2" }] },
+    k5: { type: "tangent", refs: [{ entity: "l0" }, { entity: "c2" }] },
+    k6: { type: "symmetric", refs: [{ entity: "a0" }, { entity: "b0" }, { entity: "l2" }] },
+    k7: { type: "coincident", refs: [{ entity: "a2" }, { entity: "c2" }] },
+  };
+  const r = s.solve(sketch(loose([-22.9, -2.2], 4, [[9, -17.7, 4.3, 2.5], [22.1, 25.7, -21.8, -13.2], [21, -20.1, 22.6, -14.9]]), k));
+  assert.ok(r.ok);
+  assert.deepEqual(P(r, "p1"), [0, 0]);
+  assert.deepEqual(P(r, "p2"), [0, 0]);
+  near(r.data.entities.c2.r, 10);
+  for (const l of ["l0", "l1", "l2"]) assert.ok(lengthOf(r, l) > 1, `${l} has a length (${lengthOf(r, l)})`);
+  // symmetric about l2: l0 is square to it and its middle is on it
+  const d0 = [P(r, "b0")[0] - P(r, "a0")[0], P(r, "b0")[1] - P(r, "a0")[1]], d2 = [P(r, "b2")[0] - P(r, "a2")[0], P(r, "b2")[1] - P(r, "a2")[1]];
+  near((d0[0] * d2[0] + d0[1] * d2[1]) / (Math.hypot(...d0) * Math.hypot(...d2)), 0, 1e-6);
+  assert.deepEqual(s.unmet(r.data), []);
+});
+
+test("a line is not folded to a point to make room for a constraint", async () => {
+  const s = await L.loadSolver();
+  // two ends of a line mirrored about a point, the line on another: every algorithm's own answer is q1 = q2
+  const e = { ...quad(), m: pt(15, 9), q1: pt(50, 0), q2: pt(70, 2), lq: { type: "line", a: "q1", b: "q2" } };
+  const r = s.solve(sketch(e, {
+    d: { type: "midpoint", refs: [{ entity: "m" }, { entity: "l1" }] },
+    f: { type: "collinear", refs: [{ entity: "l1" }, { entity: "lq" }] },
+    g: { type: "symmetric", refs: [{ entity: "lq", at: "start" }, { entity: "lq", at: "end" }, { entity: "m" }] },
+  }));
+  assert.ok(r.ok);
+  assert.ok(lengthOf(r, "lq") > 1, `lq is ${lengthOf(r, "lq")} long`);
+  near(P(r, "m")[0], (P(r, "q1")[0] + P(r, "q2")[0]) / 2); near(P(r, "m")[1], (P(r, "q1")[1] + P(r, "q2")[1]) / 2);
+});
+
+test("unmet: the constraints a sketch written by hand does not meet as it stands", async () => {
+  const s = await L.loadSolver();
+  const k = { d1: { type: "diameter", refs: [{ entity: "c1" }], value: 10 }, k2: { type: "coincident", refs: [{ entity: "p1" }, { entity: "$origin" }] }, h: { type: "horizontal", refs: [{ entity: "l1" }] } };
+  const e = (r, y) => ({ p1: pt(0, 0), c1: { type: "circle", center: "p1", r }, p2: pt(20, 0), p3: pt(40, y), l1: { type: "line", a: "p2", b: "p3" } });
+  assert.deepEqual(s.unmet(sketch(e(5, 0), k)), []);
+  assert.deepEqual(s.unmet(sketch(e(6, 0), k)), ["d1"]);
+  assert.deepEqual(s.unmet(sketch(e(6, 3), k)), ["d1", "h"]);
+  // a reference dimension asks for nothing
+  assert.deepEqual(s.unmet(sketch(e(6, 0), { ...k, d1: { ...k.d1, driving: false } })), []);
+});
+
 test("a plate of fifty holes: 157 constraints, solved and timed", async () => {
   const s = await L.loadSolver();
   const e = { ...quad() }, k = { ...rectConstraints(), o: { type: "coincident", refs: [{ entity: "p1" }, { entity: "$origin" }] }, w: { type: "distance", refs: [{ entity: "l1" }], value: 200 }, h: { type: "distance", refs: [{ entity: "l2" }], value: 100 } };

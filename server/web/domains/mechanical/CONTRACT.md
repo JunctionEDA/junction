@@ -1498,10 +1498,10 @@ assembly are not built by the host (they are listed, and left out of pictures an
 | `cad_export` | STEP, BREP, STL, 3MF, OBJ, GLB of a part studio or a whole assembly; DXF or SVG of a flat face or a sketch; a download link and an MCP resource |
 | `cad_import` | a STEP file (already in the project, or its text) as a new part studio |
 | `cad_create_part_studio`, `cad_create_assembly` | new documents |
-| `cad_get_assembly` | instances with placements and freedoms, mates with state and values, the solve report |
-| `cad_edit_assembly` | insert (a part studio's bodies, another assembly, `standard` hardware, a supplier's `model`), move, fix, copy, rename, suppress, hide, delete, `mate`, `set_mate`, `drive`; solved after each edit; `dry_run` |
+| `cad_get_assembly` | instances with placements and freedoms, mates with state and values, relations, groups, patterns, folders, positions and exploded views, the solve report |
+| `cad_edit_assembly` | insert (a part studio's bodies, another assembly, `standard` hardware, a supplier's `model`), move, fix, copy, rename, suppress, hide, delete, `mate` (Width by `faces: [a, b]`), `set_mate`, `drive`, `relation`, `group`, `pattern`, `replicate`, `position`, `folder`, `replace`, `explode`; solved after each edit; `dry_run` |
 | `cad_search_models` | the server's supplier search (`server/src/models3d`): standard parts and suppliers' models |
-| `cad_get_bom` | the assembly's bill of materials (also CSV) |
+| `cad_get_bom` | the assembly's bill of materials, the parts inside sub-assemblies under their row, part numbers of hardware (also CSV) |
 
 `undo_changes` / `redo_changes` take back any `cad_` change by its `change_id` (the record carries the inverse
 item changes and the domain, `mechanical` or `assembly`).

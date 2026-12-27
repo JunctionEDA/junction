@@ -14,6 +14,8 @@ import { alternateQuery, bomChecks, choiceText, parseChoices, rankAlternates, sw
 const LIFE_HINT: Record<string, string> = { obsolete: "no longer made, pick another part", lastbuy: "end of life, pick another part", nrnd: "not recommended for new designs", discontinued: "this vendor no longer stocks it" };
 import "../../../shared/components/kselect";   // <k-select>, the themed drop-down these use in place of <select>
 import { closeMark, kicadIcon } from "../../../shared/components/kicon-dom";
+import { popupMenu } from "../dialogs/dom";
+import { hiddenSources, showInSearchItems } from "../library/shown-sources";
 
 type Child = Node | string | null | undefined | false;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Record<string, unknown> | null, ...kids: (Child | Child[])[]): HTMLElementTagNameMap[K] {
@@ -286,7 +288,12 @@ class PartsDialog {
       h("option", { value: "all" }, "All vendors"),
       ...this.vendors.map((v) => h("option", { value: v.id, disabled: !v.configured }, v.configured ? v.name : `${v.name} — not available`)));
     sel.value = this.vendor;
-    const bar = h("div", { class: "kp-bar" }, input, sel, h("button", { class: "kp-btn primary", type: "button", id: "kp-go", onclick: () => void this.search() }, "Search"));
+    // which sources part search asks ("All vendors" here, the choosers' Vendors group and KiCad libraries, desktop too)
+    const show = h("button", { class: "kp-btn", type: "button", id: "kp-show", title: "Choose which vendors and libraries part search shows",
+      onclick: (ev: MouseEvent) => { const b = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+        void hiddenSources().then((hide) => popupMenu(b.left, b.bottom + 2, showInSearchItems(hide, (msg) => { this.searchErrors = [{ vendor: "", message: msg }]; this.render(); }, undefined,
+          () => { if (this.tab === "search" && this.q.trim().length >= 2 && this.vendor === "all") void this.search(); }))); } }, "Show in Search…");
+    const bar = h("div", { class: "kp-bar" }, input, sel, show, h("button", { class: "kp-btn primary", type: "button", id: "kp-go", onclick: () => void this.search() }, "Search"));
     const notes: Node[] = this.searchErrors.map((e) => h("div", { class: "kp-note err" }, e.message));
     let list: HTMLElement;
     if (this.searching) list = h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Searching…");

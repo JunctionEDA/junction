@@ -157,6 +157,43 @@ export async function deleteFolder(projectId: string, path: string): Promise<voi
   await call(`/api/projects/${projectId}/folders/delete`, json({ path }));
 }
 
+// ---------------------------------------------------------------- the project's trash (server/src/doc_trash.rs)
+
+/** What a removal names: documents by their paths, or a folder with everything in it. */
+export interface TrashTarget { paths?: string[]; folder?: string }
+/** The request that moves `what` to the project's trash.  `force`: other documents that name it show it as missing
+ *  (as they did when deleting was for good); the answer lists them. */
+export const trashRequest = (what: TrashTarget): RequestInit => json({ ...what, any: true, force: true });
+/** Move documents or a folder to the project's trash.  Returns the documents that still name what went. */
+export async function trashDocuments(projectId: string, what: TrashTarget, o: { keepalive?: boolean } = {}): Promise<string[]> {
+  const r = (await call(`/api/projects/${projectId}/docs/remove`, { ...trashRequest(what), keepalive: o.keepalive })) as { dependents?: { document: string }[] };
+  return (r.dependents || []).map((d) => d.document);
+}
+
+/** One removal in the trash: what went together, when and by whom. */
+export interface TrashBatch { batch: string; removed_at: string; by: string; documents: { path: string; doc_type: string; docId: string }[] }
+export async function fetchTrash(projectId: string): Promise<TrashBatch[]> {
+  const r = (await call(`/api/projects/${projectId}/doc-trash`, { headers: { "content-type": "application/json" } })) as { batches?: TrashBatch[] };
+  return r.batches || [];
+}
+/** Put a removal back where it was.  The server refuses when something else has taken one of its paths. */
+export async function restoreTrash(projectId: string, batch: string): Promise<void> {
+  await call(`/api/projects/${projectId}/doc-trash/restore`, json({ batch }));
+}
+/** Delete a removal (or, with no batch, the whole trash) for good, history included. */
+export async function purgeTrash(projectId: string, batch?: string): Promise<void> {
+  await call(`/api/projects/${projectId}/doc-trash/purge`, json(batch ? { batch, confirm: true } : { all: true, confirm: true }));
+}
+/** What a removal is called in a list: its one document, or the folder its documents share and how many they are. */
+export function trashLabel(b: Pick<TrashBatch, "documents">): string {
+  const paths = b.documents.map((d) => d.path);
+  if (paths.length === 1) return paths[0];
+  if (!paths.length) return "Nothing";
+  let dir = paths[0].split("/").slice(0, -1);
+  for (const p of paths) { const parts = p.split("/"); let i = 0; while (i < dir.length && i < parts.length - 1 && dir[i] === parts[i]) i++; dir = dir.slice(0, i); }
+  return dir.length ? `${dir.join("/")} (${paths.length} files)` : `${paths.length} files`;
+}
+
 /** A copy of one document at `path`.  Returns the copy. */
 export async function duplicateDocument(projectId: string, docId: string, path: string): Promise<DocEntry> {
   return ((await call(`/api/projects/${projectId}/duplicate`, json({ docId, path }))) as { docs: DocEntry[] }).docs[0];

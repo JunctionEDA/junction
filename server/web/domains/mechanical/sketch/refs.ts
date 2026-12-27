@@ -189,5 +189,16 @@ export function pointLineDistance(p: Vec2, a: Vec2, b: Vec2): number {
   return Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / l;
 }
 
+/**
+ * A constraint in words it can be found by: its id, its type and what it ties together, and a dimension's
+ * value.  "d6: distance l1 = 20", "k5: horizontal l1", "d2: x distance origin, p3 = width / 2 (20)".
+ */
+export function constraintText(data: SketchData, id: string, c: SketchConstraint | undefined = data.constraints[id]): string {
+  if (!c) return id;
+  const refs = (c.refs || []).map((r) => (r.entity === ORIGIN ? "origin" : r.at ? `${r.entity}.${r.at}` : r.entity)).join(", ");
+  const value = isDimension(c) && typeof c.value === "number" ? ` = ${typeof c.expr === "string" && c.expr ? `${c.expr} (${c.value})` : c.value}` : "";
+  return `${id}: ${c.axis === "x" || c.axis === "y" ? c.axis + " " : ""}${c.type} ${refs}${value}`;
+}
+
 /** True for the constraint types that carry a value and are drawn as dimensions. */
 export const isDimension = (c: SketchConstraint): boolean => c.type === "distance" || c.type === "radius" || c.type === "diameter" || c.type === "angle";

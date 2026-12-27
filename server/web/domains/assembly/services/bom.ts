@@ -5,18 +5,26 @@
 // One row per distinct thing placed: a part studio body (by document and body id), a board, a sub-assembly or
 // a model file; its quantity is how many unsuppressed instances place it.  A board's electronic parts follow
 // its row, each line's quantity multiplied by the number of boards (the electronics domain's own grouping,
-// pcb/parts/bom-export.ts).  A sub-assembly is one row; its contents are not expanded yet.
+// pcb/parts/bom-export.ts).  A sub-assembly is one row, and the parts inside it follow that row the same way
+// ("2.1", "2.2", and "2.1.1" for a board's parts inside it), each quantity multiplied by the number of
+// sub-assemblies, so nothing that has to be made or bought is left out of the table.
 import type { ElectronicBomLine } from "../../pcb/parts/bom-export";
 import type { InstanceItem } from "../document/format";
 import { supplierInfo } from "../suppliers/model";
 
 export interface BomRow {
-  /** "1", "2", and "2.1", "2.2" for the parts on board 2 */
+  /** "1", "2", and "2.1", "2.2" for the parts on board 2 or inside sub-assembly 2 */
   item: string;
   kind: "part" | "board" | "assembly" | "file" | "component";
   name: string;
   /** the document it comes from, for a part; the value for an electronic part */
   description: string;
+  /** the document it comes from, whatever the description says (a supplier's part is described by the supplier) */
+  from?: string;
+  /** what it is ordered by: the supplier's part number, or the standard's designation ("ISO 4762 M3x12") */
+  partNumber?: string;
+  /** who it is ordered from, for a supplier's part ("McMaster-Carr") */
+  supplier?: string;
   quantity: number;
   /** what an electronic part is called on the board ("R1 R2 R5") */
   refs?: string;
@@ -41,6 +49,8 @@ export interface BomInput {
   parts?: { [docId: string]: { [bodyId: string]: { name: string; material?: string } } };
   /** board document → its electronic BOM, or why it could not be read */
   boards?: { [docId: string]: ElectronicBomLine[] | { error: string } };
+  /** sub-assembly document → the instances it places (of every sub-assembly in use, the nested ones too) */
+  assemblies?: { [docId: string]: readonly InstanceItem[] };
 }
 
 const stem = (p: string) => (p.split("/").pop() || p).replace(/\.[^.]+$/, "");
@@ -50,49 +60,75 @@ const natural = (a: string, b: string) => a.localeCompare(b, "en", { numeric: tr
 
 export function combinedBom(input: BomInput): BomRow[] {
   const docs = new Map(input.docs.map((d) => [d.docId, d]));
-  const groups = new Map<string, { kind: BomRow["kind"]; docId: string; body?: string; instances: InstanceItem[] }>();
-  for (const i of input.instances) {
-    if (i.suppressed) continue;
-    const s = i.source;
-    const key = s.kind === "part" ? `part:${s.docId}:${s.body}` : `${s.kind}:${s.docId}`;
-    if (!groups.has(key)) groups.set(key, { kind: s.kind, docId: s.docId, body: s.kind === "part" ? s.body : undefined, instances: [] });
-    groups.get(key)!.instances.push(i);
-  }
-  const rank: Record<string, number> = { part: 0, assembly: 1, file: 2, board: 3 };
-  const named = Array.from(groups.values()).map((g) => {
-    const doc = docs.get(g.docId), from = doc ? stem(doc.path) : "missing document";
-    const body = g.kind === "part" && g.body ? input.parts?.[g.docId]?.[g.body] : undefined;
-    // a part placed from a supplier is known by the supplier and its part number, whatever its studio calls the body
-    const supplier = supplierInfo(g.instances[0]);
-    const several = !!supplier && Array.from(groups.values()).filter((o) => o.docId === g.docId).length > 1;
-    const name = supplier ? supplier.title + (several && body ? ` (${body.name})` : "") : body ? body.name : g.kind === "part" ? baseName(g.instances[0].name) : from;
-    return { g, name, from, material: body?.material, supplier };
-  }).sort((a, b) => rank[a.g.kind] - rank[b.g.kind] || natural(a.name, b.name) || natural(a.from, b.from));
-
   const rows: BomRow[] = [];
-  named.forEach(({ g, name, from, material, supplier }, n) => {
-    const item = String(n + 1), count = g.instances.length;
-    const row: BomRow = { item, kind: g.kind, name, description: g.kind === "part" ? from : g.kind === "board" ? "Board" : g.kind === "assembly" ? "Sub-assembly" : "Model file", quantity: count, instances: g.instances.map((i) => i.id).sort(natural) };
-    if (material) row.material = material;
-    if (supplier) {
-      if (supplier.provider !== "standard") row.vendorPart = `${supplier.name} ${supplier.partNumber}`.trim();
-      row.description = supplier.description || from;
-      if (supplier.url) row.link = supplier.url;
+  /** one level of the table: `prefix` numbers its rows, `times` is how many of this level there are, `trail` the sub-assemblies it is inside */
+  const level = (instances: readonly InstanceItem[], prefix: string, times: number, owners: string[] | null, trail: readonly string[]): void => {
+    const groups = new Map<string, { kind: BomRow["kind"]; docId: string; body?: string; instances: InstanceItem[] }>();
+    for (const i of instances) {
+      if (i.suppressed) continue;
+      const s = i.source;
+      const key = s.kind === "part" ? `part:${s.docId}:${s.body}` : `${s.kind}:${s.docId}`;
+      if (!groups.has(key)) groups.set(key, { kind: s.kind, docId: s.docId, body: s.kind === "part" ? s.body : undefined, instances: [] });
+      groups.get(key)!.instances.push(i);
     }
-    rows.push(row);
-    if (g.kind !== "board") return;
-    const bom = input.boards?.[g.docId];
-    if (!bom) { row.note = "Its parts were not read."; return; }
-    if (!Array.isArray(bom)) { row.note = bom.error; return; }
-    bom.forEach((l, k) => {
-      rows.push({
-        item: `${item}.${k + 1}`, kind: "component", name: l.value || l.refs[0] || "?", description: l.value, quantity: l.quantity * count,
-        refs: l.refs.join(" "), footprint: l.footprint, ...(l.mpn ? { mpn: l.mpn } : {}), ...(l.manufacturer ? { manufacturer: l.manufacturer } : {}),
-        ...(l.vendor ? { vendorPart: `${l.vendor} ${l.vendorId}` } : {}), instances: row.instances,
+    const rank: Record<string, number> = { part: 0, assembly: 1, file: 2, board: 3 };
+    const named = Array.from(groups.values()).map((g) => {
+      const doc = docs.get(g.docId), from = doc ? stem(doc.path) : "missing document";
+      const body = g.kind === "part" && g.body ? input.parts?.[g.docId]?.[g.body] : undefined;
+      // a part placed from a supplier is known by the supplier and its part number, whatever its studio calls the body
+      const supplier = supplierInfo(g.instances[0]);
+      const several = !!supplier && Array.from(groups.values()).filter((o) => o.docId === g.docId).length > 1;
+      const name = supplier ? supplier.title + (several && body ? ` (${body.name})` : "") : body ? body.name : g.kind === "part" ? baseName(g.instances[0].name) : from;
+      return { g, name, from, material: body?.material, supplier };
+    }).sort((a, b) => rank[a.g.kind] - rank[b.g.kind] || natural(a.name, b.name) || natural(a.from, b.from));
+
+    named.forEach(({ g, name, from, material, supplier }, n) => {
+      const item = prefix + String(n + 1), count = g.instances.length * times;
+      const row: BomRow = { item, kind: g.kind, name, description: g.kind === "part" ? from : g.kind === "board" ? "Board" : g.kind === "assembly" ? "Sub-assembly" : "Model file", from, quantity: count, instances: owners || g.instances.map((i) => i.id).sort(natural) };
+      if (material) row.material = material;
+      if (supplier) {
+        // a standard part is ordered by its designation; a supplier's by the supplier and its number
+        if (supplier.partNumber) row.partNumber = supplier.partNumber;
+        if (supplier.provider !== "standard") { row.vendorPart = `${supplier.name} ${supplier.partNumber}`.trim(); if (supplier.name) row.supplier = supplier.name; }
+        row.description = supplier.description || from;
+        if (supplier.url) row.link = supplier.url;
+      }
+      rows.push(row);
+      if (g.kind === "assembly") {
+        const inside = input.assemblies?.[g.docId];
+        if (trail.includes(g.docId)) row.note = "It contains itself: its parts are not listed again.";
+        else if (!inside) row.note = "Its parts were not read.";
+        else level(inside, item + ".", count, row.instances, [...trail, g.docId]);
+        return;
+      }
+      if (g.kind !== "board") return;
+      const bom = input.boards?.[g.docId];
+      if (!bom) { row.note = "Its parts were not read."; return; }
+      if (!Array.isArray(bom)) { row.note = bom.error; return; }
+      bom.forEach((l, k) => {
+        rows.push({
+          item: `${item}.${k + 1}`, kind: "component", name: l.value || l.refs[0] || "?", description: l.value, quantity: l.quantity * count,
+          refs: l.refs.join(" "), footprint: l.footprint, ...(l.mpn ? { mpn: l.mpn } : {}), ...(l.manufacturer ? { manufacturer: l.manufacturer } : {}),
+          ...(l.vendor ? { vendorPart: `${l.vendor} ${l.vendorId}` } : {}), instances: row.instances,
+        });
       });
     });
-  });
+  };
+  level(input.instances, "", 1, null, []);
   return rows;
+}
+
+/** How many parts the table counts: what is made or bought, so not a sub-assembly whose parts are listed under it, nor the electronic parts. */
+export function partCount(rows: readonly BomRow[]): number {
+  return rows.reduce((n, r, k) => n + (r.kind === "component" || (r.kind === "assembly" && rows[k + 1]?.item.startsWith(r.item + ".")) ? 0 : r.quantity), 0);
+}
+
+/** One row of the bill of materials as an assistant reads it: `from` is the document it comes from, never a description. */
+export function bomRowJson(r: BomRow): { [key: string]: unknown } {
+  return {
+    item: r.item, name: r.name, quantity: r.quantity, kind: r.kind, ...(r.from ? { from: r.from } : {}), ...(r.description && r.description !== r.from ? { description: r.description } : {}),
+    ...(r.partNumber ? { part_number: r.partNumber } : {}), ...(r.supplier ? { supplier: r.supplier } : {}), ...(r.material ? { material: r.material } : {}), ...(r.link ? { link: r.link } : {}), ...(r.note ? { note: r.note } : {}),
+  };
 }
 
 const cell = (s: string) => (/[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s);
@@ -100,7 +136,7 @@ const KIND: Record<BomRow["kind"], string> = { part: "Part", board: "Board", ass
 
 /** The table as CSV, for a spreadsheet: one line per row, the header first. */
 export function bomCsv(rows: readonly BomRow[]): string {
-  const out = [["Item", "Type", "Name", "Description", "Quantity", "References", "Footprint", "MPN", "Manufacturer", "Vendor part", "Material"]];
-  for (const r of rows) out.push([r.item, KIND[r.kind], r.name, r.description, String(r.quantity), r.refs || "", r.footprint || "", r.mpn || "", r.manufacturer || "", r.vendorPart || "", r.material || ""]);
+  const out = [["Item", "Type", "Name", "Description", "Quantity", "References", "Footprint", "MPN", "Manufacturer", "Vendor part", "Material", "Part number"]];
+  for (const r of rows) out.push([r.item, KIND[r.kind], r.name, r.description, String(r.quantity), r.refs || "", r.footprint || "", r.mpn || "", r.manufacturer || "", r.vendorPart || "", r.material || "", r.partNumber || ""]);
   return out.map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
 }

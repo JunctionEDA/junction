@@ -48,8 +48,10 @@ export interface SourceHandle {
    * cache, or the worker was retired).  What an analysis tool calls before asking the worker about bodies.
    */
   ensureKernel?(): Promise<KernelClient | null>;
-  /** the source document itself, when it is an item document (a part studio): its materials, its names */
+  /** the source document itself, when it is an item document (a part studio, a sub-assembly): its materials, its names, its instances */
   doc?(): ItemDoc | null;
+  /** a sub-assembly: the open source of one of the instances inside it (what the interference check and the bill of materials read its parts from) */
+  child?(kind: string, docId: string): SourceHandle | null;
   /** the document as worker input, for a tool that wants to rebuild it in a worker of its own */
   features?(): { features: unknown[]; rollback: number } | null;
   /** a board source: the board as read, and its changes as they arrive (`null`: everything), for its picture */

@@ -1,12 +1,13 @@
 // sm-rip.ts — Rip: cut a sheet metal wall in two along a sketch line drawn on it (the halves stay where they
-// are, `gap` apart), or turn bends into rips (the walls are closed up to the model's minimal gap).
+// are, `gap` apart), or turn bends into rips (the walls are closed up to the model's minimal gap).  Where a
+// rip leaves two parts, the larger keeps the part there was (its id and name) and the smaller is the new one.
 import { defineFeature } from "../core/feature";
 import type { GeomRef } from "../core/geometry";
 import type { EvalContext } from "../kernel/types";
 import { commit, minv, mpt, placements, type SMModel } from "../kernel/ops/sheetmetal";
 import { modifyJoint, ripAlong } from "../kernel/ops/sheetmetal-ops";
 import type { RefTarget } from "./_refs";
-import { bendPicks, pickedLines, SM_SECTION, wallAtPoint } from "./_sm";
+import { bendPicks, bodiesOnLargest, pickedLines, SM_SECTION, wallAtPoint } from "./_sm";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -31,7 +32,7 @@ export default defineFeature<RipParams>({
   evaluate(ctx: EvalContext, p: RipParams) {
     if (p.method === "joint") {
       let { model: m, bends } = bendPicks(ctx, p.bends);
-      for (const b of bends) m = modifyJoint(ctx.k, m, b.id, { type: "rip", close: true }, ctx.own);
+      for (const b of bends) m = bodiesOnLargest(ctx, m, modifyJoint(ctx.k, m, b.id, { type: "rip", close: true }, ctx.own));
       commit(ctx, m);
       return;
     }
@@ -43,7 +44,7 @@ export default defineFeature<RipParams>({
       const hit = wallAtPoint(ctx, mid, changed.size ? [...changed.values()] : undefined);
       const m = changed.get(hit.model.id) || hit.model, W = minv(placements(m).mat.get(hit.wall.id)!);
       const u = mpt(W, a), v = mpt(W, b);
-      changed.set(m.id, ripAlong(ctx.k, m, hit.wall.id, [u[0], u[1]], [v[0], v[1]], p.useModelGap === false ? p.gap : m.gap, ctx.feature.id + `.r${changed.size}`, ctx.own));
+      changed.set(m.id, bodiesOnLargest(ctx, m, ripAlong(ctx.k, m, hit.wall.id, [u[0], u[1]], [v[0], v[1]], p.useModelGap === false ? p.gap : m.gap, ctx.feature.id + `.r${changed.size}`, ctx.own), hit.wall.id));
     }
     for (const m of changed.values()) commit(ctx, m);
   },

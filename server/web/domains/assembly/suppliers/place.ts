@@ -86,6 +86,23 @@ async function store(assembly: AssemblyEditor, hit: ModelHit, say: (text: string
   return docId;
 }
 
+/** The model was fetched but nothing of it can be placed (it does not build, or holds no solid). */
+class Unusable extends Error {}
+
+/**
+ * Take a part studio this call made out of the project again (to the project's trash, server/src/doc_trash.rs):
+ * a model that cannot be placed is not left behind as a part studio nobody asked for.  Best effort.
+ */
+async function discard(assembly: AssemblyEditor, docId: string): Promise<void> {
+  const entry = assembly.host.docs.find((d) => d.docId === docId);
+  if (!entry) return;
+  try {
+    await post(`/api/projects/${assembly.host.project.projectId}/docs/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ paths: [entry.path] }) });
+    const at = assembly.host.docs.findIndex((d) => d.docId === docId);
+    if (at >= 0) assembly.host.docs.splice(at, 1);
+  } catch (e) { /* it stays in the project; the person can delete it */ }
+}
+
 /** The studio's parts once it is built, or the reason it could not be. */
 function built(assembly: AssemblyEditor, docId: string, ms: number): Promise<SourceOffer[]> {
   const provider = assembly.sources.provider("part");
@@ -95,9 +112,9 @@ function built(assembly: AssemblyEditor, docId: string, ms: number): Promise<Sou
     const look = () => {
       const snap = assembly.sources.snapshot("part", docId);
       if (!snap || !provider || snap.status === "loading") return;
-      if (snap.status === "error") { stop(() => reject(new Error(snap.message || "The model could not be built."))); return; }
+      if (snap.status === "error") { stop(() => reject(new Unusable(snap.message || "The model could not be built."))); return; }
       const offers = provider.offers(docId, "", snap).filter((o) => !snap.pieces.find((p) => o.source.kind === "part" && p.id === o.source.body)?.reference);
-      if (!offers.length) { stop(() => reject(new Error(snap.message || "The model has no solid in it."))); return; }
+      if (!offers.length) { stop(() => reject(new Unusable(snap.message || "The model has no solid in it."))); return; }
       stop(() => resolve(offers));
     };
     const off = assembly.subscribe(look);
@@ -141,10 +158,10 @@ export async function placeModel(assembly: AssemblyEditor, hit: ModelHit, say: (
     if (!hit.format) throw new Error(hit.note || "There is no model of this part to place.");
     docId = existingStudio(assembly.host.docs, hit)?.docId || "";
   }
-  let held = "";
+  let held = "", made = "";
   try {
     for (let attempt = 0; ; attempt++) {
-      if (!docId) docId = await store(assembly, hit, say, file);
+      if (!docId) { docId = await store(assembly, hit, say, file); made = docId; }
       assembly.sources.hold("part", docId, HOLDER); held = docId;
       say(`Building ${hit.title}…`);
       const offers = await built(assembly, docId, 180000);
@@ -158,15 +175,19 @@ export async function placeModel(assembly: AssemblyEditor, hit: ModelHit, say: (
       const before = new Set(assembly.getState().instances.map((i) => i.id));
       assembly.insert(named);
       const doc = assembly.doc;
-      const made = assembly.getState().instances.filter((i) => !before.has(i.id));
-      if (!doc || !made.length) throw new Error("The model is in the project, but it could not be placed. Insert it from the list.");
+      const placed = assembly.getState().instances.filter((i) => !before.has(i.id));
+      if (!doc || !placed.length) throw new Error("The model is in the project, but it could not be placed. Insert it from the list.");
       // where it came from, on each instance: not a step of its own in the undo history
       const supplier = supplierOf(hit);
       const changes: ItemChange[] = [];
-      for (const i of made) { const item = doc.items.get(i.id); if (isInstance(item)) { const c = modifiedChange(item, { ...item, supplier }); if (c) changes.push(c); } }
+      for (const i of placed) { const item = doc.items.get(i.id); if (isInstance(item)) { const c = modifiedChange(item, { ...item, supplier }); if (c) changes.push(c); } }
       if (changes.length) assembly.commit(changes, { undoable: false });
-      return made.map((i) => i.id);
+      return placed.map((i) => i.id);
     }
+  } catch (e) {
+    // the part studio this call made cannot be placed at all: it does not stay in the project as an orphan
+    if (e instanceof Unusable && made && made === docId) { assembly.sources.release("part", made, HOLDER); held = ""; await discard(assembly, made); }
+    throw e;
   } finally {
     // the instances hold the source from here on ("instances"); a failed attempt lets it go
     if (held) assembly.sources.release("part", held, HOLDER);

@@ -447,6 +447,35 @@ test("fit spline: a curve through points, open or closed, sweepable", async () =
   failed(x.r, "fs", /two or more points/);
 });
 
+test("modify fillet: all four rounded corners of a block at once, to a new radius or removed", async () => {
+  const S = (c) => `e:side:p${c}`;
+  const corners = [edge("e", S("a"), S("b")), edge("e", S("b"), S("c")), edge("e", S("c"), S("d")), edge("e", S("d"), S("a"))];
+  const base = [sketch("s", rect(0, 0, 20, 20, "p")), extrude("e", "s", { depth: 10 }), feature("f", "fillet", { edges: corners, radius: 2 })];
+  const rounds = corners.map((c) => `f:from(${c.name})`);
+  const V = (r) => (400 - (4 - Math.PI) * r * r) * 10;
+  let x = await run(base);
+  allOk(x.r);
+  near(vol(x.k, x.engine), V(2), 1e-6);
+  for (const n of [1, 2, 3, 4]) {
+    const picked = rounds.slice(0, n).map((f) => face("e", f));
+    const lost = (r) => (1 - Math.PI / 4) * r * r * 10;
+    x = await run([...base, feature("m", "modify-fillet", { faces: picked, mode: "radius", radius: 4 })]);
+    allOk(x.r);
+    near(vol(x.k, x.engine), 4000 - n * lost(4) - (4 - n) * lost(2), 1e-5);
+    // every rounding keeps its name, on the corner it was on
+    for (const [i, c] of corners.entries()) {
+      const f = body(x.engine).topo.faces.find((y) => y.name === rounds[i]);
+      assert.ok(f, `${rounds[i]} in ${names(x.engine).join()}`);
+      const at = x.k.centre(f.shape, "face"), corner = [[20, 0], [20, 20], [0, 20], [0, 0]][i];
+      assert.ok(Math.hypot(at[0] - corner[0], at[1] - corner[1]) < 4, `${c.name} is at ${at}`);
+    }
+    x = await run([...base, feature("m", "modify-fillet", { faces: picked, mode: "remove", radius: 4 })]);
+    allOk(x.r);
+    near(vol(x.k, x.engine), 4000 - (4 - n) * lost(2), 1e-6);
+    assert.equal(body(x.engine).topo.faces.length, 10 - n);
+  }
+});
+
 test("composite curve: edges joined into one curve", async () => {
   const x = await run([...block(), feature("cc", "composite-curve", { curves: [edge("e", TOP, SIDE("a")), edge("e", TOP, SIDE("b")), edge("e", TOP, SIDE("c"))] })]);
   allOk(x.r);

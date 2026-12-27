@@ -124,7 +124,7 @@ export function InstanceList({ assembly }: { assembly: AssemblyEditor }) {
       { label: "Copy in a row…", rule: true, run: () => assembly.ask({ title: "Copy in a row", acceptLabel: "Copy", fields: [{ key: "count", label: "Copies", kind: "number", value: 2 }, { key: "x", label: "Step X", kind: "number", value: 50, unit: "mm" }, { key: "y", label: "Step Y", kind: "number", value: 0, unit: "mm" }, { key: "z", label: "Step Z", kind: "number", value: 0, unit: "mm" }], accept: (v) => assembly.copyInRow(ids, Number(v.count), [Number(v.x), Number(v.y), Number(v.z)]) }), disabled: ro },
       { label: "Linear pattern…", run: withSelection(() => askPattern(assembly, "linear")), disabled: ro || copy },
       { label: "Circular pattern…", run: withSelection(() => askPattern(assembly, "circular")), disabled: ro || copy },
-      { label: "Replicate", run: () => { const n = assembly.replicate(one!.id); if (!n) assembly.host.toast("Nothing to replicate: the instance needs a mate on a round edge or a hole of a part that has more holes of that size.", 6000); }, disabled: ro || !one },
+      { label: "Replicate", run: () => { const n = assembly.replicate(one!.id); if (n === 0) assembly.host.toast("Nothing to replicate: the instance needs a mate on a round edge or a hole of a part that has more holes of that size.", 6000); }, disabled: ro || !one },
       ...supplierMenu(one),
       { label: "Delete", run: () => assembly.remove(ids), danger: true, disabled: ro, rule: true },
     ];

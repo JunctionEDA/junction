@@ -75,7 +75,8 @@ const qs = (o: Record<string, string | undefined>) => Object.entries(o).filter((
 export const api = {
   vendors: () => call<{ vendors: Vendor[] }>("GET", "/api/parts/vendors").then((r) => r.vendors),
   /** `drawn`: only parts that come with a symbol and a footprint (what the part choosers list). */
-  search: (q: string, vendor: string, opts: { drawn?: boolean } = {}) => call<{ results: PartInfo[]; errors: { vendor: string; code: string; message: string }[]; hidden?: number }>("GET", `/api/parts/search?${qs({ q, vendor, drawn: opts.drawn ? "1" : undefined })}`),
+  /** `chooser`: a part chooser asks, so a vendor this person turned off answers with nothing (library/shown-sources.ts). */
+  search: (q: string, vendor: string, opts: { drawn?: boolean; chooser?: boolean } = {}) => call<{ results: PartInfo[]; errors: { vendor: string; code: string; message: string }[]; hidden?: number; skipped?: string[] }>("GET", `/api/parts/search?${qs({ q, vendor, drawn: opts.drawn ? "1" : undefined, chooser: opts.chooser ? "1" : undefined })}`),
   /** The vendor parts this person placed lately, newest first (web and desktop share the list). */
   recent: (limit = 20) => call<{ results: (PartInfo & { used_at?: string })[] }>("GET", `/api/parts/recent?limit=${limit}`).then((r) => r.results),
   /** A part was placed: first in the recent list. */
