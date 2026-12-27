@@ -20,7 +20,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { tool, viewFrom } from './cad-chrome.mjs';   // Comment is under More
+import { openPanel, tool, viewFrom } from './cad-chrome.mjs';   // Comment is under More
 import { setCad } from './cad-setting.mjs';
 
 const require = createRequire(import.meta.url);
@@ -126,7 +126,8 @@ async function open(uid, login) {
 }
 
 try {
-  const aliceId = user('collab-alice', 991001, 'Alice Liddell'), bobId = user('collab-bob', 991002, 'Bob Stone'), carolId = user('collab-carol', 991003, 'Carol Reed');
+  // (not 991001 and 991002: a shared test database may hold other people's accounts there, and the clean-up at the end deletes their projects)
+  const aliceId = user('collab-alice', 991011, 'Alice Liddell'), bobId = user('collab-bob', 991012, 'Bob Stone'), carolId = user('collab-carol', 991003, 'Carol Reed');
   const alice = await open(aliceId, 'collab-alice');
   const project = await alice.evaluate(async () => {
     const r = await fetch('/api/projects/blank', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'CAD collab test', template: 'pcb' }) });
@@ -188,13 +189,20 @@ try {
     check('Bob\'s pointer is on the model', !!bobHover && !!bobHover.point, JSON.stringify(bobHover && bobHover.kind));
     const sees = await until(alice, () => { const el = document.querySelector('.peer-cursor[data-peer=collab-bob]'); return el && el.style.display !== 'none' && /Bob Stone/.test(el.textContent); });
     check('Alice sees Bob\'s pointer with his name', sees);
-    await alice.waitForTimeout(400);
-    const where = await alice.evaluate(() => {
+    const pointerAt = () => {
       const st = window.JunctionPartStudio, c = window.JunctionCadCollab.collab.getState().people[0];
       const el = document.querySelector('.peer-cursor[data-peer=collab-bob]'), m = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec(el.style.transform);
       const at = st.viewport.project(st.viewport.target.clone().set(...c.state.cur.p));
       return { drawn: [Number(m[1]), Number(m[2])], at: [at.x, at.y], hit: c.state.cur.hit };
-    });
+    };
+    // the tag eases to where the pointer went (a few frames: longer on a busy machine); then it is where his point is
+    await until(alice, () => {
+      const st = window.JunctionPartStudio, c = window.JunctionCadCollab.collab.getState().people[0];
+      const m = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec(document.querySelector('.peer-cursor[data-peer=collab-bob]').style.transform);
+      const at = st.viewport.project(st.viewport.target.clone().set(...c.state.cur.p));
+      return Math.hypot(Number(m[1]) - at.x, Number(m[2]) - at.y) < 3;
+    }, null, 5000);
+    const where = await alice.evaluate(pointerAt);
     check('it is drawn where his model point is on her screen', Math.hypot(where.drawn[0] - where.at[0], where.drawn[1] - where.at[1]) < 3 && where.hit, JSON.stringify(where));
 
     // the selection
@@ -215,11 +223,12 @@ try {
     // the view rectangle
     const viewShown = () => { const c = window.JunctionCadCollab.collab, p = c.getState().people[0]; return !!p && !!p.state.cam && c.overlay.people.get(p.cid).view.visible; };
     check('while Bob looks at what Alice looks at, his view is not drawn over hers', !(await alice.evaluate(viewShown)));
-    await bob.click('.v3-views [data-view=front]');
+    await viewFrom(bob, 'front');
     await bob.mouse.move(bc.x, bc.y); await bob.mouse.wheel(0, -400);
     check('he turns to the front and zooms in: Alice sees the rectangle of what he sees, with his name', await until(alice, viewShown) && await until(alice, () => /Bob Stone's view/i.test(document.querySelector('.peer-view[data-peer-view=collab-bob]')?.textContent || '')));
     await alice.waitForTimeout(300);
     await shot(alice, '01b-bob-view');
+    await openPanel(alice, 'collaborators');   // a tab of the right dock, behind Properties
     await alice.uncheck('#cadPeers input[type=checkbox]');
     check('the view rectangles can be switched off', await until(alice, () => { const c = window.JunctionCadCollab.collab, p = c.getState().people[0]; return !c.overlay.people.get(p.cid).view.visible; }));
     await alice.check('#cadPeers input[type=checkbox]');
@@ -255,7 +264,7 @@ try {
     check('clicking an avatar follows', await until(alice, () => !!document.querySelector('[data-following=collab-bob]')));
     await alice.waitForTimeout(900);
     check('Alice\'s camera is Bob\'s', near(await cam(alice), await cam(bob)), JSON.stringify([await cam(alice), await cam(bob)]));
-    await bob.click('.v3-views [data-view=top]');
+    await viewFrom(bob, 'top');
     await bob.waitForTimeout(500);
     await bob.mouse.move(bc.x, bc.y); await bob.mouse.wheel(0, -300);
     await alice.waitForTimeout(1200);
@@ -438,6 +447,7 @@ try {
     await shot(bob, '08-bob-sees-new-tab');
 
     // follow to another tab
+    await openPanel(bob, 'collaborators');
     await bob.click('#cadPeers [data-peer-elsewhere=collab-alice] [data-follow]');
     check('Bob follows Alice from the panel: he is taken to the tab she is on', await until(bob, () => !!window.JunctionAssembly && document.querySelector('#doctabs [role=tab][data-doc-type=assembly]')?.getAttribute('aria-selected') === 'true'));
     await alice.click('#doctabs [role=tab][data-doc-type=part_studio]');
@@ -584,7 +594,7 @@ try {
   fail++;
 } finally {
   await browser.close();
-  try { sql("DELETE FROM projects WHERE owner_id IN (SELECT id FROM users WHERE github_id IN (991001, 991002, 991003))"); } catch { /* left for the next run */ }
+  try { sql("DELETE FROM projects WHERE owner_id IN (SELECT id FROM users WHERE github_id IN (991011, 991012, 991003))"); } catch { /* left for the next run */ }
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

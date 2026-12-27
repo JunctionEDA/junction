@@ -132,10 +132,21 @@ try {
   check('Pattern ▾ holds Linear, Circular and Curve pattern', JSON.stringify(menus.Pattern) === JSON.stringify(['Linear pattern', 'Circular pattern', 'Curve pattern']), JSON.stringify(menus.Pattern));
   check('Curve ▾ holds the eleven curve tools', (menus.Curve || []).length === 11 && menus.Curve[0] === 'Fit spline', JSON.stringify(menus.Curve));
   const order = await S(page, () => Array.from(document.querySelectorAll('.cad-toolbar [data-group] [data-tool]:not([data-variant]), .cad-toolbar [data-group] [data-menu]')).map((b) => b.getAttribute('data-menu') || b.getAttribute('data-tool')));
-  const at = (t) => order.indexOf(t);
-  check('the toolbar runs in Onshape\'s order: … Loft, Thicken, Enclose │ Fillet ▾ … Rib, Shell │ … │ Direct edit ▾ │ Pattern ▾ │ Plane ▾, Curve ▾ …',
-    at('Loft') < at('Thicken') && at('Thicken') < at('Enclose') && at('Enclose') < at('Fillet') && at('Draft') < at('Rib') && at('Rib') < at('Shell') && at('Composite part') < at('Direct edit') && at('Direct edit') < at('Pattern') && at('Reference') < at('Curve'),
-    order.join(' '));
+  // the vertical bar keeps a section's most used tools as buttons and its others, in order, in the section's
+  // "More … tools" flyout (ui/commands.ts compactSection): read it with each drop-down's and flyout's items in its place
+  const flat = await S(page, () => Array.from(document.querySelectorAll('.cad-toolbar [data-group] [data-tool]:not([data-variant]), .cad-toolbar [data-group] [data-menu]'))
+    .flatMap((b) => b.hasAttribute('data-menu') ? [b.getAttribute('data-menu'), ...(b.getAttribute('data-items') || '').split('|')] : [b.getAttribute('data-tool')]));
+  const at = (t) => flat.indexOf(t);
+  const SEQ = ['Loft', 'Thicken', 'Enclose', 'Fillet', 'Draft', 'Rib', 'Composite part', 'Direct edit', 'Pattern', 'Reference', 'Curve'];
+  check('the toolbar runs in Onshape\'s order: … Loft, Thicken, Enclose │ Fillet ▾ … Draft, Rib … │ … Composite part │ Direct edit ▾ │ Pattern ▾ │ … Reference, Curve ▾ …',
+    SEQ.every((t, i) => at(t) >= 0 && (i === 0 || at(SEQ[i - 1]) < at(t))) && at('Shell') > at('Fillet') && at('Shell') < at('Composite part'),
+    flat.join(' '));
+  // the whole section in its own order, Rib before Shell, as the menu bar's Insert ▸ Modify lists it (every command is in the menus)
+  await page.locator('#menubar [data-menu="insert"] > button').dispatchEvent('pointerdown', { button: 0 });
+  await page.click('#menubar [data-sub="Modify"]');
+  const modify = await S(page, () => { const m = Array.from(document.querySelectorAll('#menubar [role=menu]')).pop(); return Array.from(m.querySelectorAll(':scope > [data-sub], :scope > [data-docact]')).map((r) => r.getAttribute('data-sub') || (r.querySelector('.flex-1')?.textContent || '').trim()); });
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+  check('Insert ▸ Modify runs Fillet ▸, Chamfer, Draft, Rib, Shell …', modify.indexOf('Fillet') === 0 && modify.indexOf('Draft') < modify.indexOf('Rib') && modify.indexOf('Rib') < modify.indexOf('Shell') && modify.indexOf('Draft') > 0, modify.join(' | '));
   // the direct editing tools are a section of their own, one button and a caret as Onshape groups them
   check('Direct edit ▾ holds Modify fillet, Delete face, Move face and Replace face', JSON.stringify(menus['Direct edit']) === JSON.stringify(['Modify fillet', 'Delete face', 'Move face', 'Replace face']) && !order.includes('Delete face'), JSON.stringify(menus['Direct edit']));
   // a tooltip

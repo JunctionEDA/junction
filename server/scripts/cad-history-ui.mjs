@@ -281,6 +281,13 @@ try {
   const thumbShown = await main.evaluate(async () => { const img = document.querySelector('[data-doc-thumb] img'); try { await img.decode(); } catch (e) { /* not loaded */ } return img.naturalWidth; });
   check('hovering the tab shows the thumbnail', thumbShown > 0, `natural width ${thumbShown}`);
   await shot(main, 'thumbnail-tab');
+  await main.mouse.move(700, 500);
+  await main.click('[data-tool="History"]');
+  await main.waitForSelector(`[data-history-row="now"] [data-history-thumb="${docId}"]`, { state: 'attached' });
+  const drawerThumb = await main.waitForFunction(() => { const img = document.querySelector('[data-history-row="now"] [data-history-thumb]'); return img && img.complete && img.naturalWidth > 0 && img.getBoundingClientRect().width > 0 ? img.naturalWidth : 0; }, null, { timeout: 10000 }).then((h) => h.jsonValue()).catch(() => 0);
+  check('the History drawer shows the picture on its Current row', drawerThumb > 0, `natural width ${drawerThumb}`);
+  await shot(main, 'thumbnail-history');
+  await main.click('[data-history-close]');
   const page2 = await main.context().newPage();
   await page2.goto(`${BASE}/p/${pid}/about`);
   check('the project page shows the picture', await page2.locator(`img[src="/api/projects/${pid}/preview.svg"]`).count() === 1);
@@ -300,7 +307,7 @@ try {
   await main.click('[data-doc-add]');
   await main.click('[role=menuitem]:has-text("New assembly")');
   await main.waitForFunction(() => window.JunctionAssembly && window.JunctionAssembly.getState().loaded, null, { timeout: 30000 });
-  await main.click('[data-doc-kind="assembly"] [role=toolbar] button:has-text("History")');
+  await main.click('[data-doc-kind="assembly"] .cad-toolbar [data-tool="History"]');   // the left toolbar's History button
   await row(main, 'Plate, first cut').waitFor({ timeout: 15000 });
   check('the assembly has the same History drawer: the project\'s versions, Save, branches', await main.locator('[data-history-save]').count() === 1 && await main.locator('[data-history-branches] k-select').count() === 1);
   await main.click('[data-history-save]');
