@@ -54,33 +54,48 @@ A cone unrolls to a sector of a ring and a cylinder to a rectangle, both exactly
 
 ### Sheet metal table
 
-**Sheet metal table** is a feature that changes bends by their id. Type one bend a line in **Rows**:
+**Sheet metal table** is a feature that changes bends by their id. Its **Rows** field is a grid, one bend a row:
+
+| Column | What it does |
+|---|---|
+| **Bend** | The bend, chosen from the model's bends by the feature that made it and its number, with its angle and direction. |
+| **Radius**, **K** | An inside radius and a K-factor of its own. Empty: the value its feature gave it. |
+| **Joint** | **Bend**, **Rip** (the bend becomes a rip), or **Rip, open** (the corner is left open). |
+| **×** | Takes the row out. The bend is as its feature made it. |
+
+**Add row** adds a row for the next bend that has none. Hovering a row lights the bend in the model.
+
+Under the grid, **Rows as text** takes the same rows typed one bend a line, applied before the grid:
 
 ```
 fl.b2 radius=2 k=0.4
 fl.b3 rip
 ```
 
-- `radius=` and `k=` give that bend an inside radius and a K-factor of its own.
-- `rip` turns the bend into a rip. `rip open` leaves the corner open.
-- Take the row away and the bend is as its feature made it.
-
-The feature's note lists every bend with its id, angle, direction, radius, K-factor, allowance and deduction. In the Flat pattern panel, hover a row of the bend table to see the bend's id.
+The feature's note lists every bend with its id, angle, direction, radius, K-factor, allowance and deduction.
 
 ### Flat pattern and DXF
 
-The **Flat pattern** panel shows each piece laid flat, its size, and a bend table: direction, angle, radius, K, allowance, deduction and length. A piece that overlaps itself is marked.
+The **Flat pattern** panel shows each piece laid flat, its size, and a bend table: direction, angle, radius, K, joint, allowance, deduction and length. A piece that overlaps itself is marked.
 
-**DXF** downloads the piece with its geometry on layers:
+The bend table can be edited:
+
+- Type a **Radius** or a **K**-factor, or set **Joint** to **Rip** or **Rip open**. The change is written as that bend's row of a **Sheet metal table** feature. When the part studio has none, one is added after the last sheet metal feature.
+- A changed value is shown in bold. **×** on its row takes the row out.
+- A bend that a table made a rip is listed under **Rips from the table**, with **Bend again**.
+
+Hovering a row lights the bend's faces in the model and its line in the flat view, with the two lines it lies between. Hovering a bend line in the flat view, or the bend in the model, lights its row.
+
+**DXF** downloads the piece with its geometry on layers. **DXF options** under the pieces set **Bend extents**, **Bend table**, the **Scale** and the **File units** (mm, cm, m or in). They are remembered in this browser.
 
 | Layer | What is on it |
 |---|---|
 | `CUT` | The outline. |
 | `CUT_INNER` | Holes and inside cuts. |
 | `BEND_UP`, `BEND_DOWN` | Bend lines, by direction. |
-| `BEND_EXTENT` | The two lines each bend lies between. Only when asked for through the assistant. |
+| `BEND_EXTENT` | The two lines each bend lies between. Only with **Bend extents** on. |
 | `FORM` | The centre of each dimple or louver. |
-| `BEND_TABLE` | The bend table as text, and a number at each bend line. |
+| `BEND_TABLE` | The bend table as text, and a number at each bend line. Leave out with **Bend table** off. |
 
 ### Finish sheet metal
 
@@ -93,7 +108,6 @@ The **Flat pattern** panel shows each piece laid flat, its size, and a bend tabl
 - Flange and Hem work on the edges of flat walls, not on the rim of a wall made by Roll.
 - A cut in a wall made by Roll is not carried into the sheet metal part. Junction warns when that happens.
 - The material tables give K-factors by radius over thickness. There are no tables of bend allowance or deduction by angle.
-- The bend table in the panel cannot be edited there. Use the Sheet metal table feature.
 
 ## Frames
 
@@ -106,6 +120,8 @@ The **Flat pattern** panel shows each piece laid flat, its size, and a bend tabl
 - **Metric** sizes are the European ones: hollow sections, tubes, angles, UPN and UPE channels, IPE, HEA and HEB beams, and bars.
 - **Inch** sizes are the AISC ones: HSS, schedule 40 pipe, L, C, W and S shapes.
 - **T-slot** has the 20, 30, 40 and 45 mm series, each also two modules wide (20×40 to 45×90), and the 1 in and 1.5 in series. They are drawn to the nominal slot, not to one maker's section.
+
+**Size** is a list grouped by standard (**Metric**, **Inch**) and, for channels and beams, by series (UPN, UPE; IPE, HEA, HEB; C; W, S). Type in its **Filter** box to narrow it: `hss 4`, `ipe`, `40x40`.
 
 Sections are drawn with sharp corners: no root or corner radii and no flange taper.
 
@@ -125,9 +141,11 @@ Choose **Custom (from a sketch)** and pick the **Profile sketch**: the regions o
 
 ### Cut list
 
-**Cut list** groups the members, gussets and end caps by profile, length, end cuts and tag. The **Cut list** panel shows the item number, quantity, description, length, ends and mass, with a total row.
+**Cut list** groups the members, gussets and end caps by profile, length, end cuts and tag. The **Cut list** panel shows, for each row, the item number, quantity, description, tag, length, **End 1** and **End 2** (square, mitre with its angle, cope or trim), mass each, total length and total mass, with a total row. The table scrolls sideways; the item, quantity and description stay.
 
-**CSV** downloads the table with these columns: Item, Qty, Description, Type, Length (mm), Angle 1 (deg), Angle 2 (deg), Parts, End 1, End 2, Mass each (kg), Total length (mm), Total mass (kg) and Tag. An end is square, mitre, cope or trim. The totals are in the panel's last row, not in the file.
+Under it, **Stock** says what to buy: the members' total length for each profile and tag, with how many pieces and their mass.
+
+**CSV** downloads the table with these columns: Item, Qty, Description, Type, Length (mm), Angle 1 (deg), Angle 2 (deg), Parts, End 1, End 2, Mass each (kg), Total length (mm), Total mass (kg) and Tag, and a last line of totals.
 
 - **Material** in Frame sets the density for the mass: **Usual for the profile** (aluminium for T-slot, steel for the rest), steel, stainless steel or aluminium.
 - **Tag** is a word of your own. Members with different tags are listed apart, and **Only tags** in Cut list keeps just those.
@@ -136,4 +154,3 @@ Choose **Custom (from a sketch)** and pick the **Profile sketch**: the regions o
 ### Limits
 
 - A frame follows lines and arcs. Other curves are refused.
-- The size list is one long list per profile. It is not grouped by standard yet.

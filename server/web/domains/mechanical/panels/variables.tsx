@@ -5,7 +5,8 @@
 //
 // Under them, the PROJECT's variables (document/project-variables.ts): defined once in the project's own
 // document and usable in every part studio of it.  A variable of this part studio with the same name hides the
-// project's here, and its row says so.  Editing one changes it for everybody and rebuilds every open part studio.
+// project's here: its row is marked (data-hides-project, "local" and a tooltip), and the project's row is dimmed
+// with its name struck through.  Editing one changes it for everybody and rebuilds every open part studio.
 import { useState, useSyncExternalStore } from "react";
 import { cx } from "../../../shared/util";
 import { definePanel } from "../core/tool";
@@ -13,14 +14,22 @@ import { subscribeViewConfiguration } from "../document/live";
 import { commitProject, deleteProjectVariable, projectAvailable, projectItems, setProjectVariable } from "../document/project-variables";
 import { addVariable, deleteVariable, freeName, localVariablesOf, nameProblem, usersOf, variableValues, variablesOf, type VariableItem } from "../document/variables";
 import { useStudio } from "../ui/hooks";
+import { tipHandlers } from "../ui/Tip";
 import { changeVariable } from "../ui/ParametersTable";
 import type { PartStudio } from "../ui/studio";
 import { CloseMark } from "../../../shared/components/Icon";
-import { CELL_INPUT, EmptyLine, PaneActions, PaneBody } from "./_grid";
+import { CELL_INPUT, EmptyLine, PaneActions, PaneBody, PropGroup } from "./_grid";
 
 const fmt = (v: number) => String(Math.round(v * 1e6) / 1e6);
 
-/** A project variable: its name and expression are the project's; committing writes to the project's own document. */
+const DEL_BTN = "appearance-none bg-transparent border border-transparent m-0 p-0 ml-0.5 flex-none grid place-items-center w-[18px] h-[18px] text-ink-3 cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:border-accent hover:bg-tb-hover hover:text-ink disabled:hidden";
+const HIDES_TIP = (name: string) => `Hides the project variable ${name}: this part studio uses its own value, and the project's is unused here.`;
+
+/**
+ * A project variable, in the same grid as this part studio's own: its name and expression are the project's,
+ * and committing writes to the project's own document.  One that a variable of this part studio hides
+ * (`shadowed`) is dimmed with its name struck through, and says so.
+ */
 function ProjectRow({ studio, v, value, error, canEdit }: { studio: PartStudio; v: VariableItem; value: number | undefined; error: string | undefined; canEdit: boolean }) {
   const [name, setName] = useState<string | null>(null);
   const [expr, setExpr] = useState<string | null>(null);
@@ -33,15 +42,20 @@ function ProjectRow({ studio, v, value, error, canEdit }: { studio: PartStudio; 
     commitProject(r.changes);
   };
   const keys = (ev: React.KeyboardEvent<HTMLInputElement>) => { if (ev.key === "Enter") { ev.preventDefault(); (ev.target as HTMLInputElement).blur(); } else if (ev.key === "Escape") { setName(null); setExpr(null); (ev.target as HTMLInputElement).blur(); } };
+  const hidden = !!v.shadowed;
+  const tip = error || (hidden ? `Hidden here by this part studio’s own ${v.name}: features here use that one. Other part studios of the project use this one.` : undefined);
   return (
-    <div role="listitem" data-project-variable={v.name} className="grid grid-cols-[minmax(0,5fr)_auto_minmax(0,7fr)_auto] items-center gap-1 px-1.5 py-0.5">
-      <input className="input mono h-6 min-w-0" value={name ?? v.name} disabled={!canEdit} aria-label="Project variable name" onChange={(ev) => setName(ev.target.value)} onBlur={commit} onKeyDown={keys} />
-      <span className="text-ink-3">=</span>
-      <input className={cx("input mono h-6 min-w-0", error && "bad")} value={expr ?? v.expr} disabled={!canEdit} aria-label={`Value of project variable ${v.name}`} title={error || undefined} onChange={(ev) => setExpr(ev.target.value)} onBlur={commit} onKeyDown={keys} />
-      <button type="button" className="btn sm ghost px-1" disabled={!canEdit} title="Delete from the project (features that use it keep their last value)" aria-label={`Delete project variable ${v.name}`}
-        onClick={() => commitProject(deleteProjectVariable(projectItems(), v.name))}>×</button>
-      <span className={cx("col-start-3 col-span-2 font-mono text-xs truncate", error ? "text-err" : "text-ink-3")} data-value={value ?? ""}>
-        {error ? error : v.shadowed ? "hidden here by this part studio’s own" : value !== undefined ? `= ${fmt(value)}` : ""}
+    <div role="listitem" data-project-variable={v.name} data-shadowed={hidden ? "1" : undefined} className={cx("group grid grid-cols-[minmax(0,42%)_minmax(0,1fr)] h-[21px] border-b border-line-soft", hidden && "text-ink-3")} title={tip}>
+      <span className="flex items-center min-w-0 pl-[14px] border-r border-line-soft">
+        <input className={cx(CELL_INPUT, hidden && "line-through text-ink-3 decoration-ink-3")} value={name ?? v.name} disabled={!canEdit} aria-label="Project variable name" onChange={(ev) => setName(ev.target.value)} onBlur={commit} onKeyDown={keys} />
+      </span>
+      <span className="flex items-center min-w-0 pr-0.5">
+        <input className={cx(CELL_INPUT, "flex-1", error && "text-err", hidden && "text-ink-3")} value={expr ?? v.expr} disabled={!canEdit} aria-label={`Value of project variable ${v.name}`} title={tip} onChange={(ev) => setExpr(ev.target.value)} onBlur={commit} onKeyDown={keys} />
+        <span className={cx("flex-none max-w-[55%] truncate mono text-xs pl-1", error ? "text-err" : "text-ink-3")} data-value={value ?? ""} data-shadow-note={hidden ? "1" : undefined}>
+          {error ? "error" : hidden ? "hidden here" : value !== undefined && fmt(value) !== (expr ?? v.expr).trim() ? `= ${fmt(value)}` : ""}
+        </span>
+        <button type="button" className={DEL_BTN} disabled={!canEdit} title="Delete from the project (features that use it keep their last value)" aria-label={`Delete project variable ${v.name}`}
+          onClick={() => commitProject(deleteProjectVariable(projectItems(), v.name))}><CloseMark /></button>
       </span>
     </div>
   );
@@ -63,17 +77,18 @@ function Row({ studio, v, value, error, names, canEdit, hides }: { studio: PartS
   const keys = (ev: React.KeyboardEvent<HTMLInputElement>) => { if (ev.key === "Enter") { ev.preventDefault(); (ev.target as HTMLInputElement).blur(); } else if (ev.key === "Escape") { setName(null); setExpr(null); (ev.target as HTMLInputElement).blur(); } };
   const used = studio.doc ? usersOf(studio.doc, v.name).length : 0;
   return (
-    <div role="listitem" data-variable={v.name} className="group grid grid-cols-[minmax(0,42%)_minmax(0,1fr)] h-[21px] border-b border-line-soft" title={error || nameBad || undefined}>
+    <div role="listitem" data-variable={v.name} data-hides={hides ? "1" : undefined} className="group grid grid-cols-[minmax(0,42%)_minmax(0,1fr)] h-[21px] border-b border-line-soft" title={error || nameBad || undefined}>
       <span className="flex items-center min-w-0 pl-[14px] border-r border-line-soft">
-                <input className={cx(CELL_INPUT, nameBad && "text-err")} value={name ?? v.name} disabled={!canEdit} aria-label="Variable name" title={nameBad || undefined}
+        <input className={cx(CELL_INPUT, nameBad && "text-err")} value={name ?? v.name} disabled={!canEdit} aria-label="Variable name" title={nameBad || undefined}
           onChange={(ev) => setName(ev.target.value)} onBlur={commit} onKeyDown={keys} />
       </span>
-      <span className="flex items-center min-w-0 pr-0.5">
-        <input className={cx(CELL_INPUT, "flex-1", error && "text-err")} value={expr ?? v.expr} disabled={!canEdit} aria-label={`Value of ${v.name}`} title={error || undefined}
+      <span className="flex items-center min-w-0 pr-0.5" data-hides-project={hides ? v.name : undefined} title={hides && !error ? HIDES_TIP(v.name) : undefined}>
+        <input className={cx(CELL_INPUT, "flex-1", error && "text-err")} value={expr ?? v.expr} disabled={!canEdit} aria-label={`Value of ${v.name}`} title={error || (hides ? HIDES_TIP(v.name) : undefined)}
           onChange={(ev) => setExpr(ev.target.value)} onBlur={commit} onKeyDown={keys} />
         <span className={cx("flex-none max-w-[45%] truncate mono text-xs pl-1", error ? "text-err" : "text-ink-3")} data-value={value ?? ""} title={used ? `Used by ${used} feature${used === 1 ? "" : "s"}` : "Not used yet"}>{error ? "error" : value !== undefined && String(fmt(value)) !== (expr ?? v.expr).trim() ? `= ${fmt(value)}` : ""}</span>
+        {hides ? <span className="pill info flex-none ml-1" data-hides-mark aria-label={HIDES_TIP(v.name)} {...tipHandlers({ title: "Hides a project variable", hint: HIDES_TIP(v.name) })}>local</span> : null}
         {used ? <span className="flex-none mono text-2xs text-ink-3 pl-1" data-used={used} title={`Used by ${used} feature${used === 1 ? "" : "s"}`}>×{used}</span> : null}
-        <button type="button" className="appearance-none bg-transparent border border-transparent m-0 p-0 ml-0.5 flex-none grid place-items-center w-[18px] h-[18px] text-ink-3 cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:border-accent hover:bg-tb-hover hover:text-ink disabled:hidden" disabled={!canEdit} title={used ? `Delete (used by ${used} feature${used === 1 ? "" : "s"}, which keep their last value)` : "Delete"} aria-label={`Delete ${v.name}`}
+        <button type="button" className={DEL_BTN} disabled={!canEdit} title={used ? `Delete (used by ${used} feature${used === 1 ? "" : "s"}, which keep their last value)` : "Delete"} aria-label={`Delete ${v.name}`}
           onClick={() => { const doc = studio.doc; if (doc) studio.commit(deleteVariable(doc, v.id)); }}><CloseMark /></button>
       </span>
     </div>
@@ -116,12 +131,12 @@ function Variables({ studio }: { studio: PartStudio }) {
         </PaneActions>
       )}
       {projectAvailable() ? (
-        <div role="group" aria-label="Project variables" data-project-variables className="mt-2 border-t border-line pt-1">
-          <div className="px-2 pb-0.5 text-xs text-ink-3" title="Defined once for the project; every part studio of it can use them.">Project</div>
+        <PropGroup id="variables-project" title={<span title="Defined once for the project; every part studio of it can use them.">Project</span>} right={project.length ? <span className="mono text-ink-3">{project.length}</span> : undefined}
+          attrs={{ role: "group", "aria-label": "Project variables", "data-project-variables": "" }}>
           {project.map((v) => <ProjectRow key={v.id} studio={studio} v={v} value={own.values.get(v.name)} error={own.errors.get(v.id)} canEdit={canEdit} />)}
-          {!project.length ? <p className="note px-2 m-0">No project variables. One defined here can be used in every part studio of the project.</p> : null}
-          <div className="px-1.5 pt-1"><button type="button" className="btn sm" disabled={!canEdit} data-add-project-variable onClick={addProject}>Add project variable</button></div>
-        </div>
+          {!project.length ? <EmptyLine>No project variables. One defined here can be used in every part studio of the project.</EmptyLine> : null}
+          <PaneActions><button type="button" className="btn sm" disabled={!canEdit} data-add-project-variable onClick={addProject}>Add project variable</button></PaneActions>
+        </PropGroup>
       ) : null}
     </PaneBody>
   );

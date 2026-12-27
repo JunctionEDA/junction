@@ -292,3 +292,13 @@ test("the tool search: each command says where it is in the menus", () => {
   Q.setMenuPath("measure", `Inspect${S}Measure`);
   assert.equal(Q.menuPath("measure", { kind: "tool", group: "inspect" }), `Inspect${S}Measure`, "the menu bar's own path wins");
 });
+
+test("the tool search finds the sheet metal joggle and bend table by other words for them", () => {
+  const all = [{ title: "Jog", keywords: Q.KEYWORDS["f:sm-jog"] }, { title: "Sheet metal table", keywords: Q.KEYWORDS["f:sm-table"] }, { title: "Fillet", keywords: Q.KEYWORDS["f:fillet"] }];
+  const first = (q) => Q.searchCommands(all, q)[0]?.entry.title;
+  assert.equal(first("joggle"), "Jog");
+  assert.equal(first("z-bend"), "Jog");
+  assert.equal(first("k-factor"), "Sheet metal table");
+  assert.equal(first("rip"), "Sheet metal table");
+  assert.equal(first("override"), "Sheet metal table");
+});
