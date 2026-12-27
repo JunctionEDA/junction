@@ -1,8 +1,9 @@
-// What the cad-*-ui.mjs scripts share about the part studio's chrome.  The toolbar shows the tools of the mode
-// the studio is in (modelling, a sketch, a dialog); a family of tools is a split button whose face runs the
-// variant used last and whose caret opens the list (Rectangle ▾ holds Rectangle and Centre rectangle); what is
-// used less, and in a narrow window whatever has no room, is under "More ▾" at the end of the tools; a docked
-// panel may be folded.
+// What the cad-*-ui.mjs scripts share about the part studio's chrome (web/domains/mechanical/ui/DESIGN.md).  Three
+// KiCad toolbars (.cad-toolbar[data-bar=top|left|right]): the right one holds the modelling tools, or in a sketch
+// the sketch tools; a family of tools is KiCad's group button whose face runs the variant used last and whose
+// corner triangle ([data-menu]) opens its palette (.cad-tb-menu[data-menu-of]); a bar too small for its tools hides
+// its tail ([data-overflowed]) behind the overflow chevron (data-group=more).  Every command is also in the menu bar's
+// menus.  Docked panes close with × and come back from View > Panels; the right ones are tabs of one group.
 //
 //   await tool(page, 'Chamfer')          click the button, opening its drop-down first when it is in one
 //   await toolTitles(page)               every feature and tool the toolbar offers, drop-downs included
@@ -13,14 +14,14 @@
 /** Click a toolbar button by its title: a sketch tool while a sketch is open, a feature or a tool otherwise. */
 export async function tool(page, title) {
   // a plain button, or the face of a split button that shows this variant just now
-  const sel = `.cad-toolbar [data-group] [data-tool="${title}"]`;
+  const sel = `.cad-toolbar [data-group]:not([data-overflowed]) [data-tool="${title}"]`;
   if (await page.locator(sel).count()) { await page.click(sel); return; }
   const menu = await page.evaluate((title) => {
-    const m = Array.from(document.querySelectorAll('.cad-toolbar [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes(title));
+    const m = Array.from(document.querySelectorAll('.cad-toolbar [data-group]:not([data-overflowed]) [data-menu]')).find((e) => (e.getAttribute('data-items') || '').split('|').includes(title));
     return m ? m.getAttribute('data-menu') : null;
   }, title);
   if (!menu) throw new Error(`The toolbar has no "${title}".`);
-  await page.click(`.cad-toolbar [data-menu="${menu}"]`);
+  await page.click(`.cad-toolbar [data-group]:not([data-overflowed]) [data-menu="${menu}"]`);
   await page.click(`.cad-tb-menu[data-menu-of="${menu}"] [data-tool="${title}"]`);
 }
 
@@ -31,7 +32,7 @@ export async function tool(page, title) {
 export async function toolTitles(page, group = '', onBar = false) {
   return page.evaluate(([group, onBar]) => {
     const out = [];
-    for (const g of Array.from(document.querySelectorAll('.cad-toolbar [data-group]'))) {
+    for (const g of Array.from(document.querySelectorAll('.cad-toolbar [data-group]:not([data-overflowed])'))) {
       const of = g.getAttribute('data-group');
       if (of === 'more') {
         // More says which group each of its tools belongs to
@@ -51,16 +52,34 @@ export async function toolTitles(page, group = '', onBar = false) {
   }, [group, onBar]);
 }
 
-/** The mode the toolbar is in: "model", "sketch", "dialog" or "view" (no edit rights). */
-export const toolbarMode = (page) => page.getAttribute('.cad-toolbar', 'data-mode');
+/** The mode the toolbars are in: "model", "sketch", "dialog" or "view" (no edit rights). */
+export const toolbarMode = (page) => page.getAttribute('.cad-toolbar[data-bar=top]', 'data-mode');
 
-/** Unfold a docked panel, and the dock it is in. */
+/** Run an entry of the menu bar's menus by its label: menuCommand(page, 'View', 'Panels', 'Comments'). */
+export async function menuCommand(page, menu, ...path) {
+  await page.locator(`#menubar [data-menu="${menu.toLowerCase()}"] > button`).dispatchEvent('pointerdown', { button: 0 });
+  for (const sub of path.slice(0, -1)) await page.click(`#menubar [data-sub="${sub}"]`);
+  const label = path[path.length - 1];
+  const act = await page.evaluate((label) => {
+    const rows = Array.from(document.querySelectorAll('#menubar [role=menu] [data-docact]'));
+    const r = rows.reverse().find((e) => (e.querySelector('.flex-1')?.textContent || '').trim() === label);
+    return r ? r.getAttribute('data-docact') : null;
+  }, label);
+  if (!act) throw new Error(`The menu has no "${label}".`);
+  await page.click(`#menubar [data-docact="${act}"]`);
+}
+
+/** Show a docked panel: bring its tab to the front, or bring it back from View > Panels when it is closed. */
 export async function openPanel(page, id) {
-  const side = await page.evaluate((id) => { const p = document.querySelector(`.cad-dock [data-panel="${id}"]`); return p ? p.closest('.cad-dock').getAttribute('data-side') : null; }, id);
-  if (!side) throw new Error(`There is no "${id}" panel.`);
-  if (await page.locator(`.cad-dock[data-side=${side}][data-folded]`).count()) await page.click(`[data-dock-unfold=${side}]`);
-  if (!(await page.locator(`.cad-dock [data-panel="${id}"][data-open]`).count())) await page.click(`[data-panel-toggle="${id}"]`);
-  await page.waitForSelector(`.cad-dock [data-panel="${id}"][data-open]`);
+  const open = `.cad-dock [data-panel="${id}"][data-open]`;
+  if (await page.locator(open).isVisible().catch(() => false)) return;
+  if (await page.locator(`.cad-dock [data-ptab="${id}"]`).count()) await page.click(`.cad-dock [data-ptab="${id}"]`);
+  else {
+    await page.locator('#menubar [data-menu="view"] > button').dispatchEvent('pointerdown', { button: 0 });
+    await page.click('#menubar [data-sub="Panels"]');
+    await page.click(`#menubar [data-docact="panel:${id}"]`);
+  }
+  await page.waitForSelector(open);
 }
 
 /** Turn the view with the view cube: 'top', 'front', 'right', 'back', 'left', 'bottom', or 'iso' / 'fit'. */

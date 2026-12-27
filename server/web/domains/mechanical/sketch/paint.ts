@@ -9,6 +9,7 @@
 // (The theme has no blue: its `--blue` is a neutral.  Teal is its colour for what can still take a value.)
 import * as THREE from "three";
 import type { Viewport3D } from "../../../shared/viewport3d/viewport3d";
+import { viewCss } from "../../../shared/viewport3d/look";
 import { toWorld, type Frame, type Vec2 } from "../core/geometry";
 import { drawDimension, type DimensionDrawing } from "./dims";
 import type { SketchConstraint, SketchData } from "./format";
@@ -52,7 +53,8 @@ export interface Scene {
 export interface Box { id: string; kind: "glyph" | "dimension"; x: number; y: number; w: number; h: number }
 
 const GLYPH = 15;
-const css = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
+/** A token's colour as drawn over the viewport's backdrop (look.ts viewColor: KiCad's backdrop has its own). */
+const css = (name: string): string => viewCss(name);
 
 export class SketchPainter {
   readonly canvas: HTMLCanvasElement;

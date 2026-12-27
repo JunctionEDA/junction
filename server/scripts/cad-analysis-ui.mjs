@@ -484,7 +484,7 @@ try {
   await page.waitForSelector('.asm-interference [data-clearance]', { timeout: 60000 });
   const gap = Number(await page.getAttribute('.asm-interference [data-clearance]', 'data-clearance'));
   check('clearance: the block, moved to x −70 … −50, is 50 mm from the bracket', near(gap, 50, 1e-9), String(gap));
-  await page.click('[data-panel=interference] button[aria-label="Close Interference"]');
+  await page.click('[data-pane-close=interference]');
   // the bill of materials
   await page.click('.cad-toolbar [data-tool="Bill of materials"]');
   await page.waitForSelector('.asm-bom[data-state=done]', { timeout: 60000 });

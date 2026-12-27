@@ -631,7 +631,7 @@ try {
   await alice.click('[data-mate-dialog] [data-accept]');
   await asmSettled(alice, 3);
   await alice.keyboard.press('Escape');
-  await alice.click('[data-panel=interference] button[aria-label="Close Interference"]');
+  await alice.click('[data-pane-close=interference]');
   check('closing the panel clears the marks', (await A(alice, () => [...window.JunctionAssembly.scene.marked].length)) === 0);
 
   await alice.click('.cad-toolbar [data-tool="Bill of materials"]');
@@ -642,7 +642,7 @@ try {
   check('…and under the board its electronic parts with their quantities: two 10k resistors, the connector', !!row('10k') && row('10k')[3] === '2' && /R1 R2/.test(row('10k')[4]) && !!row('USB-C') && !!row('MCU') && !!row('100n'), bom.filter((r) => r[0].includes('.')).map((r) => `${r[1]}×${r[3]} ${r[4]}`).join(', '));
   check('the table is docked under the viewport, not floating over it', await alice.$eval('.cad-dock[data-side=bottom] [data-panel=bom]', (el) => el.getBoundingClientRect().width > 600));
   await shot(alice, '09-bom');
-  await alice.click('[data-panel=bom] button[aria-label="Close Bill of materials"]');
+  await alice.click('[data-pane-close=bom]');
   until(9);
 
   // ================================================================ 10. measure; a version, a change, a comparison; export

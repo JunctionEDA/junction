@@ -19,6 +19,7 @@ Edit the feature to change how the file is read:
 | **File unit** | **As the file says (else mm)**, millimetres, centimetres, metres or inches. STL and OBJ files do not say their unit. |
 | **Scale** | A factor on every length of the file. |
 | **Bodies** | **One per separate piece** or **One body**. A mesh in more than 60 pieces stays one body. |
+| **Reduce a large mesh** | Off at first. On: a file of more than 60,000 triangles is brought in with that many. Nearby corners are merged, so fine detail is lost. |
 
 A closed mesh is a solid: it has a volume and a mass, and you can section it, cut it, add to it, export it and place it in an assembly. An open mesh is a surface. The feature's note gives the triangle count, the size, whether the mesh is closed, and its volume and area.
 
@@ -28,7 +29,7 @@ Set **Bring in as** to **Solid (flat faces merged)**. The triangles that lie in 
 
 ### Limits
 
-- A mesh of more than **60,000 triangles** is refused, because every triangle becomes a face. Reduce it first (in MeshLab: Filters › Remeshing › Quadric Edge Collapse Decimation; in Blender: the Decimate modifier) and import it again.
+- A mesh of more than **60,000 triangles** is refused unless **Reduce a large mesh** is on, because every triangle becomes a face. Turned on, the mesh is brought in reduced to that many, and the feature warns from how many triangles to how many. The assistant does the same with `reduce`. For more care, reduce the file yourself first (in MeshLab: Filters › Remeshing › Quadric Edge Collapse Decimation; in Blender: the Decimate modifier) and import it again.
 - Curved faces stay triangles. Convert to solid merges flat faces only.
 - IGES files are not read. Save the model as STEP.
 
@@ -52,3 +53,12 @@ If no sketch is open, Junction says "Open a sketch first: a DXF or SVG drawing g
 In an assembly, **Export…** downloads every instance where it stands, or only the selected ones, as one file. Choose **STEP**, **STL**, **3MF**, **glTF**, **OBJ** or **BREP**. STEP keeps exact solids with a named product per part and its colour. Under **Files** you can instead get each instance as a file of its own, in a `.zip`.
 
 Parts are exported where the mates put them, not exploded.
+
+## Pin to a version
+
+A part in an assembly normally follows its part studio live. It can be **pinned** so that later changes to the part do not reach it.
+
+- **An assembly instance** is pinned through the assistant only: there is no button in the assembly page. Ask it to pin an instance to the part studio as it is now, or to an earlier point of its history, and to let it follow again. The assistant's reading of the assembly shows which instances are pinned.
+- **Derived** has **Pinned at edit** in its dialog: 0 follows the source live, a number pins the feature to the source as it was after that many edits.
+
+Limits: only parts of a part studio can be pinned, not sub-assemblies, boards or model files. A pinned part is built with today's project variables and today's Derived sources, so those can still change it.

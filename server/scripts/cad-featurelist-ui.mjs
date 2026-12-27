@@ -25,6 +25,7 @@
 // With SHOTS it saves flist-*.png there (light theme, two device pixels per pixel).
 import fs from 'node:fs';
 import { setCad } from './cad-setting.mjs';
+import { menuCommand } from './cad-chrome.mjs';
 import { BASE, S, click, faceOnScreen, focusViewport, jwt, launch, newPartStudio, user } from './cad-ux-lib.mjs';
 
 const SHOTS = process.env.SHOTS || '';
@@ -110,7 +111,7 @@ try {
 
   // ================================================================ the top of the list
   check('the list shows the number of features', (await alice.textContent('.cad-features [data-feature-count]')).trim() === '6' && (await attr('[data-panel=features] [data-panel-count]', 'data-panel-count')) === '6');
-  check('every feature has its row with its tool icon, under the default geometry', (await rows()).join() === ALL.join() && (await alice.locator('.cad-features [data-feature-row] svg.cad-glyph').count()) >= 6 && (await alice.locator('.cad-features [data-default-geometry]').count()) === 4);
+  check('every feature has its row with its tool icon, under the default geometry', (await rows()).join() === ALL.join() && (await alice.locator('.cad-features [data-feature-row] svg.cad-kicon, .cad-features [data-feature-row] svg.cad-glyph').count()) >= 6 && (await alice.locator('.cad-features [data-default-geometry]').count()) === 4, `${(await rows()).join()} icons ${await alice.locator('.cad-features [data-feature-row] svg').count()} default ${await alice.locator('.cad-features [data-default-geometry]').count()}`);
   check('a feature that failed is counted at the top of the list', (await attr('.cad-features [data-error-badge]', 'data-error-badge')) === '1' && (await attr(rowOf('Extrude 3'), 'data-state')) === 'error');
   await alice.waitForSelector(`${rowOf('Sketch 3')} [data-underdefined]`, { timeout: 30000 });
   check('a sketch that is not fully defined carries a mark that says how free it is', Number(await attr(`${rowOf('Sketch 3')} [data-underdefined]`, 'data-underdefined')) === 4, await attr(`${rowOf('Sketch 3')} [data-underdefined]`, 'data-underdefined'));
@@ -238,7 +239,7 @@ try {
   let folders = await folderItems();
   const F1 = rowOf('Second part', 'folder');
   check('the folder is in the list, holding the two', folders.length === 1 && folders[0].name === 'Second part' && (await attr(`${F1} [data-folder-count]`, 'data-folder-count')) === '2' && (await attr(rowOf('Extrude 2'), 'data-depth')) === '1' && (await attr(rowOf('Extrude 2'), 'data-folder')) === folders[0].id);
-  check('… and the features are built in the order they were', (await st()).order.join() === ALL.join() && (await st()).bodies === 2);
+  check('… and the features are built in the order they were', (await st()).order.join() === ALL.join() && (await st()).bodies === 2, `${(await st()).order.join()} bodies ${(await st()).bodies}`);
   await alice.click(`${F1} [data-folder-toggle]`);
   check('its arrow collapses it', (await rows()).join() === 'Sketch 1,Extrude 1,Sketch 3,Extrude 3' && !(await attr(F1, 'data-open')));
   await alice.click(`${F1} [data-folder-toggle]`);
@@ -267,7 +268,7 @@ try {
   check(':folder shows a folder and what it holds', (await rows()).join() === 'Extrude 2' && (await alice.locator('.cad-features [data-folder-row]').count()) === 2, (await rows()).join());
   await filter('');
   await menu(F1, 'Unsuppress'); await calm();
-  check('… and unsuppressing it builds them again', (await st()).bodies === 2);
+  check('… and unsuppressing it builds them again', (await st()).bodies === 2, `bodies ${(await st()).bodies}`);
   // dragging into a folder, and out
   await alice.click(rowOf('Sketch 3'));
   await dragRow(rowOf('Sketch 3'), F1, 0.5);
@@ -403,28 +404,26 @@ try {
   await undo();
   await alice.click('[data-regen-times-dialog] [data-close]');
 
-  // ================================================================ the frame
-  const SEP = '.cad-dock[data-side=left] [data-dock-separator]';
-  const partsH = () => alice.$eval('.cad-dock[data-side=left] [data-dock-separator] + section', (e) => Math.round(e.getBoundingClientRect().height));
-  const featuresH = () => alice.$eval('[data-panel=features]', (e) => Math.round(e.getBoundingClientRect().height));
-  check('a bar separates the feature list from the parts list', (await alice.locator(SEP).count()) === 1 && (await attr(SEP, 'role')) === 'separator');
+  // ================================================================ the frame: wxAUI panes, as in the board editor
+  const SEP = '.cad-dock[data-side=left] [data-sash=parts]';
+  const partsH = () => alice.$eval('.cad-dock[data-side=left] [data-slot=parts]', (e) => Math.round(e.getBoundingClientRect().height));
+  const featuresH = () => alice.$eval('.cad-dock[data-side=left] [data-slot=features]', (e) => Math.round(e.getBoundingClientRect().height));
+  check('a sash separates the feature list from the parts list', (await alice.locator(SEP).count()) === 1);
   const h0 = await partsH(), f0 = await featuresH();
   {
     const b = await alice.locator(SEP).boundingBox();
-    await alice.mouse.move(b.x + b.width / 2, b.y + 3); await alice.mouse.down();
-    await alice.mouse.move(b.x + b.width / 2, b.y + 3 - 120, { steps: 5 }); await alice.mouse.up();
+    await alice.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await alice.mouse.down();
+    await alice.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 120, { steps: 5 }); await alice.mouse.up();
   }
   const h1 = await partsH(), f1 = await featuresH();
   check('dragging it up gives the parts list more room and the feature list less', Math.abs(h1 - h0 - 120) <= 3 && Math.abs(f0 - f1 - 120) <= 3, `${h0}→${h1}, ${f0}→${f1}`);
-  check('each of the two scrolls by itself', await alice.evaluate(() => ['features', 'parts'].every((id) => { const e = document.querySelector(`[data-panel=${id}] > div`); return !!e && getComputedStyle(e).overflowY === 'auto'; })));
+  check('each of the two scrolls by itself', await alice.evaluate(() => ['features', 'parts'].every((id) => { const e = document.querySelector(`[data-panel=${id}] > div.overflow-y-auto`); return !!e && getComputedStyle(e).overflowY === 'auto'; })));
   await shot('separator');
-  check('the choice is kept in this browser', (await alice.evaluate(() => localStorage.getItem('junction.cad.dockSplit'))) === String(h1));
-  await alice.dblclick(SEP);
-  check('a double click gives it back', (await partsH()) === h0 && (await alice.evaluate(() => localStorage.getItem('junction.cad.dockSplit'))) === null, `${await partsH()}`);
-  await alice.click('[data-dock-fold=left]');
-  check('the button at the top folds the lists away', (await attr('.cad-dock[data-side=left]', 'data-folded')) === 'true' && !(await alice.isVisible('.cad-features')));
-  await alice.click('[data-dock-unfold=left]');
-  check('… and brings them back', await alice.isVisible('.cad-features') && (await rows()).length === 6);
+  check('the sizes are kept in this browser', await alice.evaluate(() => { try { return !!JSON.parse(localStorage.getItem('junction.cad.dock.part') || '{}').panes?.parts; } catch { return false; } }));
+  await alice.click('[data-pane-close=parts]');
+  check('× closes the parts pane', !(await alice.isVisible('.cad-dock[data-side=left] [data-slot=parts]')) && await alice.isVisible('.cad-features'));
+  await menuCommand(alice, 'View', 'Panels', 'Parts');
+  check('… and View > Panels brings it back', await alice.isVisible('.cad-dock[data-side=left] [data-slot=parts]') && (await rows()).length === 6);
   await focusViewport(alice);
   await alice.keyboard.press('?');
   check('the sheet of keys has the bar\'s', /rollback bar/i.test(await alice.textContent('.cad-shortcuts')));

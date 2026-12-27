@@ -21,15 +21,16 @@
 //
 // All of it is the project shell, which comes with Mechanical CAD (web/shared/cad.ts): for somebody who has CAD
 // off there is no bar, no project document and no room; the page is the PCB editor on one PCB (editor/doc.ts).
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { KIND_SUMMARY, PCB_ELEMENT, isCadDocType, type ElementTint } from "../../domains/registry";
 import { cadEnabled } from "../../shared/cad";
 import { askConfirm } from "../../shared/components/msgbox";
 import { dispatch, useApp, type DocEntry } from "../../shared/store";
 import { cx } from "../../shared/util";
 import { Menu, toast, type MenuAt, type MenuEntry } from "../home/ui";
-import { createElement, creatables, deleteElement, duplicateElement, importFiles, moveElement, newFolder, pickFiles, renameElement, TRASH_NOTE, type IncomingFile } from "./actions";
+import { createElement, createStudioWithBoard, creatables, deleteElement, duplicateElement, importFiles, moveElement, newFolder, pickFiles, renameElement, TRASH_NOTE, type IncomingFile } from "./actions";
 import { askName } from "./askname";
+import { boardLinks, boardsUsedBy, builtOf, relationsOf, staleBoards, type BoardLinksApi } from "./boardlinks";
 import { ensureShellDoc } from "./api";
 import { FOLDER_ICON, HOME_ICON, elementOfTab, foldersOf, moveTabChanges, nameProblem, pcbViewOf, type ProjectElement } from "./elements";
 import { HOME_TAB, baseOf, bomTabId, relativePath } from "./pcbs";
@@ -43,6 +44,20 @@ const TINT: Record<ElementTint, string> = { wire: "text-wire", teal: "text-teal"
 
 export function Glyph({ svg, size = 15, className }: { svg: string; size?: number; className?: string }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className={cx("flex-none fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round]", className)} strokeWidth={1.7} dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+
+/** The open tab's mark, as the projects window and the home page's editor window draw it: a 2px ink rule on the edge
+ *  that meets the document (the bar is under the document, so its top edge). */
+const UNDERLINE = { boxShadow: "inset 0 2px 0 var(--ink)" } as const;
+
+/** Junction's attention mark (shared/components/Toolbar.tsx kattn): a red dot with a ring pinging out of it. */
+export function Attention({ title }: { title?: string }) {
+  return (
+    <span className="kattn relative flex-none w-2 h-2 pointer-events-none" data-attn="board-changed" title={title} aria-label={title || "Needs attention"}>
+      <span className="absolute inset-0 rounded-full bg-err opacity-75 animate-ping motion-reduce:hidden" />
+      <span className="absolute inset-0 rounded-full bg-err ring-1 ring-bench" />
+    </span>
+  );
 }
 
 /** How many dots a tab shows before the rest become a count. */
@@ -238,6 +253,43 @@ export function DocTabs() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
 
+  // ---- the board relations: which part studios and assemblies use which board (boardlinks.ts).  Read again when
+  // the list is, when another tab is opened, a moment after edits (the board may have changed under a part studio
+  // that is closed) and every half minute.
+  const links = useSyncExternalStore(boardLinks.subscribe, boardLinks.get);
+  const edits = useApp((s) => s.connection.edits);
+  useEffect(() => {
+    if (!open || !projectId) return;
+    const t = window.setTimeout(() => void boardLinks.refresh(projectId), 300);
+    return () => window.clearTimeout(t);
+  }, [open, projectId, shell.tick, docs.length, current]);
+  useEffect(() => {
+    if (!open || !projectId || !edits) return;
+    const t = window.setTimeout(() => void boardLinks.refresh(projectId), 1500);
+    return () => window.clearTimeout(t);
+  }, [open, projectId, edits]);
+  useEffect(() => {
+    if (!open || !projectId) return;
+    const t = window.setInterval(() => { if (!document.hidden) void boardLinks.refresh(projectId); }, 30000);
+    return () => window.clearInterval(t);
+  }, [open, projectId]);
+  const rel = useMemo(() => relationsOf(elements, links.uses), [elements, links.uses]);
+  /** The boards a part studio's tab says changed since it last rebuilt (none while it is open: it follows them live). */
+  const staleOf = (e: El): string[] => (e.type !== "part_studio" || activeEl === e ? [] : staleBoards(e.key, boardsUsedBy(e.key, links.uses), links.updatedAt, builtOf(e.key)));
+  // what the board editor asks of the shell (domains/pcb/editor/cad-links.ts): it is another bundle, so it goes by window
+  const ctxRef = useRef(ctx); ctxRef.current = ctx;
+  const elementsRef = useRef(elements); elementsRef.current = elements;
+  useEffect(() => {
+    if (!open) return;
+    const api: BoardLinksApi = {
+      studiosUsing: (board) => elementsRef.current.filter((e) => !e.pcb && boardsUsedBy(e.key, boardLinks.get().uses).includes(board)).map((e) => ({ docId: e.key, name: e.name, type: e.type })),
+      refresh: () => (projectId ? boardLinks.refresh(projectId) : Promise.resolve()),
+      newStudioWithBoard: (board) => (ctxRef.current ? createStudioWithBoard(ctxRef.current, board) : Promise.resolve(false)),
+    };
+    window.JunctionBoardLinks = api;
+    return () => { if (window.JunctionBoardLinks === api) delete window.JunctionBoardLinks; };
+  }, [open, projectId]);
+
   if (!open || !ctx) return <div id="doctabs" hidden />;
 
   const run = async (what: () => Promise<unknown>) => { setBusy(true); try { await what(); } finally { setBusy(false); } };
@@ -315,10 +367,11 @@ export function DocTabs() {
   // ---- a PCB's views, inside its tab
   const pcbViews = (e: El) => {
     const pcb = e.pcb!;
+    const linked = rel.groups.get(e.key) || [];
     const here = activeEl === e ? pcbViewOf(pcb, current) : null;
     const seg = (id: string, docType: string, label: string, on: boolean, title: string, people: RoomMember[], thumbDoc?: string) => (
       <div key={id} role="tab" tabIndex={0} aria-selected={on} data-doc-tab={id} data-doc-type={docType} data-pcb-view={docType === "kicad_sch" ? "schematic" : docType === "kicad_pcb" ? "board" : "bom"} title={title}
-        className={cx("flex items-center gap-1 px-2 h-5 rounded-xs cursor-default", on ? "bg-accent text-on-accent font-medium" : "text-ink-2 hover:bg-sel-soft hover:text-ink")}
+        className={cx("flex items-center gap-1 px-2 self-stretch cursor-default", on ? "text-ink font-medium" : "text-ink-3 hover:text-ink")} style={on ? UNDERLINE : undefined}
         onClick={(ev) => { ev.stopPropagation(); unhover(); if (id !== current) dispatch({ type: "openDoc", docId: id }); }}
         onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); dispatch({ type: "openDoc", docId: id }); } }}
         onPointerDown={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}
@@ -330,15 +383,15 @@ export function DocTabs() {
     const sheetIds = pcb.sheets.map((d) => d.docId);
     const onSheet = here === "schematic";
     const act = (action: string, label: string, title: string) => (
-      <button type="button" key={action} data-pcb-action={action} title={title} className="appearance-none border-0 bg-transparent p-0 m-0 px-1.5 h-5 rounded-xs text-ink-3 hover:bg-sel-soft hover:text-ink"
+      <button type="button" key={action} data-pcb-action={action} title={title} className="appearance-none border-0 bg-transparent p-0 m-0 px-1.5 self-stretch font-mono text-sm text-ink-3 hover:text-ink"
         onPointerDown={(ev) => ev.stopPropagation()}
         onClick={(ev) => { ev.stopPropagation(); const b = pcb.boards[0]; if (!b) return; if (current === b.docId) dispatch({ type: "action", id: action }); else { setAfter({ docId: b.docId, action }); dispatch({ type: "openDoc", docId: b.docId }); } }}>{label}</button>
     );
     return (
-      <span className="flex flex-none items-center gap-0.5 ml-1 pl-1.5 border-l border-line" role="tablist" aria-label={`Views of ${e.name}`} data-pcb-views={e.key}>
+      <span className="flex flex-none items-stretch ml-1 pl-1 border-l border-line" role="tablist" aria-label={`Views of ${e.name}`} data-pcb-views={e.key}>
         {pcb.schematic ? seg(onSheet && current ? current : pcb.schematic.docId, "kicad_sch", "Schematic", onSheet, pcb.sheets.length > 1 ? `The schematic of ${e.name} (${pcb.sheets.length} sheets)` : `The schematic of ${e.name}`, peopleOn(sheetIds), pcb.schematic.docId) : null}
         {pcb.schematic && pcb.sheets.length > 1 ? (
-          <button type="button" data-pcb-sheets title="Go to a sheet" aria-label="Sheets" aria-haspopup="menu" className="appearance-none border-0 bg-transparent p-0 m-0 w-4 h-5 -ml-0.5 grid place-items-center rounded-xs text-ink-3 hover:bg-sel-soft hover:text-ink"
+          <button type="button" data-pcb-sheets title="Go to a sheet" aria-label="Sheets" aria-haspopup="menu" className="appearance-none border-0 bg-transparent p-0 m-0 w-4 self-stretch -ml-1 grid place-items-center text-ink-3 hover:text-ink"
             onPointerDown={(ev) => ev.stopPropagation()}
             onClick={(ev) => { ev.stopPropagation(); const r = ev.currentTarget.getBoundingClientRect(); setMenu({ at: { x: r.left, y: r.top - 4, top: r.top }, title: "Sheets", items: pcb.sheets.map((d, i): MenuEntry => ({ id: d.docId, label: i === 0 ? `${baseOf(d.path).replace(/\.kicad_sch$/, "")} (root sheet)` : relativePath(pcb.dir, d.path).replace(/\.kicad_sch$/, ""), icon: d.docId === current ? "check" : "file", run: () => dispatch({ type: "openDoc", docId: d.docId }) })) }); }}>
             <Glyph svg='<path d="M7 14l5-5 5 5"/>' size={11} />
@@ -347,13 +400,50 @@ export function DocTabs() {
         {pcb.boards.map((b, i) => seg(b.docId, "kicad_pcb", pcb.boards.length > 1 ? baseOf(b.path).replace(/\.kicad_pcb$/, "") : "Board", current === b.docId, `The board of ${e.name}`, peopleOn([b.docId]), b.docId))}
         {pcb.schematic ? seg(bomTabId(pcb), "bom", "BOM", here === "bom", `The bill of materials of ${e.name}`, peopleOn([bomTabId(pcb)])) : null}
         {pcb.boards.length && activeEl === e ? <>{act("show3DViewer", "3D", "The board in 3D")}{act("plot", "Outputs", "Fabrication outputs: Gerbers, drill files, placement")}</> : null}
+        {linked.length ? <span className="flex items-stretch ml-1 pl-1 border-l border-line" data-pcb-cad={e.key} aria-label={`Mechanical documents that use ${e.name}`}>{linked.map((c) => linkedTab(c, e))}</span> : null}
       </span>
+    );
+  };
+
+  // ---- a part studio or an assembly that uses a PCB's board, as a tab inside that PCB's tab (boardlinks.ts):
+  // the same click, rename, menu, people and picture as a tab of its own, and the attention mark when its board
+  // changed after it last rebuilt
+  const linkedTab = (c: El, pcbEl: El) => {
+    const on = activeEl === c;
+    const stale = staleOf(c);
+    const boardName = stale.length ? (pcbEl.pcb!.boards.length > 1 ? stale.map((b) => baseOf(pcbEl.pcb!.boards.find((x) => x.docId === b)?.path || "").replace(/\.kicad_pcb$/, "")).join(", ") : pcbEl.name) : "";
+    const title = `${c.title} · ${c.doc!.path} · uses ${pcbEl.name}` + (stale.length ? `\n${boardName} changed after ${c.name} last rebuilt its board. Open ${c.name} to bring it up to date.` : "");
+    return (
+      <div key={c.key} role="tab" tabIndex={0} aria-selected={on} data-group-tab={c.key} data-doc-tab={c.key} data-doc-type={c.type} data-tab-name={c.name} data-board-of={pcbEl.key} data-stale={stale.length ? stale.join(" ") : undefined} title={title}
+        className={cx("relative flex items-center gap-1.5 px-2 self-stretch cursor-default", on ? "text-ink font-medium" : "text-ink-3 hover:text-ink")} style={on ? UNDERLINE : undefined}
+        onClick={(ev) => { ev.stopPropagation(); unhover(); if (!on) openElement(c); }}
+        onKeyDown={(ev) => {
+          ev.stopPropagation();
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openElement(c); }
+          else if (ev.key === "F2") startRename(c);
+          else if (ev.key === "Delete" && canEdit && c.managed) void remove(c);
+          else if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)) { ev.preventDefault(); const r = ev.currentTarget.getBoundingClientRect(); tabMenu(c, { x: r.left, y: r.top - 4, top: r.top }); }
+        }}
+        onDoubleClick={(ev) => { ev.stopPropagation(); startRename(c); }}
+        onContextMenu={(ev) => { ev.preventDefault(); ev.stopPropagation(); const r = ev.currentTarget.getBoundingClientRect(); tabMenu(c, { x: ev.clientX, y: r.top - 4, top: r.top }); }}
+        onPointerDown={(ev) => ev.stopPropagation()}
+        onPointerEnter={(ev) => hover(c.key, ev)} onPointerLeave={unhover}>
+        <Glyph svg={c.icon} size={13} className={c.tint ? TINT[c.tint] : ""} />
+        {renaming === c.key
+          ? <input autoFocus className="input h-5 w-32" defaultValue={c.name} aria-label="Document name" maxLength={80} onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}
+              onFocus={(ev) => ev.target.select()} onBlur={(ev) => rename(c, ev.target.value)}
+              onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Enter") (ev.target as HTMLInputElement).blur(); if (ev.key === "Escape") setRenaming(null); }} />
+          : <span className="truncate max-w-40" data-tab-label>{c.name}</span>}
+        {stale.length ? <Attention /> : null}
+        <TabPeople people={peopleOnElement(c)} />
+      </div>
     );
   };
 
   // ---- the tabs, with the ones of a folder together behind the folder's name
   const groups: { folder: string; els: El[] }[] = [];
   for (const e of elements) {
+    if (rel.owners.has(e.key)) continue;   // it is a tab of its board's PCB
     const g = e.folder ? groups.find((x) => x.folder === e.folder) : undefined;
     if (g) g.els.push(e); else groups.push({ folder: e.folder, els: [e] });
   }
@@ -363,19 +453,22 @@ export function DocTabs() {
   };
 
   const tab = (e: El) => {
-    const on = activeEl === e;
+    const linked = rel.groups.get(e.key) || [];
+    const inGroup = !!activeEl && linked.includes(activeEl);
+    const on = activeEl === e || inGroup;
     const expanded = !!e.pcb && (on || pcbCount === 1);
+    const linkedStale = linked.some((c) => staleOf(c).length);
     const tint = e.tint ? TINT[e.tint] : "";
     const thumbDoc = e.pcb ? (e.pcb.boards[0] || e.pcb.schematic)?.docId : e.key;
     return (
       <div key={e.key} className="relative flex flex-none items-stretch">
         {marker(e.key) ? <i className="absolute left-0 top-0.5 bottom-0.5 w-0.5 -ml-px bg-blue z-10" data-tab-drop /> : null}
         <div role="tab" aria-selected={on} tabIndex={0} data-el-tab={e.key} data-doc-tab={e.key} data-doc-type={e.type} data-tab-name={e.name} title={e.pcb ? (e.pcb.dir ? `${e.title} · ${e.pcb.dir}` : `${e.title} · the project's KiCad files`) : `${e.title} · ${e.doc!.path}`}
-          className={cx("flex flex-none items-center gap-1.5 pl-2.5 pr-2.5 border-r border-line cursor-default touch-none", !expanded && "max-w-56", on ? "bg-paper text-ink" : "text-ink-2 hover:bg-paper hover:text-ink", drag && drag.key === e.key && "opacity-50")}
-          style={on ? { boxShadow: "inset 0 2px 0 var(--blue)" } : undefined}
+          className={cx("flex flex-none items-center gap-1.5 pl-2.5 pr-2.5 border-r border-line cursor-default touch-none", !expanded && "max-w-56", on ? "bg-paper text-ink" : "text-ink-3 hover:text-ink", drag && drag.key === e.key && "opacity-50")}
+          style={on && !expanded ? UNDERLINE : undefined}
           onClick={() => {
             unhover();
-            if (suppressClick.current || on) return;
+            if (suppressClick.current || activeEl === e) return;
             // Opening another PCB than the one the editor is on loads the page again (pcbscope.ts): wait a
             // moment for that one, so a double-click renames the tab instead of leaving the page under it.
             window.clearTimeout(openTimer.current);
@@ -402,6 +495,8 @@ export function DocTabs() {
                 onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Enter") (ev.target as HTMLInputElement).blur(); if (ev.key === "Escape") setRenaming(null); }} />
             : <span className={cx("truncate", on && "font-medium")} data-tab-label>{e.name}</span>}
           {expanded ? pcbViews(e) : <TabPeople people={peopleOnElement(e)} edge />}
+          {!expanded && linked.length ? <span className="flex-none text-xs text-ink-3" data-pcb-cad-count={linked.length} title={`${linked.map((c) => c.name).join(", ")} ${linked.length === 1 ? "uses" : "use"} this board`}>+{linked.length}</span> : null}
+          {!expanded && linkedStale ? <Attention /> : null}
         </div>
       </div>
     );
@@ -416,7 +511,7 @@ export function DocTabs() {
   ) : null;
 
   return (
-    <div id="doctabs" className={cx("flex items-stretch h-8 min-w-0 bg-bench border-t border-line text-sm select-none", dropping && "outline outline-2 -outline-offset-2 outline-blue")} role="tablist" aria-label="Tabs of this project" aria-busy={busy || undefined}
+    <div id="doctabs" className={cx("flex items-stretch h-8 min-w-0 bg-bench border-t border-line font-mono text-sm select-none", dropping && "outline outline-2 -outline-offset-2 outline-blue")} role="tablist" aria-label="Tabs of this project" aria-busy={busy || undefined}
       onDragOver={(ev) => { if (!canEdit || !filesIn(ev)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; setDropping(true); }}
       onDragLeave={() => setDropping(false)}
       onDrop={(ev) => { if (!canEdit || !ev.dataTransfer.files.length) return; ev.preventDefault(); setDropping(false); bringIn(Array.from(ev.dataTransfer.files).map((file) => ({ path: file.name, file }))); }}>
@@ -431,7 +526,7 @@ export function DocTabs() {
         </button>
       ) : null}
       <div role="tab" aria-selected={onHome} tabIndex={0} data-doc-tab={HOME_TAB} data-doc-type="home" title="Home: everything in this project"
-        className={cx("flex flex-none items-center gap-1.5 px-3 border-r border-line cursor-default", onHome ? "bg-paper text-ink shadow-[inset_0_2px_0_var(--color-blue)]" : "text-ink-2 hover:bg-paper hover:text-ink")}
+        className={cx("flex flex-none items-center gap-1.5 px-3 border-r border-line cursor-default", onHome ? "bg-paper text-ink" : "text-ink-3 hover:text-ink")} style={onHome ? UNDERLINE : undefined}
         onClick={() => { if (!onHome) dispatch({ type: "openDoc", docId: HOME_TAB }); }}
         onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); dispatch({ type: "openDoc", docId: HOME_TAB }); } }}>
         <Glyph svg={HOME_ICON} />
@@ -459,6 +554,7 @@ export function DocTabs() {
       {thumb && !menu && !renaming && !adding && !manager && !drag ? (
         <div className="fixed z-[55] p-1 rounded-md border border-line bg-panel shadow-panel pointer-events-none" data-doc-thumb={thumb.docId} style={{ left: Math.min(thumb.x, window.innerWidth - 260), bottom: window.innerHeight - thumb.y + 4 }}>
           <img className="block w-60 h-auto rounded-sm bg-canvas" alt="" src={`/api/docs/${thumb.docId}/preview.svg?v=${thumb.v}`} onError={() => setThumb(null)} />
+          {(() => { const c = elements.find((x) => x.key === thumb.docId); const st = c ? staleOf(c) : []; return st.length ? <p className="flex items-center gap-1.5 w-60 m-0 px-1 pt-1.5 pb-0.5 font-sans text-sm text-ink-2" data-thumb-stale><Attention />The board changed after {c!.name} last rebuilt it. Open it to bring it up to date.</p> : null; })()}
         </div>
       ) : null}
       {menu ? <Menu items={menu.items} at={menu.at} title={menu.title} onClose={() => setMenu(null)} /> : null}

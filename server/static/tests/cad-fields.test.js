@@ -172,7 +172,7 @@ test("the tool search: a name's start, a word of it, another word for it, its in
   assert.equal(Q.matchScore("Extrude", "ext"), 0);
   assert.equal(Q.matchScore("Centre rectangle", "rect"), 2, "the start of its second word");
   assert.equal(Q.matchScore("Extrude: remove", "rem"), 2, "a preset's choice is a word of its name");
-  assert.equal(Q.matchScore("Fillet", "round", "round blend radius edge"), 5, "another word for it");
+  assert.equal(Q.matchScore("Fillet", "round", "round blend radius edge"), 0, "another word for it, whole, is as good as its name");
   assert.equal(Q.matchScore("Opening", "cut", "pcb cutout connector hole"), 7, "the start of another word for it");
   assert.equal(Q.matchScore("Centre rectangle", "cr"), 50, "the first letters of its words");
   assert.equal(Q.matchScore("Circular pattern", "cut"), -1, "letters scattered through a name find nothing");
@@ -207,4 +207,88 @@ test("the tool search: best first, in the list's own order among equals, with th
   assert.equal(Q.searchCommands(all, "").length, all.length, "nothing typed lists everything, in order");
   // every tool and feature that has other words has them under the id the registries give it
   for (const id of Object.keys(Q.KEYWORDS)) assert.ok(/^(f:)?[a-z0-9-]+$/.test(id) && Q.KEYWORDS[id].trim().length > 0, id);
+});
+
+// ---------------------------------------------------------------- the Properties pane's layout, steps and errors
+const EXTRUDE = [
+  { key: "profile", label: "Sketch or faces", kind: "profile", faces: true },
+  { key: "endType", label: "End", kind: "enum", options: [{ value: "blind", label: "Depth" }, { value: "upToFace", label: "Up to face" }] },
+  { key: "depth", label: "Depth", kind: "number", unit: "mm", visible: (p) => p.endType !== "upToFace" },
+  { key: "face", label: "Up to", kind: "refs", of: ["face"], single: true, visible: (p) => p.endType === "upToFace" },
+  { key: "flip", label: "Opposite direction", kind: "boolean" },
+  { key: "second", label: "Second direction", kind: "boolean" },
+  { key: "secondDepth", label: "Second depth", kind: "number", unit: "mm", visible: (p) => !!p.second },
+  { key: "draft", label: "Draft", kind: "boolean" },
+  { key: "draftAngle", label: "Draft angle", kind: "number", unit: "deg", visible: (p) => !!p.draft },
+  { key: "thin", label: "Thin wall", kind: "boolean" },
+  { key: "thickness", label: "Wall", kind: "number", unit: "mm", visible: (p) => !!p.thin },
+];
+
+test("panel layout: geometry in Selection, the rest in Parameters, options that open fields in boxes of their own", () => {
+  const defaults = { endType: "blind", depth: 10, flip: false, second: false, draft: false, thin: false };
+  const { groups, changed } = F.fieldGroups(EXTRUDE, { ...defaults }, defaults);
+  assert.deepEqual(groups.map((g) => g.id), ["selection", "parameters", "option:second", "option:draft", "option:thin"]);
+  assert.deepEqual(groups[0].fields.map((f) => f.key), ["profile"]);
+  assert.deepEqual(groups[1].fields.map((f) => f.key), ["endType", "depth", "flip"], "a plain on/off stays among the parameters");
+  assert.deepEqual(groups[3].fields, [], "an option that is off shows none of its fields");
+  assert.ok(groups.slice(2).every((g) => g.advanced), "several options go behind More options");
+  assert.deepEqual(changed, []);
+  const on = F.fieldGroups(EXTRUDE, { ...defaults, draft: true, endType: "upToFace" }, defaults);
+  assert.deepEqual(on.groups[1].fields.map((f) => f.key), ["endType", "face", "flip"], "Up to stays beside End");
+  assert.deepEqual(on.groups.find((g) => g.id === "option:draft").fields.map((f) => f.key), ["draftAngle"]);
+  assert.deepEqual(on.changed, ["draft"], "an option set behind More options is counted for its badge");
+});
+
+test("panel layout: one option, or few fields, is not hidden", () => {
+  const schema = [EDGES, RADIUS, { key: "var", label: "Variable", kind: "boolean" }, { key: "r2", label: "End radius", kind: "number", visible: (p) => !!p.var }];
+  const { groups } = F.fieldGroups(schema, {}, {});
+  assert.deepEqual(groups.map((g) => [g.id, g.advanced]), [["selection", false], ["parameters", false], ["option:var", false]]);
+  const plain = F.fieldGroups([RADIUS], {}, {});
+  assert.deepEqual(plain.groups.map((g) => [g.id, g.title]), [["parameters", ""]], "a form of numbers alone has no box title");
+});
+
+test("number steps: Shift is fine, Ctrl is coarse; scrubbing keeps tidy digits and changes pace midway without a jump", () => {
+  assert.equal(F.stepScale({}), 1);
+  assert.equal(F.stepScale({ shiftKey: true }), 0.1);
+  assert.equal(F.stepScale({ ctrlKey: true }), 10);
+  assert.equal(F.stepScale({ metaKey: true }), 10);
+  assert.equal(F.scrubbed(10, 3 * F.SCRUB_PX, 1), 13);
+  assert.equal(F.scrubbed(0.2, F.SCRUB_PX, 1, { shiftKey: true }), 0.3, "no 0.30000000000000004");
+  assert.equal(F.scrubbed(10, -2 * F.SCRUB_PX, 0.5, { ctrlKey: true }), 0);
+  const s = F.scrubber(5, 1);
+  assert.equal(s(F.SCRUB_PX - 1), 5, "less than a step's drag moves nothing");
+  assert.equal(s(1), 6, "but it is kept, not lost");
+  assert.equal(s(2 * F.SCRUB_PX, { shiftKey: true }), 6.2, "Shift from here on: from 6, not from 5");
+  assert.equal(s(-F.SCRUB_PX, { ctrlKey: true }), -3.8);
+  assert.equal(F.decimals(12.345), 3);
+  assert.equal(F.decimals(3), 0);
+});
+
+test("a failed feature: plain words first, the kernel's text behind Details, and whether picking again fixes it", () => {
+  const a = F.explainFailure("The fillet could not be built (BRep_API: command not done). Try a smaller radius.");
+  assert.equal(a.says, "The fillet could not be built. Try a smaller radius.");
+  assert.equal(a.details, "BRep_API: command not done");
+  assert.equal(a.lost, false);
+  const b = F.explainFailure("A edge this feature refers to no longer exists. Edit the feature and pick it again.");
+  assert.equal(b.lost, true);
+  assert.equal(b.details, null);
+  const c = F.explainFailure("Standard_ConstructionError: gp_Dir() - input vector has zero norm");
+  assert.match(c.says, /could not build this feature/);
+  assert.equal(c.details, "Standard_ConstructionError: gp_Dir() - input vector has zero norm");
+  assert.equal(F.explainFailure("The sketch this feature uses is missing, suppressed or failed.").upstream, true);
+  assert.equal(F.explainFailure("Pick a sketch to extrude (the regions you want).").says, "Pick a sketch to extrude (the regions you want).", "brackets of plain words stay");
+  assert.equal(F.explainFailure("").says, "This feature could not be built.");
+});
+
+test("the tool search: each command says where it is in the menus", () => {
+  const S = Q.MENU_SEP;
+  assert.equal(Q.menuPath("f:extrude", { kind: "feature", section: "solid" }), `Insert${S}Create`);
+  assert.equal(Q.menuPath("f:fillet:x", { kind: "feature", section: "modify" }), `Insert${S}Modify`);
+  assert.equal(Q.menuPath("f:plane", { kind: "feature" , section: "reference" }), `Insert${S}Reference geometry`);
+  assert.equal(Q.menuPath("sketch-line", { kind: "tool", group: "sketch", order: 10 }), `Sketch${S}Draw`);
+  assert.equal(Q.menuPath("sketch-coincident", { kind: "tool", group: "sketch", order: 210 }), `Sketch${S}Constrain`);
+  assert.equal(Q.menuPath("measure", { kind: "tool", group: "inspect" }), "Inspect");
+  assert.equal(Q.menuPath("view:fit", { kind: "view" }), "View");
+  Q.setMenuPath("measure", `Inspect${S}Measure`);
+  assert.equal(Q.menuPath("measure", { kind: "tool", group: "inspect" }), `Inspect${S}Measure`, "the menu bar's own path wins");
 });

@@ -13,14 +13,10 @@ import { copyText } from "../inspect/measure-session";
 import { useStore } from "../inspect/store";
 import { useStudio } from "../ui/hooks";
 import type { PartStudio } from "../ui/studio";
+import { EmptyLine, PaneBody, PropCaption, PropGroup, PropRow } from "./_grid";
 
 function Value({ studio, label, text, value, minor }: { studio: PartStudio; label: string; text: string; value: number; minor?: boolean }) {
-  return (
-    <tr className="cursor-copy hover:bg-sel-soft" title="Click to copy" data-key={label} onClick={() => copyText(copyNum(value), studio)}>
-      <td className={cx("py-0.5 text-ink-2", minor ? "pl-3" : "")}>{label}</td>
-      <td className={cx("py-0.5 text-right mono", minor ? "text-ink-3" : "text-ink")}>{text}</td>
-    </tr>
-  );
+  return <PropRow label={label} minor={minor} title="Click to copy" attrs={{ "data-key": label }} onClick={() => copyText(copyNum(value), studio)}>{text}</PropRow>;
 }
 
 function MassProperties({ studio }: { studio: PartStudio }) {
@@ -38,51 +34,46 @@ function MassProperties({ studio }: { studio: PartStudio }) {
   const one = s.parts.length === 1 ? s.parts[0] : null;
   const setMaterial = (ids: string[], m: string) => { if (!studio.doc) return; const c = assignMaterial(studio.doc, ids, m || null); if (c.length) studio.commit(c); };
 
+  const title = s.fromSelection ? (one ? one.name : `${s.parts.length} selected parts`) : s.parts.length === 1 ? s.parts[0].name : `All ${s.parts.length} parts`;
   return (
-    <div className="flex flex-col gap-2 p-2 text-sm" data-mass={s.busy ? "busy" : "ready"}>
-      <div className="flex flex-col gap-1" role="list" aria-label="Materials">
-        {bodies.map((b) => (
-          <label key={b.id} role="listitem" className="flex items-center gap-1.5 text-xs" data-body={b.id}>
-            <span className={cx("flex-1 truncate", s.bodies.includes(b.id) ? "text-ink" : "text-ink-3")}>{b.name}</span>
-            <Select className="input h-6 text-xs w-32" value={assign[b.id] || ""} disabled={!canEdit} label={`Material of ${b.name}`} onChange={(v) => setMaterial([b.id], v)}
-              options={[{ value: "", label: "No material" }, ...names.map(([id, m]) => ({ value: id, label: `${m.name} (${m.density} g/cm³)` }))]} />
-          </label>
-        ))}
-        {!bodies.length ? <p className="note m-0 text-xs">No parts yet.</p> : null}
-      </div>
+    <PaneBody attrs={{ "data-mass": s.busy ? "busy" : "ready" }}>
+      {!bodies.length ? <EmptyLine>No parts yet. Extrude or revolve a sketch to weigh one.</EmptyLine> : (
+        <PropGroup id="mass-materials" title="Material" attrs={{ role: "list", "aria-label": "Materials" }}>
+          {bodies.map((b) => (
+            <div key={b.id} role="listitem" className="grid grid-cols-[minmax(0,42%)_minmax(0,1fr)] h-[21px] border-b border-line-soft" data-body={b.id}>
+              <span className={cx("pl-[18px] pr-1 leading-[20px] truncate border-r border-line-soft", s.bodies.includes(b.id) ? "text-ink" : "text-ink-3")}>{b.name}</span>
+              <Select className="input h-[20px] min-h-0 py-0 text-sm w-full border-0 rounded-none bg-transparent" value={assign[b.id] || ""} disabled={!canEdit} label={`Material of ${b.name}`} onChange={(v) => setMaterial([b.id], v)}
+                options={[{ value: "", label: "No material" }, ...names.map(([id, m]) => ({ value: id, label: `${m.name} (${m.density} g/cm³)` }))]} />
+            </div>
+          ))}
+        </PropGroup>
+      )}
 
       {t && s.parts.length ? (
-        <div className="border-t border-line pt-1.5">
-          <div className="flex items-center text-xs mb-1">
-            <span className="flex-1 font-semibold text-ink" data-mass-title>{s.fromSelection ? (one ? one.name : `${s.parts.length} selected parts`) : s.parts.length === 1 ? s.parts[0].name : `All ${s.parts.length} parts`}</span>
-            <label className="flex items-center gap-1 text-ink-2"><input type="checkbox" checked={s.showCentre} onChange={(e) => mass.setShowCentre(e.target.checked)} />Show centre</label>
-          </div>
-          <table className="w-full border-collapse text-xs" aria-label="Mass properties">
-            <tbody>
-              {t.mass !== null ? <Value studio={studio} label="Mass" text={kg(t.mass)} value={t.mass} /> : null}
-              <Value studio={studio} label="Volume" text={mm3(t.volume)} value={t.volume} />
-              <Value studio={studio} label="Surface area" text={mm2(t.area)} value={t.area} />
-              <tr><td colSpan={2} className="pt-1 text-ink-2">Centre of mass</td></tr>
-              {(["X", "Y", "Z"] as const).map((a, i) => <Value key={a} studio={studio} label={a} text={mm(t.centre[i])} value={t.centre[i]} minor />)}
-              {t.inertia ? <>
-                <tr><td colSpan={2} className="pt-1 text-ink-2">Inertia about the centre</td></tr>
-                {([["Ixx", t.inertia.xx], ["Iyy", t.inertia.yy], ["Izz", t.inertia.zz], ["Ixy", t.inertia.xy], ["Ixz", t.inertia.xz], ["Iyz", t.inertia.yz]] as const).map(([l, v]) => <Value key={l} studio={studio} label={l} text={inertia(v)} value={v} minor />)}
-              </> : null}
-              {t.principal ? <>
-                <tr><td colSpan={2} className="pt-1 text-ink-2">Principal moments</td></tr>
-                {t.principal.moments.map((v, i) => <Value key={i} studio={studio} label={`I${i + 1}`} text={inertia(v)} value={v} minor />)}
-              </> : null}
-              {t.bbox ? <>
-                <tr><td colSpan={2} className="pt-1 text-ink-2">Bounding box</td></tr>
-                {(["X", "Y", "Z"] as const).map((a, i) => <Value key={a} studio={studio} label={`${a} size`} text={mm(t.bbox![i + 3] - t.bbox![i])} value={t.bbox![i + 3] - t.bbox![i]} minor />)}
-              </> : null}
-            </tbody>
-          </table>
-          {t.mass === null ? <p className="note m-0 mt-1 text-xs">Give {s.parts.length === 1 ? "the part" : "every part"} a material for its mass and inertia.</p> : null}
-        </div>
+        <PropGroup id="mass-values" title={<span data-mass-title>{title}</span>}
+          right={<label className="flex items-center gap-1 text-ink-2"><input type="checkbox" className="m-0 accent-blue" checked={s.showCentre} onChange={(e) => mass.setShowCentre(e.target.checked)} />Show centre</label>}
+          attrs={{ "aria-label": "Mass properties" }}>
+          {t.mass !== null ? <Value studio={studio} label="Mass" text={kg(t.mass)} value={t.mass} /> : <PropRow label="Mass" dim sans>Give {s.parts.length === 1 ? "the part" : "every part"} a material</PropRow>}
+          <Value studio={studio} label="Volume" text={mm3(t.volume)} value={t.volume} />
+          <Value studio={studio} label="Surface area" text={mm2(t.area)} value={t.area} />
+          <PropCaption>Centre of mass</PropCaption>
+          {(["X", "Y", "Z"] as const).map((a, i) => <Value key={a} studio={studio} label={a} text={mm(t.centre[i])} value={t.centre[i]} minor />)}
+          {t.inertia ? <>
+            <PropCaption>Inertia about the centre</PropCaption>
+            {([["Ixx", t.inertia.xx], ["Iyy", t.inertia.yy], ["Izz", t.inertia.zz], ["Ixy", t.inertia.xy], ["Ixz", t.inertia.xz], ["Iyz", t.inertia.yz]] as const).map(([l, v]) => <Value key={l} studio={studio} label={l} text={inertia(v)} value={v} minor />)}
+          </> : null}
+          {t.principal ? <>
+            <PropCaption>Principal moments</PropCaption>
+            {t.principal.moments.map((v, i) => <Value key={i} studio={studio} label={`I${i + 1}`} text={inertia(v)} value={v} minor />)}
+          </> : null}
+          {t.bbox ? <>
+            <PropCaption>Bounding box</PropCaption>
+            {(["X", "Y", "Z"] as const).map((a, i) => <Value key={a} studio={studio} label={`${a} size`} text={mm(t.bbox![i + 3] - t.bbox![i])} value={t.bbox![i + 3] - t.bbox![i]} minor />)}
+          </> : null}
+        </PropGroup>
       ) : null}
-      {s.error ? <p className="m-0 text-xs text-err">{s.error}</p> : null}
-    </div>
+      {s.error ? <EmptyLine><span className="text-err">{s.error}</span></EmptyLine> : null}
+    </PaneBody>
   );
 }
 

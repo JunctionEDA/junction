@@ -89,3 +89,50 @@ test("deleting goes to the project's trash: any kind of document or a folder, an
   assert.equal(A.trashLabel(batch("x.md", "notes/y.md")), "2 files");
   assert.equal(A.trashLabel(batch()), "Nothing");
 });
+
+test("board relations: a part studio that shows a board, and an assembly that instances it, are tabs of that board's PCB", () => {
+  const BL = load("platform/doctabs/boardlinks.ts");
+  const E = load("platform/doctabs/elements.ts");
+  const Act = load("platform/doctabs/actions.ts");
+  // what a document names: the Board feature's board, a board-link item's board, an assembly's instances
+  const studio = Act.partStudioWithBoardText("pcb", "f1");
+  assert.deepEqual(BL.usesOf(studio), { boards: ["pcb"], docs: [] });
+  assert.equal(JSON.parse(studio).items[0].featureType, "board-reference");
+  const linked = '{"junction":"part-studio","version":1,"items":[{"id":"L","type":"board-link","board":"pcb2"},{"id":"studio","type":"studio","units":"mm","rollback":null}]}';
+  assert.deepEqual(BL.usesOf(linked).boards, ["pcb2"]);
+  const asm = '{"junction":"assembly","version":1,"items":[{"id":"assembly","type":"assembly","units":"mm"},{"id":"i1","type":"instance","source":{"kind":"part","docId":"p2","body":"b"}},{"id":"i2","type":"instance","source":{"kind":"board","docId":"pcb"}}]}';
+  assert.deepEqual(BL.usesOf(asm), { boards: ["pcb"], docs: ["p2"] });
+  // edits on top of the stored text count (a Board feature added in the browser)
+  const empty = '{"junction":"part-studio","version":1,"items":[{"id":"studio","type":"studio","units":"mm","rollback":null}]}';
+  assert.deepEqual(BL.usesOf(empty, [{ id: "f", kind: "ADDED", typeName: "feature", item: { id: "f", type: "feature", featureType: "board-reference", params: { board: "pcb" } } }]).boards, ["pcb"]);
+  assert.deepEqual(BL.usesOf("not json"), { boards: [], docs: [] });
+
+  const els = E.elementsOf(docs, "Amplifier");
+  const uses = new Map([["p2", { boards: ["pcb"], docs: [] }], ["asm", { boards: [], docs: ["p2"] }], ["p10", { boards: [], docs: [] }]]);
+  const { owners, groups } = BL.relationsOf(els, uses);
+  // Part Studio 2 uses the board itself, the assembly through it; Part Studio 10 uses no board and keeps its own tab
+  assert.deepEqual(Array.from(owners.entries()), [["p2", "pro"], ["asm", "pro"]]);
+  assert.deepEqual(groups.get("pro").map((e) => e.name), ["Part Studio 2", "Product"]);
+  assert.equal(owners.has("p10"), false);
+  assert.equal(BL.usesText("asm", els, uses), "uses amp");
+  assert.equal(BL.usesText("p10", els, uses), "");
+  // a cycle of instances ends
+  assert.deepEqual(BL.boardsUsedBy("a", new Map([["a", { boards: [], docs: ["b"] }], ["b", { boards: ["x"], docs: ["a"] }]])), ["x"]);
+});
+
+test("the attention mark: a board that changed after the part studio last rebuilt with it", () => {
+  const BL = load("platform/doctabs/boardlinks.ts");
+  const at = new Map([["pcb", "2026-12-26T10:05:00Z"], ["pcb2", "2026-12-26T09:00:00Z"]]);
+  assert.deepEqual(BL.staleBoards("s", ["pcb", "pcb2"], at, { pcb: "2026-12-26T10:00:00Z", pcb2: "2026-12-26T09:00:00Z" }), ["pcb"]);
+  // nothing known about a board (this browser never saw the studio rebuild with it): no mark
+  assert.deepEqual(BL.staleBoards("s", ["pcb"], at, {}), []);
+});
+
+test("cross-probe names: the part a face, an edge or a hole wall of a Board feature is on", () => {
+  const P = load("platform/doctabs/cadprobe.ts");
+  assert.deepEqual(P.partOfName("f1:part:J1:top"), { feature: "f1", ref: "J1" });
+  assert.deepEqual(P.partOfName("f1:hole:J3:2"), { feature: "f1", ref: "J3" });
+  assert.deepEqual(P.partOfName("edge(f1:part:R?~1a2b3c4d:x+|f1:part:R?~1a2b3c4d:top)"), { feature: "f1", ref: "R?" });
+  assert.equal(P.partOfName("f1:front"), null);
+  assert.equal(P.partOfName("55e5:side:l1"), null);
+});

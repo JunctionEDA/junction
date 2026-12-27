@@ -193,3 +193,143 @@ export function heldPicks(schema: readonly ParamField[], params: JsonObject, act
 
 /** What Esc does while a dialog is open: put the listening field down first, then cancel the dialog. */
 export const escapeStep = (editing: { field: string | null } | null): "field" | "dialog" | null => (!editing ? null : editing.field ? "field" : "dialog");
+
+// ---------------------------------------------------------------- the panel's layout (FeatureDialog.tsx)
+//
+// A feature's panel is drawn from its schema in KiCad's way: the fields that take geometry in a "Selection" box,
+// the rest in a "Parameters" box, and each on/off option that opens fields of its own (Draft → Draft angle) as a
+// box of its own whose title is the check box, as KiCad's wxStaticBox with a check box does.  When a feature has
+// several such options they go behind "More options"; a badge on it counts those that are not as a new feature
+// has them, so nothing set is ever out of sight without a sign.
+
+/** The kinds of field that are filled by clicking in the model or choosing among other things. */
+const SELECTION_KINDS = new Set(["profile", "plane", "refs", "bodies", "features", "document"]);
+
+export interface FieldGroup {
+  id: string;
+  /** the box's title ("Selection", "Parameters"), or the option's label when `toggle` is set */
+  title: string;
+  /** the on/off field the box's title is (its fields show while it is on) */
+  toggle: ParamField | null;
+  /** the fields in the box, as they are shown now (a toggle's are empty while it is off) */
+  fields: ParamField[];
+  /** behind "More options" */
+  advanced: boolean;
+}
+
+/** The fields an on/off field opens: shown when it is on and hidden when it is off. */
+export function revealedBy(schema: readonly ParamField[], params: JsonObject, toggle: ParamField): ParamField[] {
+  if (toggle.kind !== "boolean") return [];
+  const on = { ...params, [toggle.key]: true }, off = { ...params, [toggle.key]: false };
+  return schema.filter((f) => f !== toggle && !!f.visible && f.visible(on) && !f.visible(off));
+}
+
+/** How many fields a panel shows before the options of their own go behind "More options". */
+export const MORE_AFTER = 6;
+
+/** The boxes of a feature's panel, in order, and the keys of the options behind "More options" that are set. */
+export function fieldGroups(schema: readonly ParamField[], params: JsonObject, defaults: JsonObject = {}): { groups: FieldGroup[]; changed: string[] } {
+  const shown = (f: ParamField) => !f.visible || f.visible(params);
+  const toggles: { field: ParamField; opens: ParamField[] }[] = [];
+  const owned = new Set<string>();
+  for (const f of schema) {
+    if (f.kind !== "boolean" || !shown(f) || owned.has(f.key)) continue;
+    const opens = revealedBy(schema, params, f).filter((x) => !owned.has(x.key));
+    if (!opens.length) continue;
+    toggles.push({ field: f, opens });
+    for (const x of opens) owned.add(x.key);
+  }
+  const isToggle = new Set(toggles.map((t) => t.field.key));
+  const main = schema.filter((f) => shown(f) && !isToggle.has(f.key) && !owned.has(f.key));
+  // a field that takes geometry and is always there belongs to the selection; one that comes with a choice
+  // (Up to: a face) stays beside that choice
+  const selection = main.filter((f) => SELECTION_KINDS.has(f.kind) && !f.visible);
+  const rest = main.filter((f) => !selection.includes(f));
+  const count = main.length + toggles.reduce((n, t) => n + 1 + t.opens.filter(shown).length, 0);
+  const advanced = toggles.length > 1 && count > MORE_AFTER;
+  const groups: FieldGroup[] = [];
+  if (selection.length) groups.push({ id: "selection", title: "Selection", toggle: null, fields: selection, advanced: false });
+  if (rest.length) groups.push({ id: "parameters", title: selection.length || toggles.length ? "Parameters" : "", toggle: null, fields: rest, advanced: false });
+  for (const t of toggles) groups.push({ id: `option:${t.field.key}`, title: t.field.label, toggle: t.field, fields: t.opens.filter(shown), advanced });
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) || (!a && !b);
+  const changed = advanced ? toggles.filter((t) => !same(params[t.field.key], defaults[t.field.key])).map((t) => t.field.key) : [];
+  return { groups, changed };
+}
+
+// ---------------------------------------------------------------- number fields: steps and scrubbing
+
+/** How far one step goes with the keys held: Shift a tenth (fine), Ctrl or Cmd ten (coarse). */
+export function stepScale(mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }): number {
+  if (mods.ctrlKey || mods.metaKey) return 10;
+  if (mods.shiftKey) return 0.1;
+  return 1;
+}
+/** Pixels of drag per step while a number's label is scrubbed. */
+export const SCRUB_PX = 4;
+/** The value after scrubbing `dx` pixels from `base`, `step` a step: rounded to the step so the digits stay tidy. */
+export function scrubbed(base: number, dx: number, step: number, mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean } = {}): number {
+  const s = step * stepScale(mods);
+  const v = base + Math.trunc(dx / SCRUB_PX) * s;
+  // to the decimals of the step or of the value, whichever has more: 0.1 steps never leave 0.30000000000000004
+  return Number(v.toFixed(Math.min(9, Math.max(decimals(s), decimals(base)))));
+}
+/**
+ * A scrub in progress: each call takes the pointer's movement since the last one and the keys held now, so
+ * pressing or letting go of Shift or Ctrl midway changes the pace from there on, never jumps.
+ */
+export function scrubber(base: number, step: number): (dx: number, mods?: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) => number {
+  let value = base, carry = 0;
+  return (dx, mods = {}) => {
+    carry += dx;
+    const n = Math.trunc(carry / SCRUB_PX);
+    if (!n) return value;
+    carry -= n * SCRUB_PX;
+    const s = step * stepScale(mods);
+    value = Number((value + n * s).toFixed(Math.min(9, Math.max(decimals(s), decimals(value)))));
+    return value;
+  };
+}
+/** The decimals a number is written with (to nine at most). */
+export function decimals(x: number): number {
+  const t = String(Number(x.toFixed(9)));
+  const i = t.indexOf(".");
+  return i < 0 ? 0 : t.length - i - 1;
+}
+
+// ---------------------------------------------------------------- what a failed feature says (DESIGN 3.4)
+
+export interface Failure {
+  /** the cause in plain words */
+  says: string;
+  /** what the modelling kernel said, for "Details"; null when the message was all plain words */
+  details: string | null;
+  /** a reference the feature uses is gone: picking it again is the fix */
+  lost: boolean;
+  /** the feature uses a sketch or reference geometry that failed or is suppressed: the fix is above it */
+  upstream: boolean;
+}
+
+const TECHNICAL = /[A-Z][A-Za-z]+_[A-Za-z]|\bStd(Fail|_)|Standard_|BRep|Geom|OCC|OCCT|TopoDS|exception|Error:|error code|\bat [\w.$]+ \(|\b0x[0-9a-f]{4,}/;
+
+/**
+ * Split a feature's error into the words a person acts on and the kernel's own text (Details).  The features
+ * write their messages for people ("The fillet could not be built (BRep_API: command not done). Try a smaller
+ * radius."); the kernel's part sits in brackets, or is the whole message when an operation threw.
+ */
+export function explainFailure(message: string | undefined | null): Failure {
+  const text = String(message || "").trim();
+  const lost = /no longer exists|is gone|pick it again|no longer in this project/i.test(text);
+  const upstream = /is missing, suppressed or failed/i.test(text);
+  if (!text) return { says: "This feature could not be built.", details: null, lost, upstream };
+  // the kernel's words in brackets inside a person's sentence
+  let details: string | null = null;
+  const says = text.replace(/\s*\(([^()]{2,})\)/g, (all, inner: string) => {
+    if (!TECHNICAL.test(inner)) return all;
+    details = details ? `${details}\n${inner}` : inner;
+    return "";
+  }).replace(/\s+([.,;:])/g, "$1").trim();
+  if (TECHNICAL.test(says) || (/^[\w.]+(Error|Exception)\b/.test(says))) {
+    return { says: "The modelling kernel could not build this feature with these values. Try other values, or other geometry.", details: text, lost, upstream };
+  }
+  return { says, details, lost, upstream };
+}

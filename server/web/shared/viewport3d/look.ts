@@ -3,7 +3,11 @@
 //   light        a small photographic studio rendered once into an environment map (a pale dome, a large key
 //                softbox above and to the left, a fill at the right, a strip behind for the rim) that turns with
 //                the camera, so a part is lit the same from every side; one soft directional key for form
-//   background   a quiet vertical gradient from the theme's paper colour
+//   background   KiCad 3D viewer's default gradient (pcb/viewer3d/colors.ts BACKGROUND_TOP/BOTTOM), the same in
+//                both themes, so a board looks the same here as in the board's own 3D viewer; or, as a person's
+//                preference (viewprefs `backdrop: "studio"`), the earlier quiet gradient from the theme's paper colour.
+//                What is drawn over it (edges, sketches, planes, labels) takes `viewColor`/`viewDark`: the colours
+//                made for the backdrop, not the chrome's theme.
 //   contact      shading where surfaces meet (screen-space ambient occlusion) and a hairline round every part's
 //                silhouette, both from one depth pre-pass of the solids
 //   ground       a soft shadow where the model stands
@@ -16,6 +20,7 @@
 // the environment map (the costly part of shading a pixel) gives way to three plain lights placed as the studio's
 // are: a frame then costs what a flat-lit one does.  The gradient, the palette and the edges stay.
 import * as THREE from "three";
+import { BACKGROUND_BOTTOM, BACKGROUND_TOP } from "../../domains/pcb/viewer3d/colors";
 import { forcedQuality, getViewPrefs, subscribeViewPrefs } from "./viewprefs";
 
 export type Quality = "high" | "low";
@@ -209,6 +214,17 @@ export function backdropTexture(paper: THREE.Color, ink: THREE.Color): THREE.Tex
   const top = dark ? paper.clone().lerp(new THREE.Color("#3a4150"), 0.42) : new THREE.Color("#ffffff").lerp(paper, 0.35);
   const bottom = dark ? paper.clone().lerp(new THREE.Color("#000000"), 0.38) : paper.clone().lerp(new THREE.Color("#8d9bb0"), 0.26);
   void ink;
+  // most of the change happens in the lower half: a horizon, not a ramp
+  return gradientTexture(top, bottom, (t) => t * t * (3 - 2 * t));
+}
+
+/** KiCad 3D viewer's default backdrop: its two colours (sRGB, as KiCad keeps them), top to bottom in a straight ramp. */
+export function kicadBackdropTexture(): THREE.Texture {
+  const c = (v: readonly number[]) => new THREE.Color().setRGB(v[0], v[1], v[2], THREE.SRGBColorSpace);
+  return gradientTexture(c(BACKGROUND_TOP), c(BACKGROUND_BOTTOM), (t) => t);
+}
+
+function gradientTexture(top: THREE.Color, bottom: THREE.Color, ease: (t: number) => number): THREE.Texture {
   const W = 8, H = 512;
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const g = c.getContext("2d");
@@ -220,8 +236,7 @@ export function backdropTexture(paper: THREE.Color, ink: THREE.Color): THREE.Tex
     let seed = 7;
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
     for (let y = 0; y < H; y++) {
-      // most of the change happens in the lower half: a horizon, not a ramp
-      const t = y / (H - 1), k = t * t * (3 - 2 * t);
+      const k = ease(y / (H - 1));
       for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4, n = rnd() * 1.2;
         for (let ch = 0; ch < 3; ch++) img.data[i + ch] = Math.max(0, Math.min(255, Math.round((ta[ch] + (tb[ch] - ta[ch]) * k) * 255 + n)));
@@ -233,6 +248,45 @@ export function backdropTexture(paper: THREE.Color, ink: THREE.Color): THREE.Tex
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = false;
   return t;
+}
+
+// ---------------------------------------------------------------- what is drawn over the backdrop
+/**
+ * The colours drawn on KiCad's backdrop, in either theme: the light theme's ink family (theme.css), which reads on
+ * its pale lavender top and its slate bottom alike, where the dark theme's near-white ink would vanish into the top.
+ * Canvas drawing, so literals are allowed here (as pcb/canvas/colors.ts).
+ */
+const ON_KICAD: { readonly [token: string]: string } = {
+  "--ink": "#111113", "--ink-2": "#33333a", "--ink-3": "#52525b", "--paper": "#fafafa", "--panel": "#ffffff", "--bench": "#f4f4f5",
+  "--line": "#c8c8ce", "--line-2": "#a1a1aa", "--blue": "#2e2e33", "--teal": "#005a5a", "--wire": "#0f7a0f", "--warn": "#9a6600",
+  "--err": "#d2181c", "--mark": "#ffb43a", "--copper": "#c83434",
+};
+let cssProbe: CanvasRenderingContext2D | null = null;
+function themeColor(name: string, fallback = "#888"): THREE.Color {
+  const raw = typeof document === "undefined" ? fallback : getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  if (!cssProbe) { const c = document.createElement("canvas"); c.width = c.height = 1; cssProbe = c.getContext("2d", { willReadFrequently: true }); }
+  if (!cssProbe) return new THREE.Color(fallback);
+  cssProbe.clearRect(0, 0, 1, 1); cssProbe.fillStyle = fallback; cssProbe.fillStyle = raw; cssProbe.fillRect(0, 0, 1, 1);
+  const d = cssProbe.getImageData(0, 0, 1, 1).data;
+  return new THREE.Color().setRGB(d[0] / 255, d[1] / 255, d[2] / 255, THREE.SRGBColorSpace);
+}
+/** Which backdrop the viewports have now: KiCad's (the default) or the studio's paper gradient (a preference). */
+export const backdropKind = (): "kicad" | "studio" => getViewPrefs().backdrop;
+/**
+ * A theme token's colour for drawing over the viewport's backdrop: on KiCad's backdrop the colour made for it (the
+ * same in both themes), on the studio backdrop the theme's own.  Use it, not `tokenColor`, for anything drawn in
+ * the 3D view: edges, sketches, planes, labels, highlights.
+ */
+export function viewColor(token: string): THREE.Color {
+  if (backdropKind() === "kicad" && ON_KICAD[token]) return new THREE.Color().setStyle(ON_KICAD[token], THREE.SRGBColorSpace);
+  return themeColor(token);
+}
+/** `viewColor` as a CSS colour, for a 2D canvas laid over the view (the sketch's dimensions and glyphs). */
+export function viewCss(token: string): string { return "#" + viewColor(token).getHexString(THREE.SRGBColorSpace); }
+/** Whether what is drawn in the view should take its dark-background variants: never on KiCad's backdrop (a mid-tone that wants dark ink), else as the theme is. */
+export function viewDark(): boolean {
+  if (backdropKind() === "kicad") return false;
+  return themeColor("--paper").getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
 }
 
 // ---------------------------------------------------------------- full-screen passes
@@ -337,6 +391,9 @@ export class StudioLook {
   /** the highlight groups a halo is drawn round */
   private glowSources: THREE.Object3D[] = [];
   private backdrop: THREE.Texture | null = null;
+  private backdropOf: "kicad" | "studio" = "kicad";
+  private readonly paper = new THREE.Color();
+  private readonly ink = new THREE.Color();
   private dark = false;
   private prefs = getViewPrefs();
   private readonly offPrefs: () => void;
@@ -375,7 +432,7 @@ export class StudioLook {
   /** the lights that stand in for the environment map on a slow GPU */
   private plain: PlainRig | null = null;
 
-  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene, private readonly invalidate: () => void) {
+  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly scene: THREE.Scene, private readonly invalidate: () => void, private readonly onBackdrop: () => void = () => {}) {
     this.quality = { level: qualityOf(renderer), forced: forcedQuality() !== null };
     if (this.quality.level === "high") scene.environment = studioEnvironment(renderer); else this.plain = new PlainRig(scene);
     scene.add(this.key, this.key.target);
@@ -392,7 +449,12 @@ export class StudioLook {
     this.ground.renderOrder = -900; this.ground.visible = false; this.ground.raycast = () => {};
     scene.add(this.ground);
     this.quad.frustumCulled = false;
-    this.offPrefs = subscribeViewPrefs(() => { this.prefs = getViewPrefs(); this.shadowDirty = true; this.invalidate(); });
+    this.offPrefs = subscribeViewPrefs(() => {
+      this.prefs = getViewPrefs(); this.shadowDirty = true;
+      // the backdrop changed: draw it again, and tell the domains (their colours follow it) as a theme change does
+      if (this.prefs.backdrop !== this.backdropOf) { this.setTheme(this.paper, this.ink); this.onBackdrop(); }
+      this.invalidate();
+    });
   }
 
   /** Draw a halo round whatever is in this group (a domain's hover and selection highlights). */
@@ -401,13 +463,17 @@ export class StudioLook {
   contentChanged(): void { this.shadowDirty = true; }
 
   setTheme(paper: THREE.Color, ink: THREE.Color): void {
-    this.dark = paper.getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
+    this.paper.copy(paper); this.ink.copy(ink);
+    const kicad = this.prefs.backdrop === "kicad";
+    this.dark = !kicad && paper.getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
     this.backdrop?.dispose();
-    this.backdrop = backdropTexture(paper, ink);
+    this.backdrop = kicad ? kicadBackdropTexture() : backdropTexture(paper, ink);
+    this.backdropOf = this.prefs.backdrop;
     this.scene.background = this.backdrop;
-    this.groundPass.uniforms.opacity.value = this.dark ? 0.55 : 0.36;
-    this.groundPass.uniforms.tint.value.set(this.dark ? "#000000" : "#1a2433");
+    this.groundPass.uniforms.opacity.value = kicad ? 0.42 : this.dark ? 0.55 : 0.36;
+    this.groundPass.uniforms.tint.value.set(kicad ? "#1c1c2c" : this.dark ? "#000000" : "#1a2433");
   }
+  /** Whether the backdrop is dark (what is drawn over it takes its dark variants): see `viewDark`. */
   get isDark(): boolean { return this.dark; }
 
   dispose(): void {

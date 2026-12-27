@@ -9,6 +9,7 @@ import { download } from "../tools/_dialog";
 import { useStudio } from "../ui/hooks";
 import { usePanelOpen } from "../ui/panels";
 import type { PartStudio } from "../ui/studio";
+import { EmptyLine } from "./_grid";
 import type { FlatPiece } from "../kernel/ops/sheetmetal-ops";
 
 type Piece = FlatPiece & { name: string; dxf?: string };
@@ -55,8 +56,8 @@ function FlatPattern({ studio }: { studio: PartStudio }) {
     return () => { live = false; };
   }, [studio, bodies, open, units]);
   if (error) return <p className="note m-0 p-2 text-xs text-danger">{error}</p>;
-  if (!models) return <p className="note m-0 p-2 text-xs">Laying flat…</p>;
-  if (!models.length) return <p className="note m-0 p-2 text-xs">No sheet metal model yet. Start one with Sheet metal model.</p>;
+  if (!models) return <EmptyLine>Laying flat…</EmptyLine>;
+  if (!models.length) return <EmptyLine>No sheet metal model yet. Start one with Sheet metal model.</EmptyLine>;
   return (
     <div className="flex flex-col gap-3 p-2 text-sm" data-sm-flat={models.length}>
       {models.map((m) => m.pieces.map((p) => (

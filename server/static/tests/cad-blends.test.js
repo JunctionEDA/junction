@@ -500,7 +500,7 @@ test("the assistant's checks: draft, curvature and continuity as findings", asyn
   const m = await build([sketch("s", rect(0, 0, 20, 20, "r")), extrude("e", "s"), feature("d", "draft", { faces: sides, neutral: { kind: "plane", plane: "top" }, angle: 2, flip: false }),
     feature("f", "fillet", { edges: [edge("e", "e:side:r1", "e:side:r2")], radius: 1.5 })]);
   ok(m);
-  assert.deepEqual(CHECKS.ANALYSIS_CHECKS, ["draft", "curvature", "continuity"]);
+  assert.deepEqual(CHECKS.ANALYSIS_CHECKS, ["draft", "curvature", "continuity", "print", "cnc", "sheet"]);
   const parts = m.engine.state.bodies.map((b, i) => ({ name: "Part 1", body: b.id, mesh: m.r.bodies[i].mesh, shape: b.shape }));
   const run = (a, want) => {
     const out = {}, findings = [], mine = []; m.k.scope = mine;

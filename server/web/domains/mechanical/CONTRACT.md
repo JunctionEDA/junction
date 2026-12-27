@@ -376,7 +376,7 @@ new JSON item document kind is one line there and gets history, branches, mergin
   kernel's ("Part 1"). Whatever shows a studio's bodies by name passes a regeneration's bodies through
   `namedBodies(doc, bodies)` (exported from `api.ts`): the part studio's page does (`studio.getState().bodies`
   are named), an assembly's part source does, and an export sends the names along (`ExportSelection.names`).
-  The assistant's host and Compare still show the kernel's names.
+  Compare still shows the kernel's names; the assistant's host reads `partNamesOf`.
 
 ### The sketch (`sketch/format.ts`), stored in a sketch feature's `params`
 
@@ -1502,7 +1502,7 @@ assembly are not built by the host (they are listed, and left out of pictures an
 | `cad_import` | a STEP file (already in the project, or its text) as a new part studio |
 | `cad_create_part_studio`, `cad_create_assembly` | new documents |
 | `cad_get_assembly` | instances with placements and freedoms, mates with state and values, relations, groups, patterns, folders, positions and exploded views, the solve report |
-| `cad_edit_assembly` | insert (a part studio's bodies, another assembly, `standard` hardware, a supplier's `model`), move, fix, copy, rename, suppress, hide, delete, `mate` (Width by `faces: [a, b]`), `set_mate`, `drive`, `relation`, `group`, `pattern`, `replicate`, `position`, `folder`, `replace`, `explode`; solved after each edit; `dry_run` |
+| `cad_edit_assembly` | insert (a part studio's bodies, another assembly, `standard` hardware, a supplier's `model`), move, fix, copy, rename, suppress, hide, delete, `mate` (Width by `faces: [a, b]`), `set_mate`, `drive`, `relation`, `group`, `pattern`, `replicate`, `position`, `folder`, `replace`, `explode`, `fasten`, `flexible`, `dissolve`, `subassembly`, `connector`, `mirror`, `snap`, `display`, `view`, `properties`, `pin`; solved after each edit; `dry_run`, `atomic` (refuse a call that leaves a mate in conflict) |
 | `cad_search_models` | the server's supplier search (`server/src/models3d`): standard parts and suppliers' models |
 | `cad_get_bom` | the assembly's bill of materials, the parts inside sub-assemblies under their row, part numbers of hardware (also CSV) |
 
@@ -2274,13 +2274,17 @@ undo step. Where no plan can be had the stored recipe is built and the feature c
 **Mesh import** (`features/import-mesh.ts`). `params: { file, as: "mesh" | "solid", unit, scale, split }`. The
 file is read by `kernel/ops/exchange-meshread.ts` (`readMeshFile`, `weld`, `meshStats`) and turned into B-rep
 by `kernel/ops/exchange-meshsolid.ts facetBodies` (`unify` merges coplanar triangles; refused with the count of
-open edges when the mesh is not closed). `MAX_FACETS` is 60,000. `tools/import-file.ts` and the assistant's
-`cad_import` both make the feature.
+open edges when the mesh is not closed). `MAX_FACETS` is 60,000: a larger file is refused, or with
+`reduce: true` brought in reduced to that many (`reduceMesh`, vertex clustering; the feature warns from how many
+to how many). `tools/import-file.ts` and the assistant's `cad_import` (which takes `reduce`) both make the feature.
 
 ## Mechanical drawings (`../pcb/drawing/mech/`)
 
-A drawing of a part studio or an assembly is a `.jdrw` document (the board drawings' format,
-`../pcb/drawing/format.ts`) whose `drawing` item gains `model: { docId, kind: "part" | "assembly", path? }`.
+A drawing of a part studio or an assembly is a document type of its own, `model_drawing`, a `.jmdw` file
+(`MODEL_DRAWING_DOC_TYPE`, `MODEL_DRAWING_EXT`, `isModelDrawingDoc` in `mech/format.ts`; the server's
+`dockind.rs` and `http.rs` know both). The JSON is the board drawings' (`../pcb/drawing/format.ts`), whose
+`drawing` item gains `model: { docId, kind: "part" | "assembly", path? }`. See "Model drawings: the editor"
+below for the page side.
 
 | File | What |
 |---|---|
@@ -2288,7 +2292,7 @@ A drawing of a part studio or an assembly is a `.jdrw` document (the board drawi
 | `mech/generate.ts` | everything a drawing reads from its model, behind `DrawingModel`; views cached by the model's revision (`MechCache`, `generateMech`) |
 | `mech/geometry.ts` | gives every projected edge the name of the model edge it came from; attachments; crop and detail |
 | `mech/render.ts` | the items drawn on their sheet |
-| `mech/template.ts`, `mech/create.ts` | `standardViews`, `newModelDrawing`; `createModelDrawing` stores it under `drawings/` (the Create drawing tools) |
+| `mech/template.ts`, `mech/create.ts` | `standardViews`, `newModelDrawing`; `createModelDrawing` stores it under `drawings/` as `<model name>.jmdw` (`drawingPathFor`) and `openWhenListed` opens its tab (the Create drawing tools) |
 | `kernel/ops/hlr.ts`, `services/drawing-view.ts`, `services/drawing-holes.ts` | hidden line removal and the holes, in the worker |
 | `services/_drawing-model.ts`, `mcp/drawing-model.ts` | a `DrawingModel` for a caller in the kernel's process: the assistant's host and the node tests |
 
@@ -2303,8 +2307,152 @@ Hidden line removal, as this kernel build allows it:
 - `GCPnts_TangentialDeflection` is bound but returns junk, so curves are sampled evenly in the parameter, as
   finely as the chord height asks (`readEdges`).
 
-Not done: the drawing editor's page side (`../pcb/drawing/frame.ts` has no model backend, placing tools or live
-regeneration for these items) and broken views.
+Not done: broken views; see "Model drawings: the editor" for what the editor lacks. The board's Drawing Editor
+(`../pcb/drawing/frame.ts`) still has no model backend: model drawings are not opened there.
+
+## Sheet metal names and the bend table
+
+A rolled wall (Sheet metal model, method Roll: `SMRoll` in `kernel/ops/sheetmetal.ts`) has the id `<feature>.r<n>`
+and its faces are named `<model>:<roll>:in`, `:out` (the inside and outside walls), `:top`, `:bottom` (the rims)
+and `:seam-start`, `:seam-end` (the two faces at the seam). A bend's id is `<feature>.b<n>`; its faces start
+`<model>:<bend id>:`. Never rename either: the Sheet metal table's rows (`features/sm-table.ts`,
+`rows: [{ bend, radius?, kFactor?, joint?: "bend" | "rip", close? }]`, or the same as text in `table`) name bends
+by id. `K_TABLES` (`features/sm-model.ts`) are K-factors by radius ÷ thickness; `kAt`, `kFrom` turn a table, an
+allowance or a deduction into a K-factor.
+
+`sm-flat-pattern` (`{ dxf?, scale?, insunits?, extents?, table? }`) → `{ models: [{ id, name, thickness, radius, k,
+material, finished, pieces: [FlatPiece & { name, dxf? }] }] }`. The DXF's layers are `CUT`, `CUT_INNER`,
+`BEND_UP`, `BEND_DOWN`, `BEND_EXTENT` (only with `extents`), `FORM` and `BEND_TABLE` (`flatDxf`).
+
+`frame-cut-list` (`{ csv?, totals? }`) → `{ tables: [{ feature, name, rows: CutRow[], totals, stock, csv? }] }`
+(`kernel/ops/cutlist.ts`: `cutRows`, `cutTotals`, `stockLengths`, `cutCsv`). A profile size is stored as
+`<family>:<size>` (`kernel/ops/frame-profiles.ts` `LIBRARY`, `sizeLabel`, `sizeGroup`): never rename one.
+
+## Simulation (`simulation/`, `services/simulation-run.ts`)
+
+A study is an item of the part studio's document (`simulation/study.ts`):
+
+```ts
+{ id: "study-…", type: "study", name, kind: "static" | "modal", order,
+  bodies: null | [<body id>],                                   // null: every part
+  constraints: [{ id, type: "fixed" | "sliding" | "direction", faces: [{ body, name }], direction? }],
+  loads: [{ id, type: "force" | "bearing", faces, force: [x, y, z] }      // newtons
+          { id, type: "pressure", faces, pressure }                       // MPa, into the material
+          { id, type: "moment", faces, moment: [x, y, z] }                // N·m about the faces' centre
+          { id, type: "gravity", acceleration?: [x, y, z] }],             // m/s²; 9.80665 down −Z
+  settings: { elements?, modes?, tolerance? } }
+```
+
+Only the question is stored; the answer never is. Edits: `addStudy`, `editStudy`, `removeStudy`, `newEntry`;
+`studiesOf(doc)`, `studyDef(raw)`, `mechanicalOf(doc, bodyId)` (a body's material as the solver takes it: MPa,
+g/cm³; steel is assumed and marked when there is none).
+
+```ts
+await kernel.call("simulation-run", {
+  study,                                   // a StudyDef
+  materials: { <body id>: { name, E, nu, density, yield | null } },
+  field?: "vonMises" | "displacement" | "safety" | "principal1" | "principal2" | "principal3",
+  mode?: 0, values?: true, deformed?: true | <scale>, cached?: true })
+// static → { kind, cached, field, solver, max: { displacement, vonMises, safety? }, reactions, applied, imbalance,
+//            energy, quality, materials, warnings, scale?, bodies: [{ body, rev, min, max, values?, deformed? }] }
+// modal  → { kind, cached, mode, solver, frequencies: [Hz], free, quality, materials, warnings, scale?, bodies }
+```
+
+Millimetres, newtons, MPa, hertz. `values` is a `Float32Array`, one number per vertex of the body's mesh at that
+`rev` (the analysis services' convention; NaN where a vertex found no material); `deformed` is the moved
+positions in the same order. `cached: true` returns `{ cached: false }` instead of running. The worker keeps the
+last three answers by study, bodies' `rev` and materials.
+
+`simulationOf(studio)` (`simulation/session.ts`) is the page's session, one per studio: `current()`, `show(id)`,
+`run({ field?, mode? })`, `clear()`, and a store whose state is `{ study, busy, error, result, of, stale, field,
+mode }`. `result.bodies[i]` holds `values`, `deformed`, `min`, `max` for whoever draws them; nothing does yet
+(`panels/simulation.tsx` shows numbers). A result goes `stale` when the model, a material or the study changes
+and is never run by itself.
+
+`simulation/run.ts` (`runStudy`, `runStatic`, `runModal`, `SimError`) is pure: the worker, the assistant's
+`stress` and `modal` checks (`mcp/simulation-check.ts`, `cad_reference` topic "simulation") and
+`static/tests/cad-simulation.test.js` run the same code.
+
+## Manufacturing checks and board openings (`services/check-*.ts`, `services/board-openings.ts`)
+
+`services/_manufacture.ts` has the checks themselves (`printCheck`, `cncCheck`, `sheetCheck`), on a body's mesh.
+With `values: true` each returns a `Float32Array` per vertex, as the analysis services do.
+
+| Service | Arguments | Result |
+|---|---|---|
+| `check-print` | `{ bodies?, direction?, max_overhang?, max_bridge?, nozzle?, min_wall?, min_hole?, printer?, min_clearance?, orient?, values? }` | `{ direction, limits, bodies: [{ body, rev, faces: [{ name, kind, area, max_angle, span?, at }], overhang_area, support_volume, bed_area, longest_bridge, size, fits, min_wall, min_wall_at, small_holes, orientations, findings, values? }], clearances: [{ a, b, distance, at }], findings }`; `values`: degrees past upright looking down |
+| `check-cnc` | `{ bodies?, setups?: [[x, y, z] \| "z"], tool_diameter?, max_depth_ratio?, min_wall?, values? }` | `{ setups, limits, bodies: [{ body, rev, sharp_corners, tight_radii, min_internal_radius, pockets, unreachable, unreachable_area, min_wall, min_wall_at, findings, values? }] }`; `values`: 1 where no setup reaches |
+| `check-sheet` | `{ bodies?, thickness?, min_hole_ratio?, min_slot_ratio?, min_web_ratio?, values? }` | `{ bodies: [{ body, rev, thickness, normal, limits: { min_hole, min_slot, min_web }, holes, slots, min_web, min_web_at, findings, values? }] }`; `values`: millimetres of material behind a cut wall, NaN elsewhere |
+| `board-openings` | `{}` or `{ keepout: { body, clearance? } }` | `{ features: { <feature id>: { wall, openings: [{ board, part, kind, shape, width, height, radius, centre, direction, gap, cut }], skipped: [{ part, why }] } }, keepout?: { body, clearance, parts, findings: [{ board, part, body, kind: "collides" \| "close", distance, overlap? }], nearest } }` |
+
+A finding is `{ kind, severity, text, face?, at?, value?, limit? }`. The assistant has the three checks as
+`cad_check` kinds `print`, `cnc` and `sheet` (`mcp/analysis-checks.ts`, `cad_reference` topic "manufacture").
+There is no panel.
+
+The Board openings feature (`features/board-openings.ts`, type `board-openings`) stores nothing about the parts
+but `overrides`, by reference designator: text or an object, read by `parseOverrides(v)` →
+`{ by: { <part>: OpeningOverride }, problems }`. What it made is the model extra `BOARD_OPENINGS_EXTRA`
+(`"board-openings"`, a `BoardOpeningsResult` by feature id). Names: `<id>:<part>:side:<n>`, `:start`, `:end`.
+
+## Fasten (`../assembly/model/fasten.ts`)
+
+Pure, from the tessellation; the editor's tool (`../assembly/tools/fasten.ts`) and the assistant share it.
+
+| Function | What |
+|---|---|
+| `measureStack(parts, pick)` | `{ stack: FastenStack \| null, why? }`: the parts a hole runs through. `pick` is `{ point, direction? }` or `{ instance, face, near? }`. A stack has `origin`, `into`, `layers` (each part's bore, `cbore`, `csink`, `thread`, `blind`), `seat`, `length`, `occupied`, `notes` |
+| `proposeFastener(stack, options?)` | `{ proposal: FastenProposal \| null, why? }`: `size`, `fit`, `head`, `screw` ("M3x12 socket head"), `length`, `washer`, `nut`, `nut_washer`, `tapped`, `grip`, `engagement`, `protrusion`, `notes`. Options: `size`, `head`, `washer`, `nut`, `nut_washer`, `length`, `engagement` |
+| `likeStacks(parts, stack)` | every other hole with the same stack |
+| `planFasten(parts, stacks, proposal, tag?, existing?)` | `{ edits, pieces, sites, problems }`: `edits` are inserts of standard parts and fastened mates for `cad_edit_assembly`'s planner; `pieces[]` has `what`, `standard`, `transform`, `on: { instance, body, kind, name, flip }`, `zl` and `offset` for an editor that places and mates them itself |
+| `offerHoles(parts, point, direction, size, o?)` | `{ offers: HoleOffer[], why? }`: for parts with no hole there, the Hole features to add to each part studio |
+| `HARDWARE`, `STOCK_LENGTHS`, `sizeForHole`, `sizeForTapDrill` | metric coarse M1.6 to M24: head, washer and nut dimensions, repeated from `server/src/models3d/standard.rs` |
+
+MCP: `cad_edit_assembly` op `fasten` (`../assembly/mcp/fasten.ts`): `{ op: "fasten", hole: { instance, face | edge }
+| at: [x, y, z], near?, size?, head?, washer?, nut?, nut_washer?, length?, engagement?, all?, direction?, tapped? }`.
+The host writes it out as inserts and mates before planning (`expandFasten`), so it is placed, solved, recorded
+and undone as they are.
+
+## Model drawings: the editor (`../pcb/drawing/mech/editor/`)
+
+| File | What |
+|---|---|
+| `editor/index.ts` | registers the editor for the `model_drawing` document type (`registerDocumentEditor`). It is part of the **assembly bundle** (`static/dist/assembly.js`), as `domains/registry.ts` says: that bundle already builds part studios and assemblies outside their own pages. `window.JunctionDrawing` is the open editor, for browser tests |
+| `editor/editor.ts` | `ModelDrawingEditor`, `openModelDrawingEditor(ctx)`: the frame (menus, toolbar, tree, sheet tabs, properties), an `ItemDocSession` on the collaboration socket, the placing tools, export through the page writers of `fab.js` |
+| `editor/model.ts` | `PageModels`: the page's `DrawingModel`. The model's documents are joined live and built through the assembly's sources (`SourceManager`); a view is the worker's `drawing-view`. `BUILDING` is what a view says while its model is not ready |
+| `mech/ops.ts` | everything the pointer does, pure (`pickAt`, `dimensionProps`, `projectedProps`, `sectionProps`, `detailProps`, `centerMarkProps`, `balloonProps`, `moveChanges`, `deleteChanges`); a node test runs it |
+
+The Create drawing tools (`tools/drawing.ts`, `../assembly/tools/drawing.ts`, both with the id `create-drawing`)
+and the shell's + > Drawing (`registry.ts` `fromDoc`) make the document; the assistant's `drawings` tool makes a
+`.jmdw` for a model too (`../pcb/mcp/drawings.ts`).
+
+Not done: presence in the drawing; hole data for an assembly (`PageModels` gives `holes` for a part studio only,
+so hole callouts and hole tables of an assembly drawing are empty); toolbar tools for `aux_view`, `gdt_frame`,
+`datum_tag`, `revision_table`, `cut_list` and `bend_table` (they are drawn and have properties). A model drawing
+made on 2026-12-26 is a `.jdrw` and does not open: make it again.
+
+## Assembly history, Compare and thumbnail (`../assembly/history/`, `../assembly/compare/`)
+
+| File | What |
+|---|---|
+| `../assembly/history/index.tsx` | the History drawer beside the viewport; `viewPast(assembly, at)` draws an earlier version over the viewport, read-only (`historyUi`, `historyOpen`, `toggleHistory`, `pastSolids`, `followHistoryRequests`, `disposeHistory`) |
+| `../assembly/history/past-sources.ts` | `pastAssembly(doc, self, env, reader?)` → `{ instances: [{ item, transform, pieces }], notes }`: every source read at the change it was at then (`pageEnv`, `Reader`) and built once. Part studios, sub-assemblies and boards as they were; a model file is left out with a note; a Derived source is read as it is now unless the feature pins it |
+| `../assembly/history/mcp.ts` | `compare_versions` for a `.jasm` or a `.jpart`, handed over by the electronics host |
+| `../assembly/compare/diff.ts` | `diffAssemblies`, `summaryText`, `countsText`, `instanceMarks`: pure; changes are `instance`, `mate` or `structure`, each `added`, `removed` or `modified` |
+| `../assembly/compare/index.tsx`, `scene.ts`, `solids.ts` | the Compare window's renderer (`registerCompareRenderer`), `PlacedScene`, `compareSolids` |
+| `../assembly/thumbnail.ts`, `thumbnail-host.ts` | `thumbnailParts` (pure), `attachThumbnail(assembly)` on the page, `thumbnailPng` / `thumbnailSvg` with the software renderer for the assistant's host (node only) |
+
+The earlier version is a picture: the instance list, the mate list and the tools stay the current assembly's
+(`ui/assembly.ts` has no way to swap its lists yet). Compare is handed the assembly's two files only, so both
+sides are drawn with the part studios and boards as they are now.
+
+## The order of React hooks (`static/tests/react-hook-order.test.js`)
+
+A hook must never follow an early return, and must never sit inside an `if`, a loop, a `switch`, `? :` or the
+right-hand side of `&&`, `||`, `??`. A panel that called one after an early return threw "Rendered more hooks
+than during the previous render" and stopped every part studio from opening. The type checker does not see it,
+so the test reads every component and hook of `server/web` with the TypeScript parser and fails on one. A line
+that means it answers with `// hook-order-ok: <why>` on the line of the call. Run:
+`node server/static/tests/react-hook-order.test.js`.
 
 ## Limits, in one place
 
@@ -2316,8 +2464,7 @@ regeneration for these items) and broken views.
 
 - **Sketcher.** A sketch cannot use a feature that comes after it in the tree: to project a board's outline, the
   Board feature must come first. An entity with `from` and no `projected` is the old pinned copy and does not
-  follow. A projection made by the assistant is stored as a placeholder (`pending`: a point at 0,0) until
-  somebody opens the sketch: every build draws the real curve, the document catches up only then. A pattern's
+  follow. A pattern's
   count and step are changed by the assistant (`edit_pattern`), not on screen. Sketch text is set in one font.
 - **Regions** come from the curves as drawn: a region id may change when the curves around it are redrawn, and a
   feature that listed it then says its regions are gone.
@@ -2348,28 +2495,45 @@ regeneration for these items) and broken views.
   draw before the cache existed; with it only the first read in a browser pays that, and that file has not been
   timed again). **No IGES**: the kernel build has no `IGESControl_*` classes (`kernel/ops/exchange-step.ts`).
 - **Mesh bodies.** There is no mesh body in this kernel: an imported STL, OBJ or 3MF is a B-rep with a flat face
-  per triangle, so a file of more than 60,000 triangles (`MAX_FACETS`) is refused, and more than 60 separate
-  pieces stay one body. Convert to solid merges coplanar triangles only; curved faces stay facets.
+  per triangle, so a file of more than 60,000 triangles (`MAX_FACETS`) is brought in only reduced to that many
+  (`reduce`; fine detail is lost) and is refused without it, and more than 60 separate pieces stay one body. Convert to solid merges coplanar triangles only; curved faces stay facets.
 - **Configurations.** The column picker is a `window.prompt` (`panels/configurations.tsx`); there is no chooser
   in the toolbar, no mark on a configured field in the feature dialog, and the Insert dialog cannot choose an
   instance's configuration (the assistant can). An assembly's own configurations (`suppress`, `configuration`
-  and `mate` columns) are applied by `../assembly/document/format.ts`, and are not wired in the assembly editor.
-- **Derived.** Compare and thumbnails do not resolve Derived sources: a Derived feature there says its source
-  has not been read. Parts, sketches and references are named by typing; there is no picker.
-- **Mechanical drawings.** The drawing editor (`../pcb/drawing/frame.ts`) has no model backend on the page: a
-  mechanical drawing is made by Create drawing or the assistant and read, changed and exported through the
-  `drawings` tool. Broken views are not done (`breaks` is in the format and is not drawn).
-- **Boards.** See the READMEs. Here: a board is not part of a version (an earlier version shows the board as it
-  is now); outside the studio's own page part envelopes come from the footprints, not the 3D models, so a tall
+  and `mate` columns) are applied by `../assembly/document/format.ts` (`configuredDocument`): the assistant's
+  reads, checks, exports and pictures take `configuration`, but `cad_edit_assembly` still solves the raw
+  document, and the assembly editor is not wired.
+- **Derived.** Parts, sketches and references are named by typing; there is no picker. An earlier version of an
+  assembly reads a Derived source as it is now, unless the feature pins it (`at`).
+- **Pin to a version.** `source.version` on an instance is applied (the assistant's `pin` edit): parts of a part
+  studio only, not sub-assemblies, boards or model files; there is no button in the assembly page; a pinned
+  build uses today's project variables and today's Derived sources.
+- **Mechanical drawings.** No presence in the drawing editor; no hole data for an assembly (hole callouts and
+  hole tables read a part studio); a `.jdrw` model drawing made on 2026-12-26 does not open: make it again.
+  Broken views are not done (`breaks` is in the format and is not drawn).
+- **Sheet metal.** No cut made in the flat pattern only; no general loft (a rolled wall is a cone or a
+  cylinder); no Flange or Hem on the rim of a wall made by Roll, and a cut in such a wall is not carried into
+  the sheet metal part; a flange's position is inner, outer, middle or bend outside; the material tables are
+  K-factors by radius ÷ thickness, not allowance or deduction tables by angle. The Flat pattern panel's bend
+  table is read-only (the Sheet metal table feature edits bends).
+- **Simulation.** Linear, small displacements, isotropic materials; parts are bonded where they share cells of
+  the grid: no contact, no sliding, no buckling, no yielding. A curved or slanted thin wall is cut through the
+  bricks and comes out too stiff with few elements across it. The peak stress at the rim of a fixed face or at
+  a sharp inside corner grows with the mesh. Nothing is drawn on the model: no colour map, legend or deformed
+  shape in the editor (the assistant's check can render one).
+- **Manufacturing checks** (`check-print`, `check-cnc`, `check-sheet`) are the assistant's only, work on the
+  mesh, and the support volume is an estimate.
+- **Boards.** See the READMEs. Here: an earlier version of an assembly shows the board as it was, but Compare
+  still uses the current board (and the current parts); outside the studio's own page part envelopes come from the footprints, not the 3D models, so a tall
   connector's box may differ slightly between an assembly and the studio (names do not); a board lying parts
   side down can be shown but the height limits of a link assume the front faces away from the plane.
 - **Assemblies.** See the README. Here: the parts inside a sub-assembly are checked for interference against
   everything else, not against each other; a board inserted before it has been read is placed at the sheet's
-  origin, not its middle; no earlier version on screen, no Compare, no thumbnail. A flexible sub-assembly's
-  inner places (`inner`, `innerValues`) are solved and stored but the editor does not pass the provider or draw
-  them, and interference, the bill of materials and the mass panel ignore them (they read the parts where the
-  sub-assembly's own document has them). A feature pattern (`patternType: "feature"`) takes the pattern's
-  numbers (direction, spacing, count), not the feature's id alone. Display states, named views, explode steps
+  origin, not its middle; an earlier version on screen is a picture (the lists stay the current assembly's).
+  A flexible sub-assembly's inner places (`inner`, `innerValues`) are solved and stored but the editor does not
+  draw them yet, and interference, the bill of materials and the mass panel read the parts where the
+  sub-assembly's own document has them. A feature pattern (`patternType: "feature"`) follows the part's pattern
+  feature, but only an assistant edit of the assembly brings it up to date: the editor does not. Display states, named views, explode steps
   and lines, position values, part-studio connectors, snap and Move to sub-assembly are the assistant's only.
 - **Collaboration.** Edits merge per path, last writer wins; two direct commits to one parameter: the later one
   wins, silently. No lock on a feature someone else has open, by design. Not done: a thread on a sketch entity
@@ -2396,8 +2560,10 @@ regeneration for these items) and broken views.
   the numbers), and no direct-edit mode without history.
 - **Windows narrower than about 1000 px:** the toolbar scrolls sideways; the docks fold by hand, not by
   themselves; nothing is laid out for phones.
-- **The part studio's interface, not done:** folders in the feature list; the assistant's tools and Compare show a part
-  under the kernel's name, not the one a person gave it (`document/part-items.ts`); the parts list's rows are
+- **The part studio's interface, not done:** folders in the feature list; Compare shows a part under the
+  kernel's name, not the one a person gave it (`document/part-items.ts`); a default name ("Part 3") is never
+  given twice, but deleting or inserting an earlier feature that makes parts still shifts the default names of
+  the parts after it; the parts list's rows are
   not filtered by the feature list's search box; undo and redo do not bring back the
   selection or an open dialog; the mouse buttons cannot be remapped; the kernel's download shows a spinner, not
   how far it is; a plane's name is drawn over the model when its corner is behind it; inference lines cannot be

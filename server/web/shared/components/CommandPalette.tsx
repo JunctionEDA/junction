@@ -18,6 +18,8 @@ export interface PaletteCommand {
   path: string;
   key: string;
   icon: string | null;
+  /** an icon as SVG markup instead (a part studio's or an assembly's commands: shared/docmenus.ts) */
+  svg?: string;
   /** why it cannot run right now; null when it can */
   why: string | null;
   run(el: Element | null): void;
@@ -147,7 +149,7 @@ export function CommandPalette({ open, onClose, commands, editorName }: { open: 
                   ref={i === sel ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
                   className={cx("appearance-none border-0 m-0 text-inherit [font-family:inherit] [font-size:inherit] flex w-full items-center gap-2.5 px-3 h-8 text-left cursor-pointer", i === sel ? "bg-sel" : "bg-transparent hover:bg-sel-soft", r.cmd.why && "opacity-45")}
                   onPointerMove={() => { if (i !== sel) setSel(i); }} onClick={(ev) => pick(r, ev.currentTarget)}>
-                  <span className="w-4 h-4 flex-none flex items-center justify-center">{r.cmd.icon ? <KIcon name={r.cmd.icon} size={16} /> : null}</span>
+                  <span className="w-4 h-4 flex-none flex items-center justify-center">{r.cmd.svg ? <span className="flex [&>svg]:w-4 [&>svg]:h-4" dangerouslySetInnerHTML={{ __html: r.cmd.svg }} /> : r.cmd.icon ? <KIcon name={r.cmd.icon} size={16} /> : null}</span>
                   <span className="flex-1 min-w-0 truncate">{r.cmd.label.replace(/\.\.\.$/, "…")}<span className="text-ink-3"> · {r.cmd.path}</span>{r.cmd.why ? <span className="text-ink-3"> · {r.cmd.why}</span> : null}</span>
                   {r.cmd.key ? <span className="kbd flex-none">{menuKey(r.cmd.key)}</span> : null}
                 </button>

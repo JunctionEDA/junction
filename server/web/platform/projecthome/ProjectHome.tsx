@@ -15,7 +15,7 @@
 // The rows are built by elements.ts treeRows (pure, tested); every action is one of actions.ts, the same ones the
 // tab bar runs.  The shell opens this like any tab: it registers itself as the editor of the "@home" view
 // (web/platform/documents/host.ts) and reads the project from the app's store, so it follows the list live.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { DOCUMENT_KINDS, KIND_SUMMARY, PCB_ELEMENT, documentKind, isCadDocType, type ElementTint } from "../../domains/registry";
 import { CAD_OFF_NOTE, cadEnabled } from "../../shared/cad";
@@ -32,7 +32,8 @@ import {
 } from "../doctabs/actions";
 import { askName } from "../doctabs/askname";
 import { fetchFiles, type ProjectFile } from "../doctabs/api";
-import { Glyph, TAB_PEOPLE_MAX, folderMenu } from "../doctabs/DocTabs";
+import { Attention, Glyph, TAB_PEOPLE_MAX, folderMenu } from "../doctabs/DocTabs";
+import { boardLinks, boardsUsedBy, builtOf, relationsOf, staleBoards, usesText } from "../doctabs/boardlinks";
 import { FOLDER_ICON, elementOfTab, fileKind, foldersOf, nameProblem, pcbViewOf, treeRows, type ProjectElement, type TreeRow } from "../doctabs/elements";
 import { baseOf, dirOf, inDir, pcbOfDoc, pcbsOf } from "../doctabs/pcbs";
 import { initialOf, namesOf, type RoomMember } from "../doctabs/roomapi";
@@ -101,6 +102,12 @@ export function ProjectHome() {
     return () => { live = false; };
   }, [projectId, tick, docs.length]);
 
+  // which board each part studio and assembly uses (boardlinks.ts, the tab bar reads the same)
+  const links = useSyncExternalStore(boardLinks.subscribe, boardLinks.get);
+  useEffect(() => { if (projectId) void boardLinks.refresh(projectId); }, [projectId, tick, docs.length]);
+  const usesOfEl = (e: El | undefined): string => (e && !e.pcb ? usesText(e.key, elements, links.uses) : "");
+  const staleOfEl = (e: El | undefined): boolean => !!e && e.type === "part_studio" && staleBoards(e.key, boardsUsedBy(e.key, links.uses), links.updatedAt, builtOf(e.key)).length > 0;
+
   const modified = useMemo(() => new Map(Array.from(files.values()).map((f) => [f.docId, f.updatedAt ? Date.parse(f.updatedAt) : 0])), [files]);
   const rows = useMemo(() => treeRows(docs, elements, { open, filter: q, sort, desc, modified, emptyFolders: shell.emptyFolders }), [docs, elements, open, q, sort, desc, modified, shell.emptyFolders]);
   const folders = useMemo(() => foldersOf(docs, elements, shell.emptyFolders), [docs, elements, shell.emptyFolders]);
@@ -113,8 +120,14 @@ export function ProjectHome() {
     const byName = (a: El, b: El): number => a.name.localeCompare(b.name, undefined, { numeric: true });
     const list = elements.filter((e) => (cad || !isCadDocType(e.type)) && (!needle || e.name.toLowerCase().includes(needle)));
     list.sort((a, b) => (sort === "modified" ? at(b) - at(a) : sort === "kind" ? rank(a) - rank(b) : 0) || byName(a, b));
-    return desc ? list.reverse() : list;
-  }, [elements, cad, q, sort, desc, modified]);
+    const ordered = desc ? list.reverse() : list;
+    if (sort !== "name") return ordered;
+    // by name: the part studios and assemblies built round a board stand right after its PCB, as in the tab bar
+    const { owners } = relationsOf(elements, links.uses);
+    const out = ordered.filter((e) => !owners.has(e.key) || !ordered.some((x) => x.key === owners.get(e.key)));
+    for (let i = out.length - 1; i >= 0; i--) if (out[i].pcb) out.splice(i + 1, 0, ...ordered.filter((c) => owners.get(c.key) === out[i].key));
+    return out;
+  }, [elements, cad, q, sort, desc, modified, links.uses]);
 
   if (!projectId || !ctx) return null;
   const run = async (what: () => Promise<unknown>) => { setBusy(true); try { await what(); } finally { setBusy(false); } };
@@ -353,9 +366,11 @@ export function ProjectHome() {
           <Thumb docId={pic ? pic.docId : undefined} icon={e.icon} />
           <div className="hp-item-body">
             <div className="hp-item-name" title={e.name}>{e.name}</div>
+            {usesOfEl(e) ? <div className="truncate font-mono text-xs text-ink-3 -mt-0.5 mb-0.5" data-card-uses title={`${e.name} ${usesOfEl(e)}, and follows the board as it is edited`}>{usesOfEl(e)}</div> : null}
             <div className="hp-item-meta">
               {c.login ? <span className="flex flex-none" title={c.by}><Avatar login={c.login} size={16} /></span> : null}
               <span className="hp-item-when" title={c.exact}>{c.when}</span>
+              {staleOfEl(e) ? <Attention title="The board changed after this part studio last rebuilt it. Open it to bring it up to date." /> : null}
             </div>
           </div>
           <div className="hp-item-tags"><span className="pill">{e.title}</span></div>
@@ -411,6 +426,8 @@ export function ProjectHome() {
                 onBlur={(ev) => rename(r, ev.target.value)}
                 onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Enter") (ev.target as HTMLInputElement).blur(); if (ev.key === "Escape") setRenaming(null); }} />
             : <span className={cx("truncate text-ink", (e || r.kind === "folder") && "font-medium")} data-row-label title={r.kind === "folder" ? r.path : d ? d.path : e && e.pcb ? e.pcb.dir : ""}>{r.name}</span>}
+          {r.kind === "element" && usesOfEl(e) ? <span className="flex-none truncate font-mono text-xs text-ink-3" data-row-uses>{usesOfEl(e)}</span> : null}
+          {r.kind === "element" && staleOfEl(e) ? <Attention title="The board changed after this part studio last rebuilt it. Open it to bring it up to date." /> : null}
           {r.count !== undefined && r.kind !== "file" ? <span className="flex-none font-mono text-xs text-ink-3">{r.count} {r.count === 1 ? "file" : "files"}</span> : null}
           {cadOff(e) ? <span className="flex-none truncate text-sm text-ink-3" data-cad-off-note>{CAD_OFF_NOTE}</span> : null}
           <People people={people} />
