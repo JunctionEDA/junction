@@ -3,7 +3,8 @@
 // stress, the largest deflection) or at a finding.  Faces are found by their stable names on the meshes on
 // screen; a face that is gone draws nothing.  Labels are small DOM tags over the canvas, placed every frame.
 import * as THREE from "three";
-import { dotMaterial, viewColor } from "../../../shared/viewport3d/look";
+import { dotMaterial } from "../../../shared/viewport3d/look";
+import { tokenColor as viewColor } from "../../../shared/viewport3d/viewport3d";
 import type { Viewport3D } from "../../../shared/viewport3d/viewport3d";
 import type { Vec3 } from "../core/geometry";
 import type { ModelView } from "./modelview";

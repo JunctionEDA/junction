@@ -12,8 +12,6 @@ import { listView, type AssemblyEditor, type AssemblyState, type InstanceInfo } 
 import { askEditPattern, askPattern } from "./forms";
 import { Caption, ContextMenu, Glyph, ICONS, useAssembly, type MenuItem, type MenuState } from "./parts";
 import { SupplierMark, supplierMenu } from "./SupplierSearch";
-import { CadIcon } from "../../mechanical/ui/CadIcon";
-import { EmptyLine, RowEye, RowIcon, RowMeta, TREE_INDENT, Twist, treeRow } from "../../mechanical/ui/featurelist/tree";
 
 interface Badge { text: string; title: string; tone?: "err" | "dim"; state: string }
 
@@ -55,7 +53,6 @@ type Row =
 
 const stem = (p: string) => (p.split("/").pop() || p).replace(/\.[^.]+$/, "");
 const kindIcon = (i: InstanceItem): string => (i.source.kind === "assembly" ? ICONS.assembly : i.source.kind === "board" ? ICONS.board : ICONS.part);
-const kindIconId = (i: InstanceItem): string => (i.source.kind === "assembly" ? "ui:composite" : i.source.kind === "board" ? "f:board-reference" : "ui:part");
 
 export function InstanceList({ assembly }: { assembly: AssemblyEditor }) {
   // while an earlier version is on screen, its lists (assembly.ts listView)
@@ -184,53 +181,53 @@ export function InstanceList({ assembly }: { assembly: AssemblyEditor }) {
           <span className="w-2 h-2 rounded-full bg-warn flex-none" aria-hidden="true" /><span className="truncate">{s.past.label}</span><span className="ml-auto flex-none text-ink-3">read-only</span>
         </div>
       ) : null}
-      <div className="flex-none px-1 py-1 border-b border-line bg-bench">
-        <input className="input w-full h-6 text-sm" type="search" placeholder="Filter by name" aria-label="Filter instances by name" value={filter} data-tree-filter onChange={(ev) => setFilter(ev.target.value)} onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Escape") setFilter(""); }} />
+      <div className="flex-none px-1.5 py-1 border-b border-line bg-paper">
+        <input className="input w-full h-6" type="search" placeholder="Filter by name" aria-label="Filter instances by name" value={filter} data-tree-filter onChange={(ev) => setFilter(ev.target.value)} onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Escape") setFilter(""); }} />
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto bg-paper py-0.5 text-sm outline-none" role="tree" tabIndex={0} aria-label="Instances" aria-multiselectable="true" onClick={(ev) => { if (ev.target === ev.currentTarget) assembly.select(null); }}
+      <div className="flex-1 min-h-0 overflow-y-auto bg-paper py-1 text-sm outline-none" role="tree" tabIndex={0} aria-label="Instances" aria-multiselectable="true" onClick={(ev) => { if (ev.target === ev.currentTarget) assembly.select(null); }}
         onDragOver={(ev) => over("end", ev)} onDrop={(ev) => dropped(ev, null, null)}>
         {s.loaded && !q ? (
-          <div className={treeRow({ className: "pl-1 font-semibold" })} data-root title={s.dof === null ? undefined : s.dof === 0 ? "Fully held: nothing can move." : `${s.dof} freedom${s.dof === 1 ? "" : "s"} left in the whole assembly.`} onClick={() => assembly.select(null)}>
-            <Twist open />
-            <RowIcon id="ui:composite" fallback={ICONS.assembly} /><span className="flex-1 min-w-0 truncate pl-0.5">{stem(assembly.host.doc.path)}</span>
-            <span className="flex-none mono text-xs font-normal text-ink-3">{shown < s.instances.length ? `${shown} of ${s.instances.length} in use` : s.dof ? `${s.dof} free` : ""}</span>
+          <div className="flex items-center gap-1.5 h-6.5 pl-2 pr-2 font-medium cursor-default" data-root title={s.dof === null ? undefined : s.dof === 0 ? "Fully held: nothing can move." : `${s.dof} freedom${s.dof === 1 ? "" : "s"} left in the whole assembly.`} onClick={() => assembly.select(null)}>
+            <Glyph svg={ICONS.assembly} size={15} /><span className="flex-1 truncate">{stem(assembly.host.doc.path)}</span>
+            <span className="flex-none text-xs font-normal text-ink-3">{shown < s.instances.length ? `${shown} of ${s.instances.length} in use` : ""}</span>
           </div>
         ) : null}
         {rows.map((r) => {
-          if (r.kind === "piece") return <div key={r.key} className={treeRow({ dim: true })} style={{ paddingLeft: 4 + (r.depth + 1) * TREE_INDENT }} data-inner={r.name}><Twist leaf /><RowIcon id="ui:part" fallback={ICONS.part} dim /><span className="flex-1 min-w-0 truncate pl-0.5">{r.name}</span></div>;
+          if (r.kind === "piece") return <div key={r.key} className="flex items-center gap-1.5 h-6 pr-2 text-ink-3 cursor-default" style={{ paddingLeft: 8 + r.depth * 16 + 18 }} data-inner={r.name}><Glyph svg={ICONS.part} size={13} /><span className="flex-1 truncate">{r.name}</span></div>;
           if (r.kind === "group" || r.kind === "pattern") {
             const folded = r.kind === "group" ? r.collapsed : closedPatterns.has(r.id);
             const attrs = r.kind === "group" ? { "data-group": r.name } : { "data-pattern": r.name };
             return (
-              <div key={r.id} role="treeitem" aria-expanded={!folded} aria-selected={selected.has(r.id)} {...attrs} className={treeRow({ on: selected.has(r.id), className: cx(drop === r.id && "outline outline-1 outline-blue -outline-offset-1") })} style={{ paddingLeft: 4 + TREE_INDENT }}
+              <div key={r.id} role="treeitem" aria-expanded={!folded} aria-selected={selected.has(r.id)} {...attrs} className={cx("flex items-center gap-1 h-6.5 px-1 cursor-default", selected.has(r.id) ? "bg-sel" : "hover:bg-sel-soft", drop === r.id && "outline outline-1 outline-[var(--blue)] -outline-offset-1")}
                 onClick={() => assembly.select(r.id)} onContextMenu={(ev) => (r.kind === "group" ? groupMenu(r.id, r.members, ev) : patternMenu(r.id, r.members, ev))} onDoubleClick={() => { if (s.canEdit) assembly.startRename(r.id); }}
                 onDragOver={r.kind === "group" ? (ev) => { ev.stopPropagation(); over(r.id, ev); } : undefined} onDrop={r.kind === "group" ? (ev) => { ev.stopPropagation(); dropped(ev, null, r.id); } : undefined}>
-                <Twist open={!folded} label={folded ? `Open ${r.name}` : `Close ${r.name}`} onToggle={() => { if (r.kind === "group") assembly.setCollapsed(r.id, !r.collapsed); else setClosedPatterns(flip(closedPatterns, r.id)); }} />
-                <RowIcon id={r.kind === "group" ? "ui:folder" : "asm:pattern-linear"} fallback={r.kind === "group" ? ICONS.folder : ICONS.pattern} />
-                {s.renaming === r.id ? <NameField name={r.name} done={(n) => (n === null ? assembly.startRename(null) : assembly.rename(r.id, n))} /> : <span className="flex-1 min-w-0 truncate pl-0.5">{r.name}</span>}
-                <RowMeta>{r.members.length || ""}</RowMeta>
+                <button type="button" className={cx("btn sm ghost px-0.5 transition-transform", !folded && "rotate-90")} title={folded ? "Open" : "Close"} aria-label={folded ? `Open ${r.name}` : `Close ${r.name}`} onClick={(ev) => { ev.stopPropagation(); if (r.kind === "group") assembly.setCollapsed(r.id, !r.collapsed); else setClosedPatterns(flip(closedPatterns, r.id)); }}><Glyph svg={ICONS.chevron} size={14} /></button>
+                <Glyph svg={r.kind === "group" ? ICONS.folder : ICONS.pattern} size={15} />
+                {s.renaming === r.id ? <NameField name={r.name} done={(n) => (n === null ? assembly.startRename(null) : assembly.rename(r.id, n))} /> : <span className="flex-1 truncate font-medium">{r.name}</span>}
+                <span className="flex-none text-xs text-ink-3 pr-1">{r.members.length || ""}</span>
               </div>
             );
           }
           const i = r.item, info = s.instanceInfo[i.id], b = badge(s, i, info), sub = i.source.kind === "assembly", copy = !!memberOf(i);
           return (
             <div key={i.id} role="treeitem" aria-selected={selected.has(i.id)} aria-expanded={sub ? open.has(i.id) : undefined} data-instance={i.name} data-status={info?.status} data-state={b?.state} title={b?.title} draggable={s.canEdit && !copy && s.renaming !== i.id}
-              className={treeRow({ on: selected.has(i.id), dim: i.suppressed || i.hidden, className: cx(drop === i.id && "shadow-[inset_0_1px_0_var(--blue)]") })} style={{ paddingLeft: 4 + (r.depth + 1) * TREE_INDENT }}
+              className={cx("group flex items-center gap-1.5 h-6.5 pr-2 cursor-default", selected.has(i.id) ? "bg-sel" : "hover:bg-sel-soft", (i.suppressed || i.hidden) && "text-ink-3", b?.tone === "err" && "text-err", drop === i.id && "shadow-[inset_0_1px_0_var(--blue)]")} style={{ paddingLeft: 8 + r.depth * 16 }}
               onClick={(ev) => click(i.id, ev)} onContextMenu={(ev) => openMenu(i.id, ev)} onDoubleClick={() => { if (s.canEdit) assembly.startRename(i.id); }}
               onDragStart={(ev) => dragStart(i.id, ev)} onDragOver={(ev) => { ev.stopPropagation(); if (!copy) over(i.id, ev); }} onDragLeave={() => { if (drop === i.id) setDrop(null); }} onDrop={(ev) => { ev.stopPropagation(); if (!copy) dropped(ev, i.id); }}>
-              <Twist leaf={!sub} open={open.has(i.id)} label={open.has(i.id) ? `Close ${i.name}` : `Open ${i.name}`} attrs={{ "data-expand": true }} onToggle={() => setOpen(flip(open, i.id))} />
-              {b?.tone === "err" ? <span className="flex-none inline-flex"><CadIcon id="ui:error" size={16} /></span> : <RowIcon id={kindIconId(i)} fallback={kindIcon(i)} dim={i.suppressed || i.hidden} />}
-              {s.renaming === i.id ? <NameField name={i.name} done={(n) => (n === null ? assembly.startRename(null) : assembly.rename(i.id, n))} /> : <span className={cx("flex-1 min-w-0 truncate pl-0.5", i.suppressed && "line-through", b?.tone === "err" && "text-err")}>{i.name}</span>}
+              {sub ? <button type="button" className={cx("btn sm ghost px-0 -ml-1 transition-transform", open.has(i.id) && "rotate-90")} aria-label={open.has(i.id) ? `Close ${i.name}` : `Open ${i.name}`} data-expand onClick={(ev) => { ev.stopPropagation(); setOpen(flip(open, i.id)); }}><Glyph svg={ICONS.chevron} size={13} /></button> : null}
+              <Glyph svg={kindIcon(i)} size={15} />
+              {s.renaming === i.id ? <NameField name={i.name} done={(n) => (n === null ? assembly.startRename(null) : assembly.rename(i.id, n))} /> : <span className={cx("flex-1 truncate", i.suppressed && "line-through")}>{i.name}</span>}
               <SupplierMark instance={i} />
-              {i.fixed && !i.suppressed ? <span className="flex-none inline-flex" title="Fixed"><CadIcon id="asm:fix" size={14} fallback={ICONS.pin} /></span> : null}
-              {b ? <RowMeta tone={b.tone === "err" ? "err" : undefined} attrs={{ "data-badge": true }}>{b.text}</RowMeta> : null}
-              <RowEye shown={!i.hidden} label={i.name} disabled={!s.canEdit} hint="Hidden for everyone in this assembly." onToggle={() => assembly.setHidden([i.id], !i.hidden)} />
+              {i.fixed && !i.suppressed ? <Glyph svg={ICONS.pin} size={13} /> : null}
+              {b ? <span className={cx("flex-none text-xs", b.tone === "err" ? "text-err font-semibold" : b.tone === "dim" ? "text-ink-3" : "text-ink-2")} data-badge>{b.text}</span> : null}
+              <button type="button" className={cx("btn sm ghost px-0.5", !i.hidden && "opacity-0 group-hover:opacity-100 focus:opacity-100")} disabled={!s.canEdit} title={i.hidden ? "Show" : "Hide"} aria-label={i.hidden ? `Show ${i.name}` : `Hide ${i.name}`} data-eye
+                onClick={(ev) => { ev.stopPropagation(); assembly.setHidden([i.id], !i.hidden); }}><Glyph svg={i.hidden ? ICONS.eyeOff : ICONS.eye} size={14} /></button>
             </div>
           );
         })}
-        {s.loaded && !s.instances.length ? <EmptyLine>Nothing is placed yet. <button type="button" className="btn sm ml-1" disabled={!s.canEdit} onClick={() => assembly.openInsert()}>Insert</button></EmptyLine> : null}
-        {s.loaded && s.instances.length && q && !rows.length ? <EmptyLine attrs={{ "data-no-match": true }}>No instance is called that.</EmptyLine> : null}
-        {!s.loaded ? <EmptyLine>Loading…</EmptyLine> : null}
+        {s.loaded && !s.instances.length ? <p className="note px-2 m-0">Nothing is placed in this assembly yet. Use Insert to add parts.</p> : null}
+        {s.loaded && s.instances.length && q && !rows.length ? <p className="note px-2 m-0" data-no-match>No instance is called that.</p> : null}
+        {!s.loaded ? <p className="note px-2 m-0">Loading…</p> : null}
       </div>
       <ContextMenu menu={menu} close={() => setMenu(null)} />
     </section>

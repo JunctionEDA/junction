@@ -22,16 +22,15 @@ Mechanical CAD is off until you want it: in the Junction menu turn on **Mechanic
 
 Press [[Ctrl+K]] (or [[S]] at the pointer) to search the part studio's tools.
 
-## The Properties pane
+## The feature dialog
 
-A feature you make or edit opens in the **Properties** pane on the right, not over the model, and the model previews it as you change it.
+A feature you make or edit opens in a dialog over the model, and the model previews it as you change it. Drag the dialog by its title to move it, or fold it to its title with the chevron.
 
-- The fields that take geometry are outlined while they listen and say what to click ("Click edges in the model"). What you picked shows as chips: × takes one out, **Clear** takes all.
+- The fields that take geometry say what to click ("Click edges in the model"). What you picked shows as chips: × takes one out.
 - Number fields take units ("1 in") and expressions ("width / 2"); under an expression is what it comes to. [[↑]] and [[↓]] step a value; drag a field's label to scrub it ([[Shift]] for fine steps, [[Ctrl]] for coarse ones).
 - Options most features leave off (a second direction, draft, a thin wall) sit under **More options**; a badge counts the ones that are on.
-- [[Enter]] accepts and [[Esc]] cancels; **Cancel** is at the left of the pane's foot and **Accept** at the right.
-- A feature that fails says why at the top of the pane, in plain words, with **Re-pick**, **Edit**, **Suppress** and **Roll back here**. The modelling kernel's own message is under **Details**.
-- With nothing being edited, the pane shows what is selected: a feature's type and parameters (with **Edit**), a part's material, volume and mass, a face's area or an edge's length.
+- [[Enter]] or ✓ accepts and [[Esc]] or ✗ cancels.
+- A feature that fails says why at the top of the dialog, in plain words, with what to do next. The modelling kernel's own message is under **Details**.
 
 ## Your board in the model
 

@@ -7,7 +7,16 @@ import { useState, type ReactNode } from "react";
 import { TreeExpander } from "../../../shared/components/Icon";
 import { cx } from "../../../shared/util";
 
-export { EmptyLine, PaneButton, RowEye, RowIcon, RowMeta, Twist, treeRow, treeHeading, TREE_INDENT } from "../ui/featurelist/tree";
+import { Glyph } from "../ui/Glyph";
+
+/** An empty pane: one muted line, with its action. */
+export function EmptyLine({ children, attrs }: { children: ReactNode; attrs?: { [k: string]: string | number | boolean | undefined } }) {
+  return <p className="note m-0 px-2 py-1 text-xs" {...attrs}>{children}</p>;
+}
+/** A row's icon: a stroke glyph (`fallback`); `id` names the command it stands for. */
+export function RowIcon({ id, fallback, dim }: { id: string | null | undefined; fallback?: string; dim?: boolean }) {
+  return <span className={cx("flex-none inline-flex", dim && "opacity-50")} data-icon={id || undefined}>{fallback ? <Glyph svg={fallback} size={16} /> : null}</span>;
+}
 
 type Attrs = { [k: string]: string | number | boolean | undefined };
 

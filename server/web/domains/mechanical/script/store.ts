@@ -11,7 +11,8 @@ import { dynamicFeatures } from "../core/dynamic";
 import type { FeatureDefinition } from "../core/feature";
 import { toolsChanged } from "../core/tool";
 import { featuresOf } from "../document/format";
-import { studioExtensions, type PartStudio } from "../ui/studio";
+import { type PartStudio } from "../ui/studio";
+import { studioExtensions } from "../ui/extensions";
 import { scriptsOf, type LibraryScript } from "./library";
 import { SCRIPT_KEY, cleanScriptRef, definitionOf, parseScriptType, scriptType, type ScriptRef } from "./manifest";
 

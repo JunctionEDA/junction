@@ -49,7 +49,7 @@ A list or checkbox has a table. **Add column** opens a list of what a column can
 
 The input's name can be edited in its row. A list's option is renamed in its cell and deleted with the × beside it.
 
-The choice in each input's row is **your own view**: picking Large shows you the large variant and changes nothing for anyone else. **Default** goes back to the default configuration. The same choosers are in the top toolbar, after **Configuration**, for the first three inputs.
+The choice in each input's row is **your own view**: picking Large shows you the large variant and changes nothing for anyone else. **Default** goes back to the default configuration. The same choosers are in the toolbar, after **Configuration** and before Search tools, for the first three inputs.
 
 In a feature's Properties, a field that a column drives is marked with the input's name. Its tooltip gives the value in the configuration in view. A feature that a column suppresses says so at the top.
 

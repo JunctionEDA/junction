@@ -9,7 +9,8 @@
 import { defineTool } from "../core/tool";
 import type { RegenResult } from "../kernel/protocol";
 import { measuredChanges, type MeasuredValue } from "../features/_cf-geo-measured";
-import { studioExtensions, type PartStudio } from "../ui/studio";
+import { type PartStudio } from "../ui/studio";
+import { studioExtensions } from "../ui/extensions";
 
 const ROUNDS = 6, WINDOW_MS = 4000;
 

@@ -24,7 +24,8 @@ import { leaveProbe, partOfName, refOfPart, takeProbe } from "../../../platform/
 import { rawFetch } from "../../../platform/documents/rawfetch";
 import type { Pick } from "../viewport/modelview";
 import { boardLinkOf } from "../board/link";
-import { studioExtensions, type PartStudio } from "./studio";
+import { type PartStudio } from "./studio";
+import { studioExtensions } from "./extensions";
 
 const BOARD_FEATURE = "board-reference";
 type Vec3 = [number, number, number];

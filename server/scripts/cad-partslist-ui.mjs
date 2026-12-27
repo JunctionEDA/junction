@@ -69,10 +69,8 @@ const built = (page, n, bodies) => page.waitForFunction(([n, bodies]) => {
   const s = window.JunctionPartStudio && window.JunctionPartStudio.getState();
   return s && s.loaded && s.kernel.state === 'ready' && s.features.length === n && !s.editing && s.features.slice(0, s.rollback).every((f) => s.reports[f.id]) && (bodies == null || s.bodies.length === bodies);
 }, [n, bodies ?? null], { timeout: 120000, polling: 200 });
-// a type icon: the kind's CadIcon (svg.cad-kicon, KiCad's icon language, ui/CadIcon.tsx) with its drawing, or the stroke glyph it falls back to
-const ICON = 'svg.cad-kicon g > *, svg.cad-glyph path, svg.cad-glyph rect';
-const rows = (page) => page.$$eval(`${PANEL} [data-entry]`, (els, ICON) => els.map((e) => ({ id: e.getAttribute('data-entry'), kind: e.getAttribute('data-kind'), name: e.querySelector('[data-row-name]')?.firstChild?.textContent || '', selected: e.getAttribute('aria-selected') === 'true', visible: e.getAttribute('data-visible') === 'true', hover: e.hasAttribute('data-hover'), icon: !!e.querySelector(ICON) })), ICON);
-const headings = (page) => page.$$eval(`${PANEL} [data-section]`, (els, ICON) => els.map((e) => ({ kind: e.getAttribute('data-section'), text: e.querySelector('[data-group]').textContent, count: Number(e.querySelector('[data-group]').getAttribute('data-count')), folded: e.hasAttribute('data-folded'), icon: !!e.querySelector(ICON.split(', ').map((q) => `[data-section-toggle] ${q}`).join(', ')), rows: e.querySelectorAll('[data-entry]').length })), ICON);
+const rows = (page) => page.$$eval(`${PANEL} [data-entry]`, (els) => els.map((e) => ({ id: e.getAttribute('data-entry'), kind: e.getAttribute('data-kind'), name: e.querySelector('[data-row-name]')?.firstChild?.textContent || '', selected: e.getAttribute('aria-selected') === 'true', visible: e.getAttribute('data-visible') === 'true', hover: e.hasAttribute('data-hover'), icon: !!e.querySelector('svg.cad-glyph path, svg.cad-glyph rect') })));
+const headings = (page) => page.$$eval(`${PANEL} [data-section]`, (els) => els.map((e) => ({ kind: e.getAttribute('data-section'), text: e.querySelector('[data-group]').textContent, count: Number(e.querySelector('[data-group]').getAttribute('data-count')), folded: e.hasAttribute('data-folded'), icon: !!e.querySelector('[data-section-toggle] svg.cad-glyph path'), rows: e.querySelectorAll('[data-entry]').length })));
 const row = (id) => `${PANEL} [data-entry="${id}"]`;
 const selectedRows = async (page) => (await rows(page)).filter((r) => r.selected).map((r) => r.id);
 /** the menu of a row: of that row alone, or with `several` of every selected row when it is one of them */
@@ -152,8 +150,7 @@ try {
   check('the rows are the bodies and the curve, by kind', list.map((r) => r.kind).join() === 'part,part,part,surface,curve' && list.map((r) => r.id).join() === [F.ex1, F.ex2, F.ex3, F.su1, CURVE].join(), list.map((r) => `${r.kind}:${r.name}`).join());
   check('… named as the kernel names them, the curve after its feature', list.map((r) => r.name).join() === 'Part 1,Part 2,Part 3,Surface 1,Helix 1', list.map((r) => r.name).join());
   check('the panel counts the parts', (await alice.getAttribute(`${PANEL} [data-panel-count]`, 'data-panel-count')) === '3');
-  // each heading's icon (not the fold chevron, not the eye): a CadIcon by the drawing it shows, a fallback glyph by its strokes
-  const icons = await alice.$$eval(`${PANEL} [data-section-toggle] svg.cad-kicon, ${PANEL} [data-section-toggle] svg.cad-glyph`, (els) => els.filter((e) => e.querySelector('path, rect, circle, polyline, line, ellipse') && !e.innerHTML.includes('M9 6l6 6-6 6') && !/^ui:eye/.test(e.getAttribute('data-icon') || '')).map((e) => e.classList.contains('cad-kicon') ? e.querySelector('g').innerHTML.replace(/\bid="[^"]*"|url\(#[^)]*\)|href="#[^"]*"/g, '') : e.innerHTML));
+  const icons = await alice.$$eval(`${PANEL} [data-section-toggle] svg.cad-glyph`, (els) => els.filter((e) => e.querySelector('path, rect, circle') && !e.innerHTML.includes('M9 6l6 6-6 6')).map((e) => e.innerHTML));
   check('each kind has an icon of its own', new Set(icons).size === 3, String(new Set(icons).size));
   await shot(alice, 'sections');
 
@@ -172,9 +169,9 @@ try {
   const cross = await alice.$$eval('.cad-features [data-feature-row]', (els) => els.filter((e) => e.querySelector('[data-part-cross]')).map((e) => e.getAttribute('data-feature-row')));
   check('the features that made it are marked in the feature list: its sketch and its extrusion', cross.slice().sort().join() === [F.sk1, F.ex1].sort().join(), cross.length + ' marked');
   await shot(alice, 'selected');
-  await alice.click(row(F.ex3), { modifiers: ['ControlOrMeta'] });
+  await alice.click(row(F.ex3), { modifiers: ['Control'] });
   check('Ctrl adds a row', (await selectedRows(alice)).join() === [F.ex1, F.ex3].join());
-  await alice.click(row(F.ex1), { modifiers: ['ControlOrMeta'] });
+  await alice.click(row(F.ex1), { modifiers: ['Control'] });
   check('… and takes one away', (await selectedRows(alice)).join() === F.ex3);
   await alice.click(row(F.ex1));
   await alice.click(row(F.su1), { modifiers: ['Shift'] });
@@ -191,7 +188,7 @@ try {
   check('↓ moves to the next row', (await selectedRows(alice)).join() === F.ex2 && (await alice.evaluate(() => document.activeElement?.getAttribute('data-entry'))) === F.ex2);
   await alice.keyboard.press('Shift+ArrowDown');
   check('Shift+↓ extends the selection', (await selectedRows(alice)).join() === [F.ex2, F.ex3].join());
-  await alice.keyboard.press('ControlOrMeta+a');
+  await alice.keyboard.press('Control+a');
   check('Ctrl+A selects every row', (await selectedRows(alice)).length === 5);
   await alice.keyboard.press('Escape');
   await alice.waitForTimeout(100);
@@ -256,7 +253,7 @@ try {
   check('a curve is renamed, described, hidden, commented on and looked at', items.map((i) => i.id).join() === 'rename,properties,hide,hide-others,hide-all,comment,zoom', items.map((i) => i.id).join());
   await alice.keyboard.press('Escape');
   await alice.click(row(F.ex1));
-  await alice.click(row(F.ex2), { modifiers: ['ControlOrMeta'] });
+  await alice.click(row(F.ex2), { modifiers: ['Control'] });
   await menu(alice, F.ex2, { several: true });
   items = await menuItems(alice);
   check('with several rows selected the menu is for all of them', (await alice.textContent('.cad-parts-menu [data-menu-head]')) === '2 selected' && !items.some((i) => i.id === 'rename' || i.id === 'properties') && items.some((i) => i.label === 'Delete 2 items…'), items.map((i) => i.label).join(' | '));
@@ -353,7 +350,7 @@ try {
   await alice.waitForFunction((id) => window.JunctionPartStudio.doc.items.get('materials')?.assign?.[id] === 'aluminium', F.ex1, { timeout: 15000 });
   check('the part is of that material, in the document', (await st(alice)).materials.assign[F.ex1] === 'aluminium');
   await alice.click(row(F.ex2));
-  await alice.click(row(F.ex3), { modifiers: ['ControlOrMeta'] });
+  await alice.click(row(F.ex3), { modifiers: ['Control'] });
   await menu(alice, F.ex3, { several: true });
   await choose(alice, 'material');
   await alice.waitForSelector('[data-part-material]');
@@ -375,14 +372,9 @@ try {
   await alice.waitForSelector('.cad-parts-menu');
   items = await menuItems(alice);
   check('a heading\'s menu hides, shows and selects its section and shows the properties', ['Hide all parts', 'Select all parts', 'Show parts list properties', 'Fold parts'].every((l) => items.some((i) => i.label === l)), items.map((i) => i.label).join(' | '));
-  // a part's material is always at the end of its row, as the feature tree's rows say what they hold (ui/PartsList.tsx RowMeta)
-  const materialOf = (page) => page.$$eval(`${PANEL} [data-section=part] [data-entry]`, (els) => els.map((e) => e.querySelector('[data-row-material]')?.textContent || ''));
-  const before = await materialOf(alice);
-  check('each part\'s material is written at the end of its row', before.join() === 'Aluminium 6061,PETG,PETG', before.join(' | '));
-  check('… and its description only when the properties are shown', await alice.locator(`${PANEL} [data-entry] [data-row-props]`).count() === 0);
   await choose(alice, 'props');
-  const about = await alice.$$eval(`${PANEL} [data-section=part] [data-entry]`, (els) => els.map((e) => e.querySelector('[data-row-props]')?.textContent || ''));
-  check('"Show parts list properties" writes each part\'s description beside its name, its material still at the end', about.join('|') === 'Holds the motor||' && (await materialOf(alice)).join() === before.join(), about.join(' | '));
+  const about = await alice.$$eval(`${PANEL} [data-entry] [data-row-props]`, (els) => els.map((e) => e.textContent));
+  check('"Show parts list properties" writes each part\'s material and description beside its name', about[0] === 'Aluminium 6061 · Holds the motor' && about[1] === 'PETG', about.join(' | '));
   await shot(alice, 'properties-shown');
   await alice.click(`${PANEL} [data-section=part] [data-section-toggle]`, { button: 'right' });
   check('… and offers to hide them again', (await menuItems(alice)).some((i) => i.label === 'Hide parts list properties'));
@@ -525,7 +517,7 @@ try {
   await alice.waitForFunction(() => window.JunctionPartStudio && window.JunctionPartStudio.getState().loaded && window.JunctionPartStudio.getState().bodies.length === 3, null, { timeout: 120000 });
   await openPanel(alice, 'parts');
   list = await rows(alice);
-  check('after a reload the names, the properties and the choice to show them are there', list[0].name === 'Motor bracket' && list.find((r) => r.kind === 'curve').name === 'Spring path' && (await alice.$$eval(`${PANEL} [data-entry] [data-row-props]`, (els) => els.map((e) => e.textContent)))[0] === 'Holds the motor' && (await alice.$eval(`${PANEL} [data-entry="${F.ex1}"] [data-row-material]`, (e) => e.textContent)) === 'Aluminium 6061', list.map((r) => r.name).join());
+  check('after a reload the names, the properties and the choice to show them are there', list[0].name === 'Motor bracket' && list.find((r) => r.kind === 'curve').name === 'Spring path' && (await alice.$$eval(`${PANEL} [data-entry] [data-row-props]`, (els) => els.map((e) => e.textContent)))[0] === 'Aluminium 6061 · Holds the motor', list.map((r) => r.name).join());
   check('… and nothing is hidden or see-through: those were ways of looking', list.every((r) => r.visible) && (await alice.locator(`${PANEL} [data-through]`).count()) === 0);
 
   // ================================================================ a viewer

@@ -284,7 +284,9 @@ try {
   await page.click("[data-tool='Finish sketch']");
   await page.click('[data-tool=Hole]');
   await page.waitForSelector('.cad-dialog[data-feature=hole]');
-  await pickOption(page, '.cad-dialog k-select[data-param=standard]', 'M3');
+  // the ISO sizes are a long list: the drop-down with a filter box (ui/FilterList.tsx)
+  await page.click('.cad-dialog [data-filter-select][data-param=standard]');
+  await page.click('[data-list-option="M3"]');
   await page.click('.cad-dialog [data-param=fit] >> text=Tapped');
   await page.click('.cad-dialog [data-param=endType] >> text=Depth');
   await page.fill('.cad-dialog input[data-param=depth]', '10');

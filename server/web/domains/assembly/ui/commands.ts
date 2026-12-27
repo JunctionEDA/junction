@@ -11,8 +11,7 @@
 //   Bill of materials Interference Section view Measure Mass properties │ History │ More ▾     Search tools… S
 //
 // The same shapes as the part studio's (mechanical ui/commands.ts: Entry, Slot, Section), so both bars are drawn alike.
-import { menuItem, type Entry, type KeyCommand, type Section, type Slot } from "../../mechanical/api-ui";
-import type { DocMenu, DocMenuNode } from "../../../shared/docmenus";
+import type { Entry, KeyCommand, Section, Slot } from "../../mechanical/api-ui";
 import { TOOL_SECTIONS, type AssemblyToolDefinition, type ToolSection } from "../core/tool";
 import type { MateDefinition } from "../core/mate";
 import { RELATIONS, type RelationDefinition } from "../model/relations";
@@ -31,7 +30,7 @@ const SECTION_TITLES: { [s in ToolSection]: string } = { edit: "Edit", insert: "
 
 export function toolEntry(a: AssemblyEditor, t: AssemblyToolDefinition): Entry {
   return {
-    id: t.id, title: t.title, hint: t.hint, icon: t.icon, iconId: "asm:" + t.id, shortcut: FIXED_KEYS[t.id] || shortcutOf(t.id), keywords: t.keywords,
+    id: t.id, title: t.title, hint: t.hint, icon: t.icon, shortcut: FIXED_KEYS[t.id] || shortcutOf(t.id), keywords: t.keywords,
     on: t.active ? t.active(a) : false, why: t.disabled ? t.disabled(a) : null,
     run: () => { t.run(a); },
   };
@@ -132,50 +131,5 @@ export function markingEntries(a: AssemblyEditor, onInstance: boolean): (Entry |
   return [
     again ? { ...again, id: "@repeat", title: `Again: ${again.title}` } : by("m:fastened"),
     by("insert"), by("m:fastened"), by("m:revolute"), by("measure"), onInstance ? by("fix") : by("m:slider"), by("undo"), onInstance ? by("hide") : by("redo"),
-  ];
-}
-
-// ---------------------------------------------------------------- the frame's bars (mechanical ui/DESIGN.md §1)
-//
-//   top    Undo Redo │ Zoom to fit Hide │ Named position Render                       Search tools… S   (Accept Cancel)
-//   left   the panels and ways of looking a person opens and shuts: Bill of materials Interference Mass properties
-//          Measure Section view │ Animate Exploded view │ History
-//   right  Insert │ the mates │ Mate connector Group Fix │ Relations ▸ │ Pattern ▸
-export type BarId = "top" | "left" | "right";
-/** What the left bar holds, top to bottom (the panel rail of before). */
-export const LEFT_BAR = [["bom", "interference", "mass", "measure", "section"], ["animate", "explode"], ["history"]];
-
-export function barSections(a: AssemblyEditor, bar: BarId): Section[] {
-  const all = toolbarSections(a);
-  const left = new Set(LEFT_BAR.flat());
-  if (bar === "right") return all.filter((x) => ["insert", "mate", "connect", "relation", "pattern"].includes(x.id)).map((x) => ({ ...x, labelled: false }));
-  if (bar === "left") {
-    const slots = all.flatMap((x) => x.slots.map((sl) => ({ sl, group: x.group })));
-    return LEFT_BAR.map((ids, i) => ({ id: "left" + i, group: i === 0 ? "inspect" : i === 1 ? "view" : "file", title: i === 0 ? "Inspect" : i === 1 ? "Views" : "History", slots: ids.map((id) => slots.find((x) => x.sl.entries.some((e) => e.id === id))?.sl).filter((x): x is Slot => !!x).map((sl) => ({ ...sl, keep: 50 })) })).filter((x) => x.slots.length);
-  }
-  return all.filter((x) => ["edit", "more", "view", "inspect", "file"].includes(x.id))
-    .map((x) => ({ ...x, slots: x.slots.filter((sl) => !sl.entries.some((e) => left.has(e.id) || e.id === "keyboard-shortcuts")).map((sl) => ({ ...sl, keep: 50 })) }))
-    .filter((x) => x.slots.length);
-}
-
-// ---------------------------------------------------------------- the menus in the menu bar (shared/docmenus.ts)
-/** The assembly's menus, in KiCad's places and words, made from the same commands as the bars. */
-export function assemblyMenus(a: AssemblyEditor): DocMenu[] {
-  const secs = toolbarSections(a), all = allCommands(a);
-  const of = (id: string): Entry[] => secs.find((x) => x.id === id)?.slots.flatMap((sl) => sl.entries) || [];
-  // the ways of looking that stay on (Exploded view, Section view) show a check mark while they are
-  const it = (e: Entry): DocMenuNode => menuItem(e, { checkable: !!e.on && !e.id.startsWith("m:") });
-  const by = (id: string) => all.find((e) => e.id === id);
-  const own = (ids: string[]) => ids.map(by).filter((e): e is Entry => !!e).map((e) => menuItem(e));
-  const sub = (title: string, items: DocMenuNode[]): DocMenuNode => ({ kind: "sub", title, items });
-  return [
-    { title: "&File", items: of("file").map(it) },
-    { title: "&Edit", items: [...of("edit").map(it), "-", ...own(["delete", "suppress", "folder", "open-source"])] },
-    { title: "&View", items: [...of("more").filter((e) => e.id !== "keyboard-shortcuts").map(it), "-", ...of("view").map(it)] },
-    { title: "&Insert", items: [...of("insert").map(it), "-", sub("Mates", of("mate").map(it)), ...of("connect").map(it), "-", sub("Relations", of("relation").map(it)), sub("Pattern", of("pattern").map(it))] },
-    { title: "I&nspect", items: of("inspect").map(it) },
-    { title: "&Tools", items: own(["keys"]) },
-    { title: "P&references", items: own(["keys"]).map((n) => ({ ...n, id: "prefs:keys" })) },
-    { title: "&Help", items: [{ id: "help:shortcuts", label: "Keyboard shortcuts", key: "?", run: () => a.setUi({ help: true }) }, "-", { id: "help:docs", label: "Assemblies documentation", run: () => { window.open("/docs/mech/assemblies", "_blank", "noopener"); } }] },
   ];
 }

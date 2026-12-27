@@ -14,7 +14,8 @@ import { editorOf } from "../script/ui/editor-state";
 import { tipHandlers } from "../ui/Tip";
 import { useStudio } from "../ui/hooks";
 import { addFeatureRowSlot } from "../ui/slots";
-import { studioExtensions, type PartStudio } from "../ui/studio";
+import { type PartStudio } from "../ui/studio";
+import { studioExtensions } from "../ui/extensions";
 import { useSyncExternalStore } from "react";
 
 /** Bring a feature up to the project's version of its script: one undoable change. */

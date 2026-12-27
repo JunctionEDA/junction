@@ -179,9 +179,9 @@ try {
   check('every feature built', statuses.every((s) => s === 'ok'), statuses.join(','));
   await shot(page, '01-part');
   const viewTools = await toolTitles(page, 'view');
-  check('the toolbar has Measure and Section in the inspect group and the display modes and Perspective in the view group',
-    await page.isVisible('[data-group=inspect] [data-tool=Measure]') && await page.isVisible('[data-group=inspect] [data-tool=Section]') && viewTools.includes('Shaded') && viewTools.includes('Wireframe') && viewTools.includes('Perspective') && await page.isVisible('.cad-toolbar [data-menu=More]'), viewTools.join());
-  check('the right dock has the Appearance and Mass properties panels', await page.locator('.cad-dock [data-panel=appearance]').count() === 1 && await page.locator('.cad-dock [data-panel=mass-properties]').count() === 1);
+  check('the toolbar has Measure and Section in the inspect group and Display, Perspective in the view group, under More',
+    await page.isVisible('[data-group=inspect] [data-tool=Measure]') && await page.isVisible('[data-group=inspect] [data-tool=Section]') && viewTools.includes('Display') && viewTools.includes('Perspective') && await page.isVisible('.cad-toolbar [data-menu=More]'), viewTools.join());
+  check('the right dock has the Appearance and Mass properties panels', await page.isVisible('[data-panel=appearance]') && await page.isVisible('[data-panel=mass-properties]'));
   // both start folded (the dock has more panels than fit open at once): unfold them, as a person would
   await openPanel(page, 'appearance'); await openPanel(page, 'mass-properties');
 
@@ -315,7 +315,7 @@ try {
   // ---------------------------------------------------------------- mass properties
   await S(page, () => window.JunctionPartStudio.select([]));
   await pickOption(page, '[data-panel=mass-properties] k-select[aria-label="Material of Part 1"]', 'steel');
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-panel=mass-properties] [data-key=Mass]')].length > 0 || true);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-panel=mass-properties] tr[data-key=Mass]')].length > 0 || true);
   await page.waitForFunction(() => { const el = document.querySelector('[data-mass]'); return el && el.dataset.mass === 'ready' && el.textContent.includes('Give'); }, null, { timeout: 30000 });
   check('with one of two parts given a material, the total has no mass yet', true);
   // the material picker is the app's own drop-down, not the operating system's: its list is a .ksel-pop on <body>,
@@ -334,14 +334,14 @@ try {
   check('the list has every material, and marks "No material" as the current choice', pop.chosen === 'No material' && pop.labels.includes('Aluminium 6061 (2.7 g/cm³)') && pop.labels.includes('Steel (7.85 g/cm³)'), JSON.stringify(pop.labels));
   await page.click('.ksel-pop .ksel-opt:text-is("Aluminium 6061 (2.7 g/cm³)")');
   await page.waitForSelector('.ksel-pop', { state: 'detached', timeout: 5000 });
-  await page.waitForFunction(() => !!document.querySelector('[data-panel=mass-properties] [data-key=Mass]'), null, { timeout: 30000 });
+  await page.waitForFunction(() => !!document.querySelector('[data-panel=mass-properties] tr[data-key=Mass]'), null, { timeout: 30000 });
   check('picking "Aluminium 6061" in the list sets the material and the mass appears', await page.locator(picker).evaluate((el) => el.value) === 'aluminium');
   const doc1 = await S(page, () => { const d = window.JunctionPartStudio.doc; return JSON.parse(JSON.stringify(d.items.get('materials') || null)); });
   check('materials are stored in the document, library included', doc1 && doc1.assign.Plate === 'steel' && doc1.assign.Block === 'aluminium' && doc1.library.steel.density === 7.85, JSON.stringify(doc1 && doc1.assign));
   const volumes = await S(page, async () => { const st = window.JunctionPartStudio; const r = await st.kernel.call('mass-properties', { bodies: null, density: { Plate: 7.85, Block: 2.7 } }); return r; });
   const plateVol = 60 * 40 * 10 - Math.PI * 25 * 10 + 20 * 20 * 15 - Math.PI * 16 * 8;
   check('the plate\'s volume is exact', near(volumes.parts[0].volume, plateVol, 1e-9), `${volumes.parts[0].volume} vs ${plateVol}`);
-  const massText = await page.textContent('[data-panel=mass-properties] [data-key=Mass] > span:last-child');
+  const massText = await page.textContent('[data-panel=mass-properties] tr[data-key=Mass] td:last-child');
   const expectKg = plateVol * 7.85e-6 + 8000 * 2.7e-6;
   check('the panel shows the total mass from the materials', massText === `${Math.round(expectKg * 1e6) / 1e3} g`, `${massText} vs ${expectKg} kg`);
   await page.check('[data-panel=mass-properties] input[type=checkbox]');
@@ -351,16 +351,15 @@ try {
   // only the selected part
   await clickAt(page, await spot(page, 'face', 'Block', 'Block:end:ka'));
   await page.waitForFunction(() => document.querySelector('[data-panel=mass-properties] [data-mass-title]')?.textContent === 'Part 2', null, { timeout: 20000 });
-  const blockMass = await page.textContent('[data-panel=mass-properties] [data-key=Mass] > span:last-child');
+  const blockMass = await page.textContent('[data-panel=mass-properties] tr[data-key=Mass] td:last-child');
   check('with a part selected, its own mass', blockMass === `${8000 * 2.7e-3} g`, blockMass);
-  const izz = await page.$eval('[data-panel=mass-properties] [data-key=Izz] > span:last-child', (e) => e.textContent);
+  const izz = await page.$eval('[data-panel=mass-properties] tr[data-key=Izz] td:last-child', (e) => e.textContent);
   const blockIzz = (8000 * 2.7e-6 * (20 * 20 + 20 * 20)) / 12;
   check('and its moment of inertia about Z through its centre', izz === `${Math.round(blockIzz * 1000) / 1000} kg·mm²`, `${izz} vs ${blockIzz}`);
   await shot(page, '08-mass-properties');
   await page.uncheck('[data-panel=mass-properties] input[type=checkbox]');
 
   // ---------------------------------------------------------------- appearance
-  await openPanel(page, 'appearance');   // a tab of the same group as Mass properties, which is in front
   await page.fill('[data-panel=appearance] [data-body=Block] input[type=color]', '#3d7bd9');
   await page.waitForFunction(() => { const d = window.JunctionPartStudio.doc.items.get('appearance'); return d && d.bodies.Block && d.bodies.Block.color === '#3d7bd9'; }, null, { timeout: 10000 });
   check('a part\'s colour is stored in the document', true);
@@ -395,9 +394,8 @@ try {
   // perspective
   await page.focus('.cad-stage canvas');
   await tool(page, 'Perspective');   // P is the planes now, as in Onshape; the projection is under More and in the view cube's menu
-  // on the left toolbar (a toggle, pressed while on), or under More when the bar is short
-  const persp = await S(page, () => { const b = document.querySelector('.cad-toolbar [data-group]:not([data-overflowed]) button[data-tool=Perspective]'); return b ? b.getAttribute('aria-pressed') : null; });
-  check('Perspective switches to perspective and is shown pressed on the toolbar', (await S(page, () => window.JunctionPartStudio.viewport.projection)) === 'perspective' && persp === 'true', String(persp));
+  await page.click('.cad-toolbar [data-menu=More]');
+  check('Perspective, under More, switches to perspective and is shown checked there', (await S(page, () => window.JunctionPartStudio.viewport.projection)) === 'perspective' && (await page.getAttribute('.cad-tb-menu [data-tool=Perspective]', 'aria-checked')) === 'true');
   await page.keyboard.press('Escape');
   const persHit = await spot(page, 'face', 'Block', 'Block:end:ka');
   check('picking works in perspective', !!persHit);
@@ -427,8 +425,7 @@ try {
   await page.click('[data-panel=appearance] button:has-text("Save view")');
   await page.waitForSelector('[data-panel=appearance] [data-view="From above"]');
   await S(page, () => window.JunctionPartStudio.viewport.setView('iso', false));
-  // the row itself goes to the view (its only button is Delete)
-  await page.click('[data-panel=appearance] [data-view="From above"] span:text-is("From above")');
+  await page.click('[data-panel=appearance] [data-view="From above"] button >> nth=0');
   await page.waitForTimeout(400);
   const dir = await S(page, () => { const q = window.JunctionPartStudio.viewport.camera.quaternion; const V = window.JunctionPartStudio.viewport.target.constructor; const d = new V(0, 0, -1).applyQuaternion(q); return [d.x, d.y, d.z].map((v) => Math.round(v * 1000) / 1000); });
   check('a named view is stored in the document and brings the camera back', dir[2] === -1, dir.join(','));
@@ -487,7 +484,7 @@ try {
   await page.waitForSelector('.asm-interference [data-clearance]', { timeout: 60000 });
   const gap = Number(await page.getAttribute('.asm-interference [data-clearance]', 'data-clearance'));
   check('clearance: the block, moved to x −70 … −50, is 50 mm from the bracket', near(gap, 50, 1e-9), String(gap));
-  await page.click('[data-pane-close=interference]');
+  await page.click('[data-panel=interference] button[aria-label="Close Interference"]');
   // the bill of materials
   await page.click('.cad-toolbar [data-tool="Bill of materials"]');
   await page.waitForSelector('.asm-bom[data-state=done]', { timeout: 60000 });

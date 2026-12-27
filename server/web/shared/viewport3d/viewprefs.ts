@@ -5,12 +5,10 @@
 //   ground    the soft shadow under the model
 //   ao        the shading where surfaces meet, and the outline round the parts
 //   inertia   the view keeps turning for a moment after an orbit is let go
-//   backdrop  KiCad 3D viewer's gradient ("kicad", the default: the board looks as in its own 3D viewer) or the
-//             earlier paper gradient that follows the theme ("studio")
 export type ViewDisplayMode = "shaded-edges" | "shaded" | "hidden-line" | "wireframe" | "translucent";
-export interface ViewPrefs { mode: ViewDisplayMode; ground: boolean; ao: boolean; inertia: boolean; backdrop: "kicad" | "studio" }
+export interface ViewPrefs { mode: ViewDisplayMode; ground: boolean; ao: boolean; inertia: boolean }
 
-const DEFAULTS: ViewPrefs = { mode: "shaded-edges", ground: true, ao: true, inertia: false, backdrop: "kicad" };
+const DEFAULTS: ViewPrefs = { mode: "shaded-edges", ground: true, ao: true, inertia: false };
 const MODES: readonly string[] = ["shaded-edges", "shaded", "hidden-line", "wireframe", "translucent"];
 const KEY = "junction.cad.view";
 
@@ -18,7 +16,7 @@ function read(): ViewPrefs {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || "{}");
     if (!v || typeof v !== "object") return DEFAULTS;
-    return { mode: MODES.includes(v.mode) ? v.mode : DEFAULTS.mode, ground: v.ground !== false, ao: v.ao !== false, inertia: v.inertia === true, backdrop: v.backdrop === "studio" ? "studio" : "kicad" };
+    return { mode: MODES.includes(v.mode) ? v.mode : DEFAULTS.mode, ground: v.ground !== false, ao: v.ao !== false, inertia: v.inertia === true };
   } catch { return DEFAULTS; }
 }
 let prefs: ViewPrefs = read();

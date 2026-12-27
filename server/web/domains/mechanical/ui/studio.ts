@@ -115,14 +115,8 @@ function retyped(doc: ItemDoc, d: FeatureItem): ItemChange[] {
 /** A feature type's definition: one of features/, or one the page learnt while running (core/dynamic.ts: a project's custom features). */
 export const featureDef = (type: string): FeatureDefinition | undefined => FEATURES.find((f) => f.type === type) || dynamicDef(type);
 
-/**
- * Something that lives as long as a part studio is open and is not a tool, a panel or a feature: a link to
- * another document, a presence layer.  It is called with each studio as it opens and may return what to do when
- * the studio closes.  Register at module load (`studioExtensions.push(...)`) from a file the page bundle imports
- * (a panel, a tool).
- */
-export type StudioExtension = (studio: PartStudio) => (() => void) | void;
-export const studioExtensions: StudioExtension[] = [];
+export { studioExtensions, type StudioExtension } from "./extensions";
+import { studioExtensions } from "./extensions";
 
 export class PartStudio {
   readonly session: ItemDocSession;

@@ -13,7 +13,8 @@ import { cx } from "../../../shared/util";
 import { SELECT_KINDS, cleanFilter, filterLabel, removeSelectionSet, saveSelectionSet, selectionSets, toggleKind, unpackPicks, nextSetName, type PickLike, type SelectionSetItem } from "../document/selection-sets";
 import { pickKey, type Pick, type PickKind } from "../viewport/modelview";
 import { useStudio } from "./hooks";
-import { studioExtensions, type PartStudio } from "./studio";
+import { type PartStudio } from "./studio";
+import { studioExtensions } from "./extensions";
 import { tipHandlers } from "./Tip";
 
 export const selectionFilter = (studio: PartStudio): string[] | null => cleanFilter(studio.getState().ui?.selectionFilter);

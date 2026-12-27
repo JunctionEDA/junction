@@ -4,7 +4,7 @@ summary: Put a screw with its washers and nut into a hole and every hole like it
 section: mech
 order: 16
 new: true
-where: Fasten is in an assembly's Pattern menu. Board openings is in a part studio's Board menu. The manufacturing checks are Inspect > Manufacturing check in a part studio, and through the AI assistant.
+where: Fasten is in an assembly's Pattern menu. Board openings is in a part studio's Board menu. The manufacturing checks are the Manufacturing check button in a part studio, and through the AI assistant.
 keywords: [fasten, screw, bolt, nut, washer, fastener, stack, hole, hardware, m3, 3d print, overhang, support, bridge, cnc, milling, undercut, pocket, laser, sheet, manufacturability, dfm, board openings, connector, usb, cutout, switch, led, light pipe]
 ---
 ## Fasten
@@ -46,7 +46,7 @@ Through the assistant, the same step is one edit. Where the parts have no hole a
 
 ## Manufacturing checks
 
-Three checks say whether a part can be made. In a part studio, **Inspect > Manufacturing check** (also in the Inspect toolbar and Ctrl+K) opens the **Manufacturing check** panel; the assistant has the same checks.
+Three checks say whether a part can be made. In a part studio, **Manufacturing check** in the toolbar's inspect tools (also in the tool search, [[S]]) opens the **Manufacturing check** panel; the assistant has the same checks.
 
 | Check | What it reports |
 |---|---|

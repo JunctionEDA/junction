@@ -141,16 +141,15 @@ const bodies = [
 ];
 const datums = [{ featureId: "pl1", kind: "plane" }, { featureId: "hx1", kind: "curve" }];
 
-test("the sections: parts, surfaces, curves, composite parts and reference, each with its count", () => {
+test("the sections: parts, surfaces, curves and composite parts, each with its count", () => {
   const s = L.sectionsOf(bodies, datums, features, { ex2: "Lid", "curve:hx1": "Spring path" });
-  assert.deepEqual(s.map((x) => [x.kind, x.title, x.count]), [["part", "Parts", 2], ["surface", "Surfaces", 1], ["curve", "Curves", 1], ["composite", "Composite parts", 1], ["reference", "Reference", 1]]);
-  assert.deepEqual(s[0].entries.map((e) => [e.id, e.name, e.reference]), [["ex1", "Part 1", false], ["ex2", "Lid", false]], "a reference body is not among the parts");
-  assert.deepEqual(s[4].entries.map((e) => [e.id, e.kind, e.reference]), [["bd1", "part", true]], "… it has a section of its own, at the end");
+  assert.deepEqual(s.map((x) => [x.kind, x.title, x.count]), [["part", "Parts", 2], ["surface", "Surfaces", 1], ["curve", "Curves", 1], ["composite", "Composite parts", 1]]);
+  assert.deepEqual(s[0].entries.map((e) => [e.id, e.name, e.reference]), [["ex1", "Part 1", false], ["ex2", "Lid", false], ["bd1", "Board", true]], "a reference body is listed but not counted");
   assert.deepEqual(s[2].entries[0], { id: "curve:hx1", kind: "curve", name: "Spring path", body: null, featureId: "hx1", reference: false });
   assert.equal(s[3].entries[0].kind, "composite");
   assert.equal(L.sectionsOf(bodies, datums, features)[2].entries[0].name, "Helix 1", "a curve is called after its feature");
   assert.deepEqual(L.sectionsOf([], [{ featureId: "pl1", kind: "plane" }], features), [], "a plane is no entry, and an empty section is left out");
-  assert.deepEqual(L.entriesOf(s).map((e) => e.id), ["ex1", "ex2", "su1", "curve:hx1", "cp1", "bd1"]);
+  assert.deepEqual(L.entriesOf(s).map((e) => e.id), ["ex1", "ex2", "bd1", "su1", "curve:hx1", "cp1"]);
 });
 
 test("the model's selection marks the rows: a body by any of its geometry, a curve by itself", () => {

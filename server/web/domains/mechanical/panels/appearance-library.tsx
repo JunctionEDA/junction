@@ -9,9 +9,9 @@ import { cx } from "../../../shared/util";
 import { APPEARANCE_GROUPS, appearanceOf, appearanceOfBody, applyAppearance, findAppearances, type Appearance, type AppearanceTarget } from "../document/materials-library";
 import { useStudio } from "../ui/hooks";
 import { usePanelOpen } from "../ui/panels";
-import { studioExtensions, type PartStudio } from "../ui/studio";
+import { type PartStudio } from "../ui/studio";
+import { studioExtensions } from "../ui/extensions";
 import { tipHandlers } from "../ui/Tip";
-import { EmptyLine, PaneBody, PropGroup } from "./_grid";
 
 const MIME = "application/x-junction-appearance";
 
@@ -56,27 +56,28 @@ function Library({ studio }: { studio: PartStudio }) {
   const found = findAppearances(q), targets = selectedTargets(studio);
   const one = targets.length === 1 && targets[0].kind === "body" ? appearanceOfBody(studio.doc, targets[0].body) : undefined;
   return (
-    <PaneBody className="cad-appearance-library" attrs={{ "data-appearance-count": found.length }}>
-      <div className="px-1 py-1 bg-bench border-b border-line"><input type="search" className="input h-6 text-sm w-full" placeholder="Find an appearance…" aria-label="Find an appearance" value={q} data-appearance-search onChange={(ev) => setQ(ev.target.value)} /></div>
+    <div className="cad-appearance-library flex flex-col gap-1.5 p-2 text-sm" data-appearance-count={found.length}>
+      <input type="text" className="input h-6 text-xs w-full" placeholder="Find an appearance…" aria-label="Find an appearance" value={q} data-appearance-search onChange={(ev) => setQ(ev.target.value)} />
       {APPEARANCE_GROUPS.map((g) => {
         const items = found.filter((x) => x.group === g);
         if (!items.length) return null;
         return (
-          <PropGroup key={g} id={`appearance-library-${g}`} title={g} right={<span className="mono text-xs text-ink-3">{items.length}</span>} attrs={{ "aria-label": g }}>
-            <div className="grid grid-cols-[repeat(auto-fill,28px)] gap-1.5 px-2 py-1.5">
+          <section key={g} aria-label={g}>
+            <h4 className="m-0 mb-1 text-2xs uppercase tracking-wide text-ink-3 mono font-normal">{g}</h4>
+            <div className="grid grid-cols-6 gap-1.5">
               {items.map((x) => (
-                <button key={x.id} type="button" draggable={canEdit} className={cx("appearance-none m-0 p-0 w-7 h-7 rounded-full border cursor-grab active:cursor-grabbing", one?.id === x.id ? "border-accent outline outline-2 outline-offset-1 outline-accent" : "border-line-2 hover:border-ink")} style={{ background: ball(x), opacity: x.opacity !== undefined ? 0.55 + x.opacity * 0.45 : 1 }} aria-label={x.name} aria-pressed={one?.id === x.id} data-appearance={x.id}
+                <button key={x.id} type="button" draggable={canEdit} className={cx("appearance-none m-0 p-0 w-7 h-7 rounded-full border cursor-grab active:cursor-grabbing", one?.id === x.id ? "border-[var(--mark)] outline outline-2 outline-[var(--mark)]" : "border-line-2 hover:border-ink")} style={{ background: ball(x), opacity: x.opacity !== undefined ? 0.55 + x.opacity * 0.45 : 1 }} aria-label={x.name} aria-pressed={one?.id === x.id} data-appearance={x.id}
                   {...tipHandlers({ title: x.name, hint: `${x.metalness > 0.5 ? "Metal" : "Not a metal"}, roughness ${x.roughness}${x.opacity !== undefined ? ", see-through" : ""}. Drag it onto a part (Shift: onto one face), or click to put it on what is selected.` })}
                   onDragStart={(ev) => { ev.dataTransfer.setData(MIME, x.id); ev.dataTransfer.setData("text/plain", x.name); ev.dataTransfer.effectAllowed = "copy"; }}
                   onClick={() => { if (putAppearance(studio, targets, x.id)) studio.setUi({ appearanceTick: Date.now() }); }} />
               ))}
             </div>
-          </PropGroup>
+          </section>
         );
       })}
-      {!found.length ? <EmptyLine>Nothing is called that. <button type="button" className="btn sm ml-1" onClick={() => setQ("")}>Show all</button></EmptyLine> : null}
-      <p className="m-0 px-2 py-1 text-xs text-ink-3 border-t border-line" data-appearance-hint>{selection.length && targets.length ? `Click one to put it on ${targets.every((t) => t.kind === "body") ? (targets.length === 1 ? "the selected part" : `the ${targets.length} selected parts`) : "the selected faces"}.` : "Drag one onto a part. Hold Shift to dress one face only."}</p>
-    </PaneBody>
+      {!found.length ? <p className="note m-0">Nothing is called that.</p> : null}
+      <p className="note m-0 text-xs" data-appearance-hint>{selection.length && targets.length ? `Click one to put it on ${targets.every((t) => t.kind === "body") ? (targets.length === 1 ? "the selected part" : `the ${targets.length} selected parts`) : "the selected faces"}.` : "Drag one onto a part. Hold Shift to dress one face only."}</p>
+    </div>
   );
 }
 

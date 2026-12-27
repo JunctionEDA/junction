@@ -101,9 +101,9 @@ function CutList({ studio }: { studio: PartStudio }) {
       .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
   }, [studio, bodies, open, units]);
-  if (error) return <EmptyLine>{error}</EmptyLine>;
-  if (!tables) return <EmptyLine>Listing…</EmptyLine>;
-  if (!tables.length) return <EmptyLine>No frame members yet. Make one with Frame.</EmptyLine>;
+  if (error) return <p className="note m-0 p-2 text-xs">{error}</p>;
+  if (!tables) return <p className="note m-0 p-2 text-xs">Listing…</p>;
+  if (!tables.length) return <p className="note m-0 p-2 text-xs">No frame members yet. Make one with Frame.</p>;
   return (
     <div className="flex flex-col text-sm" data-cut-lists={tables.length}>
       {tables.map((t) => (

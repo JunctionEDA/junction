@@ -26,7 +26,6 @@ import type { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import type { Viewport3D } from "../../../shared/viewport3d/viewport3d";
-import { backdropKind } from "../../../shared/viewport3d/look";
 import { DEFAULT_PLANES, type DefaultPlaneId, type Frame, type Vec3 } from "../core/geometry";
 
 /** The ids of the default geometry, as the feature list and the hidden set know them. */
@@ -62,12 +61,8 @@ const ORIGIN_PX = 13, HANDLE_PX = 11;
  */
 const LABEL_LAY: Record<DefaultPlaneId, { run: 1 | -1; low: boolean; end: boolean }> = { top: { run: 1, low: true, end: false }, front: { run: 1, low: false, end: false }, right: { run: 1, low: false, end: true } };
 
-/**
- * The planes' colours: on KiCad's backdrop (the default, the same in both themes: a deeper blue, so the planes read
- * on its pale lavender top and its slate bottom), and on the studio backdrop for a light and a dark theme.
- */
+/** The planes' colours for a light and a dark theme. */
 const PALETTE = {
-  kicad: { fill: "#3d5a99", fillOpacity: 0.1, line: "#4d679e", label: "#1f3a78", hover: "#ffb43a", origin: "#111113", handle: "#ffb43a" },
   light: { fill: "#91a9d0", fillOpacity: 0.12, line: "#a9bcdc", label: "#3a5fb0", hover: "#f0b97a", origin: "#1b1d21", handle: "#f0a04b" },
   dark: { fill: "#7d9ad0", fillOpacity: 0.1, line: "#5d77a6", label: "#93b3ee", hover: "#e9a25e", origin: "#e8eaee", handle: "#f0a04b" },
 };
@@ -185,11 +180,11 @@ export class PlaneLayer {
   }
 
   /**
-   * The theme's colours.  The planes keep a blue of their own whatever the theme's accent: `dark` picks the
+   * The theme's colours.  The planes keep Onshape's pale blue whatever the theme's accent: `dark` picks the
    * set made for a dark background; `select` is what is selected.
    */
   setColors(c: { dark: boolean; select: THREE.Color }): void {
-    const p = backdropKind() === "kicad" ? PALETTE.kicad : c.dark ? PALETTE.dark : PALETTE.light;
+    const p = c.dark ? PALETTE.dark : PALETTE.light;
     this.colors.line.set(p.line); this.colors.label.set(p.label); this.colors.strong.copy(c.select); this.colors.hover.set(p.hover);
     this.fillOpacity = p.fillOpacity;
     for (const pl of this.planes) { pl.fill.color.set(p.fill); pl.fill.opacity = p.fillOpacity; }

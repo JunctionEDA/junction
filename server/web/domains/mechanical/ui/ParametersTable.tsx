@@ -102,12 +102,12 @@ export function ParametersTable({ studio }: { studio: PartStudio }) {
     <Sheet title="Parameters" name="parameters" wide onClose={close} attrs={{ "data-rows": String(rows.length), "data-shown": String(shown.length) }}
       actions={<button type="button" className="btn sm" disabled={!canEdit} data-param-add onClick={addVar}>Add variable</button>}>
       <div className="flex flex-none items-center gap-2 px-3 py-2 border-b border-line">
-        <input type="text" className="input h-6 min-h-0 py-0 px-1.5 text-sm flex-1 min-w-0" placeholder="Find a parameter, an expression or a comment…" aria-label="Find a parameter" value={q} data-param-search onChange={(ev) => setQ(ev.target.value)} />
+        <input type="text" className="flex-1 min-w-0" placeholder="Find a parameter, an expression or a comment…" aria-label="Find a parameter" value={q} data-param-search onChange={(ev) => setQ(ev.target.value)} />
         <button type="button" className={cx("btn sm", starred && "on")} aria-pressed={starred} data-param-starred title="Only the starred rows" onClick={() => setStarred(!starred)}>{STAR} Starred</button>
         <span className="text-xs text-ink-3 whitespace-nowrap" data-param-counts={`${counts.v} ${counts.f} ${counts.d}`}>{counts.v} variable{counts.v === 1 ? "" : "s"} · {counts.f} feature value{counts.f === 1 ? "" : "s"} · {counts.d} sketch dimension{counts.d === 1 ? "" : "s"}</span>
       </div>
       <div className="overflow-y-auto min-h-40" role="table" aria-label="Parameters">
-        <div className="sticky top-0 z-[1] flex items-center gap-2 px-3 h-7 border-b border-line bg-bench text-sm font-semibold text-ink-2" role="row">
+        <div className="sticky top-0 z-[1] flex items-center gap-2 px-3 h-7 border-b border-line bg-bench text-2xs uppercase tracking-wide text-ink-3 mono" role="row">
           <span className="w-5" /><span className="w-44">Parameter</span><span className="flex-[2] min-w-0">Expression</span><span className="w-28 text-right">Value</span><span className="flex-[2] min-w-0 pl-1.5">Comment</span><span className="w-6" />
         </div>
         {groups.length ? groups.map((g) => (

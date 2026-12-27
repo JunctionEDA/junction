@@ -13,10 +13,7 @@ import { listView, mateDef, type AssemblyEditor } from "./assembly";
 import { askEditPattern, askRelation } from "./forms";
 import { NameField } from "./InstanceList";
 import { getPrefs, setPrefs, usePref } from "./keys";
-import { Caption, ContextMenu, ICONS, useAssembly, type MenuState } from "./parts";
-import { TreeExpander } from "../../../shared/components/Icon";
-import { CadIcon } from "../../mechanical/ui/CadIcon";
-import { EmptyLine, RowIcon } from "../../mechanical/ui/featurelist/tree";
+import { Caption, ContextMenu, Glyph, ICONS, useAssembly, type MenuState } from "./parts";
 
 const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
 
@@ -34,7 +31,7 @@ function Fold({ id, title, count, right, children, grow }: { id: string; title: 
     <section className={cx("flex flex-col min-h-0 border-b border-line last:border-b-0", folded ? "flex-none" : grow ? "flex-[1_1_0]" : "flex-[0_1_auto] max-h-[30%]")} data-panel={id} data-folded={folded || undefined}>
       <Caption right={right}>
         <button type="button" className="appearance-none bg-transparent border-0 p-0 m-0 text-inherit [font:inherit] flex items-center gap-1 cursor-pointer" aria-expanded={!folded} onClick={() => setPrefs({ folded: { ...getPrefs().folded, [id]: !folded } })}>
-          <TreeExpander open={!folded} />{title} <span className="font-normal text-ink-3" data-count>({count})</span>
+          <span className={cx("flex transition-transform", !folded && "rotate-90")}><Glyph svg={ICONS.chevron} size={12} /></span>{title} <span className="font-normal text-ink-3" data-count>({count})</span>
         </button>
       </Caption>
       {folded ? null : children}
@@ -42,9 +39,7 @@ function Fold({ id, title, count, right, children, grow }: { id: string; title: 
   );
 }
 
-// a tree row (mechanical/ui/featurelist/tree.tsx treeRow): 22px, 12px text, the icon, the name, then muted mono
-const ROW = "group relative flex items-center gap-1 h-[22px] pl-[20px] pr-1 text-sm leading-none whitespace-nowrap cursor-default select-none";
-const META = "flex-none pl-1 mono text-xs text-ink-3";
+const ROW = "flex items-center gap-1.5 h-6.5 px-2 cursor-default";
 
 export function MateList({ assembly }: { assembly: AssemblyEditor }) {
   // while an earlier version is on screen, its lists (assembly.ts listView)
@@ -54,7 +49,7 @@ export function MateList({ assembly }: { assembly: AssemblyEditor }) {
   const ro = !s.canEdit;
   const troubled = (info: MateInfo | undefined) => !!info && (info.state === "conflict" || info.state === "error");
   const bad = s.mates.filter((m) => troubled(s.mateInfo[m.id])).length + s.relations.filter((r) => troubled(s.relationInfo[r.id])).length;
-  const name = (id: string, text: string, strike = false) => (s.renaming === id ? <NameField name={text} done={(n) => (n === null ? assembly.startRename(null) : assembly.rename(id, n))} /> : <span className={cx("flex-1 min-w-0 truncate pl-0.5", strike && "line-through")}>{text}</span>);
+  const name = (id: string, text: string, strike = false) => (s.renaming === id ? <NameField name={text} done={(n) => (n === null ? assembly.startRename(null) : assembly.rename(id, n))} /> : <span className={cx("flex-1 truncate", strike && "line-through")}>{text}</span>);
   const rename = (id: string) => () => { if (!ro) assembly.startRename(id); };
   const at = (ev: React.MouseEvent) => ({ x: ev.clientX, y: ev.clientY });
   const openMenu = (m: MateItem, ev: React.MouseEvent) => {
@@ -76,18 +71,18 @@ export function MateList({ assembly }: { assembly: AssemblyEditor }) {
   return (
     <>
       <Fold id="mates" title="Mate features" count={count} grow right={bad ? <span className="font-normal text-err text-xs" data-conflicts>{bad} with a problem</span> : null}>
-        <div className="flex-1 min-h-0 overflow-y-auto bg-paper py-0.5 text-sm outline-none" role="listbox" tabIndex={0} aria-label="Mate features" onClick={(ev) => { if (ev.target === ev.currentTarget) assembly.select(null); }}>
+        <div className="flex-1 min-h-0 overflow-y-auto bg-paper py-1 text-sm outline-none" role="listbox" tabIndex={0} aria-label="Mate features" onClick={(ev) => { if (ev.target === ev.currentTarget) assembly.select(null); }}>
           {s.mates.map((m) => {
             const def = mateDef(m.mateType), info = s.mateInfo[m.id], st = info?.state, problem = troubled(info);
             return (
               <div key={m.id} role="option" aria-selected={selected.has(m.id)} data-mate={m.name} data-state={st} title={info?.message || def?.title || m.mateType}
                 className={cx(ROW, selected.has(m.id) ? "bg-sel" : "hover:bg-sel-soft", (m.suppressed || st === "inactive") && "text-ink-3", problem && "text-err")}
                 onClick={(ev) => assembly.select(m.id, { toggle: ev.ctrlKey || ev.metaKey })} onDoubleClick={() => assembly.editMate(m.id)} onContextMenu={(ev) => openMenu(m, ev)}>
-                {problem ? <span className="flex-none inline-flex"><CadIcon id="ui:error" size={16} /></span> : <RowIcon id={`m:${m.mateType}`} fallback={def?.icon} dim={m.suppressed || st === "inactive"} />}
+                <Glyph svg={def?.icon} size={15} />
                 {name(m.id, m.name, !!m.suppressed)}
-                <span className={META} data-value>{valueText(m, info)}</span>
-                {problem ? <span className={cx(META, "text-err")} data-problem>{st === "conflict" ? "conflict" : "error"}</span> : null}
-                {st === "unknown-type" || st === "inactive" || st === "pending" ? <span className={META}>{st === "pending" ? "…" : st === "inactive" ? "off" : "?"}</span> : null}
+                <span className="flex-none text-xs font-mono text-ink-3" data-value>{valueText(m, info)}</span>
+                {problem ? <span className="flex-none text-xs font-semibold" data-problem>{st === "conflict" ? "conflict" : "!"}</span> : null}
+                {st === "unknown-type" || st === "inactive" || st === "pending" ? <span className="flex-none text-xs text-ink-3">{st === "pending" ? "…" : st === "inactive" ? "off" : "?"}</span> : null}
               </div>
             );
           })}
@@ -103,10 +98,10 @@ export function MateList({ assembly }: { assembly: AssemblyEditor }) {
                   { label: r.suppressed ? "Unsuppress" : "Suppress", run: () => assembly.setMateSuppressed([r.id], !r.suppressed), disabled: ro },
                   { label: "Delete", run: () => assembly.remove([r.id]), danger: true, disabled: ro, rule: true },
                 ] }); }}>
-                {problem ? <span className="flex-none inline-flex"><CadIcon id="ui:error" size={16} /></span> : <RowIcon id={`r:${r.relationType}`} fallback={def?.icon} dim={r.suppressed || st === "inactive"} />}
+                <Glyph svg={def?.icon} size={15} />
                 {name(r.id, r.name, !!r.suppressed)}
-                <span className={cx(META, "truncate max-w-[50%]")} data-value>{def ? def.describe(r.params || {}) : ""}</span>
-                {problem ? <span className={cx(META, "text-err")} data-problem>{st === "conflict" ? "conflict" : "error"}</span> : null}
+                <span className="flex-none text-xs text-ink-3 truncate max-w-[50%]" data-value>{def ? def.describe(r.params || {}) : ""}</span>
+                {problem ? <span className="flex-none text-xs font-semibold" data-problem>{st === "conflict" ? "conflict" : "!"}</span> : null}
               </div>
             );
           })}
@@ -119,9 +114,9 @@ export function MateList({ assembly }: { assembly: AssemblyEditor }) {
                 { label: g.suppressed ? "Unsuppress" : "Suppress", run: () => assembly.setMateSuppressed([g.id], !g.suppressed), disabled: ro },
                 { label: "Ungroup", run: () => assembly.remove([g.id]), danger: true, disabled: ro, rule: true },
               ] }); }}>
-              <RowIcon id="asm:group" fallback={ICONS.rigid} dim={g.suppressed} />
+              <Glyph svg={ICONS.rigid} size={15} />
               {name(g.id, g.name, !!g.suppressed)}
-              <span className={META}>{g.instances.filter((id) => s.instances.some((i) => i.id === id)).length} instances</span>
+              <span className="flex-none text-xs text-ink-3">{g.instances.filter((id) => s.instances.some((i) => i.id === id)).length} instances</span>
             </div>
           ))}
           {s.patterns.map((p) => (
@@ -133,9 +128,9 @@ export function MateList({ assembly }: { assembly: AssemblyEditor }) {
                 { label: "Dissolve", run: () => assembly.dissolvePattern(p.id), disabled: ro },
                 { label: "Delete", run: () => assembly.remove([p.id]), danger: true, disabled: ro, rule: true },
               ] }); }}>
-              <RowIcon id={p.patternType === "linear" ? "asm:pattern-linear" : "asm:pattern-circular"} fallback={ICONS.pattern} dim={p.suppressed} />
+              <Glyph svg={ICONS.pattern} size={15} />
               {name(p.id, p.name, !!p.suppressed)}
-              <span className={META}>{p.patternType === "linear" ? `${p.count} × ${round(p.spacing || 0, 2)} mm` : `${p.count} × ${round(p.angle || 0, 2)}°`}</span>
+              <span className="flex-none text-xs text-ink-3">{p.patternType === "linear" ? `${p.count} × ${round(p.spacing || 0, 2)} mm` : `${p.count} × ${round(p.angle || 0, 2)}°`}</span>
             </div>
           ))}
           {s.connectors.map((c) => {
@@ -149,23 +144,23 @@ export function MateList({ assembly }: { assembly: AssemblyEditor }) {
                   { label: "Rename", disabled: ro, run: () => assembly.startRename(c.id) },
                   { label: "Delete", danger: true, disabled: ro, run: () => assembly.remove([c.id]), rule: true },
                 ] }); }}>
-                <RowIcon id="asm:connector" fallback={ICONS.connector} />
+                <Glyph svg={ICONS.connector} size={15} />
                 {name(c.id, c.name)}
-                <span className={cx(META, "truncate max-w-[45%]")}>{owner ? owner.name : "?"}</span>
+                <span className="flex-none text-xs text-ink-3 truncate max-w-[45%]">{owner ? owner.name : "?"}</span>
               </div>
             );
           })}
-          {s.loaded && !count ? <EmptyLine>No mates yet. Choose a mate in the toolbar, then click a connector on each of two instances.</EmptyLine> : null}
+          {s.loaded && !count ? <p className="note px-2 m-0">No mates yet. Choose a mate in the toolbar, then click a connector on each of two instances.</p> : null}
         </div>
       </Fold>
       {s.positions.length ? (
         <Fold id="positions" title="Named positions" count={s.positions.length}>
-          <div className="min-h-0 overflow-y-auto bg-paper py-0.5 text-sm" role="listbox" aria-label="Named positions">
+          <div className="min-h-0 overflow-y-auto bg-paper py-1 text-sm" role="listbox" aria-label="Named positions">
             {s.positions.map((p) => (
               <div key={p.id} role="option" aria-selected={selected.has(p.id)} data-position={p.name} className={cx(ROW, selected.has(p.id) ? "bg-sel" : "hover:bg-sel-soft")}
                 title={ro ? "Going to a position moves the parts for everyone: it needs edit access" : "Click to move the instances to this position"} onClick={() => assembly.applyPosition(p.id)} onDoubleClick={ro ? undefined : rename(p.id)}
                 onContextMenu={(ev) => { ev.preventDefault(); setMenu({ ...at(ev), items: [{ label: "Go to this position", run: () => assembly.applyPosition(p.id), disabled: ro }, { label: "Rename", run: () => assembly.startRename(p.id), disabled: ro }, { label: "Delete", run: () => assembly.remove([p.id]), danger: true, disabled: ro, rule: true }] }); }}>
-                <RowIcon id="asm:position" fallback={ICONS.bookmark} />
+                <Glyph svg={ICONS.bookmark} size={14} />
                 {name(p.id, p.name)}
               </div>
             ))}
@@ -174,14 +169,14 @@ export function MateList({ assembly }: { assembly: AssemblyEditor }) {
       ) : null}
       {s.explodes.length ? (
         <Fold id="explodes" title="Exploded views" count={s.explodes.length}>
-          <div className="min-h-0 overflow-y-auto bg-paper py-0.5 text-sm" role="listbox" aria-label="Exploded views">
+          <div className="min-h-0 overflow-y-auto bg-paper py-1 text-sm" role="listbox" aria-label="Exploded views">
             {s.explodes.map((e) => (
               <div key={e.id} role="option" aria-selected={s.explodeView === e.id} data-explode-row={e.name} className={cx(ROW, s.explodeView === e.id ? "bg-sel" : "hover:bg-sel-soft")}
                 title="Click to show this exploded view; again to put the assembly back together" onClick={() => (s.explodeView === e.id ? assembly.setExploding(false) : assembly.openExplode(e.id))} onDoubleClick={rename(e.id)}
                 onContextMenu={(ev) => { ev.preventDefault(); setMenu({ ...at(ev), items: [{ label: "Show", run: () => assembly.openExplode(e.id) }, { label: "Rename", run: () => assembly.startRename(e.id), disabled: ro }, { label: "Delete", run: () => assembly.remove([e.id]), danger: true, disabled: ro, rule: true }] }); }}>
-                <RowIcon id="asm:explode" fallback={ICONS.explode} />
+                <Glyph svg={ICONS.explode} size={14} />
                 {name(e.id, e.name)}
-                <span className={META}>{Object.keys(e.offsets).length} moved</span>
+                <span className="flex-none text-xs text-ink-3">{Object.keys(e.offsets).length} moved</span>
               </div>
             ))}
           </div>

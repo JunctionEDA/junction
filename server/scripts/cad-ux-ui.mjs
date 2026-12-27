@@ -144,37 +144,53 @@ try {
 
   // ================================================================ 2. the toolbar follows the mode
   check('modelling: the feature tools, no sketch tools', (await toolbarMode(page)) === 'model' && (await toolTitles(page)).includes('Extrude') && !(await toolTitles(page)).includes('Line'));
-  // KiCad's three toolbars, as in the board editor: top = file, undo, views, inspect and the tool search; left =
-  // display options; right = the modelling tools, in the order an Onshape user's hands know, most used first
-  const bars = () => S(page, () => Object.fromEntries(['top', 'left', 'right'].map((b) => {
-    const t = document.querySelector(`.cad-toolbar[data-bar=${b}]`);
-    if (!t) return [b, null];
-    const on = Array.from(t.querySelectorAll('[data-group]:not([data-overflowed]):not([data-group=more]) [data-tool]:not([data-variant]), [data-group]:not([data-overflowed]):not([data-group=more]) [data-menu]')).flatMap((e) => (e.getAttribute('data-items') || e.getAttribute('data-tool')).split('|'));
-    const more = Array.from(t.querySelectorAll('[data-group=more] [data-menu]')).flatMap((e) => (e.getAttribute('data-items') || '').split('|')).filter(Boolean);
-    return [b, { on, more, all: on.concat(more), fits: t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 1 }];
-  })));
-  const inOrder = ['Sketch', 'Extrude', 'Revolve', 'Sweep', 'Loft', 'Fillet', 'Chamfer', 'Shell', 'Hole', 'Draft', 'Boolean', 'Split', 'Transform', 'Linear pattern', 'Mirror'];
-  const MOST_USED = ['Sketch', 'Extrude', 'Revolve', 'Sweep', 'Loft', 'Fillet', 'Chamfer', 'Shell', 'Hole', 'Boolean', 'Linear pattern', 'Mirror'];
-  const REACH = [...inOrder, 'Circular pattern', 'Plane', 'Axis', 'Helix', 'Delete body', 'Board'];
-  const b0 = await bars();
-  check('KiCad\'s three toolbars: views and inspect on top, display options on the left, the modelling tools on the right', !!b0.top && !!b0.left && !!b0.right
-    && ['Undo', 'Redo', 'Zoom to fit', 'Measure', 'Section'].every((t) => b0.top.all.includes(t)) && ['Shaded', 'Wireframe', 'Perspective'].every((t) => b0.left.all.includes(t)) && await page.isVisible('.cad-toolbar[data-bar=top] [data-tool-search]'), JSON.stringify({ top: b0.top?.all, left: b0.left?.all }));
-  check('the right toolbar: sketch, then what makes solids, what changes them, what combines, patterns', inOrder.every((t) => b0.right.all.includes(t)) && inOrder.every((t, i) => i === 0 || b0.right.all.indexOf(inOrder[i - 1]) < b0.right.all.indexOf(t)), b0.right.all.join(' '));
-  check('… a tool with variants is one button with KiCad\'s corner triangle', await page.locator('.cad-toolbar[data-bar=right] [data-split], .cad-toolbar[data-bar=right] [data-menu]').count() >= 3);
-  for (const [width, height] of [[1500, 900], [1920, 1080], [1100, 700]]) {
-    await page.setViewportSize({ width, height });
+  // the order an Onshape user's hands know, most used first; a family is one button and a caret
+  const modelBar = await toolTitles(page, '', true);
+  const inOrder = ['Undo', 'Redo', 'Sketch', 'Extrude', 'Revolve', 'Sweep', 'Loft', 'Fillet', 'Chamfer', 'Draft', 'Shell', 'Hole', 'Boolean', 'Split', 'Transform', 'Linear pattern', 'Mirror', 'Plane', 'Measure'];
+  check('the part studio toolbar: sketch, then what makes solids, what changes them, what combines, patterns, planes', inOrder.every((t) => modelBar.includes(t)) && inOrder.every((t, i) => i === 0 || modelBar.indexOf(inOrder[i - 1]) < modelBar.indexOf(t)), modelBar.join(' '));
+  check('… a tool with variants is one button and a caret', await page.locator('.cad-toolbar [data-split]').count() >= 3 && await page.locator('.cad-toolbar [data-split] [data-menu=Pattern]').count() === 1 && (await page.getAttribute('.cad-toolbar [data-menu=Reference]', 'data-items')) === 'Plane|Axis|Point|Helix');
+  const wide = await barFit();
+  check('… what is used less is under More, and the tool search is at the right end', !wide.scrolls && wide.inside && wide.search && ['Display', 'Planes', 'Perspective', 'Import', 'Export', 'Comment', 'Delete'].every((t) => wide.more.includes(t)) && modelBar.includes('History'), JSON.stringify(wide));
+  // at the widths most screens have, the tools a part is mostly made with keep their buttons, and each specialist
+  // section (direct editing, surfacing, curves, frames, sheet metal) is one button and a caret, as Onshape groups them
+  const MOST_USED = ['Sketch', 'Extrude', 'Revolve', 'Sweep', 'Loft', 'Fillet', 'Chamfer', 'Shell', 'Hole', 'Boolean', 'Linear pattern', 'Mirror', 'Plane', 'Measure', 'Section', 'History'];
+  const GROUPS = { 'Direct edit': ['Modify fillet', 'Delete face', 'Move face', 'Replace face'], Surface: ['Offset surface', 'Boundary surface', 'Fill', 'Move boundary', 'Ruled surface', 'Mutual trim', 'Constrained surface'], Curve: ['Fit spline', 'Projected curve'], Frames: ['Frame', 'Trim', 'Gusset', 'End cap', 'Cut list'], 'Sheet metal': ['Sheet metal model', 'Flange', 'Hem', 'Tab', 'Bend', 'Form', 'Make joint', 'Modify joint', 'Rip', 'Corner', 'Bend relief', 'Corner break', 'Finish sheet metal', 'Flat pattern'] };
+  const layoutAt = async (width) => {
+    await page.setViewportSize({ width, height: 900 });
     await page.waitForTimeout(300);
-    const l = await bars();
-    check(`at ${width}×${height} no toolbar scrolls, the most used tools have buttons and the rest is under the overflow chevron`, ['top', 'left', 'right'].every((b) => l[b].fits) && (height < 800 ? MOST_USED.slice(0, 10) : MOST_USED).every((t) => l.right.on.includes(t)) && REACH.every((t) => l.right.all.includes(t)),
-      `missing ${(height < 800 ? MOST_USED.slice(0, 10) : MOST_USED).filter((t) => !l.right.on.includes(t)).join(', ')}; unreachable ${REACH.filter((t) => !l.right.all.includes(t)).join(', ')}`);
+    return S(page, () => ({
+      bar: Array.from(document.querySelectorAll('.cad-toolbar [data-group]:not([data-group=more]) [data-tool]:not([data-variant]), .cad-toolbar [data-group]:not([data-group=more]) [data-menu]')).flatMap((b) => (b.getAttribute('data-items') || b.getAttribute('data-tool')).split('|')),
+      carets: Object.fromEntries(Array.from(document.querySelectorAll('.cad-toolbar [data-group]:not([data-group=more]) [data-menu]')).map((m) => [m.getAttribute('data-menu'), (m.getAttribute('data-items') || '').split('|')])),
+      singles: Array.from(document.querySelectorAll('.cad-toolbar [data-group]:not([data-group=more]) [data-tool]:not([data-variant])')).map((b) => b.getAttribute('data-tool')),
+      fit: (() => { const t = document.querySelector('.cad-toolbar'); return t.scrollWidth <= t.clientWidth + 1; })(),
+    }));
+  };
+  for (const width of [1500, 1920]) {
+    const l = await layoutAt(width);
+    check(`at ${width} px the most used tools are on the bar`, l.fit && MOST_USED.every((t) => l.bar.includes(t)), MOST_USED.filter((t) => !l.bar.includes(t)).join(', ') || l.bar.join(' '));
+    const groupsOk = Object.entries(GROUPS).every(([g, items]) => !l.carets[g] || items.every((t) => l.carets[g].includes(t))) && Object.values(GROUPS).flat().every((t) => !l.singles.includes(t));
+    check(`at ${width} px each specialist section is one button and a caret, never a row of buttons`, groupsOk && (width < 1920 || Object.keys(GROUPS).every((g) => l.carets[g])), JSON.stringify(Object.fromEntries(Object.keys(GROUPS).map((g) => [g, l.carets[g] ? l.carets[g].length : 0]))) + ' singles: ' + l.singles.join(' '));
     if (width === 1920) await shot('01d-toolbar-1920');
-    if (width === 1100) await shot('01b-toolbar-1100');
   }
+  await layoutAt(1500);
+  // every icon is drawn: none is the placeholder square, and no two are alike
+  const icons = await page.$$eval('.cad-toolbar [data-group] [data-tool] svg', (els) => els.map((e) => e.innerHTML));
+  check('every button has an icon of its own', icons.length > 15 && new Set(icons).size === icons.length && icons.every((i) => i.length > 30));
+  // in a window 1100 px wide the bar still does not scroll: the buttons that keep their place least are under More
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.waitForTimeout(250);
+  const narrow = await barFit();
+  const narrowAll = await toolTitles(page), narrowBar = await toolTitles(page, '', true);
+  check('at 1100 px the toolbar fits without scrolling or cramming', narrow.width <= 1100 && !narrow.scrolls && narrow.overflow !== 'auto' && narrow.overflow !== 'scroll' && narrow.inside && !narrow.overlap && narrow.search, JSON.stringify({ ...narrow, more: narrow.more.length }));
+  check('… the most used tools stay on the bar', ['Undo', 'Redo', 'Sketch', 'Extrude', 'Revolve', 'Fillet', 'Chamfer', 'Shell', 'Hole', 'Boolean', 'Plane'].every((t) => narrowBar.includes(t)), narrowBar.join(' '));
+  check('… and everything is still reachable, the rest under More', [...inOrder, 'Circular pattern', 'Axis', 'Helix', 'Delete body', 'Section', 'Board', 'Display', 'History', 'Export'].every((t) => narrowAll.includes(t)), narrowAll.join(' '));
+  await shot('01b-toolbar-1100');
+  await tool(page, 'Display');   // through More
+  check('a tool under More runs from there', await S(page, () => !!document.querySelector('.cad-toolbar')) && !(await page.locator('.cad-tb-menu').count()));
+  await key('w'); await key('w'); await key('w');   // round to shaded with edges again
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.waitForTimeout(250);
-  // every icon is drawn: none is the placeholder square, and no two are alike
-  const icons = await page.$$eval('.cad-toolbar [data-group]:not([data-overflowed]) [data-tool] svg', (els) => els.map((e) => e.innerHTML));
-  check('every button has an icon of its own', icons.length > 15 && new Set(icons).size === icons.length && icons.every((i) => i.length > 30), `${icons.length} icons, ${new Set(icons).size} different`);
+  check('wide again, the buttons are back on the bar', (await barFit()).moved === wide.moved && (await toolTitles(page, '', true)).includes('Section'));
 
   // the tool search: a field at the right of the bar; it finds a tool by its name or by another word for it
   check('the toolbar has a search field that shows its key', (await page.textContent('.cad-toolbar [data-tool-search]')).includes('Search tools') && (await page.textContent('.cad-toolbar [data-tool-search] .kbd')) === 'S');
@@ -185,16 +201,16 @@ try {
   check('the search opens in the place of its field', Math.abs(pal.top - field.top) < 6 && Math.abs(pal.right - field.right) < 6, JSON.stringify({ field, pal }));
   await page.keyboard.type('cut');
   const cut = await page.$$eval('.cad-palette [data-command]', (els) => els.map((e) => e.getAttribute('data-command')));
-  check('“cut” finds Extrude: remove first, and only tools that cut', cut[0] === 'Extrude: remove' && cut.includes('Boolean') && !cut.includes('Fillet') && !cut.includes('Circular pattern'), cut.join(' | '));
+  check('“cut” finds Extrude: remove first, and only tools that cut', cut[0] === 'Extrude: remove' && cut.includes('Boolean') && cut.includes('Split') && !cut.includes('Fillet') && !cut.includes('Circular pattern'), cut.join(' | '));
   await shot('01c-tool-search-cut');
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
   await page.waitForSelector('.cad-dialog[data-feature=extrude]');
   check('Enter runs it: an extrude that removes', (await st()).editing.type === 'extrude' && (await st()).editing.params.operation === 'remove' && !(await page.locator('.cad-palette').count()));
   await page.click('.cad-dialog [data-cancel]');
-  const firstFor = async (q) => { await key('s'); await page.waitForSelector('.cad-palette [data-palette-input]'); await page.keyboard.type(q); const t = await page.$eval('.cad-palette [role=option][aria-selected=true]', (e) => e.getAttribute('data-command')).catch(() => null); await page.keyboard.press('Escape'); return t; };
+  const firstFor = async (q) => { await key('Control+k'); await page.waitForSelector('.cad-palette [data-palette-input]'); await page.keyboard.type(q); const t = await page.$eval('.cad-palette [role=option][aria-selected=true]', (e) => e.getAttribute('data-command')).catch(() => null); await page.keyboard.press('Escape'); return t; };
   const found = { round: await firstFor('round'), pocket: await firstFor('pocket'), boss: await firstFor('boss'), bevel: await firstFor('bevel'), hollow: await firstFor('hollow'), drill: await firstFor('drill'), ext: await firstFor('ext'), wireframe: await firstFor('wireframe') };
-  check('other words find their tools: round, pocket, boss, bevel, hollow, drill', found.round === 'Fillet' && found.pocket === 'Extrude: remove' && found.boss === 'Extrude' && found.bevel === 'Chamfer' && found.hollow === 'Shell' && found.drill === 'Hole' && found.ext === 'Extrude' && ['Display', 'Wireframe'].includes(found.wireframe), JSON.stringify(found));
+  check('other words find their tools: round, pocket, boss, bevel, hollow, drill', found.round === 'Fillet' && found.pocket === 'Extrude: remove' && found.boss === 'Extrude' && found.bevel === 'Chamfer' && found.hollow === 'Shell' && found.drill === 'Hole' && found.ext === 'Extrude' && found.wireframe === 'Display', JSON.stringify(found));
   check('the feature list has its own box, for the features already made', await page.isVisible('.cad-features [data-feature-filter]') && (await page.getAttribute('.cad-features [data-feature-filter]', 'placeholder')).startsWith('Filter features'));
 
   // ================================================================ 2b. a new sketch waits for its plane
@@ -237,8 +253,7 @@ try {
   await viewStill(page);
   const sketchTools = await toolTitles(page);
   check('in a sketch the toolbar is the sketch tools', (await toolbarMode(page)) === 'sketch' && ['Line', 'Rectangle', 'Centre rectangle', 'Circle', 'Arc', 'Centre arc', 'Tangent arc', 'Slot', 'Point', 'Construction', 'Sketch fillet', 'Trim', 'Extend', 'Offset', 'Mirror', 'Use edge', 'Dimension', 'Coincident', 'Horizontal', 'Vertical', 'Parallel', 'Perpendicular', 'Tangent', 'Equal', 'Midpoint', 'Concentric', 'Collinear', 'Symmetric', 'Fix'].every((t) => sketchTools.includes(t)), sketchTools.join(' '));
-  const skBars = await bars();
-  check('… and the right toolbar has none of the modelling tools (Extrude and Revolve stay, to use the sketch; the top bar is KiCad\'s main toolbar in every mode)', !['Shell', 'Hole', 'Boolean', 'Linear pattern'].some((t) => skBars.right.all.includes(t)), skBars.right.all.join(' '));
+  check('… and none of the tools that cannot be used in one', !['Shell', 'Hole', 'Boolean', 'Linear pattern', 'Measure', 'Section', 'History', 'Export'].some((t) => sketchTools.includes(t)));
   check('… with a clear confirm and cancel pair', await page.isVisible('.cad-toolbar [data-group=confirm] [data-tool="Finish sketch"]') && await page.isVisible('.cad-toolbar [data-group=confirm] [data-tool="Cancel sketch"]'));
   check('the view turned to face the sketch plane', (await viewDir(page)).join() === '0,0,-1', (await viewDir(page)).join());
   check('the sketch has its dialog, with the plane it lies on', (await page.textContent('.cad-sketch-dialog [data-sketch-plane]')).includes('Top plane'));
@@ -251,7 +266,7 @@ try {
   await page.mouse.move(700, 500);
   // a drop-down remembers the variant used last
   await tool(page, 'Centre rectangle');
-  check('a drop-down\'s face is the variant used last', await page.isVisible('.cad-toolbar [data-variant][data-tool="Centre rectangle"]'));
+  check('a drop-down\'s face is the variant used last', await page.isVisible('.cad-toolbar [data-split] [data-variant][data-tool="Centre rectangle"]'));
   await click(page, await sketchPoint(page, 0, 0));
   await click(page, await sketchPoint(page, 30, 20));
   check('the centre rectangle is drawn', Object.values((await S(page, () => window.JunctionSketch.getState().data)).entities).filter((e) => e.type === 'line' && !e.construction).length === 4);
@@ -276,6 +291,8 @@ try {
   // in a sketch the search finds the sketch tools first
   await page.click('.cad-toolbar [data-tool-search]');
   await page.waitForSelector('.cad-palette[data-palette-mode=sketch] [data-palette-input]');
+  // the search box takes the keys once it has the focus (a key before that is a sketch shortcut)
+  await page.waitForFunction(() => document.activeElement && document.activeElement.matches('.cad-palette [data-palette-input]'));
   await page.keyboard.type('cut');
   check('in a sketch, “cut” finds Trim', (await page.$eval('.cad-palette [role=option][aria-selected=true]', (e) => e.getAttribute('data-command'))) === 'Trim');
   await page.keyboard.press('Enter');
@@ -284,8 +301,8 @@ try {
   // the sketch toolbar at 1100 px: no scrolling, the constraints used least under More
   await page.setViewportSize({ width: 1100, height: 900 });
   await page.waitForTimeout(250);
-  const skNarrow = await bars();
-  check('at 1100 px the sketch toolbars fit without scrolling; the most used tools keep buttons, the rest is under the chevron', ['top', 'left', 'right'].every((b) => skNarrow[b].fits) && ['Line', 'Rectangle', 'Circle', 'Arc', 'Construction', 'Trim', 'Dimension', 'Coincident'].every((t) => skNarrow.right.on.includes(t)) && sketchTools.every((t) => skNarrow.top.all.concat(skNarrow.left.all, skNarrow.right.all).includes(t)), JSON.stringify({ fits: ['top', 'left', 'right'].map((b) => skNarrow[b].fits), off: ['Line', 'Rectangle', 'Circle', 'Arc', 'Construction', 'Trim', 'Dimension', 'Coincident'].filter((t) => !skNarrow.right.on.includes(t)), gone: sketchTools.filter((t) => !skNarrow.top.all.concat(skNarrow.left.all, skNarrow.right.all).includes(t)) }));
+  const skNarrow = await barFit(), skBar = await toolTitles(page, '', true), skAll = await toolTitles(page);
+  check('at 1100 px the sketch toolbar fits without scrolling', !skNarrow.scrolls && skNarrow.inside && !skNarrow.overlap && skNarrow.search && ['Line', 'Rectangle', 'Circle', 'Arc', 'Construction', 'Trim', 'Dimension', 'Coincident'].every((t) => skBar.includes(t)) && sketchTools.every((t) => skAll.includes(t)), JSON.stringify({ ...skNarrow, bar: skBar.join(' ') }));
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.waitForTimeout(250);
   // the plane field: × empties it and it waits; the sketch stays where it is until another plane is clicked
@@ -319,7 +336,7 @@ try {
   await key('Shift+E');
   await page.waitForSelector('.cad-dialog[data-feature=extrude]');
   check('Shift+E inside a sketch starts an extrude of that sketch', (await st()).editing.params.profile.sketch === sketchId && (await st()).sketch === null);
-  check('with a dialog open the toolbar says what it is waiting for, and keeps its layout (a stable toolbar); Accept is the Properties pane\'s', (await toolbarMode(page)) === 'dialog' && (await toolTitles(page)).includes('Extrude') && await page.isVisible('[data-properties] [data-accept]') && !(await page.$('.cad-toolbar [data-tool=Accept]')), `${await toolbarMode(page)} | ${(await toolTitles(page)).includes('Extrude')} | ${await page.isVisible('[data-properties] [data-accept]')}`);
+  check('with a dialog open the toolbar says what it is waiting for, and offers no feature tools', (await toolbarMode(page)) === 'dialog' && !(await toolTitles(page)).includes('Extrude') && await page.isVisible('.cad-toolbar [data-group=confirm] [data-tool=Accept]'));
   await previewed(page);
 
   // ================================================================ 3. units
@@ -394,7 +411,14 @@ try {
   const edges = '.cad-dialog [data-param=edges]';
   check('the fillet\'s edge field is listening when the dialog opens', (await st()).editing.field === 'edges' && await page.locator(`${edges}[data-armed]`).count() === 1);
   check('the status bar says what a click picks', (await page.getAttribute('.cad-status [data-pick-filter]', 'data-pick-filter')) === 'edge face');
-  const e1 = await edgeOnScreen(page, [':end:', ':side:'], 0), e2 = await edgeOnScreen(page, [':end:', ':side:'], 1), e3 = await edgeOnScreen(page, [':end:', ':side:'], 2);
+  // three edges a click can reach: not under the dialog floating over the viewport
+  const open = [];
+  for (let n = 0; n < 12 && open.length < 3; n++) {
+    const e = await edgeOnScreen(page, [':end:', ':side:'], n);
+    if (!e) break;
+    if (await S(page, (p) => document.elementFromPoint(p.x, p.y) === window.JunctionPartStudio.viewport.canvas, e)) open.push(e);
+  }
+  const [e1, e2, e3] = open;
   // the pre-highlight is what a click will take: at a corner an edge, never the vertex the field cannot use
   await page.mouse.move(e1.x, e1.y, { steps: 3 }); await page.waitForTimeout(120);
   check('the hover shows exactly what a click will pick', await S(page, (name) => { const h = window.JunctionPartStudio.getState().hover; return !!h && h.kind === 'edge' && h.name === name; }, e1.name));
@@ -404,17 +428,7 @@ try {
   check('each click adds an edge', (await st()).editing.params.edges.length === 3 && (await page.getAttribute(edges, 'data-count')) === '3');
   await click(page, e2);
   check('a click on a chosen edge takes it out', (await st()).editing.params.edges.map((e) => e.name).join() === [e1.name, e3.name].join());
-  // nothing: a spot of bare canvas, off the part and clear of what is drawn over the canvas (the view cube, the
-  // selection's summary in the corner)
-  const empty = await S(page, () => {
-    const st = window.JunctionPartStudio, vp = st.viewport, c = vp.canvas.getBoundingClientRect(), p = vp.target.clone();
-    let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity;
-    for (const b of st.getState().bodies) { const P = b.mesh ? b.mesh.positions : []; for (let i = 0; i < P.length; i += 3) { const q = vp.project(p.set(P[i], P[i + 1], P[i + 2])); lx = Math.min(lx, q.x); hx = Math.max(hx, q.x); ly = Math.min(ly, q.y); hy = Math.max(hy, q.y); } }
-    const spots = [[c.width - 120, c.height - 60], [60, c.height - 60], [60, c.height / 2], [c.width / 2, c.height - 40], [c.width - 60, c.height / 2]];
-    for (const [x, y] of spots) if ((x < lx - 20 || x > hx + 20 || y < ly - 20 || y > hy + 20) && document.elementFromPoint(c.left + x, c.top + y) === vp.canvas) return { x: c.left + x, y: c.top + y };
-    return null;
-  });
-  if (!empty) throw new Error('no bare canvas to click on beside the part');
+  const empty = await S(page, () => { const c = window.JunctionPartStudio.viewport.canvas.getBoundingClientRect(); return { x: c.left + c.width - 120, y: c.top + c.height - 60 }; });
   await click(page, empty);
   check('a click on nothing neither drops the selection nor closes the dialog', (await st()).editing?.params.edges.length === 2 && (await st()).editing.field === 'edges');
   await previewed(page);
@@ -442,18 +456,19 @@ try {
   await key('Shift+F');
   await page.waitForSelector('.cad-dialog[data-feature=fillet]');
   check('what was selected before the tool fills its field', (await st()).editing.params.edges.map((e) => e.name).join() === [e1.name, e3.name].join());
-  // the form is docked in the Properties pane: it fills the pane's width and folds its fields away
+  // the dialog moves and folds, and stays where it was put
   const before = await page.locator('.cad-dialog').boundingBox();
-  const pane = await page.locator('.cad-dialog').evaluate((el) => { const p = el.parentElement.getBoundingClientRect(); return { x: p.x, width: p.width }; });
-  check('the form fills the width of the Properties pane', near(before.x, pane.x, 1) && near(before.width, pane.width, 1), `${before.width} of ${pane.width}`);
+  await page.mouse.move(before.x + 150, before.y + 14); await page.mouse.down(); await page.mouse.move(before.x + 270, before.y + 74, { steps: 6 }); await page.mouse.up();
+  const moved = await page.locator('.cad-dialog').boundingBox();
+  check('the dialog is dragged by its title', near(moved.x - before.x, 120, 3) && near(moved.y - before.y, 60, 3), `${moved.x - before.x}, ${moved.y - before.y}`);
   await page.click('.cad-dialog [data-dialog-fold]');
-  check('… and folds its fields away', await page.isHidden('.cad-dialog [data-pane-body]') && await page.isHidden(edges));
+  check('… and folds to its title', (await page.locator('.cad-dialog').boundingBox()).height < 40 && await page.isHidden(edges));
   await page.click('.cad-dialog [data-dialog-fold]');
   await page.fill('.cad-dialog [data-param=radius]', '3');
-  // dragging a number's label scrubs it: four pixels a step (ui/fields.ts SCRUB_PX), and a fillet's radius steps by half a millimetre
+  // dragging a number's label scrubs it: six pixels a step, and a fillet's radius steps by half a millimetre
   const label = await page.locator('.cad-dialog [data-field=radius] > span').first().boundingBox();
   await page.mouse.move(label.x + 10, label.y + 10); await page.mouse.down(); await page.mouse.move(label.x + 10 + 31, label.y + 10, { steps: 5 }); await page.mouse.up();
-  check('dragging a number\'s label scrubs it', (await st()).editing.params.radius === 6.5 && (await page.inputValue('.cad-dialog [data-param=radius]')) === '6.5', String((await st()).editing.params.radius));
+  check('dragging a number\'s label scrubs it', (await st()).editing.params.radius === 5.5 && (await page.inputValue('.cad-dialog [data-param=radius]')) === '5.5', String((await st()).editing.params.radius));
   await page.fill('.cad-dialog [data-param=radius]', '3');
   await previewed(page);
   await key('Enter');
@@ -461,7 +476,10 @@ try {
   check('Enter accepts', (await st()).features[2].type === 'fillet' && (await st()).features[2].params.radius === 3);
   await page.dblclick('.cad-features [data-feature-type=extrude]');
   await page.waitForSelector('.cad-dialog[data-feature=extrude]');
-  check('the next form opens in the same pane', !!(await page.locator('.cad-dialog').boundingBox()));
+  const reopened = await page.locator('.cad-dialog').boundingBox();
+  check('the next dialog opens where the last one was left', near(reopened.x, moved.x, 2) && near(reopened.y, moved.y, 2));
+  // back into its corner, out of the model's way
+  await page.mouse.move(reopened.x + 150, reopened.y + 14); await page.mouse.down(); await page.mouse.move(reopened.x + 30, reopened.y - 46, { steps: 6 }); await page.mouse.up();
   // Final: the model with every later feature built, while an earlier feature is edited
   await previewed(page);
   const faces = () => S(page, () => window.JunctionPartStudio.getState().bodies.reduce((n, b) => n + (b.mesh ? b.mesh.faces.names.length : 0), 0));
@@ -498,11 +516,10 @@ try {
   await page.keyboard.type('Soft edges'); await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.JunctionPartStudio.getState().features[2].name === 'Soft edges');
   await page.waitForSelector('.cad-features [data-feature-type=fillet] input', { state: 'detached' });
-  await page.waitForFunction(() => document.querySelector('.cad-features [data-feature-type=fillet] [data-row-name]')?.textContent === 'Soft edges', null, { timeout: 5000 }).catch(() => {});
-  check('F2 renames the selected feature in place', (await rows()).join() === 'Sketch 1,Extrude 1,Soft edges', (await rows()).join());
+  check('F2 renames the selected feature in place', (await rows()).join() === 'Sketch 1,Extrude 1,Soft edges');
   // Ctrl and Shift select several
   await page.click('.cad-features [data-feature-type=sketch]');
-  await page.click('.cad-features [data-feature-type=fillet]', { modifiers: ['ControlOrMeta'] });
+  await page.click('.cad-features [data-feature-type=fillet]', { modifiers: ['Control'] });
   check('Ctrl-click selects a second row', (await S(page, () => window.JunctionPartStudio.getState().selectedFeatures.length)) === 2);
   await page.click('.cad-features [data-feature-type=sketch]');
   await page.click('.cad-features [data-feature-type=fillet]', { modifiers: ['Shift'] });
@@ -607,27 +624,11 @@ try {
   await page.waitForTimeout(200);
   check('F fits the model in the view', await S(page, () => window.JunctionPartStudio.viewport.camera.zoom > 2));
   // a box from left to right takes what is wholly inside it; from right to left, what it touches
-  // The box is drawn round the part as it is fitted on screen, 24 px clear of it (the canvas sits between the
-  // docks and the toolbars now, so a fixed inset from its edges would cut into a fitted part), and starts on
-  // empty canvas: not on the view cube or any other overlay.
-  const box = await S(page, () => {
-    const st = window.JunctionPartStudio, vp = st.viewport, c = vp.canvas.getBoundingClientRect(), p = vp.target.clone();
-    let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity, total = 0;
-    for (const b of st.getState().bodies) {
-      if (!b.mesh) continue;
-      total += b.mesh.faces.names.length + b.mesh.edges.names.length;
-      const P = b.mesh.positions;
-      for (let i = 0; i < P.length; i += 3) { const s = vp.project(p.set(P[i], P[i + 1], P[i + 2])); lx = Math.min(lx, s.x); hx = Math.max(hx, s.x); ly = Math.min(ly, s.y); hy = Math.max(hy, s.y); }
-    }
-    const l = c.left + Math.max(4, lx - 24), t = c.top + Math.max(4, ly - 24), r = c.left + Math.min(c.width - 4, hx + 24), b = c.top + Math.min(c.height - 4, hy + 24);
-    const free = (x, y) => document.elementFromPoint(x, y) === vp.canvas;
-    return { l, t, r, b, cx: c.left + c.width / 2, cy: c.top + c.height / 2, total, encloses: lx - 24 >= 0 && ly - 24 >= 0 && hx + 24 <= c.width && hy + 24 <= c.height, free: free(l, t) && free(r, b) };
-  });
-  check('the fitted part has room round it on the canvas for a box', box.encloses && box.free, JSON.stringify(box));
+  const box = await S(page, () => { const c = window.JunctionPartStudio.viewport.canvas.getBoundingClientRect(); return { l: c.left + 30, t: c.top + 120, r: c.left + c.width - 180, b: c.top + c.height - 30, cx: c.left + c.width / 2, cy: c.top + c.height / 2 }; });
   const drag = async (x0, y0, x1, y1) => { await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, { steps: 4 }); await page.mouse.move(x1, y1, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(100); };
   await drag(box.l, box.t, box.r, box.b);
   const all = (await st()).selection;
-  check('a box drawn left to right round the whole part selects every face and edge of it', all > 20 && all === box.total, `${all} selected of ${box.total}`);
+  check('a box drawn left to right selects what is wholly inside it', all > 20, `${all} selected`);
   await key('Escape');
   await drag(box.cx + 10, box.cy + 10, box.cx - 10, box.cy - 10);
   const touched = (await st()).selection;

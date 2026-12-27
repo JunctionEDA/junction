@@ -1,119 +1,101 @@
-// PartStudioView.tsx — the part studio's frame, the board editor's (DESIGN.md §1):
+// PartStudioView.tsx — the part studio's frame:
 //
-//   top toolbar (file, history, view, inspect … search tools; Finish sketch / Cancel in a sketch)       Toolbar.tsx
-//   left options bar │ left dock │ viewport │ right dock │ right tools bar                             Toolbar.tsx, Dock.tsx
-//                      Features    view cube, the     Properties (the feature or sketch being edited,
-//                      Parts       overlay panels     or what is selected), then the other panels as tabs
-//   timeline (when it is on)                                                                           Timeline.tsx
-//   message panel: what is selected                                                                    MsgPanel.tsx
-//   status bar: message │ … │ units │ tool                                                             StatusBar.tsx
-//
-// The menus go to the menu bar above the frame (menus.ts → shared/docmenus.ts).  The panels come from the
-// generated registry (panels/*.tsx): "left" ones in the left dock, "right" ones as the tabs under Properties,
-// "overlay" ones over the viewport.  Which are shown and which tab is in front is panels.ts.
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+//   the toolbar            the tools of the mode the studio is in (Toolbar.tsx)
+//   left dock │ viewport │ right dock      the docked panels (panels/*.tsx); over the viewport the dialog of the
+//                                          feature or sketch being edited, the view cube, and the overlay panels
+//   the status bar         what is going on, what a click picks, the units (StatusBar.tsx)
+import { Fragment, useEffect, useRef } from "react";
 import { PANELS } from "../generated/page";
 import { cx } from "../../../shared/util";
-import { setDocMenus, type DocMenuProvider } from "../../../shared/docmenus";
-import type { PanelDefinition } from "../core/tool";
 import { FeatureDialog } from "./FeatureDialog";
-import { SelectionProperties } from "./SelectionProperties";
+import { Glyph } from "./Glyph";
 import { useStudio } from "./hooks";
-import { CadDock, type DockSlot, type PaneDef } from "./Dock";
-import { dockFolded, frontOf, groupOfPanel, panelOpen, PROPERTIES, propertiesOpen, setFrontPanel, setPanelOpen, usePanels } from "./panels";
-import { awaitsPlane, type PartStudio } from "./studio";
+import { DockSeparator, useDockSplit } from "./featurelist/DockSeparator";
+import { dockFolded, panelOpen, setDockFolded, setPanelOpen, usePanels } from "./panels";
+import type { PartStudio } from "./studio";
 import { CommandPalette, ContextMenu, Shortcuts } from "./Overlays";
 import { DragHandles } from "./DragHandles";
 import { SketchDialog } from "./SketchDialog";
 import { StatusBar } from "./StatusBar";
-import { StudioMsgPanel } from "./MsgPanel";
 import { TipHost } from "./Tip";
-import { LeftToolbar, RightToolbar, TopToolbar } from "./Toolbar";
+import { Toolbar } from "./Toolbar";
 import { ViewCube } from "./ViewCube";
 import { Extras } from "./Extras";
 import { Timeline } from "./Timeline";
-import { studioMenus } from "./menus";
 
 /** a button with nothing of the browser's own look */
 export const BARE = "appearance-none bg-transparent border-0 m-0 p-0 text-inherit [font-family:inherit] [font-size:inherit] cursor-pointer";
+const CHEVRON = '<path d="M9 6l6 6-6 6"/>';
 
-const byOrder = (a: PanelDefinition, b: PanelDefinition) => (a.order ?? 1e6) - (b.order ?? 1e6);
-
-/** The Properties pane's body: the open feature's or sketch's fields, docked (DESIGN.md §3.3), or what is selected. */
-function Properties({ studio }: { studio: PartStudio }) {
-  const editing = useStudio(studio, (s) => !!s.editing || !!s.sketch || awaitsPlane(s));
-  return (
-    // the dialogs are drawn docked here, not floating over the model: what positions them over the viewport is undone
-    <div className="cad-props flex flex-col min-h-full [&_.cad-dialog]:static [&_.cad-dialog]:w-auto [&_.cad-dialog]:max-h-none [&_.cad-dialog]:shadow-none [&_.cad-dialog]:border-0 [&_.cad-dialog]:rounded-none [&_.cad-dialog]:bg-paper [&_.cad-sketch-dialog]:static [&_.cad-sketch-dialog]:w-auto [&_.cad-sketch-dialog]:max-h-none [&_.cad-sketch-dialog]:shadow-none [&_.cad-sketch-dialog]:border-0 [&_.cad-sketch-dialog]:rounded-none [&_.cad-sketch-dialog]:bg-paper [&_[data-dialog-title]]:cursor-default [&_[data-dialog-title]]:rounded-none" data-properties>
-      <FeatureDialog studio={studio} />
-      <SketchDialog studio={studio} />
-      {editing ? null : <SelectionProperties studio={studio} />}
-    </div>
-  );
-}
-
-function usePanelSlots(studio: PartStudio): { left: DockSlot[]; right: DockSlot[] } {
+function Dock({ studio, where }: { studio: PartStudio; where: "left" | "right" }) {
   usePanels();
-  // a panel's `open`, `visible` and `count` may read anything of the studio: look again whenever it changes
+  // a panel's `open` and `visible` may read anything of the studio: look again whenever it changes
   useStudio(studio, (s) => s.features); useStudio(studio, (s) => !!s.sketch); useStudio(studio, (s) => s.ui); useStudio(studio, (s) => s.bodies);
-  const pane = (p: PanelDefinition): PaneDef => {
-    const visible = !p.visible || p.visible(studio);
-    return { id: p.id, title: p.title, count: p.count ? p.count(studio) : null, shown: visible && panelOpen(studio, p), body: p.render(studio), onClose: () => setPanelOpen(p.id, false), weight: p.id === "features" ? 2.2 : 1 };
-  };
-  const left = PANELS.filter((p) => p.side === "left").slice().sort(byOrder).map(pane);
-  const rightPanels = PANELS.filter((p) => p.side === "right").slice().sort(byOrder);
-  const front = frontOf(studio, "right");
-  const props: PaneDef = { id: PROPERTIES, title: "Properties", shown: propertiesOpen(), body: <Properties studio={studio} />, onClose: () => setPanelOpen(PROPERTIES, false), weight: 1.3 };
-  const right: DockSlot[] = [props, { group: "right", panes: rightPanels.filter((p) => groupOfPanel(p) === "right").map(pane), front: front ? front.id : null, onFront: (id) => setFrontPanel("right", id), weight: 1 }];
-  return { left: dockFolded("left") ? left.map((x) => ({ ...x, shown: false })) : left, right: dockFolded("right") ? [] : right };
-}
-
-/** The menus in the menu bar, for as long as this studio is open. */
-function usePublishMenus(studio: PartStudio): void {
-  useEffect(() => {
-    const provider: DocMenuProvider = { editorName: "part studio", menus: () => studioMenus(studio) };
-    setDocMenus(provider);
-    return () => setDocMenus(null, provider);
-  }, [studio]);
-}
-
-/** As a sketch opens, its panel comes to the front of the tabs. */
-function useSketchToFront(studio: PartStudio): void {
-  const sketch = useStudio(studio, (s) => s.sketch?.featureId || null);
-  useEffect(() => { if (sketch && PANELS.some((p) => p.id === "sketch")) setFrontPanel("right", "sketch"); }, [sketch]);
-}
-
-function Stage({ studio, canvasHost, children }: { studio: PartStudio; canvasHost: HTMLElement; children: ReactNode }) {
-  const stage = useRef<HTMLDivElement>(null);
-  useEffect(() => { stage.current?.prepend(canvasHost); return () => canvasHost.remove(); }, [canvasHost]);
-  const sketch = useStudio(studio, (s) => !!s.sketch || awaitsPlane(s));
+  const panels = PANELS.filter((p) => p.side === where).slice().sort((a, b) => (a.order ?? 1e6) - (b.order ?? 1e6));
+  const split = useDockSplit();
+  if (!panels.length) return null;
+  const folded = dockFolded(where);
+  const edge = where === "left" ? "border-r border-line" : "border-l border-line";
+  const shown = panels.filter((p) => !p.visible || p.visible(studio));
+  const firstOpen = shown.find((p) => panelOpen(studio, p));
+  // the bar between the feature list and the open panel under it (the parts list) is dragged to share the room
+  const below = where === "left" && firstOpen ? shown.slice(shown.indexOf(firstOpen) + 1).find((p) => panelOpen(studio, p)) : undefined;
   return (
-    <div ref={stage} className="cad-stage relative flex-1 min-w-0 min-h-0 overflow-hidden" data-sketching={sketch || undefined}>
-      {children}
-    </div>
+    <aside className={cx("cad-dock flex min-h-0 bg-bench", edge, folded ? "w-7 flex-col items-center" : "w-60 flex-col")} data-side={where} data-folded={folded || undefined}>
+      {folded ? (
+        <button type="button" className="btn sm ghost p-0 w-6 h-7 mt-0.5 min-h-0 text-ink" title={`Show the ${shown.map((p) => p.title).join(", ")} panels`} aria-label="Show the panels" data-dock-unfold={where} onClick={() => setDockFolded(where, false)}>
+          <Glyph svg={where === "left" ? CHEVRON : '<path d="M15 6l-6 6 6 6"/>'} size={14} />
+        </button>
+      ) : null}
+      {/* The left dock's first open panel (the feature list) takes the room there is; every other open panel is
+          as tall as what it holds, and gives way, scrolling, when the dock is full. */}
+      {/* every panel stays mounted whatever is folded: some keep a part of the studio alive (collaboration, the sketch palette) */}
+      {panels.map((p) => {
+        const visible = shown.includes(p), open = visible && panelOpen(studio, p);
+        const sized = p === below && split !== null && !folded;
+        return (
+          <Fragment key={p.id}>
+          {p === below && !folded ? <DockSeparator /> : null}
+          <section className={cx("flex flex-col min-h-0", (folded || !visible) && "hidden", open ? (where === "left" && p === firstOpen ? "flex-[1_1_0] min-h-16" : sized ? "flex-none min-h-16" : "flex-[0_1_auto] min-h-16") : "flex-none", "border-b border-line last:border-b-0")} style={sized ? { height: split! } : undefined} data-panel={p.id} data-open={open || undefined}>
+            <header className="flex flex-none items-center h-8 text-base text-ink bg-[linear-gradient(var(--color-paper),var(--color-bench))] border-b border-line select-none">
+              <button type="button" className={cx(BARE, "flex flex-1 min-w-0 items-center gap-1.5 h-full pl-1.5 pr-1 text-left font-semibold")} aria-expanded={open} data-panel-toggle={p.id} title={open ? `Fold ${p.title}` : `Unfold ${p.title}`} onClick={() => setPanelOpen(p.id, !open)}>
+                <span className={cx("flex-none text-ink-2 transition-transform", open && "rotate-90")}><Glyph svg={CHEVRON} size={14} /></span>
+                <span className="truncate">{p.title}</span>
+                {p.count && p.count(studio) !== null ? <span className="mono text-sm font-normal text-ink-2" data-panel-count={p.count(studio)}>{p.count(studio)}</span> : null}
+              </button>
+              {p === shown[0] ? (
+                <button type="button" className={cx(BARE, "flex flex-none items-center h-full px-1.5 text-ink-2 hover:text-ink")} title="Fold these panels away" aria-label="Fold these panels away" data-dock-fold={where} onClick={() => setDockFolded(where, true)}>
+                  <Glyph svg={where === "left" ? '<path d="M15 6l-6 6 6 6"/>' : CHEVRON} size={14} />
+                </button>
+              ) : null}
+            </header>
+            <div className={cx("flex-1 min-h-0 overflow-y-auto bg-paper", !open && "hidden")}>{p.render(studio)}</div>
+          </section>
+          </Fragment>
+        );
+      })}
+    </aside>
   );
 }
 
 export function PartStudioView({ studio, canvasHost }: { studio: PartStudio; canvasHost: HTMLElement }) {
-  usePublishMenus(studio);
-  useSketchToFront(studio);
-  const { left, right } = usePanelSlots(studio);
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => { stage.current?.prepend(canvasHost); return () => canvasHost.remove(); }, [canvasHost]);
   return (
-    <div className="cad-root grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto_auto_auto] text-ink" data-doc-kind="part-studio">
-      <TopToolbar studio={studio} />
+    <div className="cad-root grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto_auto] text-ink" data-doc-kind="part-studio">
+      <Toolbar studio={studio} />
       <div className="flex min-h-0 min-w-0">
-        <LeftToolbar studio={studio} />
-        <CadDock side="left" k="part" slots={left} width={260} />
-        <Stage studio={studio} canvasHost={canvasHost}>
+        <Dock studio={studio} where="left" />
+        <div ref={stage} className="cad-stage relative flex-1 min-w-0 min-h-0 overflow-hidden">
           <DragHandles studio={studio} />
+          <FeatureDialog studio={studio} />
+          <SketchDialog studio={studio} />
           <ViewCube studio={studio} />
           {PANELS.filter((p) => p.side === "overlay").map((p) => <Fragment key={p.id}>{p.render(studio)}</Fragment>)}
-        </Stage>
-        <CadDock side="right" k="part" slots={right} width={300} className={cx("cad-right-dock")} />
-        <RightToolbar studio={studio} />
+        </div>
+        <Dock studio={studio} where="right" />
       </div>
       <Timeline studio={studio} />
-      <StudioMsgPanel studio={studio} />
       <StatusBar studio={studio} />
       <CommandPalette studio={studio} />
       <ContextMenu studio={studio} />

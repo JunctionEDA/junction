@@ -25,16 +25,12 @@ import type { StandardView } from "../../../shared/viewport3d/viewport3d";
 import { awaitsPlane, type PartStudio } from "./studio";
 import { shortcutOf } from "./keymap-store";
 import { BIG_STEP, MOD, NUMBERED_VIEWS, STEP, viewShortcut } from "./viewkeys";
-import { ALL_VIEW_MODES, displayOf, type ViewMode } from "../inspect/appearance-display";
-import { LENGTH_UNITS, plural } from "../document/units";
 
 export interface Entry {
   id: string; title: string;
   /** one line on what it does */
   hint?: string;
   icon?: string;
-  /** the CadIcon it is drawn with, when that is not its id (an assembly tool: "asm:undo") */
-  iconId?: string;
   /** as shown: "L", "Shift+E", "Del" */
   shortcut?: string;
   /** other words people look for it by, for the tool search: "cut pocket" */
@@ -43,8 +39,6 @@ export interface Entry {
   meaning?: string;
   /** drawn pressed */
   on?: boolean;
-  /** drawn as these few letters instead of an icon (the units buttons: "mm", "in") */
-  text?: string;
   /** why it cannot run just now (null: it can) */
   why?: string | null;
   run(): void;
@@ -161,14 +155,10 @@ function slotsOf<T>(list: T[], menuOf: (x: T) => string | undefined, entry: (x: 
   return slots.map((s) => (s.menu !== null && s.entries.length === 1 ? { ...s, menu: null, family: s.menu } : s));
 }
 
-/**
- * The parts of the sketch toolbar, by the tools' `order`: draw, dimension, modify, constrain.  Dimension comes
- * right after the drawing tools (as Smart Dimension does in other CAD) so a short window, whose bar hides its tail
- * behind the chevron, keeps it.
- */
+/** The parts of the sketch toolbar, by the tools' `order`: draw, modify, constrain, dimension. */
 const SKETCH_PARTS: { id: string; title: string; from: number; to: number }[] = [
-  { id: "sketch-draw", title: "Draw", from: 1, to: 100 }, { id: "sketch-dimension", title: "Dimension", from: 300, to: 900 },
-  { id: "sketch-modify", title: "Modify", from: 100, to: 200 }, { id: "sketch-constrain", title: "Constrain", from: 200, to: 300 },
+  { id: "sketch-draw", title: "Draw", from: 1, to: 100 }, { id: "sketch-modify", title: "Modify", from: 100, to: 200 },
+  { id: "sketch-constrain", title: "Constrain", from: 200, to: 300 }, { id: "sketch-dimension", title: "Dimension", from: 300, to: 900 },
 ];
 /**
  * The specialist sections, each one button and a caret on the bar, as Onshape groups them: the face runs the
@@ -204,8 +194,8 @@ function grouped(id: string, title: string, slots: Slot[]): Slot[] {
 const SECTION_TITLES: { [id: string]: string } = { edit: "Edit", sketch: "Sketch", solid: "Create", modify: "Modify", combine: "Combine", direct: "Direct editing", pattern: "Pattern", surface: "Surface", reference: "Reference geometry", board: "Circuit board", frame: "Frames", sheetmetal: "Sheet metal", library: "Custom features", inspect: "Inspect", view: "View", file: "File" };
 
 /** The toolbar for the mode the studio is in. */
-export function toolbarSections(studio: PartStudio, asMode?: Mode): Section[] {
-  const mode = asMode ?? modeOf(studio), s = studio.getState();
+export function toolbarSections(studio: PartStudio): Section[] {
+  const mode = modeOf(studio), s = studio.getState();
   const out: Section[] = [];
   const features = studio.definitions().filter((f) => f.toolbar !== false).slice().sort(byOrder((f) => f.toolbarOrder));
   const tools = (group: string): ToolDefinition[] => studio.tools().filter((t) => t.group === group && t.button !== false).slice().sort(byOrder((t) => t.order));
@@ -285,107 +275,4 @@ export function lastUsed(menuKey: string, entries: readonly Entry[]): Entry {
 }
 export function rememberUsed(menuKey: string, entry: Entry): void {
   if (getPrefs().toolVariant[menuKey] !== entry.id) setPrefs({ toolVariant: { ...getPrefs().toolVariant, [menuKey]: entry.id } });
-}
-
-
-// ---------------------------------------------------------------- the frame's bars (DESIGN.md §1)
-//
-//   top    Save a copy Import Export ▸ │ Undo Redo History │ Zoom to fit, to selection, Normal to, Views ▸ │
-//          Measure Section Render Comment                                     Search tools… S   (Finish sketch, Cancel)
-//   left   Planes │ Shaded with edges Shaded Wireframe Hidden lines Translucent │ Perspective Orthographic │ Timeline │ mm in
-//   right  modelling: Sketch │ Create │ Modify │ Combine │ Direct ▸ │ Pattern │ Surface ▸ │ Reference │ Frames ▸ │
-//          Sheet metal ▸ │ Custom ▸ │ Board          in a sketch: Draw │ Modify │ Constrain │ Dimension │ Extrude Revolve
-//
-// A section whose buttons would crowd a vertical bar keeps its most used ones (their `keep`) as buttons and the
-// rest in one flyout at its end, named after the section; the order is fixed, nothing moves by itself (R8).
-export type BarId = "top" | "left" | "right";
-
-/** How many buttons a section of the right bar keeps before the rest go into its flyout. */
-const ON_BAR: { [section: string]: number } = { solid: 6, modify: 5, combine: 3, pattern: 2, reference: 3, board: 2, sketch: 1,
-  "sketch-draw": 7, "sketch-modify": 6, "sketch-constrain": 6, "sketch-dimension": 2, "sketch-use": 2 };
-
-function crowded(sec: Section): Section {
-  const room = ON_BAR[sec.id];
-  if (room === undefined || sec.slots.length <= room + 1) return sec;
-  // the buttons with the highest keep stay, in their own order; the rest, in order, are one flyout
-  const ranked = sec.slots.map((sl, i) => ({ sl, i })).sort((a, b) => b.sl.keep - a.sl.keep || a.i - b.i).slice(0, room).map((x) => x.sl);
-  const stay = sec.slots.filter((sl) => ranked.includes(sl)), rest = sec.slots.filter((sl) => !ranked.includes(sl));
-  const parts: Entry[][] = [], titles: (string | null)[] = [];
-  let singles: Entry[] = [];
-  for (const sl of rest) {
-    if (sl.menu === null) { singles.push(...sl.entries); continue; }
-    if (singles.length) { parts.push(singles); titles.push(null); singles = []; }
-    parts.push(sl.parts ? sl.parts.flat() : sl.entries.slice()); titles.push(sl.menu);
-  }
-  if (singles.length) { parts.push(singles); titles.push(null); }
-  return { ...sec, slots: [...stay, { key: `${sec.id}/+more`, menu: `More ${sec.title.toLowerCase()} tools`, entries: parts.flat(), keep: 50, parts, partTitles: titles }] };
-}
-
-/** The flyout of views on the top bar: the isometric view first, then the six numbered ones. */
-function viewsSlot(studio: PartStudio): Slot {
-  const all = viewCommands(studio), pick = (id: string) => all.find((e) => e.id === "view:" + id)!;
-  return { key: "zoom/views", menu: "Views", entries: [pick("iso"), ...NUMBERED_VIEWS.filter((v) => v !== "iso").map((v) => pick(v))], keep: 60 };
-}
-
-/** The display options of the left bar: the view modes and the projection as radio buttons, the units. */
-export function displayEntries(studio: PartStudio): { modes: Entry[]; projection: Entry[]; units: Entry[] } {
-  const d = displayOf(studio), ds = d.getState(), s = studio.getState();
-  const inSketch = s.sketch ? "Finish the sketch first" : null;
-  const ICON: { [m in ViewMode]: string } = { "shaded-edges": "view:shaded-edges", shaded: "view:shaded", wireframe: "view:wireframe", "hidden-line": "view:hidden-lines", translucent: "view:transparency" };
-  const HINT: { [m in ViewMode]: string } = { "shaded-edges": "Faces shaded, edges drawn.", shaded: "Faces shaded, no edges.", wireframe: "Edges only, the faces see-through.", "hidden-line": "Edges only, those behind a face left out.", translucent: "Every part see-through, to look inside." };
-  const focus = () => studio.viewport.canvas.focus();
-  return {
-    modes: ALL_VIEW_MODES.map((m) => ({ id: ICON[m.id], title: m.title, hint: HINT[m.id] + (m.id === "translucent" ? "" : " W goes round the modes."), on: ds.mode === m.id, why: inSketch, run: () => { d.setMode(m.id); focus(); } })),
-    projection: [
-      { id: "view:perspective", title: "Perspective", hint: "Far things look smaller, as in a photograph.", on: ds.perspective, why: inSketch, run: () => { d.setPerspective(true); focus(); } },
-      { id: "view:orthographic", title: "Orthographic", hint: "Parallel lines stay parallel: true lengths on a face looked at square.", on: !ds.perspective, why: inSketch, run: () => { d.setPerspective(false); focus(); } },
-    ],
-    units: LENGTH_UNITS.filter((u) => u.id === "mm" || u.id === "in").map((u) => ({
-      id: "units:" + u.id, title: plural(u.title), text: u.id, hint: `Show and type lengths in ${plural(u.title).toLowerCase()}. For everybody working on this document; nothing changes size.`,
-      on: s.units.length === u.id, why: s.canEdit ? null : "View-only access", run: () => studio.setUnits({ length: u.id }),
-    })),
-  };
-}
-
-/** One of the frame's bars, by its sections (each between KiCad's separators). */
-export function barSections(studio: PartStudio, bar: BarId): Section[] {
-  const mode = modeOf(studio);
-  const tools = (group: string) => studio.tools().filter((t) => t.group === group).slice().sort(byOrder((t) => t.order));
-  const te = (t: ToolDefinition) => toolEntry(studio, t);
-  const one = (e: Entry, keep = 50): Slot => ({ key: e.id, menu: null, entries: [e], keep });
-  const section = (id: string, group: string, title: string, slots: Slot[]): Section => ({ id, group, title, slots });
-  if (bar === "top") {
-    const file = tools("file"), byId = (id: string) => file.find((t) => t.id === id);
-    const out: Section[] = [];
-    const save = byId("save-copy"), imp = byId("import");
-    const exp = file.filter((t) => t.id !== "save-copy" && t.id !== "import" && t.id !== "history");
-    const fileSlots: Slot[] = [];
-    if (save) fileSlots.push(one(te(save)));
-    if (imp) fileSlots.push(one(te(imp)));
-    if (exp.length) fileSlots.push(exp.length === 1 ? one(te(exp[0])) : { key: "file/Export", menu: "Export", entries: exp.map(te), keep: 50 });
-    out.push(section("file", "file", "File", fileSlots));
-    const hist = byId("history");
-    out.push(section("edit", "edit", "Edit", [...tools("edit").filter((t) => t.id !== "delete").map((t) => one(te(t))), ...(hist ? [one(te(hist))] : [])]));
-    const v = viewCommands(studio), vid = (id: string) => v.find((e) => e.id === "view:" + id)!;
-    out.push(section("zoom", "view", "View", [one(vid("fit")), one(vid("zoom-selection")), one(vid("normal")), viewsSlot(studio)]));
-    out.push(section("inspect", "inspect", "Inspect", tools("inspect").filter((t) => t.button !== false).map((t) => one(te(t)))));
-    return out.filter((x) => x.slots.length);
-  }
-  if (bar === "left") {
-    const d = displayEntries(studio), view = tools("view");
-    const planes = view.find((t) => t.id === "toggle-planes"), timeline = view.find((t) => t.id === "timeline");
-    return [
-      section("planes", "view", "Show", planes ? [one({ ...te(planes), id: planes.id })] : []),
-      section("display", "view", "Display", d.modes.map((e) => one(e))),
-      section("projection", "view", "Projection", d.projection.map((e) => one(e))),
-      section("panels", "view", "Panels", timeline ? [one(te(timeline))] : []),
-      section("units", "view", "Units", d.units.map((e) => one(e))),
-    ].filter((x) => x.slots.length);
-  }
-  // the right bar: the modelling tools, or in a sketch the sketch tools
-  const all = toolbarSections(studio);
-  if (mode === "sketch") return all.filter((x) => x.group === "sketch" || x.id === "sketch-use").map(crowded);
-  if (mode === "model") return all.filter((x) => x.group === "feature").map(crowded);
-  // a dialog open, or no edit rights: the modelling tools stay where they are (a click starts another feature, or says why not)
-  return toolbarSections(studio, "model").filter((x) => x.group === "feature").map(crowded);
 }

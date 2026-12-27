@@ -1,11 +1,11 @@
-// StatusBar.tsx — the part studio's status bar, KiCad's (shared/components/StatusBar.tsx: mono cells with a 1px
-// rule between them, 11 px), in KiCad's field order:
+// StatusBar.tsx — the strip under the viewport: what the part studio is doing, what a click will pick, how the
+// open sketch stands, and — always in the same place, at the right — the units the document is worked in.
 //
-//   message │ the sketch's standing │ picks │ n selected │ X Y Z under the pointer │ Select: filter │ Timeline │
-//   units (mm · deg · 0.001, a click changes them) │ the tool in hand │ ?
-//
-// The message is what the part studio is doing (the kernel starting, a rebuild n of m with its progress, a failure),
-// or the next step (an empty studio, a sketch waiting for its plane).  Nothing here waits on the kernel.
+//   left    the modelling kernel (starting, rebuilding, failed), or the next step for an empty studio
+//   middle  in a sketch: under-constrained (n freedoms), fully constrained, over-constrained; the tool's hint
+//           otherwise: what is selected, and what a click picks while a dialog field listens
+//   right   mm · deg · 0.001  — click to change the length unit, the angle unit and the decimal places for the
+//           document; the ? opens the shortcut sheet
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { cx } from "../../../shared/util";
 import { ANGLE_UNITS, LENGTH_UNITS, MAX_PLACES } from "../document/units";
@@ -18,10 +18,6 @@ import { setPrefs, usePref } from "./prefs";
 import { setDualUnit } from "../document/dual-units";
 import { setHistoryView } from "./Timeline";
 import { SelectionControl } from "./SelectionControl";
-import { lengthFactor } from "../document/units";
-import { featureDef as defOf } from "./studio";
-import { CELL } from "./Bar";
-import { useCoachTip } from "./coach-overlay";
 
 /** How the sketch stands, in a few words, and the tone that says it. */
 export function standing(s: EditorState): { text: string; detail: string; tone: "ok" | "free" | "bad" | "wait" } {
@@ -52,12 +48,10 @@ function SketchStanding({ studio }: { studio: PartStudio }) {
   );
 }
 
-export function UnitsControl({ studio }: { studio: PartStudio }) {
+function UnitsControl({ studio }: { studio: PartStudio }) {
   const u = useStudio(studio, (s) => s.units);
   const canEdit = useStudio(studio, (s) => s.canEdit);
   const [open, setOpen] = useState(false);
-  // where the popover hangs: fixed above the cell, since the status bar clips what overflows it
-  const [at, setAt] = useState<{ right: number; bottom: number } | null>(null);
   useEffect(() => {
     if (!open) return;
     const away = () => setOpen(false);
@@ -68,13 +62,13 @@ export function UnitsControl({ studio }: { studio: PartStudio }) {
   const example = (1).toFixed(u.places);
   const dual = usePref("dualUnit");
   return (
-    <div className={cx(CELL, "relative px-0")} onPointerDown={(ev) => ev.stopPropagation()}>
-      <button type="button" className={cx("appearance-none m-0 border-0 bg-transparent h-full px-2.5 flex items-center gap-1 mono text-xs text-ink-2 cursor-default hover:bg-paper hover:text-ink", open && "bg-paper text-ink")} aria-haspopup="dialog" aria-expanded={open} aria-label={`Units: ${u.length}, ${u.angle}, ${u.places} decimal places. Change`} data-units={`${u.length} ${u.angle} ${u.places}`}
-        {...tipHandlers({ title: "Units", hint: "The length unit, the angle unit and the decimal places this document is worked in. Any field also takes a unit typed with the number: 1 in, 25.4 mm." })} onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); setAt({ right: Math.max(4, window.innerWidth - r.right), bottom: window.innerHeight - r.top + 4 }); setOpen(!open); }}>
-        <span data-units-length>{u.length}</span><span className="text-ink-3">·</span><span data-units-angle>{u.angle}</span><span className="text-ink-3">·</span><span data-units-places>{example}</span>
+    <div className="relative flex-none" onPointerDown={(ev) => ev.stopPropagation()}>
+      <button type="button" className={cx("btn sm ghost h-6 min-h-0 px-2 gap-1.5 mono text-sm", open && "on")} aria-haspopup="dialog" aria-expanded={open} aria-label={`Units: ${u.length}, ${u.angle}, ${u.places} decimal places. Change`} data-units={`${u.length} ${u.angle} ${u.places}`}
+        {...tipHandlers({ title: "Units", hint: "The length unit, the angle unit and the decimal places this document is worked in. Any field also takes a unit typed with the number: 1 in, 25.4 mm." })} onClick={() => setOpen(!open)}>
+        <span className="font-semibold text-ink" data-units-length>{u.length}</span><span className="text-ink-3">·</span><span className="text-ink" data-units-angle>{u.angle}</span><span className="text-ink-3">·</span><span className="text-ink" data-units-places>{example}</span>
       </button>
       {open ? (
-        <div style={at ? { right: at.right, bottom: at.bottom } : undefined} className="cad-units fixed z-[50] w-72 p-2.5 flex flex-col gap-2 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="dialog" aria-label="Units of this document">
+        <div className="cad-units absolute right-0 bottom-full mb-1 z-[50] w-72 p-2.5 flex flex-col gap-2 rounded-md border border-line bg-panel shadow-panel text-sm text-ink" role="dialog" aria-label="Units of this document">
           <div className="font-semibold">Units of this document</div>
           <label className="flex items-center gap-2"><span className="w-16 text-ink-2">Length</span>
             <span className="seg">{LENGTH_UNITS.map((x) => <button key={x.id} type="button" className={cx(u.length === x.id && "on")} disabled={!canEdit} title={x.title} data-unit-length={x.id} onClick={() => studio.setUnits({ length: x.id })}>{x.id}</button>)}</span>
@@ -97,23 +91,6 @@ export function UnitsControl({ studio }: { studio: PartStudio }) {
   );
 }
 
-/** The name of the tool in hand, as KiCad's last field names it ("Select item(s)" when none). */
-function toolName(studio: PartStudio): string {
-  const s = studio.getState();
-  if (s.sketch) { const t = s.sketch.tool; if (!t || t === "select") return "Select item(s)"; return studio.tools().find((x) => x.id === t || x.id === "sketch-" + t)?.title || t; }
-  if (s.editing) return defOf(s.editing.draft.featureType)?.title || s.editing.draft.featureType;
-  const on = studio.tools().find((t) => (t.group === "inspect" || t.group === "view") && t.active && t.active(studio) && t.button !== false && t.id !== "toggle-planes" && t.id !== "timeline" && t.id !== "appearance-view-mode" && t.id !== "appearance-projection");
-  return on ? on.title : "Select item(s)";
-}
-
-/** X Y Z of the point under the pointer on the model, in the document's units (from the hover pick: no kernel call). */
-function Cursor({ studio }: { studio: PartStudio }) {
-  const p = useStudio(studio, (s) => s.hover?.point || null);
-  const u = useStudio(studio, (s) => s.units);
-  const f = lengthFactor(u.length), n = (v: number) => (v / f).toFixed(u.places);
-  return <span className={cx(CELL, "min-w-[calc(30ch+20px)] max-[1180px]:hidden")} data-cursor>{p ? `X ${n(p[0])}  Y ${n(p[1])}  Z ${n(p[2])}` : "X —  Y —  Z —"}</span>;
-}
-
 export function StatusBar({ studio }: { studio: PartStudio }) {
   const kernel = useStudio(studio, (s) => s.kernel);
   const loaded = useStudio(studio, (s) => s.loaded);
@@ -128,9 +105,6 @@ export function StatusBar({ studio }: { studio: PartStudio }) {
   const progress = useSyncExternalStore(studio.regenProgress.subscribe, studio.regenProgress.getState);
   const features = useStudio(studio, (s) => s.features);
   const editingName = useStudio(studio, (s) => s.editing?.draft.name || null);
-  useStudio(studio, (s) => s.sketch?.tool); useStudio(studio, (s) => s.editing?.draft.featureType); useStudio(studio, (s) => s.ui);
-  const coach = useCoachTip();
-  const tip = useStudio(studio, (s) => (typeof s.ui?.statusTip === "string" ? s.ui.statusTip : null));
   const share = kernel.state === "working" && progress.total > 1 ? Math.min(1, (progress.index + 1) / progress.total) : null;
   const timeline = usePref("timeline");
   let text = "", busy = false;
@@ -145,29 +119,23 @@ export function StatusBar({ studio }: { studio: PartStudio }) {
   else if (past !== undefined) text = "An earlier version: nothing can be edited.";
   else if (waiting) text = "Select a plane or a planar face for the new sketch.";
   else if (empty) text = "Choose Sketch to start a part.";
-  else if (tip) text = tip;
-  else if (coach) text = coach.text;
   const kinds = field ? studio.pickFilter() : picking ? ["plane", "face", "datum"] : null;
   return (
-    <footer className="cad-status flex items-stretch h-6 min-w-0 overflow-hidden bg-bench border-t border-line text-xs font-mono font-normal leading-[normal] text-ink-2 tabular-nums select-none" aria-label="Part studio status">
-      <span className={cx("cad-note sbmsg flex flex-1 items-center gap-1.5 px-2.5 min-w-0 overflow-hidden whitespace-nowrap font-sans", kernel.state === "failed" && "text-err")} role="status" data-kernel={kernel.state}>
-        {busy ? <span className="spinner flex-none" style={{ width: 10, height: 10 }} aria-hidden="true" /> : null}<span className="truncate">{text}</span>
-        {share !== null ? <span className="flex-none w-24 h-1.5 bg-line overflow-hidden" role="progressbar" aria-label="Rebuild" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.index + 1} data-regen-progress={`${progress.index + 1}/${progress.total}`}><span className="block h-full bg-ink-2" style={{ width: `${Math.round(share * 100)}%` }} /></span> : null}
-      </span>
-      {sketch ? <span className={cx(CELL, "font-sans min-w-0 max-w-[45%] overflow-hidden")}><SketchStanding studio={studio} /></span> : null}
-      {kinds ? <span className={cx(CELL, "font-sans gap-1")} data-pick-filter={kinds.join(" ")}><span className="text-ink-3">picks</span>{describeKinds(kinds)}</span> : null}
-      {!sketch ? <span className={cx(CELL, "max-[900px]:hidden")} data-selected-count={selected}>{selected ? `${selected} selected` : "nothing selected"}</span> : null}
-      <Cursor studio={studio} />
-      {!sketch ? <span className={cx(CELL, "px-0 font-sans [&_.btn]:h-full [&_.btn]:rounded-none [&_.btn]:px-2.5 [&_.btn]:text-xs")}><SelectionControl studio={studio} /></span> : null}
-      <span className={cx(CELL, "px-0 max-[700px]:hidden")}>
-        <button type="button" className={cx("appearance-none m-0 border-0 bg-transparent h-full px-2.5 font-sans text-xs text-ink-2 cursor-default hover:bg-paper hover:text-ink", timeline && "text-ink bg-paper")} aria-pressed={timeline} aria-label="Timeline" data-timeline-toggle
-          {...tipHandlers({ title: "Timeline", hint: "The features as a strip along the bottom, with a marker to drag for the rollback. It can stand beside the feature list or in its place." })} onClick={() => setHistoryView(studio, timeline ? "list" : "both")}>Timeline</button>
-      </span>
+    <footer className="cad-status flex items-center gap-3 h-7 px-2.5 bg-bench border-t border-line text-sm text-ink-2 select-none min-w-0" aria-label="Part studio status">
+      {text ? (
+        <span className={cx("cad-note flex items-center gap-1.5 min-w-0", kernel.state === "failed" && "text-err")} role="status" data-kernel={kernel.state}>
+          {busy ? <span className="spinner flex-none" style={{ width: 10, height: 10 }} aria-hidden="true" /> : null}<span className="truncate">{text}</span>
+          {share !== null ? <span className="flex-none w-24 h-1.5 rounded-full bg-line overflow-hidden" role="progressbar" aria-label="Rebuild" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.index + 1} data-regen-progress={`${progress.index + 1}/${progress.total}`}><span className="block h-full bg-[var(--mark)]" style={{ width: `${Math.round(share * 100)}%` }} /></span> : null}
+        </span>
+      ) : <span className="cad-note hidden" role="status" data-kernel={kernel.state} />}
+      {sketch ? <SketchStanding studio={studio} /> : null}
+      {kinds ? <span className="flex items-center gap-1 whitespace-nowrap" data-pick-filter={kinds.join(" ")}><span className="pill info">picks</span>{describeKinds(kinds)}</span> : null}
+      <span className="flex-1" />
+      {!sketch && selected ? <span className="whitespace-nowrap mono" data-selected-count={selected}>{selected} selected</span> : null}
+      <SelectionControl studio={studio} />
+      <button type="button" className={cx("btn sm ghost h-6 min-h-0 px-1.5 text-sm flex-none", timeline && "on")} aria-pressed={timeline} aria-label="Timeline" data-timeline-toggle {...tipHandlers({ title: "Timeline", hint: "The features as a strip along the bottom, with a marker to drag for the rollback. It can stand beside the feature list or in its place." })} onClick={() => setHistoryView(studio, timeline ? "list" : "both")}>Timeline</button>
       <UnitsControl studio={studio} />
-      <span className={cx(CELL, "font-sans min-w-[13ch] max-[640px]:hidden")} data-tool-in-hand>{toolName(studio)}</span>
-      <span className={cx(CELL, "px-0")}>
-        <button type="button" className="appearance-none m-0 border-0 bg-transparent h-full w-6 mono text-xs text-ink-2 cursor-default hover:bg-paper hover:text-ink" aria-label="Keyboard shortcuts" data-shortcuts-open {...tipHandlers({ title: "Keyboard shortcuts", shortcut: "?" })} onClick={() => studio.setUi({ help: true })}>?</button>
-      </span>
+      <button type="button" className="btn sm ghost h-6 min-h-0 w-6 p-0 justify-center mono text-sm text-ink flex-none" aria-label="Keyboard shortcuts" data-shortcuts-open {...tipHandlers({ title: "Keyboard shortcuts", shortcut: "?" })} onClick={() => studio.setUi({ help: true })}>?</button>
     </footer>
   );
 }

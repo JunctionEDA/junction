@@ -280,19 +280,6 @@ test("a failed feature: plain words first, the kernel's text behind Details, and
   assert.equal(F.explainFailure("").says, "This feature could not be built.");
 });
 
-test("the tool search: each command says where it is in the menus", () => {
-  const S = Q.MENU_SEP;
-  assert.equal(Q.menuPath("f:extrude", { kind: "feature", section: "solid" }), `Insert${S}Create`);
-  assert.equal(Q.menuPath("f:fillet:x", { kind: "feature", section: "modify" }), `Insert${S}Modify`);
-  assert.equal(Q.menuPath("f:plane", { kind: "feature" , section: "reference" }), `Insert${S}Reference geometry`);
-  assert.equal(Q.menuPath("sketch-line", { kind: "tool", group: "sketch", order: 10 }), `Sketch${S}Draw`);
-  assert.equal(Q.menuPath("sketch-coincident", { kind: "tool", group: "sketch", order: 210 }), `Sketch${S}Constrain`);
-  assert.equal(Q.menuPath("measure", { kind: "tool", group: "inspect" }), "Inspect");
-  assert.equal(Q.menuPath("view:fit", { kind: "view" }), "View");
-  Q.setMenuPath("measure", `Inspect${S}Measure`);
-  assert.equal(Q.menuPath("measure", { kind: "tool", group: "inspect" }), `Inspect${S}Measure`, "the menu bar's own path wins");
-});
-
 test("the tool search finds the sheet metal joggle and bend table by other words for them", () => {
   const all = [{ title: "Jog", keywords: Q.KEYWORDS["f:sm-jog"] }, { title: "Sheet metal table", keywords: Q.KEYWORDS["f:sm-table"] }, { title: "Fillet", keywords: Q.KEYWORDS["f:fillet"] }];
   const first = (q) => Q.searchCommands(all, q)[0]?.entry.title;

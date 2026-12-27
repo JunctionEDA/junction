@@ -10,7 +10,8 @@
 // assembly, the assistant's host) does the same with its own DerivedFeed and choice.
 import { loadSolver } from "../sketch/solver/load";
 import { startedSolver } from "../sketch/solver/solve";
-import { studioExtensions, type PartStudio } from "../ui/studio";
+import { type PartStudio } from "../ui/studio";
+import { studioExtensions } from "../ui/extensions";
 import { hasConfigurations, minimalChoice, resolveChoice, setViewConfiguration, viewConfigurationOf, type ConfigChoice } from "./configurations";
 import { DerivedFeed } from "./derived-sources";
 import { watchProjectVariables } from "./project-variables";

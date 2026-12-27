@@ -18,7 +18,8 @@ import { displayOf } from "../../inspect/appearance-display";
 import type { BodyResult } from "../../kernel/protocol";
 import type { SketchData } from "../../sketch/format";
 import { loadSolver } from "../../sketch/solver/load";
-import { featureDef, studioExtensions, type PartStudio } from "../studio";
+import { featureDef, type PartStudio } from "../studio";
+import { studioExtensions } from "../extensions";
 import { parseFilter, runFilter, type FilterBody, type FilterFeature, type FilterResult } from "./filter";
 
 /** feature types whose result is reference geometry or a sketch: things that are looked at, so can be hidden */
@@ -188,17 +189,4 @@ export function pasteSketch(studio: PartStudio): string | null {
   if (!studio.commit(changes)) return null;
   studio.selectFeature(feature.id);
   return feature.id;
-}
-
-// ---------------------------------------------------------------- the times in the rows (an option of this browser)
-const SHOW_TIMES_KEY = "junction.cad.featurelist.times";
-/** Whether each row shows how long its feature took to rebuild. */
-export function readShowTimes(studio: PartStudio): boolean {
-  const v = studio.getState().ui?.showRegenTimes;
-  if (typeof v === "boolean") return v;
-  try { return localStorage.getItem(SHOW_TIMES_KEY) === "1"; } catch (e) { return false; }
-}
-export function setShowTimes(studio: PartStudio, on: boolean): void {
-  try { if (on) localStorage.setItem(SHOW_TIMES_KEY, "1"); else localStorage.removeItem(SHOW_TIMES_KEY); } catch (e) { /* private mode: it lasts as long as the page */ }
-  studio.setUi({ showRegenTimes: on });
 }
