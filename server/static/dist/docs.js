@@ -3772,7 +3772,7 @@ A **project variable** is defined once and can be used in every part studio of t
 
 - Use it by name in any number field or dimension, like a variable of the part studio.
 - Changing it rebuilds every part studio that is open. One that is not open is right the next time it is built.
-- A variable of the part studio with the same name hides the project variable there.
+- A variable of the part studio with the same name hides the project variable there. Its row is marked **local**, and its tooltip says which project variable it hides. The project's row is dimmed, its name struck through, and says **hidden here**.
 - Renaming a project variable is carried into the other project variables. Part studios that used the old name keep their last numbers until you change them.
 - Deleting one leaves the features that used it at their last value.
 
@@ -3804,20 +3804,24 @@ In the **Configurations** panel add an input:
 - **Add checkbox:** on or off.
 - **Add number:** a value in a range, used as a variable in any number field.
 
-A list or checkbox has a table. **Add column** asks what the column drives: type \`Extrude 1.depth\` for a feature's parameter, \`Rib.suppressed\` to leave a feature out, a sketch's dimension, or \`#variable\` for a variable. Then fill in a value for each option. An empty cell leaves the part studio's own value.
+A list or checkbox has a table. **Add column** opens a list of what a column can drive, under the feature it belongs to: each of its fields, its sketch dimensions, and **Suppressed** to leave it out; then the part studio's variables. Type in **Filter** to find one (\`depth\`, \`rib\`). What is a column already is greyed. Then fill in a value for each option. An empty cell leaves the part studio's own value.
 
-The choice at the top of each input is **your own view**: picking Large shows you the large variant and changes nothing for anyone else. **Default** goes back to the default configuration.
+The input's name can be edited in its row. A list's option is renamed in its cell and deleted with the \xD7 beside it.
+
+The choice in each input's row is **your own view**: picking Large shows you the large variant and changes nothing for anyone else. **Default** goes back to the default configuration. The same choosers are in the top toolbar, after **Configuration**, for the first three inputs.
+
+In a feature's Properties, a field that a column drives is marked with the input's name. Its tooltip gives the value in the configuration in view. A feature that a column suppresses says so at the top.
 
 Every input is also a variable, so an expression can follow it directly.
 
 ### What is not finished
 
-- The column is chosen by typing its target into a plain prompt.
 - An assembly instance can use a chosen configuration, but only the assistant can set it for now. The Insert dialog has no chooser yet.
 - An assembly's own configurations are not wired in the editor.`},{slug:"mech/assembly-structure",title:"Assembly structure, parts lists and display",summary:"Flexible sub-assemblies, dissolve, mirror, a structured parts list with part properties, and what is available through the assistant for now.",section:"mech",order:9,track:"all",new:!0,keywords:["assembly","flexible","sub-assembly","dissolve","mirror","mate connector","pattern","parts list","bom","structured","flattened","part number","revision","display state","named view","exploded view","steps"],where:"In an assembly, the toolbar and the Bill of materials panel",body:`## In the editor
 
 - **Dissolve sub-assembly** brings the parts of the selected sub-assembly into this assembly, with their mates.
-- **Mirror** makes a copy of the selected instances on the other side of a plane (yz, xz or xy, through a distance you type). A part that is its own mirror image is mirrored exactly. A part with a hand is placed the same hand and Junction tells you: mirror the part in its part studio and Replace the copy.
+- **Move to origin** and **Move to origin and align**, in an instance's right-click menu in the instance list, put the instance's origin on the assembly's (and its axes along the assembly's). Its mates come along as in a drag; a fixed instance does not move.
+- **Mirror** makes a copy of the selected instances on the other side of a plane (**YZ: left to right**, **XZ: front to back** or **XY: top to bottom**, picked from a list, through a distance you type). Its form, like the other assembly forms (Position, patterns, mate values), opens in the **Properties** pane at the top of the right dock, not over the model. A part that is its own mirror image is mirrored exactly. A part with a hand is placed the same hand and Junction tells you: mirror the part in its part studio and Replace the copy.
 - **Bill of materials** has **Structured** (parts under the sub-assembly they are in) and **Flattened** (every part once, its quantities added up), and a **Rev** column. A click on a line selects its instances.
 - **Flexible sub-assembly** marks the selected sub-assembly as flexible, so its own mates are solved with this assembly's and its parts can move here. Its parts' places are kept in this assembly; the sub-assembly's own document is not changed.
 
@@ -3909,19 +3913,27 @@ The tree of sheets and objects is on the left, the sheet in the middle with a ta
 
 The views are projected from the model as it stands. When the model changes they are projected again; a view that is being drawn shows a spinner and keeps what was drawn before until the new projection arrives. **View \u2192 Redraw from the Model** projects everything again. Two people in one drawing see each other's edits, and undo is per person.
 
+The others who have the drawing open are listed at the right of the menu bar, each with their colour. Hover over a name to see which sheet they are on and what they have selected, and click it to go there. What they have selected on your sheet is outlined in their colour.
+
 | Tool | What it does |
 |---|---|
 | **Model View** | Front, Top, Right, Left, Back, Bottom, Isometric, Dimetric or Trimetric. Click where it goes. |
 | **Projected View** | A view in line with a selected view. |
 | **Section View** | A cut through a view, hatched. |
 | **Detail View** | A circle of a view, enlarged: click its middle, then its size. |
+| **Auxiliary View** | The model seen square to a slanted edge: click a straight edge of a view, then where the new view goes. |
 | **Dimension** | A length, a distance, an angle, a radius or a diameter read from the model. Click an edge or a circle, or two points, then where the number goes. |
 | **Note** | Text with an arrow to the model. |
 | **Centre Mark** | The cross at the middle of a circle or a hole. **Centre Marks on Every Hole** does a whole view. |
 | **Hole Callout** | A hole's diameter, depth and thread, read from the model. |
+| **Feature Control Frame** | A geometric tolerance. Click the edge or face it is on (or an empty place, for a frame with no leader), then where the frame goes. Set the symbol, tolerance and datums in the properties. |
+| **Datum** | A datum letter on an edge or a face: click it, then where the letter goes. The next free letter is used. |
 | **Bill of Materials** | The assembly's parts with item numbers. Only in a drawing of an assembly. |
 | **Balloons** | An item number of the parts list on every part of the selected view. Add the bill of materials first. |
 | **Hole Table** | Every hole of a view with X, Y and size. |
+| **Bend Table** | The bends of a sheet metal flat pattern: select the flat view, then click where the table goes. |
+| **Cut List** | The frame members of a part studio, with profile, length and end angles. Only in a drawing of a part studio. |
+| **Revision Table** | The drawing's revisions. It starts with one row. Right-click it and choose **Add Revision...** for the next; that also sets the title block's revision. |
 | **Title Block**, **Add Sheet** | The title, revision, company and names; more sheets. |
 
 In the properties you can set a view's scale, hidden lines, tangent edges and label, a dimension's decimals, tolerance, prefix and suffix, and first or third angle projection and millimetres or inches for the whole drawing.
@@ -3934,11 +3946,10 @@ A dimension whose edge is gone from the model says so, so you know to attach it 
 
 ## Not finished
 
-- **Presence.** You do not see who else has the drawing open or where they are working.
 - **Hole data for assemblies.** Hole callouts and hole tables read their holes from a part studio. In a drawing of an assembly they have no hole data.
 - **Earlier drawings.** A model drawing made on 2026-12-26 was stored as a \`.jdrw\` file and does not open in this editor. Make it again with Create drawing.
 - Broken views.
-- Auxiliary views, GD&T frames, datum tags, revision tables, cut lists and bend tables can be in a drawing (the assistant can add them) and are drawn and editable in the properties, but have no tool in the toolbar.`},{slug:"mech/trash",title:"Trash on the project Home",summary:"A deleted part studio, assembly, PCB, file or folder goes to the project's trash with its history. Put it back or delete it forever from Home.",section:"mech",order:12,track:"all",new:!0,keywords:["trash","delete","deleted","restore","undo","recover","bin","home","empty trash"],where:"Home tab \u2192 Trash",body:`Deleting a tab or a file does not destroy it. It moves to the project's trash with its history.
+- A revision table's rows are added from its right-click menu. To change or remove a row, ask the assistant.`},{slug:"mech/trash",title:"Trash on the project Home",summary:"A deleted part studio, assembly, PCB, file or folder goes to the project's trash with its history. Put it back or delete it forever from Home.",section:"mech",order:12,track:"all",new:!0,keywords:["trash","delete","deleted","restore","undo","recover","bin","home","empty trash"],where:"Home tab \u2192 Trash",body:`Deleting a tab or a file does not destroy it. It moves to the project's trash with its history.
 
 ## Delete
 
@@ -4006,33 +4017,48 @@ A cone unrolls to a sector of a ring and a cylinder to a rectangle, both exactly
 
 ### Sheet metal table
 
-**Sheet metal table** is a feature that changes bends by their id. Type one bend a line in **Rows**:
+**Sheet metal table** is a feature that changes bends by their id. Its **Rows** field is a grid, one bend a row:
+
+| Column | What it does |
+|---|---|
+| **Bend** | The bend, chosen from the model's bends by the feature that made it and its number, with its angle and direction. |
+| **Radius**, **K** | An inside radius and a K-factor of its own. Empty: the value its feature gave it. |
+| **Joint** | **Bend**, **Rip** (the bend becomes a rip), or **Rip, open** (the corner is left open). |
+| **\xD7** | Takes the row out. The bend is as its feature made it. |
+
+**Add row** adds a row for the next bend that has none. Hovering a row lights the bend in the model.
+
+Under the grid, **Rows as text** takes the same rows typed one bend a line, applied before the grid:
 
 \`\`\`
 fl.b2 radius=2 k=0.4
 fl.b3 rip
 \`\`\`
 
-- \`radius=\` and \`k=\` give that bend an inside radius and a K-factor of its own.
-- \`rip\` turns the bend into a rip. \`rip open\` leaves the corner open.
-- Take the row away and the bend is as its feature made it.
-
-The feature's note lists every bend with its id, angle, direction, radius, K-factor, allowance and deduction. In the Flat pattern panel, hover a row of the bend table to see the bend's id.
+The feature's note lists every bend with its id, angle, direction, radius, K-factor, allowance and deduction.
 
 ### Flat pattern and DXF
 
-The **Flat pattern** panel shows each piece laid flat, its size, and a bend table: direction, angle, radius, K, allowance, deduction and length. A piece that overlaps itself is marked.
+The **Flat pattern** panel shows each piece laid flat, its size, and a bend table: direction, angle, radius, K, joint, allowance, deduction and length. A piece that overlaps itself is marked.
 
-**DXF** downloads the piece with its geometry on layers:
+The bend table can be edited:
+
+- Type a **Radius** or a **K**-factor, or set **Joint** to **Rip** or **Rip open**. The change is written as that bend's row of a **Sheet metal table** feature. When the part studio has none, one is added after the last sheet metal feature.
+- A changed value is shown in bold. **\xD7** on its row takes the row out.
+- A bend that a table made a rip is listed under **Rips from the table**, with **Bend again**.
+
+Hovering a row lights the bend's faces in the model and its line in the flat view, with the two lines it lies between. Hovering a bend line in the flat view, or the bend in the model, lights its row.
+
+**DXF** downloads the piece with its geometry on layers. **DXF options** under the pieces set **Bend extents**, **Bend table**, the **Scale** and the **File units** (mm, cm, m or in). They are remembered in this browser.
 
 | Layer | What is on it |
 |---|---|
 | \`CUT\` | The outline. |
 | \`CUT_INNER\` | Holes and inside cuts. |
 | \`BEND_UP\`, \`BEND_DOWN\` | Bend lines, by direction. |
-| \`BEND_EXTENT\` | The two lines each bend lies between. Only when asked for through the assistant. |
+| \`BEND_EXTENT\` | The two lines each bend lies between. Only with **Bend extents** on. |
 | \`FORM\` | The centre of each dimple or louver. |
-| \`BEND_TABLE\` | The bend table as text, and a number at each bend line. |
+| \`BEND_TABLE\` | The bend table as text, and a number at each bend line. Leave out with **Bend table** off. |
 
 ### Finish sheet metal
 
@@ -4045,7 +4071,6 @@ The **Flat pattern** panel shows each piece laid flat, its size, and a bend tabl
 - Flange and Hem work on the edges of flat walls, not on the rim of a wall made by Roll.
 - A cut in a wall made by Roll is not carried into the sheet metal part. Junction warns when that happens.
 - The material tables give K-factors by radius over thickness. There are no tables of bend allowance or deduction by angle.
-- The bend table in the panel cannot be edited there. Use the Sheet metal table feature.
 
 ## Frames
 
@@ -4058,6 +4083,8 @@ The **Flat pattern** panel shows each piece laid flat, its size, and a bend tabl
 - **Metric** sizes are the European ones: hollow sections, tubes, angles, UPN and UPE channels, IPE, HEA and HEB beams, and bars.
 - **Inch** sizes are the AISC ones: HSS, schedule 40 pipe, L, C, W and S shapes.
 - **T-slot** has the 20, 30, 40 and 45 mm series, each also two modules wide (20\xD740 to 45\xD790), and the 1 in and 1.5 in series. They are drawn to the nominal slot, not to one maker's section.
+
+**Size** is a list grouped by standard (**Metric**, **Inch**) and, for channels and beams, by series (UPN, UPE; IPE, HEA, HEB; C; W, S). Type in its **Filter** box to narrow it: \`hss 4\`, \`ipe\`, \`40x40\`.
 
 Sections are drawn with sharp corners: no root or corner radii and no flange taper.
 
@@ -4077,9 +4104,11 @@ Choose **Custom (from a sketch)** and pick the **Profile sketch**: the regions o
 
 ### Cut list
 
-**Cut list** groups the members, gussets and end caps by profile, length, end cuts and tag. The **Cut list** panel shows the item number, quantity, description, length, ends and mass, with a total row.
+**Cut list** groups the members, gussets and end caps by profile, length, end cuts and tag. The **Cut list** panel shows, for each row, the item number, quantity, description, tag, length, **End 1** and **End 2** (square, mitre with its angle, cope or trim), mass each, total length and total mass, with a total row. The table scrolls sideways; the item, quantity and description stay.
 
-**CSV** downloads the table with these columns: Item, Qty, Description, Type, Length (mm), Angle 1 (deg), Angle 2 (deg), Parts, End 1, End 2, Mass each (kg), Total length (mm), Total mass (kg) and Tag. An end is square, mitre, cope or trim. The totals are in the panel's last row, not in the file.
+Under it, **Stock** says what to buy: the members' total length for each profile and tag, with how many pieces and their mass.
+
+**CSV** downloads the table with these columns: Item, Qty, Description, Type, Length (mm), Angle 1 (deg), Angle 2 (deg), Parts, End 1, End 2, Mass each (kg), Total length (mm), Total mass (kg) and Tag, and a last line of totals.
 
 - **Material** in Frame sets the density for the mass: **Usual for the profile** (aluminium for T-slot, steel for the rest), steel, stainless steel or aluminium.
 - **Tag** is a word of your own. Members with different tags are listed apart, and **Only tags** in Cut list keeps just those.
@@ -4087,20 +4116,18 @@ Choose **Custom (from a sketch)** and pick the **Profile sketch**: the regions o
 
 ### Limits
 
-- A frame follows lines and arcs. Other curves are refused.
-- The size list is one long list per profile. It is not grouped by standard yet.`},{slug:"mech/simulation",title:"Simulation",summary:"Stress, deflection and safety factor of a part under load, or its natural frequencies. Hold faces, load faces, run. The answer is numbers for now; the colour map on the model is not drawn yet.",section:"mech",order:14,track:"all",new:!0,keywords:["simulation","fea","finite element","stress","von mises","deflection","displacement","safety factor","reaction","modal","natural frequency","study","constraint","load","force","pressure","moment","gravity","bearing"],where:"In a part studio, Simulation opens the Simulation panel. Through the AI assistant, the stress and modal checks.",body:`A **study** says what holds the model and what pushes on it. Junction works out the stress, the deflection and the safety factor, or the frequencies the part rings at.
-
-> [!warn]
-> The panel shows numbers only. The colour map on the model, its legend and the bent shape are not drawn in the editor yet. The assistant can make a picture of the bent shape coloured by stress.
+- A frame follows lines and arcs. Other curves are refused.`},{slug:"mech/simulation",title:"Simulation",summary:"Stress, deflection and safety factor of a part under load, or its natural frequencies. Hold faces, load faces, run, and see the answer as a colour map on the bent model.",section:"mech",order:14,track:"all",new:!0,keywords:["simulation","colour map","color map","legend","deformed shape","mode shape","animate","fea","finite element","stress","von mises","deflection","displacement","safety factor","reaction","modal","natural frequency","study","constraint","load","force","pressure","moment","gravity","bearing"],where:"In a part studio, Simulation opens the Simulation panel. Through the AI assistant, the stress and modal checks.",body:`A **study** says what holds the model and what pushes on it. Junction works out the stress, the deflection and the safety factor, or the frequencies the part rings at.
 
 ## Make a study
 
 Open **Simulation** and choose **New stress study** or **New modal study**. A study is stored in the part studio, so everyone sees the same one. Its answer is not stored: each person runs it.
 
-1. Select faces in the model.
-2. In **Add\u2026**, choose a constraint or a load. It goes on the selected faces. **Use selection** on an entry puts it on other faces.
+1. In **Add\u2026**, choose a constraint or a load.
+2. Click its faces in the model. The entry is marked while it takes faces: a click adds a face, a click on one it has takes it out. Press **Done** or Esc to stop. **Pick** on an entry starts again.
 3. Type the values.
 4. Press **Run**.
+
+Faces selected before **Add\u2026** go straight onto the new entry, and **Use selection** puts an entry on the faces selected now. Hover an entry to see its faces in the model. While the panel is open the model shows the study: an arrow for each force, pressure and moment, an arrow beside the model for gravity, and a mark on each held face (a cone for Fixed, a ball for Sliding, a double arrow for Held in one direction).
 
 When the model, a material or the study changes, the panel says so and the button reads **Run again**.
 
@@ -4126,6 +4153,13 @@ A frequency study has constraints only. With none, the part rings free and its r
 
 ## Results
 
+The answer is drawn on the model: a colour map with its legend at the top left of the view (range and unit, and a line at the yield strength for stress), the bent shape, and a dot with its value at the largest stress and the largest deflection. Grey is where no material was found.
+
+- **Colour by** chooses the field: von Mises stress, deflection, safety factor (red is low; 10 and over look alike), or the three principal stresses. Changing it does not run the study again.
+- **Deformed** in the legend draws the bent shape or the rest shape. The bend is drawn larger than it is, so it shows: the legend and the results give the scale (\xD740 draws a 0.1 mm deflection 4 mm).
+- For a frequency study, click a **Mode** row to see its shape; it swings back and forth, unless **Animate** is off. A mode's shape has no size of its own: its largest movement is drawn at the length the legend gives.
+- **Show in model** in the results, or \xD7 on the legend, turns the colours off and on. A part rebuilt since the run keeps its own look until you run it again.
+
 **Stress study:**
 
 - **Largest stress**: von Mises, in MPa. Hover the row to see the part, the face and the place.
@@ -4136,9 +4170,9 @@ A frequency study has constraints only. With none, the part rings free and its r
 
 **Frequencies:** each mode in Hz, lowest first. **Modes** sets how many (6 at first, up to 20).
 
-### The quality hint
+### Mesh quality
 
-Under the results a line says how many elements the thinnest walls are across:
+The **Mesh quality** row says Good, Fair or Coarse, with a dot, from how many elements the thinnest walls are across (the hint under it says more):
 
 - About 3.5 or more: the stresses there are resolved.
 - About 2 to 3.5: deflections are sound, peak stresses in those walls are approximate.
@@ -4180,10 +4214,10 @@ An assembly now has a picture on the project page, the project's card and its ta
 
 - The instances are drawn where the document had them then. Nothing is solved again.
 - Part studios, sub-assemblies and **boards are drawn as they were** at that version, not as they are now.
-- A banner reads "Viewing \u2026 \xB7 read-only \xB7 the lists show the current assembly". **Back to current** takes the picture away.
-
-> [!warn]
-> The earlier version is a picture over the viewport. The instance list, the mate list and the tools beside it stay the current assembly's.
+- A banner reads "Viewing \u2026 \xB7 read-only \xB7 the lists show this version". **Back to current** takes the earlier version away.
+- The **instance list** and the **mate list** show the earlier version's instances and mates. A strip at the top of the instance list names the version and says it is read-only.
+- Click an instance in the list to pick it out: it is drawn in the selection colour and the others fade. The properties at the bottom show what it was.
+- The editing tools are off while an earlier version is shown.
 
 A part that came from a model file is not drawn in an earlier version; Junction says so. A Derived feature inside a part reads its source as it is now, unless the feature pins it.
 
@@ -4205,24 +4239,31 @@ The assistant gets the same list as text when asked what changed since a version
 ## Limits
 
 - **Compare draws both sides with the parts and boards as they are now.** It shows what changed in the assembly, not in its parts. The window says "Parts and boards are drawn as they are now."
-- The earlier version on screen cannot be selected, measured or edited.`},{slug:"mech/fasten-checks",title:"Fasten, manufacturing checks and board openings",summary:"Put a screw with its washers and nut into a hole and every hole like it in one step, ask the assistant whether a part can be printed, milled or cut from sheet, and cut openings for a board's connectors that follow the board.",section:"mech",order:16,track:"all",new:!0,keywords:["fasten","screw","bolt","nut","washer","fastener","stack","hole","hardware","m3","3d print","overhang","support","bridge","cnc","milling","undercut","pocket","laser","sheet","manufacturability","dfm","board openings","connector","usb","cutout","switch","led","light pipe"],where:"Fasten is in an assembly's Pattern menu. Board openings is in a part studio's Board menu. The manufacturing checks are through the AI assistant.",body:`## Fasten
+- The earlier version on screen is selected from the lists only, not by clicking in the viewport. It cannot be measured or edited.`},{slug:"mech/fasten-checks",title:"Fasten, manufacturing checks and board openings",summary:"Put a screw with its washers and nut into a hole and every hole like it in one step, ask the assistant whether a part can be printed, milled or cut from sheet, and cut openings for a board's connectors that follow the board.",section:"mech",order:16,track:"all",new:!0,keywords:["fasten","screw","bolt","nut","washer","fastener","stack","hole","hardware","m3","3d print","overhang","support","bridge","cnc","milling","undercut","pocket","laser","sheet","manufacturability","dfm","board openings","connector","usb","cutout","switch","led","light pipe"],where:"Fasten is in an assembly's Pattern menu. Board openings is in a part studio's Board menu. The manufacturing checks are Inspect > Manufacturing check in a part studio, and through the AI assistant.",body:`## Fasten
 
 **Fasten** puts a whole screw stack into an assembly in one step.
 
-1. In an assembly, choose **Pattern \u2192 Fasten**.
-2. Click a hole, on its wall or its rim, on the side the screw's head goes.
-3. Junction measures the stack of parts the hole runs through and proposes a screw. Change what you like and accept.
+1. In an assembly, choose **Pattern \u2192 Fasten**. The form opens in the **Properties** pane at the top of the right dock.
+2. Move the pointer over the holes. **Under the pointer** shows the stack of parts the hole runs through, with each part's bore and depth, and the screw Junction would choose.
+3. Click a hole, on its wall or its rim, on the side the screw's head goes.
+4. A see-through preview of the screw, its washers and its nut shows in the hole. The other holes with the same stack are marked. Change what you like and choose **Fasten**.
 
-The form shows the parts in the stack with their hole diameters, the grip, and the fit. Its fields:
+The form's fields:
 
 | Field | What it does |
 |---|---|
-| **Size** | M1.6 to M24. Chosen from the clearance fit of the holes. |
-| **Head** | socket, button, hex or flat. |
-| **Length** | 0 lets Junction choose a stock length from the grip, the washers and the nut, or from the thread engagement in a tapped hole. |
+| **Size** | M1.6 to M24, picked from a list. Chosen from the clearance fit of the holes. |
+| **Head** | **Socket**, **Button**, **Hex** or **Flat**. A head not made in the chosen size is greyed. |
+| **Length** | **For the stack** lets Junction choose a stock length from the grip, the washers and the nut, or from the thread engagement in a tapped hole. Or pick a stock length. |
 | **Washer under the head** | On unless the head is countersunk or sits in a counterbore. |
 | **Nut**, **Washer under the nut** | For a hole that goes through. Not shown when the last part is tapped. |
-| **Every hole like it** | Also fastens every other hole with the same stack. |
+| **Every hole like it** | Also fastens every other hole with the same stack. The count shows how many there are. |
+
+Click the **Hole** field to choose another hole. Escape or **Cancel** closes the form.
+
+### Add holes
+
+Click a flat face where there is no hole, and the form offers **Add holes** instead: a Hole feature in each part the screw's line runs through, a clearance hole in each part and a tapped hole in the last when **Tap the last part** is on. Pick the size and choose **Add N holes**. The features are added to each part's own part studio, which you can undo there.
 
 The hardware is Junction's standard parts. Each piece is fastened to the rim of the hole it sits on, so it follows the part when its thickness changes.
 
@@ -4233,12 +4274,11 @@ Through the assistant, the same step is one edit. Where the parts have no hole a
 ### Limits
 
 - Metric coarse sizes only. A hole for an inch screw is reported, not fastened.
-- Size and head are typed as text in the form, not picked from a list.
-- There is no preview of the screw before you accept.
+- Add holes needs edit rights in the part studios the parts come from.
 
 ## Manufacturing checks
 
-Three checks say whether a part can be made. For now they are available **through the assistant only**: there is no panel and no colour map in the editor.
+Three checks say whether a part can be made. In a part studio, **Inspect > Manufacturing check** (also in the Inspect toolbar and Ctrl+K) opens the **Manufacturing check** panel; the assistant has the same checks.
 
 | Check | What it reports |
 |---|---|
@@ -4253,6 +4293,22 @@ The numbers in the table are the limits at first. Say your own, for example:
 - "Is the panel fine for laser cutting in 3 mm sheet?"
 
 The answer lists what is wrong in plain sentences with the face and the place, and the assistant can highlight it in a picture.
+
+### In the panel
+
+1. Choose the check in **Made by**: 3D printing, CNC milling or Cut from sheet.
+2. Change the limits if yours differ: the way up on the printer, the overhang angle, nozzle, build volume; the setups (where the tool comes from) and the cutter; the sheet's thickness (empty: measured) and the ratios.
+3. Press **Run check**.
+
+The model is coloured by what the check measures, with a legend at the top left of the view, the same as a simulation's:
+
+| Check | The colour |
+|---|---|
+| 3D printing | How far each surface leans past upright looking down: blue needs nothing under it, red is a ceiling. The legend marks the overhang limit. |
+| CNC milling | Red where no setup's tool reaches, blue where one does. |
+| Cut from sheet | On a cut wall, how much material is behind it: red is narrow. Grey is not a cut wall. The legend marks the narrowest web. |
+
+**Findings** lists what is wrong, each with a dot for how bad it is. Hover a finding to see its face and its place in the model; click it to select the face. For 3D printing, **Ways up** lists the ways the part could stand, best first; **Turn it this way** checks it again standing that way up and turns the view so that way is up. **Show in model** turns the colours off and on; a part rebuilt since keeps its own look until the check is run again.
 
 The checks work on the mesh of the part. The support volume is an estimate.
 
@@ -4274,16 +4330,23 @@ In a part studio with a Board feature, choose **Board \u25BE \u2192 Board openin
 | **Corner radius** | Of rectangular openings. |
 | **LED hole** | The round hole over an LED, for a light pipe. 0 uses the LED's own size. |
 | **Past the face**, **Start behind** | How far the cut goes. 0 past the face cuts through everything in the way. |
-| **Per part** | Overrides by reference, for example \`J1: stadium, clearance 0.3; SW1: round; D1: skip; J2: rectangle, radius 1, width 12, height 6, dx 0, dy 1\`. |
 | **Bodies to cut** | Leave empty for every body. |
 
 An opening is the part's envelope as the wall sees it: the 3D model's extent, or the courtyard when there is no model.
+
+Under the fields, the form has three boxes of its own:
+
+- **Openings** is a table with a row for every opening the feature made. Each row has the part, its **Shape** (**By the part**, **Rectangle**, **Stadium**, **Round** or **Skip**) and its **W**, **H**, **Clear.** (clearance) and **R** (corner radius). An empty cell shows, greyed, the value the feature used. Type a value to override it for that part, and clear the cell to go back. Overrides the table can't read are listed under it.
+- **Left out** lists the parts near the wall that got no opening, and why. **Take it in** gives one an opening.
+- **Keep-out** checks a body against the board's parts. Pick the body (at first, the one the wall is on) and a clearance and choose **Check**. Each part that runs into the body or comes nearer than the clearance is listed with its distance, or the form says that all parts are clear.
+
+Through the assistant, the overrides are the feature's \`overrides\` parameter, for example \`J1: stadium, clearance 0.3; SW1: round; D1: skip; J2: rectangle, radius 1, width 12, height 6, dx 0, dy 1\`.
 
 ### Limits
 
 - The wall's face must be flat.
 - The feature needs a Board feature before it in the list.
-- **Per part** is typed as text. There is no table to edit the overrides in.`},{slug:"reference/shortcuts",title:"Keyboard shortcuts",summary:"The hotkeys you will use most in the schematic and board editors.",section:"reference",order:1,track:"all",new:!1,keywords:["hotkeys","shortcuts","keyboard","keys","keymap","bindings"],where:"",body:`Junction uses KiCad's own hotkeys. **Help \u2192 List Hotkeys** shows every one for the editor you are in, and **Preferences \u2192 Hotkeys** changes them (kept per browser). Coming from Altium? Switch to its keys, chained hotkeys like P then T included: see [Altium keymap and chained hotkeys](/docs/reference/keymaps). On a Mac, Ctrl is \u2318.
+- The table sets shape, size, clearance and radius. An offset (\`dx\`, \`dy\`) is set through the assistant.`},{slug:"reference/shortcuts",title:"Keyboard shortcuts",summary:"The hotkeys you will use most in the schematic and board editors.",section:"reference",order:1,track:"all",new:!1,keywords:["hotkeys","shortcuts","keyboard","keys","keymap","bindings"],where:"",body:`Junction uses KiCad's own hotkeys. **Help \u2192 List Hotkeys** shows every one for the editor you are in, and **Preferences \u2192 Hotkeys** changes them (kept per browser). Coming from Altium? Switch to its keys, chained hotkeys like P then T included: see [Altium keymap and chained hotkeys](/docs/reference/keymaps). On a Mac, Ctrl is \u2318.
 
 ![Help \u2192 List Hotkeys](ref-hotkeys.webp)
 

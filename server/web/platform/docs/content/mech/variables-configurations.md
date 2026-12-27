@@ -13,7 +13,7 @@ A **project variable** is defined once and can be used in every part studio of t
 
 - Use it by name in any number field or dimension, like a variable of the part studio.
 - Changing it rebuilds every part studio that is open. One that is not open is right the next time it is built.
-- A variable of the part studio with the same name hides the project variable there.
+- A variable of the part studio with the same name hides the project variable there. Its row is marked **local**, and its tooltip says which project variable it hides. The project's row is dimmed, its name struck through, and says **hidden here**.
 - Renaming a project variable is carried into the other project variables. Part studios that used the old name keep their last numbers until you change them.
 - Deleting one leaves the features that used it at their last value.
 
@@ -45,14 +45,17 @@ In the **Configurations** panel add an input:
 - **Add checkbox:** on or off.
 - **Add number:** a value in a range, used as a variable in any number field.
 
-A list or checkbox has a table. **Add column** asks what the column drives: type `Extrude 1.depth` for a feature's parameter, `Rib.suppressed` to leave a feature out, a sketch's dimension, or `#variable` for a variable. Then fill in a value for each option. An empty cell leaves the part studio's own value.
+A list or checkbox has a table. **Add column** opens a list of what a column can drive, under the feature it belongs to: each of its fields, its sketch dimensions, and **Suppressed** to leave it out; then the part studio's variables. Type in **Filter** to find one (`depth`, `rib`). What is a column already is greyed. Then fill in a value for each option. An empty cell leaves the part studio's own value.
 
-The choice at the top of each input is **your own view**: picking Large shows you the large variant and changes nothing for anyone else. **Default** goes back to the default configuration.
+The input's name can be edited in its row. A list's option is renamed in its cell and deleted with the × beside it.
+
+The choice in each input's row is **your own view**: picking Large shows you the large variant and changes nothing for anyone else. **Default** goes back to the default configuration. The same choosers are in the top toolbar, after **Configuration**, for the first three inputs.
+
+In a feature's Properties, a field that a column drives is marked with the input's name. Its tooltip gives the value in the configuration in view. A feature that a column suppresses says so at the top.
 
 Every input is also a variable, so an expression can follow it directly.
 
 ### What is not finished
 
-- The column is chosen by typing its target into a plain prompt.
 - An assembly instance can use a chosen configuration, but only the assistant can set it for now. The Insert dialog has no chooser yet.
 - An assembly's own configurations are not wired in the editor.

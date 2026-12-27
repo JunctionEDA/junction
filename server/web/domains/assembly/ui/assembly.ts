@@ -36,11 +36,12 @@ import { buildProblem, endFrame, measureMates, reachOf, solveProblem, type Geome
 import { frameInWorld, prepareA, prepareB } from "../solver/frames";
 import { applyPose, dot, inverse, poseDistance, poseOf, qaxis, qmul, qnorm, transformOf, type Pose } from "../solver/math";
 import { solve } from "../solver/solver";
+import { moveToOrigin as toOrigin, triadOf } from "../model/triad";
 import type { DragGoal, MateFrame } from "../solver/types";
 import { SourceManager } from "../sources/manager";
 import { BoardPictures } from "../viewport/boards";
 import { PreviewPictures } from "../viewport/preview";
-import type { SourceOffer } from "../sources/types";
+import type { SourceOffer, SourcePiece } from "../sources/types";
 import { AssemblyScene, type AssemblyPick, type ConnectorMark } from "../viewport/scene";
 import type { TriadHandle } from "../viewport/triad";
 
@@ -77,7 +78,22 @@ export interface InstanceInfo {
 export interface PanelDefinition { id: string; title: string; /** "bottom": under the viewport, for something wide (a table) */ side?: "left" | "right" | "bottom"; render(assembly: AssemblyEditor): ReactNode }
 /** A small form a tool asks ("how many copies?"). */
 export interface FormField { key: string; label: string; kind: "number" | "text" | "choice" | "boolean"; value: number | string | boolean; unit?: string; /** a choice's options */ options?: { value: string; label: string }[]; hint?: string }
-export interface FormDefinition { title: string; fields: FormField[]; acceptLabel?: string; /** a line under the fields */ note?: string; accept(values: { [key: string]: number | string | boolean }): void }
+export interface FormDefinition { title: string; fields: FormField[]; acceptLabel?: string; /** the command id of its icon (CadIcon: "asm:pattern-linear") */ iconId?: string; /** a line under the fields */ note?: string; accept(values: { [key: string]: number | string | boolean }): void }
+/**
+ * A tool's own form in the Properties pane (Fasten): drawn by the tool, docked at the top of the right dock as a
+ * mate's form is, never over the model.  `close` is called once when it goes (Escape, another tool, closePane).
+ */
+export interface PaneDefinition { id: string; title: string; render(assembly: AssemblyEditor): ReactNode; close?(): void }
+/** An earlier version of the assembly on screen (history/index.tsx viewPast): its lists replace the live ones, read-only. */
+export interface PastView {
+  label: string;
+  instances: InstanceItem[]; mates: MateItem[]; groups: GroupItem[]; positions: PositionItem[]; connectors: ConnectorItem[];
+  relations: RelationItem[]; rigids: RigidItem[]; patterns: PatternItem[]; explodes: ExplodeItem[];
+  /** the rows selected in the lists (ids of the earlier document's items) */
+  selection: string[];
+  /** false until the earlier version's parts are built */
+  built: boolean;
+}
 
 /** One instance as it stands on screen, with its geometry: what an analysis tool reads. */
 export interface PlacedPiece { id: string; name: string; mesh: BodyMesh; /** the piece in assembly space */ transform: Transform }
@@ -137,12 +153,16 @@ export interface AssemblyState {
   readout: string | null;
   panels: PanelDefinition[];
   form: FormDefinition | null;
+  /** a tool's form in the Properties pane */
+  pane: PaneDefinition | null;
+  /** an earlier version on screen (showPast): the lists show it, and nothing can be edited */
+  past: PastView | null;
 }
 
 const EMPTY: AssemblyState = {
   loaded: false, status: { state: "connecting", text: "connecting…", role: null, canEdit: false }, canEdit: false, canUndo: false, canRedo: false,
   instances: [], mates: [], groups: [], positions: [], connectors: [], selection: [], instanceInfo: {}, mateInfo: {}, dof: null, solveMs: 0, building: 0, kernelFailure: null,
-  mating: null, inserting: null, connecting: false, renaming: null, explode: 0, exploding: false, animating: null, readout: null, panels: [], form: null,
+  mating: null, inserting: null, connecting: false, renaming: null, explode: 0, exploding: false, animating: null, readout: null, panels: [], form: null, pane: null, past: null,
   relations: [], relationInfo: {}, rigids: [], patterns: [], explodes: [], explodeView: null, explodeDirty: false, picking: null, filter: { face: true, edge: true, vertex: true }, section: null, ui: {},
 };
 
@@ -185,7 +205,7 @@ export class AssemblyEditor {
     this.session = new ItemDocSession({
       docId: host.doc.docId, signedIn: host.signedIn, expectKind: ASSEMBLY_KIND,
       onChange: () => { this.state = { ...this.state, loaded: true }; this.refresh(); },
-      onStatus: (status) => { host.setConnection(status.state === "live" ? "live" : status.state === "error" ? "error" : "offline", status.text); this.set({ status, canEdit: status.canEdit }); },
+      onStatus: (status) => { host.setConnection(status.state === "live" ? "live" : status.state === "error" ? "error" : "offline", status.text); this.set({ status, canEdit: status.canEdit && !this.state.past }); },
       onNotice: (text) => host.toast(text, 4000),
     });
     const c = this.viewport.canvas;
@@ -236,7 +256,49 @@ export class AssemblyEditor {
 
   showPanel(def: PanelDefinition): void { this.set({ panels: [...this.state.panels.filter((p) => p.id !== def.id), def] }); }
   closePanel(id: string): void { this.set({ panels: this.state.panels.filter((p) => p.id !== id) }); }
-  ask(form: FormDefinition | null): void { this.set({ form }); }
+  ask(form: FormDefinition | null): void { if (form && this.state.pane) this.closePane(); this.set({ form }); }
+  /** Dock a tool's form in the Properties pane (null: take it away).  The one before it is closed. */
+  setPane(pane: PaneDefinition | null): void {
+    const was = this.state.pane;
+    if (was && was !== pane && (!pane || was.id !== pane.id)) { this.state = { ...this.state, pane: null }; was.close?.(); }
+    if (pane && this.state.mating) this.cancelMate();
+    if (pane && this.state.form) this.state = { ...this.state, form: null };
+    this.set({ pane });
+  }
+  closePane(): void { const was = this.state.pane; if (!was) return; this.set({ pane: null }); was.close?.(); }
+  /** Redraw the pane (its tool's own state changed). */
+  paneChanged(): void { if (this.state.pane) this.set({ pane: { ...this.state.pane } }); }
+  /** Draw pieces of geometry over the model, translucent (what a tool would place: Fasten's screw); [] takes them away. */
+  setToolGhost(list: readonly { pieces: readonly SourcePiece[]; transform: Transform }[]): void { if (!this.insertPreview.length) this.scene.setGhost(list); }
+
+  // ---------------------------------------------------------------- an earlier version on screen
+  /**
+   * Show an earlier version's lists in place of the live ones (history/index.tsx draws its parts over the
+   * viewport): the instance list and the mate list are the earlier document's, a row selects one of its
+   * instances (`selectPast`), and the editing tools are off until it goes (null).
+   */
+  showPast(past: { doc: ItemDoc; label: string; built?: boolean } | null): void {
+    if (!past) { if (this.state.past) this.set({ past: null, canEdit: this.state.status.canEdit }); return; }
+    const d = past.doc;
+    if (this.state.mating) this.cancelMate();
+    if (this.state.picking) this.pick(null);
+    if (this.state.connecting) this.setConnecting(false);
+    if (this.state.pane) this.closePane();
+    const keep = this.state.past && this.state.past.label === past.label ? this.state.past.selection : [];
+    const view: PastView = {
+      label: past.label, instances: instancesOf(d), mates: matesOf(d), groups: groupsOf(d), positions: positionsOf(d), connectors: connectorsOf(d),
+      relations: relationsOf(d), rigids: rigidsOf(d), patterns: patternsOf(d), explodes: explodesOf(d), selection: keep, built: !!past.built,
+    };
+    this.set({ past: view, canEdit: false, form: null, inserting: null, renaming: null, ui: { ...this.state.ui, menu: null } });
+  }
+  /** Select rows of the earlier version's lists (its instances, mates, folders). */
+  selectPast(ids: string | string[] | null, o: { toggle?: boolean } = {}): void {
+    const p = this.state.past; if (!p) return;
+    const list = ids === null ? [] : Array.isArray(ids) ? ids : [ids];
+    let next = list;
+    if (o.toggle) { const cur = new Set(p.selection); for (const id of list) { if (cur.has(id)) cur.delete(id); else cur.add(id); } next = Array.from(cur); }
+    this.set({ past: { ...p, selection: next } });
+  }
 
   // ---------------------------------------------------------------- refresh: document + sources → solver → screen
   private geometry: Geometry = {
@@ -463,6 +525,7 @@ export class AssemblyEditor {
 
   // ---------------------------------------------------------------- selection and instance edits
   select(ids: string | string[] | null, o: { toggle?: boolean } = {}): void {
+    if (this.state.past) { this.selectPast(ids, o); return; }
     const list = ids === null ? [] : Array.isArray(ids) ? ids : [ids];
     let next = list;
     if (o.toggle) { const cur = new Set(this.state.selection); for (const id of list) { if (cur.has(id)) cur.delete(id); else cur.add(id); } next = Array.from(cur); }
@@ -866,13 +929,16 @@ export class AssemblyEditor {
   setUi(patch: AssemblyUi): void { this.set({ ui: { ...this.state.ui, ...patch } }); }
   setFilter(patch: Partial<PickFilter>): void { const f = { ...this.state.filter, ...patch }; if (!f.face && !f.edge && !f.vertex) return; this.set({ filter: f }); }
   private pickDone: ((pick: AssemblyPick, frame: MateFrame) => boolean | void) | null = null;
+  private pickHover: ((pick: AssemblyPick | null, frame: MateFrame | null) => void) | null = null;
   /**
    * Ask for clicks in the model: `done` gets what was clicked and its connector frame in assembly space, and
    * returns true to go on asking.  Escape, or `pick(null)`, stops.
    */
-  pick(prompt: string | null, done?: (pick: AssemblyPick, frame: MateFrame) => boolean | void): void {
+  pick(prompt: string | null, done?: (pick: AssemblyPick, frame: MateFrame) => boolean | void, o: { /** what is under the pointer as it moves (null: nothing) */ hover?(pick: AssemblyPick | null, frame: MateFrame | null): void } = {}): void {
     if (prompt && this.state.mating) this.cancelMate();
+    if (this.pickHover && (!prompt || o.hover !== this.pickHover)) this.pickHover(null, null);
     this.pickDone = prompt && done ? done : null;
+    this.pickHover = prompt && done && o.hover ? o.hover : null;
     this.hover = null; this.scene.setHover(null);
     this.set({ picking: prompt && done ? { prompt } : null, connecting: false, inserting: prompt ? null : this.state.inserting });
     this.decorate();
@@ -922,7 +988,7 @@ export class AssemblyEditor {
 
   // ---------------------------------------------------------------- the pointer
   private onTrack = (ev: PointerEvent): void => { this.pointer = { x: ev.clientX, y: ev.clientY }; };
-  private onLeave = (): void => { if (this.hover) { this.hover = null; this.scene.setHover(null); this.decorate(); } };
+  private onLeave = (): void => { if (this.hover) { this.hover = null; this.scene.setHover(null); this.decorate(); if (this.state.picking && this.pickHover) this.pickHover(null, null); } };
 
   private onDown = (ev: PointerEvent): void => {
     if (ev.button === 2) { this.rightDown = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp }; return; }
@@ -973,6 +1039,7 @@ export class AssemblyEditor {
       this.nearConnector = s.mating && !mateDef(s.mating.mateType)?.pairs ? this.connectorAt(ev) : null;
       const pick = this.nearConnector ? null : this.scene.pick(ev, { kinds: this.kinds() });
       this.hover = pick; this.scene.setHover(pick); this.decorate();
+      if (s.picking && this.pickHover) this.pickHover(pick, pick ? this.pickFrame(pick) : null);
       this.viewport.canvas.style.cursor = pick || this.nearConnector ? "crosshair" : "";
     } else {
       const over = !s.mating && (s.exploding ? this.scene.triad.hit(ev) : s.canEdit && (this.scene.triad.hit(ev) || this.scene.pick(ev, { faces: true })));
@@ -1032,7 +1099,7 @@ export class AssemblyEditor {
     if (this.keyHandler && this.keyHandler(ev)) { ev.preventDefault(); return; }
     const s = this.state, mod = ev.ctrlKey || ev.metaKey;
     const done = () => { ev.preventDefault(); ev.stopPropagation(); };
-    if (ev.key === "Escape") { if (s.ui.menu || s.ui.palette) this.setUi({ menu: null, palette: null }); else if (s.form) this.ask(null); else if (s.mating) this.cancelMate(); else if (s.picking) this.pick(null); else if (s.connecting) this.setConnecting(false); else if (s.inserting) this.closeInsert(); else if (s.exploding) this.setExploding(false); else this.select(null); done(); return; }
+    if (ev.key === "Escape") { if (s.ui.menu || s.ui.palette) this.setUi({ menu: null, palette: null }); else if (s.form) this.ask(null); else if (s.pane) this.closePane(); else if (s.mating) this.cancelMate(); else if (s.picking) this.pick(null); else if (s.connecting) this.setConnecting(false); else if (s.inserting) this.closeInsert(); else if (s.exploding) this.setExploding(false); else this.select(null); done(); return; }
     if (ev.key === "Enter" && s.mating) { this.acceptMate(); done(); return; }
     if (mod && ev.key.toLowerCase() === "z") { if (ev.shiftKey) this.redo(); else this.undo(); done(); return; }
     if (mod && ev.key.toLowerCase() === "y") { this.redo(); done(); return; }
@@ -1060,6 +1127,26 @@ export class AssemblyEditor {
     this.drag = { problem, reach: reachOf(problem.mates), goal, moved: false, pending: null, frame: 0, triad, label };
     try { this.viewport.canvas.setPointerCapture(ev.pointerId); } catch (e) { /* a synthetic event has no pointer to capture */ }
     this.viewport.canvas.style.cursor = "grabbing";
+    return true;
+  }
+
+  /**
+   * Move to origin (the triad's menu in Onshape): the instance's origin goes to the assembly's, and with `align` its
+   * axes onto the assembly's too.  The mates come along as a drag would take them; a fixed instance does not move.
+   */
+  moveToOrigin(id: string, align = false): boolean {
+    const doc = this.session.doc, pose = this.display.get(id);
+    if (!doc || !pose || !this.state.canEdit) return false;
+    if (this.state.instanceInfo[id]?.grounded) { this.host.toast("This instance is fixed (or fastened to a fixed one). Unfix it to move it.", 3500); return false; }
+    const now = transformOf(pose), target = poseOf(toOrigin(now, triadOf(now), align));
+    this.stopAnimation();
+    const problem = this.problem(doc);
+    for (const b of problem.bodies) { const p = this.display.get(b.id); if (p) b.pose = p; }
+    const r = solve(problem.bodies, problem.mates, { drag: { body: id, point: [0, 0, 0], target: target.p, rotation: target.q }, reach: reachOf(problem.mates), maxIterations: 64, relations: problem.relations });
+    if (!r.ok) { this.host.toast("Its mates do not let it go to the origin.", 3500); return false; }
+    this.display = r.poses;
+    const changes = this.settled(doc);
+    if (!changes.length || !this.commit(changes)) this.refresh();
     return true;
   }
 
@@ -1154,4 +1241,26 @@ export class AssemblyEditor {
     this.scene.setClip([]); this.boards.setClip([]); c.removeEventListener("dblclick", this.onDouble); c.removeEventListener("keydown", this.onKey);
     this.session.close(); this.boards.dispose(); this.previews.dispose(); this.sources.dispose(); this.scene.dispose(); this.viewport.dispose(); this.listeners.clear();
   }
+}
+
+const listViews = new WeakMap<AssemblyState, AssemblyState>();
+/**
+ * The state the instance and mate lists draw: the live one, or, while an earlier version is on screen
+ * (showPast), the same with that version's items in place of the live ones, nothing editable, and the rows
+ * selected in it.  The same object for the same state, so it can be a React store's snapshot.
+ */
+export function listView(s: AssemblyState): AssemblyState {
+  const p = s.past;
+  if (!p) return s;
+  let v = listViews.get(s);
+  if (!v) {
+    const instanceInfo: { [id: string]: InstanceInfo } = {};
+    for (const i of p.instances) instanceInfo[i.id] = { status: p.built ? "ready" : "loading", grounded: !!i.fixed, dof: null };
+    v = {
+      ...s, instances: p.instances, mates: p.mates, groups: p.groups, positions: p.positions, connectors: p.connectors, relations: p.relations, rigids: p.rigids, patterns: p.patterns, explodes: p.explodes,
+      selection: p.selection, instanceInfo, mateInfo: {}, relationInfo: {}, dof: null, canEdit: false, renaming: null, explodeView: null,
+    };
+    listViews.set(s, v);
+  }
+  return v;
 }

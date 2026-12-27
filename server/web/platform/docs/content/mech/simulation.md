@@ -1,25 +1,24 @@
 ---
 title: Simulation
-summary: Stress, deflection and safety factor of a part under load, or its natural frequencies. Hold faces, load faces, run. The answer is numbers for now; the colour map on the model is not drawn yet.
+summary: Stress, deflection and safety factor of a part under load, or its natural frequencies. Hold faces, load faces, run, and see the answer as a colour map on the bent model.
 section: mech
 order: 14
 new: true
 where: In a part studio, Simulation opens the Simulation panel. Through the AI assistant, the stress and modal checks.
-keywords: [simulation, fea, finite element, stress, von mises, deflection, displacement, safety factor, reaction, modal, natural frequency, study, constraint, load, force, pressure, moment, gravity, bearing]
+keywords: [simulation, colour map, color map, legend, deformed shape, mode shape, animate, fea, finite element, stress, von mises, deflection, displacement, safety factor, reaction, modal, natural frequency, study, constraint, load, force, pressure, moment, gravity, bearing]
 ---
 A **study** says what holds the model and what pushes on it. Junction works out the stress, the deflection and the safety factor, or the frequencies the part rings at.
-
-> [!warn]
-> The panel shows numbers only. The colour map on the model, its legend and the bent shape are not drawn in the editor yet. The assistant can make a picture of the bent shape coloured by stress.
 
 ## Make a study
 
 Open **Simulation** and choose **New stress study** or **New modal study**. A study is stored in the part studio, so everyone sees the same one. Its answer is not stored: each person runs it.
 
-1. Select faces in the model.
-2. In **Add…**, choose a constraint or a load. It goes on the selected faces. **Use selection** on an entry puts it on other faces.
+1. In **Add…**, choose a constraint or a load.
+2. Click its faces in the model. The entry is marked while it takes faces: a click adds a face, a click on one it has takes it out. Press **Done** or Esc to stop. **Pick** on an entry starts again.
 3. Type the values.
 4. Press **Run**.
+
+Faces selected before **Add…** go straight onto the new entry, and **Use selection** puts an entry on the faces selected now. Hover an entry to see its faces in the model. While the panel is open the model shows the study: an arrow for each force, pressure and moment, an arrow beside the model for gravity, and a mark on each held face (a cone for Fixed, a ball for Sliding, a double arrow for Held in one direction).
 
 When the model, a material or the study changes, the panel says so and the button reads **Run again**.
 
@@ -45,6 +44,13 @@ A frequency study has constraints only. With none, the part rings free and its r
 
 ## Results
 
+The answer is drawn on the model: a colour map with its legend at the top left of the view (range and unit, and a line at the yield strength for stress), the bent shape, and a dot with its value at the largest stress and the largest deflection. Grey is where no material was found.
+
+- **Colour by** chooses the field: von Mises stress, deflection, safety factor (red is low; 10 and over look alike), or the three principal stresses. Changing it does not run the study again.
+- **Deformed** in the legend draws the bent shape or the rest shape. The bend is drawn larger than it is, so it shows: the legend and the results give the scale (×40 draws a 0.1 mm deflection 4 mm).
+- For a frequency study, click a **Mode** row to see its shape; it swings back and forth, unless **Animate** is off. A mode's shape has no size of its own: its largest movement is drawn at the length the legend gives.
+- **Show in model** in the results, or × on the legend, turns the colours off and on. A part rebuilt since the run keeps its own look until you run it again.
+
 **Stress study:**
 
 - **Largest stress**: von Mises, in MPa. Hover the row to see the part, the face and the place.
@@ -55,9 +61,9 @@ A frequency study has constraints only. With none, the part rings free and its r
 
 **Frequencies:** each mode in Hz, lowest first. **Modes** sets how many (6 at first, up to 20).
 
-### The quality hint
+### Mesh quality
 
-Under the results a line says how many elements the thinnest walls are across:
+The **Mesh quality** row says Good, Fair or Coarse, with a dot, from how many elements the thinnest walls are across (the hint under it says more):
 
 - About 3.5 or more: the stresses there are resolved.
 - About 2 to 3.5: deflections are sound, peak stresses in those walls are approximate.

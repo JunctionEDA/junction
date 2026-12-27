@@ -15,7 +15,7 @@ import { h, confirmBox, promptFields, promptText } from "../../../dialogs/dom";
 import { closeMenus, ensureStyle, showMenu, type MenuEntry } from "../../../symedit/ui";
 import { bitmapButton } from "../../../../../shared/components/kicon-dom";
 import { createSelect } from "../../../../../shared/components/kselect";
-import { ItemDocSession, type SessionStatus } from "../../../../../shared/itemdoc/sync";
+import { ItemDocSession, type SessionPeer, type SessionStatus } from "../../../../../shared/itemdoc/sync";
 import { storedJournal } from "../../../../../shared/itemdoc/journal";
 import { newId, type Item, type ItemChange, type ItemDoc, type Json, type JsonObject } from "../../../../../shared/itemdoc/itemdoc";
 import type { DocumentHostContext } from "../../../../../platform/documents/host";
@@ -83,14 +83,19 @@ const CSS = `
 .mdw-root .se-prow .v button.txt{height:18px;margin:0 2px;padding:0 8px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:3px;font:inherit;cursor:pointer}
 .mdw-root .se-tab.add{color:var(--ink-3);padding:3px 8px}
 .mdw-root .se-tab.add:hover{color:var(--ink)}
+.mdw-root .se-menubar .sp{flex:1}
+.mdw-root .mdw-peers{display:flex;align-items:center;gap:4px}
+.mdw-root .mdw-peer{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;background:transparent;color:var(--ink-2);border:1px solid var(--line);border-radius:10px;font:inherit;font-size:11px;cursor:pointer}
+.mdw-root .mdw-peer:hover{color:var(--ink);background:var(--sel-soft)}
+.mdw-root .mdw-peer .dot{width:8px;height:8px;border-radius:50%;flex:none}
 `;
 let styled = false;
 function ensureCss(): void { ensureStyle(); if (styled) return; styled = true; document.head.append(h("style", { id: "model-drawing-css" }, CSS)); }
 
-type ToolId = "view" | "projected" | "section" | "detail" | "dim" | "note" | "center" | "callout" | "bom" | "holes";
+type ToolId = "view" | "projected" | "section" | "detail" | "aux" | "dim" | "note" | "center" | "callout" | "gdt" | "datum" | "bom" | "holes" | "revisions" | "cutlist" | "bends";
 interface Tool { id: ToolId; orientation?: string; parent?: string; a?: O.Picked; b?: O.Picked; p?: P2; view?: string }
-const TOOL_TITLE: Record<ToolId, string> = { view: "Model View", projected: "Projected View", section: "Section View", detail: "Detail View", dim: "Dimension", note: "Note", center: "Centre Mark", callout: "Hole Callout", bom: "Bill of Materials", holes: "Hole Table" };
-const TOOL_ICON: Record<ToolId, string> = { view: "axis3d_front", projected: "axis3d_right", section: "slice_line", detail: "zoom_area", dim: "add_aligned_dimension", note: "add_leader", center: "add_center_dimension", callout: "add_radial_dimension", bom: "post_bom", holes: "pad_table" };
+const TOOL_TITLE: Record<ToolId, string> = { view: "Model View", projected: "Projected View", section: "Section View", detail: "Detail View", aux: "Auxiliary View", dim: "Dimension", note: "Note", center: "Centre Mark", callout: "Hole Callout", gdt: "Feature Control Frame", datum: "Datum", bom: "Bill of Materials", holes: "Hole Table", revisions: "Revision Table", cutlist: "Cut List", bends: "Bend Table" };
+const TOOL_ICON: Record<ToolId, string> = { view: "axis3d_front", projected: "axis3d_right", section: "slice_line", detail: "zoom_area", aux: "axis3d", dim: "add_aligned_dimension", note: "add_leader", center: "add_center_dimension", callout: "add_radial_dimension", gdt: "add_textbox", datum: "add_class_flag", bom: "post_bom", holes: "pad_table", revisions: "post_rpt", cutlist: "cut", bends: "add_arc" };
 const ORIENT_TITLE: Record<string, string> = { front: "Front", back: "Back", top: "Top", bottom: "Bottom", left: "Left", right: "Right", iso: "Isometric", dimetric: "Dimetric", trimetric: "Trimetric" };
 const SCALE_OPTS: [string, string][] = [20, 10, 5, 4, 2, 1, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05].map((k) => [String(k), F.scaleText(k)]);
 const TITLES = new Map<string, string>(F.ALL_OBJECT_TYPES.map((o) => [o.type, o.title]));
@@ -114,6 +119,10 @@ export class ModelDrawingEditor {
   private building = new Set<string>();
   private r: RDrawing | null = null;
   sheet = ""; sel = "";
+  /** everybody else in the drawing, and what they told us they have selected ({ sheet, sel }) */
+  private peers: SessionPeer[] = [];
+  private presenceSent = "";
+  private readonly peersEl: HTMLElement = h("div", { class: "mdw-peers", "data-peers": "0" });
   private tool: Tool | null = null;
   view = { s: 2, ox: 40, oy: 40 };
   private fitted = "";
@@ -144,6 +153,7 @@ export class ModelDrawingEditor {
       onChange: (ids) => { if (ids === null) this.fitted = ""; this.draw(); this.regen(ids === null ? 0 : 30); },
       onStatus: (s) => { this.status = s; ctx.setConnection(s.state === "live" ? "live" : s.state === "error" ? "error" : "offline", s.text); this.schedule(); },
       onNotice: (t) => ctx.toast(t),
+      onPeers: (peers) => { this.peers = peers; this.presenceSent = ""; this.renderPeers(); this.paint(); },
     });
     this.session.start();
     this.canvas.addEventListener("pointerdown", (ev) => this.down(ev));
@@ -453,7 +463,14 @@ export class ModelDrawingEditor {
     };
     for (const o of this.r.objects) if (o.sheet === this.sheet && o.facts && o.facts.dangling === true && !this.waiting(o)) outline(o, warn, [3, 2], 1);
     const hov = this.hover && this.hover !== this.sel ? this.obj(this.hover) : undefined; if (hov && !this.tool) { g.globalAlpha = 0.45; outline(hov, ink, [4, 3], 1); g.globalAlpha = 1; }
+    // what the others in the drawing have selected on this sheet, in their colours
+    for (const p of this.peers) {
+      const st = p.state && typeof p.state === "object" && !Array.isArray(p.state) ? (p.state as JsonObject) : null;
+      const o = st && st.sheet === this.sheet && typeof st.sel === "string" && st.sel !== this.sel ? this.obj(st.sel) : undefined;
+      if (o) outline(o, p.color || mark, [6, 3], 2);
+    }
     const sel = this.sel ? this.obj(this.sel) : undefined; if (sel) outline(sel, ink, []);
+    this.sendPresence();
     // what a tool has picked, and what is under the pointer
     const dot = (q: Pt, fill: string): void => { const x = ox + q[0] * s, y = oy + q[1] * s; g.fillStyle = fill; g.strokeStyle = ink; g.lineWidth = 1; g.beginPath(); g.rect(x - 3.5, y - 3.5, 7, 7); g.fill(); g.stroke(); };
     const showPick = (pk: O.Picked, strong: boolean): void => {
@@ -518,6 +535,12 @@ export class ModelDrawingEditor {
       case "callout": return t.a ? "Click where the callout's text goes." : "Click a hole.";
       case "bom": return "Click where the parts list's top left corner goes.";
       case "holes": return t.view ? "Click where the hole table's top left corner goes." : "Click the view whose holes the table lists.";
+      case "aux": return t.a ? "Click where the auxiliary view goes." : "Click a slanted straight edge of a view: the new view looks square at it.";
+      case "gdt": return t.a ? "Click where the frame goes." : "Click the edge or face the tolerance is on, or an empty place for a frame without a leader.";
+      case "datum": return t.a ? "Click where the datum letter goes." : "Click the edge or face that is the datum.";
+      case "revisions": return "Click where the revision table's top left corner goes.";
+      case "cutlist": return "Click where the cut list's top left corner goes.";
+      case "bends": return t.view ? "Click where the bend table's top left corner goes." : "Click the flat pattern view whose bends the table lists.";
     }
   }
   setTool(t: Tool | null): void {
@@ -531,7 +554,7 @@ export class ModelDrawingEditor {
     const t: Tool = { id, ...more };
     // a view that is selected is the one a projected view or a hole table is of
     const sel = this.item(this.sel);
-    if (sel && MF.isViewType(sel.type)) { if (id === "projected") t.parent = sel.id; if (id === "holes") t.view = sel.id; }
+    if (sel && MF.isViewType(sel.type)) { if (id === "projected") t.parent = sel.id; if (id === "holes" || id === "bends") t.view = sel.id; }
     this.setTool(t);
   }
   private baseScale(page: { w: number; h: number }): number {
@@ -618,12 +641,63 @@ export class ModelDrawingEditor {
         this.add("model_bom", { sheet, x: rx, y: ry, ...(ref ? { model: ref } : {}) });
         this.setTool(null); return;
       }
-      case "holes": {
+      case "holes": case "bends": {
         if (!t.view) { const v = viewHit(); if (!v) { this.ctx.toast("Click a view of the model."); return; } t.view = v.it.id; this.sel = v.it.id; this.renderAll(); return; }
-        this.add("hole_table", { sheet, x: rx, y: ry, view: t.view });
+        this.add(t.id === "holes" ? "hole_table" : "bend_table", { sheet, x: rx, y: ry, view: t.view });
+        this.setTool(null); return;
+      }
+      case "aux": {
+        if (!t.a) {
+          const pk = this.pick(x, y, false);
+          if (!pk || pk.what !== "line") { this.ctx.toast("Click a straight edge of a view."); return; }
+          t.a = pk; this.renderStatus(); this.paint(); return;
+        }
+        const parent = d.items.get(t.a.view);
+        this.add("aux_view", { sheet: parent ? F.sheetOf(d, parent) : sheet, of: t.a.view, edge: t.a.attach as unknown as JsonObject, x: rx, y: ry, name: "Auxiliary view", ...(parent && typeof parent.scale === "number" ? { scale: parent.scale } : {}) });
+        this.setTool(null); return;
+      }
+      case "gdt": case "datum": {
+        if (!t.a && !t.p) {
+          const pk = this.pick(x, y);
+          if (pk) { t.a = pk; this.renderStatus(); this.paint(); return; }
+          if (t.id === "datum") { this.ctx.toast("Click the edge or face that is the datum."); return; }
+        }
+        if (t.id === "datum") this.add("datum_tag", { view: t.a!.view, at: t.a!.attach as unknown as JsonObject, letter: this.nextDatum(d), x: rx, y: ry });
+        else this.add("gdt_frame", { ...(t.a ? { view: t.a.view, at: t.a.attach as unknown as JsonObject } : { sheet }), x: rx, y: ry, symbol: "position", tolerance: "0.1", datums: [...d.items.values()].filter((x) => x.type === "datum_tag").map((x) => F.strOf(x.letter)).filter(Boolean).sort().slice(0, 1) });
+        // the frame's symbol, tolerance and datums are set in its properties
+        this.setTool(null); return;
+      }
+      case "revisions": {
+        const rid = newId();
+        this.add("revision_table", { sheet, x: rx, y: ry, rows: { [rid]: { rev: F.strOf(F.settingsOf(d).revision) || "A", description: "First issue", date: new Date().toISOString().slice(0, 10), by: "", order: 1 } } });
+        this.setTool(null); return;
+      }
+      case "cutlist": {
+        const ref = this.modelRef();
+        this.add("cut_list", { sheet, x: rx, y: ry, ...(ref ? { model: ref } : {}) });
         this.setTool(null); return;
       }
     }
+  }
+  /** The first datum letter the drawing does not use yet (A, B, C …; I, O and Q are skipped, as ASME Y14.5 says). */
+  private nextDatum(d: ItemDoc): string {
+    const used = new Set([...d.items.values()].filter((x) => x.type === "datum_tag").map((x) => F.strOf(x.letter)));
+    for (const c of "ABCDEFGHJKLMNPRSTUVWXYZ") if (!used.has(c)) return c;
+    return "A";
+  }
+  /** A row of the selected revision table. */
+  private async addRevision(): Promise<void> {
+    const d = this.doc, it = this.item(this.sel);
+    if (!d || !it || it.type !== "revision_table") return;
+    const rows = it.rows && typeof it.rows === "object" && !Array.isArray(it.rows) ? (it.rows as JsonObject) : {};
+    const list = Object.values(rows).filter((r): r is JsonObject => !!r && typeof r === "object" && !Array.isArray(r));
+    const last = list.sort((a, b) => F.num(a.order, 0) - F.num(b.order, 0))[list.length - 1];
+    const next = last ? String.fromCharCode((F.strOf(last.rev, "A").charCodeAt(0) || 64) + 1) : "A";
+    const got = await promptFields("Add Revision", [{ key: "rev", label: "Revision", initial: next }, { key: "description", label: "Description", initial: "" }, { key: "date", label: "Date", initial: new Date().toISOString().slice(0, 10) }, { key: "by", label: "By", initial: "" }]);
+    if (!got || !got.rev.trim()) return;
+    const row: JsonObject = { rev: got.rev.trim(), description: got.description.trim(), date: got.date.trim(), by: got.by.trim(), order: (last ? F.num(last.order, 0) : 0) + 1 };
+    this.setProps(it.id, { rows: { ...rows, [newId()]: row } });
+    if (got.rev.trim() !== F.strOf(F.settingsOf(d).revision)) this.setProps(F.DRAWING_ITEM_ID, { revision: got.rev.trim() });
   }
   private centerMarks(): void {
     const d = this.doc, v = this.item(this.sel), g = v && this.shown ? this.shown.views[v.id] : undefined;
@@ -673,8 +747,8 @@ export class ModelDrawingEditor {
     }
     const t = this.tool;
     if (t) {
-      const wants = t.id === "dim" || t.id === "center" || (t.id === "note" && !t.a) || (t.id === "callout" && !t.a);
-      const pk = wants && !(t.id === "dim" && t.b) ? this.pick(x, y, t.id !== "callout") : null;
+      const wants = t.id === "dim" || t.id === "center" || ((t.id === "note" || t.id === "callout" || t.id === "aux" || t.id === "gdt" || t.id === "datum") && !t.a);
+      const pk = wants && !(t.id === "dim" && t.b) ? this.pick(x, y, t.id !== "callout" && t.id !== "aux") : null;
       this.snap = pk && !(t.a && JSON.stringify(t.a.attach) === JSON.stringify(pk.attach)) ? pk : null;
       this.paint(); this.renderStatus(x, y); return;
     }
@@ -729,6 +803,8 @@ export class ModelDrawingEditor {
       { label: "Centre Marks on Every Hole", icon: TOOL_ICON.center, run: () => this.centerMarks(), enabled: () => isView && ed },
       { label: "Balloons on Every Part", run: () => this.balloons(), enabled: () => isView && ed },
       { label: "Hole Table of This View", icon: TOOL_ICON.holes, run: () => this.startTool("holes"), enabled: () => isView && ed },
+      { label: "Auxiliary View", icon: TOOL_ICON.aux, run: () => this.startTool("aux"), enabled: () => isView && ed },
+      { label: "Add Revision...", icon: TOOL_ICON.revisions, run: () => void this.addRevision(), enabled: () => !!it && it.type === "revision_table" && ed },
       { sep: true },
       { label: "Zoom to Fit", key: "Home", icon: "zoom_fit_in_page", run: () => this.fit() },
     ]);
@@ -790,14 +866,17 @@ export class ModelDrawingEditor {
       ]],
       ["Place", [
         { label: "Model View", icon: TOOL_ICON.view, sub: this.viewEntries(), enabled: () => ed() && !!ref },
-        tool("projected"), tool("section"), tool("detail"),
+        tool("projected"), tool("section"), tool("detail"), tool("aux"),
         { sep: true },
         tool("dim", "Dimension", "D"), tool("note", "Note", "N"), tool("center"), tool("callout"),
         { label: "Centre Marks on Every Hole", run: () => this.centerMarks(), enabled: () => ed() && isView() },
+        tool("gdt"), tool("datum"),
         { sep: true },
         { ...tool("bom"), enabled: () => ed() && !!ref && ref.kind === "assembly" },
         { label: "Balloons on Every Part", run: () => this.balloons(), enabled: () => ed() && isView() && !!ref && ref.kind === "assembly" },
-        tool("holes"),
+        tool("holes"), tool("revisions"),
+        { label: "Add Revision...", icon: TOOL_ICON.revisions, run: () => void this.addRevision(), enabled: () => { const it = this.item(this.sel); return ed() && !!it && it.type === "revision_table"; } },
+        { ...tool("cutlist"), enabled: () => ed() && !!ref && ref.kind === "part" }, tool("bends"),
       ]],
       ["Sheet", [
         { label: "Add Sheet...", icon: "add_hierarchical_subsheet", run: () => void this.addSheet(), enabled: ed },
@@ -806,6 +885,34 @@ export class ModelDrawingEditor {
       ]],
     ];
   }
+  /** Tell the others which sheet this person is on and what they have selected (only when it changed). */
+  private sendPresence(): void {
+    const key = `${this.sheet}|${this.sel}`;
+    if (key === this.presenceSent || this.status.state !== "live") return;
+    this.presenceSent = key;
+    this.session.setPresence({ sheet: this.sheet, sel: this.sel });
+  }
+  /** Who else is in the drawing: a chip each at the right of the menu bar; a click goes to the sheet and the item they have selected. */
+  private renderPeers(): void {
+    const el = this.peersEl; el.innerHTML = "";
+    const d = this.doc;
+    el.setAttribute("data-peers", String(this.peers.length));
+    for (const p of this.peers) {
+      const name = p.name || p.login || "Someone";
+      const st = p.state && typeof p.state === "object" && !Array.isArray(p.state) ? (p.state as JsonObject) : null;
+      const sheet = st && typeof st.sheet === "string" && d ? d.items.get(st.sheet) : undefined;
+      const it = st && typeof st.sel === "string" && d ? d.items.get(st.sel) : undefined;
+      const where = sheet ? ` · on ${F.strOf(sheet.name, "a sheet")}${it && it.id !== sheet.id ? `, ${F.strOf(it.name, TITLES.get(it.type) || it.type)}` : ""}` : "";
+      const chip = h("button", { class: "mdw-peer", "data-peer": p.clientId, title: `${name}${p.client === "mcp" ? " (assistant)" : ""}${where}` },
+        h("span", { class: "dot", style: `background:${p.color}` }), h("span", { class: "nm" }, name.split(/\s+/)[0]));
+      chip.addEventListener("click", () => {
+        if (!sheet) return;
+        if (sheet.id !== this.sheet) { this.sheet = sheet.id; this.fitted = ""; }
+        this.sel = it ? it.id : ""; this.draw();
+      });
+      el.append(chip);
+    }
+  }
   private buildMenubar(): void {
     this.menubar.innerHTML = "";
     for (const [title] of this.menus()) {
@@ -813,6 +920,8 @@ export class ModelDrawingEditor {
       b.addEventListener("click", (ev) => { ev.stopPropagation(); const r = b.getBoundingClientRect(); b.classList.add("open"); showMenu(r.left, r.bottom, this.menus().find((m) => m[0] === title)![1], 0, { row: r, below: true } as never); });
       this.menubar.append(b);
     }
+    this.menubar.append(h("span", { class: "sp" }), this.peersEl);
+    this.renderPeers();
   }
   private renderToolbar(): void {
     const tb = this.toolbar; tb.innerHTML = "";
@@ -834,15 +943,21 @@ export class ModelDrawingEditor {
       tool("projected", "The model seen from beside a view, kept in line with it. Select a view, then click on the side to look from."),
       tool("section", "The model cut along a line of a view: click the two ends of the cut line."),
       tool("detail", "A circle of a view, enlarged: click its middle, then its size."),
+      tool("aux", "The model seen square to a slanted edge of a view: click the edge, then where the view goes."),
       sep(),
       tool("dim", "A length, a distance, an angle, a radius or a diameter read from the model (D). Click an edge or a circle, or two points, then where the number goes."),
       tool("note", "Text with an arrow to the model (N). Click what it points to, then where the text goes."),
       tool("center", "The cross at the middle of a circle or a hole."),
       tool("callout", "A hole's diameter, depth and thread, read from the model. Click a hole, then where the text goes."),
+      tool("gdt", "A geometric tolerance: symbol, tolerance and datums. Click what it is on (or an empty place), then where the frame goes; set it in the properties."),
+      tool("datum", "A datum letter on an edge or a face. Click it, then where the letter goes."),
       sep(),
       tool("bom", asm ? "The assembly's parts with item numbers. Click where it goes." : "A parts list is of an assembly: this drawing is of a part studio.", ed && asm),
       btn("add_circle", "Balloons\nAn item number of the parts list on every part of the selected view.", () => this.balloons(), ed && asm, false, "balloons"),
       tool("holes", "Every hole of a view with X, Y and size. Select a view, then click where the table goes."),
+      tool("bends", "The bends of a sheet metal flat pattern: direction, angle, radius. Select the flat view, then click where the table goes."),
+      tool("cutlist", ref && ref.kind === "part" ? "The frame members of the part studio: profile, length and end angles. Click where it goes." : "A cut list is of a part studio's frame: this drawing is of an assembly.", ed && !!ref && ref.kind === "part"),
+      tool("revisions", "The drawing's revisions: what changed, when and by whom. Click where it goes; add rows from its right-click menu."),
       sep(),
       btn("sheetset", "Title Block", () => void this.editTitleBlock(), ed, false, "title"), btn("add_hierarchical_subsheet", "Add Sheet", () => void this.addSheet(), ed), btn("trash", "Delete (Del)", () => this.deleteSelected(), ed && !!this.item(this.sel) && this.sel !== F.DRAWING_ITEM_ID, false, "delete"),
     );

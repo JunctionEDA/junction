@@ -18,6 +18,7 @@ export const ICONS: Record<string, CadKIcon> = {
   "f:shell": k(hollow() + s(line(7, 9, 12, 6.5, 17, 9, 12, 11.5, 7, 9), "$R", 1.2)),
   "f:hole": k(BLOCK() + ell(12, 10, 3.4, 1.7, "$V", "$W", 1) + arr(12, 0.8, 12, 9, "$R", 2, 3.8, true)),
   "f:rib": k(box(12, 22, 0, 7, 2, 9, 2, 9) + box(12, 22, 0, 0, 0, 9, 9, 2) + f(poly(...iso(12, 22, 4.5, 1, 2), ...iso(12, 22, 4.5, 7, 2), ...iso(12, 22, 4.5, 7, 9)), "$R")),
+  "f:external-thread": k(cyl(12, 20.5, 6.5, 15, "$C", "$D", "$E") + s([9.5, 14, 18.5].map((y) => `M5.5 ${y - 1.6}Q12 ${y + 3} 18.5 ${y - 3.6}`).join(""), "$R", 2)),
   // ---- combine
   "f:boolean": k(rect(3, 3, 12, 12, "$B") + `<rect x="9" y="9" width="12" height="12" fill="$A" stroke="$W" stroke-width="1.5"/>`),
   "f:boolean:subtract": k(f("M3 3H15V9H9V15H3Z", "$B") + dash("M9 9H21V21H9Z", "$R", 1.6, "2.2 1.6")),

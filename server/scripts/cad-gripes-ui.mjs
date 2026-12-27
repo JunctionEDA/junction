@@ -242,7 +242,7 @@ try {
 
   // ================================================================ the timeline
   if (part('timeline')) {
-    check('the timeline is off until it is asked for', (await count('[data-timeline]')) === 0 && (await count('[data-panel=features]:not(.hidden)')) === 1);
+    check('the timeline is off until it is asked for', (await count('[data-timeline]')) === 0 && (await count('[data-panel=features][data-open]')) === 1);
     await alice.click('[data-timeline-toggle]');
     await alice.waitForSelector('[data-timeline]');
     const cells = () => alice.$$eval('[data-timeline-cell]', (els) => els.map((e) => `${e.getAttribute('data-cell-name') || 'folder'}:${e.getAttribute('data-built')}`));
@@ -277,9 +277,9 @@ try {
     check('a double click edits the feature', (await st()).editing?.type === 'extrude' && (await st()).editing.params.depth === 10);
     await cancel();
     await alice.click('[data-history-view=timeline]');
-    check('"Timeline" puts the feature list away', (await count('[data-panel=features].hidden')) === 1 && (await attr('[data-timeline]', 'data-view')) === 'timeline');
+    check('"Timeline" puts the feature list away', (await count('[data-panel=features]')) === 1 && (await count('[data-panel=features][data-open]')) === 0 && (await attr('[data-timeline]', 'data-view')) === 'timeline');
     await alice.click('[data-history-view=list]');
-    check('"List" puts the timeline away and the list back', (await count('[data-timeline]')) === 0 && (await count('[data-panel=features].hidden')) === 0);
+    check('"List" puts the timeline away and the list back', (await count('[data-timeline]')) === 0 && (await count('[data-panel=features][data-open]')) === 1);
   }
 
   // ================================================================ the parameters table
@@ -372,7 +372,7 @@ try {
     const drawn = (id) => S(alice, (id) => { const m = window.JunctionPartStudio.view.bodyObjects(id).mesh.material; const x = Array.isArray(m) ? m[0] : m; return { metalness: x.metalness, roughness: x.roughness, color: '#' + x.color.getHexString() }; }, id);
     const b1 = (await faceOnScreen(alice, [ids.e1, ':end:'])), b2 = (await faceOnScreen(alice, [ids.e2, ':end:']));
     const canvasBox = await alice.locator('.cad-stage canvas').first().boundingBox();
-    check('the library has metals and plastics', (await count('.cad-appearance-library [data-appearance]')) >= 24 && (await count('.cad-appearance-library section[aria-label=Metal] [data-appearance]')) >= 8);
+    check('the library has metals and plastics', (await count('.cad-appearance-library [data-appearance]')) >= 24 && (await count('.cad-appearance-library [data-prop-group][aria-label=Metal] [data-appearance]')) >= 8);
     await alice.locator('[data-appearance=aluminium-brushed]').dragTo(alice.locator('.cad-stage canvas').first(), { targetPosition: { x: b1.x - canvasBox.x, y: b1.y - canvasBox.y } });
     await alice.waitForTimeout(300);
     let l = await look(b1.body);
@@ -488,7 +488,7 @@ try {
     await calm();
     const labels = () => alice.$$eval('.cad-undo-history [data-undo-step] [data-undo-label]', (els) => els.map((e) => e.textContent));
     check('every edit is a step, in words (a thing is called what it is called now)', (await labels()).join(' | ') === 'Edit Plate | Rename to Plate | Add variable wall | Suppress Plate', (await labels()).join(' | '));
-    check('the last step is where the document is', (await attr('.cad-undo-history', 'data-undo-at')) === '3' && (await attr('[data-panel=undo-history] [data-panel-count]', 'data-panel-count')) === '4');
+    check('the last step is where the document is', (await attr('.cad-undo-history', 'data-undo-at')) === '3' && (await attr('[data-panel=undo-history] [data-panel-count], [data-ptab=undo-history] [data-panel-count]', 'data-panel-count')) === '4');
     await shot('history', alice, { x: 1200, y: 60, width: 300, height: 560 });
     await alice.click('.cad-undo-history [data-undo-step="0"]'); await calm();
     let doc = await S(alice, (id) => { const d = window.JunctionPartStudio.doc, f = d.items.get(id); return { name: f.name, depth: f.params.depth, sup: !!f.suppressed, v2: d.items.has('v2') }; }, ids.e2);

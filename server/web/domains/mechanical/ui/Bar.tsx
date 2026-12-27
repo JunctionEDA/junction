@@ -107,7 +107,7 @@ export function BarMenu({ title, groups, anchor, dock, onPick, onClose, armed, m
           {g.entries.map((e) => (
             <button key={e.id} type="button" role={e.on ? "menuitemcheckbox" : "menuitem"} aria-checked={e.on ? true : undefined} aria-disabled={e.why ? true : undefined}
               className={cx(ROW, e.why && "opacity-40 hover:bg-transparent hover:text-ink", e.on && "font-semibold")} data-tool={e.title} data-tool-id={e.id} data-group-of={g.group}
-              title={e.why || e.hint || undefined} onClick={() => pick(e)}
+              {...tipHandlers(e)} onClick={() => { hideTip(); pick(e); }}
               // BITMAP_BUTTON::AcceptDragInAsClick: a press that began on the bar and is released here is a click
               onPointerUp={() => { if (armed && armed.current) { armed.current = false; pick(e); } }}>
               <span className="w-5 h-4 mr-1.5 shrink-0 flex items-center justify-center"><Face e={e} size={16} /></span>

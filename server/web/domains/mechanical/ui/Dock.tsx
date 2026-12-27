@@ -7,7 +7,7 @@
 // collaboration, the sketch palette); it is only hidden.
 //
 // Hooks: aside.cad-dock[data-side]; a pane's element [data-panel=<id>] with [data-open] while it shows; a group's
-// tabs [data-ptab=<id>]; × [data-pane-close=<id>]; the count [data-panel-count]; sashes [data-dock-sash], [data-sash].
+// tabs [data-ptab=<id>]; × [data-pane-close=<id>]; the count [data-panel-count] (in the caption, or in the tab when the pane shares a spot); sashes [data-dock-sash], [data-sash].
 import { useSyncExternalStore, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { cx } from "../../../shared/util";
 
@@ -132,7 +132,7 @@ function Slot({ slot, k, first }: { slot: DockSlot; k: string; first: boolean })
             <span className="flex flex-1 min-w-0 h-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {on.map((p) => (
                 <button type="button" key={p.id} role="tab" className={cx(TAB, p === front && "on")} data-ptab={p.id} aria-selected={p === front} onClick={() => slot.onFront(p.id)}>
-                  <span className="truncate">{p.title}</span>{p.count !== undefined && p.count !== null ? <span className="text-ink-3 font-normal mono text-xs">{p.count}</span> : null}
+                  <span className="truncate">{p.title}</span>{p.count !== undefined && p.count !== null ? <span className="text-ink-3 font-normal mono text-xs" data-panel-count={p.count}>{p.count}</span> : null}
                 </button>
               ))}
             </span>

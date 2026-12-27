@@ -991,3 +991,40 @@ test("gusset shapes and positions, end cap offsets, and the cut list's masses, t
   ({ k, engine, r } = await run([Lpath(), frameOn({ material: "aluminium" }), feature("cl", "frame-cut-list", { ...dflt("frame-cut-list") })]));
   near((await service(k, engine, "frame-cut-list", {})).tables[0].rows[0].mass, 0.339 * 2.7 / 7.85, 2e-3);
 });
+
+test("an edit in the bend table writes a row of a Sheet metal table, adding the feature when there is none (ui/bend-table.ts)", () => {
+  const { load } = require("./cad-load");
+  const B = load("domains/mechanical/ui/bend-table.ts");
+  const D = load("shared/itemdoc/itemdoc.ts"), F = load("domains/mechanical/document/format.ts");
+  // rows: a radius, then a K-factor; rip clears both; bend again leaves nothing, and the row goes
+  let rows = B.patchRows([], "fl.b1", { radius: 2 });
+  assert.deepEqual(rows, [{ bend: "fl.b1", radius: 2 }]);
+  rows = B.patchRows(rows, "fl.b1", { kFactor: 0.4 });
+  assert.deepEqual(rows, [{ bend: "fl.b1", radius: 2, kFactor: 0.4 }]);
+  rows = B.patchRows(rows, "fl.b1", { joint: "rip", close: false });
+  assert.deepEqual(rows, [{ bend: "fl.b1", joint: "rip", close: false }]);
+  assert.deepEqual(B.patchRows(rows, "fl.b1", { joint: null, close: null }), []);
+  assert.equal(B.bendFeature("fl.b12"), "fl");
+  assert.ok(B.nameOfBend("sm:fl.b1:in", "fl.b1") && !B.nameOfBend("sm:fl.b11:in", "fl.b1"));
+
+  const item = (id, featureType, order, params = {}) => ({ id, type: "feature", featureType, name: id, order, params });
+  const docOf = (features) => { const d = D.parseItemDoc(F.newPartStudioText(), F.PART_STUDIO_KIND); for (const f of features) d.items.set(f.id, f); return d; };
+  // no table: one is added after the last sheet metal feature, before Finish
+  let doc = docOf([item("sk", "sketch", "a"), item("sm", "sm-model", "b"), item("fl", "sm-flange", "c"), item("fin", "sm-finish", "d"), item("ex", "extrude", "e")]);
+  let c = B.bendRowChanges(doc, "fl.b1", { radius: 3 }, () => "t1");
+  assert.equal(c.length, 1); assert.equal(c[0].kind, "ADDED");
+  assert.equal(c[0].item.featureType, "sm-table"); assert.equal(c[0].item.name, "Sheet metal table 1");
+  assert.deepEqual(c[0].item.params.rows, [{ bend: "fl.b1", radius: 3 }]);
+  assert.ok(c[0].item.order > "c" && c[0].item.order < "d", c[0].item.order);
+  // a table after the flange takes the row; a second row for the same bend changes it
+  doc = docOf([item("sm", "sm-model", "b"), item("fl", "sm-flange", "c"), item("t", "sm-table", "c5", { models: [], rows: [{ bend: "fl.b1", radius: 3 }], table: "" })]);
+  c = B.bendRowChanges(doc, "fl.b1", { kFactor: 0.3 });
+  assert.equal(c[0].kind, "MODIFIED");
+  c = B.bendRowChanges(doc, "fl.b2", { joint: "rip" });
+  assert.equal(c[0].id, "t");
+  // a table above the feature that made the bend cannot hold its row: a new one comes
+  doc = docOf([item("sm", "sm-model", "b"), item("t", "sm-table", "b5", { models: [], rows: [], table: "" }), item("fl", "sm-flange", "c")]);
+  c = B.bendRowChanges(doc, "fl.b1", { radius: 1 }, () => "t2");
+  assert.equal(c[0].kind, "ADDED"); assert.equal(c[0].id, "t2");
+  assert.equal(B.rowFor([item("t", "sm-table", "x", { rows: [{ bend: "fl.b1", radius: 1 }] })], "fl.b1").row.radius, 1);
+});

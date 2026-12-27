@@ -427,7 +427,8 @@ try {
   await page.click('[data-panel=appearance] button:has-text("Save view")');
   await page.waitForSelector('[data-panel=appearance] [data-view="From above"]');
   await S(page, () => window.JunctionPartStudio.viewport.setView('iso', false));
-  await page.click('[data-panel=appearance] [data-view="From above"] button >> nth=0');
+  // the row itself goes to the view (its only button is Delete)
+  await page.click('[data-panel=appearance] [data-view="From above"] span:text-is("From above")');
   await page.waitForTimeout(400);
   const dir = await S(page, () => { const q = window.JunctionPartStudio.viewport.camera.quaternion; const V = window.JunctionPartStudio.viewport.target.constructor; const d = new V(0, 0, -1).applyQuaternion(q); return [d.x, d.y, d.z].map((v) => Math.round(v * 1000) / 1000); });
   check('a named view is stored in the document and brings the camera back', dir[2] === -1, dir.join(','));

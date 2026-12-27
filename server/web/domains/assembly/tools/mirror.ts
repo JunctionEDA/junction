@@ -13,8 +13,8 @@ export default defineAssemblyTool({
   run: (a) => {
     const ids = a.selectedInstances().map((i) => i.id);
     a.ask({
-      title: "Mirror",
-      fields: [{ key: "plane", label: "Plane (yz, xz or xy)", kind: "text", value: "yz" }, { key: "at", label: "Through", kind: "number", value: 0, unit: "mm" }],
+      iconId: "asm:mirror", title: "Mirror",
+      fields: [{ key: "plane", label: "Plane", kind: "choice", value: "yz", options: [{ value: "yz", label: "YZ: left to right" }, { value: "xz", label: "XZ: front to back" }, { value: "xy", label: "XY: top to bottom" }] }, { key: "at", label: "Through", kind: "number", value: 0, unit: "mm" }],
       accept: (v) => {
         const doc = a.doc, n = NORMALS[String(v.plane || "").trim().toLowerCase()];
         if (!doc || !n) { a.host.toast("The plane is yz, xz or xy.", 3000); return; }

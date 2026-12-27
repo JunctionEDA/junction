@@ -9,7 +9,7 @@ import type { MateItem } from "../document/format";
 import type { MateInfo } from "../model/problem";
 import { relationDef } from "../model/relations";
 import { openAnimate } from "../panels/animate";
-import { mateDef, type AssemblyEditor } from "./assembly";
+import { listView, mateDef, type AssemblyEditor } from "./assembly";
 import { askEditPattern, askRelation } from "./forms";
 import { NameField } from "./InstanceList";
 import { getPrefs, setPrefs, usePref } from "./keys";
@@ -47,7 +47,8 @@ const ROW = "group relative flex items-center gap-1 h-[22px] pl-[20px] pr-1 text
 const META = "flex-none pl-1 mono text-xs text-ink-3";
 
 export function MateList({ assembly }: { assembly: AssemblyEditor }) {
-  const s = useAssembly(assembly, (x) => x);
+  // while an earlier version is on screen, its lists (assembly.ts listView)
+  const s = useAssembly(assembly, listView);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const selected = new Set(s.selection);
   const ro = !s.canEdit;

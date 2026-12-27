@@ -79,7 +79,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   useStudio(studio, (s) => s.visibility);
   const filter = useListFilter(studio);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renaming, setRenamingNow] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);           // where the dragged rows would land
   const [barAt, setBarAt] = useState<number | null>(null);       // where the dragged rollback bar is
   const [geometryOpen, setGeometryOpen] = useState(true);
@@ -89,6 +89,9 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
   const dragIds = useRef<string[] | null>(null);
   const anchor = useRef<string | null>(null);                    // where a Shift-click's range starts
   const slow = useRef<{ id: string; t: number; timer: number }>({ id: "", t: 0, timer: 0 });
+  // any rename that starts or ends (F2, the menu, Enter, Esc) cancels a slow-click rename still waiting to start,
+  // which would otherwise open the field again just after it was closed
+  const setRenaming = (id: string | null) => { clearTimeout(slow.current.timer); setRenamingNow(id); };
   const refocusBar = useRef(false);
   const dofOf = useSketchFreedoms(features, sketch);
   const units = useStudio(studio, (s) => s.units);
@@ -204,7 +207,7 @@ export function FeatureList({ studio }: { studio: PartStudio }) {
     const now = performance.now(), alone = selected.length === 1 && selected[0] === row.id;
     clearTimeout(slow.current.timer);
     if (!add && alone && canEdit && slow.current.id === row.id && now - slow.current.t > 500 && now - slow.current.t < 2500 && (ev.target as HTMLElement).closest("[data-row-name]")) {
-      slow.current = { id: "", t: 0, timer: window.setTimeout(() => setRenaming(row.id), 250) };
+      slow.current = { id: "", t: 0, timer: window.setTimeout(() => setRenamingNow(row.id), 250) };
       return;
     }
     slow.current = { id: row.id, t: now, timer: 0 };

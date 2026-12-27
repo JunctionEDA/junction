@@ -1,4 +1,4 @@
-// forms.ts — the small forms the assembly's tools ask (ui/assembly.ts `ask`, drawn by AssemblyView's FormDialog):
+// forms.ts — the small forms the assembly's tools ask (ui/assembly.ts `ask`, drawn by AssemblyView's FormPane in the Properties pane):
 // a relation between two mates, an instance pattern.  Each builds its fields from what is in the assembly now
 // and, accepted, calls the editor.
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
@@ -28,7 +28,7 @@ export function askRelation(a: AssemblyEditor, type: string, editing?: RelationI
     ...def.schema.map((f): FormField => (f.kind === "boolean" ? { key: f.key, label: f.label, kind: "boolean", value: !!params[f.key], hint: f.hint } : { key: f.key, label: f.label, kind: "number", value: Number(params[f.key]) || 0, unit: f.kind === "number" && f.unit && f.unit !== "none" ? f.unit : undefined, hint: f.hint })),
   ];
   a.ask({
-    title: editing ? editing.name : `${def.title} relation`, acceptLabel: editing ? "Done" : "Add", fields, note: def.hint,
+    iconId: `r:${type}`, title: editing ? editing.name : `${def.title} relation`, acceptLabel: editing ? "Done" : "Add", fields, note: def.hint,
     accept: (v) => {
       const end = (s: string) => { const [mate, key] = String(s).split("|"); return { mate, key }; };
       const ea = end(String(v.a)), eb = end(String(v.b));
@@ -46,7 +46,7 @@ export function askPattern(a: AssemblyEditor, type: "linear" | "circular"): void
   if (!seeds.length) { a.host.toast("Select the instances to repeat first.", 3000); return; }
   const linear = type === "linear";
   a.ask({
-    title: linear ? "Linear pattern" : "Circular pattern", acceptLabel: "Add",
+    iconId: `asm:pattern-${type}`, title: linear ? "Linear pattern" : "Circular pattern", acceptLabel: "Add",
     note: linear ? "The copies go where their seed goes. Change the count later from the pattern's menu." : "The copies turn about the axis with their seed.",
     fields: [
       { key: "count", label: "Instances", kind: "number", value: linear ? 3 : 6, hint: "How many in all, the seed included." },
@@ -67,7 +67,7 @@ export function askPattern(a: AssemblyEditor, type: "linear" | "circular"): void
 export function askEditPattern(a: AssemblyEditor, p: PatternItem): void {
   const linear = p.patternType === "linear";
   a.ask({
-    title: p.name, fields: [
+    iconId: linear ? "asm:pattern-linear" : "asm:pattern-circular", title: p.name, fields: [
       { key: "count", label: "Instances", kind: "number", value: p.count },
       linear ? { key: "spacing", label: "Distance", kind: "number", value: p.spacing || 0, unit: "mm" } : { key: "angle", label: "Angle", kind: "number", value: p.angle || 0, unit: "°" },
     ],

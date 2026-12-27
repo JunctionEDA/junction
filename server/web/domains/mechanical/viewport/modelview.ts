@@ -49,6 +49,8 @@ export class ModelView {
   private marks: { active: Pick[]; other: Pick[] } = { active: [], other: [] };
   /** drawn as hovered besides what the pointer is over (the geometry of the feature row under the pointer) */
   private featureHover: Pick[] = [];
+  /** what a pane outside the feature dialog points at (a study's entry): `strong` as chosen, `soft` as hovered */
+  private paneMarks: { strong: Pick[]; soft: Pick[] } = { strong: [], soft: [] };
   private hiddenItems = new Set<string>();
   private datumNames = new Map<string, string>();
   private band: HTMLDivElement | null = null;
@@ -73,6 +75,11 @@ export class ModelView {
   onBox: (picks: Pick[], ev: PointerEvent) => void = () => {};
   /** A right click that was not a drag, with what was under it. */
   onContext: (pick: Pick | null, ev: PointerEvent) => void = () => {};
+  /**
+   * While set, a left click is offered here first, with what was under it (the filter holds); returning true
+   * keeps it from the studio.  For a pane that takes faces itself (a study's entry picking its faces).
+   */
+  pickTaker: ((pick: Pick | null, ev: PointerEvent) => boolean) | null = null;
   /** While set, left-button pointer events go here instead of picking (a sketch tool is drawing). */
   pointerTool: { down?(ev: PointerEvent): void; move?(ev: PointerEvent): void; up?(ev: PointerEvent): void } | null = null;
   /** Called after `setBodies` changed what is drawn (appearance and section views re-dress the new meshes). */
@@ -310,6 +317,11 @@ export class ModelView {
     if (!this.featureHover.length && !(picks && picks.length)) return;
     this.featureHover = picks ? picks.slice() : []; this.drawHighlight();
   }
+  /** What a pane points at, drawn as chosen (`strong`) and as hovered (`soft`); empty lists clear it. */
+  setPaneMarks(strong: readonly Pick[], soft: readonly Pick[]): void {
+    if (!this.paneMarks.strong.length && !this.paneMarks.soft.length && !strong.length && !soft.length) return;
+    this.paneMarks = { strong: strong.slice(), soft: soft.slice() }; this.drawHighlight();
+  }
   /** The faces a feature made, by the names it gave them (and its sketch, plane or axis), as picks. */
   picksOfFeature(featureId: string): Pick[] {
     const out: Pick[] = [];
@@ -423,6 +435,8 @@ export class ModelView {
     for (const p of this.marks.other) draw(p, this.colors.held, false, true);
     for (const p of this.marks.active) { draw(p, this.colors.select, true, true); selected.add(pickKey(p)); }
     for (const p of this.selection) draw(p, this.colors.select, true);
+    for (const p of this.paneMarks.strong) if (!selected.has(pickKey(p))) { draw(p, this.colors.select, true); selected.add(pickKey(p)); }
+    for (const p of this.paneMarks.soft) if (!selected.has(pickKey(p))) draw(p, this.colors.hover, false);
     for (const p of this.featureHover) if (!selected.has(pickKey(p))) draw(p, this.colors.hover, false);
     if (this.hover && !selected.has(pickKey(this.hover))) draw(this.hover, this.colors.hover, false);
     // the pointer over something the dialog holds: it is what a click would take out
@@ -685,7 +699,9 @@ export class ModelView {
     try { this.viewport.canvas.releasePointerCapture(ev.pointerId); } catch (e) { /* not captured */ }
     if (!d) return;
     if (d.boxing) { this.showBand(0, 0, 0, 0, true); this.onBox(this.boxPicks(d.x, d.y, ev.clientX, ev.clientY), ev); return; }
-    this.onPick(this.pick(ev), ev);
+    const p = this.pick(ev);
+    if (this.pickTaker && this.pickTaker(p, ev)) return;
+    this.onPick(p, ev);
   };
   // a right click that does not turn the view is a question about what is under it
   private onRightDown = (ev: PointerEvent): void => { if (ev.button === 2) this.rightAt = { x: ev.clientX, y: ev.clientY }; };

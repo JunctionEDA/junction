@@ -255,7 +255,10 @@ try {
 
   // ================================================================ a second sketch: the other tools
   await newSketch(3);
-  await studio(() => { const st = window.JunctionPartStudio, b = st.viewport.contentBox(); b.min.set(-135, -75, -1); b.max.set(135, 75, 1); st.viewport.fit(b); });
+  // the drawing below reaches about 135 × 75 mm from the origin, and its clicks are on even millimetres: an empty
+  // spot snaps to the grid of the zoom (1, 2, 5 × 10ⁿ mm, at least 4 pixels), so the view is set to 0.4 mm a pixel
+  // (a 2 mm grid) whatever the size of the viewport between the docks, as newSketch does for the first sketch
+  await studio(() => { const v = window.JunctionPartStudio.viewport; v.target.set(0, 0, 0); v.camera.zoom = (v.camera.top - v.camera.bottom) / (0.4 * v.height); v.camera.updateProjectionMatrix(); v.invalidate(); });
   await page.waitForTimeout(300);
   const dblclickAt = async (x, y) => { const p = await at(x, y); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout(60); await page.mouse.down(); await page.mouse.up(); };
   const points = async () => Object.values((await data()).entities).filter((e) => e.type === 'point').map((e) => [e.x, e.y]);

@@ -132,11 +132,16 @@ export class SketchSolver {
     const A = this.gcs.Algorithm;
     let failed: SolveResult | null = null;
     const folded = new Set<string>();
+    let conflicts = 0;
     for (const [i, algo] of [A.DogLeg, A.LevenbergMarquardt, A.BFGS, A.DogLeg, A.DogLeg, A.DogLeg, A.DogLeg, A.DogLeg].entries()) {
       if (i > 3 && now() - t0 > RETRY_MS) break;
       const r = this.attempt(data, opts, prims, skipped, algo, [], i < 3 ? 0 : (i - 2) * 3);
       r.result.ms = now() - t0;
       if (r.result.ok || r.final) return r.result;
+      // a conflict is believed when two tries in a row name one: now and then PlaneGCS calls a constraint that only
+      // repeats another (collinear on a line that is horizontal already) a conflict on one try and solves on the next
+      if (r.result.conflicting.length) { if (conflicts) return r.result; conflicts++; failed = failed || r.result; continue; }
+      conflicts = 0;
       for (const id of r.folded) folded.add(id);
       failed = failed || r.result;
     }
@@ -178,7 +183,7 @@ export class SketchSolver {
       return fail(0, [], [], true);
     }
     // (what holds a projected entity is not a constraint a person made: it is never the one named)
-    if (conflicting.length) { g.clear_data(); const named = conflicting.filter((id) => !id.startsWith(HELD)); return fail(dof, named, redundant, named.length > 0); }
+    if (conflicting.length) { g.clear_data(); const named = conflicting.filter((id) => !id.startsWith(HELD)); return fail(dof, named, redundant, false); }
     // 0 is a solution.  1 is the nearest the solver got to one: that is what it says of a sketch with
     // constraints that repeat each other, which is solved all the same, and of a drag to a place the constraints
     // do not allow; and it is what it says when it is stuck short of a solution, so the answer is checked below

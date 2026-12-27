@@ -5,8 +5,9 @@
 // timeline, works out which change every part studio, sub-assembly and board was at then (mechanical
 // history/state.ts: a kept version records it, any other point is placed by the clock), reads and builds those
 // (past-sources.ts) and draws the instances where the document had them, over the viewport, read-only.  The
-// document stores solved placements, so nothing is solved.  The instance list, the mate list and the tools
-// beside it stay the current assembly's; the banner says so.  "Back to current" takes the picture away.
+// document stores solved placements, so nothing is solved.  The instance list and the mate list show the earlier
+// document's (AssemblyEditor.showPast), the editing tools are off, and a row selects one of its instances, which
+// is lit in the picture.  "Back to current" takes it all away.
 // Restoring goes to the server, which puts that state at the head of the document for everyone; the live
 // session reloads by itself.
 import { useEffect, useRef, useSyncExternalStore } from "react";
@@ -15,6 +16,7 @@ import { HistoryDrawer, type HistoryHost, type Viewing } from "../../../platform
 import { docAt, itemDocAt, timeline } from "../../../platform/history/api";
 import { onHostedHistory } from "../../../platform/history/request";
 import { partColor } from "../../../shared/viewport3d/look";
+import { tokenColor } from "../../../shared/viewport3d/viewport3d";
 import { projectDocRefs, synchronizeProjectBoards } from "../../pcb/editor/board-textvars";
 import { boardsText, projectStateAt, type BodyMesh } from "../../mechanical/api";
 import { PlacedScene, type PlacedSolid } from "../compare/scene";
@@ -52,7 +54,7 @@ export function pastSolids(past: PastAssembly): PlacedSolid[] {
     for (const p of i.pieces) {
       let shade = shades.get(p.mesh);
       if (shade === undefined) { shade = shades.size; shades.set(p.mesh, shade); }
-      out.push({ mesh: p.mesh, transform: p.transform ? multiply(i.transform, p.transform) : i.transform, group: String(shade) });
+      out.push({ mesh: p.mesh, transform: p.transform ? multiply(i.transform, p.transform) : i.transform, group: `${shade}|${i.item.id}` });
     }
   }
   return out;
@@ -64,12 +66,14 @@ export async function viewPast(assembly: AssemblyEditor, at: Viewing | null): Pr
   const m = mounted.get(assembly); if (!m) return;
   const mine = ++m.asked;
   if (m.stop) { m.stop(); m.stop = null; }
-  if (!at) { put(assembly, { viewing: null, loading: false, past: null, sources: "" }); return; }
+  if (!at) { put(assembly, { viewing: null, loading: false, past: null, sources: "" }); assembly.showPast(null); return; }
   put(assembly, { viewing: at, loading: true, past: null, sources: "" });
   const docId = assembly.host.doc.docId;
   try {
     const [got, lines] = await Promise.all([itemDocAt(docId, at.seq, ASSEMBLY_KIND), timeline(assembly.host.project.projectId).catch(() => null)]);
     if (mine !== m.asked) return;
+    // the lists show the earlier document at once; its parts follow once they are built
+    assembly.showPast({ doc: got.doc, label: at.label });
     const state = lines ? projectStateAt(lines, docId, at) : null;
     const env = pageEnv(assembly.host.signedIn, (id) => (state ? state.seqOf.get(id) : undefined), docAt);
     m.stop = () => env.dispose();
@@ -80,9 +84,11 @@ export async function viewPast(assembly: AssemblyEditor, at: Viewing | null): Pr
     const sources = !state ? "Its parts and boards are drawn as they are now: the project's timeline could not be read."
       : (state.from === "version" ? "Its parts and boards are drawn as that version kept them." : "Its parts and boards are drawn as they were at that moment.") + (boards ? ` Boards: ${boards}.` : "");
     put(assembly, { loading: false, past, sources: [sources, ...past.notes].join(" ") });
+    assembly.showPast({ doc: got.doc, label: at.label, built: true });
   } catch (e) {
     if (mine !== m.asked) return;
     put(assembly, { viewing: null, loading: false, past: null, sources: "" });
+    assembly.showPast(null);
     assembly.host.toast(`That version could not be shown: ${e instanceof Error ? e.message : String(e)}`, 5000);
   }
 }
@@ -106,12 +112,26 @@ function PastView({ assembly, past }: { assembly: AssemblyEditor; past: PastAsse
   useEffect(() => {
     const el = host.current; if (!el) return;
     const s = new PlacedScene(el, assembly.viewport.cameraState());
-    s.paint((group, dark) => ({ color: partColor(Number(group) || 0, dark), opacity: 1 }));
     scene.current = s;
     return () => { scene.current = null; s.dispose(); };
   }, [assembly]);
   useEffect(() => { scene.current?.set(pastSolids(past)); }, [past]);
-  return <div ref={host} className="absolute inset-0 pointer-events-auto" style={{ background: "var(--paper)" }} data-history-past />;
+  // the instances selected in the lists stand out in the selection's colour; the others fade a little
+  const selected = useSyncExternalStore(assembly.subscribe, () => assembly.getState().past?.selection.join(" ") || "");
+  useEffect(() => {
+    const ids = new Set(selected ? selected.split(" ") : []);
+    scene.current?.paint((group, dark) => {
+      const [shade, id] = group.split("|");
+      if (!ids.size) return { color: partColor(Number(shade) || 0, dark), opacity: 1 };
+      return ids.has(id) ? { color: tokenColor("--mark"), opacity: 1 } : { color: partColor(Number(shade) || 0, dark), opacity: 0.35 };
+    });
+  }, [selected, past]);
+  // the viewport makes its element position: relative, so it fills a box of its own that is placed over the live one
+  return (
+    <div className="absolute inset-0 pointer-events-auto" style={{ background: "var(--paper)" }} data-history-past data-selected={selected || undefined}>
+      <div ref={host} className="w-full h-full" />
+    </div>
+  );
 }
 
 function Overlay({ assembly, canvasHost }: { assembly: AssemblyEditor; canvasHost: HTMLElement }) {
@@ -138,7 +158,7 @@ function Overlay({ assembly, canvasHost }: { assembly: AssemblyEditor; canvasHos
           {ui.past ? <PastView assembly={assembly} past={ui.past} /> : <div className="absolute inset-0 pointer-events-auto" style={{ background: "var(--paper)" }} />}
           <div className="absolute top-2 left-1/2 -translate-x-1/2 z-[3] flex items-center gap-2 px-2.5 py-1 rounded-sm border border-line bg-panel shadow-panel text-sm pointer-events-auto" role="status" data-history-banner title={ui.sources || undefined}>
             <span className="w-2 h-2 rounded-full bg-warn flex-none" />
-            <span className="truncate max-w-96">{ui.loading ? "Opening " : "Viewing "}<b>{ui.viewing.label}</b>{ui.loading ? "" : " · read-only · the lists show the current assembly"}</span>
+            <span className="truncate max-w-96">{ui.loading ? "Opening " : "Viewing "}<b>{ui.viewing.label}</b>{ui.loading ? "" : " · read-only · the lists show this version"}</span>
             {!ui.open ? <button type="button" className="btn sm" onClick={() => toggleHistory(assembly, true)}>History</button> : null}
             <button type="button" className="btn sm primary" data-history-back onClick={() => { void viewPast(assembly, null); }}>Back to current</button>
           </div>
@@ -183,4 +203,5 @@ export function disposeHistory(assembly: AssemblyEditor): void {
   if (m.stop) m.stop();
   m.canvasHost.style.right = "0";
   m.root.unmount(); m.el.remove();
+  assembly.showPast(null);
 }

@@ -87,11 +87,18 @@ const CHIP = { dx: 18, dy: 22 };
 /** The active sketch tool beside the pointer, and the sketch's accent frame round the viewport. */
 export function SketchToolChip({ studio }: { studio: PartStudio }) {
   const tool = useStudio(studio, (s) => (s.sketch ? s.sketch.tool : null));
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  // `hud`: the bottom of the drawing tool's size readout (.cad-hud, sketch/draw.ts), which also stands below and to
+  // the right of the pointer; the chip goes under it so the sizes being typed stay readable
+  const [at, setAt] = useState<{ x: number; y: number; hud: number | null } | null>(null);
   const host = studio.viewport.host;
   useEffect(() => {
     if (!tool) { setAt(null); return; }
-    const move = (ev: PointerEvent) => { const r = host.getBoundingClientRect(); setAt({ x: ev.clientX - r.left, y: ev.clientY - r.top }); };
+    // the canvas's own pointermove (the tool, which places its readout) runs before this one on the host
+    const move = (ev: PointerEvent) => {
+      const r = host.getBoundingClientRect();
+      const hud = Array.from(host.querySelectorAll<HTMLElement>(".cad-hud")).find((e) => e.style.display !== "none" && e.offsetHeight > 0);
+      setAt({ x: ev.clientX - r.left, y: ev.clientY - r.top, hud: hud ? hud.getBoundingClientRect().bottom - r.top : null });
+    };
     const leave = () => setAt(null);
     host.addEventListener("pointermove", move); host.addEventListener("pointerleave", leave);
     return () => { host.removeEventListener("pointermove", move); host.removeEventListener("pointerleave", leave); };
@@ -101,8 +108,10 @@ export function SketchToolChip({ studio }: { studio: PartStudio }) {
   const key = def ? shortcutOf(def.id) : undefined;
   const w = host.clientWidth, h = host.clientHeight;
   // flipped to the other side of the pointer near the viewport's right or bottom edge, never onto the pointer
-  const left = at ? (at.x + CHIP.dx + 160 > w ? at.x - CHIP.dx - 4 : at.x + CHIP.dx) : 0, top = at ? (at.y + CHIP.dy + 26 > h ? at.y - CHIP.dy - 12 : at.y + CHIP.dy) : 0;
   const flipX = !!at && at.x + CHIP.dx + 160 > w;
+  // flipped left of the pointer it is clear of the readout, which stays on the right
+  const below = at ? Math.max(at.y + CHIP.dy, !flipX && at.hud != null && at.hud > at.y ? at.hud + 3 : 0) : 0;
+  const left = at ? (flipX ? at.x - CHIP.dx - 4 : at.x + CHIP.dx) : 0, top = at ? (below + 26 > h ? at.y - CHIP.dy - 12 : below) : 0;
   return createPortal(
     <>
       <div className="cad-sketch-frame absolute inset-0 pointer-events-none z-[1] border-2 border-accent" aria-hidden="true" data-sketch-frame />
