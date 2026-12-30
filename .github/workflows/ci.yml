@@ -8,6 +8,9 @@ name: ci
 #   server    the Rust server: build, tests, clippy; rustfmt reports but does not fail yet
 #   harness   the Python harness's tests, against the engine the web build makes
 #   workflows actionlint over .github/workflows
+#   engine-host  the desktop's engine host on Linux, Windows and macOS: its tests, then the update test of the
+#             launch tests (packaging/tests) with a stand-in for the app, so that an update is tried without a build
+#   installer the Windows installer (packaging/windows): installing, updating and putting the old version back
 #   desktop   the C++ desktop app, Linux build (pull requests that touch it only; about 100 minutes cold)
 #
 # The release and upstream-sync workflows are unchanged; this one only checks.
@@ -35,6 +38,7 @@ jobs:
       workflows: ${{ steps.diff.outputs.workflows }}
       desktop: ${{ steps.diff.outputs.desktop }}
       enginehost: ${{ steps.diff.outputs.enginehost }}
+      installer: ${{ steps.diff.outputs.installer }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,7 +50,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ "$EVENT" != "pull_request" ]; then
-            for k in web server harness workflows enginehost; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
+            for k in web server harness workflows enginehost installer; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
             echo "desktop=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -58,7 +62,8 @@ jobs:
             echo "server=$(has '^server/(src|protocol|migrations|templates|tests|web|static|Cargo\.(toml|lock))/?|^\.github/workflows/ci\.yml$')"
             echo "harness=$(has '^server/(harness|mcad|web|static|vendor/junction-engine|scripts/build-engine\.mjs)|^\.github/workflows/ci\.yml$')"
             echo "workflows=$(has '^\.github/workflows/')"
-            echo "enginehost=$(has '^tools/engine-host/|^\.github/workflows/ci\.yml$')"
+            echo "enginehost=$(has '^tools/engine-host/|^packaging/(tests|windows)/|^\.github/workflows/ci\.yml$')"
+            echo "installer=$(has '^packaging/windows/|^\.github/workflows/ci\.yml$')"
             # Everything outside server/, docs and the GitHub/upstream-sync tooling is the desktop app's.
             echo "desktop=$(echo "$files" | grep -vE '^(server/|docs/|\.github/|tools/upstream-sync/|[^/]*\.md$)' | grep -q . && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
@@ -109,7 +114,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: server
       - name: Build
@@ -126,25 +131,76 @@ jobs:
         run: cargo fmt --check -- --files-with-diff
 
   engine-host:
-    # junction-engine-host: the desktop's runner for fetched engine bundles (common/engine_host)
+    # junction-engine-host: the desktop's runner for fetched engine bundles (common/engine_host), and what puts an
+    # update of the app in place, which every system does in its own way
     needs: changes
     if: needs.changes.outputs.enginehost == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: tools/engine-host
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # compiled quickly rather than to run fast, and the same way for the tests and for the update test
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            packaging
+            tools/engine-host
       - name: Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tools/engine-host
       - name: Tests
+        working-directory: tools/engine-host
         run: cargo test --locked --release
+      - name: NSIS, for the installer the update test makes
+        if: runner.os == 'Windows'
+        id: msys2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-nsis
+      - name: Update test on a stand-in for the app
+        run: >-
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} packaging/tests/self_test.py
+          --work "${{ runner.temp }}/update-test"
+          --makensis "${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin/makensis.exe"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: update-test-${{ runner.os }}
+          path: ${{ runner.temp }}/update-test/shots
+          if-no-files-found: ignore
+
+  installer:
+    # packaging/windows/installer.nsi, built with a few small files in place of the app
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-nsis
+      - name: Install, update, put the old version back
+        shell: pwsh
+        run: packaging\windows\test-installer.ps1 -MakeNsis "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin\makensis.exe"
 
   harness:
     needs: changes

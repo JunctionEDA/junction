@@ -11,6 +11,10 @@ on:
         type: string
         default: ""
 
+# A build runs a lot of other people's code: its token may read the source, no more.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
@@ -24,7 +28,7 @@ jobs:
           ref: ${{ inputs.ref }}
           fetch-depth: 1
 
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           # UCRT64, not MINGW64: newer MSYS2 packages (nng among them) are
           # no longer built for the legacy msvcrt environment.  The package

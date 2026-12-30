@@ -27,6 +27,12 @@ on:
   push:
     tags: ["v*"]
 
+# The server signs the release this workflow makes as an update of the app, so a stolen token of a job here must be
+# worth nothing: the builds read the source, the launch tests read the builds, and only the last job, which runs no
+# code but git and gh, may write.  A called workflow never has more than the job that calls it.
+permissions:
+  contents: read
+
 jobs:
   linux:
     if: ${{ !inputs.linux_run }}
@@ -73,12 +79,13 @@ jobs:
     if: ${{ always() && needs.test-linux.result == 'success' && needs.test-windows.result == 'success' && needs.test-macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      actions: read
+      contents: write   # the launch-screenshots branch, the tag and the release
+      actions: read     # the builds, by run id
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          persist-credentials: false   # the steps that write are given the token themselves
       - uses: actions/download-artifact@v4
         with:
           name: junction-linux

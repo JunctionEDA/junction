@@ -11,6 +11,10 @@ on:
         type: string
         default: ""
 
+# A build runs a lot of other people's code: its token may read the source, no more.
+permissions:
+  contents: read
+
 jobs:
   build:
     # Pinned: the tarball uses the build machine's library versions, and

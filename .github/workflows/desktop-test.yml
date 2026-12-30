@@ -12,6 +12,9 @@ on:
         description: "Which platforms (any of linux windows macos)"
         default: "linux windows macos"
 
+permissions:
+  contents: read
+
 jobs:
   linux:
     if: ${{ contains(inputs.platforms, 'linux') }}

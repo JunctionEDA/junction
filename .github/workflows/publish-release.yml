@@ -9,11 +9,13 @@ on:
         description: "Tag of the draft release, e.g. v2.1.0"
         required: true
 
+permissions: {}
+
 jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write   # the release
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}

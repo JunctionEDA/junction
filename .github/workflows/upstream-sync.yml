@@ -16,6 +16,10 @@ name: upstream-sync
 #
 # master is never pushed unless every job is green.  Nothing new upstream costs
 # one short job.  See tools/upstream-sync/README.md.
+#
+# A token that may push may also make a release, which the server would sign as an
+# update of the app.  So only merge and promote have one, the checkout does not
+# leave it on the disk, and regen_web.sh (npm: other people's code) runs without it.
 on:
   schedule:
     - cron: "0 6 * * 1"   # Mondays 06:00 UTC
@@ -51,7 +55,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: write   # the upstream-sync branch
     outputs:
       changed: ${{ steps.merge.outputs.changed }}
       sha: ${{ steps.push.outputs.sha }}
@@ -64,9 +68,7 @@ jobs:
         with:
           ref: master
           fetch-depth: 0
-          # Optional: a token that may change workflow files, for the rare
-          # upstream commit that touches .github/workflows.
-          token: ${{ secrets.SYNC_PUSH_TOKEN || github.token }}
+          persist-credentials: false
 
       - name: Fetch upstream KiCad
         run: |
@@ -164,9 +166,13 @@ jobs:
       - name: Push the merge to the upstream-sync branch
         id: push
         if: steps.merge.outputs.changed == 'true'
+        env:
+          # Optional: a token that may change workflow files, for the rare
+          # upstream commit that touches .github/workflows.
+          PUSH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN || github.token }}
         run: |
           git log -3 --format='%h %an <%ae> | %cn <%ce> | %s'
-          git push -f origin "HEAD:refs/heads/$SYNC_BRANCH"
+          git push -f "https://x-access-token:$PUSH_TOKEN@github.com/$GITHUB_REPOSITORY" "HEAD:refs/heads/$SYNC_BRANCH"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           {
             echo "Merged ${{ steps.merge.outputs.count }} upstream commits as $(git rev-parse --short=10 HEAD); building and testing it now."
@@ -327,8 +333,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: write
-      actions: write
+      contents: write   # master, and deleting the upstream-sync branch
+      actions: write    # starting this workflow again when master moved
     outputs:
       result: ${{ steps.promote.outputs.result }}
       master: ${{ steps.promote.outputs.master }}
@@ -337,7 +343,7 @@ jobs:
         with:
           ref: ${{ needs.merge.outputs.sha }}
           fetch-depth: 0
-          token: ${{ secrets.SYNC_PUSH_TOKEN || github.token }}
+          persist-credentials: false
 
       # For rebuilding the web editor when master changed it while the desktop was built.
       - uses: actions/setup-node@v4
@@ -348,10 +354,12 @@ jobs:
         id: promote
         env:
           GH_TOKEN: ${{ github.token }}
+          PUSH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN || github.token }}   # see the merge job
           BASE: ${{ needs.merge.outputs.base }}
           ATTEMPT: ${{ inputs.attempt || '1' }}
         run: |
           set -u
+          push() { git push "https://x-access-token:$PUSH_TOKEN@github.com/$GITHUB_REPOSITORY" "$@"; }
           restart() {
             echo "$1"
             if [ "$ATTEMPT" -ge 5 ]; then
@@ -391,7 +399,7 @@ jobs:
                   restart "the new master does not merge cleanly: outside server/"
                 fi
                 git commit -q --no-edit
-                if sh tools/upstream-sync/regen_web.sh web-regen.log; then
+                if env -u GH_TOKEN -u PUSH_TOKEN sh tools/upstream-sync/regen_web.sh web-regen.log; then
                   if ! git diff --quiet -- server; then
                     git add -A server
                     git commit -q -m "Web editor: tables regenerated from the merged KiCad sources"
@@ -404,14 +412,14 @@ jobs:
               fi
             fi
             git log -1 --format='%h %an <%ae> | %cn <%ce> | %s'
-            if git push origin HEAD:refs/heads/master; then pushed=true; break; fi
+            if push HEAD:refs/heads/master; then pushed=true; break; fi
             echo "master moved during the push (try $try); merging it in again"
             BASE=$tip
           done
           [ "$pushed" = true ] || restart "master moved again during the push five times"
           echo "master=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "result=pushed" >> "$GITHUB_OUTPUT"
-          git push origin --delete "$SYNC_BRANCH" || true
+          push --delete "$SYNC_BRANCH" || true
           echo "master is now at $(git rev-parse --short=10 HEAD), with upstream KiCad through $(git rev-parse --short=10 ${{ needs.merge.outputs.new }})." >> "$GITHUB_STEP_SUMMARY"
 
   report:
@@ -421,8 +429,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: write
-      actions: read
+      issues: write   # the to-do list, or what is in the way
+      actions: read   # the log of what failed (gh run view)
     steps:
       - uses: actions/checkout@v4
         with:

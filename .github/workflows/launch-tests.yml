@@ -2,8 +2,12 @@ name: launch-tests
 
 # Installs one build on a clean machine the way a user would, starts the
 # project manager and both editors, and screenshots each.  A build that does
-# not start fails here.  Used by release.yml before a release is made and by
-# upstream-sync.yml before an upstream KiCad merge reaches master.
+# not start fails here.  Then the update test (packaging/tests): the installed
+# build finds, downloads, checks, installs and reopens a release by itself.
+# That blocks as well: a release whose updater is broken cannot be repaired
+# from afar, everybody who has it stays on it.  Used by release.yml before a
+# release is made and by upstream-sync.yml before an upstream KiCad merge
+# reaches master.
 on:
   workflow_call:
     inputs:
@@ -15,7 +19,12 @@ on:
         description: "Workflow run id that holds the build's artifact (default: this run)"
         type: string
         default: ""
-  # by hand: test the build a per-platform workflow run made (its run id), e.g. from a branch
+      tests:
+        description: "all, launch (starts, smoke test) or update (the update test)"
+        type: string
+        default: all
+  # by hand: test the build a per-platform workflow run made (its run id), e.g. from a branch; start it on the
+  # branch that made the build, whose packaging/tests and tools/engine-host it uses
   workflow_dispatch:
     inputs:
       platform:
@@ -26,6 +35,14 @@ on:
         description: "Workflow run id that holds the build's artifact"
         type: string
         required: true
+      tests:
+        description: "What to test: launch = starts and smoke test, update = the update test"
+        type: choice
+        options: [all, launch, update]
+        default: all
+
+# Only the artifact with the build, which can be another run's.  (The source of a public repository needs no permission.)
+permissions: {}
 
 jobs:
   test-linux:
@@ -43,7 +60,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: src
-          sparse-checkout: demos
+          sparse-checkout: |
+            demos
+            packaging/tests
+            tools/engine-host
           fetch-depth: 1
       - name: Install only the packages the tarball lists
         run: |
@@ -60,6 +80,7 @@ jobs:
           { echo "deb http://ddebs.ubuntu.com noble main universe"; echo "deb http://ddebs.ubuntu.com noble-updates main universe"; } | sudo tee /etc/apt/sources.list.d/ddebs.list
           sudo apt-get install -y ubuntu-dbgsym-keyring && sudo apt-get update && sudo apt-get install -y libwxgtk3.2-1t64-dbgsym libwxbase3.2-1t64-dbgsym libgtk-3-0t64-dbgsym libglib2.0-0t64-dbgsym || echo "no debug symbols"
       - name: Launch the project manager and both editors
+        if: inputs.tests != 'update'
         run: |
           set -x
           export HOME=$(mktemp -d)   # a first launch: no settings yet
@@ -79,7 +100,30 @@ jobs:
           done
           "$J" kicad-cli version | tee shots/kicad-cli-version.txt
           exit $fail
+      # The update test's own copy of the engine host, which also trusts a key made for this run.
+      - name: Rust toolchain
+        if: inputs.tests != 'launch'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: inputs.tests != 'launch'
+        with:
+          workspaces: src/tools/engine-host
+          shared-key: update-test-host
+      - name: Build the update test's engine host
+        if: inputs.tests != 'launch'
+        env:
+          JX_ENGINE_PUBLIC_KEY: ${{ vars.JX_ENGINE_PUBLIC_KEY }}
+        run: src/packaging/tests/update-test.sh build-host --src src --out "$RUNNER_TEMP/update-test-host"
+      - name: Update test (Junction finds, downloads, checks, installs and reopens a release by itself)
+        if: inputs.tests != 'launch'
+        timeout-minutes: 50
+        run: |
+          pgrep Xvfb >/dev/null || { Xvfb :99 -screen 0 1600x1000x24 & sleep 3; }
+          DISPLAY=:99 src/packaging/tests/update-test.sh run --package Junction-*-linux-x64.tar.gz --host "$RUNNER_TEMP/update-test-host" --shots shots/update
       - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
+        if: inputs.tests != 'update'
         # reports, does not block a release yet: it is new and still finding its first bugs
         continue-on-error: true
         run: |
@@ -144,9 +188,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: src
-          sparse-checkout: demos
+          sparse-checkout: |
+            demos
+            packaging/tests
+            tools/engine-host
           fetch-depth: 1
       - name: Install silently and launch the project manager and both editors
+        if: inputs.tests != 'update'
         shell: pwsh
         run: |
           $installer = Get-ChildItem -Recurse dl -Filter "Junction-*-windows-x64.exe" | Select-Object -First 1
@@ -176,7 +224,32 @@ jobs:
           }
           & "$bin\kicad-cli.exe" version | Tee-Object shots\kicad-cli-version.txt
           if ($fail) { exit 1 }
+      # The update test's own copy of the engine host, which also trusts a key made for this run.
+      - name: Rust toolchain
+        if: inputs.tests != 'launch'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: inputs.tests != 'launch'
+        with:
+          workspaces: src/tools/engine-host
+          shared-key: update-test-host
+      - name: Build the update test's engine host
+        if: inputs.tests != 'launch'
+        shell: pwsh
+        env:
+          JX_ENGINE_PUBLIC_KEY: ${{ vars.JX_ENGINE_PUBLIC_KEY }}
+        run: src\packaging\tests\update-test.ps1 build-host --src src --out "$env:RUNNER_TEMP\update-test-host"
+      - name: Update test (Junction finds, downloads, checks, installs and reopens a release by itself)
+        if: inputs.tests != 'launch'
+        timeout-minutes: 50
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -Recurse dl -Filter "Junction-*-windows-x64.exe" | Select-Object -First 1
+          src\packaging\tests\update-test.ps1 run --package $installer.FullName --host "$env:RUNNER_TEMP\update-test-host" --shots shots\update
       - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
+        if: inputs.tests != 'update'
         # reports, does not block a release yet: it is new and still finding its first bugs
         continue-on-error: true
         shell: pwsh
@@ -238,13 +311,33 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: src
-          sparse-checkout: demos
+          sparse-checkout: |
+            demos
+            packaging/tests
+            tools/engine-host
           fetch-depth: 1
+      # The update test's own copy of the engine host, which also trusts a key made for this run.
+      - name: Rust toolchain
+        if: inputs.tests != 'launch'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: inputs.tests != 'launch'
+        with:
+          workspaces: src/tools/engine-host
+          shared-key: update-test-host
+      - name: Build the update test's engine host
+        if: inputs.tests != 'launch'
+        env:
+          JX_ENGINE_PUBLIC_KEY: ${{ vars.JX_ENGINE_PUBLIC_KEY }}
+        run: src/packaging/tests/update-test.sh build-host --src src --out "$RUNNER_TEMP/update-test-host"
       - name: Hide Homebrew, which the app must not need
         run: |
           # The DMG has to run on a Mac without Homebrew: move the prefix away.
           sudo mv /opt/homebrew /opt/homebrew-hidden
       - name: Open the DMG and launch the app
+        if: inputs.tests != 'update'
         run: |
           mkdir -p shots
           hdiutil attach Junction-*-macos.dmg -mountpoint /Volumes/Junction -nobrowse
@@ -258,7 +351,12 @@ jobs:
           if kill -0 $pid 2>/dev/null; then echo "Junction is running"; else echo "Junction EXITED"; cat shots/kicad.log; exit 1; fi
           kill $pid
           "$app/Contents/MacOS/kicad-cli" version | tee shots/kicad-cli-version.txt
+      - name: Update test (Junction finds, downloads, checks, installs and reopens a release by itself)
+        if: inputs.tests != 'launch'
+        timeout-minutes: 50
+        run: src/packaging/tests/update-test.sh run --package Junction-*-macos.dmg --host "$RUNNER_TEMP/update-test-host" --shots shots/update
       - name: Smoke test the board editor on the demo boards (Board Setup every page, OK, zone fill)
+        if: inputs.tests != 'update'
         # reports, does not block a release yet: it is new and still finding its first bugs
         continue-on-error: true
         run: |
