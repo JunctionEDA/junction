@@ -69,12 +69,31 @@ folder it has its own settings and its own sign-in
 ## Windows
 
 Built in CI: the `windows-installer` GitHub Actions workflow builds the
-tree under MSYS2/MINGW64, bundles the MinGW runtime DLL closure, and runs
+tree under MSYS2 (UCRT64), bundles the MinGW runtime DLL closure, and runs
 NSIS on `packaging/windows/installer.nsi` to produce
 `Junction-<version>-windows-x64.exe` as a workflow artifact.
 Trigger it from the Actions tab (workflow_dispatch) or by pushing a `v*`
 tag. The workflow refuses to build against a libcurl without WebSocket
 support, since the collaboration client would silently fail to connect.
+
+The installer replaces an installed version as a whole: it unpacks beside it,
+starts the new `kicad-cli` once, waits until Junction is closed, and then
+exchanges the two by renaming. Whatever goes wrong before the end, the old
+version stays or comes back. The uninstaller removes only what the installer
+put there. A new top-level folder in the package has to be added to `CONTENTS`
+in `installer.nsi`; the build stops when it is missing.
+
+Junction's own updater runs it with `/S /UPDATE /D=<folder>`. That shows only a
+progress window and does not start Junction. The exit codes, listed at the top
+of `installer.nsi`, are what the updater tells the person about, so they keep
+their meaning.
+
+`packaging/windows/test-installer.ps1` installs, updates, interrupts and
+uninstalls with small stand-ins for the programs (elevated shell, a few
+minutes, a machine without Junction). CI runs it on every change to
+`packaging/windows`. Releases are made with MSYS2's `makensis`, which makes a
+64-bit installer; the one from nsis.sourceforge.io makes a 32-bit one, which
+looks for the installed Junction in another part of the registry.
 
 Symbol/footprint libraries are not bundled on either platform; point the
 library tables at an existing KiCad installation's libraries on first run.

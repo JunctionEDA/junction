@@ -38,6 +38,7 @@ pacman -S --needed --noconfirm \
     mingw-w64-ucrt-x86_64-openssl \
     mingw-w64-ucrt-x86_64-protobuf \
     mingw-w64-ucrt-x86_64-python \
+    mingw-w64-ucrt-x86_64-rust \
     mingw-w64-ucrt-x86_64-swig \
     mingw-w64-ucrt-x86_64-wxwidgets3.2-msw \
     mingw-w64-ucrt-x86_64-zlib \
@@ -64,23 +65,25 @@ cmake -S . -B build -G Ninja \
     -DKICAD_BUILD_QA_TESTS=OFF \
     -DKICAD_UPDATE_CHECK=OFF \
     -DKICAD_USE_PCH=ON \
-    -DKICAD_INSTALL_DEMOS=OFF
+    -DKICAD_INSTALL_DEMOS=OFF \
+    "-DJUNCTION_ENGINE_PUBLIC_KEY=${JX_ENGINE_PUBLIC_KEY:-}"
 
 cmake --build build
 rm -rf stage
 cmake --install build
+mv stage/bin/kicad.exe stage/bin/junction.exe   # the name the installer and the update check expect
 
-# Bundle every MinGW DLL the shipped binaries load, so the installer works
-# on a machine without MSYS2.
+# Bundle every MinGW DLL the shipped binaries import, so the installer works
+# on a machine without MSYS2.  Read from the import tables: ldd starts the
+# program it looks at.
 copied=1
 while [ $copied -eq 1 ]; do
     copied=0
-    for f in stage/bin/*.exe stage/bin/*.dll; do
+    for f in stage/bin/*.exe stage/bin/*.dll stage/bin/*.kiface; do
         [ -f "$f" ] || continue
-        for dep in $(ldd "$f" | awk '/\/ucrt64\//{print $3}'); do
-            base=$(basename "$dep")
-            if [ ! -f "stage/bin/$base" ]; then
-                cp "$dep" stage/bin/
+        for dll in $(objdump -p "$f" 2>/dev/null | awk '/DLL Name:/{print $3}'); do
+            if [ ! -f "stage/bin/$dll" ] && [ -f "/ucrt64/bin/$dll" ]; then
+                cp "/ucrt64/bin/$dll" stage/bin/
                 copied=1
             fi
         done
