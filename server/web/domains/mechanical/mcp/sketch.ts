@@ -1,7 +1,7 @@
 // sketch.ts — the sketch shapes an AI assistant draws with, beyond the plain ones of model.ts: slots, centre and
-// rounded rectangles, arcs, open paths and points; the constraints and dimensions that make a shape hold its
-// size when a person later drags it; constraints given by hand; and what the sketch then is (how many closed
-// regions it encloses, whether it is fully defined, what conflicts).
+// rounded rectangles, arcs, circles given by points or by what they touch, open paths and points; the constraints
+// and dimensions that make a shape hold its size when a person later drags it; constraints given by hand; and what
+// the sketch then is (how many closed regions it encloses, whether it is fully defined, what conflicts).
 //
 // The document stores solved coordinates (CONTRACT.md "The sketch"), so the entities written here are already
 // where the constraints want them: the solver (sketch/solver, PlaneGCS) is run to check that and to count the
@@ -13,16 +13,22 @@ import { readDxf } from "../sketch/import-dxf";
 import { DRAWING_UNIT_MM, placeShapes, sketchEntities, type DrawingUnit } from "../sketch/import-shapes";
 import { readSvg } from "../sketch/import-svg";
 import { findRegions } from "../sketch/planar";
-import { ORIGIN, constraintText, measure, pointsOf } from "../sketch/refs";
+import { ORIGIN, constraintText, dist, measure, mid, pointsOf, resolveEntity } from "../sketch/refs";
 import type { SketchSolver } from "../sketch/solver/solve";
 import type { Vec2 } from "../core/geometry";
+import { nearestOn } from "../sketch/infer";
 import { Draft } from "../sketch/model";
-import { chamfer, extend, fillet, mirror, offset, slotAround, split, trim } from "../sketch/ops";
+import { chamfer, cornerSides, extend, fillet, mirror, offset, slotAround, split, trim } from "../sketch/ops";
 import { circularPattern, editPattern, isPattern, linearPattern } from "../sketch/pattern";
+import { circumcentre } from "../sketch/shapes";
+import { fixedPair, isTouchable, touchingThree, touchingTwo, touchingTwoOfRadius, type Touchable, type TouchingCircle } from "../sketch/tangent-circles";
 import { transformEntities } from "../sketch/transform";
 
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const xy = (v: unknown): Vec2 | null => (Array.isArray(v) && v.length === 2 && num(v[0]) && num(v[1]) ? [v[0], v[1]] : null);
+/** A number as a message says it. */
+const short = (v: number): string => String(Math.round(v * 1000) / 1000 + 0);
 
 /** The page of cad_reference topic "sketch-shapes": every shape, one to a line. */
 export const SKETCH_SHAPES_PAGE = `# Sketch shapes
@@ -42,13 +48,19 @@ Lines and rectangles
 
 Circles and arcs
 - { type: "circle", cx, cy, r }
+- { type: "circle", through: [[x, y], [x, y]] }: the two ends of a diameter; with three points, the circle through them.
+- { type: "circle", tangent: [ids], r?, near?: [x, y] }: touches two curves (give r) or three, and is kept tangent to
+  them by constraints. ids: lines, circles and arcs of the shapes before it, or of the sketch (tool "add"). near is
+  about where its centre is, for when more than one circle fits.
 - { type: "arc", cx, cy, r, start, end }: from angle start to end.
 - { type: "arc", through: [[x, y], [x, y], [x, y]] }: start, a point on it, end.
 - { type: "ellipse", cx, cy, rx, ry, angle? }
 
 Slots
-- { type: "slot", x1, y1, x2, y2, width }: the centres of its two ends.
+- { type: "slot", x1, y1, x2, y2, width, overall? }: the centres of its two ends, or with overall: true its far ends.
 - { type: "arc_slot", cx, cy, r, start, end, width }: along an arc of radius r.
+- { type: "arc_slot", through: [[x, y], [x, y], [x, y]], width }: its start, a point on its centre line, its end.
+With define: true a slot is held by its width and its length (overall, when it was given so).
 
 Curves
 - { type: "spline", points, closed? }: through the points. { type: "bezier", points }: control points.
@@ -69,7 +81,15 @@ export const SHAPE_TYPES = ["rectangle", "center_rectangle", "rounded_rectangle"
 export const CONSTRAINT_TYPES = ["coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal", "midpoint", "concentric", "collinear", "symmetric", "fix", "normal", "curvature", "quadrant", "pierce", "distance", "radius", "diameter", "angle", "arclength"];
 const DIMENSIONS = ["distance", "radius", "diameter", "angle", "arclength"];
 
-export interface ShapeIds extends JsonObject { shape: number; type: string; points: string[]; curves: string[] }
+export interface ShapeIds extends JsonObject {
+  shape: number; type: string; points: string[]; curves: string[];
+  /** the constraints a shape brings with it: a circle given by what it touches stays tangent to it */
+  constraints?: string[];
+  /** the curves a circle was given by */
+  touches?: string[];
+  /** a slot given by its far ends: its length is the overall one */
+  overall?: boolean;
+}
 export interface Builder {
   entities: { [id: string]: SketchEntity };
   constraints: { [id: string]: SketchConstraint };
@@ -77,7 +97,7 @@ export interface Builder {
   problems: string[];
 }
 
-/** What the shapes of this file make; null for a type model.ts draws itself. */
+/** Draw a shape of this file; false for a type that is not one of them (model.ts draws the plain ones itself). */
 export function extraShape(s: JsonObject, where: string, id: (prefix: string) => string, out: { [id: string]: SketchEntity }, problems: string[]): boolean {
   const point = (x: number, y: number): string => { const i = id("p"); out[i] = { type: "point", x: round(x), y: round(y) }; return i; };
   const type = s.type;
@@ -102,11 +122,15 @@ export function extraShape(s: JsonObject, where: string, id: (prefix: string) =>
     return true;
   }
   if (type === "slot") {
-    if (![s.x1, s.y1, s.x2, s.y2, s.width].every(num) || !((s.width as number) > 0)) { problems.push(`${where}: a slot needs x1, y1, x2, y2 (the centres of its two ends) and width above zero`); return true; }
-    const [x1, y1, x2, y2] = [s.x1, s.y1, s.x2, s.y2] as number[], r = (s.width as number) / 2;
-    const l = Math.hypot(x2 - x1, y2 - y1);
+    if (![s.x1, s.y1, s.x2, s.y2, s.width].every(num) || !((s.width as number) > 0)) { problems.push(`${where}: a slot needs x1, y1, x2, y2 (the centres of its two ends, or with overall: true its far ends) and width above zero`); return true; }
+    let [x1, y1, x2, y2] = [s.x1, s.y1, s.x2, s.y2] as number[];
+    const r = (s.width as number) / 2, l = Math.hypot(x2 - x1, y2 - y1);
     if (l < 1e-9) { problems.push(`${where}: the two ends of the slot are the same point; draw a circle instead`); return true; }
     const nx = -(y2 - y1) / l, ny = (x2 - x1) / l;
+    if (s.overall === true) {
+      if (2 * r > l - 1e-9) { problems.push(`${where}: a slot is longer than it is wide: its far ends are ${short(l)} apart, so the width has to be less than that`); return true; }
+      [x1, y1, x2, y2] = [x1 + ny * r, y1 - nx * r, x2 - ny * r, y2 + nx * r];   // the centres are half the width in from the far ends
+    }
     const c1 = point(x1, y1), c2 = point(x2, y2);
     const a = point(x1 - nx * r, y1 - ny * r), b = point(x2 - nx * r, y2 - ny * r), c = point(x2 + nx * r, y2 + ny * r), d = point(x1 + nx * r, y1 + ny * r);
     out[id("l")] = { type: "line", a, b }; out[id("a")] = { type: "arc", center: c2, start: b, end: c };
@@ -114,22 +138,25 @@ export function extraShape(s: JsonObject, where: string, id: (prefix: string) =>
     return true;
   }
   if (type === "arc" && Array.isArray(s.through)) {
-    const t = s.through as unknown[];
-    if (t.length !== 3 || !t.every((p) => Array.isArray(p) && p.length === 2 && num(p[0]) && num(p[1]))) { problems.push(`${where}: an arc through points needs through: [[x, y], [x, y], [x, y]] (its start, a point on it, its end)`); return true; }
-    const [a, m, b] = t as number[][];
-    const dd = 2 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
-    if (Math.abs(dd) < 1e-9) { problems.push(`${where}: the three points of the arc are in one line`); return true; }
-    const sq = (p: number[]) => p[0] * p[0] + p[1] * p[1];
-    const cx = (sq(a) * (m[1] - b[1]) + sq(m) * (b[1] - a[1]) + sq(b) * (a[1] - m[1])) / dd, cy = (sq(a) * (b[0] - m[0]) + sq(m) * (a[0] - b[0]) + sq(b) * (m[0] - a[0])) / dd;
-    // stored counter-clockwise from start to end: the ends change places when the middle point lies the other way
-    const ccw = (m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0]) > 0;
-    const pa = point(a[0], a[1]), pb = point(b[0], b[1]);
-    out[id("a")] = { type: "arc", center: point(cx, cy), start: ccw ? pa : pb, end: ccw ? pb : pa };
+    const k = arcThrough(s.through, `${where}: an arc through points`, `${where}: the three points of the arc are in one line`, problems); if (!k) return true;
+    const pa = point(k.a[0], k.a[1]), pb = point(k.b[0], k.b[1]);
+    out[id("a")] = { type: "arc", center: point(k.c[0], k.c[1]), start: k.ccw ? pa : pb, end: k.ccw ? pb : pa };
     return true;
   }
   if (type === "arc_slot") {
-    if (![s.cx, s.cy, s.r, s.start, s.end, s.width].every(num) || !((s.width as number) > 0) || !((s.r as number) > (s.width as number) / 2)) { problems.push(`${where}: an arc_slot needs cx, cy, r (of its centre line), start and end angles in degrees (counter-clockwise) and a width above zero and less than 2 r`); return true; }
-    const [cx, cy, r] = [s.cx, s.cy, s.r] as number[], h = (s.width as number) / 2, a0 = ((s.start as number) * Math.PI) / 180, a1 = ((s.end as number) * Math.PI) / 180;
+    let [cx, cy, r, a0, a1] = [0, 0, 0, 0, 0];
+    if (s.through !== undefined) {
+      const k = arcThrough(s.through, `${where}: an arc_slot through points`, `${where}: the three points of the slot are in one line: draw a slot instead`, problems); if (!k) return true;
+      [[cx, cy], r] = [k.c, dist(k.c, k.a)];
+      [a0, a1] = (k.ccw ? [k.a, k.b] : [k.b, k.a]).map((p) => Math.atan2(p[1] - cy, p[0] - cx));
+    } else {
+      if (![s.cx, s.cy, s.r, s.start, s.end].every(num) || !((s.r as number) > 0)) { problems.push(`${where}: an arc_slot needs cx, cy, r (of its centre line), start and end angles in degrees (counter-clockwise), or through: [its start, a point on its centre line, its end], and a width`); return true; }
+      [cx, cy, r, a0, a1] = [s.cx, s.cy, s.r, ((s.start as number) * Math.PI) / 180, ((s.end as number) * Math.PI) / 180] as number[];
+    }
+    if (!num(s.width) || !(s.width > 0) || !(s.width < 2 * r)) { problems.push(`${where}: an arc_slot needs a width above zero and less than twice the radius of its centre line (${short(2 * r)})`); return true; }
+    const h = s.width / 2, turn = (((a1 - a0) % TAU) + TAU) % TAU;
+    if (turn < 1e-9 || turn > TAU - 1e-9) { problems.push(`${where}: the two ends of the arc_slot are the same point; for a ring draw two circles on one centre`); return true; }
+    if (turn > Math.PI && 2 * r * Math.sin(turn / 2) < s.width + 1e-9) { problems.push(`${where}: the two ends of the arc_slot run into each other: make it narrower, or end it sooner`); return true; }
     const at = (rad: number, t: number) => point(cx + rad * Math.cos(t), cy + rad * Math.sin(t));
     const c = point(cx, cy), es = at(r, a0), ee = at(r, a1), is = at(r - h, a0), ie = at(r - h, a1), os = at(r + h, a0), oe = at(r + h, a1);
     out[id("a")] = { type: "arc", center: c, start: os, end: oe }; out[id("a")] = { type: "arc", center: ee, start: oe, end: ie };
@@ -202,6 +229,87 @@ export function extraShape(s: JsonObject, where: string, id: (prefix: string) =>
 }
 
 const round = (v: number): number => { const r = Math.round(v * 1e9) / 1e9; return Object.is(r, -0) ? 0 : r; };
+const TAU = Math.PI * 2;
+
+/** The arc from the first of three points through the second to the third.  `ccw`: it runs counter-clockwise that way, as arcs are stored. */
+function arcThrough(given: unknown, what: string, straight: string, problems: string[]): { c: Vec2; a: Vec2; b: Vec2; ccw: boolean } | null {
+  const t = Array.isArray(given) ? given.map(xy) : [];
+  if (t.length !== 3 || t.some((p) => !p)) { problems.push(`${what} needs through: [[x, y], [x, y], [x, y]] (its start, a point on it, its end)`); return null; }
+  const [a, m, b] = t as Vec2[], turn = (m[0] - a[0]) * (b[1] - a[1]) - (m[1] - a[1]) * (b[0] - a[0]), c = circumcentre(a, m, b);
+  if (!c || Math.abs(turn) < 5e-10) { problems.push(straight); return null; }
+  return { c, a, b, ccw: turn > 0 };
+}
+
+/**
+ * A circle given another way than by its centre and radius: `through` the two ends of a diameter or three points on
+ * it, or `tangent` to two curves with a radius `r`, or to three.  `entities` is the sketch so far.  Where several
+ * circles fit, the one whose centre is nearest `near` is meant; without it the one that touches the curves where they
+ * are drawn, if there is only one, and otherwise the problem lists them.
+ */
+export function givenCircle(s: JsonObject, where: string, entities: { [id: string]: SketchEntity }, problems: string[]): { c: Vec2; r: number; touches?: string[] } | null {
+  const bad = (text: string): null => { problems.push(`${where}: ${text}`); return null; };
+  if (s.cx !== undefined || s.cy !== undefined || (s.through !== undefined && s.tangent !== undefined)) return bad("give a circle by cx, cy and r, or by through, or by tangent, not by two of them");
+  if (s.through !== undefined) {
+    const t = Array.isArray(s.through) ? s.through.map(xy) : [];
+    if ((t.length !== 2 && t.length !== 3) || t.some((p) => !p)) return bad("a circle through points needs through: [[x, y], [x, y]] (the two ends of a diameter) or three points on it");
+    if (s.r !== undefined) return bad("the points a circle passes through set its size: leave r out");
+    const [a, b, m] = t as Vec2[], c = m ? circumcentre(a, b, m) : mid(a, b);
+    return !c ? bad("no circle passes through those three points: they are in one line, or two of them are the same") : dist(a, b) < 1e-9 ? bad("the two ends of the diameter are the same point") : { c, r: dist(c, a) };
+  }
+
+  const ids = s.tangent, near = xy(s.near), { r } = s;
+  if (!Array.isArray(ids) || (ids.length !== 2 && ids.length !== 3) || !ids.every((x): x is string => typeof x === "string")) return bad("tangent is a list of two or three ids of lines, circles or arcs: of the sketch, or of the shapes before this one");
+  if (s.near !== undefined && !near) return bad("near is [x, y], about where the centre of the circle is");
+  if (r !== undefined && !(num(r) && r > 0)) return bad("r is a radius above zero");
+  const data: SketchData = { version: 1, entities, constraints: {} }, curves: Touchable[] = [];
+  for (const [i, id] of ids.entries()) {
+    const e = entities[id], k = e ? resolveEntity(data, id) : null;
+    if (!e) return bad(`there is no "${id}" for the circle to touch. The lines, circles and arcs there are: ${Object.keys(entities).filter((x) => ["line", "circle", "arc"].includes(entities[x].type)).slice(0, 60).join(", ") || "(none)"}`);
+    if (e.pending === true) return bad(`"${id}" follows the model and has no shape until the model is rebuilt: draw the circle in a later edit`);
+    if (!isTouchable(k) || (k.kind === "line" && dist(k.a, k.b) < 1e-9)) return bad(`the circle cannot be tangent to "${id}" (${e.type === "line" ? "a line of no length" : e.type}): lines, circles and arcs can be touched`);
+    for (let j = 0; j < i; j++) {
+      if (ids[j] === id) return bad(`"${id}" is named twice in tangent`);
+      if (fixedPair(curves[j], k) === "same") return bad(`"${ids[j]}" and "${id}" are ${k.kind === "line" ? "in one line" : "parts of one circle"}, so they say the same: name another curve`);
+    }
+    curves.push(k);
+  }
+  const names = `${ids.slice(0, -1).join(", ")} and ${ids[ids.length - 1]}`, made = (k: TouchingCircle) => ({ c: k.c, r: k.r, touches: ids });
+
+  let all: TouchingCircle[];
+  if (curves.length === 3) {
+    all = touchingThree(curves[0], curves[1], curves[2]);
+    if (!all.length) return bad(`no circle touches all of ${names}`);
+  } else {
+    const [a, b] = curves, fixed = fixedPair(a, b);
+    if (fixed) {
+      // two parallel lines, or two circles on one centre: they set the size, and only the place along them is open
+      if (!near) return bad(`${names} are ${fixed === "parallel" ? "parallel" : "on one centre"}: give near: [x, y], about where the circle goes`);
+      const round2 = a.kind !== "line", o = round2 ? a.c : near, across: Vec2 = [2 * o[0] - near[0], 2 * o[1] - near[1]];
+      const fits = [touchingTwo(a, b, [near, near], near), round2 ? touchingTwo(a, b, [near, across], near) : null].filter((k): k is TouchingCircle => !!k);
+      if (!fits.length) return bad(`near is the centre of ${names}: give a place to one side of it`);
+      const k = r === undefined ? fits[0] : fits.find((x) => Math.abs(x.r - r) < 1e-6 * Math.max(1, r));
+      return k ? made(k) : bad(`${names} are ${fixed === "parallel" ? "parallel" : "on one centre"}, so a circle that touches both has the radius ${fits.map((x) => short(x.r)).join(" (between them) or ")}${fits.length > 1 ? " (round the inner one)" : ""}: leave r out${fits.length > 1 ? ", or give one of those" : ""}`);
+    }
+    if (r === undefined) return bad(`${names} leave the size open: give r, the radius, or a third curve`);
+    all = touchingTwoOfRadius(a, b, r);
+    if (!all.length) {
+      const gap = measure(data, { type: "distance", refs: [{ entity: ids[0] }, { entity: ids[1] }] });
+      return bad(`no circle of radius ${short(r)} touches both ${names}${gap !== null && 2 * r < gap ? `: they are ${short(gap)} apart, so r has to be at least ${short(gap / 2)}` : ""}`);
+    }
+  }
+  const same = (x: number, y: number, k: TouchingCircle) => Math.abs(x - y) < 1e-6 * Math.max(1, k.r);
+  const drawn = all.filter((k) => k.at.every((p, i) => (nearestOn(curves[i], p)?.d ?? 0) < 1e-6 * Math.max(1, k.r)));
+  const list = (l: TouchingCircle[]) => l.map((k) => `(${short(k.c[0])}, ${short(k.c[1])})${curves.length === 3 ? ` with radius ${short(k.r)}` : ""}`).join(curves.length === 3 ? "; " : ", ");
+  if (near || (curves.length === 3 && r !== undefined)) {
+    // with three curves a radius tells circles with one centre apart
+    const off = (k: TouchingCircle) => (near ? dist(k.c, near) : 0) + (curves.length === 3 && r !== undefined ? Math.abs(k.r - r) : 0);
+    const by = [...all].sort((x, y) => off(x) - off(y)), best = by.filter((k) => same(off(k), off(by[0]), k)), on = best.filter((k) => drawn.includes(k));
+    if (best.length === 1 || on.length === 1) return made(on[0] || best[0]);
+    return bad(`${best.length} circles touch ${names} and fit that alike, centred at ${list(best)}: ${best.every((k) => dist(k.c, best[0].c) < 1e-6 * Math.max(1, k.r)) ? "give r as well, about its radius" : "give near: [x, y], nearer to one of them"}`);
+  }
+  if (drawn.length === 1 || all.length === 1) return made(drawn[0] || all[0]);
+  return bad(`${(drawn.length ? drawn : all).length} circles${curves.length === 2 ? ` of radius ${short(r as number)}` : ""} touch ${names}${drawn.length ? "" : " (none of them where all are drawn)"}, centred at ${list(drawn.length ? drawn : all)}: give near: [x, y], about where the centre is`);
+}
 
 // ---------------------------------------------------------------- constraints that make the shapes hold
 
@@ -215,8 +323,12 @@ export function defineShapes(data: SketchData, shapes: readonly ShapeIds[]): { [
   let n = 0;
   const all = (): SketchData => ({ ...data, constraints: { ...data.constraints, ...out } });
   const add = (c: SketchConstraint): void => {
-    if (DIMENSIONS.includes(c.type)) { const v = measure(all(), c); if (v === null || !Number.isFinite(v)) return; c.value = round(v); }
-    for (;;) { const id = (DIMENSIONS.includes(c.type) ? "d" : "k") + ++n; if (!(id in data.constraints) && !(id in out)) { out[id] = c; return; } }
+    if (DIMENSIONS.includes(c.type)) {
+      // coordinates are kept to a millionth of a micrometre, so a width of 8 between two of them can come out as 8.000000001
+      const v = measure(all(), c); if (v === null || !Number.isFinite(v)) return;
+      const near = Math.round(v * 1e6) / 1e6; c.value = Math.abs(v - near) < 5e-9 ? near : round(v);
+    }
+    for (;;) { const id = (DIMENSIONS.includes(c.type) ? "d" : "k") + ++n; if (!(id in data.constraints) && !(id in data.entities) && !(id in out)) { out[id] = c; return; } }
   };
   const pt = (id: string): { x: number; y: number } => data.entities[id] as unknown as { x: number; y: number };
   const E = (entity: string, at?: SketchRef["at"]): SketchRef => (at ? { entity, at } : { entity });
@@ -228,15 +340,47 @@ export function defineShapes(data: SketchData, shapes: readonly ShapeIds[]): { [
     add({ type: "distance", refs: [E(ORIGIN), E(p)], axis: "y" });
   };
   const pin = (ids: readonly string[]): void => { for (const p of ids) add({ type: "fix", refs: [E(p)] }); };
+  /** curves that run on smoothly into each other, round to the first again */
+  const smooth = (ids: readonly string[]): void => ids.forEach((c, i) => add({ type: "tangent", refs: [E(c), E(ids[(i + 1) % ids.length])] }));
+  /** where one of two coordinates is enough: the one that changes most as the point goes the way that is open to it */
+  const along = (p: string, dx: number, dy: number): void => add({ type: "distance", refs: [E(ORIGIN), E(p)], axis: Math.abs(dx) >= Math.abs(dy) ? "x" : "y" });
+  /** the way `p` lies from `from`, how far being said already: level, upright, or at one distance from the origin (`line`: a line that runs the same way) */
+  const aim = (from: string, p: string, line?: string): void => {
+    const a = pt(from), b = pt(p), dx = b.x - a.x, dy = b.y - a.y, refs = line ? [E(line)] : [E(from), E(p)];
+    if (Math.abs(dy) < 2e-9) add({ type: "horizontal", refs }); else if (Math.abs(dx) < 2e-9) add({ type: "vertical", refs }); else along(p, dy, dx);
+  };
   for (const s of shapes) {
     const lines = s.curves.filter((c) => data.entities[c]?.type === "line");
     if ((s.type === "rectangle" || s.type === "center_rectangle") && lines.length === 4) {
       lines.forEach((l, i) => add({ type: i % 2 ? "vertical" : "horizontal", refs: [E(l)] }));
       add({ type: "distance", refs: [E(lines[0])] }); add({ type: "distance", refs: [E(lines[1])] });
       place(s.points[0]);
+    } else if (s.type === "circle" && s.touches) {
+      // tangent to what it touches: with two curves that leaves its radius, and with three nothing.  Where it touches
+      // two just opposite each other (parallel lines, or the narrowest gap between two curves) they give the radius as
+      // well, and what is left is its place across the way from one to the other.
+      const o = pt(s.points[0]), ways = s.touches.map((id): Vec2 => {
+        const k = resolveEntity(data, id), v: Vec2 = !k || k.kind === "point" || k.kind === "curve" ? [0, 0] : k.kind === "line" ? [k.a[1] - k.b[1], k.b[0] - k.a[0]] : [k.c[0] - o.x, k.c[1] - o.y], l = Math.hypot(v[0], v[1]) || 1;
+        return [v[0] / l, v[1] / l];
+      });
+      if (ways.length === 2) { if (Math.abs(ways[0][0] * ways[1][1] - ways[0][1] * ways[1][0]) < 1e-4) along(s.points[0], -ways[0][1], ways[0][0]); else add({ type: "radius", refs: [E(s.curves[0])] }); }
     } else if (s.type === "circle" && s.curves.length === 1) {
       add({ type: "diameter", refs: [E(s.curves[0])] });
       place(s.points[0]);
+    } else if (s.type === "slot" && s.curves.length === 4) {
+      // round ends of one size, tangent to the sides; its width, its length (between the centres of the ends, or
+      // overall when it was given by its far ends), the place of its first end and the way it runs
+      const [c1, c2] = s.points, [bottom, right, top, left] = s.curves;
+      smooth(s.curves); add({ type: "equal", refs: [E(left), E(right)] });
+      add({ type: "distance", refs: [E(bottom), E(top)] });
+      add(s.overall ? { type: "distance", refs: [E(left), E(right)], mode: "max" } : { type: "distance", refs: [E(c1), E(c2)] });
+      place(c1); aim(c1, c2, bottom);
+    } else if (s.type === "arc_slot" && s.curves.length === 4) {
+      // the same along an arc: the radius of its centre line is how far the centre of an end is from the arc's
+      const [c, start, end] = s.points, [outer, , inner] = s.curves;
+      smooth(s.curves);
+      add({ type: "distance", refs: [E(inner), E(outer)] }); add({ type: "distance", refs: [E(c), E(start)] });
+      place(c); aim(c, start); aim(c, end);
     } else if (s.type === "point" || s.type === "text") pin(s.points.slice(0, s.type === "text" ? 2 : 1));
     else {
       // every other shape: axis-parallel sides say so, and its points stay where they were drawn.  What that says
@@ -272,7 +416,7 @@ export function settleDefine(data: SketchData, added: ReadonlySet<string>, solve
   let at: SketchData = { ...data, constraints: { ...data.constraints } };
   const mine = new Set(added);
   let n = 0;
-  const fresh = (prefix: string): string => { for (;;) { const id = prefix + ++n; if (!(id in at.constraints)) return id; } };
+  const fresh = (prefix: string): string => { for (;;) { const id = prefix + ++n; if (!(id in at.constraints) && !(id in at.entities)) return id; } };
   for (let pass = 0, most = 2 * added.size + 10; pass < most; pass++) {
     const r = solver.solve(at);
     if (!r.ok && r.conflicting.length) return data;   // define never conflicts: leave it as it was
@@ -345,7 +489,7 @@ export function userConstraints(data: SketchData, given: unknown, evaluate: (tex
       else { problems.push(`${where}: a ${raw.type} needs a value (millimetres, or degrees for an angle; a string is an expression that may use variables)`); return; }
       if (raw.driving === false) c.driving = false;
     }
-    for (;;) { const id = (DIMENSIONS.includes(c.type) ? "d" : "k") + ++n; if (!(id in data.constraints) && !(id in out)) { out[id] = c; break; } }
+    for (;;) { const id = (DIMENSIONS.includes(c.type) ? "d" : "k") + ++n; if (!(id in data.constraints) && !(id in data.entities) && !(id in out)) { out[id] = c; break; } }
   });
   return out;
 }
@@ -375,10 +519,12 @@ Names come from cad_find_geometry. ids names the new entities (else u1, u2 … a
 Until the first rebuild a followed entity is stored as a point at 0,0; constraints may name its id at once.
 
 Changing what is drawn:
-- { tool: "add", shapes: [...] }: more shapes without replacing the sketch (topic "sketch-shapes").
+- { tool: "add", shapes: [...], define? }: more shapes without replacing the sketch (topic "sketch-shapes").
 - { tool: "delete", ids } (entities or constraints); { tool: "construction", ids, value?: false }.
-- { tool: "fillet", corner: <point>, radius }, { tool: "chamfer", corner, distance, distance2? }: a corner where
-  two lines meet. Each keeps its dimensions, so it can be resized (constraints: [{ id, value }]).
+- { tool: "fillet", corner: <point>, radius }, { tool: "chamfer", corner, distance, distance2? | angle?, along? }:
+  a corner where two lines meet (a chamfer also one at an arc). distance is measured on the curve named by along
+  (the one drawn first when left out), distance2 on the other; angle (degrees) is between the cut and along.
+  Each keeps its dimensions, so it can be resized (constraints: [{ id, value }]).
 - { tool: "offset", curves, distance, toward: [x, y] }: joined curves offset as one outline to the side toward
   lies on; one distance dimension drives it.
 - { tool: "slot", curve: <line or arc>, width }: a slot round it; the curve becomes its construction centre line.
@@ -397,11 +543,15 @@ The result's under_defined and over_defined list the entities still free to move
 conflict or repeat; fully_defined is true when nothing is free.
 `;
 
+/** What shapes come to (mcp/model.ts `shapesToEntities`): see there. */
+export type DrawShapes = (list: unknown, into: { [id: string]: SketchEntity }, taken: (id: string) => boolean) => { entities: { [id: string]: SketchEntity }; constraints: { [id: string]: SketchConstraint }; problems: string[]; shapes: ShapeIds[] };
+
 /**
  * The tool steps of a sketch edit, run in order on the sketch.  New ids are short and in sequence (p7, l5), as
- * the shapes' are.  `shapes` turns shapes into entities (mcp/model.ts `shapesToEntities`), for the "add" step.
+ * the shapes' are.  `shapes` draws shapes, for the "add" step; `solver` lets that step's define: true leave out what
+ * would be said twice.
  */
-export function sketchTools(data: SketchData, given: unknown, shapes: (list: unknown, into: { [id: string]: SketchEntity }) => { entities: { [id: string]: SketchEntity }; problems: string[] }): { data: SketchData; done: string[]; problems: string[] } {
+export function sketchTools(data: SketchData, given: unknown, shapes: DrawShapes, solver?: SketchSolver | null): { data: SketchData; done: string[]; problems: string[] } {
   const problems: string[] = [], done: string[] = [];
   if (!Array.isArray(given)) return { data, done, problems: ["tools must be a list of { tool, ... } (cad_reference topic \"sketch-tools\")"] };
   const d = new Draft(data);
@@ -414,7 +564,6 @@ export function sketchTools(data: SketchData, given: unknown, shapes: (list: unk
     if (missing.length) { problems.push(`${where}: there is no "${missing[0]}" in the sketch. Its entities are: ${Object.keys(d.data.entities).slice(0, 60).join(", ") || "(none)"}`); return null; }
     return list as string[];
   };
-  const xy = (v: unknown): Vec2 | null => (Array.isArray(v) && v.length === 2 && num(v[0]) && num(v[1]) ? [v[0], v[1]] : null);
   given.forEach((raw, i) => {
     const where = `tool ${i + 1}`;
     if (problems.length) return;
@@ -428,9 +577,14 @@ export function sketchTools(data: SketchData, given: unknown, shapes: (list: unk
       return v as string;
     };
     if (t === "add") {
-      const made = shapes(raw.shapes, d.data.entities);
+      const made = shapes(raw.shapes, d.data.entities, (x) => x in d.data.constraints);
       if (made.problems.length) { problems.push(...made.problems.map((p) => `${where}: ${p}`)); return; }
-      Object.assign(d.data.entities, made.entities);
+      Object.assign(d.data.entities, made.entities); Object.assign(d.data.constraints, made.constraints);
+      if (raw.define === true) {
+        const held = defineShapes(d.data, made.shapes);
+        Object.assign(d.data.constraints, held);
+        if (solver) d.data = settleDefine(d.data, new Set(Object.keys(held)), solver);
+      }
     } else if (t === "delete") { const list = ids(raw.ids, where); if (!list) return; d.remove(list); }
     else if (t === "construction") {
       const list = ids(raw.ids, where); if (!list) return;
@@ -451,7 +605,14 @@ export function sketchTools(data: SketchData, given: unknown, shapes: (list: unk
       const corner = one("corner", ["point"]); if (!corner) return;
       const size = t === "fillet" ? raw.radius : raw.distance;
       if (!num(size)) { problems.push(`${where}: ${t} needs ${t === "fillet" ? "radius" : "distance"}`); return; }
-      why = t === "fillet" ? fillet(d, corner, size) : chamfer(d, corner, size, num(raw.distance2) ? raw.distance2 : size);
+      if (t === "fillet") why = fillet(d, corner, size);
+      else {
+        // the second number is a distance or an angle, and `along` is the side the first one runs along
+        const wrong = (["distance2", "angle"] as const).find((k) => raw[k] !== undefined && !num(raw[k])), sides = cornerSides(d.data, corner);
+        if (wrong || (raw.distance2 !== undefined && raw.angle !== undefined)) { problems.push(`${where}: ${wrong ? `${wrong} is a number (${wrong === "angle" ? "degrees" : "mm"})` : "chamfer takes distance2 or angle, not both"}`); return; }
+        if (raw.along !== undefined && sides && !sides.includes(raw.along as string)) { problems.push(`${where}: along is the side distance runs along: ${sides.join(" or ")} at this corner`); return; }
+        why = chamfer(d, corner, size, num(raw.distance2) ? raw.distance2 : size, { along: typeof raw.along === "string" ? raw.along : undefined, angle: num(raw.angle) ? raw.angle : undefined });
+      }
     } else if (t === "offset") {
       const list = ids(raw.curves, where, "curves"), toward = xy(raw.toward);
       if (!list) return;

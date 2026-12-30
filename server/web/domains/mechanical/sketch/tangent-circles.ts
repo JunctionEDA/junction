@@ -238,8 +238,10 @@ export function nearestPicks(all: readonly TouchingCircle[], curves: readonly To
  * radius `r` with its centre nearest the pointer.  Null when no such circle is there.
  *
  * Through a point there are up to eight.  The picks choose the family (the side of each curve it is on); of the two
- * circles in a family the pointer is on the far rim of one, seen from where it touches, and on the near rim of
- * the other.  The first is meant: it is the one that grows as the pointer moves away.
+ * circles in a family the pointer is as a rule on the far rim of one, seen from where it touches, and on the near rim
+ * of the other.  The first is meant: it is the one that grows as the pointer moves away.  Where that says little (two
+ * lines that are nearly parallel, the lens where two circles overlap, with a circle on either side of the pointer),
+ * the one that touches nearer the picks is.
  */
 export function touchingTwo(a: Touchable, b: Touchable, picks: readonly Vec2[], to: Vec2, r?: number): TouchingCircle | null {
   const fixed = fixedPair(a, b), curves = [a, b];
@@ -254,6 +256,6 @@ export function touchingTwo(a: Touchable, b: Touchable, picks: readonly Vec2[], 
   const by = nearestPicks(all, curves, picks), family = by.filter((k) => k.side.every((s, i) => s === by[0].side[i]));
   if (family.length === 1) return family[0];
   const span = Math.max(...family.map((k) => strayed(k, curves, picks))) || 1;
-  const near = (k: TouchingCircle) => k.at.reduce((s, p) => s + dot(sub(to, k.c), sub(p, k.c)) / (k.r * k.r), 0) + (0.5 * strayed(k, curves, picks)) / span;
+  const near = (k: TouchingCircle) => Math.max(-1, Math.min(1, k.at.reduce((s, p) => s + dot(sub(to, k.c), sub(p, k.c)) / (k.r * k.r), 0) / 0.4)) + strayed(k, curves, picks) / span;
   return family.reduce((x, y) => (near(y) < near(x) ? y : x));
 }

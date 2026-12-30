@@ -72,8 +72,8 @@ In cad_edit_features a sketch is added or changed with these keys beside op/type
   { type: "rectangle", x1, y1, x2, y2 }, { type: "circle", cx, cy, r }, { type: "polygon", points: [[x, y], ...] } (closed),
   { type: "polyline", points, closed? }, { type: "line", x1, y1, x2, y2 }, { type: "slot", x1, y1, x2, y2, width } (its end
   centres), { type: "arc", cx, cy, r, start, end } (degrees, counter-clockwise), { type: "point", x, y } (a hole position).
-  Every other shape (rounded and centre rectangles, regular polygons, ellipses, splines, conics, arc slots, text, DXF
-  and SVG text, pictures): topic "sketch-shapes".
+  Every other shape (circles through points or tangent to curves, slots by their far ends or along an arc, rounded and
+  centre rectangles, regular polygons, ellipses, splines, conics, text, DXF and SVG text, pictures): topic "sketch-shapes".
   Any shape takes construction: true (drawn, encloses nothing).
 - define: true adds the constraints and dimensions that hold the shapes as drawn (sides square to the axes, sizes
   and positions as dimensions, the rest pinned), so the sketch is fully defined.

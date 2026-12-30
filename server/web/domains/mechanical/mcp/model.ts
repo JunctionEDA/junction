@@ -26,7 +26,7 @@ import type { SketchSolver } from "../sketch/solver/solve";
 import { NAMES_NOTE, UNITS_NOTE, fieldDoc, similarTypes, typeDoc } from "./catalog";
 import { planConfigure } from "./configure";
 import { PickError, pickGeometry, type GeoKind } from "./select";
-import { SHAPE_TYPES, defineShapes, extraShape, settleDefine, sketchReport, sketchTools, userConstraints, type ShapeIds, type SketchReport } from "./sketch";
+import { SHAPE_TYPES, defineShapes, extraShape, givenCircle, settleDefine, sketchReport, sketchTools, userConstraints, type ShapeIds, type SketchReport } from "./sketch";
 
 type Defs = readonly FeatureDefinition[];
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -127,25 +127,37 @@ function slimImages(params: JsonObject): JsonObject {
 
 // ---------------------------------------------------------------- sketch shapes
 
-/** Entities for the shapes an assistant gives, with short ids in sequence (p1, l1, c1): they appear in face names. */
-export function shapesToEntities(shapes: unknown, into: { [id: string]: SketchEntity } = {}): { entities: { [id: string]: SketchEntity }; problems: string[]; shapes: ShapeIds[] } {
-  const out: { [id: string]: SketchEntity } = {}, problems: string[] = [], made: ShapeIds[] = [];
+/**
+ * Entities for the shapes an assistant gives, with short ids in sequence (p1, l1, c1): they appear in face names.
+ * `into` is the sketch they are drawn in and `taken` says which other ids it uses.  `constraints` are the ones a shape
+ * is given by: a circle tangent to curves stays tangent to them.
+ */
+export function shapesToEntities(shapes: unknown, into: { [id: string]: SketchEntity } = {}, taken: (id: string) => boolean = () => false): { entities: { [id: string]: SketchEntity }; constraints: { [id: string]: SketchConstraint }; problems: string[]; shapes: ShapeIds[] } {
+  const out: { [id: string]: SketchEntity } = {}, held: { [id: string]: SketchConstraint } = {}, problems: string[] = [], made: ShapeIds[] = [];
   const counters: { [prefix: string]: number } = {};
-  const id = (prefix: string): string => { for (;;) { const n = (counters[prefix] = (counters[prefix] || 0) + 1); const i = prefix + n; if (!(i in into) && !(i in out)) return i; } };
+  const id = (prefix: string): string => { for (;;) { const n = (counters[prefix] = (counters[prefix] || 0) + 1); const i = prefix + n; if (!(i in into) && !(i in out) && !(i in held) && !taken(i)) return i; } };
   const point = (x: number, y: number): string => { const i = id("p"); out[i] = { type: "point", x, y }; return i; };
-  if (!Array.isArray(shapes)) return { entities: out, problems: ["shapes must be a list"], shapes: made };
+  if (!Array.isArray(shapes)) return { entities: out, constraints: held, problems: ["shapes must be a list"], shapes: made };
   shapes.forEach((s, n) => {
     const where = `shape ${n + 1}`;
     if (!isObject(s) || typeof s.type !== "string") { problems.push(`${where} needs a type`); return; }
-    const before = new Set(Object.keys(out));
+    const before = new Set(Object.keys(out)), given: { constraints?: string[]; touches?: string[]; overall?: boolean } = {};
     if (s.type === "rectangle") {
       if (![s.x1, s.y1, s.x2, s.y2].every(num)) { problems.push(`${where}: a rectangle needs x1, y1, x2, y2`); return; }
       const [x1, y1, x2, y2] = [s.x1, s.y1, s.x2, s.y2] as number[];
       if (x1 === x2 || y1 === y2) { problems.push(`${where}: the rectangle has no area`); return; }
       const pts = [point(x1, y1), point(x2, y1), point(x2, y2), point(x1, y2)];
       for (let i = 0; i < 4; i++) out[id("l")] = { type: "line", a: pts[i], b: pts[(i + 1) % 4] };
+    } else if (s.type === "circle" && (s.through !== undefined || s.tangent !== undefined)) {
+      const k = givenCircle(s, where, { ...into, ...out }, problems); if (!k) return;
+      const round = (v: number): number => Math.round(v * 1e9) / 1e9 + 0, c = id("c");
+      out[c] = { type: "circle", center: point(round(k.c[0]), round(k.c[1])), r: round(k.r) };
+      if (k.touches) {
+        given.touches = k.touches;
+        given.constraints = k.touches.map((x) => { const i = id("k"); held[i] = { type: "tangent", refs: [{ entity: x }, { entity: c }] }; return i; });
+      }
     } else if (s.type === "circle") {
-      if (![s.cx, s.cy, s.r].every(num) || !((s.r as number) > 0)) { problems.push(`${where}: a circle needs cx, cy and a radius r above zero`); return; }
+      if (![s.cx, s.cy, s.r].every(num) || !((s.r as number) > 0)) { problems.push(`${where}: a circle needs cx, cy and a radius r above zero (or through: two or three points, or tangent: the ids of two or three curves)`); return; }
       out[id("c")] = { type: "circle", center: point(s.cx as number, s.cy as number), r: s.r as number };
     } else if (s.type === "polygon") {
       const pts = s.points;
@@ -182,9 +194,10 @@ export function shapesToEntities(shapes: unknown, into: { [id: string]: SketchEn
     if (!added.length) return;
     // construction geometry is drawn and can be constrained to, but encloses no region
     if (s.construction === true) for (const k of added) if (out[k].type !== "point") out[k] = { ...out[k], construction: true } as SketchEntity;
-    made.push({ shape: n + 1, type: s.type, points: added.filter((k) => out[k].type === "point"), curves: added.filter((k) => out[k].type !== "point") });
+    if (s.type === "slot" && s.overall === true) given.overall = true;
+    made.push({ shape: n + 1, type: s.type, points: added.filter((k) => out[k].type === "point"), curves: added.filter((k) => out[k].type !== "point"), ...given });
   });
-  return { entities: out, problems, shapes: made };
+  return { entities: out, constraints: held, problems, shapes: made };
 }
 
 function checkEntities(entities: unknown): string[] {
@@ -516,13 +529,13 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
           const made = shapesToEntities(given.shapes);
           if (made.problems.length) { made.problems.forEach(bad); return null; }
           entities = made.entities; ids = made.shapes;   // shapes replace what the sketch held, and what was said about it
-          constraints = {};
+          constraints = made.constraints;
         }
         if (isObject(given.entities)) for (const [id, ent] of Object.entries(given.entities)) { if (ent === null) delete entities[id]; else entities[id] = ent as SketchEntity; }
         const entityIssues = checkEntities(entities);
         if (entityIssues.length) { entityIssues.forEach(bad); return null; }
         let data: SketchData = { version: was.version || 1, entities, constraints };
-        const constrained = given.define === true || given.constraints !== undefined || given.tools !== undefined;
+        const constrained = given.define === true || given.constraints !== undefined || given.tools !== undefined || ids.some((x) => x.constraints);
         if (given.define === true) {
           if (!ids.length) { bad("define: true constrains the shapes drawn in the same edit; give shapes too"); return null; }
           const defined = defineShapes(data, ids);
@@ -534,7 +547,7 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
         // left it: a fillet then keeps what define said of the corner it rounds
         let toolsDone: string[] | null = null;
         if (given.tools !== undefined) {
-          const ran = sketchTools(data, given.tools, (list, into) => shapesToEntities(list, into));
+          const ran = sketchTools(data, given.tools, shapesToEntities, o.solver);
           if (ran.problems.length) { ran.problems.forEach(bad); return null; }
           data = ran.data; toolsDone = ran.done;
         }
@@ -555,8 +568,8 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
           if (!r.ok) { bad(`the sketch's constraints cannot all hold${r.conflicting.length ? ` (${said(r.conflicting)} conflict)` : ""}. Nothing was changed: give fewer constraints, or values that agree with the shapes`); return null; }
           if (!constrained && r.unmet.length) { bad(`the entities given do not agree with what the sketch's constraints say (${said(r.unmet)}). Nothing was changed: give the dimension its new value in the same edit (constraints: [{ id: "${r.unmet[0]}", value: ... }]), or redraw with shapes`); return null; }
           if (r.solved) data = r.solved;
-          // each shape's entity ids, in a line: "rectangle: p1 p2 p3 p4 | l1 l2 l3 l4"
-          sketches[name] = ids.length ? { ...r.report, shapes: ids.map((s) => `${s.type}: ${s.points.join(" ")}${s.curves.length ? " | " + s.curves.join(" ") : ""}`) } : r.report;
+          // each shape's ids, in a line: "rectangle: p1 p2 p3 p4 | l1 l2 l3 l4", "circle: p5 | c1 | tangent k1 k2"
+          sketches[name] = ids.length ? { ...r.report, shapes: ids.map((s) => `${s.type}: ${s.points.join(" ")}${s.curves.length ? " | " + s.curves.join(" ") : ""}${s.constraints ? " | tangent " + s.constraints.join(" ") : ""}`) } : r.report;
           if (r.report.regions === 0 && Object.values(data.entities).some((x) => x.type !== "point" && x.construction !== true)) sketches[name].note = "The sketch encloses no region: an extrude of it will fail. Close the outline (lines that share end points, or a rectangle, circle or polygon).";
           if (toolsDone) sketches[name].tools = toolsDone;
         }

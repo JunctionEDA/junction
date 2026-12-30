@@ -303,10 +303,10 @@ const slotLines = (c1: Vec2, c2: Vec2, r: number): Vec2[][] => {
  * more, or as less than nothing.  `text` is what was typed, made to come to the same.
  */
 function foldAngle(v: number, text?: string): { value: number; expr?: string } {
-  if (v > 180 && v < 360) return { value: 360 - v, ...(text ? { expr: `360 deg - (${text})` } : {}) };
-  if (v < 0 && v > -180) return { value: -v, ...(text ? { expr: `-(${text})` } : {}) };
-  const w = Math.abs(v - 360 * Math.round(v / 360));
-  return { value: w, ...(text && w === v ? { expr: text } : {}) };
+  const turns = Math.ceil(v / 360 - 0.5), w = v - 360 * turns, whole = `${360 * Math.abs(turns)} deg`;
+  if (!text) return { value: Math.abs(w) };
+  if (w < 0) return { value: -w, expr: turns > 0 ? `${whole} - (${text})` : `-(${text})${turns ? ` - ${whole}` : ""}` };
+  return { value: w, expr: turns ? `(${text}) ${turns > 0 ? "-" : "+"} ${whole}` : text };
 }
 /** Hold the axis of a slot the way it was drawn: level or upright, or at a typed angle to a level construction line from its first end. */
 function holdDirection(d: Draft, axis: string, from: string, end: Snap, typed: Typed, texts?: Texts): void {

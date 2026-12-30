@@ -237,8 +237,12 @@ const ALL_SHAPES = [
   { type: "bezier", points: [[60, 40], [63, 48], [67, 32], [70, 40]] }, { type: "text", x: 0, y: 60, height: 6, text: "Junction", bold: true },
   { type: "center_rectangle", cx: 80, cy: 60, width: 10, height: 6 }, { type: "rounded_rectangle", x1: 90, y1: 0, x2: 110, y2: 12, radius: 3 },
   { type: "slot", x1: 90, y1: 25, x2: 110, y2: 25, width: 6 }, { type: "arc", cx: 100, cy: 45, r: 6, start: 0, end: 180 },
+  { type: "slot", x1: 90, y1: 65, x2: 115, y2: 65, width: 6, overall: true }, { type: "slot", x1: 90, y1: 75, x2: 112, y2: 88, width: 5, overall: true },
   { type: "polyline", points: [[120, 0], [130, 5], [120, 10]] }, { type: "polyline", points: [[120, 20], [130, 20], [130, 30], [120, 30]], closed: true },
   { type: "point", x: 125, y: 45 }, { type: "arc", through: [[140, 0], [145, 5], [150, 0]] }, { type: "arc_slot", cx: 145, cy: 30, r: 10, start: 0, end: 90, width: 3 },
+  { type: "arc_slot", through: [[140, 70], [150, 76], [160, 70]], width: 4 }, { type: "circle", through: [[120, 60], [130, 64]] }, { type: "circle", through: [[120, 75], [126, 81], [132, 75]] },
+  // l1 to l4 are the sides of the rectangle, c1 the circle beside it
+  { type: "circle", tangent: ["l1", "l2"], r: 3, near: [15, 4] }, { type: "circle", tangent: ["l1", "l3"], near: [8, 5] }, { type: "circle", tangent: ["l2", "c1"], r: 9, near: [29, 13] }, { type: "circle", tangent: ["l1", "l2", "c1"], near: [28, 8] },
   { type: "conic", x1: 140, y1: 50, ax: 150, ay: 60, x2: 160, y2: 50, rho: 0.5 }, { type: "circle", cx: 40, cy: 60, r: 3, construction: true },
   { type: "svg", content: "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><path d='M0 0 L10 0 L10 10 Z'/></svg>", unit: "mm", x: 170, y: 0 },
   { type: "dxf", content: "0\nSECTION\n2\nENTITIES\n0\nCIRCLE\n8\n0\n10\n0\n20\n0\n30\n0\n40\n4\n0\nLINE\n8\n0\n10\n-5\n20\n-5\n30\n0\n11\n5\n21\n-5\n31\n0\n0\nENDSEC\n0\nEOF\n", unit: "mm", x: 190, y: 10 },
@@ -254,7 +258,7 @@ test("define: true holds every shape fully, with no constraint that repeats anot
     assert.equal(r.redundant, undefined, `${what}: no redundant constraints (${JSON.stringify(r.redundant)})`);
     assert.equal(r.over_defined, undefined, what);
   };
-  for (const s of ALL_SHAPES) await check([s], s.type);
+  for (const s of ALL_SHAPES) await check(s.tangent ? [ALL_SHAPES[0], ALL_SHAPES[1], s] : [s], JSON.stringify(s).slice(0, 90));
   await check(ALL_SHAPES, "all the shapes in one sketch");
 });
 
