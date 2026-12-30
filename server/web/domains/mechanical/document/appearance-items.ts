@@ -37,6 +37,19 @@ export const isColor = (c: unknown): c is string => typeof c === "string" && /^#
 const clampOpacity = (o: number) => Math.max(0.05, Math.min(1, o));
 const unit = (v: number) => Math.max(0, Math.min(1, v));
 
+/**
+ * The colour of its own a face has, if any.  A key may name every face of a feature at once, "<feature id>:*" (the
+ * standard parts the server draws are dressed so, before a kernel has named their faces); a colour given to the
+ * one face wins.  A face's name starts with the feature that made it (CONTRACT.md "Geometry names").
+ */
+export function faceColorOf(faces: { [faceName: string]: string } | undefined, name: string): string | undefined {
+  if (!faces) return undefined;
+  const own = faces[name];
+  if (own) return own;
+  const at = name.indexOf(":");
+  return at > 0 ? faces[name.slice(0, at) + ":*"] : undefined;
+}
+
 /** Every body's look as stored, cleaned: bad colours and opacities are dropped. */
 export function looksOf(doc: ItemDoc | null): { [bodyId: string]: BodyLook } {
   const it = doc?.items.get(APPEARANCE_ITEM_ID) as AppearanceItem | undefined;
