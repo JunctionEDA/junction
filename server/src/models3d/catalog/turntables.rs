@@ -14,7 +14,9 @@
 //! https://simplybearings.co.uk (LAZY/4), 22 gauge sheet https://www.triangleoshkosh.com.  A 1/4 inch ball between two
 //! 22 gauge sheets makes the 5/16 inch height.  Aluminium rings: all of the ASL series of
 //! https://www.lily-bearing.com/product/applications/lazy-susan-bearings/, whose masses the drawn rings have.
-//! PRT-01: igus's catalogue, "Product range" of the iglidur PRT chapter.  RB and RU: the dimensions THK's models set and every maker keeps.
+//! PRT-01: igus's catalogue, "Product range" of the iglidur PRT chapter.  RB and RU: the dimensions THK's models set and every maker keeps,
+//! from memory.  Suppliers' titles confirm bore, outside diameter and width of RB2008, 3010, 3510, 5013, 14025, 15025, 16025 and RU42, 85, 178,
+//! 297; the rest, and all of RU's hole circles, have not been held against a drawing (THK's RU table: https://tech.thk.com/en/products/pdf/en_a18_022.pdf).
 
 use serde_json::{json, Map};
 
@@ -37,12 +39,9 @@ fn both(inches: f64) -> String { format!("{} in ({} mm)", inch_text(inches), mm(
 /// `n` places on a circle about the axis, the first `from` degrees round.
 fn around(n: usize, diameter: f64, from: f64) -> Vec<P> { (0..n).map(|i| polar([0.0; 2], diameter / 2.0, from + 360.0 * i as f64 / n as f64)).collect() }
 
-/// How a hole begins: straight, with a cone of this diameter for a flat head, or with a step of this diameter and depth for a socket head.
-#[derive(Clone, Copy)]
-enum Mouth { Plain, Sunk(f64), Bored(f64, f64) }
-/// Holes right through, drilled from the height `z` down, or up when `up`: the kernel's own hole feature, one for all of them.
+/// Holes right through for flat heads of the diameter `head`, drilled from the height `z` down, or up when `up`: the kernel's own hole feature, one for all of them.
 #[allow(clippy::too_many_arguments)]
-fn drill(d: &mut Draw, id: &str, name: &str, at: &[P], diameter: f64, mouth: Mouth, z: f64, up: bool) {
+fn sink(d: &mut Draw, id: &str, name: &str, at: &[P], diameter: f64, head: f64, z: f64, up: bool) {
     let mut places = Map::new();
     for (i, p) in at.iter().enumerate() {
         places.insert(format!("p{i}"), json!({ "type": "point", "x": round(p[0]), "y": round(p[1]) }));
@@ -54,11 +53,20 @@ fn drill(d: &mut Draw, id: &str, name: &str, at: &[P], diameter: f64, mouth: Mou
         json!({ "kind": "datum", "feature": plane })
     };
     d.feature(&sketch, "sketch", &format!("{name}: places"), json!({ "plane": on, "sketch": { "version": 1, "entities": places, "constraints": {} } }));
-    let (kind, sink, (bore, deep)) = match mouth { Mouth::Plain => ("simple", diameter * 2.0, (diameter * 2.0, 1.0)), Mouth::Sunk(w) => ("csink", w, (w, 1.0)), Mouth::Bored(w, t) => ("cbore", w, (w, t)) };
     d.feature(id, "hole", name, json!({
-        "points": { "sketch": sketch, "regions": null }, "locations": [], "direction": null, "startFrom": "sketch", "holeType": kind, "series": "custom", "standard": "custom", "fit": "normal",
-        "diameter": diameter, "cboreDiameter": bore, "cboreDepth": deep, "csinkDiameter": sink, "csinkAngle": 90, "endType": "through", "depth": 10, "endFace": null, "tipAngle": 118, "flip": up, "targets": [],
+        "points": { "sketch": sketch, "regions": null }, "locations": [], "direction": null, "startFrom": "sketch", "holeType": "csink", "series": "custom", "standard": "custom", "fit": "normal",
+        "diameter": diameter, "cboreDiameter": head, "cboreDepth": 1.0, "csinkDiameter": head, "csinkAngle": 90, "endType": "through", "depth": 10, "endFace": null, "tipAngle": 118, "flip": up, "targets": [],
     }));
+}
+
+/// A ring from the radius `r[0]` to `r[1]`, between the heights `z[0]` and `z[1]`, with holes right through it, wider at the top for screw heads
+/// when there is a `step` (diameter, depth).  The holes are in the outlines: cut out of the finished part, one by one, they take several times as long.
+#[allow(clippy::too_many_arguments)]
+fn pierced(d: &mut Draw, id: &str, name: &str, op: Op, r: P, z: P, at: &[P], diameter: f64, step: Option<P>) {
+    let outline = |hole: f64| -> Vec<Loop> { [r[1], r[0]].iter().map(|r| circle([0.0; 2], *r)).chain(at.iter().map(|p| circle(*p, hole / 2.0))).collect() };
+    let top = z[1] - step.map_or(0.0, |s| s[1]);
+    d.prism(id, name, op, Axis::Z, z[0], top, &outline(diameter));
+    if let Some(s) = step { d.prism(&format!("{id}-heads"), &format!("{name}, round the screw heads"), Op::Add, Axis::Z, top, z[1], &outline(s[0])); }
 }
 
 // ------------------------------------------------------------------ square, pressed steel
@@ -147,7 +155,7 @@ fn ring_part(args: &[&str]) -> Option<Part> {
     let [size] = args else { return None };
     let &(name, od, open, inner, outer, h, load, mass) = RING.iter().find(|r| r.0 == *size)?;
     // screws that fit between the edges of each ring, and how many
-    let (hole, sink, screw) = if od < 130.0 { (3.8, 7.2, "3.5 mm") } else if od < 380.0 { (4.5, 8.8, "M4") } else { (5.5, 10.4, "M5") };
+    let (hole, head, screw) = if od < 130.0 { (3.8, 7.2, "3.5 mm") } else if od < 380.0 { (4.5, 8.8, "M4") } else { (5.5, 10.4, "M5") };
     let n = if od < 180.0 { 4 } else if od < 280.0 { 6 } else { 8 };
     // the rings part half way between the two hole circles; each stands proud of the other on its own side, so only it touches what it is screwed to
     let (part, gap, proud) = ((inner + outer) / 4.0, 0.5, 0.8);
@@ -161,8 +169,8 @@ fn ring_part(args: &[&str]) -> Option<Part> {
     d.paint("balls", BALLS);
     d.turn("inner", "Inner ring", Op::Add, Axis::Z, [0.0; 3], &edge(open / 2.0, part - gap, proud, h));
     let (low, high) = (around(n, outer, 0.0), around(n, inner, 180.0 / n as f64));
-    drill(&mut d, "outer-holes", "Mounting holes, outer ring", &low, hole, Mouth::Sunk(sink), h - proud, false);
-    drill(&mut d, "inner-holes", "Mounting holes, inner ring", &high, hole, Mouth::Sunk(sink), proud, true);
+    sink(&mut d, "outer-holes", "Mounting holes, outer ring", &low, hole, head, h - proud, false);
+    sink(&mut d, "inner-holes", "Mounting holes, inner ring", &high, hole, head, proud, true);
     let mut seen: Vec<Vec<P>> = [od / 2.0, part + od * 0.004, part - od * 0.004, open / 2.0].map(|r| circle([0.0; 2], r).points()).to_vec();
     seen.extend(low.iter().chain(&high).map(|p| circle(*p, hole / 2.0).points()));
     d.picture(seen);
@@ -204,13 +212,14 @@ fn slewing_part(args: &[&str]) -> Option<Part> {
     // the inner ring's screws are ISO 4762 for M5 and M6 and the low heads of DIN 7984 for M4 and M8
     let (screw, step) = match s.holes.1 { v if v < 5.0 => ("M4", (8.0, 3.2)), v if v < 6.0 => ("M5", (10.0, 5.4)), v if v < 7.0 => ("M6", (11.0, 6.4)), _ => ("M8", (15.0, 5.6)) };
     let (inner, outer) = (around(s.holes.0, s.inner, 0.0), around(s.taps.0, s.outer, 0.0));
-    // each ring is drilled while it is all there is: holes cut into the finished part take three times as long
-    d.turn("inner", "Inner ring", Op::New, Axis::Z, [0.0; 3], &[[bore + c, 0.0], [rim - c, 0.0], [rim, c], [rim, low - film], [floor, low - film], [floor, up + film], [rim, up + film], [rim, h - c], [rim - c, h], [bore + c, h], [bore, h - c], [bore, c]]);
-    drill(&mut d, "inner-holes", "Mounting holes, inner ring", &inner, s.holes.1, Mouth::Bored(step.0, step.1), h, false);
+    pierced(&mut d, "inner", "Inner ring", Op::New, [bore - 0.3, rim + 0.3], [0.0, h], &inner, s.holes.1, Some([step.0, step.1]));
+    d.turn("bore", "Bore", Op::Cut, Axis::Z, [0.0; 3], &[[bore - 2.0, -1.0], [bore + c + 1.0, -1.0], [bore, c], [bore, h - c], [bore + c + 1.0, h + 1.0], [bore - 2.0, h + 1.0]]);
+    d.turn("groove", "Groove for the outer ring", Op::Cut, Axis::Z, [0.0; 3], &[[rim + 2.0, -1.0], [rim - c - 1.0, -1.0], [rim, c], [rim, low - film], [floor, low - film], [floor, up + film], [rim, up + film], [rim, h - c], [rim - c - 1.0, h + 1.0], [rim + 2.0, h + 1.0]]);
     d.turn("slide", "Sliding pieces", Op::Add, Axis::Z, [0.0; 3], &[[floor - 0.3, low - film], [rim - 0.4, low - film], [rim - 0.4, up + film], [floor - 0.3, up + film]]);
     d.paint("slide", PLASTIC);
-    d.turn("outer", "Outer ring", Op::Add, Axis::Z, [0.0; 3], &[[rim - 1.5, low], [s.od / 2.0 - c, low], [s.od / 2.0, low + c], [s.od / 2.0, up - c], [s.od / 2.0 - c, up], [rim - 1.5, up]]);
-    d.prism("outer-holes", "Threaded holes, outer ring", Op::Cut, Axis::Z, low, up, &outer.iter().map(|p| circle(*p, s.taps.1 / 2.0)).collect::<Vec<_>>());
+    pierced(&mut d, "outer", "Outer ring", Op::Add, [rim - 1.5, s.od / 2.0], [low, up], &outer, s.taps.1, None);
+    let r = s.od / 2.0;
+    d.turn("edges", "Outer ring's edges", Op::Cut, Axis::Z, [0.0; 3], &[[r + 2.0, low - 1.0], [r - c - 1.0, low - 1.0], [r, low + c], [r, up - c], [r - c - 1.0, up + 1.0], [r + 2.0, up + 1.0]]);
     // the ends of the sliding pieces show in slots at the inner ring's edge
     let n = if s.holes.0 < 8 { 6 } else { 8 };
     let slots: Vec<Loop> = (0..n).map(|i| rect(s.slot.0, -s.slot.1 / 2.0, rim + 1.0, s.slot.1 / 2.0).turned((i as f64 + 0.5) * 360.0 / n as f64)).collect();
@@ -295,19 +304,19 @@ static RU: &[Ru] = &[
     ru("297X", 210.0, 380.0, 40.0, 297.3, 2.5, 16, 240.0, 12.0, 350.0, M12),
 ];
 
-/// The two rings and the seals between them, standing on Z = 0; the holes that will be drilled are for the picture.
-fn rollers(bore: f64, od: f64, wide: f64, circle: f64, c: f64, holes: &[Loop]) -> Draw {
-    let mut d = Draw::mixed("Bearing steel, with rollers and seals", 7.2, RING_STEEL);
-    let seal = ((od - bore) * 0.055).clamp(0.9, 3.2);
-    let ring = |r0: f64, r1: f64, a: f64, b: f64| [[r0 + a, 0.0], [r1 - b, 0.0], [r1, b], [r1, wide - b], [r1 - b, wide], [r0 + a, wide], [r0, wide - a], [r0, a]];
-    let small = 0.25;
-    d.turn("inner", "Inner ring", Op::New, Axis::Z, [0.0; 3], &ring(bore / 2.0, circle / 2.0 - seal, c, small));
-    d.turn("seal", "Seals", Op::Add, Axis::Z, [0.0; 3], &[[circle / 2.0 - seal - 0.4, 0.5], [circle / 2.0 + seal + 0.4, 0.5], [circle / 2.0 + seal + 0.4, wide - 0.5], [circle / 2.0 - seal - 0.4, wide - 0.5]]);
+const SMALL: f64 = 0.25;
+fn bearing() -> Draw { Draw::mixed("Bearing steel, with rollers and seals", 7.2, RING_STEEL) }
+/// Half the width the seals fill between the rings.
+fn gap(wide: f64) -> f64 { (wide * 0.11).clamp(0.9, 3.5) }
+fn seals(d: &mut Draw, wide: f64, circle: f64, gap: f64) {
+    let (r0, r1) = (circle / 2.0 - gap - 0.4, circle / 2.0 + gap + 0.4);
+    d.turn("seal", "Seals", Op::Add, Axis::Z, [0.0; 3], &[[r0, 0.5], [r1, 0.5], [r1, wide - 0.5], [r0, wide - 0.5]]);
     d.paint("seal", RUBBER);
-    d.turn("outer", "Outer ring", Op::Add, Axis::Z, [0.0; 3], &ring(circle / 2.0 + seal, od / 2.0, small, c));
-    let rings = [od / 2.0, circle / 2.0 + seal, circle / 2.0 - seal, bore / 2.0].map(|r| super::draw::circle([0.0; 2], r));
-    d.picture(rings.iter().chain(holes).map(Loop::points).collect());
-    d
+}
+/// The picture from above: the edges of the rings, and the holes.
+fn rings_seen(bore: f64, od: f64, circle: f64, gap: f64, holes: &[Loop]) -> Vec<Vec<P>> {
+    let rings = [od / 2.0, circle / 2.0 + gap, circle / 2.0 - gap, bore / 2.0].map(|r| super::draw::circle([0.0; 2], r));
+    rings.iter().chain(holes).map(Loop::points).collect()
 }
 
 fn crossroller_part(args: &[&str]) -> Option<Part> {
@@ -315,29 +324,38 @@ fn crossroller_part(args: &[&str]) -> Option<Part> {
     match *series {
         "rb" => {
             let &(_, bore, od, wide, circle, c, groove) = RB.iter().find(|r| r.0 == *size)?;
-            let mut d = rollers(bore, od, wide, circle, c, &[]);
+            let (mut d, seal) = (bearing(), gap(wide));
+            let ring = |r0: f64, r1: f64, a: f64, b: f64| [[r0 + a, 0.0], [r1 - b, 0.0], [r1, b], [r1, wide - b], [r1 - b, wide], [r0 + a, wide], [r0, wide - a], [r0, a]];
+            d.turn("inner", "Inner ring", Op::New, Axis::Z, [0.0; 3], &ring(bore / 2.0, circle / 2.0 - seal, c, SMALL));
+            seals(&mut d, wide, circle, seal);
+            d.turn("outer", "Outer ring", Op::Add, Axis::Z, [0.0; 3], &ring(circle / 2.0 + seal, od / 2.0, SMALL, c));
+            d.picture(rings_seen(bore, od, circle, seal, &[]));
             let (m, g) = (wide / 2.0, groove / 2.0);
             d.turn("groove", "Oil groove", Op::Cut, Axis::Z, [0.0; 3], &[[od / 2.0 - g * 0.6, m - g * 0.5], [od / 2.0, m - g], [od / 2.0 + 1.0, m - g], [od / 2.0 + 1.0, m + g], [od / 2.0, m + g], [od / 2.0 - g * 0.6, m + g * 0.5]]);
             Some(Part {
                 title: format!("RB{size} crossed roller bearing"),
                 description: format!("Crossed roller bearing RB{size}, for a housing (the outer ring is split, the inner ring turns): {} mm bore, {} mm outside diameter, {} mm wide, rollers on a {} mm circle, {} mm chamfer", num(bore), num(od), num(wide), num(circle), num(c)),
-                note: "Drawn by Junction from the RB series' standard dimensions, with seals (UU). The two rings turn on one another in use; here they are one body. Bore, outside diameter, width and chamfer are the standard's; the seals and the oil groove's depth are typical, and the rollers and oil holes are not modelled.".into(),
+                note: "Drawn by Junction from the RB series' standard dimensions, with seals (UU). The two rings turn on one another in use; here they are one body. Bore and width are those the designation gives; outside diameter and chamfer are the series' usual ones, so check them against the maker's table before you bore a housing. The seals and the oil groove's depth are typical, and the rollers and oil holes are not modelled.".into(),
                 draw: d,
             })
         }
         "ru" => {
             let r = RU.iter().find(|r| r.size == *size)?;
             let (inner, outer) = (around(r.n, r.inner, 0.0), around(r.n, r.outer, 180.0 / r.n as f64));
-            let (into, step) = if r.tap > 0.0 { (r.tap, Mouth::Plain) } else { (r.hole, Mouth::Bored(r.step.0, r.step.1)) };
+            let (into, step) = if r.tap > 0.0 { (r.tap, None) } else { (r.hole, Some([r.step.0, r.step.1])) };
+            let (mut d, seal, r0, r1, c, w) = (bearing(), gap(r.wide), r.d / 2.0, r.od / 2.0, r.c, r.wide);
+            pierced(&mut d, "inner", "Inner ring", Op::New, [r0 - 0.3, r.rollers / 2.0 - seal], [0.0, w], &inner, into, step);
+            d.turn("bore", "Bore", Op::Cut, Axis::Z, [0.0; 3], &[[r0 - 2.0, -1.0], [r0 + c + 1.0, -1.0], [r0, c], [r0, w - c], [r0 + c + 1.0, w + 1.0], [r0 - 2.0, w + 1.0]]);
+            seals(&mut d, w, r.rollers, seal);
+            pierced(&mut d, "outer", "Outer ring", Op::Add, [r.rollers / 2.0 + seal, r1], [0.0, w], &outer, r.hole, Some([r.step.0, r.step.1]));
+            d.turn("edges", "Outer ring's edges", Op::Cut, Axis::Z, [0.0; 3], &[[r1 + 2.0, -1.0], [r1 - c - 1.0, -1.0], [r1, c], [r1, w - c], [r1 - c - 1.0, w + 1.0], [r1 + 2.0, w + 1.0]]);
             let seen: Vec<Loop> = inner.iter().map(|p| circle(*p, into / 2.0)).chain(outer.iter().map(|p| circle(*p, r.hole / 2.0))).collect();
-            let mut d = rollers(r.d, r.od, r.wide, r.rollers, r.c, &seen);
-            drill(&mut d, "outer-holes", "Mounting holes, outer ring", &outer, r.hole, Mouth::Bored(r.step.0, r.step.1), r.wide, false);
-            drill(&mut d, "inner-holes", if r.tap > 0.0 { "Threaded holes, inner ring" } else { "Mounting holes, inner ring" }, &inner, into, step, r.wide, false);
+            d.picture(rings_seen(r.d, r.od, r.rollers, seal, &seen));
             let inside = if r.tap > 0.0 { format!("{} × M{} threads", r.n, num(r.tap)) } else { format!("{} holes for {}", r.n, r.screw) };
             Some(Part {
                 title: format!("RU{size} crossed roller bearing"),
                 description: format!("Crossed roller bearing RU{size} with mounting holes, both rings in one piece: {} mm bore, {} mm outside diameter, {} mm wide; {inside} on a {} mm circle in the inner ring, {} holes for {} on a {} mm circle in the outer ring", num(r.d), num(r.od), num(r.wide), num(r.inner), r.n, r.screw, num(r.outer)),
-                note: format!("Drawn by Junction from the RU series' standard dimensions, with seals (UU). The two rings turn on one another in use; here they are one body. {} The seals are typical, and the rollers and the grease hole are not modelled.", if r.tap > 0.0 { "Threads are drawn at their nominal diameter." } else { "The steps for the screw heads are drawn on the upper face of both rings: check which side they are on in the bearing you buy." }),
+                note: format!("Drawn by Junction from the RU series' standard dimensions, with seals (UU). The two rings turn on one another in use; here they are one body. {} The hole circles and screw sizes are the series' usual ones and have not been held against a maker's drawing, so check them before you drill. The seals are typical, and the rollers and the grease hole are not modelled.", if r.tap > 0.0 { "Threads are drawn at their nominal diameter." } else { "The steps for the screw heads are drawn on the upper face of both rings: check which side they are on in the bearing you buy." }),
                 draw: d,
             })
         }
