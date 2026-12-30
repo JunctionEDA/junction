@@ -1803,7 +1803,8 @@ async function importTool(req: McpRequest): Promise<McpReply> {
     const models = p.docs.filter((d) => /\.(step|stp)$/i.test(d.path));
     file = models.find((d) => d.path.toLowerCase() === q) || models.find((d) => d.docId === q) || models.find((d) => baseName(d.path).toLowerCase() === q);
     // not a file of the project: an earlier export, by its resource, its download link, its id or the name it was written under
-    const exported = file ? null : exportIdOf(a.file) || madeExports.get(p.projectId)?.get(q) || (typeof a.__export === "string" ? a.__export : null);
+    // (of that name the newest, which the server knows: another process may have written it, src/mcp.rs)
+    const exported = file ? null : exportIdOf(a.file) || (typeof a.__export === "string" ? a.__export : madeExports.get(p.projectId)?.get(q) || null);
     if (!file && exported) {
       let r: any;
       try { r = await W.fetch(`${req.base}/api/exports/${exported}`, { headers: { authorization: `Bearer ${req.token}` } }); } catch (e) { throw new McpToolError("The server could not be reached from the tool host. Try again."); }

@@ -222,7 +222,7 @@ function frontSessions(all: { user: any; state: any }[]): { p: { user: any; stat
 /** get_selection: who is in the document, what each has selected and where each is looking. */
 export async function people(sess: DocSession, doc: any): Promise<any> {
   await settle(sess);
-  const rows = frontSessions(Array.from(sess.peers.values())).map(({ p, background }) => { const r = person(doc, sess, p); if (background) r.also_open_in_background = background; return r; });
+  const rows = frontSessions(Array.from(sess.peers.values()).filter((p) => !sess.ownAssistant(p.user))).map(({ p, background }) => { const r = person(doc, sess, p); if (background) r.also_open_in_background = background; return r; });
   return { document: sess.entry.path, people: rows,
     note: rows.length ? "Coordinates are millimetres. render_view with view_of shows what a person is looking at; refs and ids here are what the other tools take." : "Nobody else has this document open right now." };
 }

@@ -63,7 +63,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, IDX |
 | `bom_export` | The BOM as CSV for an ERP or PLM (SAP, NetSuite, Arena, Duro or your own template) |
 | `kicad_export` | One file written by KiCad's own exporters (Gerbers, drill, STEP, PDF, netlists and the rest) |
-| `get_run`, `cancel_run` | Wait for, stop or cancel a long `run_python` or `apply_changes` call such as an autoroute |
+| `get_run`, `cancel_run` | Wait for, stop or cancel a call that takes long, such as an autoroute ([Long calls](#long-calls-and-several-at-once)) |
 | `systems`, `harnesses` | Multi-board systems and cable harnesses |
 | `hdi`, `pin_planning` | HDI build-up and via rules; FPGA and MCU pinout tables |
 | `releases`, `requirements`, `part_revisions` | Project releases, linked requirements, revisions of the project's own parts |
@@ -77,6 +77,12 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `list_checkpoints`, `create_checkpoint`, `compare_versions`, `branches` | History and branches |
 | `get_design_guide` | Junction's design rules and the Python API reference |
 | `run_python` | Run a design script, see [Python scripting](/docs/ai/python) |
+
+## Long calls, and several at once
+
+A call that takes longer than about 45 seconds answers `running: true` with a `run_id` instead of keeping your app waiting. `get_run` waits for the result, or with `wait_s: 0` only looks how far it is; `cancel_run` stops it. A result can be asked for again for ten minutes, for example when the connection dropped. An update of the server ends what is running.
+
+Several assistants or chats can work for you at the same time: an edit of a part does not wait for a script that lays out a board. Calls that change the same document keep their order. One that has to wait says so (`state: "waiting"`, with what it waits for), and `cancel_run` takes it back before it has begun.
 
 > [!note]
 > Every feature Junction adds is also added to the MCP tools, so an AI can use everything you can.

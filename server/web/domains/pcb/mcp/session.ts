@@ -23,6 +23,13 @@ const EDIT_MARK_MS = 60000;
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 let opN = 0;
 
+/** A sheet's page settings travel as a whole, though they are two things: the paper and the title block. */
+type Page = { paper?: string; titleBlock?: string };
+const PAGE_HALVES = ["paper", "titleBlock"] as const;
+/** The page in a drawing that is being planned: as it is in the document, and the halves the plan has set itself. */
+interface StagedPage { live: Page; mine: Page; id: string; typeName: string }
+const plannedPage = (p: StagedPage): Page => ({ ...p.live, ...p.mine });
+
 export class DocSession {
   kdoc: any = null;
   /** The snapshot the document was built from: its header is what a serialised copy starts with. */
@@ -85,7 +92,7 @@ export class DocSession {
         if (this.ws !== sock) return;
         let msg: any; try { msg = JSON.parse(String(ev.data)); } catch { return; }
         switch (msg.type) {
-          case "hello_ok": sock.send(JSON.stringify({ type: "join_doc", docId: this.entry.docId })); break;
+          case "hello_ok": this.me = `${msg.userId}:${msg.name}`; sock.send(JSON.stringify({ type: "join_doc", docId: this.entry.docId })); break;
           case "doc_info": this.joined = true; this.joinedAt = Date.now(); if (typeof msg.role === "string") this.role = msg.role; break;
           case "snapshot":
             if (typeof msg.file !== "string") break;
@@ -133,6 +140,12 @@ export class DocSession {
     if (n && this.lastSeq && n > this.lastSeq + 1) { this.resync(); return false; }   // missed one: start over from the server's copy
     if (n) this.lastSeq = n;
     if (this.kdoc && !this.apply(op.changes || [])) this.resync();
+    // the page set by somebody else while a drawing is being planned: what the plan has set itself stays set here
+    const p = this.stage && this.stage.page;
+    if (p) for (const c of op.changes || []) if (c && c.docProps) {
+      for (const h of PAGE_HALVES) if (typeof c.docProps[h] === "string") p.live[h] = c.docProps[h];
+      if (this.kdoc) K().applyDocProps(this.kdoc, plannedPage(p));
+    }
     return true;
   }
 
@@ -156,6 +169,10 @@ export class DocSession {
     if (any) { if (doc.type !== "sch") k.computeBBox(doc); this.version++; }
     return !dropped;
   }
+
+  /** This assistant itself, at work in another process (src/mcp_host.rs): to the person they are one. */
+  ownAssistant(u: any): boolean { return !!u && u.client === "mcp" && `${u.userId}:${u.name}` === this.me; }
+  private me = "";
 
   private resync(): void {
     if (this.ws && this.ws.readyState === 1) { this.kdoc = null; this.ws.send(JSON.stringify({ type: "resync", docId: this.entry.docId })); }
@@ -279,7 +296,7 @@ export class DocSession {
   // planning ended with is drawn in one live change: each item once, at its final place, in the order it was first
   // drawn, so the watchers see the circuit being drawn where it stays.
 
-  private stage: { batches: any[][]; before: Map<string, string | null>; types: Map<string, string>; order: string[]; page: { was: any; now: any; id: string; typeName: string } | null } | null = null;
+  private stage: { batches: any[][]; before: Map<string, string | null>; types: Map<string, string>; order: string[]; page: StagedPage | null } | null = null;
 
   get staging(): boolean { return !!this.stage; }
 
@@ -289,7 +306,11 @@ export class DocSession {
   stageApply(changes: any[]): string[] {
     this.beginStage(); const st = this.stage!; const k = K(), doc = this.kdoc; const added: string[] = [];
     for (const c of changes) {
-      if (c.docProps) { if (st.page) st.page.now = c.docProps; else st.page = { was: c.was, now: c.docProps, id: c.id, typeName: c.typeName }; continue; }
+      if (c.docProps) {
+        const p: StagedPage = st.page || (st.page = { live: { ...c.was }, mine: {}, id: c.id, typeName: c.typeName });
+        for (const h of PAGE_HALVES) if (typeof c.docProps[h] === "string" && !(c.was && c.was[h] === c.docProps[h])) p.mine[h] = c.docProps[h];
+        continue;
+      }
       if (!st.before.has(c.id)) { const it = doc.items.get(c.id); st.before.set(c.id, it ? k.serializeItem(doc, it) : null); st.order.push(c.id); }
       if (c.typeName && !st.types.has(c.id)) st.types.set(c.id, c.typeName);
       if (c.kind === "ADDED") added.push(c.id);
@@ -312,10 +333,11 @@ export class DocSession {
       else { drawn.push({ id, kind: "MODIFIED", typeName, sexpr: now }); back.push({ id, kind: "MODIFIED", typeName, sexpr: was }); }
     }
     const page: any[] = [];
-    if (st.page && st.page.was && (st.page.was.paper !== st.page.now.paper || (typeof st.page.was.titleBlock === "string" && st.page.was.titleBlock !== st.page.now.titleBlock))) {
-      page.push({ id: st.page.id, kind: "MODIFIED", typeName: st.page.typeName, docProps: st.page.now, was: st.page.was });
-      back.push({ id: st.page.id, kind: "MODIFIED", typeName: st.page.typeName, docProps: { paper: st.page.was.paper, titleBlock: typeof st.page.was.titleBlock === "string" ? st.page.was.titleBlock : st.page.now.titleBlock } });
-    } else if (st.page && st.page.was) back.push({ id: st.page.id, kind: "MODIFIED", typeName: st.page.typeName, docProps: { paper: st.page.was.paper, titleBlock: typeof st.page.was.titleBlock === "string" ? st.page.was.titleBlock : st.page.now.titleBlock } });
+    if (st.page && typeof st.page.live.paper === "string") {
+      const { id, typeName, live } = st.page; const next = plannedPage(st.page);
+      if (live.paper !== next.paper || (typeof live.titleBlock === "string" && live.titleBlock !== next.titleBlock)) page.push({ id, kind: "MODIFIED", typeName, docProps: next, was: live });
+      back.push({ id, kind: "MODIFIED", typeName, docProps: { paper: live.paper, titleBlock: typeof live.titleBlock === "string" ? live.titleBlock : next.titleBlock } });
+    }
     this.apply(back.reverse());
     // A rebuild that puts back what it took off is not a change.  A script that clears a sheet or a board and draws
     // it again makes every item anew under a new id; an item that comes back exactly as it was (the same text but

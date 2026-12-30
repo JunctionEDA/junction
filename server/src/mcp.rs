@@ -15,7 +15,6 @@
 //! carries a bearer token and stands alone, so any replica can answer it.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -32,7 +31,7 @@ use uuid::Uuid;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 
 use crate::error::AppResult;
-use crate::mcp_host::{Call, HostError, HostPool, Work, BEGUN};
+use crate::mcp_host::{Call, HostError, HostPool, Turn, Work, TAKEN_BACK, TURN};
 use crate::oauth::{self, Caller};
 use crate::{persist, AppState};
 
@@ -517,15 +516,16 @@ pub async fn post(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     let progress = message["params"]["_meta"].get("progressToken").cloned();
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(8);
     tokio::spawn(async move {
-        let begun = Arc::new(AtomicBool::new(false));
-        let work = BEGUN.scope(begun.clone(), handle(&state, &caller, &site, message));
+        let turn = Arc::new(Turn::default());
+        let work = TURN.scope(turn.clone(), handle(&state, &caller, &site, message));
         tokio::pin!(work);
         let mut tick = tokio::time::interval(Duration::from_secs(10));
         tick.tick().await;
         let mut n = 0u64;
         let reply = loop {
-            tokio::select! {
+            let gone = tokio::select! {
                 reply = &mut work => break reply,
+                _ = tx.closed() => true,
                 _ = tick.tick() => {
                     n += 1;
                     let frame = match &progress {
@@ -534,20 +534,24 @@ pub async fn post(State(state): State<AppState>, headers: HeaderMap, body: Bytes
                             "params": { "progressToken": token, "progress": n, "message": format!("Working ({} s)", n * 10) } })),
                         None => ": working\n\n".to_string(),
                     };
-                    if tx.send(Ok(Bytes::from(frame))).await.is_err() {
-                        // The client went away.  A call that has begun is left to finish, and what it changed goes
-                        // into the list of changes; one still waiting for its turn is not made at all: nobody would
-                        // hear of it, and the client may well send it again.
-                        if begun.load(Ordering::Relaxed) {
-                            let _ = work.await;
-                        }
-                        return;
-                    }
+                    tx.send(Ok(Bytes::from(frame))).await.is_err()
                 }
+            };
+            if gone {
+                // The client went away.  A call that has begun is left to finish, and what it changed goes into the
+                // list of changes; one still waiting for its turn is not made at all: nobody would hear of it, and
+                // the client may well send it again.
+                if !turn.take_back() {
+                    let _ = work.await;
+                }
+                return;
             }
         };
         if let Some(reply) = reply {
-            let _ = tx.send(Ok(Bytes::from(format!("event: message\ndata: {reply}\n\n")))).await;
+            if tx.send(Ok(Bytes::from(format!("event: message\ndata: {reply}\n\n")))).await.is_err() {
+                // it was handed a run to collect and never learned its id: the same goes for that one
+                turn.take_back();
+            }
         }
     });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|item| (item, rx)) });
@@ -684,25 +688,33 @@ tokio::task_local! {
 struct Run {
     user: i64,
     started: Instant,
-    /// Set once the call has a process to run in.  Until then it waits for one, or for a change of the same thing.
-    begun: Arc<AtomicBool>,
-    /// Takes the call back; only good before it has begun, since what it changed must still be recorded after that.
-    stop: tokio::task::AbortHandle,
+    /// Whether it has begun.  Until then it waits for a process, or for a change of the same thing, and can be taken back.
+    turn: Arc<Turn>,
     end: Shared<BoxFuture<'static, Result<Value, String>>>,
     /// When its result was given.
     given: Option<Instant>,
+    /// The script the call stored with the project before it waited for its turn.
+    stored: Option<String>,
 }
 
 /// A call whose caller is waiting for it and does not know of the run yet.  When the caller goes away before the
 /// call has begun it is not made at all: nobody would hear of it, and they may well send it again.
-struct Unheard<'a>(Option<(&'a str, &'a Run)>);
+struct Unheard<'a>(Option<&'a Turn>);
 
 impl Drop for Unheard<'_> {
     fn drop(&mut self) {
-        if let Some((id, run)) = self.0.take().filter(|(_, run)| !run.begun.load(Ordering::Relaxed)) {
-            run.stop.abort();
-            crate::mcp_host::job_end(id);
+        if let Some(turn) = self.0.take() {
+            turn.take_back();
         }
+    }
+}
+
+/// The log of a run (mcp_host.rs `job_begin`), closed however the run ends.
+struct Job(String);
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        crate::mcp_host::job_end(&self.0);
     }
 }
 
@@ -727,7 +739,7 @@ async fn run_tool(state: &AppState, caller: &Arc<Caller>, site: &str, tool: &'st
         let id = args["run_id"].as_str().unwrap_or("").to_string();
         let run = runs().lock().unwrap().get(&id).filter(|r| r.user == caller.user.id).cloned();
         let Some(run) = run else {
-            return Err("RUN_NOT_FOUND: There is no run with that id: the id is wrong, or its result was given more than ten minutes ago (or never asked for in an hour). list_changes shows what it changed.".into());
+            return Err("RUN_NOT_FOUND: There is no run with that id: the id is wrong, its result was given more than ten minutes ago (or never asked for in an hour), or the server was updated meanwhile, which ends what was running. list_changes shows what it changed.".into());
         };
         // wait_s 0 only looks: where the run is and the end of its log, at once
         let wait = Duration::from_secs(args["wait_s"].as_u64().unwrap_or(45).min(50));
@@ -739,16 +751,12 @@ async fn run_tool(state: &AppState, caller: &Arc<Caller>, site: &str, tool: &'st
         let id = args["run_id"].as_str().unwrap_or("").to_string();
         let keep = args["keep"].as_bool().unwrap_or(false);
         // a call that has not begun is simply taken back
-        let queued = {
-            let mut all = runs().lock().unwrap();
-            if all.get(&id).is_some_and(|r| r.user == caller.user.id && !r.begun.load(Ordering::Relaxed)) { all.remove(&id) } else { None }
-        };
-        if let Some(run) = queued {
-            run.stop.abort();
-            crate::mcp_host::job_end(&id);
+        let waiting = runs().lock().unwrap().get(&id).filter(|r| r.user == caller.user.id).cloned();
+        if let Some(run) = waiting.filter(|r| r.turn.take_back()) {
+            let stored = run.stored.map(|name| format!(" The script \"{name}\" had been stored with the project before that, and stays.")).unwrap_or_default();
             return Ok(json!([text_content(&json!({
                 "ok": true, "run_id": id, "asked": "cancel", "state": "cancelled",
-                "note": "The call was still waiting for its turn and was taken back. Nothing was changed and there is nothing to collect.",
+                "note": format!("The call was still waiting for its turn and was taken back. It changed nothing in the design and there is nothing to collect.{stored}"),
             }))]));
         }
         if !crate::mcp_host::job_control(&id, caller.user.id, keep) {
@@ -763,34 +771,36 @@ async fn run_tool(state: &AppState, caller: &Arc<Caller>, site: &str, tool: &'st
             },
         }))]));
     }
+    // the event stream's own where the call came over one, so that both know when it has begun
+    let turn = TURN.try_with(Clone::clone).unwrap_or_default();
     if !tool.host {
+        turn.begin();
         return call_tool(state, caller, site, tool, name, args).await;
     }
+    let stored = args["script"].as_str().filter(|_| name == "run_python" && (args["code"].is_string() || args["edits"].is_array())).map(|n| n.trim().to_string());
     let (state, caller, site, name) = (state.clone(), caller.clone(), site.to_string(), name.to_string());
     let user = caller.user.id;
     let id = Uuid::new_v4().simple().to_string()[..12].to_string();
     crate::mcp_host::job_begin(&id, user);
-    // the event stream's own flag where the call came over one, so that both know when it has begun
-    let begun = BEGUN.try_with(Clone::clone).unwrap_or_default();
-    let task = tokio::spawn(BEGUN.scope(begun.clone(), RUN_ID.scope(id.clone(), {
-        let id = id.clone();
-        async move {
-            let end = call_tool(&state, &caller, &site, tool, &name, args).await;
-            crate::mcp_host::job_end(&id);
-            end
-        }
+    let job = Job(id.clone());
+    let task = tokio::spawn(TURN.scope(turn.clone(), RUN_ID.scope(id.clone(), async move {
+        let _job = job;
+        call_tool(&state, &caller, &site, tool, &name, args).await
     })));
-    let stop = task.abort_handle();
+    turn.runs_in(task.abort_handle());
     let end = async move {
         task.await.unwrap_or_else(|e| {
+            if e.is_cancelled() {
+                return Err(TAKEN_BACK.into());
+            }
             tracing::error!("mcp: a run stopped: {e}");
             Err("The run stopped unexpectedly. list_changes shows what it changed before that.".into())
         })
     };
-    let run = Run { user, started: Instant::now(), begun, stop, end: end.boxed().shared(), given: None };
+    let run = Run { user, started: Instant::now(), turn, end: end.boxed().shared(), given: None, stored };
     // KC_MCP_RUN_WAIT (seconds) shortens the wait, for tests of the hand-over
     let wait = std::env::var("KC_MCP_RUN_WAIT").ok().and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(RUN_WAIT);
-    let mut unheard = Unheard(Some((&id, &run)));
+    let mut unheard = Unheard(Some(&run.turn));
     let end = settle(&id, &run, wait, 6).await;
     unheard.0 = None;
     end.unwrap_or_else(|still| {
@@ -811,7 +821,7 @@ async fn settle(id: &str, run: &Run, wait: Duration, tail: usize) -> Result<Resu
         return Ok(end);
     }
     let seconds = run.started.elapsed().as_secs();
-    if !run.begun.load(Ordering::Relaxed) {
+    if !run.turn.begun() {
         let ahead: Vec<Value> = hosts().running(run.user).into_iter().map(|(tool, s)| json!({ "tool": tool, "running_s": s })).collect();
         return Err(json!([text_content(&json!({
             "running": true, "run_id": id, "state": "waiting", "seconds": seconds, "waiting_for": ahead,
@@ -1084,64 +1094,206 @@ fn work_of(name: &str, args: &Value) -> Work {
     if long { Work::Long } else { Work::Quick }
 }
 
-/// The folder of the PCB (a KiCad project of its own inside the project) a call names, lower case; "" at the root.
-fn pcb_folder(p: &ProjectCtx, named: &str) -> String {
-    let named = named.trim().replace('\\', "/").trim_end_matches('/').to_lowercase();
-    // each PCB as (folder, name), the deepest first
-    let mut pcbs: Vec<(String, String)> = p.docs.iter().filter_map(|d| d.path.to_lowercase().strip_suffix(".kicad_pro").map(|s| match s.rsplit_once('/') {
-        Some((folder, name)) => (folder.to_string(), name.to_string()),
-        None => (String::new(), s.to_string()),
-    })).collect();
-    pcbs.sort_by_key(|(folder, _)| std::cmp::Reverse(folder.len()));
-    let begins = |prefix: &str| !prefix.is_empty() && (named == prefix || named.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/')));
-    pcbs.iter().find(|(folder, _)| begins(folder)).or_else(|| pcbs.iter().find(|(_, name)| begins(name))).map(|(folder, _)| folder.clone()).unwrap_or_default()
+/// A PCB of a project: a KiCad project in a folder of its own, with the documents that belong to it
+/// (web/platform/doctabs/pcbs.ts `pcbsOf`, where the rules are written out).
+struct Pcb<'a> {
+    folder: String,
+    name: String,
+    docs: Vec<&'a persist::Document>,
 }
 
-/// What a call changes (mcp_host.rs, `Call::writes`).  Only edits of a design: a comment, a checkpoint or an export
-/// has no order to keep with them.
-fn writes_of(name: &str, args: &Value, project: Option<&ProjectCtx>, undone: Option<Uuid>) -> Option<String> {
-    let p = project?;
-    if args["dry_run"] == true || args["propose"] == true {
-        return None;
-    }
-    let said = args["document"].as_str().unwrap_or("");
-    let design = |named: &str, what: &str| {
-        let folder = pcb_folder(p, named);
-        // one document by several names ("board", "Motor/board", "Motor/Motor.kicad_pcb") is one document
-        let what = what.trim().replace('\\', "/").to_lowercase();
-        let short = what.rsplit('/').next().unwrap_or("").to_string();
-        let of_type = |ext: &str| p.docs.iter().map(|d| d.path.to_lowercase()).filter(|d| d.ends_with(ext) && pcb_folder(p, d) == folder).collect::<Vec<_>>();
-        let doc = match short.as_str() {
-            "*" => "*".to_string(),
-            "board" | "pcb" | "the board" => of_type(".kicad_pcb").first().and_then(|d| d.rsplit('/').next().map(str::to_string)).unwrap_or(short),
-            "schematic" | "sch" | "root" | "the schematic" => {
-                let stem = p.docs.iter().map(|d| d.path.to_lowercase()).find(|d| d.ends_with(".kicad_pro") && pcb_folder(p, d) == folder).map(|d| d.replace(".kicad_pro", ".kicad_sch"));
-                stem.and_then(|d| d.rsplit('/').next().map(str::to_string)).unwrap_or(short)
-            }
-            _ => match p.docs.iter().map(|d| d.path.to_lowercase()).find(|d| d.rsplit('/').next().is_some_and(|f| f == short || f.strip_suffix(".kicad_sch") == Some(short.as_str()) || f.strip_suffix(".kicad_pcb") == Some(short.as_str())) && pcb_folder(p, d) == folder) {
-                Some(d) => d.rsplit('/').next().unwrap_or("").to_string(),
-                None => short,
-            },
-        };
-        Some(format!("design/{}/{folder}/{doc}", p.id))
-    };
-    let cad = |named: &str| Some(format!("cad/{}/{}", p.id, named.trim().to_lowercase().trim_end_matches(".jpart").trim_end_matches(".jasm")));
-    match name {
-        // a sheet's title and paper stand apart from what is drawn on it: naming a sheet does not wait for a script
-        "apply_changes" if args["edits"].as_array().is_some_and(|l| l.iter().all(|e| e["op"] == "set_page")) => None,
-        "apply_changes" => design(said, said),
-        "run_python" => design(args["pcb"].as_str().unwrap_or(said), "*"),
-        "set_constraints" | "layout_reuse" | "layout_candidates" | "hdi" | "mcad_exchange" => design(said, "board"),
-        // (a board part moved from a model is one small edit of the board; it waits for edits of the model it is lined up with)
-        "cad_edit_features" | "cad_edit_assembly" | "cad_move_board_part" => cad(said),
-        // a name that is taken is refused: two of these at once must not both find it free
-        "cad_create_part_studio" | "cad_create_assembly" | "cad_import" | "create_pcb" | "cad_remove_documents" | "cad_trash" => Some(format!("documents/{}", p.id)),
-        "undo_changes" | "redo_changes" => {
-            let path = p.docs.iter().find(|d| Some(d.id) == undone).map(|d| d.path.clone())?;
-            if path.ends_with(".jpart") || path.ends_with(".jasm") { cad(&path) } else { design(&path, &path) }
+fn pcbs_of(p: &ProjectCtx) -> Vec<Pcb<'_>> {
+    let sheet_or_board = |d: &persist::Document| matches!(d.doc_type.as_str(), "kicad_sch" | "kicad_pcb");
+    let folder_of = |path: &str| path.rsplit_once('/').map(|(folder, _)| folder.to_string()).unwrap_or_default();
+    let within = |path: &str, folder: &str| folder.is_empty() || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+    let owner = |path: &str, folders: &[String]| folders.iter().filter(|f| within(path, f)).max_by_key(|f| f.len()).cloned();
+    let mut folders: Vec<String> = Vec::new();
+    for d in p.docs.iter().filter(|d| d.doc_type == "kicad_pro") {
+        let folder = folder_of(&d.path);
+        if !folders.contains(&folder) {
+            folders.push(folder);
         }
-        _ => None,
     }
+    // a sheet or a board outside every such folder rides with the only PCB there is; otherwise they are one more, at the root
+    let adopt = folders.len() == 1;
+    if !adopt && p.docs.iter().any(|d| sheet_or_board(d) && owner(&d.path, &folders).is_none()) {
+        folders.push(String::new());
+    }
+    let mut out = Vec::new();
+    for folder in &folders {
+        let docs: Vec<_> = p.docs.iter().filter(|d| match owner(&d.path, &folders) {
+            Some(own) => own == *folder,
+            None => adopt && sheet_or_board(d),
+        }).collect();
+        if !docs.iter().any(|d| sheet_or_board(d) || d.doc_type == "kicad_pro") {
+            continue;
+        }
+        let name = match folder.rsplit('/').next().filter(|n| !n.is_empty()) {
+            Some(name) => name.to_string(),
+            None => docs.iter().filter(|d| d.doc_type == "kicad_pro").map(|d| d.path.trim_end_matches(".kicad_pro")).min().unwrap_or(&p.name).to_string(),
+        };
+        out.push(Pcb { folder: folder.clone(), name, docs });
+    }
+    out
+}
+
+/// The PCB a call works on and the document's name inside it, as the tools read them (web/domains/pcb/mcp/host.ts
+/// `scopeToPcb`).  None: it names none of several, and gets the one that was used last.
+fn pcb_named<'a, 'p>(p: &ProjectCtx, pcbs: &'a [Pcb<'p>], pcb: &str, document: &str) -> Option<(&'a Pcb<'p>, String)> {
+    let plain = |s: &str| s.trim().replace('\\', "/").to_lowercase();
+    let (asked, said) = (plain(pcb).trim_end_matches('/').to_string(), plain(document));
+    let begins = |name: &str| !name.is_empty() && said.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let fits = |x: &Pcb| [&x.folder, &x.name].into_iter().map(|n| n.to_lowercase()).find(|n| begins(n)).map(|n| n.len());
+    let whole = p.docs.iter().find(|d| d.id.to_string() == said || d.path.to_lowercase() == said).filter(|_| !said.is_empty());
+    let chosen = if !asked.is_empty() {
+        let mut hits = pcbs.iter().filter(|x| x.name.to_lowercase() == asked || x.folder.to_lowercase() == asked);
+        hits.next().filter(|_| hits.next().is_none())
+    } else {
+        whole.and_then(|w| pcbs.iter().find(|x| x.docs.iter().any(|d| d.id == w.id)))
+            .or_else(|| pcbs.iter().filter(|x| fits(x).is_some()).max_by_key(|x| fits(x)))
+            .or_else(|| pcbs.first().filter(|_| pcbs.len() == 1))
+    }?;
+    let inside = match (whole, fits(chosen)) {
+        (Some(d), _) => d.path.to_lowercase(),
+        (None, Some(n)) => said[n..].trim_start_matches('/').to_string(),
+        (None, None) => said,
+    };
+    Some((chosen, inside))
+}
+
+/// How much of the PCB it names a call reaches.
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    /// The document it names.
+    Document,
+    /// The board, whatever document it names, and with it the rules in the project file.
+    Board,
+    Pcb,
+}
+
+/// The key of a design document, however the call names it ("board", "Motor/board" and "Motor/Motor.kicad_pcb" are
+/// one document).  When it cannot be told which one is meant it is everything it may be: the PCB, or every PCB.
+fn design_key(p: &ProjectCtx, args: &Value, reach: Reach) -> String {
+    let pcbs = pcbs_of(p);
+    let Some((pcb, said)) = pcb_named(p, &pcbs, args["pcb"].as_str().unwrap_or(""), args["document"].as_str().unwrap_or("")) else {
+        return format!("{}/design/*", p.id);
+    };
+    // the order web/domains/pcb/mcp/host.ts `findDocument` looks in
+    let path = |d: &persist::Document| d.path.to_lowercase();
+    let file = |d: &persist::Document| path(d).rsplit('/').next().unwrap_or("").to_string();
+    let stem = |s: &str| s.trim_end_matches(".kicad_sch").trim_end_matches(".kicad_pcb").to_string();
+    let docs: Vec<&persist::Document> = pcb.docs.iter().copied().filter(|d| matches!(d.doc_type.as_str(), "kicad_sch" | "kicad_pcb")).collect();
+    let in_folder = if pcb.folder.is_empty() { said.clone() } else { format!("{}/{said}", pcb.folder.to_lowercase()) };
+    let find = |f: &dyn Fn(&persist::Document) -> bool| docs.iter().copied().find(|d| f(d));
+    let named = || find(&|d| path(d) == said || path(d) == in_folder || d.id.to_string() == said)
+        .or_else(|| find(&|d| file(d) == said))
+        .or_else(|| match said.as_str() {
+            "board" | "pcb" | "the board" => find(&|d| d.doc_type == "kicad_pcb"),
+            "schematic" | "sch" | "root" | "the schematic" => {
+                let root = pcb.docs.iter().find(|d| d.doc_type == "kicad_pro").map(|d| path(d).replace(".kicad_pro", ".kicad_sch"));
+                find(&|d| Some(path(d)) == root)
+            }
+            _ => find(&|d| stem(&file(d)) == stem(&said)).filter(|_| docs.iter().filter(|d| stem(&file(d)) == stem(&said)).count() == 1),
+        });
+    let doc = match reach {
+        Reach::Document => named(),
+        Reach::Board => named().filter(|d| d.doc_type == "kicad_pcb").or_else(|| find(&|d| d.doc_type == "kicad_pcb")),
+        Reach::Pcb => None,
+    };
+    match doc {
+        Some(d) => format!("{}/design/{}/{}", p.id, pcb.folder.to_lowercase(), path(d)),
+        None => format!("{}/design/{}/*", p.id, pcb.folder.to_lowercase()),
+    }
+}
+
+/// The key of a part studio or an assembly (web/domains/mechanical/mcp/host.ts `findDocument`).
+fn cad_key(p: &ProjectCtx, said: &str, kinds: &[&str]) -> String {
+    let said = said.trim().to_lowercase();
+    let docs: Vec<(&persist::Document, String)> = p.docs.iter().filter(|d| kinds.contains(&d.doc_type.as_str())).map(|d| (d, d.path.to_lowercase())).collect();
+    let file = |path: &str| path.rsplit('/').next().unwrap_or("").to_string();
+    let stem = |s: &str| s.trim_end_matches(".jpart").trim_end_matches(".jasm").to_string();
+    let hit = docs.iter().find(|(d, path)| *path == said || d.id.to_string() == said)
+        .or_else(|| docs.iter().find(|(_, path)| file(path) == said))
+        .or_else(|| docs.iter().find(|(_, path)| stem(&file(path)) == stem(&said)))
+        .or_else(|| docs.first().filter(|_| said.is_empty() && docs.len() == 1));
+    format!("{}/cad/{}", p.id, hit.map(|(_, path)| path.as_str()).unwrap_or(&said))
+}
+
+/// What the pool has to know of a call (mcp_host.rs `Call`): how long it may take, what it changes or copies, and
+/// what it finds in the process that had the last one like it.
+fn call_of(tool: &Tool, name: &str, args: &Value, project: Option<&ProjectCtx>, undone: Option<Uuid>) -> Call {
+    const PART: &[&str] = &["part_studio"];
+    const ASSEMBLY: &[&str] = &["assembly"];
+    const MODEL: &[&str] = &["part_studio", "assembly"];
+    // what these actions and modes of a tool do is look
+    const LOOKS: &[&str] = &[
+        "list", "get", "show", "read", "find", "search", "info", "status", "report", "check", "nets", "bom", "wires", "render", "view_geometry", "templates", "revisions", "where_used",
+        "library", "public", "community", "webhooks", "part", "test", "list_secrets", "coverage", "run", "try", "parse",
+    ];
+    let mut call = Call { work: work_of(name, args), ..Call::quick() };
+    let Some(p) = project else { return call };
+    let said = args["document"].as_str().unwrap_or("");
+    let has = |k: &str| tool.def["inputSchema"]["properties"][k].is_object();
+    // a tool that takes an action looks when none is given (create_pcb creates, and the mode of a move is how it lines up)
+    let action = args["action"].as_str().or_else(|| args["mode"].as_str()).unwrap_or(if !matches!(name, "create_pcb" | "cad_move_board_part") && (has("action") || has("mode")) { "list" } else { "" });
+    let everything = || format!("{}/*", p.id);
+    let own = || format!("{}/{name}", p.id);
+    if name == "highlight" {
+        call.home = Some(own());   // `clear` takes off what that process marked
+    }
+    if name.starts_with("cad_") && has("document") {
+        call.home = Some(cad_key(p, said, match name { "cad_edit_features" => PART, "cad_edit_assembly" => ASSEMBLY, _ => MODEL }));
+    }
+    // told no place it only says where the part is
+    let moves = ["to", "x", "y", "angle", "side"].iter().any(|k| !args[*k].is_null());
+    call.after = match (name, action) {
+        ("export_fab" | "kicad_export", _) | ("bom_export", "export" | "push") => Some(design_key(p, args, Reach::Pcb)),
+        ("create_checkpoint", _) | ("releases" | "branches", "create") | ("git_sync", "push") => Some(everything()),
+        ("cad_export", _) => call.home.clone(),
+        // lined up with the model as the edits before it left it
+        ("cad_move_board_part", _) if moves => call.home.clone(),
+        ("drawings" | "systems" | "harnesses", "export") => Some(own()),
+        _ => None,
+    };
+    // A script that is only tried still writes the rules of the board and puts them back; nothing else that is only
+    // tried or proposed changes anything.  A comment has no order to keep with what is drawn.
+    let tried = args["propose"] == true || (args["dry_run"] == true && name != "run_python");
+    if tried || LOOKS.contains(&action) || matches!(name, "add_comment" | "resolve_comment" | "propose_fixes") {
+        return call;
+    }
+    let does = |op: &str| args["edits"].as_array().is_some_and(|l| l.iter().any(|e| e["op"] == op));
+    call.writes = match name {
+        // a sheet's title and paper stand apart from what is drawn on it: naming a sheet does not wait for a script
+        "apply_changes" if args["edits"].as_array().is_some_and(|l| !l.is_empty() && l.iter().all(|e| e["op"] == "set_page")) => Some(design_key(p, args, Reach::Document).replacen("/design/", "/page/", 1)),
+        // the board is brought up to date with every sheet: with what was drawn on them before this call
+        "apply_changes" => Some(design_key(p, args, if does("update_from_schematic") { Reach::Pcb } else { Reach::Document })),
+        "run_python" => Some(design_key(p, args, Reach::Pcb)),
+        "set_constraints" | "layout_reuse" | "layout_candidates" | "hdi" | "mcad_exchange" => Some(design_key(p, args, Reach::Board)),
+        "run_checks" if ["exclude", "unexclude"].iter().any(|k| args[*k].as_array().is_some_and(|l| !l.is_empty())) => Some(design_key(p, args, Reach::Board)),
+        "cad_edit_features" | "cad_edit_assembly" => call.home.clone(),
+        // an edit of the board that stands in the model: `board` is its path, or what it is called there
+        "cad_move_board_part" => Some(design_key(p, &json!({ "document": args["board"].as_str().unwrap_or("board") }), Reach::Board)).filter(|_| moves),
+        "cad_script_write" if args["add_to"].is_string() => Some(cad_key(p, args["add_to"].as_str().unwrap_or(""), PART)),
+        // a name that is taken is refused: two of these at once must not both find it free
+        "cad_create_part_studio" | "cad_create_assembly" | "cad_import" | "cad_trash" | "import_gerbers" => Some(format!("{}/documents", p.id)),
+        "enclosure_from_board" if args["part_studio"] == true => Some(format!("{}/documents", p.id)),
+        // what goes away or is replaced as a whole is not taken from under a call that works on it
+        "cad_remove_documents" => Some(format!("{}/cad/*", p.id)),
+        "create_pcb" if action == "remove" => Some(format!("{}/design/*", p.id)),
+        "create_pcb" => Some(format!("{}/documents", p.id)),
+        "branches" | "git_sync" if matches!(action, "merge" | "pull") => Some(everything()),
+        "undo_changes" | "redo_changes" => p.docs.iter().find(|d| Some(d.id) == undone).map(|d| match d.doc_type.as_str() {
+            "part_studio" | "assembly" => format!("{}/cad/{}", p.id, d.path.to_lowercase()),
+            "drawing" | "model_drawing" => format!("{}/drawings", p.id),
+            "system" => format!("{}/systems", p.id),
+            "harness" => format!("{}/harnesses", p.id),
+            _ => design_key(p, &json!({ "document": d.path }), Reach::Document),
+        }),
+        // whatever else changes something: two calls of one tool keep their order
+        _ if tool.write => Some(own()),
+        _ => None,
+    };
+    call
 }
 
 /// Names an edit is often given by mistake, and the op that does it.
@@ -1402,10 +1554,12 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         }
     }
     let started = std::time::Instant::now();
-    let call = Call { work: work_of(name, &request["args"]), writes: writes_of(name, &request["args"], project.as_ref(), undoing.as_ref().map(|u| u.2)) };
+    let call = call_of(tool, name, &request["args"], project.as_ref(), undoing.as_ref().map(|u| u.2));
     let reply = hosts().call(caller.user.id, request, limit, call).await.map_err(|e| stopped(name, &e))?;
     if let Some(kind) = metered {
-        let cost = crate::billing::credit_cost(kind, started.elapsed().as_secs_f64());
+        // from when it began: a call that waited for its turn computed nothing meanwhile
+        let began = TURN.try_with(|t| t.since()).ok().flatten().unwrap_or(started);
+        let cost = crate::billing::credit_cost(kind, began.elapsed().as_secs_f64());
         crate::billing::record_usage(state, caller.user.id, project_id, kind, cost).await;
     }
     if reply["ok"] != true {
@@ -1538,10 +1692,18 @@ async fn stored_script(state: &AppState, caller: &Caller, p: &ProjectCtx, args: 
                 if names.is_empty() { String::new() } else { format!(" Its scripts: {}.", names.join(", ")) }));
         }
     };
+    let mut already: Vec<usize> = Vec::new();
     for (i, e) in edits.iter().enumerate() {
-        let (Some(old), Some(new)) = (e["old"].as_str(), e["new"].as_str()) else {
+        let (Some(old), Some(new)) = (e["old"].as_str().filter(|o| !o.is_empty()), e["new"].as_str()) else {
             return Err(format!("edit {}: give `old` (text now in the script) and `new` (what replaces it).", i + 1));
         };
+        // The same call sent once more, by a client that did not hear of the first: what it replaces is replaced
+        // already.  Where the new text holds the old one, the old is still found, but only inside the new.
+        let there = code.matches(new).count();
+        if !new.is_empty() && there > 0 && code.matches(old).count() == there * new.matches(old).count() {
+            already.push(i + 1);
+            continue;
+        }
         match code.matches(old).count() {
             0 => return Err(format!("edit {}: the script \"{script}\" has no text {:?}. Nothing was changed; run_python with show: true and run: false prints the script.", i + 1, clip_chars(old, 80))),
             1 => code = code.replacen(old, new, 1),
@@ -1558,6 +1720,9 @@ async fn stored_script(state: &AppState, caller: &Caller, p: &ProjectCtx, args: 
             .bind(p.id).bind(&script).bind(&code).bind(caller.user.id).execute(&state.pool).await.map_err(internal)?;
     }
     let mut note = json!({ "name": script, "characters": code.chars().count(), "state": what });
+    if !already.is_empty() {
+        note["edits_already_there"] = json!(already);
+    }
     if show {
         note["code"] = json!(code);
     }
@@ -1633,40 +1798,156 @@ pub(crate) fn rasterize(svg: &str, longest: u32) -> Result<(Vec<u8>, u32, u32), 
 mod tests {
     use super::*;
 
+    fn project_of(paths: &[&str]) -> ProjectCtx {
+        let kind = |path: &str| match path.rsplit('.').next().unwrap() {
+            "jpart" => "part_studio".to_string(),
+            "jasm" => "assembly".to_string(),
+            "jdrw" => "drawing".to_string(),
+            other => other.to_string(),
+        };
+        let docs = paths.iter().map(|path| persist::Document { id: Uuid::new_v4(), project_id: Uuid::nil(), path: path.to_string(), doc_type: kind(path) }).collect();
+        ProjectCtx { id: Uuid::nil(), name: "cookie".into(), role: "editor".into(), docs }
+    }
+
+    /// The keys of a call as "what it changes" or "after what it copies", without the project's id.
+    fn keys_of(p: &ProjectCtx, name: &str, args: Value, undone: Option<Uuid>) -> String {
+        let tool = catalog().iter().find(|t| t.def["name"] == name).unwrap_or_else(|| panic!("there is no tool {name}"));
+        let call = call_of(tool, name, &args, Some(p), undone);
+        let short = |k: Option<String>| k.map(|k| k.replacen(&format!("{}/", Uuid::nil()), "", 1));
+        [short(call.writes), short(call.after).map(|k| format!("after {k}"))].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
     #[test]
     fn which_calls_keep_an_order() {
-        let doc = |path: &str| persist::Document { id: Uuid::new_v4(), project_id: Uuid::nil(), path: path.into(), doc_type: String::new() };
-        let p = ProjectCtx { id: Uuid::nil(), name: "cookie".into(), role: "editor".into(), docs: vec![
-            doc("cookie.kicad_pro"), doc("cookie.kicad_sch"), doc("cookie.kicad_pcb"), doc("fpga.kicad_sch"),
-            doc("Module Driver/Module Driver.kicad_pro"), doc("Module Driver/Module Driver.kicad_sch"), doc("Module Driver/Module Driver.kicad_pcb"), doc("Plate.jpart"),
-        ] };
-        let w = |name: &str, args: Value| writes_of(name, &args, Some(&p), None).unwrap_or_default().replace(&format!("/{}", Uuid::nil()), "");
+        let p = project_of(&["cookie.kicad_pro", "cookie.kicad_sch", "cookie.kicad_pcb", "fpga.kicad_sch", "cookie.kicad_dru",
+            "Module Driver/Module Driver.kicad_pro", "Module Driver/Module Driver.kicad_sch", "Module Driver/Module Driver.kicad_pcb", "Module Driver/sheets/Power.kicad_sch", "Plate.jpart", "case/Lid.jpart", "Plate.jasm", "Fab.jdrw"]);
+        let w = |name: &str, args: Value| keys_of(&p, name, args, None);
         let edit = json!([{ "op": "move" }]);
         // one board, whatever it is called
-        for said in ["Module Driver/board", "module driver/Module Driver.kicad_pcb", "Module Driver/pcb"] {
-            assert_eq!(w("apply_changes", json!({ "document": said, "edits": edit })), "design/module driver/module driver.kicad_pcb", "{said}");
+        let driver = "design/module driver/module driver/module driver.kicad_pcb";
+        for said in ["Module Driver/board", "module driver/Module Driver.kicad_pcb", "Module Driver\\pcb", "Module Driver/module driver.kicad_pcb", &p.docs[7].id.to_string()] {
+            assert_eq!(w("apply_changes", json!({ "document": said, "edits": edit })), driver, "{said}");
         }
-        for said in ["board", "cookie.kicad_pcb", "cookie/board"] {
-            assert_eq!(w("apply_changes", json!({ "document": said, "edits": edit })), "design//cookie.kicad_pcb", "{said}");
+        for (said, key) in [("cookie.kicad_pcb", "design//cookie.kicad_pcb"), ("cookie/board", "design//cookie.kicad_pcb"), ("cookie/schematic", "design//cookie.kicad_sch"), ("fpga.kicad_sch", "design//fpga.kicad_sch"), ("cookie/FPGA", "design//fpga.kicad_sch"),
+                            ("Module Driver/schematic", "design/module driver/module driver/module driver.kicad_sch"), ("Module Driver/power", "design/module driver/module driver/sheets/power.kicad_sch"), ("Module Driver/sheets/Power.kicad_sch", "design/module driver/module driver/sheets/power.kicad_sch"),
+                            ("Module Driver/nothing", "design/module driver/*"), ("Module Driver", "design/module driver/*"),
+                            // of two PCBs the one used last: it may be either
+                            ("board", "design/*"), ("schematic", "design/*"), ("FPGA", "design/*")] {
+            assert_eq!(w("apply_changes", json!({ "document": said, "edits": edit })), key, "{said}");
         }
-        assert_eq!(w("apply_changes", json!({ "document": "schematic", "edits": edit })), "design//cookie.kicad_sch");
-        assert_eq!(w("apply_changes", json!({ "document": "FPGA", "edits": edit })), "design//fpga.kicad_sch");
+        assert_eq!(w("apply_changes", json!({ "document": "Module Driver/board", "edits": [{ "op": "update_from_schematic" }] })), "design/module driver/*");
         assert_eq!(w("run_python", json!({ "pcb": "Module Driver" })), "design/module driver/*");
-        assert_eq!(w("run_python", json!({})), "design//*");
-        assert_eq!(w("cad_edit_features", json!({ "document": "plate" })), w("cad_edit_features", json!({ "document": "Plate.jpart" })));
-        assert_eq!(w("cad_move_board_part", json!({ "document": "plate", "part": "J1", "to": { "x": 5 } })), w("cad_edit_features", json!({ "document": "Plate.jpart" })));
-        assert_eq!(w("cad_move_board_part", json!({ "document": "plate", "part": "J1", "dry_run": true })), "");
-        let board = p.docs[6].id;
-        assert_eq!(writes_of("undo_changes", &json!({}), Some(&p), Some(board)).unwrap(), format!("design/{}/module driver/module driver.kicad_pcb", Uuid::nil()));
+        assert_eq!(w("run_python", json!({ "pcb": "cookie" })), "design//*");
+        assert_eq!(w("run_python", json!({ "pcb": "module driver", "dry_run": true })), "design/module driver/*", "it writes the rules and puts them back");
+        assert_eq!(w("run_python", json!({})), "design/*");
+        for (name, args) in [("set_constraints", json!({ "document": "Module Driver/schematic" })), ("hdi", json!({ "action": "set", "pcb": "Module Driver" })), ("layout_reuse", json!({ "mode": "apply", "document": "Module Driver/board" })), ("run_checks", json!({ "document": "Module Driver/board", "exclude": ["a"] }))] {
+            assert!(clash_with(&w(name, args), driver), "{name}");
+        }
+        // a sheet's title does not wait for the script that draws on it, and two of them keep their order
+        assert_eq!(w("apply_changes", json!({ "document": "fpga.kicad_sch", "edits": [{ "op": "set_page", "title": "Main" }] })), "page//fpga.kicad_sch");
+        // models: a part and an assembly may share a name
+        for (name, said, key) in [("cad_edit_features", "plate", "cad/plate.jpart"), ("cad_edit_features", "Plate.jpart", "cad/plate.jpart"), ("cad_edit_assembly", "Plate", "cad/plate.jasm"), ("cad_edit_features", "Lid", "cad/case/lid.jpart"), ("cad_edit_features", "case/lid.jpart", "cad/case/lid.jpart")] {
+            assert_eq!(w(name, json!({ "document": said })), key, "{said}");
+        }
+        assert_eq!(w("cad_edit_assembly", json!({})), "cad/plate.jasm", "the only one");
+        // a board part moved from a model is an edit of that board, after the edits of the model it is lined up with
+        for (args, key) in [(json!({ "document": "Plate.jasm", "part": "J1", "x": 5, "board": "Module Driver/Module Driver.kicad_pcb" }), format!("{driver}, after cad/plate.jasm")),
+                            (json!({ "document": "Lid", "part": "J1", "to": { "kind": "face" }, "board": "Main board" }), "design/*, after cad/case/lid.jpart".to_string()),
+                            (json!({ "document": "Lid", "part": "J1", "angle": 90 }), "design/*, after cad/case/lid.jpart".to_string()),
+                            (json!({ "document": "Lid", "part": "J1" }), String::new())] {
+            assert_eq!(w("cad_move_board_part", args), key);
+        }
+        assert_eq!(w("cad_script_write", json!({ "source": "", "add_to": "Lid" })), "cad/case/lid.jpart");
+        assert_eq!(w("cad_create_part_studio", json!({ "name": "A" })), w("cad_import", json!({ "file": "a.step" })));
+        assert_eq!(w("cad_remove_documents", json!({ "documents": ["Plate.jpart"] })), "cad/*");
+        // what is taken back is what was changed
+        for (n, key) in [(7, driver), (3, "design//fpga.kicad_sch"), (4, "design//*"), (9, "cad/plate.jpart"), (12, "drawings")] {
+            assert_eq!(keys_of(&p, "undo_changes", json!({}), Some(p.docs[n].id)), key, "{}", p.docs[n].path);
+        }
+        // a copy goes after the changes before it
+        for (name, args, key) in [("export_fab", json!({}), "after design/*"), ("kicad_export", json!({ "document": "Module Driver/board" }), "after design/module driver/*"), ("cad_export", json!({ "document": "Lid" }), "after cad/case/lid.jpart"),
+                                  ("create_checkpoint", json!({ "name": "A" }), "create_checkpoint, after *"), ("git_sync", json!({ "action": "push" }), "git_sync, after *"), ("git_sync", json!({ "action": "pull" }), "*"), ("drawings", json!({ "action": "add" }), "drawings")] {
+            assert_eq!(w(name, args), key, "{name}");
+        }
         // nothing is changed, or nothing another edit could get in the way of
-        for (name, args) in [("render_view", json!({ "document": "board" })), ("run_python", json!({ "dry_run": true })), ("apply_changes", json!({ "document": "board", "propose": true, "edits": edit })),
-                             ("apply_changes", json!({ "document": "cookie.kicad_sch", "edits": [{ "op": "set_page", "title": "Main" }] })), ("add_comment", json!({ "document": "board" }))] {
+        for (name, args) in [("render_view", json!({ "document": "board" })), ("apply_changes", json!({ "document": "board", "dry_run": true, "edits": edit })), ("apply_changes", json!({ "document": "board", "propose": true, "edits": edit })),
+                             ("add_comment", json!({ "document": "board" })), ("run_checks", json!({ "document": "board" })), ("hdi", json!({})), ("layout_reuse", json!({ "ref": "U3" })), ("layout_candidates", json!({ "mode": "find" })), ("mcad_exchange", json!({ "action": "status" })),
+                             ("cad_edit_features", json!({ "document": "Plate", "dry_run": true })), ("cad_get_features", json!({ "document": "Plate" })), ("requirements", json!({ "action": "list" })), ("enclosure_from_board", json!({ "document": "board" }))] {
             assert_eq!(w(name, args), "", "{name}");
         }
         assert_eq!(work_of("run_python", &json!({})), Work::Long);
         assert_eq!(work_of("apply_changes", &json!({ "edits": [{ "op": "autoroute" }] })), Work::Long);
         assert_eq!(work_of("apply_changes", &json!({ "edits": [{ "op": "set_page" }] })), Work::Quick);
         assert_eq!(work_of("cad_edit_features", &json!({})), Work::Quick);
+        // the process that has the model built is asked first, whatever the call calls it
+        let home = |name: &str, args: Value| call_of(catalog().iter().find(|t| t.def["name"] == name).unwrap(), name, &args, Some(&p), None).home;
+        assert!(home("cad_get_features", json!({ "document": "plate.jpart" })).is_some());
+        assert_eq!(home("cad_get_features", json!({ "document": "plate.jpart" })), home("cad_edit_features", json!({ "document": "Plate" })));
+        assert_eq!(home("render_view", json!({ "document": "board" })), None);
+    }
+
+    /// Two keys as the pool compares them.
+    fn clash_with(a: &str, b: &str) -> bool {
+        crate::mcp_host::clash(&Some(a.to_string()), &Some(b.to_string()))
+    }
+
+    /// In a project with one PCB every way to call its board is that board, whether or not the PCB is named.
+    #[test]
+    fn one_pcb_is_one_key() {
+        let edit = json!([{ "op": "move" }]);
+        for (paths, folder) in [
+            (vec!["Motor driver/Motor driver.kicad_pro", "Motor driver/Motor driver.kicad_sch", "Motor driver/Motor driver.kicad_pcb", "Motor driver/power.kicad_sch", "Case.jpart"], "motor driver"),
+            (vec!["Motor driver.kicad_pro", "Motor driver.kicad_sch", "Motor driver.kicad_pcb", "power.kicad_sch", "Case.jpart"], ""),
+            // its board lies beside the folder of the project file
+            (vec!["hw/Motor driver.kicad_pro", "Motor driver.kicad_sch", "Motor driver.kicad_pcb", "power.kicad_sch"], "hw"),
+            // no project file at all
+            (vec!["Motor driver.kicad_sch", "Motor driver.kicad_pcb", "power.kicad_sch"], ""),
+        ] {
+            let p = project_of(&paths);
+            let w = |name: &str, args: Value| keys_of(&p, name, args, None);
+            let board = p.docs.iter().find(|d| d.doc_type == "kicad_pcb").unwrap();
+            let key = format!("design/{folder}/{}", board.path.to_lowercase());
+            for said in ["board", "pcb", "Motor driver/board", "Motor driver.kicad_pcb", &board.path, &board.id.to_string()] {
+                let got = w("apply_changes", json!({ "document": said, "edits": edit }));
+                assert!(got == key || got == format!("design/{folder}/*"), "{paths:?} {said}: {got}");
+            }
+            assert_eq!(w("apply_changes", json!({ "document": "board", "edits": edit })), key, "{paths:?}");
+            assert_eq!(w("apply_changes", json!({ "document": "power", "edits": edit })), key.replace(&board.path.to_lowercase(), &p.docs.iter().find(|d| d.path.ends_with("power.kicad_sch")).unwrap().path.to_lowercase()));
+            // a script finds the board whether its PCB is named or not
+            for args in [json!({}), json!({ "pcb": "Motor driver" })] {
+                assert!(clash_with(&w("run_python", args), &key), "{paths:?}");
+            }
+            assert_eq!(w("hdi", json!({ "action": "set" })), key);
+            assert_eq!(w("cad_move_board_part", json!({ "document": "Case", "part": "J1", "x": 5 })).split(", after").next(), Some(key.as_str()));
+            assert_eq!(keys_of(&p, "undo_changes", json!({}), Some(board.id)), key);
+        }
+        // sheets of no PCB in a project with two: one more, at the root
+        let p = project_of(&["A/A.kicad_pro", "A/A.kicad_pcb", "B/B.kicad_pro", "B/B.kicad_pcb", "old.kicad_pcb"]);
+        let names: Vec<_> = pcbs_of(&p).iter().map(|x| (x.folder.clone(), x.name.clone(), x.docs.len())).collect();
+        assert_eq!(names, [("A".into(), "A".into(), 2), ("B".into(), "B".into(), 2), (String::new(), "cookie".into(), 1)]);
+        // a name whose small letters take more room than its capitals
+        let p = project_of(&["İzmir/İzmir.kicad_pro", "İzmir/İzmir.kicad_pcb", "B/B.kicad_pro", "B/B.kicad_pcb", "B/second.kicad_pcb"]);
+        assert_eq!(keys_of(&p, "apply_changes", json!({ "document": "İzmir/board", "edits": edit }), None), "design/İzmir/İzmir/İzmir.kicad_pcb".to_lowercase());
+        // the rules of the board that is named
+        assert_eq!(keys_of(&p, "set_constraints", json!({ "document": "B/second.kicad_pcb" }), None), "design/b/b/second.kicad_pcb");
+    }
+
+    /// Every way of a tool to change something has a key, but for the few that have no order to keep.
+    #[test]
+    fn a_tool_that_changes_something_has_a_key() {
+        let p = project_of(&["cookie.kicad_pro", "cookie.kicad_sch", "cookie.kicad_pcb", "Plate.jpart", "Plate.jasm"]);
+        for t in catalog().iter().filter(|t| t.write && t.host && t.project) {
+            let name = t.def["name"].as_str().unwrap();
+            let actions = ["action", "mode"].iter().find_map(|k| t.def["inputSchema"]["properties"][*k]["enum"].as_array().cloned()).unwrap_or(vec![Value::Null]);
+            let changes = actions.iter().filter(|a| {
+                let mut args = json!({ "document": "board", "edits": [{ "op": "add" }], "x": 1 });
+                if a.is_string() {
+                    args["action"] = (*a).clone();
+                }
+                !keys_of(&p, name, args, Some(p.docs[2].id)).is_empty()
+            }).count();
+            assert_eq!(changes > 0, !matches!(name, "add_comment" | "resolve_comment" | "propose_fixes"), "{name}");
+        }
     }
 
     #[test]

@@ -300,3 +300,6 @@ cad-drawings
 cad-blends
 cad-simulation
 split-units
+edit-ops
+staged-page
+cad-materials

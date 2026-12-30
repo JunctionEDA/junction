@@ -17,14 +17,16 @@
 //! - a call goes to a lane that is free, a new one is started only when none is;
 //! - long work (a script, a route, a field simulation) may take half of the lanes at most, so
 //!   there is always one that only quick calls use;
-//! - two calls that change the same thing never run side by side, they keep their order;
+//! - two calls that change the same thing never run side by side, they keep their order, and
+//!   a copy (an export, a checkpoint) is taken after the changes that came before it;
+//! - a call on a model goes back to the lane that built it last, when that one is free (`Call::home`);
 //! - a call whose caller has gone before its turn came is dropped, one that has begun is
-//!   left to finish and holds its lane until it does.
+//!   left to finish and holds its lane until it does (`Turn`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -47,6 +49,8 @@ pub enum HostError {
     TimedOut,
     /// The process ended before it answered.
     Died,
+    /// The call was taken back before it had begun (`Turn::take_back`).
+    TakenBack,
 }
 
 impl std::fmt::Display for HostError {
@@ -56,9 +60,13 @@ impl std::fmt::Display for HostError {
             HostError::Busy => write!(f, "The server is working on too many designs at once. Try again in a minute."),
             HostError::TimedOut => write!(f, "The tool ran out of time and was stopped. If it was routing or placing, ask for less at once or give it a smaller time_s."),
             HostError::Died => write!(f, "The design tools stopped unexpectedly. Try the call again."),
+            HostError::TakenBack => write!(f, "{TAKEN_BACK}"),
         }
     }
 }
+
+/// What is said of a call that was cancelled, or whose caller went away, while it waited for its turn.
+pub const TAKEN_BACK: &str = "CANCELLED: The call was taken back before it had begun. Nothing was changed.";
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
@@ -154,19 +162,25 @@ pub enum Work {
     Long,
 }
 
-/// What the pool has to know about a call besides the request itself.
+/// What the pool has to know about a call besides the request itself.  The keys are paths, "<project>/design/<PCB
+/// folder>/<document>", or with `*` at the end everything below that point (a script may change any sheet of its PCB).
 #[derive(Clone, Debug)]
 pub struct Call {
     pub work: Work,
-    /// What the call changes, when it changes something: "design/<project>/<PCB folder>/<document>", or with `*` for
-    /// the document when it may be any of that PCB (a script).  Two calls of one person that change the same thing
-    /// run one after the other, in the order they came: a client that gave up on an edit and sends it again, or an
-    /// assistant that sends two edits of one board at once, gets what it got with a single process.
+    /// What the call changes, when it changes something.  Two calls of one person that change the same thing run one
+    /// after the other, in the order they came: a client that gave up on an edit and sends it again, or an assistant
+    /// that sends two edits of one board at once, gets what it got with a single process.
     pub writes: Option<String>,
+    /// What the call takes a copy of (an export, a checkpoint): it goes after the changes of it that came before,
+    /// and no change waits for it.
+    pub after: Option<String>,
+    /// What the process that had such a call last still has: a model it built, which takes a while, or the marks it
+    /// put on somebody's canvas.  The call goes there when that process is free.
+    pub home: Option<String>,
 }
 
 /// Whether two calls change the same thing.
-fn clash(a: &Option<String>, b: &Option<String>) -> bool {
+pub fn clash(a: &Option<String>, b: &Option<String>) -> bool {
     let (Some(a), Some(b)) = (a, b) else { return false };
     let within = |all: &str, one: &str| all.strip_suffix('*').is_some_and(|prefix| one.starts_with(prefix));
     a == b || within(a, b) || within(b, a)
@@ -174,14 +188,66 @@ fn clash(a: &Option<String>, b: &Option<String>) -> bool {
 
 impl Call {
     pub fn quick() -> Self {
-        Call { work: Work::Quick, writes: None }
+        Call { work: Work::Quick, writes: None, after: None, home: None }
+    }
+
+    /// Whether this call has to wait for one that came before it and changes `writes`.
+    fn follows(&self, writes: &Option<String>) -> bool {
+        clash(writes, &self.writes) || clash(writes, &self.after)
+    }
+}
+
+/// Where a call stands: it waits for a lane, it has begun, or it was taken back before it had.  One value that is
+/// changed in one step from both sides, so a call that was taken back never runs, and of one that runs nobody is
+/// told that nothing was changed.
+#[derive(Default)]
+pub struct Turn {
+    state: AtomicU8,
+    since: OnceLock<Instant>,
+    /// The task the call is made in, when it has one of its own (mcp.rs run_tool).
+    task: OnceLock<tokio::task::AbortHandle>,
+}
+
+const WAITING: u8 = 0;
+const BEGUN: u8 = 1;
+const TAKEN: u8 = 2;
+
+impl Turn {
+    /// The call goes ahead.  False when it was taken back meanwhile: it must not run.
+    pub fn begin(&self) -> bool {
+        let may = self.state.compare_exchange(WAITING, BEGUN, Ordering::SeqCst, Ordering::SeqCst).unwrap_or_else(|now| now) != TAKEN;
+        if may {
+            let _ = self.since.set(Instant::now());
+        }
+        may
+    }
+
+    /// Take the call back.  False when it has begun: then it runs to its end.
+    pub fn take_back(&self) -> bool {
+        let taken = self.state.compare_exchange(WAITING, TAKEN, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+        if let (true, Some(task)) = (taken, self.task.get()) {
+            task.abort();
+        }
+        taken
+    }
+
+    pub fn begun(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == BEGUN
+    }
+
+    /// Since when it runs: what it is billed for, not the time it waited.
+    pub fn since(&self) -> Option<Instant> {
+        self.since.get().copied()
+    }
+
+    pub fn runs_in(&self, task: tokio::task::AbortHandle) {
+        let _ = self.task.set(task);
     }
 }
 
 tokio::task_local! {
-    /// Set once the call made inside this scope has begun to run: a caller that went away before that takes its
-    /// call with it, one that went away later leaves it to finish (mcp.rs, the event stream).
-    pub static BEGUN: Arc<AtomicBool>;
+    /// The turn of the call made inside this scope.  Without one the call simply runs.
+    pub static TURN: Arc<Turn>;
 }
 
 struct Host {
@@ -213,18 +279,25 @@ impl Host {
         self.pending.lock().unwrap().insert(id, tx);
         let mut line = request.to_string();
         line.push('\n');
-        let written = {
+        // a process that hangs reads nothing either: handing it the request has the same limit as waiting for its answer
+        let until = tokio::time::Instant::now() + limit;
+        let written = tokio::time::timeout_at(until, async {
             let mut stdin = self.stdin.lock().await;
-            match stdin.write_all(line.as_bytes()).await {
-                Ok(()) => stdin.flush().await,
-                Err(e) => Err(e),
+            stdin.write_all(line.as_bytes()).await?;
+            stdin.flush().await
+        });
+        match written.await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => {
+                self.stop();
+                return Err(HostError::Died);
             }
-        };
-        if written.is_err() {
-            self.stop();
-            return Err(HostError::Died);
+            Err(_) => {
+                self.stop();
+                return Err(HostError::TimedOut);
+            }
         }
-        match tokio::time::timeout(limit, rx).await {
+        match tokio::time::timeout_at(until, rx).await {
             Ok(Ok(reply)) => Ok(reply),
             Ok(Err(_)) => Err(HostError::Died),
             Err(_) => {
@@ -238,8 +311,7 @@ impl Host {
 
 /// The call a lane is running.
 struct Now {
-    work: Work,
-    writes: Option<String>,
+    call: Call,
     tool: String,
     since: Instant,
 }
@@ -249,13 +321,15 @@ struct Lane {
     host: Arc<Host>,
     now: Option<Now>,
     last_used: Instant,
+    /// Another lane has changed something since this one's last call: the short-lived copies of documents its process
+    /// keeps besides the ones it holds open may be older than that, and it is told so (`othersWorked`).
+    stale: bool,
 }
 
 /// A call waiting for a lane, in the order the calls came.
 struct Waiter {
     ticket: u64,
-    work: Work,
-    writes: Option<String>,
+    call: Call,
 }
 
 #[derive(Default)]
@@ -263,9 +337,8 @@ struct Person {
     /// The first one is the longest running, and the one a call prefers: its documents are open.
     lanes: Vec<Lane>,
     waiting: Vec<Waiter>,
-    /// The lane that began or finished a call last.  A process keeps short-lived copies of documents it does not
-    /// hold open; when another lane has been at work since, it is told to read them anew (`othersWorked`).
-    touched: u64,
+    /// Which lane had a call with this `Call::home` last.
+    homes: HashMap<String, u64>,
     /// The PCB of each project the person's calls worked on last, for a call that names none: whichever lane runs it.
     last_pcb: HashMap<String, String>,
 }
@@ -273,21 +346,25 @@ struct Person {
 impl Person {
     /// The free lane a call may take now, a place for a new one, or neither (it waits).
     fn place(&self, ticket: u64, call: &Call, per_person: usize) -> Place {
-        let held = |key: &Option<String>| self.lanes.iter().any(|l| l.now.as_ref().is_some_and(|n| clash(&n.writes, key)));
-        if held(&call.writes) {
+        let running = || self.lanes.iter().filter_map(|l| l.now.as_ref());
+        let held = |c: &Call| running().any(|n| c.follows(&n.call.writes));
+        if held(call) {
             return Place::Wait;
         }
         for w in self.waiting.iter().filter(|w| w.ticket < ticket) {
-            // an earlier change of the same thing goes first, and so does an earlier call that could take the same lane
-            if clash(&w.writes, &call.writes) || (w.work == call.work && !held(&w.writes)) {
+            // An earlier change of the same thing goes first, and so does an earlier call that could take the same
+            // lane.  One that waits for a change itself, running or before it in the line, could not take one now.
+            let stuck = held(&w.call) || self.waiting.iter().any(|v| v.ticket < w.ticket && w.call.follows(&v.call.writes));
+            if call.follows(&w.call.writes) || (w.call.work == call.work && !stuck) {
                 return Place::Wait;
             }
         }
-        let long = self.lanes.iter().filter(|l| l.now.as_ref().is_some_and(|n| n.work == Work::Long)).count();
-        if call.work == Work::Long && per_person > 1 && long >= (per_person / 2).max(1) {
+        if call.work == Work::Long && per_person > 1 && running().filter(|n| n.call.work == Work::Long).count() >= per_person / 2 {
             return Place::Wait;
         }
-        match self.lanes.iter().position(|l| l.now.is_none()) {
+        let home = call.home.as_ref().and_then(|h| self.homes.get(h));
+        let free = |l: &Lane| l.now.is_none();
+        match self.lanes.iter().position(|l| free(l) && Some(&l.id) == home).or_else(|| self.lanes.iter().position(free)) {
             Some(at) => Place::Free(at),
             None if self.lanes.len() < per_person => Place::Start,
             None => Place::Wait,
@@ -378,13 +455,16 @@ struct Given {
 impl Drop for Given {
     fn drop(&mut self) {
         if let Some(p) = self.pool.people.lock().unwrap().get_mut(&self.person) {
-            p.touched = self.lane;
-            let alive = self.host.alive.load(Ordering::Relaxed);
-            p.lanes.retain(|l| l.id != self.lane || alive);
+            let mut changed = false;
             if let Some(l) = p.lanes.iter_mut().find(|l| l.id == self.lane) {
-                l.now = None;
+                changed = l.now.take().is_some_and(|n| n.call.writes.is_some());
                 l.last_used = Instant::now();
             }
+            if changed {
+                p.lanes.iter_mut().filter(|l| l.id != self.lane).for_each(|l| l.stale = true);
+            }
+            let alive = self.host.alive.load(Ordering::Relaxed);
+            p.lanes.retain(|l| l.id != self.lane || alive);
         }
         self.pool.freed.notify_waiters();
     }
@@ -518,28 +598,41 @@ impl HostPool {
             Place::Wait => return Ok(None),
             Place::Free(at) => at,
             Place::Start => {
-                if people.values().map(|p| p.lanes.len()).sum::<usize>() >= self.max && !make_room(&mut people) {
+                let all = people.values().map(|p| p.lanes.len()).sum::<usize>();
+                let first = people[&person].lanes.is_empty();
+                // the last quarter of the places is kept for people who have no process yet
+                if !first && all + self.max / 4 >= self.max {
+                    return Ok(None);
+                }
+                if all >= self.max && !make_room(&mut people) {
                     // every process of the server is at work: wait for one of their own, if they have any
-                    return if people[&person].lanes.is_empty() { Err(HostError::Busy) } else { Ok(None) };
+                    return if first { Err(HostError::Busy) } else { Ok(None) };
                 }
                 let host = self.spawn()?;
                 let lanes = &mut people.get_mut(&person).expect("entered above").lanes;
-                lanes.push(Lane { id: self.next_id.fetch_add(1, Ordering::Relaxed), host, now: None, last_used: Instant::now() });
+                lanes.push(Lane { id: self.next_id.fetch_add(1, Ordering::Relaxed), host, now: None, last_used: Instant::now(), stale: false });
                 lanes.len() - 1
             }
         };
         let p = people.get_mut(&person).expect("entered above");
-        let others_busy = p.lanes.iter().any(|l| l.now.is_some());
+        let changing = p.lanes.iter().any(|l| l.now.as_ref().is_some_and(|n| n.call.writes.is_some()));
         let lane = &mut p.lanes[at];
-        if (p.touched != 0 && p.touched != lane.id) || others_busy {
+        if std::mem::take(&mut lane.stale) || changing {
             request["othersWorked"] = true.into();
         }
         if let Some(pcb) = request["project"]["projectId"].as_str().and_then(|id| p.last_pcb.get(id)) {
             request["lastPcb"] = pcb.clone().into();
         }
-        p.touched = lane.id;
-        lane.now = Some(Now { work: call.work, writes: call.writes.clone(), tool: request["tool"].as_str().unwrap_or("").to_string(), since: Instant::now() });
-        Ok(Some(Given { pool: self, person, lane: lane.id, host: lane.host.clone() }))
+        let id = lane.id;
+        lane.now = Some(Now { call: call.clone(), tool: request["tool"].as_str().unwrap_or("").to_string(), since: Instant::now() });
+        let host = lane.host.clone();
+        if let Some(home) = &call.home {
+            if p.homes.len() > 200 {
+                p.homes.clear();
+            }
+            p.homes.insert(home.clone(), id);
+        }
+        Ok(Some(Given { pool: self, person, lane: id, host }))
     }
 
     /// The calls of this person that are running, longest first: the tool and for how many seconds.
@@ -553,9 +646,10 @@ impl HostPool {
     /// Run one tool call in a process of this person and wait for its answer.  Dropped while it waits for a lane,
     /// the call is never made; dropped later, it runs to its end (or its time limit) and keeps its lane until then.
     pub async fn call(&'static self, person: i64, mut request: Value, limit: Duration, call: Call) -> Result<Value, HostError> {
+        let turn = TURN.try_with(Clone::clone).ok();
         let given = {
             let ticket = self.next_id.fetch_add(1, Ordering::Relaxed);
-            self.people.lock().unwrap().entry(person).or_default().waiting.push(Waiter { ticket, work: call.work, writes: call.writes.clone() });
+            self.people.lock().unwrap().entry(person).or_default().waiting.push(Waiter { ticket, call: call.clone() });
             let _line = Waiting { pool: self, person, ticket };
             loop {
                 // listening before looking, so that a lane freed in between is not missed
@@ -568,7 +662,9 @@ impl HostPool {
                 freed.await;
             }
         };
-        let _ = BEGUN.try_with(|b| b.store(true, Ordering::Relaxed));
+        if turn.is_some_and(|t| !t.begin()) {
+            return Err(HostError::TakenBack);   // the lane goes to the next one in line
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let project = request["project"]["projectId"].as_str().map(str::to_string);
         // A task of its own: the process works on the call whether or not the caller is still there, so the lane is
@@ -589,10 +685,15 @@ impl HostPool {
     }
 }
 
-/// Stop the process that has been quiet the longest, whoever's it is.
+/// Stop a process nobody uses now: the one quiet the longest, a second or third one of somebody before the only one
+/// of anybody.  Not of a person who has calls in line: they are about to take it.
 fn make_room(people: &mut HashMap<i64, Person>) -> bool {
-    let quiet = people.iter().flat_map(|(id, p)| p.lanes.iter().map(move |l| (*id, l))).filter(|(_, l)| l.now.is_none()).min_by_key(|(_, l)| l.last_used).map(|(id, l)| (id, l.id));
-    let Some((person, lane)) = quiet else { return false };
+    let quiet = people
+        .iter()
+        .filter(|(_, p)| p.waiting.is_empty())
+        .flat_map(|(id, p)| p.lanes.iter().filter(|l| l.now.is_none()).map(move |l| (p.lanes.len() == 1, l.last_used, *id, l.id)))
+        .min();
+    let Some((_, _, person, lane)) = quiet else { return false };
     let lanes = &mut people.get_mut(&person).expect("found above").lanes;
     if let Some(at) = lanes.iter().position(|l| l.id == lane) {
         lanes.remove(at).host.stop();
@@ -606,7 +707,7 @@ mod tests {
     use serde_json::json;
 
     fn call(work: Work, writes: Option<&str>) -> Call {
-        Call { work, writes: writes.map(str::to_string) }
+        Call { work, writes: writes.map(str::to_string), after: None, home: None }
     }
 
     /// A stand-in for the headless editor: it answers `sleep` after `ms` with its process id, blocking like a real
@@ -622,6 +723,7 @@ mod tests {
             const block = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
             require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
               const r = JSON.parse(line), a = r.args || {};
+              if (a.mark) require("node:fs").appendFileSync(a.mark, a.n + "\n");
               if (a.ms) block(a.ms);
               if (a.die) process.exit(1);
               process.stdout.write(JSON.stringify({ id: r.id, ok: true, lastPcb: a.pcb, result: { pid: process.pid, n: a.n, lastPcb: r.lastPcb, othersWorked: !!r.othersWorked, at: Date.now() } }) + "\n");
@@ -707,23 +809,110 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_caller_that_goes_away() {
         let Some(pool) = pool(1, 24) else { return };
-        let begun = Arc::new(AtomicBool::new(false));
+        let (running, waiting) = (Arc::new(Turn::default()), Arc::new(Turn::default()));
         // gone while the call runs: the lane stays taken until the process is done with it, so the next call's own
         // time limit does not run while it waits
-        let first = tokio::spawn(BEGUN.scope(begun.clone(), pool.call(1, sleep(1500), LIMIT, Call::quick())));
+        let first = tokio::spawn(TURN.scope(running.clone(), pool.call(1, sleep(1500), LIMIT, Call::quick())));
         tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(begun.load(Ordering::Relaxed));
+        assert!(running.begun() && running.since().is_some() && !running.take_back(), "it runs to its end");
         first.abort();
         // gone while it waits: never made
-        let waiting = Arc::new(AtomicBool::new(false));
-        let second = tokio::spawn(BEGUN.scope(waiting.clone(), pool.call(1, sleep(5000), LIMIT, Call::quick())));
+        let second = tokio::spawn(TURN.scope(waiting.clone(), pool.call(1, sleep(5000), LIMIT, Call::quick())));
+        waiting.runs_in(second.abort_handle());
         tokio::time::sleep(Duration::from_millis(100)).await;
-        second.abort();
+        assert!(waiting.take_back() && waiting.since().is_none());
         let began = Instant::now();
         pool.call(1, sleep(0), Duration::from_millis(700), Call::quick()).await.expect("the wait is not part of its limit");
         assert!(began.elapsed() < Duration::from_secs(4), "the call nobody waited for was made");
-        assert!(!waiting.load(Ordering::Relaxed));
+        assert!(second.await.unwrap_err().is_cancelled());
         assert_eq!(pool.pids().len(), 1);
+    }
+
+    /// Taking a call back and its lane coming free happen at the same moment: it is made, or it is taken back.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_call_is_made_or_taken_back_never_both() {
+        let Some(pool) = pool(1, 24) else { return };
+        let mark = std::env::temp_dir().join(format!("kc-fake-mark-{}", std::process::id()));
+        let _ = std::fs::remove_file(&mark);
+        let mut taken = Vec::new();
+        for n in 0..400u64 {
+            let before = tokio::spawn(pool.call(1, sleep(0), LIMIT, Call::quick()));
+            let turn = Arc::new(Turn::default());
+            let request = json!({ "tool": "x", "args": { "mark": mark, "n": n } });
+            let it = tokio::spawn(TURN.scope(turn.clone(), pool.call(1, request, LIMIT, Call::quick())));
+            // without the task to stop, as when the call goes ahead just before it could be
+            if n % 2 == 0 {
+                turn.runs_in(it.abort_handle());
+            }
+            tokio::time::sleep(Duration::from_micros((n * 37) % 400)).await;
+            if turn.take_back() {
+                taken.push(n.to_string());
+            }
+            before.await.unwrap().unwrap();
+            match it.await {
+                Ok(Err(HostError::TakenBack)) | Err(_) => assert!(!turn.begun()),
+                end => assert!(end.unwrap().is_ok() && turn.begun()),
+            }
+        }
+        let made = std::fs::read_to_string(&mark).unwrap_or_default();
+        let made: Vec<&str> = made.lines().collect();
+        assert_eq!(made.len() + taken.len(), 400);
+        assert!(!taken.iter().any(|n| made.contains(&n.as_str())));
+        let _ = std::fs::remove_file(&mark);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quick_call_passes_an_edit_that_waits_for_a_waiting_script() {
+        let Some(pool) = pool(4, 24) else { return };
+        let mut all = Vec::new();
+        // two scripts run, a third waits for them, and an edit of the third one's board waits for that
+        for (ms, work, key) in [(2500, Work::Long, "p/design/a/*"), (2500, Work::Long, "p/design/b/*"), (0, Work::Long, "p/design/c/*"), (0, Work::Quick, "p/design/c/c.kicad_pcb")] {
+            all.push(tokio::spawn(pool.call(1, sleep(ms), LIMIT, call(work, Some(key)))));
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        let began = Instant::now();
+        pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
+        pool.call(1, sleep(0), LIMIT, call(Work::Quick, Some("p/design/d/d.kicad_pcb"))).await.unwrap();
+        assert!(began.elapsed() < Duration::from_millis(1200), "waited {:?}", began.elapsed());
+        assert!(!all[2].is_finished() && !all[3].is_finished());
+        for c in all {
+            c.await.unwrap().unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copy_is_taken_after_the_changes_before_it_and_holds_nothing_up() {
+        let Some(pool) = pool(4, 24) else { return };
+        let script = tokio::spawn(pool.call(1, sleep(1500), LIMIT, call(Work::Long, Some("p/design/a/*"))));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let checkpoint = tokio::spawn(pool.call(1, sleep(0), LIMIT, Call { after: Some("p/*".into()), ..Call::quick() }));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let began = Instant::now();
+        pool.call(1, sleep(0), LIMIT, Call { after: Some("p/cad/plate.jpart".into()), ..Call::quick() }).await.unwrap();
+        pool.call(1, sleep(0), LIMIT, call(Work::Quick, Some("p/cad/plate.jpart"))).await.unwrap();
+        assert!(began.elapsed() < Duration::from_millis(900) && !checkpoint.is_finished(), "waited {:?}", began.elapsed());
+        checkpoint.await.unwrap().unwrap();
+        assert!(script.is_finished());
+        script.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_model_goes_back_to_the_lane_that_built_it() {
+        let Some(pool) = pool(4, 24) else { return };
+        let on = |model: &str| Call { home: Some(model.into()), ..Call::quick() };
+        let pid = |r: Value| r["result"]["pid"].as_u64().unwrap();
+        let busy = tokio::spawn(pool.call(1, sleep(700), LIMIT, Call::quick()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let built = pid(pool.call(1, sleep(0), LIMIT, on("plate")).await.unwrap());
+        let first = pid(busy.await.unwrap().unwrap());
+        assert_ne!(built, first);
+        assert_eq!(pid(pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap()), first, "any other call prefers the first one");
+        assert_eq!(pid(pool.call(1, sleep(0), LIMIT, on("plate")).await.unwrap()), built);
+        // not at the price of waiting for it
+        let busy = tokio::spawn(pool.call(1, sleep(700), LIMIT, on("plate")));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(pid(pool.call(1, sleep(0), LIMIT, on("plate")).await.unwrap()), first);
+        assert_eq!(pid(busy.await.unwrap().unwrap()), built);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -745,11 +934,25 @@ mod tests {
         assert_eq!((&r["result"]["lastPcb"], &r["result"]["othersWorked"]), (&Value::Null, &json!(false)));
         let r = pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
         assert_eq!((&r["result"]["lastPcb"], &r["result"]["othersWorked"]), (&json!("Motor"), &json!(false)));
-        // the first lane is busy: the second one learns both
-        let busy = tokio::spawn(pool.call(1, sleep(800), LIMIT, call(Work::Long, None)));
+        // the first lane is busy with a change: the second one learns both
+        let busy = tokio::spawn(pool.call(1, sleep(800), LIMIT, call(Work::Long, Some("p/design/a/*"))));
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let r = pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
+        let r = pool.call(1, sleep(0), LIMIT, call(Work::Quick, Some("p/design/b/b.kicad_pcb"))).await.unwrap();
         assert_eq!((&r["result"]["lastPcb"], &r["result"]["othersWorked"]), (&json!("Motor"), &json!(true)));
+        // and the first one of what the second changed meanwhile, once
+        let r = busy.await.unwrap().unwrap();
+        assert_eq!(r["result"]["othersWorked"], false);
+        for told in [true, false] {
+            let r = pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
+            assert_eq!(r["result"]["othersWorked"], told);
+        }
+        // a call that changes nothing is no news to the other lane
+        let busy = tokio::spawn(pool.call(1, sleep(500), LIMIT, Call::quick()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        for told in [true, false] {   // still the script above, for the second lane
+            let r = pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
+            assert_eq!(r["result"]["othersWorked"], told);
+        }
         busy.await.unwrap().unwrap();
         // another person's calls know nothing of it
         let r = pool.call(2, sleep(0), LIMIT, Call::quick()).await.unwrap();
@@ -769,5 +972,42 @@ mod tests {
         pool.call(2, sleep(0), LIMIT, Call::quick()).await.expect("waits for a lane of their own");
         a.await.unwrap().unwrap();
         b.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_server_leaves_a_person_the_process_they_wait_for() {
+        let Some(pool) = pool(4, 1) else { return };
+        let first = tokio::spawn(pool.call(1, sleep(400), LIMIT, call(Work::Quick, Some("k"))));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let second = tokio::spawn(pool.call(1, sleep(0), LIMIT, call(Work::Quick, Some("k"))));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        // somebody else keeps asking meanwhile, and gets the place once nobody waits for it
+        let other = tokio::spawn(async move {
+            loop {
+                match pool.call(2, sleep(0), LIMIT, Call::quick()).await {
+                    Err(HostError::Busy) => tokio::task::yield_now().await,
+                    end => return end.is_ok(),
+                }
+            }
+        });
+        first.await.unwrap().unwrap();
+        second.await.unwrap().expect("it waited its turn");
+        assert!(other.await.unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_nearly_full_server_starts_no_second_process_for_anybody() {
+        let Some(pool) = pool(4, 4) else { return };
+        let busy: Vec<_> = (1..=3).map(|person| tokio::spawn(pool.call(person, sleep(900), LIMIT, Call::quick()))).collect();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let more = tokio::spawn(pool.call(1, sleep(0), LIMIT, Call::quick()));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(pool.pids().len(), 3, "the last place is for somebody who has none");
+        pool.call(4, sleep(0), LIMIT, Call::quick()).await.unwrap();
+        assert!(!more.is_finished());
+        more.await.unwrap().unwrap();
+        for c in busy {
+            c.await.unwrap().unwrap();
+        }
     }
 }
