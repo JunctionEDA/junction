@@ -950,6 +950,24 @@ test("a rebuild that runs out of time stops between two features, keeps what it 
   engine.dispose();
 });
 
+test("an edit is built before it is saved, so that one too heavy to build is not left in the part studio; taking features out is saved first", async () => {
+  const out = [{ op: "delete", feature: "Heavy" }, { op: "suppress", feature: "Block" }];
+  assert.equal(H.takesOut(out), true); assert.equal(H.takesOut([...out, { op: "set", feature: "Block", params: { depth: 3 } }]), false);
+  assert.equal(H.takesOut([{ op: "suppress", feature: "Heavy", suppressed: false }]), false, "unsuppressing puts a feature back");
+  assert.equal(H.takesOut([]), false); assert.equal(H.takesOut(undefined), false);
+  // a feature that runs into the server's time limit takes its process with it: only what comes before the save is undone by that
+  const host = fs.readFileSync(path.join(server, "web", "domains", "mechanical", "mcp", "host.ts"), "utf8"), edit = host.slice(host.indexOf("async function editFeatures("));
+  const at = (t) => { const i = edit.indexOf(t); assert.ok(i > 0, t); return i; };
+  assert.ok(at("await s.regen(plan.after)") < at("await s.commit(plan.changes)"));
+  // what tells whether the model as it is has to be built first
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, [...BLOCK, { op: "add", type: "fillet", params: { edges: [], radius: 1 } }])), k = await boot(), engine = new K.RegenEngine(k, K.FEATURES), { features } = IN.studioInputs(doc);
+  assert.equal(engine.built(features), 0);
+  await engine.regenerate(features, 2, "none"); assert.equal(engine.built(features), 2); assert.equal(engine.built(features.slice(0, 2)), 2);
+  await engine.regenerate(features, 3, "none"); assert.equal(engine.built(features), 3);
+  assert.equal(engine.built(features.map((f, i) => (i === 1 ? { ...f, params: { ...f.params, depth: 3 } } : f))), 1, "from the first change on nothing is");
+  engine.dispose();
+});
+
 test("a body that did not change keeps its mesh: an edit, a dry run and a reading mesh only what is new", async () => {
   const two = [...BLOCK, { op: "add", type: "sketch", ref: "t", name: "Second", plane: "top", shapes: [{ type: "rectangle", x1: 100, y1: 0, x2: 110, y2: 10 }] }, { op: "add", type: "extrude", name: "Second body", params: { profile: "$t", depth: 4 } }];
   const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, two));

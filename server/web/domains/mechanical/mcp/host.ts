@@ -429,6 +429,13 @@ export class OpenStudio extends OpenDoc {
     return { k, engine, result };
   }
 
+  /** Whether the model of a document is at hand, so that `regen` has nothing to build. */
+  async built(doc: ItemDoc): Promise<boolean> {
+    if (!this.engine) return false;
+    const input = await this.input(doc), upTo = input.features.slice(0, input.rollback);
+    return this.engine.built(upTo) === upTo.length;
+  }
+
   /** A feature list of this studio as the worker's input, the boards its Board features name supplied (what `regen` builds from). */
   async inputs(doc: ItemDoc, o: { features?: ReturnType<typeof featuresOf>; rollback?: number } = {}): Promise<ReturnType<typeof studioInputs>> {
     return this.input(doc, o);
@@ -1051,6 +1058,9 @@ async function findGeometry(req: McpRequest): Promise<McpReply> {
 
 // ---------------------------------------------------------------- the tools: editing
 
+/** Whether every edit of a list only takes a feature out of the model. */
+export const takesOut = (edits: unknown): boolean => Array.isArray(edits) && edits.length > 0 && edits.every((e) => !!e && (e.op === "delete" || (e.op === "suppress" && e.suppressed !== false)));
+
 async function editFeatures(req: McpRequest): Promise<McpReply> {
   const p = needProject(req), s = await studio(req), doc = await s.doc(), a = req.args || {};
   const dry = a.dry_run === true;
@@ -1092,8 +1102,11 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
     } catch (e) { /* a model that cannot be rebuilt in this call reports no axes */ }
   };
   const sayNew = (r: any): string[] => (r.features || []).filter((f: any) => f.status === "error" && !failedBefore.has(f.id)).map((f: any) => `${f.name}: ${f.message || "failed"} Hint: ${hintFor(f.message || "", f.type)}`);
+  // An edit that only takes features out is saved before anything is built.  It is the way back for a part studio that
+  // holds a feature too heavy to build, where building the model first would run into the time limit once more.
+  const lighter = !dry && a.atomic !== true && takesOut(a.edits);
   try {
-    const live = await s.regen(doc).catch((e) => { if (e instanceof McpToolError && !(e instanceof RebuildPending)) return null; throw e; });
+    const live = lighter && !(await s.built(doc)) ? null : await s.regen(doc).catch((e) => { if (e instanceof McpToolError && !(e instanceof RebuildPending)) return null; throw e; });
     failedBefore = new Set(live ? live.result.features.filter((r) => r.status === "error").map((r) => r.id) : []);
     // the bodies as they are now: the result lists the ones this call makes or changes, and counts the rest
     before = a.report === "full" || !live ? undefined : bodyStamps(doc, live);
@@ -1117,6 +1130,13 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
         }
         return { result: { document: s.entry.path, dry_run: true, would: plan.done, ...shaped, would_fail: newly.length ? newly : undefined, note: "Nothing was changed. This is the part studio as it would be." } };
       }
+    } else if (!lighter && !(plan.project && plan.project.length)) {
+      // Any other edit is built before it is saved.  One feature is one call of the kernel, which nothing here can
+      // interrupt: when that takes longer than the server gives a call, this process is stopped, and an edit saved
+      // first would be there to do the same to every later call on this part studio.  It costs nothing: what is built
+      // here is what the saved document is made of.  (Out of time BETWEEN two features is another matter: the edit is
+      // saved, and the next call goes on from there.)
+      await s.regen(plan.after).catch((e) => { if (!(e instanceof McpToolError)) throw e; });
     }
   } catch (e) {
     // out of time before anything was applied: what was built is kept, so the same call gets further next time

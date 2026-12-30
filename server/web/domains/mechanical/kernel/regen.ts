@@ -63,6 +63,9 @@ export function buildTopo(k: Kernel, shape: Shape, names: FaceNamer, featureId: 
   return { faces, edges: collect("edge"), vertices: collect("vertex") };
 }
 
+/** What a feature is built from: while this is the same, and all before it, what was built of it holds. */
+const keyOf = (f: FeatureInput): string => stableJson({ id: f.id, type: f.type, suppressed: !!f.suppressed, params: f.suppressed ? null : f.params });
+
 export class RegenEngine {
   private entries: Entry[] = [];
   private readonly defs = new Map<string, FeatureDefinition>();
@@ -96,6 +99,13 @@ export class RegenEngine {
     finally { n.busy = false; this.k.scope = scope; if (spare) n.engine.dispose(); }
   }
 
+  /** How many features of a list, from its start on, are built already as they stand there. */
+  built(features: readonly (FeatureInput | string)[]): number {
+    let n = 0;
+    for (const f of features) { if (n >= this.entries.length || this.entries[n].json !== (typeof f === "string" ? f : keyOf(f))) break; n++; }
+    return n;
+  }
+
   /** The model just before a feature was built, as the last regeneration has it (null: no such feature built). */
   before(featureId: string): ModelState | null {
     const i = this.entries.findIndex((e) => e.report.id === featureId);
@@ -109,9 +119,7 @@ export class RegenEngine {
   async regenerate(features: readonly FeatureInput[], rollback: number, have: readonly number[] | "none" = [], progress?: (index: number, featureId: string) => void): Promise<RegenResult> {
     const t0 = Date.now();
     const built = Math.max(0, Math.min(rollback, features.length));
-    const jsons = features.map((f) => stableJson({ id: f.id, type: f.type, suppressed: !!f.suppressed, params: f.suppressed ? null : f.params }));
-    let valid = 0;
-    while (valid < this.entries.length && valid < jsons.length && this.entries[valid].json === jsons[valid]) valid++;
+    const jsons = features.map(keyOf), valid = this.built(jsons);
     // Everything from the first change on is stale.  What lies beyond the rollback bar stays cached for as long
     // as nothing before it changed, so moving the bar costs nothing.
     if (valid < this.entries.length) this.drop(valid);

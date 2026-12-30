@@ -32,7 +32,7 @@ use uuid::Uuid;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 
 use crate::error::AppResult;
-use crate::mcp_host::{Call, HostPool, Work, BEGUN};
+use crate::mcp_host::{Call, HostError, HostPool, Work, BEGUN};
 use crate::oauth::{self, Caller};
 use crate::{persist, AppState};
 
@@ -1063,6 +1063,16 @@ fn metered_kind(name: &str, args: &Value) -> Option<&'static str> {
     }
 }
 
+/// What a call that got no answer from its process says. A mechanical tool runs out of time in one feature that is too
+/// heavy to build (nothing can interrupt the modelling kernel within a feature), so it says what became of the edit
+/// and how to get out of a part studio that holds such a feature.
+fn stopped(name: &str, e: &HostError) -> String {
+    match e {
+        HostError::TimedOut if name.starts_with("cad_") => "The call ran out of time and was stopped: a feature of the model takes longer to build than one call may run. An edit is saved only after it was built, so one that ended like this changed nothing (an edit that only deletes or suppresses features is saved first, and is in the document). Make the edit lighter, for example a pattern with fewer copies. If every call on this part studio ends like this, a feature in it is too heavy: delete or suppress it with cad_edit_features.".into(),
+        e => e.to_string(),
+    }
+}
+
 /// How long a call may be expected to compute (mcp_host.rs: long work keeps off the lanes quick calls need).
 fn work_of(name: &str, args: &Value) -> Work {
     const LONG_EDITS: &[&str] = &["autoroute", "auto_place", "route", "sketch_route", "route_bus", "route_multiple", "active_route", "sketch_place", "tune", "tune_flight", "retrace"];
@@ -1393,7 +1403,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     }
     let started = std::time::Instant::now();
     let call = Call { work: work_of(name, &request["args"]), writes: writes_of(name, &request["args"], project.as_ref(), undoing.as_ref().map(|u| u.2)) };
-    let reply = hosts().call(caller.user.id, request, limit, call).await.map_err(|e| e.to_string())?;
+    let reply = hosts().call(caller.user.id, request, limit, call).await.map_err(|e| stopped(name, &e))?;
     if let Some(kind) = metered {
         let cost = crate::billing::credit_cost(kind, started.elapsed().as_secs_f64());
         crate::billing::record_usage(state, caller.user.id, project_id, kind, cost).await;
