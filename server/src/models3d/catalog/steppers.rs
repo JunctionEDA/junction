@@ -3,8 +3,12 @@
 //!   nema            NEMA 8, 11, 14, 16, 17, 23, 24 and 34 hybrid stepper motors, by body length and shaft
 //!   byj48           28BYJ-48, the small geared 5 V or 12 V stepper with a blue wire cover
 //!   nemaplanetary   NEMA 17 and 23 motors with a planetary gearbox, by ratio and motor length
+//!   nemamount       bent steel L brackets with a slotted foot, for NEMA 14, 17, 23 and 34
+//!   nemaplate       flat plates that hold a NEMA 17 or 23 motor beside a V-slot rail
+//!   nemadamper      steel and rubber vibration dampers for NEMA 17 and 23
 //!
 //! A motor's mounting face is on Z = 0, its body below and its shaft up; the connector or the leads are at the back, on −Y.
+//! A bracket's foot is on Z = 0 and the shaft runs along Y; a plate or a damper lies on Z = 0 with the shaft on Z.
 //!
 //! Dimensions: the mounting faces (square, hole spacing, pilot, shaft) are those of NEMA ICS 16 and of the metric
 //! motors sold as such; lengths, shafts and masses from the makers' lists: https://www.omc-stepperonline.com
@@ -14,6 +18,9 @@
 //! stages, shaft, mass): …/nema-17-stepper-motor-bipolar-l-48mm-w-gear-ratio-5-1-planetary-gearbox-17hs19-1684s-pg5
 //! and …/nema-23-stepper-motor-bipolar-l-56mm-w-gear-ratio-4-1-planetary-gearbox-23hs22-2804s-pg4; their front holes
 //! and pilot are the usual ones of 36 and 56 mm gearboxes.  28BYJ-48: its data sheet's drawing.
+//! Brackets, plates and dampers fit the motors' faces; for the rest only these were found: NEMA 34 bracket 100 × 100 mm
+//! (https://botland.store, 16953), OpenBuilds' NEMA 23 plate 96.5 × 60 × 3 mm (https://3dprintingcanada.com), NEMA 23
+//! damper 56 × 56 × 6 mm (https://robu.in).  Everything else about them is typical, and their notes say so.
 
 use super::draw::*;
 use super::{found, num, value, Family, Found, Opt, Part, Query, EXACT, NAMED, SIZED};
@@ -25,6 +32,7 @@ const STEEL: &str = "#aab0b7";
 const SCREW: &str = "#7d838b";
 const NYLON: &str = "#efece0";
 const BLACK: &str = "#1c1d20";
+const PAINTED: &str = "#3b3e44";   // black paint or anodising, light enough for its edges to show
 
 // ------------------------------------------------------------------ the frames
 
@@ -373,6 +381,150 @@ fn geared_part(args: &[&str]) -> Option<Part> {
     })
 }
 
+// ------------------------------------------------------------------ brackets, plates and dampers
+
+/// A bent steel L bracket: an upright the motor is screwed to and a foot with four slots along the shaft.
+struct Bracket {
+    nema: &'static str,
+    wide: f64,
+    /// the length of the foot, from the upright's outer face
+    foot: f64,
+    high: f64,
+    thick: f64,
+    /// the shaft above the underside of the foot
+    centre: f64,
+    /// the hole for the motor's pilot boss, and those for its screws
+    bore: f64,
+    hole: f64,
+    /// the slots: from the middle to each side, width, length, and between the two of one side
+    slots: (f64, f64, f64, f64),
+}
+static BRACKETS: &[Bracket] = &[
+    Bracket { nema: "17", wide: 50.0, foot: 50.0, high: 51.0, thick: 3.0, centre: 26.0, bore: 22.5, hole: 3.4, slots: (17.0, 4.5, 12.0, 20.0) },
+    Bracket { nema: "23", wide: 60.0, foot: 60.0, high: 65.0, thick: 3.0, centre: 35.0, bore: 38.6, hole: 5.5, slots: (21.0, 5.5, 15.0, 24.0) },
+    Bracket { nema: "34", wide: 100.0, foot: 100.0, high: 100.0, thick: 5.0, centre: 52.0, bore: 73.5, hole: 6.6, slots: (37.0, 8.5, 24.0, 40.0) },
+    Bracket { nema: "14", wide: 42.0, foot: 42.0, high: 43.0, thick: 2.5, centre: 22.0, bore: 22.5, hole: 3.4, slots: (14.0, 4.5, 9.0, 16.0) },
+];
+/// What a corner at `c` with sides towards −x·`sx` and −y·`sy` loses to be round.
+fn corner(c: P, r: f64, sx: f64, sy: f64) -> Loop { pen(c).line([c[0], c[1] - sy * r]).arc([c[0] - sx * r, c[1] - sy * r], [c[0] - sx * r, c[1]], sx * sy > 0.0).close() }
+
+/// `17`: its foot on Z = 0 with the slots about the origin, the shaft along Y, the upright at +Y.
+fn bracket_part(args: &[&str]) -> Option<Part> {
+    let [nema] = args else { return None };
+    let b = BRACKETS.iter().find(|b| b.nema == *nema)?;
+    let f = frame(nema)?;
+    let (t, w) = (b.thick, b.wide / 2.0);
+    let bend = 2.0 * t;   // the outside of the bend; its inside is as round as the steel is thick
+    let front = bend + (b.foot - bend) / 2.0;
+    let end = front - b.foot;
+    let mut d = Draw::new("steel");
+    d.colour(PAINTED);
+    d.prism("angle", "Bent plate", Op::New, Axis::X, -w, w, &[pen([end, 0.0]).line([front - bend, 0.0]).arc([front - bend, bend], [front, bend], true).line([front, b.high]).line([front - t, b.high]).line([front - t, bend]).arc([front - bend, bend], [front - bend, t], false).line([end, t]).close()]);
+    let round = b.wide * 0.08;
+    d.prism("top", "Rounded top corners", Op::Cut, Axis::Y, front - t, front, &[corner([w, b.high], round, 1.0, 1.0), corner([-w, b.high], round, -1.0, 1.0)]);
+    d.prism("toe", "Rounded foot corners", Op::Cut, Axis::Z, 0.0, t, &[corner([w, end], round, 1.0, -1.0), corner([-w, end], round, -1.0, -1.0)]);
+    let at = f.at_holes().map(|p| [p[0], p[1] + b.centre]);
+    d.prism("bore", "Pilot hole", Op::Cut, Axis::Y, front - t, front, &[circle([0.0, b.centre], b.bore / 2.0)]);
+    d.prism("holes", "Motor holes", Op::Cut, Axis::Y, front - t, front, &at.map(|p| circle(p, b.hole / 2.0)));
+    let (x, wide, long, apart) = b.slots;
+    let half = (long - wide) / 2.0;
+    let slots: Vec<Loop> = [[-x, -apart / 2.0], [x, -apart / 2.0], [-x, apart / 2.0], [x, apart / 2.0]].iter().map(|p| slot([p[0], p[1] - half], [p[0], p[1] + half], wide / 2.0)).collect();
+    d.prism("slots", "Foot slots", Op::Cut, Axis::Z, 0.0, t, &slots);
+    // the picture: the upright from the front, and the foot folded down below it
+    let mut v = vec![rounded(-w, 0.0, w, b.high, round).points(), rounded(-w, -b.foot, w, -1.5, round).points(), circle([0.0, b.centre], b.bore / 2.0).points()];
+    v.extend(at.map(|p| circle(p, b.hole / 2.0).points()));
+    v.extend(slots.iter().map(|s| s.moved(0.0, -b.foot / 2.0).points()));
+    d.picture(v);
+    Some(Part {
+        title: format!("NEMA {nema} stepper motor L bracket"),
+        description: format!("Bent steel L bracket for a NEMA {nema} stepper motor: {} × {} × {} mm, {} mm thick, shaft {} mm above the foot, {} mm pilot hole, four {} mm holes {} mm apart, four {} × {} mm slots in the foot", num(b.wide), num(b.foot), num(b.high), num(t), num(b.centre), num(b.bore), num(b.hole), num(f.holes), num(wide), num(long)),
+        note: "Drawn by Junction. The motor's holes and the pilot hole fit every motor of this NEMA size. The bracket is a typical one: its width, height, thickness, the height of the shaft and the slots differ by a few millimetres from maker to maker, so check them against yours. The origin is midway between the four slots.".into(),
+        draw: d,
+    })
+}
+
+/// A flat plate that holds a motor beside a 20 mm V-slot rail: its length, its width, and the holes for the motor.
+struct Plate { nema: &'static str, long: f64, wide: f64, bore: f64, hole: f64 }
+static PLATES: &[Plate] = &[
+    Plate { nema: "17", long: 82.5, wide: 60.0, bore: 22.5, hole: 3.4 },
+    Plate { nema: "23", long: 96.5, wide: 60.0, bore: 38.6, hole: 5.1 },
+];
+/// `17`: flat on Z = 0 with the motor's axis on Z, the rail's holes towards −Y.
+fn plate_part(args: &[&str]) -> Option<Part> {
+    let [nema] = args else { return None };
+    let p = PLATES.iter().find(|p| p.nema == *nema)?;
+    let f = frame(nema)?;
+    let thick = 3.0;
+    // the motor's side lies along the far edge, so its other side is level with the face of a 40 mm rail
+    let (top, w) = (f.half() + 0.05, p.wide / 2.0);
+    let low = top - p.long;
+    let outline = rounded(-w, low, w, top, 5.0);
+    let rail: Vec<P> = [10.0, 30.0].iter().flat_map(|y| [-20.0, 0.0, 20.0].map(|x| [x, low + y])).collect();
+    let mut d = Draw::new("aluminium");
+    d.colour(PAINTED);
+    d.prism("plate", "Plate", Op::New, Axis::Z, 0.0, thick, &[outline.clone()]);
+    d.prism("bore", "Pilot hole", Op::Cut, Axis::Z, 0.0, thick, &[circle([0.0, 0.0], p.bore / 2.0)]);
+    d.prism("holes", "Motor holes", Op::Cut, Axis::Z, 0.0, thick, &f.at_holes().map(|c| circle(c, p.hole / 2.0)));
+    d.prism("rail", "Rail holes", Op::Cut, Axis::Z, 0.0, thick, &rail.iter().map(|c| circle(*c, 2.55)).collect::<Vec<_>>());
+    let mut v = vec![outline.points(), circle([0.0, 0.0], p.bore / 2.0).points()];
+    v.extend(f.at_holes().map(|c| circle(c, p.hole / 2.0).points()));
+    v.extend(rail.iter().map(|c| circle(*c, 2.55).points()));
+    d.picture(v);
+    Some(Part {
+        title: format!("NEMA {nema} motor plate for V-slot"),
+        description: format!("Flat aluminium plate that holds a NEMA {nema} stepper motor beside a 20 mm V-slot rail: {} × {} × {} mm, {} mm pilot hole, four {} mm holes {} mm apart, six 5.1 mm holes for M5 on the rail's 20 mm grid", num(p.long), num(p.wide), num(thick), num(p.bore), num(p.hole), num(f.holes)),
+        note: format!("Drawn by Junction. The motor's holes and the 20 mm grid of the rail's holes are exact; {} how far the motor stands from the rail are typical, so check them against your plate. The motor's axis is the Z axis and its face lies on Z = 0.", if *nema == "23" { "the plate's size is that of the OpenBuilds plate; the place of the holes on it and" } else { "the plate's size and" }),
+        draw: d,
+    })
+}
+
+/// A square of half side `a`: two opposite corners rounded by `round`, the other two cut away `r` clear about the points (±h, ∓h).
+fn two_eared(a: f64, h: f64, r: f64, round: f64) -> Loop {
+    let mut p = pen([a, r - h]);
+    for i in 0..4 {
+        let t = |[x, y]: P| match i { 0 => [x, y], 1 => [-y, x], 2 => [-x, -y], _ => [y, -x] };
+        p = if i % 2 == 0 { p.line(t([a, a - round])).arc(t([a - round, a - round]), t([a - round, a]), true) } else { p.line(t([a, h - r])).line(t([h, h - r])).arc(t([h, h]), t([h - r, h]), false).line(t([h - r, a])) };
+    }
+    p.close()
+}
+/// A steel and rubber damper: its thickness, the thickness of each steel plate, and what is cut in it: the bore, the holes the motor's screws go through, the thread of the others.
+struct Damper { nema: &'static str, high: f64, steel: f64, bore: f64, hole: f64, thread: (&'static str, f64), clear: f64 }
+static DAMPERS: &[Damper] = &[
+    Damper { nema: "17", high: 7.0, steel: 1.5, bore: 22.6, hole: 3.4, thread: ("M3", 3.0), clear: 4.4 },
+    Damper { nema: "23", high: 6.0, steel: 1.5, bore: 38.6, hole: 5.2, thread: ("M4", 4.0), clear: 4.6 },
+];
+/// `17`: the motor's plate on Z = 0, the frame's above it, the rubber between; the shaft's axis on Z.
+fn damper_part(args: &[&str]) -> Option<Part> {
+    let [nema] = args else { return None };
+    let m = DAMPERS.iter().find(|m| m.nema == *nema)?;
+    let f = frame(nema)?;
+    let (a, h) = (f.half(), f.holes / 2.0);
+    let (low, high) = (m.steel, m.high - m.steel);
+    let lower = two_eared(a, h, m.clear, 3.5);
+    let upper = lower.turned(90.0);
+    let rubber = notched(a - 0.6, h, m.clear + 0.6);
+    let hole = area(&circle([0.0, 0.0], m.bore / 2.0));
+    let (steel, soft) = ((area(&lower) - hole) * 2.0 * m.steel, (area(&rubber) - hole) * (high - low));
+    let mut d = Draw::mixed("Steel and rubber", (steel * 7.85 + soft * 1.2) / (steel + soft), "#b9bdc2");
+    d.colour("#b9bdc2");
+    d.prism("lower", "Motor's plate", Op::New, Axis::Z, 0.0, low, &[lower.clone()]);
+    d.prism("rubber", "Rubber", Op::Add, Axis::Z, low, high, &[rubber]);
+    d.paint("rubber", "#1f2023");
+    d.prism("upper", "Frame's plate", Op::Add, Axis::Z, high, m.high, &[upper.clone()]);
+    d.prism("bore", "Pilot hole", Op::Cut, Axis::Z, 0.0, m.high, &[circle([0.0, 0.0], m.bore / 2.0)]);
+    d.prism("inside", "Rubber's edge", Op::Cut, Axis::Z, low, high, &[circle([0.0, 0.0], m.bore / 2.0 + 0.6)]);
+    d.paint("inside", "#1f2023");
+    d.prism("clearance", "Motor's screw holes", Op::Cut, Axis::Z, 0.0, low, &[[h, h], [-h, -h]].map(|p| circle(p, m.hole / 2.0)));
+    d.prism("tapped", "Frame's tapped holes", Op::Cut, Axis::Z, high, m.high, &[[-h, h], [h, -h]].map(|p| circle(p, m.thread.1 / 2.0)));
+    d.picture(vec![lower.points(), upper.points(), circle([0.0, 0.0], m.bore / 2.0).points(), circle([h, h], m.hole / 2.0).points(), circle([-h, -h], m.hole / 2.0).points(), circle([-h, h], m.thread.1 / 2.0).points(), circle([h, -h], m.thread.1 / 2.0).points()]);
+    Some(Part {
+        title: format!("NEMA {nema} stepper motor vibration damper"),
+        description: format!("Steel and rubber vibration damper for a NEMA {nema} stepper motor: {0} × {0} × {1} mm, {2} mm pilot hole, two {3} mm holes for the motor's screws and two {4} holes for the frame's, {5} mm apart", num(f.side), num(m.high), num(m.bore), num(m.hole), m.thread.0, num(f.holes)),
+        note: "Drawn by Junction. It goes between motor and frame: the plate on Z = 0 is screwed to the motor by one diagonal, the other plate to the frame by the other. The spacing of the holes and the pilot hole fit the motor; the thickness (6 to 8 mm), the thread of the frame's holes and the shape of the plates are typical, so check them against yours.".into(),
+        draw: d,
+    })
+}
+
 // ------------------------------------------------------------------ finding them
 
 /// Model numbers people type, and the body length behind them: StepperOnline's (the first letters and digits, up to
@@ -544,6 +696,40 @@ fn geared_find(q: &Query) -> Vec<Found> {
     out
 }
 
+/// What a motor is held by.
+const MOUNT: &[&str] = &["mount", "mounting", "bracket", "holder", "halterung", "motorhalterung"];
+const PLATE: &[&str] = &["plate", "motorplate"];
+const DAMPER: &[&str] = &["damper", "dampener", "vibration isolator", "anti-vibration mount"];
+/// The rails a plate is for.
+const RAIL: &[&str] = &["v-slot", "vslot", "openbuilds", "2020", "2040", "2060", "2080", "extrusion", "aluminium profile", "aluminum profile"];
+/// Things whose mounts these are not.
+const NOT_HELD: &[&str] = &["servo", "dc", "brushless", "bldc", "driver", "fan", "pulley", "coupler", "coupling", "bearing", "spindle", "router", "heatsink", "shaft", "28byj-48", "28byj48", "camera", "vesa", "gantry", "wheel", "nut", "cable"];
+
+/// The sizes of something a motor is held by that a query names, all of them when it only says it is for a stepper or a motor.
+fn held(q: &Query, nemas: impl Iterator<Item = &'static str>, named: u8, sized: u8) -> Vec<Found> {
+    if q.any(NOT_HELD) { return Vec::new(); }
+    let f = asked(q).0;
+    if f.is_none() && (q.after("nema").is_some() || !(q.any(STEPPER) || q.has("motor") || q.has("nema"))) { return Vec::new(); }
+    nemas.filter(|n| f.is_none_or(|f| f.nema == *n)).map(|n| found(if f.is_some() { sized } else { named }, &[n])).collect()
+}
+fn bracket_find(q: &Query) -> Vec<Found> {
+    if !q.any(MOUNT) || q.any(DAMPER) { return Vec::new(); }
+    // a plate, or a mount for a rail, is the other family first
+    let less = if q.any(PLATE) || q.any(RAIL) { 20 } else { 0 };
+    held(q, BRACKETS.iter().map(|b| b.nema), NAMED - less, EXACT - less)
+}
+fn plate_find(q: &Query) -> Vec<Found> {
+    if !(q.any(PLATE) || q.any(MOUNT)) || q.any(DAMPER) || q.any(&["l bracket", "angle bracket", "l-shaped", "l shape"]) { return Vec::new(); }
+    let less = if q.any(PLATE) || q.any(RAIL) { 0 } else { 20 };
+    held(q, PLATES.iter().map(|p| p.nema), NAMED - less, EXACT - less)
+}
+fn damper_find(q: &Query) -> Vec<Found> {
+    if !q.any(DAMPER) { return Vec::new(); }
+    // "vibration damper" may be another's too
+    if q.has("vibration damper") && q.words.iter().all(|w| ["anti", "vibration", "damper", "dampers", "rubber", "steel", "and", "a"].contains(&w.as_str())) { return DAMPERS.iter().map(|m| found(NAMED, &[m.nema])).collect(); }
+    held(q, DAMPERS.iter().map(|m| m.nema), NAMED, EXACT)
+}
+
 fn mm(values: impl Iterator<Item = f64>) -> Vec<f64> { values.collect() }
 fn sizes(nemas: &[&str]) -> Opt { Opt { label: "Size", values: nemas.iter().map(|n| (n.to_string(), format!("NEMA {n}"))).collect(), free: None } }
 
@@ -581,6 +767,24 @@ pub static FAMILIES: &[Family] = &[
         },
         find: geared_find, part: geared_part, samples: &[&["17", "5.18", "48"], &["17", "50.9", "34"], &["23", "15.3", "56"]],
     },
+    Family {
+        key: "nemamount", name: "Stepper motor L brackets", group: "Motors and actuators", kind: "Motor mounts", standard: "",
+        words: "nema 14 17 23 34 nema14 nema17 nema23 nema34 stepper motor mount mounting bracket l bracket angle bent steel holder slotted foot 35 42 57 86",
+        options: |_| vec![sizes(&["17", "23", "34", "14"])],
+        find: bracket_find, part: bracket_part, samples: &[&["14"], &["17"], &["34"]],
+    },
+    Family {
+        key: "nemaplate", name: "Motor plates for V-slot", group: "Motors and actuators", kind: "Motor mounts", standard: "",
+        words: "nema 17 23 nema17 nema23 stepper motor mount mounting plate flat v-slot vslot openbuilds aluminium extrusion 2020 2040 rail belt drive",
+        options: |_| vec![sizes(&["17", "23"])],
+        find: plate_find, part: plate_part, samples: &[&["17"], &["23"]],
+    },
+    Family {
+        key: "nemadamper", name: "Stepper motor dampers", group: "Motors and actuators", kind: "Motor mounts", standard: "",
+        words: "nema 17 23 nema17 nema23 stepper motor vibration damper dampener anti-vibration rubber steel noise isolator 3d printer",
+        options: |_| vec![sizes(&["17", "23"])],
+        find: damper_find, part: damper_part, samples: &[&["17"], &["23"]],
+    },
 ];
 
 #[cfg(test)]
@@ -613,6 +817,16 @@ mod tests {
         ] { assert_eq!(first(q), id, "{q}: {:?}", ids(q)); }
         assert!(ids("stepper motor").contains(&"byj48:5".to_string()), "{:?}", ids("stepper motor"));
         for q in ["spur gear", "dc gear motor", "geared dc motor", "planetary gear servo", "nema 34 planetary", "gearbox"] { assert!(ids(q).iter().all(|i| !i.starts_with("nema") && !i.starts_with("byj")), "{q}: {:?}", ids(q)); }
+    }
+
+    #[test]
+    fn mounts_are_found() {
+        for (q, id) in [
+            ("NEMA 17 mount", "nemamount:17"), ("nema17 bracket", "nemamount:17"), ("NEMA 23 L bracket", "nemamount:23"), ("nema 34 mounting bracket", "nemamount:34"), ("nema 14 stepper motor bracket", "nemamount:14"), ("stepper motor bracket", "nemamount:17"), ("stepper mount", "nemamount:17"), ("motor mount", "nemamount:17"), ("57 stepper motor bracket", "nemamount:23"),
+            ("NEMA 17 mounting plate", "nemaplate:17"), ("nema 23 plate v-slot", "nemaplate:23"), ("openbuilds motor mount plate", "nemaplate:17"), ("nema17 mount for 2020 extrusion", "nemaplate:17"), ("nema 23 motor plate", "nemaplate:23"), ("vslot nema 17 mount", "nemaplate:17"),
+            ("NEMA 17 damper", "nemadamper:17"), ("stepper damper", "nemadamper:17"), ("vibration damper nema 23", "nemadamper:23"), ("stepper motor vibration dampener", "nemadamper:17"), ("nema 17 vibration damper", "nemadamper:17"),
+        ] { assert_eq!(first(q), id, "{q}: {:?}", ids(q)); }
+        for q in ["servo bracket", "dc motor mount", "fan mount", "corner bracket", "mounting plate", "plate", "bracket", "NEMA 17", "stepper motor", "stepper driver mount", "nema 8 bracket", "bearing mount", "damper cylinder", "gas damper"] { assert!(ids(q).iter().all(|i| !["nemamount", "nemaplate", "nemadamper"].iter().any(|k| i.starts_with(k))), "{q}: {:?}", ids(q)); }
     }
 
     #[test]
