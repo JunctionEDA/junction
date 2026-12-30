@@ -16,6 +16,7 @@ function load(...p) {
   const m = { exports: {} }; new Function("module", "exports", "require", out.outputFiles[0].text)(m, m.exports, require); return m.exports;
 }
 const C = load("domains", "pcb", "library", "core.ts");
+const { ChooserSearch } = load("domains", "pcb", "library", "chooser-search.ts");
 const F = load("domains", "pcb", "library", "fpchoice.ts");
 const S = load("domains", "pcb", "library", "sources.ts");
 const P = load("domains", "pcb", "library", "preview.ts");
@@ -69,6 +70,40 @@ test("finding 26: a shown column's field value is searched at weight 4", () => {
 test("finding 1: the editor trees (libtree.ts) score with the same matcher", () => {
   assert.ok(T.treeScore({ name: "R_0603", lib: "Resistor_SMD", desc: "", keywords: "" }, "r_*").score > 0);
   assert.strictEqual(T.treeScore({ name: "LM358", lib: "Amplifier", desc: "", keywords: "" }, "lm358").exact, true);
+});
+test("empty chooser skips collapsed indexes, then sorts numerically on expansion without changing the library", () => {
+  const search = new ChooserSearch("symbol", "", ["Item"], "best");
+  const list = [row({ name: "R10" }), row({ name: "R2" })];
+  const collapsed = search.rank("lib", list, false);
+  assert.strictEqual(collapsed.hasItems, true);
+  assert.deepStrictEqual(collapsed.items, []);
+  assert.strictEqual(search.rank("lib", [], false).hasItems, false);
+  assert.deepStrictEqual(search.rank("lib", list, true).items.map(x => x.it.name), ["R2", "R10"]);
+  assert.deepStrictEqual(list.map(x => x.name), ["R10", "R2"]);
+});
+test("incoming vendors and libraries reuse existing matches, but a new query, column or index does not", () => {
+  const list = [row({ name: "LM358B" }), row({ name: "LM358", reference: "IC42" })];
+  const search = new ChooserSearch("symbol", "lm358", ["Item"], "best");
+  const result = search.rank("lib", list, false);
+  assert.ok(result.exact);
+  assert.deepStrictEqual(result.items.map(x => x.it.name), ["LM358", "LM358B"]);
+  const vendors = [row({ name: "TI dual op amp" }), row({ name: "A dual op amp" })];
+  assert.deepStrictEqual(search.rank("source", vendors, true).items.map(x => x.it), vendors);
+  assert.strictEqual(search.rank("lib", [row({})], false).hasItems, false);
+  assert.strictEqual(search.rank("lib", list, true), result);
+  assert.strictEqual(new ChooserSearch("symbol", "IC42", ["Item"], "best").rank("lib", list, false).hasItems, false);
+  assert.deepStrictEqual(new ChooserSearch("symbol", "IC42", ["Item", "Reference"], "best").rank("lib", list, false).items.map(x => x.it.name), ["LM358"]);
+});
+test("quick text filtering keeps every searchable field, wildcard, regex and relational score", () => {
+  const part = row({ name: "LM358", id: "Analog:LM358", library: "Analog", description: "Dual amplifier", keywords: "IC opamp",
+    footprint: "Package_SO:SOIC-8", value: "LM2904", reference: "IC42", datasheet: "https://example.org/data.pdf", units: 3 });
+  const fields = { Reference: part.reference, Datasheet: part.datasheet, Value: part.value };
+  const columns = Object.keys(fields);
+  for (const query of ["::LM358", "analog", "analog:lm358", "amplifier", "opamp", "SOIC-8", "LM2904", "IC42", "example", "units", "units>2", "dual lm*8", "/^lm[0-9]+$", "absent"]) {
+    const expected = C.searchMatch({ ...part, fields, columns }, query);
+    const actual = new ChooserSearch("symbol", query, columns, "best").rank("lib", [part], false);
+    assert.deepStrictEqual({ score: actual.best, exact: actual.exact }, expected, query);
+  }
 });
 test("finding 18: StrNumCmp, case ignored, digit runs as numbers", () => {
   const names = ["R10", "r2", "R1", "C1", "c10", "C2"];
@@ -172,7 +207,7 @@ test("findings 4-8, 20-23, 27-30: the chooser's tree behaviour", () => {
   assert.ok(/if \(next\) expanded\.clear\(\);/.test(chooser), "6: a new search collapses everything first");
   assert.ok(/const open = searching \? !expanded\.has\("-" \+ g\.key\) : expanded\.has\(g\.key\)/.test(chooser), "7: filtering alone opens nothing");
   assert.ok(/x\.score > 1 && \(!best \|\| \(x\.exact && !best\.exact\)/.test(chooser), "8: showResults' best match");
-  assert.ok(/else if \(searching && !scored\.length\) continue;/.test(chooser), "20: the -- groups stay, empty, without a search");
+  assert.ok(/else if \(searching && !matches\.hasItems\) continue;/.test(chooser), "20: the -- groups stay, empty, without a search");
   assert.ok(/\(inText \|\| fpChooser\) && input\.value/.test(chooser), "21: Escape clears the footprint search from anywhere");
   assert.ok(/case "ArrowRight": if \(inText\) \{ handled = false; break; \} if \(row && row\.expandable && !row\.expanded\) toggle\(row\); break;/.test(chooser), "22: Right only opens");
   assert.ok(/NumpadAdd/.test(chooser), "22: keypad + / -");
@@ -181,7 +216,9 @@ test("findings 4-8, 20-23, 27-30: the chooser's tree behaviour", () => {
   assert.ok(chooser.includes('title="Keep the symbol selected for subsequent clicks."') && chooser.includes('title="Sequentially place all units of the symbol."'), "28: tooltips");
   assert.ok(!/unitsBox\.disabled/.test(chooser), "28: Place all units is never greyed");
   assert.ok(/noteSearch\(\); userPicked = true;/.test(chooser), "29: a mouse pick records the search");
-  assert.ok(/setTimeout\(run, 200\)/.test(chooser), "30: the 200 ms debounce");
+  const localDelay = Number(/setTimeout\(run, (\d+)\)/.exec(chooser)?.[1]);
+  const vendorDelay = Number(/setTimeout\(searchSources, (\d+)\)/.exec(chooser)?.[1]);
+  assert.ok(localDelay > 0 && localDelay <= 100 && vendorDelay > localDelay, "30: local filtering has a shorter debounce than vendor lookups");
 });
 test("findings 3, 9-17, 24-26, 31, 33: the chooser's panes and options", () => {
   assert.ok(/fieldEdits\.Footprint = fpOverride/.test(chooser) && /fieldEdits: edits/.test(chooser), "3: the footprint override is a field edit");

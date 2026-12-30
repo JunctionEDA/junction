@@ -5,9 +5,11 @@
 // works in the editor and on the project manager page alike, styled from the page's
 // own colour variables.
 import { api, ApiError, type Library, type LibraryItem, type LibrarySummary, type Part, type PartInfo, type Vendor } from "./api";
-import { drawFootprint, drawSymbol } from "./preview";
-import { canPlace, placePart } from "./place";
+import { canPlace, drawFootprint, drawSymbol, missingDrawing } from "./preview";
+import type { DesktopParts } from "./desktop";
+import { quoteItems, summarize, type QuoteReply } from "./supply";
 import { assignChanges, collect, fullCsv, jlcCsv, priceAt, totals, type BomLine } from "./bom";
+import { findMatches, matchChanges, matchTarget, type MatchRow } from "./bom-match";
 import { fillLifecycles, lifecycleOf, partHealth, riskCounts, riskText } from "./lifecycle";
 import { alternateQuery, bomChecks, choiceText, parseChoices, rankAlternates, switchFields, CHOICES_FIELD, type BomCheck } from "./bom-checks";
 
@@ -15,7 +17,8 @@ const LIFE_HINT: Record<string, string> = { obsolete: "no longer made, pick anot
 import "../../../shared/components/kselect";   // <k-select>, the themed drop-down these use in place of <select>
 import { closeMark, kicadIcon } from "../../../shared/components/kicon-dom";
 import { popupMenu } from "../dialogs/dom";
-import { hiddenSources, showInSearchItems } from "../library/shown-sources";
+import { hiddenSources, hiddenSourcesNow, showInSearchItems } from "../library/shown-sources";
+import { defaultPartFilters, matchesPart, partFilterControl, selectedVendors } from "../library/part-filters";
 
 type Child = Node | string | null | undefined | false;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Record<string, unknown> | null, ...kids: (Child | Child[])[]): HTMLElementTagNameMap[K] {
@@ -65,6 +68,11 @@ const CSS = `
 .kp-table tr.kp-row.on td{background:var(--sel)}
 .kp-dim{color:var(--ink-2);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .kp-table tr.kp-nopart{cursor:default}
+.kp-match .kp-dim{white-space:normal;overflow-wrap:anywhere;max-width:390px}
+.kp-match .kp-dim.kp-fp{max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kp-match .kp-class{text-transform:capitalize}
+.kp-match k-select{max-width:350px}
+.kp-match .kp-bar>span{flex:1;color:var(--ink-2)}
 .kp-mono{font-family:var(--mono,ui-monospace,monospace)}
 .kp-num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .kp-desc{color:var(--ink-2);max-width:340px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
@@ -117,7 +125,7 @@ const money = (v: number, cur: string) => (cur && cur !== "USD" ? `${v.toFixed(v
 const stockText = (n: number | null) => (n === null || n === undefined ? "—" : n.toLocaleString("en-US"));
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e));
 
-interface Opts { ctx?: ToolCtx | null; tab?: Tab; query?: string }
+interface Opts { ctx?: ToolCtx | null; tab?: Tab; query?: string; desktop?: DesktopParts }
 
 /**
  * A small question over the dialog, in place of the browser's prompt / confirm: resolves with the
@@ -147,9 +155,15 @@ const refList = (refs: string[]) => (refs.length > 4 ? `${refs.slice(0, 3).join(
 class PartsDialog {
   private root: HTMLElement; private bodyEl: HTMLElement; private tabs: Record<string, HTMLButtonElement> = {};
   private ctx: ToolCtx | null; private tab: Tab;
+  private desktop?: DesktopParts;
+  private quotes?: QuoteReply;
+  private quoting = false;
   private vendors: Vendor[] = []; private libs: LibrarySummary[] = [];
   // search
-  private q = ""; private vendor = "all"; private results: PartInfo[] | null = null; private searchErrors: { vendor: string; message: string }[] = []; private searching = false; private searchSeq = 0;
+  private filters = defaultPartFilters();
+  private request?: AbortController;
+  private review?: AbortController;
+  private q = ""; private results: PartInfo[] | null = null; private searchErrors: { vendor: string; message: string }[] = []; private searching = false;
   // the parts this person placed lately (web and desktop), listed until a search runs
   private recent: PartInfo[] | null = null;
   // the part shown in the side pane
@@ -162,6 +176,7 @@ class PartsDialog {
   private showChecks = true; private alts: { line: BomLine; rows: (PartInfo & { why: string; unit: number | null })[] | null; err: string; busy: string } | null = null;
   // an open drop-down list takes the first Escape
   private onKey = (ev: KeyboardEvent) => {
+    if (ev.key === "Escape" && document.querySelector(".kd-pop")) return;
     if (ev.key === "Escape" && !ev.defaultPrevented && !document.querySelector(".kp-ask") && !(ev.target as HTMLElement | null)?.closest?.("[data-popup-open]")) { ev.stopPropagation(); this.close(); return; }
     // The dialog is modal: a key pressed while the focus is still on the page behind it (the menu that opened the
     // dialog gave it back to the editor) must not run an editor hotkey.  It goes to the dialog's first field instead.
@@ -177,12 +192,13 @@ class PartsDialog {
   }
 
   constructor(opts: Opts) {
+    this.desktop = opts.desktop;
     this.ctx = opts.ctx || null; this.tab = opts.tab || "search"; this.q = opts.query || "";
     if (!document.getElementById("kp-style")) document.head.append(h("style", { id: "kp-style" }, CSS));
     const tab = (id: Tab, label: string) => (this.tabs[id] = h("button", { class: "kp-tab", type: "button", "data-tab": id, onclick: () => this.setTab(id) }, label));
     this.bodyEl = h("div", { class: "kp-body" });
     const box = h("div", { class: "kp", role: "dialog", "aria-label": "Vendor Parts", tabindex: "-1", style: "outline:none" },
-      h("div", { class: "kp-head" }, h("span", { class: "kp-title" }, "Vendor Parts"), tab("search", "Search"), tab("libraries", "My Libraries"), this.ctx && this.ctx.doc ? tab("bom", "BOM") : null,
+      h("div", { class: "kp-head" }, h("span", { class: "kp-title" }, "Vendor Parts"), tab("search", "Search"), tab("libraries", "My Libraries"), this.ctx?.doc || this.desktop ? tab("bom", "BOM") : null,
         h("button", { class: "kp-x", type: "button", title: "Close (Esc)", "aria-label": "Close", onclick: () => this.close() }, closeMark())),
       this.bodyEl);
     // keep the editor's hotkeys and tools out of the dialog
@@ -204,23 +220,38 @@ class PartsDialog {
     void this.load();
   }
 
-  close() { document.removeEventListener("keydown", this.onKey, true); this.root.remove(); if (current === this) current = null; }
+  close() {
+    this.request?.abort(); this.review?.abort(); this.bom = null; ++this.partSeq;
+    document.removeEventListener("keydown", this.onKey, true);
+    this.root.remove(); if (current === this) current = null;
+    void this.desktop?.call("close");
+  }
 
   private projectId(): string | null {
+    if (this.desktop) return this.desktop.projectId || null;
     const p = this.ctx && (this.ctx.project as { id?: string } | null);
     if (p && p.id) return p.id;
     const m = /^\/p\/([0-9a-f-]{36})/.exec(location.pathname); return m ? m[1] : null;
   }
 
   private async load() {
+    if (this.desktop && this.tab === "bom") void this.loadBom(this.desktop.lines);
+    if (this.desktop && !this.desktop.signedIn) {
+      this.toast("Sign in from the File menu to look up vendor parts.");
+      return;
+    }
     try {
-      const [vendors, libs] = await Promise.all([api.vendors(), api.libraries(this.projectId())]);
+      const [vendors, libs] = await Promise.all([api.vendors(), api.libraries(this.projectId()), hiddenSources()]);
+      if (!this.root.isConnected) return;
       this.vendors = vendors; this.libs = libs; this.render();
       if (this.q && this.tab === "search") void this.search();
       else void this.loadRecent();
       if (this.tab === "libraries" && !this.lib && this.libs.length) void this.openLibrary(this.libs[0].id);
-      if (this.tab === "bom") void this.loadBom();
-    } catch (e) { this.bodyEl.replaceChildren(h("div", { class: "kp-empty", style: "flex:1" }, h("b", null, errText(e)), e instanceof ApiError && e.status === 401 ? h("p", null, h("a", { class: "kp-btn primary", href: `/signin?next=${encodeURIComponent(location.pathname)}` }, "Sign in")) : null)); }
+      if (!this.desktop && this.tab === "bom") void this.loadBom();
+    } catch (e) {
+      if (this.desktop) { this.toast(errText(e)); return; }
+      this.bodyEl.replaceChildren(h("div", { class: "kp-empty", style: "flex:1" }, h("b", null, errText(e)), e instanceof ApiError && e.status === 401 ? h("p", null, h("a", { class: "kp-btn primary", href: `/signin?next=${encodeURIComponent(location.pathname)}` }, "Sign in")) : null));
+    }
   }
 
   private async loadRecent() {
@@ -233,9 +264,27 @@ class PartsDialog {
     void this.loadRecent();
   }
 
-  private recentRows() { return (this.recent || []).map((r) => ({ key: r.vendor + "\n" + r.vendor_id, vendor: r.vendor, vendor_name: r.vendor_name, vendor_id: r.vendor_id, mpn: r.mpn, manufacturer: r.manufacturer, description: r.description, package: r.package, stock: r.stock, prices: r.prices || [], assembly: r.assembly })); }
+  private visibleRecent(): PartInfo[] {
+    const hidden = hiddenSourcesNow();
+    return (this.recent || []).filter((r) => !hidden?.has(r.vendor) && this.vendors.some((v) => v.id === r.vendor && v.configured) && matchesPart(this.filters, r));
+  }
+
+  private filtersChanged() {
+    if (this.tab !== "search") return;
+    this.request?.abort();
+    ++this.partSeq;
+    this.sel = null; this.part = null; this.partErr = ""; this.partLoading = false;
+    if (this.q.trim().length >= 2) void this.search();
+    else {
+      this.results = null; this.searchErrors = []; this.searching = false; this.render();
+      if (!this.recent) void this.loadRecent();
+    }
+    this.bodyEl.querySelector<HTMLInputElement>("#kp-q")?.focus();
+  }
 
   private setTab(t: Tab) {
+    ++this.partSeq; this.partLoading = false;
+    this.review?.abort(); this.review = undefined;
     this.tab = t; this.sel = null; this.part = null; this.partErr = "";
     if (t === "libraries" && !this.lib && this.libs.length) void this.openLibrary(this.libs[0].id);
     if (t !== "search") this.assign = null;
@@ -245,6 +294,7 @@ class PartsDialog {
 
   // ------------------------------------------------------------ render
   private render() {
+    if (this.review) return; // keep the review intact while the BOM finishes fetching stock
     for (const [id, b] of Object.entries(this.tabs)) b.classList.toggle("on", id === this.tab);
     const main = this.tab === "search" ? this.renderSearch() : this.tab === "bom" ? this.renderBom() : this.renderLibrary();
     const kids: Node[] = [];
@@ -252,7 +302,11 @@ class PartsDialog {
     kids.push(main, this.renderSide());
     // the search box keeps its focus and caret across a re-render
     const active = document.activeElement as HTMLInputElement | null; const keep = active && (active.id === "kp-q" || active.id === "kp-boards") ? [active.selectionStart, active.selectionEnd] : null;
+    const old = this.bodyEl.querySelector("#kp-bom")?.parentElement;
+    const top = old?.scrollTop, left = old?.scrollLeft;
     this.bodyEl.replaceChildren(...kids);
+    const list = this.bodyEl.querySelector("#kp-bom")?.parentElement;
+    if (list && old) { list.scrollTop = top!; list.scrollLeft = left!; }
     if (keep) { const q = this.bodyEl.querySelector<HTMLInputElement>("#" + active!.id); if (q) { q.focus(); try { q.setSelectionRange(keep[0], keep[1]); } catch { /* a number input has no caret to restore */ } } }
     this.paint();
   }
@@ -282,28 +336,29 @@ class PartsDialog {
 
   private renderSearch(): HTMLElement {
     const input = h("input", { type: "text", id: "kp-q", placeholder: "Part number, value or keywords — e.g. STM32F103C8T6, 10k 0603, C8734", value: this.q, style: "flex:1", spellcheck: "false", autocomplete: "off",
-      oninput: (ev: Event) => { this.q = (ev.target as HTMLInputElement).value; if (!this.q.trim() && this.results && !this.searching) { this.results = null; this.searchErrors = []; this.render(); } },
+      oninput: (ev: Event) => { this.q = (ev.target as HTMLInputElement).value; if (!this.q.trim() && (this.results || this.searchErrors.length)) this.filtersChanged(); },
       onkeydown: (ev: KeyboardEvent) => { if (ev.key === "Enter") void this.search(); else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); this.step(ev.key === "ArrowDown" ? 1 : -1); } } });
-    const sel = h("k-select", { id: "kp-vendor", title: "Where to search", onchange: (ev: Event) => { this.vendor = (ev.target as HTMLSelectElement).value; if (this.q.trim().length >= 2) void this.search(); } },
-      h("option", { value: "all" }, "All vendors"),
-      ...this.vendors.map((v) => h("option", { value: v.id, disabled: !v.configured }, v.configured ? v.name : `${v.name} — not available`)));
-    sel.value = this.vendor;
-    // which sources part search asks ("All vendors" here, the choosers' Vendors group and KiCad libraries, desktop too)
-    const show = h("button", { class: "kp-btn", type: "button", id: "kp-show", title: "Choose which vendors and libraries part search shows",
+    const sel = partFilterControl(this.filters, { configured: this.vendors.filter((v) => v.configured).map((v) => v.id),
+      hidden: hiddenSourcesNow() ?? undefined, onChange: () => this.filtersChanged() });
+    sel.id = "kp-vendor"; sel.classList.remove("sm"); sel.disabled = !this.vendors.length;
+    const show = h("button", { class: "kp-btn", type: "button", id: "kp-show", title: "Set the sources shown in web, desktop and MCP searches",
       onclick: (ev: MouseEvent) => { const b = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-        void hiddenSources().then((hide) => popupMenu(b.left, b.bottom + 2, showInSearchItems(hide, (msg) => { this.searchErrors = [{ vendor: "", message: msg }]; this.render(); }, undefined,
-          () => { if (this.tab === "search" && this.q.trim().length >= 2 && this.vendor === "all") void this.search(); }))); } }, "Show in Search…");
+        void hiddenSources().then((hide) => {
+          const menu = popupMenu(b.left, b.bottom + 2, showInSearchItems(hide, (msg) => { this.searchErrors = [{ vendor: "", message: msg }]; this.render(); }, undefined, () => this.filtersChanged()));
+          menu.style.zIndex = "221";
+        }); } }, "Show in Search…");
     const bar = h("div", { class: "kp-bar" }, input, sel, show, h("button", { class: "kp-btn primary", type: "button", id: "kp-go", onclick: () => void this.search() }, "Search"));
     const notes: Node[] = this.searchErrors.map((e) => h("div", { class: "kp-note err" }, e.message));
+    const recent = this.visibleRecent();
     let list: HTMLElement;
     if (this.searching) list = h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Searching…");
-    else if (!this.results && this.recent && this.recent.length) list = h("div", { id: "kp-recent" },
+    else if (!this.results && recent.length) list = h("div", { id: "kp-recent" },
       h("div", { class: "kp-recent-head" }, h("b", null, "Recently used"), h("span", { style: "color:var(--ink-2)" }, " — the parts you placed lately, here or in the desktop app"),
-        h("button", { class: "kp-btn sm", type: "button", id: "kp-recent-clear", style: "margin-left:auto", title: "Forget every part in this list", onclick: () => void this.forgetRecent() }, "Clear")),
-      this.partsTable(this.recentRows(), null));
+        recent.length === this.recent?.length ? h("button", { class: "kp-btn sm", type: "button", id: "kp-recent-clear", style: "margin-left:auto", title: "Forget every part in this list", onclick: () => void this.forgetRecent() }, "Clear") : null),
+      this.partsTable(recent.map((r) => ({ ...r, key: r.vendor + "\n" + r.vendor_id, prices: r.prices || [] })), null));
     else if (!this.results) list = h("div", { class: "kp-empty" }, h("b", null, "Find a part by number, value or description."), h("p", null, "LCSC parts come with a symbol, a footprint and a 3D model. Mouser and DigiKey parts use the drawings of the matching LCSC listing."));
     else if (!this.results.length) list = h("div", { class: "kp-empty" }, this.searchErrors.length ? "No results." : h("b", null, `Nothing found for “${this.q.trim()}”.`));
-    else list = this.partsTable(this.results.map((r) => ({ key: r.vendor + "\n" + r.vendor_id, vendor: r.vendor, vendor_name: r.vendor_name, vendor_id: r.vendor_id, mpn: r.mpn, manufacturer: r.manufacturer, description: r.description, package: r.package, stock: r.stock, prices: r.prices, assembly: r.assembly })), null);
+    else list = this.partsTable(this.results.map((r) => ({ ...r, key: r.vendor + "\n" + r.vendor_id })), null);
     return h("div", { class: "kp-main" }, bar, ...notes, h("div", { class: "kp-list", id: "kp-results" }, list));
   }
 
@@ -323,13 +378,13 @@ class PartsDialog {
           h("td", null, r.package),
           h("td", { class: "kp-num", title: `In stock at ${r.vendor_name}` }, stockText(r.stock)),
           h("td", { class: "kp-num", title: p ? `${r.vendor_name} price for ${p.qty.toLocaleString("en-US")} or more` : `${r.vendor_name} lists no price` }, p ? money(p.price, p.currency) : "—"),
-          h("td", null, this.vendorBadge(r.vendor, r.vendor_name), " ", h("span", { class: "kp-mono" }, r.vendor_id), r.assembly === "basic" || r.assembly === "preferred" ? h("div", null, h("span", { class: `kp-badge ${r.assembly}`, title: "JLCPCB assembly class" }, r.assembly === "basic" ? "Basic" : "Preferred")) : null),
+          h("td", null, this.vendorBadge(r.vendor, r.vendor_name), " ", h("span", { class: "kp-mono" }, r.vendor_id), r.assembly ? h("div", null, h("span", { class: `kp-badge ${r.assembly}`, title: "JLCPCB assembly class" }, r.assembly[0].toUpperCase() + r.assembly.slice(1))) : null),
           lib ? h("td", null, lib.can_edit && r.item ? h("button", { class: "kp-btn sm", type: "button", title: "Remove from this library", onclick: (ev: Event) => { ev.stopPropagation(); void this.removeItem(r.item!); } }, "Remove") : null) : null);
       })));
   }
 
   private step(d: number) {
-    const rows = this.tab === "search" ? (this.results || this.recent || []).map((r) => [r.vendor, r.vendor_id]) : this.lib ? this.lib.items.map((i) => [i.vendor, i.vendor_id]) : [];
+    const rows = this.tab === "search" ? (this.results || this.visibleRecent()).map((r) => [r.vendor, r.vendor_id]) : this.lib ? this.lib.items.map((i) => [i.vendor, i.vendor_id]) : [];
     if (!rows.length) return;
     const i = this.sel ? rows.findIndex((r) => r[0] === this.sel!.vendor && r[1] === this.sel!.id) : -1;
     const n = Math.max(0, Math.min(rows.length - 1, i + d));
@@ -381,12 +436,12 @@ class PartsDialog {
             h("a", { href: "#", onclick: (ev: Event) => { ev.preventDefault(); void this.relink(); } }, "Use the drawings of an LCSC part…")]),
       facts);
 
-    const why = canPlace(this.ctx, p);
-    const kind = this.ctx && this.ctx.doc ? (this.ctx.isSch ? "Place Symbol" : "Place Footprint") : "Place";
+    const why = this.desktop ? missingDrawing(this.desktop.isSch, p) : canPlace(this.ctx, p);
+    const kind = this.desktop || this.ctx?.doc ? ((this.desktop || this.ctx)?.isSch ? "Place Symbol" : "Place Footprint") : "Place";
     const editable = this.libs.filter((l) => l.can_edit);
     const addSel = h("k-select", { id: "kp-add", title: "Save this part to one of your libraries", onchange: (ev: Event) => { const v = (ev.target as HTMLSelectElement).value; (ev.target as HTMLSelectElement).value = ""; if (v) void this.addTo(v); } },
       h("option", { value: "" }, "Add to library…"), ...editable.map((l) => h("option", { value: l.id }, l.name)), h("option", { value: "+" }, "New library…"));
-    const canAssign = this.assign && this.ctx && this.ctx.doc && !this.ctx.viewOnly;
+    const canAssign = this.assign && (this.desktop || (this.ctx?.doc && !this.ctx.viewOnly));
     const actions = h("div", { class: "kp-actions" },
       canAssign ? h("button", { class: "kp-btn primary", type: "button", id: "kp-assign", title: "Write this part's vendor number, MPN and manufacturer onto " + this.assign!.refs.join(", "), onclick: () => this.assignPart() }, `Assign to ${refList(this.assign!.refs)}`) : null,
       h("button", { class: "kp-btn" + (canAssign ? "" : " primary"), type: "button", id: "kp-place", disabled: !!why, title: why || "Put this part on the cursor", onclick: () => void this.place() }, kind),
@@ -402,15 +457,32 @@ class PartsDialog {
   // ------------------------------------------------------------ search and part
   private async search() {
     const q = this.q.trim();
+    this.request?.abort();
+    this.searching = false;
     if (q.length < 2) { this.searchErrors = [{ vendor: "", message: "Type at least two characters to search." }]; this.results = null; this.render(); return; }
+    if (!this.vendors.length) return; // load() runs the search once it knows which vendors are available
+    const hidden = hiddenSourcesNow() ?? new Set<string>();
+    const available = this.vendors.filter((v) => v.configured && !hidden.has(v.id));
+    const vendors = selectedVendors(this.filters, hidden, q).filter((id) => available.some((v) => v.id === id));
+    if (!vendors.length) {
+      this.results = []; this.searchErrors = [{ vendor: "", message: available.length ? "Choose a vendor in Filters." : "Enable a configured vendor in Show in Search." }];
+      this.render(); return;
+    }
     // the results of the old text go at once: they no longer match what was asked
-    const seq = ++this.searchSeq; this.searching = true; this.searchErrors = []; this.results = []; this.render();
-    try {
-      const r = await api.search(q, this.vendor, { drawn: true }); if (seq !== this.searchSeq) return;
-      this.results = r.results; this.searchErrors = r.errors.filter((e) => e.code !== "vendor_not_configured" || this.vendor !== "all");
-      this.searching = false; this.render();
-      if (r.results.length === 1) void this.select(r.results[0].vendor, r.results[0].vendor_id);
-    } catch (e) { if (seq !== this.searchSeq) return; this.searching = false; this.results = []; this.searchErrors = [{ vendor: "", message: errText(e) }]; this.render(); }
+    this.request = new AbortController();
+    const { signal } = this.request;
+    this.searching = true; this.searchErrors = []; this.results = []; this.render();
+    // Keep the server's combined search when possible. For a subset, only ask those vendors.
+    const requests = vendors.length === available.length ? ["all"] : vendors;
+    const replies = await Promise.all(requests.map(async (vendor) => {
+      try { return await api.search(q, vendor, { drawn: true, chooser: true, assembly: this.filters.assembly, signal }); }
+      catch (e) { return { results: [], errors: [{ vendor, message: errText(e) }] }; }
+    }));
+    if (signal.aborted) return;
+    this.results = replies.flatMap((r) => r.results).filter((p) => vendors.includes(p.vendor) && matchesPart(this.filters, p));
+    this.searchErrors = replies.flatMap((r) => r.errors);
+    this.searching = false; this.render();
+    if (this.tab === "search" && this.results.length === 1) void this.select(this.results[0].vendor, this.results[0].vendor_id);
   }
 
   private async select(vendor: string, id: string, lib?: string, refresh = false) {
@@ -420,7 +492,7 @@ class PartsDialog {
     this.partErr = ""; this.partLoading = true; this.render();
     try {
       const p = await api.part(vendor, id, { lib, refresh }); if (seq !== this.partSeq) return;
-      this.part = p; this.partLoading = false; this.render();
+      this.displayPart(p);
     } catch (e) { if (seq !== this.partSeq) return; this.partLoading = false; this.partErr = errText(e); this.render(); }
   }
 
@@ -429,19 +501,45 @@ class PartsDialog {
     const cur = p.cad && p.cad.source.vendor === "lcsc" ? p.cad.source.vendor_id : "";
     const v = await ask({ title: "Symbol and footprint", text: `LCSC part number whose symbol and footprint to use for ${p.mpn || p.vendor_id}. Leave it empty to look it up again by manufacturer part number.`, input: cur, placeholder: "C8734", ok: "Use" });
     if (v === null) return;
-    try { this.part = await api.linkCad(p.vendor, p.vendor_id, v.trim() || null, this.sel ? this.sel.lib : undefined); this.partErr = ""; } catch (e) { this.partErr = errText(e); }
+    try {
+      const linked = await api.linkCad(p.vendor, p.vendor_id, v.trim() || null, this.sel ? this.sel.lib : undefined);
+      if (this.part === p) this.displayPart(linked);
+    } catch (e) { if (this.part === p) { this.partErr = errText(e); this.render(); } }
+  }
+
+  private displayPart(p: Part) {
+    this.part = p; this.partLoading = false; this.partErr = "";
+    if (this.desktop && p.photo) {
+      const path = p.photo;
+      p.photo = null;
+      void this.desktop.call<string>("photo", { path }).then(src => {
+        if (this.part === p && src) { p.photo = src; this.render(); }
+      }).catch(() => { /* not every part has a photo */ });
+    }
     this.render();
   }
 
   private async place() {
     const p = this.part; const ctx = this.ctx;
-    if (!p || !ctx || canPlace(ctx, p)) return;
+    if (this.desktop && p) {
+      try { await this.desktop.call("place", { part: { vendor: p.vendor, vendor_id: p.vendor_id } }); }
+      catch (e) { this.toast(errText(e)); }
+      return;
+    }
+    if (!p || !ctx || !placePart || canPlace(ctx, p)) return;
     this.close();
     try { if (await placePart(freshCtx(ctx), p)) void api.remember(p.vendor, p.vendor_id).catch(() => undefined); } catch (e) { ctx.toast("Placing failed: " + errText(e), 4000); }
   }
 
   // ------------------------------------------------------------ bill of materials
-  private async loadBom() {
+  private async loadBom(initial?: BomLine[]) {
+    if (this.desktop) {
+      try {
+        const lines = initial || await this.desktop.call<BomLine[]>("bom");
+        if (this.tab === "bom" && this.root.isConnected) await this.priceLines(lines);
+      } catch (e) { this.toast(errText(e)); }
+      return;
+    }
     const ctx = this.ctx; if (!ctx || !ctx.doc) { this.bom = []; return; }
     this.bom = null; this.render();
     // a schematic is several sheets: read the others as they are stored, so the BOM covers the design
@@ -454,16 +552,32 @@ class PartsDialog {
       if (this.tab !== "bom" || this.ctx !== ctx) return;
     }
     this.bomSheets = others.length + 1;
-    const lines = collect(ctx.K, ctx.doc, ctx.isSch, others); this.bom = lines;
+    await this.priceLines(collect(ctx.K, ctx.doc, ctx.isSch, others));
+  }
+
+  private async priceLines(lines: BomLine[]) {
+    this.bom = lines; this.quotes = undefined;
+    if (this.desktop && !this.desktop.signedIn) { this.render(); return; }
     const todo = lines.filter((l) => l.vendor); for (const l of todo) l.loading = true;
     this.render();
     let next = 0;
+    let redraw = 0;
     const worker = async () => {
       for (;;) {
-        const l = todo[next++]; if (!l) return;
+        const l = todo[next++]; if (!l || this.bom !== lines) return;
         try { l.part = await api.part(l.vendor!, l.vendorId); } catch (e) { l.err = errText(e); }
         l.loading = false;
-        if (this.bom === lines && this.tab === "bom") this.render();
+        if (this.bom === lines && this.tab === "bom") {
+          if (this.desktop && !this.sel && l.part && l === todo[0]) {
+            this.sel = { vendor: l.vendor!, id: l.vendorId }; this.displayPart({ ...l.part });
+          } else if (!redraw) {
+            // Price replies often arrive together. Rebuild the table at most once per frame.
+            redraw = requestAnimationFrame(() => {
+              redraw = 0;
+              if (this.bom === lines && this.tab === "bom") this.render();
+            });
+          }
+        }
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
@@ -471,6 +585,7 @@ class PartsDialog {
   }
 
   private download(name: string, text: string) {
+    if (this.desktop) { void this.desktop.call("save", { name, text }).catch(e => this.toast(errText(e))); return; }
     const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv" })), download: name });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
@@ -493,13 +608,18 @@ class PartsDialog {
 
   /** Make an alternate the line's part (keep = false), or add it to the line's Part Choices (keep = true). */
   private async useAlternate(l: BomLine, p: PartInfo, keep: boolean) {
-    const ctx = this.ctx; if (!ctx || !ctx.doc || !this.alts) return;
+    const ctx = this.ctx; if (!this.alts) return;
     this.alts.busy = p.vendor + ":" + p.vendor_id; this.render();
     try {
       const next = { vendor: p.vendor, id: p.vendor_id, mpn: p.mpn };
       let fields: Record<string, string>;
       if (keep) fields = { [CHOICES_FIELD]: [l.choices || "", choiceText(next)].filter(Boolean).join("; ") };
       else { const full = await api.part(p.vendor, p.vendor_id); fields = switchFields(l, full.fields, next); }
+      if (this.desktop) {
+        await this.desktop.call("assign", { batch: [{ ids: l.ids, fields }], label: keep ? "Add part choice" : "Use alternate part" });
+        this.alts = null; this.setTab("bom"); return;
+      }
+      if (!ctx?.doc) return;
       const changes = assignChanges(ctx.K, ctx.doc, l.ids, fields);
       if (!changes.length) { this.toast("Those parts are no longer in the document."); return; }
       ctx.commit(changes, keep ? "add part choice" : "use alternate part"); ctx.requestRender();
@@ -516,7 +636,11 @@ class PartsDialog {
       checks.length ? `Checks: ${n("error")} error${n("error") === 1 ? "" : "s"}, ${n("warning")} warning${n("warning") === 1 ? "" : "s"}${n("info") ? `, ${n("info")} note${n("info") === 1 ? "" : "s"}` : ""}` : "Checks: nothing to fix");
     const col = (sev: string) => sev === "error" ? "var(--err)" : sev === "warning" ? "var(--warn,#b7791f)" : "var(--teal)";
     const list = this.showChecks && checks.length ? h("div", { id: "kp-bom-checks", style: "max-height:120px;overflow:auto;padding:4px 12px;border-bottom:1px solid var(--line)" },
-      checks.map((c) => h("div", { "data-check": c.code, style: "display:flex;gap:8px;padding:2px 0;cursor:pointer", onclick: () => { const ids = lines.filter((l) => c.keys.includes(l.key)).flatMap((l) => l.ids); if (this.ctx) { this.ctx.setHighlight(new Set(ids)); this.ctx.requestRender(); } } },
+      checks.map((c) => h("div", { "data-check": c.code, style: "display:flex;gap:8px;padding:2px 0;cursor:pointer", onclick: () => {
+        const ids = lines.filter(l => c.keys.includes(l.key)).flatMap(l => l.ids);
+        if (this.desktop) void this.desktop.call("show", { ids }).catch(e => this.toast(errText(e)));
+        if (this.ctx) { this.ctx.setHighlight(new Set(ids)); this.ctx.requestRender(); }
+      } },
         h("span", { style: `color:${col(c.severity)};font:500 var(--fs-2xs) var(--mono);min-width:5.5em;text-transform:uppercase` }, c.severity), h("span", null, c.text),
         c.alternate && c.keys.length === 1 ? h("button", { class: "kp-btn sm", type: "button", style: "margin-left:auto", onclick: (ev: Event) => { ev.stopPropagation(); const l = lines.find((x) => x.key === c.keys[0]); if (l) void this.alternatesFor(l); } }, "Alternates…") : null))) : null;
     return h("div", null, h("div", { style: "padding:4px 12px" }, head), list);
@@ -543,8 +667,16 @@ class PartsDialog {
         h("span", { style: "flex:1" }), h("button", { class: "kp-btn sm", type: "button", onclick: () => { this.alts = null; this.render(); } }, "Close")), body);
   }
 
-  private assignPart() {
-    const ctx = this.ctx, p = this.part, a = this.assign; if (!ctx || !ctx.doc || !p || !a) return;
+  private async assignPart() {
+    const ctx = this.ctx, p = this.part, a = this.assign; if (!p || !a) return;
+    if (this.desktop) {
+      try {
+        await this.desktop.call("assign", { batch: [{ ids: a.ids, fields: p.fields }], label: "Assign part" });
+        this.setTab("bom");
+      } catch (e) { this.toast(errText(e)); }
+      return;
+    }
+    if (!ctx?.doc) return;
     const changes = assignChanges(ctx.K, ctx.doc, a.ids, p.fields);
     if (!changes.length) { this.toast("Those parts are no longer in the document."); return; }
     ctx.commit(changes, "assign part"); ctx.requestRender();
@@ -552,21 +684,135 @@ class PartsDialog {
     this.assign = null; this.setTab("bom");
   }
 
+  private async matchBom() {
+    const ctx = this.ctx && freshCtx(this.ctx);
+    if (!this.desktop && (!ctx?.doc || ctx.viewOnly || ctx.docId !== this.ctx?.docId)) return;
+    const doc = ctx?.doc;
+    // Recollect locally. A group in the project BOM can include other sheets that we cannot edit.
+    const lines = ctx && doc ? collect(ctx.K, doc, ctx.isSch) : this.bom || [];
+    const rows: MatchRow[] = lines.filter(l => !l.vendor && l.ids.length).map(line => ({
+      line, target: matchTarget(line), candidates: [], selected: 0, checked: false,
+      note: "Check name, value and footprint manually", original: new Map(doc ? line.ids.map(id => [id, doc.items.get(id)!.node]) : []),
+    }));
+    this.review = new AbortController();
+    const { signal } = this.review;
+    const count = rows.filter(r => r.target).length;
+    const status = h("span", { role: "status" });
+    let done = 0;
+    const progress = () => { status.textContent = `Searching LCSC… ${done++} of ${count} lines`; };
+    const panel = h("div", { class: "kp-main kp-match" },
+      h("div", { class: "kp-bar" }, h("b", null, "Auto Match LCSC"), status,
+        h("button", { class: "kp-btn", type: "button", id: "kp-match-cancel", onclick: () => this.setTab("bom") }, "Cancel")));
+    this.bodyEl.replaceChildren(panel);
+    progress();
+    await findMatches(rows, this.boards, async q => {
+      const r = await api.search(q, "lcsc", { signal, assembly: this.filters.assembly });
+      if (!r.results.length && r.errors.length) throw new Error(r.errors[0].message);
+      return r.results;
+    }, signal, progress);
+    if (signal.aborted) return;
+    const matched = rows.filter(r => r.candidates.length);
+    const scope = this.desktop?.what || (ctx?.isSch ? "this sheet" : "this board");
+    status.textContent = `${matched.length} of ${rows.length} unassigned lines matched on ${scope} · ${this.boards} board${this.boards === 1 ? "" : "s"}`;
+    const error = h("div", { role: "alert", style: "color:var(--err)" });
+    const apply = h("button", { type: "button", class: "kp-btn primary", id: "kp-match-apply", onclick: async () => {
+      try {
+        if (this.desktop) {
+          const batch = matched.filter(r => r.checked).map(({ line, selected, candidates }) => {
+            const p = candidates[selected];
+            const fields: Record<string, string> = { LCSC: p.vendor_id };
+            if (!line.mpn && p.mpn) fields.MPN = p.mpn;
+            if (!line.manufacturer && p.manufacturer) fields.Manufacturer = p.manufacturer;
+            return { ids: line.ids, fields };
+          });
+          apply.disabled = true;
+          await this.desktop.call("assign", { batch, label: "Auto Match LCSC" });
+          if (!signal.aborted) this.setTab("bom");
+          return;
+        }
+        if (!ctx || !doc) return;
+        const active = freshCtx(ctx);
+        if (active.viewOnly || active.docId !== ctx.docId || active.doc !== doc) throw new Error("Reopen the BOM on the original document to match parts.");
+        const changes = matchChanges(active.K, doc, matched);
+        if (!changes.length) return;
+        active.commit(changes, "Auto Match LCSC"); active.requestRender();
+        this.setTab("bom");
+      } catch (e) { error.textContent = errText(e); apply.disabled = false; }
+    } });
+    const all = h("input", { type: "checkbox", "aria-label": "Select all matches", disabled: !matched.length });
+    const boxes: HTMLInputElement[] = [];
+    const update = () => {
+      const n = matched.filter(r => r.checked).length;
+      all.checked = !!n && n === matched.length;
+      all.indeterminate = !!n && n < matched.length;
+      apply.disabled = !n;
+      apply.textContent = `Apply ${n} match${n === 1 ? "" : "es"}`;
+    };
+    all.onchange = () => { matched.forEach((r, i) => { r.checked = boxes[i].checked = all.checked; }); update(); };
+    const body = h("tbody");
+    const table = h("table", { class: "kp-table", id: "kp-matches" }, h("thead", null,
+      h("tr", null, h("th", null, all), ...["References", "Name / value", "LCSC part", "Assembly", "Stock", "Each"].map(s => h("th", null, s)))), body);
+    for (const row of [...matched, ...rows.filter(r => !r.candidates.length)]) {
+      const { line, candidates } = row;
+      const refs = line.refs.join(", ");
+      const tr = h("tr", null, h("td"), h("td", { title: refs }, refList(line.refs)),
+        h("td", null, [line.name, line.value].filter((s, i, a) => s && s !== "~" && a.indexOf(s) === i).join(" · "), h("div", { class: "kp-dim kp-fp", title: line.footprint }, line.footprint.split(":").pop()!)));
+      body.append(tr);
+      if (!candidates.length) { tr.append(h("td", { class: "kp-dim", colspan: 4 }, row.note)); continue; }
+      const box = h("input", { type: "checkbox", checked: true, "aria-label": "Assign " + refs });
+      boxes.push(box); tr.cells[0].append(box);
+      box.onchange = () => { row.checked = box.checked; update(); };
+      const info = h("div", { class: "kp-dim" }), assembly = h("td", { class: "kp-class" }), stock = h("td"), price = h("td");
+      const describe = () => {
+        const p = candidates[row.selected], unit = priceAt(p.prices, line.refs.length * this.boards);
+        info.textContent = [p.manufacturer, p.description].filter(Boolean).join(" · ");
+        assembly.textContent = p.assembly || "Unknown";
+        stock.textContent = stockText(p.stock!);
+        price.textContent = unit ? money(unit.price, unit.currency) : "";
+      };
+      const name = (p: PartInfo) => [p.vendor_id, p.mpn].filter(Boolean).join(" · ");
+      const picker = candidates.length === 1 ? name(candidates[0]) : h("k-select", { "aria-label": "Part for " + refs,
+        onchange: (e: Event) => { row.selected = Number((e.target as HTMLSelectElement).value); describe(); } },
+        candidates.map((p, i) => h("option", { value: i }, name(p))));
+      tr.append(h("td", null, picker, info), assembly, stock, price);
+      describe();
+    }
+    update();
+    panel.append(h("div", { class: "kp-list" }, table), h("div", { class: "kp-bar" },
+      h("span", null, "Check ratings, tolerance and pinout before applying. Existing assignments stay unchanged.", error), apply));
+  }
+
+  private async quoteBom(lines: BomLine[]) {
+    this.quoting = true; this.render();
+    try {
+      const reply = await api.quote(quoteItems(lines), { refresh: true });
+      if (this.bom === lines) this.quotes = reply;
+    } catch (e) { this.toast(errText(e)); }
+    finally { this.quoting = false; this.render(); }
+  }
+
   private renderBom(): HTMLElement {
     const ctx = this.ctx; const lines = this.bom || []; const t = totals(lines, this.boards);
+    const assigned = lines.filter(l => l.vendor && l.vendorId).length;
     const risk = riskText(riskCounts(lines.map((l) => ({ part: l.part, need: l.refs.length * this.boards }))));
-    const what = ctx && ctx.isSch ? (this.bomSheets > 1 ? `${this.bomSheets} sheets` : "this sheet") : "this board";
-    const stem = ((ctx && (ctx.project as { name?: string } | null)?.name) || "bom").replace(/[^\w.-]+/g, "_");
-    const bar = h("div", { class: "kp-bar" },
+    const what = this.desktop?.what || (ctx && ctx.isSch ? (this.bomSheets > 1 ? `${this.bomSheets} sheets` : "this sheet") : "this board");
+    const stem = (this.desktop?.projectName || (ctx && (ctx.project as { name?: string } | null)?.name) || "bom").replace(/[^\w.-]+/g, "_");
+    const quote = this.quotes && summarize(lines.map(l => ({ key: l.key, need: l.refs.length * this.boards, alternates: parseChoices(l.choices).length, chosen: !!(l.vendor || l.mpn) })), this.quotes.lines);
+    const bar = h("div", { class: "kp-bar kp-bom-toolbar" },
       h("label", { style: "display:flex;align-items:center;gap:6px" }, "Boards", h("input", { type: "number", id: "kp-boards", min: "1", max: "100000", value: String(this.boards), style: "width:76px",
         oninput: (ev: Event) => { const n = Math.floor(+(ev.target as HTMLInputElement).value); if (n >= 1 && n !== this.boards) { this.boards = Math.min(n, 100000); this.render(); } } })),
       h("span", { id: "kp-bom-sum", style: "flex:1;color:var(--ink-2)" }, lines.length
-        ? `${t.parts} parts in ${t.lines} lines on ${what} · ${t.matched} with a vendor part${t.matched ? ` · ${money(t.cost, t.currency)} for ${this.boards === 1 ? "one board" : this.boards + " boards"}` : ""}${risk ? ` · ${risk}` : ""}` : ""),
+        ? `${t.parts} parts in ${t.lines} lines on ${what} · ${assigned} with a vendor part${t.matched ? ` · ${money(t.cost, t.currency)} for ${this.boards === 1 ? "one board" : this.boards + " boards"}` : ""}${risk ? ` · ${risk}` : ""}` : ""),
+      this.desktop ? h("button", { class: "kp-btn sm", disabled: !this.desktop.signedIn || !lines.length || lines.some(l => l.loading), onclick: () => void this.loadBom() }, "Get Prices") : null,
+      this.desktop ? h("button", { class: "kp-btn sm", disabled: this.quoting || !this.desktop.signedIn || !lines.length, onclick: () => void this.quoteBom(lines) }, this.quoting ? "Quoting…" : "Live Quote") : null,
+      h("button", { class: "kp-btn", type: "button", id: "kp-bom-match", disabled: (this.desktop ? !this.desktop.signedIn : !ctx || ctx.viewOnly) || !lines.some(l => !l.vendor && l.ids.length),
+        title: "Find parts by name or value and footprint on the open sheet or board and review before applying", onclick: () => void this.matchBom() }, "Auto Match LCSC"),
       h("button", { class: "kp-btn", type: "button", id: "kp-bom-jlc", disabled: !lines.length, title: "Comment, Designator, Footprint, LCSC Part #: the file JLCPCB's assembly order asks for", onclick: () => this.download(`${stem}-jlcpcb-bom.csv`, jlcCsv(lines)) }, "JLCPCB BOM"),
       h("button", { class: "kp-btn", type: "button", id: "kp-bom-csv", disabled: !lines.length, title: "Every line with stock and prices, for a spreadsheet", onclick: () => this.download(`${stem}-bom.csv`, fullCsv(lines, this.boards)) }, "Full BOM"));
     const table = h("table", { class: "kp-table", id: "kp-bom" }, h("thead", null, h("tr", null, h("th", null, "References"), h("th", { class: "kp-num" }, "Qty"), h("th", null, "Value"), h("th", null, "Part"), h("th", null, "Status"), h("th", { class: "kp-num" }, "Stock"), h("th", { class: "kp-num" }, "Each"), h("th", { class: "kp-num" }, "Total"))));
     const body = h("tbody"); table.append(body);
-    for (const l of lines) {
+    for (const [index, l] of lines.entries()) {
+      const offer = quote?.lines[index];
       const need = l.refs.length * this.boards; const p = l.part; const pr = p ? priceAt(p.prices, need) : null;
       const on = !!(this.sel && l.vendor === this.sel.vendor && l.vendorId === this.sel.id);
       const part: Child[] = l.vendor
@@ -574,7 +820,12 @@ class PartsDialog {
             l.ids.length ? h("button", { class: "kp-btn sm kp-alt", type: "button", style: "margin-left:6px", title: "Parts in the same package to use instead, cheapest in stock first", onclick: (ev: Event) => { ev.stopPropagation(); void this.alternatesFor(l); } }, "Alternates…") : null,
             l.choices ? h("div", { class: "kp-dim", title: CHOICES_FIELD }, `+${parseChoices(l.choices).length} choice${parseChoices(l.choices).length === 1 ? "" : "s"}`) : null)]
         : !l.ids.length ? [h("span", { class: "kp-dim", title: "Open that sheet to give these parts a vendor part" }, "on " + l.elsewhere.join(", "))] : [h("button", { class: "kp-btn sm kp-find", type: "button", title: "Search the vendors for this part and write the choice onto " + l.refs.join(", "), onclick: (ev: Event) => { ev.stopPropagation(); this.findFor(l); } }, "Find a part…"), l.mpn ? h("span", { class: "kp-dim", style: "margin-left:6px" }, l.mpn) : null];
-      body.append(h("tr", { class: "kp-row" + (on ? " on" : "") + (l.vendor ? "" : " kp-nopart"), "data-key": l.key, "data-vendor": l.vendor || "", "data-id": l.vendorId, onclick: () => { if (l.vendor) void this.select(l.vendor, l.vendorId); } },
+      if (offer) part.push(h("div", { class: "kp-dim", title: offer.risk?.factors.map(f => f.text).join("\n") },
+        offer.best ? `${offer.best.offer.vendor_name} · ${money(offer.best.total || 0, offer.best.currency)} · ${offer.risk?.level || "unknown"} risk` : "No quote"));
+      body.append(h("tr", { class: "kp-row" + (on ? " on" : "") + (l.vendor ? "" : " kp-nopart"), "data-key": l.key, "data-vendor": l.vendor || "", "data-id": l.vendorId, onclick: () => {
+        if (this.desktop) void this.desktop.call("show", { ids: l.ids }).catch(e => this.toast(errText(e)));
+        if (l.vendor) void this.select(l.vendor, l.vendorId);
+      } },
         h("td", { title: l.refs.join(", ") }, refList(l.refs)), h("td", { class: "kp-num" }, String(need)),
         h("td", null, h("div", null, l.value), h("div", { class: "kp-dim", title: l.footprint }, l.footprint.includes(":") ? l.footprint.slice(l.footprint.indexOf(":") + 1) : l.footprint)),
         h("td", null, ...part),
@@ -584,7 +835,9 @@ class PartsDialog {
         h("td", { class: "kp-num", title: p && pr ? `${p.vendor_name} price for ${pr.qty.toLocaleString("en-US")} or more` : "" }, pr ? money(pr.price, pr.currency) : ""), h("td", { class: "kp-num" }, pr ? money(pr.price * need, pr.currency) : "")));
     }
     const empty = !lines.length ? h("div", { class: "kp-empty" }, h("b", null, `No parts on ${what}.`), h("p", null, "Symbols marked “exclude from BOM” or “do not populate”, and power symbols, are left out.")) : null;
-    return h("div", { class: "kp-main" }, bar, this.renderChecks(lines), this.bom === null ? h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Reading the design…") : null,
+    return h("div", { class: "kp-main" }, bar,
+      quote ? h("div", { class: "kp-note" }, `Live quote · ${quote.priced} lines priced · ${money(quote.best_total_usd, "USD")} · ${quote.risk.high + quote.risk.critical} high or critical risk`) : null,
+      this.renderChecks(lines), this.bom === null ? h("div", { class: "kp-empty" }, h("span", { class: "kp-spin" }), "Reading the design…") : null,
       this.bom === null ? null : h("div", { class: "kp-list" }, empty || table), this.renderAlternates());
   }
 
@@ -614,7 +867,7 @@ class PartsDialog {
     this.render();
   }
 
-  private toast(msg: string) { if (this.ctx) this.ctx.toast(msg, 2500); else { this.libNote = msg; } }
+  private toast(msg: string) { if (this.desktop) this.desktop.toast(msg); else if (this.ctx) this.ctx.toast(msg, 2500); else { this.libNote = msg; } }
 
   private async removeItem(item: LibraryItem) {
     if (!this.lib) return;
@@ -656,7 +909,10 @@ let current: PartsDialog | null = null;
 let ctxSource: (() => ToolCtx | null) | null = null;
 function freshCtx(fallback: ToolCtx): ToolCtx { const c = ctxSource ? ctxSource() : null; return c && c.doc ? c : fallback; }
 
-export function setCtxSource(fn: () => ToolCtx | null) { ctxSource = fn; }
+// Desktop places with the native editor. Keep the browser editor and its preferences out of the embedded page.
+type Place = typeof import("./place").placePart;
+let placePart: Place | undefined;
+export function setEditor(fn: () => ToolCtx | null, place: Place) { ctxSource = fn; placePart = place; }
 export function openParts(opts: Opts = {}): void { if (current) current.close(); current = new PartsDialog({ ...opts, ctx: opts.ctx || (ctxSource ? ctxSource() : null) }); }
 export function closeParts(): void { if (current) current.close(); }
 export function isOpen(): boolean { return !!current; }

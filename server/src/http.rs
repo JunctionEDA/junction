@@ -568,6 +568,7 @@ pub async fn list_projects(
         .map(|p| {
             json!({
                 "github": linked.get(&p.id),
+                "projectFiles": p.project_files,
                 "projectId": p.id, "name": p.name,
                 "description": p.description,
                 "ownerId": p.owner_id, "ownerLogin": p.owner_login,

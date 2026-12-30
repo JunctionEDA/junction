@@ -317,8 +317,27 @@ static bool jsonBool( const nlohmann::json& aObject, const char* aKey )
 }
 
 
+// Several rows can share an id. Keep the actual project name and id intact for project-wide
+// actions (share, rename, delete); the suffix and row key are only for display and selection.
+static wxString rowKey( const nlohmann::json& aRow )
+{
+    wxString id = jsonStr( aRow, "projectId" );
+    wxString file = jsonStr( aRow, "_projectFile" );
+    return file.empty() ? id : id + wxS( "/" ) + file;
+}
+
+
+static wxString rowName( const nlohmann::json& aRow )
+{
+    wxString name = jsonStr( aRow, "name" );
+    wxString label = jsonStr( aRow, "_boardLabel" );
+    return label.empty() ? name : name + wxS( "/" ) + label;
+}
+
+
 /// The .kicad_pro in aDir that is linked to the online project aProjectId, or empty.
-static wxString linkedProFile( const wxString& aDir, const wxString& aProjectId )
+static wxString linkedProFile( const wxString& aDir, const wxString& aProjectId,
+                                const wxString& aFile, const std::vector<wxString>& aFiles )
 {
     if( !wxFileName::DirExists( aDir ) )
         return wxEmptyString;
@@ -333,9 +352,12 @@ static wxString linkedProFile( const wxString& aDir, const wxString& aProjectId 
         wxString   linkedServer;
 
         if( COLLAB_PROJECT::ReadLocalLink( pro.GetPath(), pro.GetName(), linkedServer )
-            == aProjectId )
+            == aProjectId && linkedServer == COLLAB_SESSION::ServerUrl() )
         {
-            return proFile;
+            wxString copy = COLLAB_PROJECT::BoardCopy( proFile, aFile, aFiles );
+
+            if( !copy.empty() )
+                return copy;
         }
     }
 
@@ -405,6 +427,7 @@ static bool dirIsProLessCopy( const wxString& aDir, const wxString& aDirName,
     wxString linkedServer;
 
     return wxFileName::DirExists( aDir )
+           && !wxFileName( aDir, aDirName, wxS( "kicad_pro" ) ).FileExists()
            && COLLAB_PROJECT::ReadLocalLink( aDir, aDirName, linkedServer ) == aProjectId;
 }
 
@@ -418,7 +441,8 @@ static bool dirIsProLessCopy( const wxString& aDir, const wxString& aDirName,
  * directly inside aParentDir.  Empty if no name is free.
  */
 static wxString pickTargetDir( const wxString& aParentDir, const wxString& aDirName,
-                               const wxString& aProjectId, wxString& aExistingPro )
+                               const wxString& aProjectId, wxString& aExistingPro,
+                               const wxString& aFile, const std::vector<wxString>& aFiles )
 {
     aExistingPro.clear();
 
@@ -444,7 +468,7 @@ static wxString pickTargetDir( const wxString& aParentDir, const wxString& aDirN
         if( !wxFileName::DirExists( path ) )
             return path;
 
-        aExistingPro = linkedProFile( path, aProjectId );
+        aExistingPro = linkedProFile( path, aProjectId, aFile, aFiles );
 
         if( !aExistingPro.IsEmpty() || dirIsEmpty( path )
             || dirIsProLessCopy( path, aDirName, aProjectId ) )
@@ -1119,6 +1143,25 @@ void ONLINE_PROJECTS_PANE::openLocalCopy( const wxString& aProFile )
 }
 
 
+bool ONLINE_PROJECTS_PANE::isCurrentBoard( const nlohmann::json& aRow ) const
+{
+    if( m_showTrash || m_cardProjectId.empty() || jsonStr( aRow, "projectId" ) != m_cardProjectId )
+        return false;
+
+    wxString file = jsonStr( aRow, "_projectFile" );
+
+    if( file.empty() )
+        return true;
+
+    auto it = m_localCopies.find( rowKey( aRow ) );
+
+    if( it != m_localCopies.end() )
+        return it->second == m_cardProjectFile;
+
+    return !m_cardBoard.empty() && m_cardBoard == file;
+}
+
+
 const nlohmann::json* ONLINE_PROJECTS_PANE::currentProjectRow() const
 {
     if( m_cardProjectId.IsEmpty() || m_showTrash )
@@ -1126,7 +1169,7 @@ const nlohmann::json* ONLINE_PROJECTS_PANE::currentProjectRow() const
 
     for( const nlohmann::json& project : m_allProjects )
     {
-        if( jsonStr( project, "projectId" ) == m_cardProjectId )
+        if( isCurrentBoard( project ) )
             return &project;
     }
 
@@ -1158,6 +1201,8 @@ void ONLINE_PROJECTS_PANE::updateProjectCard( bool aReadLink )
         m_cardProjectId = COLLAB_PROJECT::ReadLocalLink( project.GetProjectPath(),
                                                          project.GetProjectName(), server );
         m_cardProjectFile = project.GetProjectFullName();
+        m_cardBoard = COLLAB_PROJECT::RemotePath( project.GetProjectPath(), project.GetProjectName(),
+                                                   wxFileName( m_cardProjectFile ).GetFullName() );
     }
 
     wxString projectId = m_cardProjectId;
@@ -1179,7 +1224,7 @@ void ONLINE_PROJECTS_PANE::updateProjectCard( bool aReadLink )
     {
         const nlohmann::json* row = currentProjectRow();
 
-        wxString onlineName = row ? jsonStr( *row, "name" ) : wxString();
+        wxString onlineName = row ? rowName( *row ) : wxString();
         wxString live;
 
         if( COLLAB_SESSION::Exists() )
@@ -1776,13 +1821,37 @@ void ONLINE_PROJECTS_PANE::populate( const nlohmann::json& aMe, bool aMeOk,
             if( projectId.IsEmpty() )
                 continue;
 
-            m_allProjects.push_back( project );
+            auto     files = COLLAB_PROJECT::ProjectFiles( project );
+            wxString recorded = COLLAB_PROJECT::FindLocalCopy( projectId );
 
-            // Looked up once per listing rather than per keystroke in the filter.
-            wxString localCopy = COLLAB_PROJECT::FindLocalCopy( projectId );
+            // A trashed project is restored or purged as a whole. Projects with zero or one
+            // KiCad project file keep their existing name and actions.
+            if( m_showTrash || files.empty() )
+            {
+                m_allProjects.push_back( project );
 
-            if( !localCopy.IsEmpty() )
-                m_localCopies[ projectId ] = localCopy;
+                if( !recorded.empty() )
+                    m_localCopies[projectId] = recorded;
+
+                continue;
+            }
+
+            for( const wxString& file : files )
+            {
+                nlohmann::json row = project;
+                row["_projectFile"] = file.ToStdString( wxConvUTF8 );
+
+                if( files.size() > 1 )
+                    row["_boardLabel"] = COLLAB_PROJECT::BoardLabel( file, files ).ToStdString( wxConvUTF8 );
+
+                // Do the filesystem lookup once per listing, never on search keystrokes.
+                wxString copy = COLLAB_PROJECT::BoardCopy( recorded, file, files );
+
+                if( !copy.empty() )
+                    m_localCopies[rowKey( row )] = copy;
+
+                m_allProjects.push_back( std::move( row ) );
+            }
         }
     }
 
@@ -1805,6 +1874,8 @@ void ONLINE_PROJECTS_PANE::populate( const nlohmann::json& aMe, bool aMeOk,
 void ONLINE_PROJECTS_PANE::applyFilter( const wxString& aSelectProjectId )
 {
     wxString keepId = aSelectProjectId.IsEmpty() ? selectedProjectId() : aSelectProjectId;
+    const nlohmann::json* selected = selectedProject();
+    wxString keepKey = selected ? rowKey( *selected ) : wxString();
     int      previousRow = m_list->GetSelectedRow();
     wxString needle = m_search->GetValue();
 
@@ -1821,12 +1892,12 @@ void ONLINE_PROJECTS_PANE::applyFilter( const wxString& aSelectProjectId )
     for( const nlohmann::json& project : m_allProjects )
     {
         wxString projectId = jsonStr( project, "projectId" );
-        wxString name = jsonStr( project, "name" );
+        wxString name = rowName( project );
         wxString owner = jsonStr( project, "ownerLogin" );
         wxString description = jsonStr( project, "description" );
         wxString edited = jsonStr( project, m_showTrash ? "deletedAt" : "updatedAt" );
         bool     starred = jsonBool( project, "starred" );
-        bool     localCopy = m_localCopies.count( projectId ) > 0;
+        bool     localCopy = m_localCopies.count( rowKey( project ) ) > 0;
 
         if( !needle.IsEmpty() && !name.Lower().Contains( needle )
             && !owner.Lower().Contains( needle ) && !description.Lower().Contains( needle ) )
@@ -1855,7 +1926,7 @@ void ONLINE_PROJECTS_PANE::applyFilter( const wxString& aSelectProjectId )
 
         // Where the project is on this computer: the one open here, a copy that opens
         // without a download, or nothing yet.
-        if( !m_showTrash && projectId == m_cardProjectId && !m_cardProjectId.IsEmpty() )
+        if( isCurrentBoard( project ) )
             row.push_back( wxVariant( _( "Open now" ) ) );
         else
             row.push_back( wxVariant( localCopy ? _( "Downloaded" ) : wxString() ) );
@@ -1881,8 +1952,11 @@ void ONLINE_PROJECTS_PANE::applyFilter( const wxString& aSelectProjectId )
         key.owner = owner;
         key.edited = edited;
 
-        if( !keepId.IsEmpty() && projectId == keepId )
+        if( !keepId.IsEmpty() && projectId == keepId
+            && ( selectRow == wxNOT_FOUND || rowKey( project ) == keepKey ) )
+        {
             selectRow = (int) m_projects.size();
+        }
 
         rows.push_back( row );
         keys.push_back( key );
@@ -2326,13 +2400,49 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
 
     // Opened before?  Reuse the recorded copy without asking for a directory
     // or downloading anything; local edits replay from the journal on join.
-    wxString recorded = COLLAB_PROJECT::FindLocalCopy( projectId );
+    auto     files = COLLAB_PROJECT::ProjectFiles( aProject );
+    wxString file = jsonStr( aProject, "_projectFile" );
+
+    // A project-level share link carries the full document list rather than a listing row.
+    if( file.empty() && !files.empty() )
+        file = files.front();
+
+    wxString recorded = COLLAB_PROJECT::BoardCopy( COLLAB_PROJECT::FindLocalCopy( projectId ),
+                                                   file, files );
+    auto reuse =
+            [&]( const wxString& aCopy )
+            {
+                if( !COLLAB_PROJECT::LinkBoard( aCopy, server, projectId, file, files ) )
+                {
+                    wxMessageBox( wxString::Format( _( "Could not link '%s' to this project. "
+                                                       "Use Open In Folder to download a separate copy." ),
+                                                    aCopy ),
+                                  _( "Open Online Project" ), wxOK | wxICON_ERROR, this );
+                    return;
+                }
+
+                // Upgrade the other files of an old, single-link download too. No files
+                // or sync bases are overwritten, and a different project's link is kept.
+                for( const wxString& sibling : files )
+                {
+                    if( sibling == file )
+                        continue;
+
+                    wxString copy = COLLAB_PROJECT::BoardCopy( aCopy, sibling, files );
+
+                    if( !copy.empty() )
+                        COLLAB_PROJECT::LinkBoard( copy, server, projectId, sibling, files );
+                }
+
+                COLLAB_PROJECT::RecordLocalCopy( projectId, aCopy );
+                openLocalCopy( aCopy );
+            };
 
     if( !recorded.IsEmpty() )
     {
         if( !aChooseFolder )
         {
-            openLocalCopy( recorded );
+            reuse( recorded );
             return;
         }
 
@@ -2346,7 +2456,7 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
 
         if( answer == wxNO )
         {
-            openLocalCopy( recorded );
+            reuse( recorded );
             return;
         }
 
@@ -2407,7 +2517,7 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
         // when that folder is free or already is this project's copy.
         if( !chosenDir.GetDirs().IsEmpty() && chosenDir.GetDirs().Last() == dirName )
         {
-            existingPro = linkedProFile( chosen, projectId );
+            existingPro = linkedProFile( chosen, projectId, file, files );
 
             if( !existingPro.IsEmpty() || dirIsEmpty( chosen )
                 || dirIsProLessCopy( chosen, dirName, projectId ) )
@@ -2429,7 +2539,7 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
     // Never download over a folder that holds something else: an unrelated
     // "<name>" is left alone and the copy goes to "<name> (2)" beside it.
     if( targetDir.IsEmpty() )
-        targetDir = pickTargetDir( parentDir, dirName, projectId, existingPro );
+        targetDir = pickTargetDir( parentDir, dirName, projectId, existingPro, file, files );
 
     // Nothing is ever written anywhere but into one folder directly inside the folder
     // meant to hold it, whatever the project is called online.
@@ -2445,8 +2555,7 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
     // keep local edits (they replay from the journal when the session reconnects).
     if( !existingPro.IsEmpty() )
     {
-        COLLAB_PROJECT::RecordLocalCopy( projectId, existingPro );
-        openLocalCopy( existingPro );
+        reuse( existingPro );
         return;
     }
 
@@ -2474,12 +2583,13 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
     std::string projectIdStd = projectId.ToStdString( wxConvUTF8 );
     std::string dirNameStd = dirName.ToStdString( wxConvUTF8 );
     std::string targetDirStd = targetDir.ToStdString( wxConvUTF8 );
+    std::string fileStd = file.ToStdString( wxConvUTF8 );
 
     // No quitting while the copy is written: see CanClose().
     m_downloading = true;
 
     runAsync( wxString::Format( _( "Downloading '%s' to %s..." ), name, targetDir ),
-            [projectIdStd, dirNameStd, targetDirStd, proFileOut, errorOut](
+            [projectIdStd, dirNameStd, targetDirStd, fileStd, proFileOut, errorOut](
                     const wxString& aServer, const wxString& aToken, COLLAB_REST::ERROR_INFO& )
             {
                 wxString proFile;
@@ -2489,7 +2599,8 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
                                                               wxString::FromUTF8( projectIdStd ),
                                                               wxString::FromUTF8( dirNameStd ),
                                                               wxString::FromUTF8( targetDirStd ),
-                                                              proFile, error );
+                                                              proFile, error,
+                                                              wxString::FromUTF8( fileStd ) );
 
                 *proFileOut = proFile.ToStdString( wxConvUTF8 );
                 *errorOut = error.ToStdString( wxConvUTF8 );
@@ -2528,6 +2639,7 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
 
                 COLLAB_PROJECT::RecordLocalCopy( wxString::FromUTF8( projectIdStd ), proFile );
                 openLocalCopy( proFile );
+                refresh();  // The other boards are now downloaded too.
             } );
 }
 

@@ -20,7 +20,9 @@ Junction can put real, buyable parts straight into your design.
 - a 3D model when the vendor has one;
 - fields for the manufacturer, MPN and distributor part numbers.
 
-Vendor parts also show up while you search in KiCad's own **Place Symbols** and **Place Footprints** choosers, in the browser and the desktop app. They are listed in a **Vendors (LCSC, Mouser, DigiKey, Farnell)** group above your libraries (named for the vendors you keep, see below), which says "Searching…" while the vendors answer and how many parts they found. Pick a vendor part like any other row: its symbol and footprint are shown, and the part is kept in the project's vendor library when you place it.
+Vendor parts also show up while you search in **Place Symbols** and **Place Footprints**. In the browser, press **A** in the schematic and start typing. Library results stay in place as the vendors answer. Use **Vendor results** at the bottom to jump to their group. Pick a row to preview its symbol and footprint. Placing it keeps the part in the project's vendor library.
+
+In the browser chooser or **Vendor Parts**, click **Filters** to choose suppliers for this search. For only DigiKey and LCSC, clear **KiCad libraries** in the chooser, clear **All vendors**, check **DigiKey** and **LCSC**, then click **Apply**. The **Basic**, **Preferred** and **Extended** checkboxes affect only LCSC. **Reset** restores the sources enabled in your settings.
 
 Each row in the chooser carries a colored tag that says where the part comes from: **LCSC** (blue, also JLCPCB), **Mouser** (navy), **DigiKey** (red) or **Farnell** (orange). Parts from KiCad's own libraries are tagged **KiCad**, parts from the project's libraries **Project**, and parts from a database library **Database**. The desktop app shows the same tags.
 
@@ -62,6 +64,12 @@ LCSC works out of the box. DigiKey, Mouser and Farnell are available on junction
 
 The **BOM** tab lists every part on the schematic or board with its vendor match, stock and price at your quantity. From there you can assign a vendor part to existing symbols and export a JLCPCB-ready BOM. **Live pricing** compares every distributor and scores each part's supply risk (see [Live BOM pricing and supply risk](/docs/design/bom-pricing)), and **ERP / PLM…** exports or pushes the BOM to your business systems (see [BOM to ERP and PLM](/docs/fab/erp-plm-export)).
 
+### Match unassigned lines to LCSC
+
+In **Vendor Parts → BOM**, set the number of boards and click **Auto Match LCSC**. Junction looks for in-stock chip resistors, capacitors and inductors by value and footprint. It compares equivalent values such as 100 nF and 0.1 µF and prefers Basic parts. For a specific manufacturer part number it requires the same code and package. It looks for an ordering code in the MPN, part name, symbol name or value. If the part also specifies a passive value, the listing must agree with it.
+
+Review the suggestions, check the voltage, power, tolerance and pinout, and clear any rows you want to leave alone. Use the part selector to change a suggestion. **Apply** writes the checked assignments to the open sheet or board in one undo step. Other sheets and parts that already have a supplier stay unchanged.
+
 ### Lifecycle and stock warnings
 
 The **Status** column flags parts that are obsolete, not recommended for new designs (NRND) or short of stock. **View → Show Part Lifecycle Warnings** puts a "!" badge on those symbols in the schematic.
@@ -72,12 +80,13 @@ Add second sources in a symbol's **Part Choices** field. BOM checks then tell yo
 
 ## In the desktop app
 
-Both desktop editors have **Tools → Part Libraries...** and **Tools → Bill of Materials with Vendor Prices...**, native dialogs that use the same account and server as the browser.
+In either desktop editor, **Tools → Bill of Materials with Vendor Prices...** opens the **BOM** tab of Vendor Parts. **Tools → Part Libraries...** opens **My Libraries** in the same window. Pick a part to see its photo, symbol, footprint, price breaks and stock when available.
 
-- **Part Libraries...** lists your libraries and the project's, with each library's parts. **New...**, **Rename...**, **Delete**, **Share with Project**, **Refresh All** and **Export for KiCad...** (a zip with the symbol library, the footprints and the 3D models) do what the browser's buttons do. **Add Part...** searches the vendors and saves a part, **Edit Note...** keeps a note with it, and **Place** (or a double click) puts the part on the cursor: its footprint on the board, or its symbol on the sheet, with the vendor fields filled in.
-- **Bill of Materials with Vendor Prices...** lists every part of the board (or of every sheet) as order lines, asks each line's vendor for stock, price breaks and lifecycle, and runs the same BOM checks. **Alternates...** offers parts in the same package, cheapest in stock first, and writes the one you pick onto the line's parts (the old part stays in **Part Choices**), **Find a Part...** gives a line without a vendor part one, **Live Quote** prices every line at every distributor with its supply risk, and **JLCPCB BOM...** and **Full BOM...** save the two CSV files.
+- **Search** lets you choose a vendor and filter LCSC parts by assembly class. Use **Place Symbol** in a schematic or **Place Footprint** on a board.
+- **My Libraries** lets you keep, share and export parts for a project.
+- **BOM** includes the sheet or board checks, **Find a part**, **Alternates**, **Auto Match LCSC**, **Get Prices**, **Live Quote** and both CSV exports. Review the proposed matches before applying them. Check voltage, tolerance, power rating and any other requirements that the value and footprint alone cannot specify.
 
-The lines, prices, checks and risk scores come from one C++ core shared with the browser's engine, compared with the browser's on thousands of BOMs, so both apps show the same numbers.
+The BOM is available offline. Sign in to look up vendor data or use online libraries. On systems without a supported embedded browser, the desktop editors use their separate native dialogs.
 
 ## From the AI
 

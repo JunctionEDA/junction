@@ -447,6 +447,8 @@ function regexFinder(p: string): Finder | null {
 }
 /** EDA_PATTERN_MATCH_WILDCARD: '?' one character, '*' any run, the rest literal; unanchored. */
 function wildcardFinder(p: string): Finder | null {
+  // Without wildcards this is identical to the substring finder. Skip a RegExp per candidate.
+  if (!p.includes("*") && !p.includes("?")) return null;
   let src = "";
   for (const c of p) src += c === "?" ? "." : c === "*" ? ".*" : ".*+?^${}()|[]/\\".includes(c) ? "\\" + c : c;
   let re: RegExp; try { re = new RegExp(src); } catch { return null; }
@@ -528,7 +530,7 @@ export function libSearchTerms(row: SearchRow): SearchTerm[] {
     out.push({ text: `units=${row.units || 1}`, score: 1 });
     if (row.footprint) out.push({ text: row.footprint, score: 1 });
   }
-  if (row.fields && row.columns) for (const [name, value] of Object.entries(row.fields)) if (row.columns.includes(name)) out.push({ text: value, score: 4 });
+  if (row.fields && row.columns) for (const name of Object.keys(row.fields)) if (row.columns.includes(name)) out.push({ text: row.fields[name], score: 4 });
   return out;
 }
 /** The item's score and exact-match flag for a filter text (or its compiled matchers); score 0 filters it out. */

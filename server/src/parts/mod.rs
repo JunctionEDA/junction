@@ -693,6 +693,37 @@ pub struct SearchQuery {
     /// names a vendor, so a request from it counts as one too.
     #[serde(default)]
     chooser: Option<String>,
+    /// Comma-separated JLCPCB classes. Omitting this includes parts without a known class.
+    #[serde(default)]
+    assembly: Option<String>,
+}
+
+fn assembly_classes(value: Option<&str>) -> AppResult<Vec<&str>> {
+    let Some(value) = value else { return Ok(Vec::new()) };
+    let classes: Vec<_> = value.split(',').collect();
+    if classes.iter().any(|c| !matches!(*c, "basic" | "preferred" | "extended")) {
+        return Err(AppError::BadRequest("Choose basic, preferred or extended for LCSC assembly.".into()));
+    }
+    Ok(classes)
+}
+
+// Filter the larger LCSC page before limiting results or asking EasyEDA for drawings.
+// A different distributor's listing may have LCSC drawings but has no JLCPCB class.
+fn filter_assembly(results: &mut Vec<PartInfo>, classes: &[&str], limit: usize) {
+    if classes.is_empty() {
+        return;
+    }
+    let mut kept = 0;
+    results.retain(|part| {
+        if part.vendor != "lcsc" {
+            return true;
+        }
+        if kept >= limit || !classes.contains(&part.assembly.as_str()) {
+            return false;
+        }
+        kept += 1;
+        true
+    });
 }
 
 /// GET /api/parts/search?q=&vendor=lcsc|mouser|digikey|all
@@ -705,6 +736,7 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, hea
         return Err(AppError::BadRequest("That search is too long.".into()));
     }
     let limit = q.limit.unwrap_or(25).clamp(1, 50);
+    let assembly = assembly_classes(q.assembly.as_deref())?;
     let keys = keys_for(&state, user.id).await?;
     let which = q.vendor.as_deref().unwrap_or("all");
     let from_desktop = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).is_some_and(|ua| ua.starts_with("KiCad/"));
@@ -739,7 +771,8 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, hea
         let calls = wanted.iter().map(|v| {
             let keys = &keys;
             let text = &text;
-            async move { (*v, vendors::search(v, keys, text, limit).await) }
+            let page = if *v == "lcsc" && !assembly.is_empty() { 100 } else { limit };
+            async move { (*v, vendors::search(v, keys, text, page).await) }
         });
         for (vendor, res) in futures_util::future::join_all(calls).await {
             match res {
@@ -754,6 +787,7 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, hea
         }
     }
 
+    filter_assembly(&mut results, &assembly, limit);
     // The choosers list only parts that can be placed with a symbol and a footprint.  A part that
     // could not be checked just now (a vendor's bad moment) stays: opening it says why.
     let mut hidden_count = 0usize;
@@ -1898,6 +1932,24 @@ pub async fn export_library(State(state): State<AppState>, AuthUser(user): AuthU
 pub struct ExportQuery {
     #[serde(default)]
     models: Option<String>,
+}
+
+#[test]
+fn assembly_filters_lcsc_before_limiting_and_keeps_other_distributors() {
+    let hit = |vendor: &str, class: &str| PartInfo { vendor: vendor.into(), assembly: class.into(), ..Default::default() };
+    let parts = vec![hit("lcsc", ""), hit("lcsc", "preferred"), hit("lcsc", "extended"), hit("lcsc", "basic"), hit("digikey", "")];
+    let select = |query, limit| {
+        let mut hits = parts.clone();
+        filter_assembly(&mut hits, &assembly_classes(query).unwrap(), limit);
+        hits.into_iter().map(|part| format!("{}/{}", part.vendor, part.assembly)).collect::<Vec<_>>()
+    };
+    assert_eq!(select(None, 25).len(), parts.len());
+    assert_eq!(select(Some("basic"), 1), ["lcsc/basic", "digikey/"]);
+    assert_eq!(select(Some("preferred"), 1), ["lcsc/preferred", "digikey/"]);
+    assert_eq!(select(Some("basic,extended"), 2), ["lcsc/extended", "lcsc/basic", "digikey/"]);
+    assert_eq!(select(Some("basic,extended"), 1), ["lcsc/extended", "digikey/"]);
+    assert!(assembly_classes(Some("basic,")).is_err());
+    assert!(assembly_classes(Some("other")).is_err());
 }
 
     #[test]

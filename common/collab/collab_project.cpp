@@ -37,6 +37,7 @@
 #include <wx/weakref.h>
 #include <wx/window.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <thread>
@@ -394,6 +395,87 @@ static wxString syncBasePath( const wxString& aProjectPath, const wxString& aPro
 }
 
 
+// The paths in the archive are POSIX, independently of the machine that opens it. They
+// never name an absolute path, local collaboration state or a parent of the project.
+static bool validRelativePath( const wxString& aPath )
+{
+    if( aPath.empty() || aPath.StartsWith( wxS( "/" ) ) || aPath.EndsWith( wxS( "/" ) )
+        || aPath.Contains( wxS( "//" ) ) || aPath.Contains( wxS( ":" ) )
+        || aPath.Contains( wxS( "\\" ) ) || aPath.find( wxChar( 0 ) ) != wxString::npos )
+    {
+        return false;
+    }
+
+    for( const wxString& component : wxSplit( aPath, '/' ) )
+    {
+        if( component == wxS( "." ) || component == wxS( ".." )
+            || component.Lower().EndsWith( wxS( ".collab" ) ) )
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
+std::vector<wxString> COLLAB_PROJECT::ProjectFiles( const nlohmann::json& aProject )
+{
+    std::vector<wxString> files;
+    bool                  listing = aProject.contains( "projectFiles" );
+    auto                  entries = aProject.find( listing ? "projectFiles" : "docs" );
+
+    if( entries == aProject.end() || !entries->is_array() )
+        return files;
+
+    for( const auto& entry : *entries )
+    {
+        if( !listing && !entry.contains( "path" ) )
+            continue;
+
+        const auto& value = listing ? entry : entry["path"];
+
+        if( !value.is_string() )
+            continue;
+
+        wxString path = wxString::FromUTF8( value.get<std::string>() );
+
+        if( validRelativePath( path ) && path.Lower().EndsWith( wxS( ".kicad_pro" ) )
+            && !wxFileName( path, wxPATH_UNIX ).GetName().empty() )
+        {
+            files.push_back( path );
+        }
+    }
+
+    std::sort( files.begin(), files.end(),
+               []( const wxString& a, const wxString& b )
+               {
+                   if( a.Contains( "/" ) != b.Contains( "/" ) )
+                       return !a.Contains( "/" );
+
+                   return a < b;
+               } );
+
+    files.erase( std::unique( files.begin(), files.end() ), files.end() );
+    return files;
+}
+
+
+wxString COLLAB_PROJECT::BoardLabel( const wxString& aFile, const std::vector<wxString>& aFiles )
+{
+    wxFileName file( aFile, wxPATH_UNIX );
+    wxString   path = file.GetPath( wxPATH_GET_VOLUME, wxPATH_UNIX );
+
+    if( !path.empty() && path.AfterLast( '/' ) == file.GetName()
+        && std::find( aFiles.begin(), aFiles.end(), path + wxS( ".kicad_pro" ) ) == aFiles.end() )
+    {
+        return path;
+    }
+
+    return aFile.BeforeLast( '.' );
+}
+
+
 wxString COLLAB_PROJECT::SyncBasePath( const wxString& aProjectPath, const wxString& aProjectName,
                                        const wxString& aRelPath )
 {
@@ -416,6 +498,95 @@ static std::string readWholeFile( const wxString& aPath )
     in.Read( text.data(), text.size() );
 
     return text;
+}
+
+
+// A link stores the selected file and all project boundaries, so the same path conversion
+// works when offline. A legacy link without this metadata is rooted at the local folder.
+struct BOARD_SCOPE
+{
+    wxString              file;
+    wxString              prefix;
+    std::vector<wxString> projects;
+
+    wxString Local( const wxString& aRemote ) const
+    {
+        wxString relative;
+
+        if( !validRelativePath( aRemote ) || !aRemote.StartsWith( prefix, &relative )
+            || relative.empty() )
+        {
+            return wxString();
+        }
+
+        for( const wxString& sibling : projects )
+        {
+            if( sibling == file )
+                continue;
+
+            wxString other = sibling.BeforeLast( '/' );
+
+            if( !other.empty() )
+                other += '/';
+
+            // The closest enclosing project owns its subsheets and libraries. For
+            // projects side by side in a folder, exclude the other project's main files.
+            if( other.size() > prefix.size() && aRemote.StartsWith( other ) )
+                return wxString();
+
+            if( other == prefix && aRemote.BeforeLast( '.' ) == sibling.BeforeLast( '.' ) )
+                return wxString();
+        }
+
+        return relative;
+    }
+};
+
+
+static BOARD_SCOPE boardScope( const wxString& aPath, const wxString& aName )
+{
+    BOARD_SCOPE scope;
+    auto        link = nlohmann::json::parse( readWholeFile( localLinkPath( aPath, aName ) ),
+                                            nullptr, false );
+
+    if( !link.contains( "projectFile" ) || !link["projectFile"].is_string() )
+        return scope;
+
+    scope.file = wxString::FromUTF8( link["projectFile"].get<std::string>() );
+
+    if( !validRelativePath( scope.file ) )
+        return {};
+
+    scope.projects = COLLAB_PROJECT::ProjectFiles( link );
+    scope.prefix = scope.file.BeforeLast( '/' );
+
+    if( !scope.prefix.empty() )
+        scope.prefix += '/';
+
+    return scope;
+}
+
+
+wxString COLLAB_PROJECT::RemoteDirectory( const wxString& aProjectPath, const wxString& aProjectName )
+{
+    return boardScope( aProjectPath, aProjectName ).file.BeforeLast( '/' );
+}
+
+
+wxString COLLAB_PROJECT::RemotePath( const wxString& aProjectPath, const wxString& aProjectName,
+                                     const wxString& aLocalRelPath )
+{
+    BOARD_SCOPE scope = boardScope( aProjectPath, aProjectName );
+    wxString    remote = scope.prefix + aLocalRelPath;
+
+    return scope.Local( remote ).empty() ? wxString() : remote;
+}
+
+
+wxString COLLAB_PROJECT::LocalPath( const wxString& aProjectPath, const wxString& aProjectName,
+                                    const wxString& aRemoteRelPath )
+{
+    return boardScope( aProjectPath, aProjectName ).Local( aRemoteRelPath );
 }
 
 
@@ -464,6 +635,7 @@ void COLLAB_PROJECT::RefreshSyncBaseFromDisk( const wxString& aProjectPath,
 
 void COLLAB_PROJECT::SeedSyncBases( const wxString& aProjectPath, const wxString& aProjectName )
 {
+    BOARD_SCOPE   scope = boardScope( aProjectPath, aProjectName );
     wxArrayString files;
     wxDir::GetAllFiles( aProjectPath, &files, wxEmptyString, wxDIR_FILES | wxDIR_DIRS );
 
@@ -491,8 +663,10 @@ void COLLAB_PROJECT::SeedSyncBases( const wxString& aProjectPath, const wxString
             }
         }
 
-        if( !skip )
-            RefreshSyncBaseFromDisk( aProjectPath, aProjectName, rel.GetFullPath( wxPATH_UNIX ) );
+        wxString local = rel.GetFullPath( wxPATH_UNIX );
+
+        if( !skip && !scope.Local( scope.prefix + local ).empty() )
+            RefreshSyncBaseFromDisk( aProjectPath, aProjectName, local );
     }
 }
 
@@ -507,6 +681,8 @@ COLLAB_PROJECT::FindLocalRenames( const wxString& aProjectPath, const wxString& 
         return renames;
 
     static const wxString kinds[] = { wxS( "kicad_pro" ), wxS( "kicad_sch" ), wxS( "kicad_pcb" ) };
+
+    BOARD_SCOPE scope = boardScope( aProjectPath, aProjectName );
 
     auto localFile =
             [&]( const wxString& aRel )
@@ -523,7 +699,7 @@ COLLAB_PROJECT::FindLocalRenames( const wxString& aProjectPath, const wxString& 
 
         for( const nlohmann::json& doc : aDocs )
         {
-            wxString path = wxString::FromUTF8( doc.value( "path", "" ) );
+            wxString path = scope.Local( wxString::FromUTF8( doc.value( "path", "" ) ) );
 
             // Files shared from outside the folder (../lib/...) are not this copy's to rename.
             if( path.IsEmpty() || path.Contains( wxS( ".." ) )
@@ -570,7 +746,7 @@ COLLAB_PROJECT::FindLocalRenames( const wxString& aProjectPath, const wxString& 
             wxString path = rel.GetFullPath( wxPATH_UNIX );
 
             if( !localState && !rel.GetName().StartsWith( wxS( "_autosave-" ) )
-                && !known.count( path ) )
+                && !known.count( path ) && !scope.Local( scope.prefix + path ).empty() )
             {
                 appeared.push_back( path );
             }
@@ -598,7 +774,7 @@ COLLAB_PROJECT::FindLocalRenames( const wxString& aProjectPath, const wxString& 
 
             if( hits == 1 )
             {
-                renames.emplace_back( *m, *hit );
+                renames.emplace_back( scope.prefix + *m, scope.prefix + *hit );
                 appeared.erase( hit );
                 m = missing.erase( m );
             }
@@ -610,7 +786,7 @@ COLLAB_PROJECT::FindLocalRenames( const wxString& aProjectPath, const wxString& 
 
         // Edited since, or never based: one gone and one new of the same kind is a rename.
         if( missing.size() == 1 && appeared.size() == 1 )
-            renames.emplace_back( missing.front(), appeared.front() );
+            renames.emplace_back( scope.prefix + missing.front(), scope.prefix + appeared.front() );
     }
 
     return renames;
@@ -642,6 +818,8 @@ bool COLLAB_PROJECT::ReconcileLocalRenames( const wxString& aServer, const wxStr
         return false;
     }
 
+    wxString renamedProject;
+
     for( const auto& [from, to] : renames )
     {
         for( nlohmann::json& doc : aProject[ "docs" ] )
@@ -650,9 +828,19 @@ bool COLLAB_PROJECT::ReconcileLocalRenames( const wxString& aServer, const wxStr
                 doc[ "path" ] = to.ToStdString( wxConvUTF8 );
         }
 
+        // Only the selected .kicad_pro can change this copy's link. Keep the old scope
+        // until the bases of any schematic and PCB renamed with it have also moved.
+        if( to.Lower().EndsWith( wxS( ".kicad_pro" ) )
+            && LocalPath( aProjectPath, aProjectName, to ) == aProjectName + wxS( ".kicad_pro" ) )
+        {
+            renamedProject = to;
+        }
+
         // The base follows the file, so the next merge still has its third side.
-        wxString oldBase = syncBasePath( aProjectPath, aProjectName, from );
-        wxString newBase = syncBasePath( aProjectPath, aProjectName, to );
+        wxString oldBase = syncBasePath( aProjectPath, aProjectName,
+                                           LocalPath( aProjectPath, aProjectName, from ) );
+        wxString newBase = syncBasePath( aProjectPath, aProjectName,
+                                           LocalPath( aProjectPath, aProjectName, to ) );
 
         if( !oldBase.IsEmpty() && !newBase.IsEmpty() && wxFileName::FileExists( oldBase ) )
         {
@@ -666,6 +854,21 @@ bool COLLAB_PROJECT::ReconcileLocalRenames( const wxString& aServer, const wxStr
         }
 
         wxLogTrace( traceCollab, wxS( "local rename '%s' -> '%s' reported" ), from, to );
+    }
+
+    if( !renamedProject.empty() )
+    {
+        wxString server;
+        wxString pro = wxFileName( aProjectPath, renamedProject.AfterLast( '/' ) ).GetFullPath();
+
+        // Re-check the link after the request. The user might have unlinked this copy
+        // or opened another one in the meantime. Never replace a still usable anchor.
+        if( ReadLocalLink( aProjectPath, aProjectName, server ) == projectId && server == aServer
+            && LinkBoard( pro, aServer, projectId, renamedProject, ProjectFiles( aProject ) )
+            && FindLocalCopy( projectId ).empty() )
+        {
+            RecordLocalCopy( projectId, pro );
+        }
     }
 
     return true;
@@ -688,27 +891,200 @@ void COLLAB_PROJECT::UnlinkLocalProject( const wxString& aProjectPath,
 }
 
 
-void COLLAB_PROJECT::WriteLocalLink( const wxString& aProjectPath, const wxString& aProjectName,
-                                     const wxString& aServer, const wxString& aProjectId )
+static bool writeLink( const wxString& aProjectPath, const wxString& aProjectName,
+                       const wxString& aServer, const wxString& aProjectId,
+                       const wxString& aFile, const std::vector<wxString>& aFiles )
 {
     wxFileName file( localLinkPath( aProjectPath, aProjectName ) );
 
-    if( !file.DirExists() && !wxFileName::Mkdir( file.GetPath(), wxS_DIR_DEFAULT,
-                                                 wxPATH_MKDIR_FULL ) )
-        return;
+    if( wxFileName::Exists( file.GetPath(), wxFILE_EXISTS_SYMLINK )
+        || wxFileName::Exists( file.GetFullPath(), wxFILE_EXISTS_SYMLINK )
+        || ( !file.DirExists() && !wxFileName::Mkdir( file.GetPath(), wxS_DIR_DEFAULT,
+                                                      wxPATH_MKDIR_FULL ) ) )
+    {
+        return false;
+    }
 
     nlohmann::json link = {
         { "server", aServer.ToStdString( wxConvUTF8 ) },
         { "projectId", aProjectId.ToStdString( wxConvUTF8 ) },
     };
 
+    if( !aFile.empty() )
+    {
+        link["projectFile"] = aFile.ToStdString( wxConvUTF8 );
+
+        for( const wxString& path : aFiles )
+            link["projectFiles"].push_back( path.ToStdString( wxConvUTF8 ) );
+    }
+
     wxFFileOutputStream out( file.GetFullPath() );
 
-    if( out.IsOk() )
+    if( !out.IsOk() )
+        return false;
+
+    std::string text = link.dump( 2 );
+    out.Write( text.data(), text.size() );
+    return out.IsOk() && out.Close();
+}
+
+
+void COLLAB_PROJECT::WriteLocalLink( const wxString& aProjectPath, const wxString& aProjectName,
+                                     const wxString& aServer, const wxString& aProjectId )
+{
+    // The editors can re-write the link when rejoining. Keep its board selection in that case.
+    BOARD_SCOPE scope;
+    wxString    server;
+
+    if( ReadLocalLink( aProjectPath, aProjectName, server ) == aProjectId && server == aServer )
+        scope = boardScope( aProjectPath, aProjectName );
+
+    writeLink( aProjectPath, aProjectName, aServer, aProjectId, scope.file, scope.projects );
+}
+
+
+static wxString localArchiveFile( const wxString& aDir, const wxString& aFile )
+{
+    if( !validRelativePath( aFile ) )
+        return wxString();
+
+    wxFileName rel( aFile, wxPATH_UNIX );
+    wxFileName target( aDir, wxEmptyString );
+
+    for( const wxString& dir : rel.GetDirs() )
     {
-        std::string text = link.dump( 2 );
-        out.Write( text.data(), text.size() );
+        target.AppendDir( dir );
+
+        if( wxFileName::Exists( target.GetPath(), wxFILE_EXISTS_SYMLINK ) )
+            return wxString();
     }
+
+    target.SetFullName( rel.GetFullName() );
+
+    if( wxFileName::Exists( target.GetFullPath(), wxFILE_EXISTS_SYMLINK ) )
+        return wxString();
+
+    return target.GetFullPath();
+}
+
+
+wxString COLLAB_PROJECT::BoardCopy( const wxString& aRecorded, const wxString& aProjectFile,
+                                    const std::vector<wxString>& aFiles )
+{
+    if( aRecorded.empty() || aProjectFile.empty() )
+        return aRecorded;
+
+    if( std::find( aFiles.begin(), aFiles.end(), aProjectFile ) == aFiles.end() )
+        return wxString();
+
+    wxFileName  anchor( aRecorded );
+    BOARD_SCOPE scope = boardScope( anchor.GetPath(), anchor.GetName() );
+
+    // A previous client can have reported the rename and kept the old name in link.json.
+    // Trust the new anchor only in the same folder and only once the listing agrees.
+    if( !scope.file.empty() && std::find( aFiles.begin(), aFiles.end(), scope.file ) == aFiles.end() )
+    {
+        wxString current = scope.prefix + anchor.GetFullName();
+
+        if( std::find( aFiles.begin(), aFiles.end(), current ) != aFiles.end() )
+            scope.file = current;
+    }
+
+    // New links state the exact project file. Older downloads linked just the first file
+    // encountered in the zip. Match its full suffix and prefer the root that contains the
+    // other project files, even if more than one board has that name.
+    if( aFiles.size() == 1 && !aProjectFile.Contains( "/" )
+        && !scope.file.Contains( "/" ) )
+    {
+        return aRecorded; // an existing single-board copy can have a local rename pending
+    }
+
+    wxString best;
+    int      matches = 0;
+
+    for( const wxString& file : scope.file.empty() ? aFiles : std::vector<wxString>{ scope.file } )
+    {
+        wxFileName rel( file, wxPATH_UNIX );
+        wxFileName root( anchor );
+
+        if( rel.GetFullName() != anchor.GetFullName() || root.GetDirCount() < rel.GetDirCount() )
+            continue;
+
+        for( size_t i = 0; i < rel.GetDirCount(); ++i )
+            root.RemoveLastDir();
+
+        if( root.GetDirCount() == 0 || localArchiveFile( root.GetPath(), file ) != aRecorded )
+            continue;
+
+        if( !scope.file.empty() )
+        {
+            best = root.GetPath();
+            break;
+        }
+
+        int count = 0;
+
+        for( const wxString& path : aFiles )
+        {
+            wxString full = localArchiveFile( root.GetPath(), path );
+
+            if( !full.empty() && wxFileName::FileExists( full ) )
+                ++count;
+        }
+
+        if( count > matches )
+        {
+            matches = count;
+            best = root.GetPath();
+        }
+    }
+
+    if( best.empty() )
+        return wxString();
+
+    wxString path = localArchiveFile( best, aProjectFile );
+    return !path.empty() && wxFileName::FileExists( path ) ? path : wxString();
+}
+
+
+bool COLLAB_PROJECT::LinkBoard( const wxString& aProFile, const wxString& aServer,
+                                const wxString& aProjectId, const wxString& aProjectFile,
+                                const std::vector<wxString>& aFiles )
+{
+    if( aProjectFile.empty() )
+        return true;
+
+    wxFileName pro( aProFile );
+    wxString   server;
+    wxString   linked = ReadLocalLink( pro.GetPath(), pro.GetName(), server );
+
+    bool singleRoot = aFiles.size() == 1 && !aProjectFile.Contains( "/" )
+                      && linked == aProjectId;
+
+    if( !pro.FileExists() || ( !singleRoot && pro.GetFullName() != aProjectFile.AfterLast( '/' ) )
+        || !validRelativePath( aProjectFile )
+        || std::find( aFiles.begin(), aFiles.end(), aProjectFile ) == aFiles.end()
+        || ( !linked.empty() && ( linked != aProjectId || server != aServer ) ) )
+    {
+        return false;
+    }
+
+    BOARD_SCOPE scope = boardScope( pro.GetPath(), pro.GetName() );
+
+    // Do not let two distinct online paths that alias on this filesystem share a link.
+    if( !scope.file.empty() && scope.file != aProjectFile
+        && std::find( aFiles.begin(), aFiles.end(), scope.file ) != aFiles.end() )
+    {
+        return false;
+    }
+
+    if( linked == aProjectId && scope.file == aProjectFile && scope.projects == aFiles )
+        return true;
+
+    if( singleRoot && scope.file.empty() )
+        return true;
+
+    return writeLink( pro.GetPath(), pro.GetName(), aServer, aProjectId, aProjectFile, aFiles );
 }
 
 
@@ -1141,7 +1517,7 @@ bool COLLAB_PROJECT::DownloadAndExtract( const wxString& aServer, const wxString
                                          const wxString& aProjectId,
                                          const wxString& aProjectName,
                                          const wxString& aTargetDir, wxString& aProFile,
-                                         wxString& aError )
+                                         wxString& aError, const wxString& aProjectFile )
 {
     aProFile.clear();
 
@@ -1197,6 +1573,7 @@ bool COLLAB_PROJECT::DownloadAndExtract( const wxString& aServer, const wxString
     wxZipInputStream    zipStream( memStream );
 
     std::unique_ptr<wxZipEntry> entry;
+    std::vector<wxString>        projects;
 
     while( entry.reset( zipStream.GetNextEntry() ), entry )
     {
@@ -1206,12 +1583,12 @@ bool COLLAB_PROJECT::DownloadAndExtract( const wxString& aServer, const wxString
         // The server sanitizes uploads, but never trust archive paths anyway.
         wxString name = entry->GetName( wxPATH_UNIX );
 
-        if( name.IsEmpty() || name.StartsWith( wxS( "/" ) ) || name.Contains( wxS( ".." ) )
-            || name.Contains( wxS( ":" ) ) )
+        wxString targetPath = localArchiveFile( aTargetDir, name );
+
+        if( targetPath.empty() )
             continue;
 
-        wxFileName target( aTargetDir + wxFileName::GetPathSeparator()
-                           + wxFileName( name, wxPATH_UNIX ).GetFullPath() );
+        wxFileName target( targetPath );
 
         if( !target.DirExists()
             && !wxFileName::Mkdir( target.GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) )
@@ -1248,27 +1625,49 @@ bool COLLAB_PROJECT::DownloadAndExtract( const wxString& aServer, const wxString
             }
         }
 
-        if( target.GetExt() == wxS( "kicad_pro" ) && aProFile.IsEmpty() )
-            aProFile = target.GetFullPath();
+        if( target.GetExt().Lower() == wxS( "kicad_pro" ) )
+            projects.push_back( name );
     }
 
-    // Pair the copy with the online project where the editors look for it:
-    // beside the .kicad_pro, under that file's name (the online name can
-    // differ, e.g. after a rename).  The download is the online state, so it
-    // is also the base for the next merge.
-    wxString linkDir = aTargetDir;
-    wxString linkName = aProjectName;
+    std::sort( projects.begin(), projects.end() );
+    std::stable_partition( projects.begin(), projects.end(),
+                           []( const wxString& path ) { return !path.Contains( "/" ); } );
 
-    if( !aProFile.IsEmpty() )
+    if( !aProjectFile.empty()
+        && std::find( projects.begin(), projects.end(), aProjectFile ) == projects.end() )
     {
-        wxFileName pro( aProFile );
-        linkDir = pro.GetPath();
-        linkName = pro.GetName();
+        aError = wxString::Format( _( "The download does not contain '%s'. Refresh Online Projects "
+                                     "and try again." ), aProjectFile );
+        return false;
     }
 
-    WriteLocalLink( linkDir, linkName, aServer, aProjectId );
-    SeedSyncBases( linkDir, linkName );
-    EnsureLibraryFolders( linkDir );
+    if( projects.empty() )
+    {
+        WriteLocalLink( aTargetDir, aProjectName, aServer, aProjectId );
+        SeedSyncBases( aTargetDir, aProjectName );
+        EnsureLibraryFolders( aTargetDir );
+        return true;
+    }
+
+    // Link every board at the directory where the editors will find it. Each keeps its
+    // own merge bases. Opening a sibling later reuses these files, including local edits.
+    for( const wxString& path : projects )
+    {
+        wxString   full = localArchiveFile( aTargetDir, path );
+        wxFileName pro( full );
+
+        if( !LinkBoard( full, aServer, aProjectId, path, projects ) )
+        {
+            aError = wxString::Format( _( "Could not link '%s' to the online project." ), path );
+            return false;
+        }
+
+        SeedSyncBases( pro.GetPath(), pro.GetName() );
+        EnsureLibraryFolders( pro.GetPath() );
+
+        if( path == aProjectFile || ( aProjectFile.empty() && aProFile.empty() ) )
+            aProFile = full;
+    }
 
     return true;
 }

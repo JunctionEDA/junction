@@ -549,10 +549,7 @@ export async function openEditor(id: string) {
     const entry = await fpEntryFor(info, fp);
     if (entry) { await openDoc(entry); return; }
   }
-  const wanted = new URLSearchParams(location.search).get("doc");
-  // A project opens on its root schematic, where a design starts and where KiCad's own project
-  // manager leads first; the board is one click away (and ?doc= still opens exactly what a link names).
-  // Only a project with no schematic at all opens on the board.
+  const params = new URLSearchParams(location.search), wanted = params.get("doc");
   if (boundPcb()) rootSchematic();   // also starts reading the project file and the custom rules
   if (!shellOn()) { await openPcbOnly(wanted); return; }
   // a link names a tab: Home, a part studio, an assembly, a PCB's bill of materials, or a sheet or board of a PCB
@@ -567,10 +564,8 @@ export async function openEditor(id: string) {
     const doc = state.docs!.find((d) => d.docId === named.docId);
     if (doc) { rootSchematic(); await openDoc(doc); return; }
   }
-  // No tab named.  A project with a PCB at its root opens on that PCB's root schematic, where a design starts and
-  // where it always opened; any other project (a new one, one of several PCBs, parts alone) opens on its Home tab.
-  if (rootPcb && enterPcb(rootPcb, (rootPcb.schematic || rootPcb.boards[0] || rootPcb.pro!).docId)) {
-    rootSchematic();
+  // A link to a placement tool needs an editor. A bare project link shows everything in the project.
+  if ((params.get("block") || params.get("parts")) && rootPcb && enterPcb(rootPcb, (rootPcb.schematic || rootPcb.boards[0] || rootPcb.pro!).docId)) {
     const doc = firstDoc(state.docs!, state.project!.docs, null);
     if (doc) { await openDoc(doc); return; }
   }
@@ -879,7 +874,7 @@ export async function openDoc(doc: DocEntry) {
   if (!docNav.lock && doc.docType === "kicad_sch") { docNav.list.length = docNav.idx + 1; if (docNav.list[docNav.list.length - 1] !== doc.docId) docNav.list.push(doc.docId); docNav.idx = docNav.list.length - 1; }
   setupEditorChrome(); publishDocs();
   // the address names the document whenever the project has more than one thing to open
-  const several = state.docs!.length > 1 || !!(boundPcb() && boundPcb()!.dir) || (shellOn() && allDocs().some((d) => isHostedDoc(d)));
+  const several = shellOn() || state.docs!.length > 1 || !!(boundPcb() && boundPcb()!.dir);
   let url = `/p/${state.project!.projectId}/edit` + (doc.docType === "footprint" ? `?fp=${encodeURIComponent(doc.docId)}` : several ? `?doc=${doc.docId}` : "");
   // Junction: a Library link's ?block= stays until the design blocks code has placed it (design-blocks.ts)
   const linked = new URLSearchParams(location.search).get("block"); if (linked) url += (url.includes("?") ? "&" : "?") + "block=" + encodeURIComponent(linked);

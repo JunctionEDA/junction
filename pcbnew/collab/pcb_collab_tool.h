@@ -344,6 +344,7 @@ class DIALOG_COLLAB_COMMENTS* m_commentsDlg = nullptr;
     std::unique_ptr<COLLAB_PROPOSALS> m_proposals;
 
     wxString       m_docId;      ///< server doc id of the joined board doc; empty when not joined
+    wxString       m_remoteDocPath; ///< path sent in online presence, including the PCB folder
     wxString       m_docPath;    ///< project-relative board path the doc was joined for
     nlohmann::json m_lastSentState;
     wxDateTime     m_lastPresenceSend;  ///< for the idle keepalive

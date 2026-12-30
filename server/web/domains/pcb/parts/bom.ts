@@ -4,6 +4,7 @@ import type { Part, PriceBreak } from "./api";
 import { partHealth } from "./lifecycle";
 
 export interface BomLine {
+  name?: string;
   key: string; refs: string[]; ids: string[]; value: string; footprint: string;
   vendor: string | null; vendorId: string; mpn: string; manufacturer: string;
   part: Part | null; err: string; loading: boolean;
@@ -62,9 +63,13 @@ export function collect(K: KiCadCanvasApi, doc: KDoc, isSch: boolean, others: { 
     }
     seen.add(ref);
     const v = vendorRef(f); const value = f.Value || it.value || ""; const footprint = isSch ? f.Footprint || "" : K.str(it.node[1]);
-    const key = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}`;
+    const lib = isSch && K.kid(it.node, "lib_id");
+    const name = [f["Part Name"], f.Name, f.Symbol].find(s => s && s !== "~") || (lib ? K.str(lib[1]).split(":").pop() : "");
+    // Keep different symbol codes and manufacturer constraints on their own lines.
+    const identity = name || v.manufacturer ? `|${name || ""}|${v.manufacturer}` : "";
+    const key = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}${identity}`;
     let line = lines.get(key);
-    if (!line) { line = { key, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f["Part Choices"] || undefined, fields: f }; lines.set(key, line); }
+    if (!line) { line = { key, refs: [], ids: [], value, footprint, ...(name ? { name } : {}), ...v, part: null, err: "", loading: false, elsewhere: [], choices: f["Part Choices"] || undefined, fields: f }; lines.set(key, line); }
     else if (!line.choices && f["Part Choices"]) line.choices = f["Part Choices"];
     line.refs.push(ref);
     if (!src.name) line.ids.push(it.id); else if (!line.elsewhere.includes(src.name)) line.elsewhere.push(src.name);

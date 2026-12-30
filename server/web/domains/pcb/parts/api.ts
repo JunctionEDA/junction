@@ -1,4 +1,6 @@
 // api.ts — the server's vendor-part and saved-library endpoints (server/src/parts).
+import { allAssemblyClasses } from "../library/part-filters";
+import { partsFetch } from "./transport";
 
 export interface PriceBreak { qty: number; price: number; currency: string }
 
@@ -54,15 +56,16 @@ export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response;
   try {
-    r = await fetch(path, { method, credentials: "same-origin", headers: body !== undefined ? { "Content-Type": "application/json" } : undefined, body: body !== undefined ? JSON.stringify(body) : undefined });
-  } catch {
+    r = await partsFetch(path, { method, signal, credentials: "same-origin", headers: body !== undefined ? { "Content-Type": "application/json" } : undefined, body: body !== undefined ? JSON.stringify(body) : undefined });
+  } catch (e) {
+    if (signal?.aborted) throw e;
     throw new ApiError(0, "offline", "The server could not be reached.");
   }
   let j: unknown = null;
-  try { j = await r.json(); } catch { /* an empty or non-JSON body */ }
+  try { j = await r.json(); } catch (e) { if (signal?.aborted) throw e; /* an empty or non-JSON body */ }
   if (!r.ok) {
     const e = (j || {}) as { error?: string; message?: string };
     throw new ApiError(r.status, e.error || "error", r.status === 401 ? "Sign in to use vendor parts." : e.message || `The server answered ${r.status}.`);
@@ -76,9 +79,13 @@ export const api = {
   vendors: () => call<{ vendors: Vendor[] }>("GET", "/api/parts/vendors").then((r) => r.vendors),
   /** `drawn`: only parts that come with a symbol and a footprint (what the part choosers list). */
   /** `chooser`: a part chooser asks, so a vendor this person turned off answers with nothing (library/shown-sources.ts). */
-  search: (q: string, vendor: string, opts: { drawn?: boolean; chooser?: boolean } = {}) => call<{ results: PartInfo[]; errors: { vendor: string; code: string; message: string }[]; hidden?: number; skipped?: string[] }>("GET", `/api/parts/search?${qs({ q, vendor, drawn: opts.drawn ? "1" : undefined, chooser: opts.chooser ? "1" : undefined })}`),
+  search: (q: string, vendor: string, opts: { drawn?: boolean; chooser?: boolean; assembly?: readonly string[]; signal?: AbortSignal } = {}) => {
+    const assembly = (vendor === "lcsc" || vendor === "all") && opts.assembly && !allAssemblyClasses(opts.assembly) ? opts.assembly.join(",") : undefined;
+    const query = qs({ q, vendor, drawn: opts.drawn ? "1" : undefined, chooser: opts.chooser ? "1" : undefined, assembly });
+    return call<{ results: PartInfo[]; errors: { vendor: string; code: string; message: string }[]; hidden?: number; skipped?: string[] }>("GET", `/api/parts/search?${query}`, undefined, opts.signal);
+  },
   /** The vendor parts this person placed lately, newest first (web and desktop share the list). */
-  recent: (limit = 20) => call<{ results: (PartInfo & { used_at?: string })[] }>("GET", `/api/parts/recent?limit=${limit}`).then((r) => r.results),
+  recent: (limit = 20, signal?: AbortSignal) => call<{ results: (PartInfo & { used_at?: string })[] }>("GET", `/api/parts/recent?limit=${limit}`, undefined, signal).then((r) => r.results),
   /** A part was placed: first in the recent list. */
   remember: (vendor: string, id: string) => call<{ ok: boolean }>("POST", "/api/parts/recent", { vendor, id }),
   forgetRecent: (vendor?: string, id?: string) => call<{ ok: boolean }>("DELETE", `/api/parts/recent${vendor ? `?${qs({ vendor, id })}` : ""}`),

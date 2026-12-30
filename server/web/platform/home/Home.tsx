@@ -34,8 +34,9 @@ declare global {
 }
 const go = (path: string) => { if (window.CollabNav) window.CollabNav.navigate(path); else location.href = path; };
 const editUrl = (id: string) => `/p/${id}/edit`;
-/** A project just made opens on its schematic, where a KiCad design starts; a blank one made with Mechanical CAD on has none and opens on its Home tab. */
+/** Open the whole project with Mechanical CAD on, otherwise go straight to its schematic. */
 const newProjectUrl = (r: { projectId: string; docs?: unknown[] }) => {
+  if (cadEnabled()) return editUrl(r.projectId);
   const sch = ((r.docs || []) as { docId?: string; path?: string; docType?: string }[])
     .filter((d) => d && d.docType === "kicad_sch" && d.docId && d.path)
     .sort((x, y) => x.path!.split("/").length - y.path!.split("/").length || x.path!.length - y.path!.length)[0];

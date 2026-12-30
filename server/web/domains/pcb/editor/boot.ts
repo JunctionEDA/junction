@@ -36,8 +36,19 @@ function loadBoardTools(): Promise<void> {
         const s = document.createElement("script"); s.src = path + (v ? "?v=" + v : ""); s.async = false;   // fetched together, run in this order
         s.onload = () => { if (!--left) resolve(); };
         s.onerror = () => { for (const t of tags) t.remove(); boardTools = null; reject(new Error(`could not load ${path}`)); };   // the next board tries again
-        tags.push(s); document.head.appendChild(s);
+        tags.push(s);
       }
+      // The head can learn about a board before kicad-canvas.js has run. PCB tools capture
+      // that API at startup, and a part studio has no PCB editor hook to rebind it later.
+      const start = () => { for (const tag of tags) document.head.appendChild(tag); };
+      if (document.readyState === "loading" && !("KiCadCanvas" in window)) {
+        for (const tag of tags) {
+          const link = document.createElement("link");
+          link.rel = "preload"; link.as = "script"; link.href = tag.src;
+          document.head.appendChild(link);
+        }
+        document.addEventListener("DOMContentLoaded", start, { once: true });
+      } else start();
     });
     boardTools.catch(() => {});
   }
@@ -60,8 +71,11 @@ if (m) {
   // that is the document it opens.  Not chained after the project's answer, because nothing here runs while the
   // editor's scripts execute.  ?fp= opens the Footprint Editor, which finds its own document.
   const doc = q.get("doc");
-  if (q.get("fp") || knownBoard(doc || m[1])) loadBoardTools();   // known to open on a board or a footprint: no need to wait for the answer
-  boot.content = q.get("fp") ? Promise.resolve(null)
+  // Skip speculative PCB downloads for Home. The editor still uses the account setting to route the page.
+  let home = false;
+  try { home = (!doc || doc === "home") && !q.get("parts") && !q.get("block") && localStorage.getItem("kui.cad") === "1"; } catch { /* no stored hint */ }
+  if (q.get("fp") || (!home && knownBoard(doc || m[1]))) loadBoardTools();
+  boot.content = q.get("fp") || home ? Promise.resolve(null)
     : fetch(`/api/projects/${m[1]}/first-doc${doc && /^[0-9a-f-]{36}$/i.test(doc) ? `?doc=${doc}` : ""}`).then((r) => (r.ok && r.headers.get("x-doc-id")
       ? (r.headers.get("x-doc-type") === "kicad_sch" || loadBoardTools(), r).text().then((text) => ({ docId: r.headers.get("x-doc-id")!, text, seq: Number(r.headers.get("x-snapshot-seq")) || 0, head: Number(r.headers.get("x-head-seq")) || 0 })) : null)).catch(() => null);
   boot.info.catch(() => {});

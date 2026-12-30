@@ -174,6 +174,8 @@ pub struct ProjectListing {
     /// Whether this user may download or copy the project (access.rs).
     pub can_copy: bool,
     pub doc_count: i64,
+    /// KiCad projects the desktop can open, including those in nested PCB folders.
+    pub project_files: Vec<String>,
     pub member_count: i64,
     pub starred: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
@@ -198,6 +200,10 @@ pub async fn list_projects_for_user(pool: &PgPool, user_id: i64) -> DbResult<Vec
                 (p.owner_id = $1 OR perm.role = 'editor' OR tm.role IN ('owner', 'admin')
                  OR (tm.role = 'member' AND t.member_role = 'editor') OR p.viewers_can_copy) AS can_copy,
                 (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id AND d.path NOT LIKE '.trash.collab/%') AS doc_count,
+                ARRAY(SELECT d.path FROM documents d
+                      WHERE d.project_id = p.id AND d.doc_type = 'kicad_pro'
+                        AND d.path NOT LIKE '.trash.collab/%'
+                      ORDER BY lower(d.path), d.path) AS project_files,
                 (SELECT COUNT(*) FROM permissions m WHERE m.project_id = p.id AND m.user_id IS NOT NULL AND m.user_id <> p.owner_id) AS member_count,
                 EXISTS (SELECT 1 FROM project_stars st
                         WHERE st.project_id = p.id AND st.user_id = $1) AS starred,

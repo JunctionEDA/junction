@@ -422,9 +422,24 @@ json Collect( const std::vector<BOM_PART>& aParts, bool aIsSch )
         json        v = VendorRef( part.fields );
         std::string value = !f["Value"].empty() ? f["Value"] : part.value;
         std::string footprint = aIsSch ? f["Footprint"] : part.footprint;
+        std::string name = part.symbol;
+
+        for( const char* field : { "Part Name", "Name", "Symbol" } )
+        {
+            if( !f[field].empty() && f[field] != "~" )
+            {
+                name = f[field];
+                break;
+            }
+        }
+
         std::string key = !v["vendor"].is_null()
                                   ? v["vendor"].get<std::string>() + ":" + v["vendorId"].get<std::string>()
                                   : "?" + value + "|" + footprint + "|" + v["mpn"].get<std::string>();
+
+        // Do not group two different order codes just because their values and packages agree.
+        if( v["vendor"].is_null() && ( !name.empty() || !str( v, "manufacturer" ).empty() ) )
+            key += "|" + name + "|" + str( v, "manufacturer" );
 
         auto it = byKey.find( key );
 
@@ -449,6 +464,9 @@ json Collect( const std::vector<BOM_PART>& aParts, bool aIsSch )
                           { "loading", false },
                           { "elsewhere", json::array() },
                           { "fields", fields } };
+
+            if( !name.empty() )
+                line["name"] = name;
 
             if( !f[CHOICES_FIELD].empty() )
                 line["choices"] = f[CHOICES_FIELD];

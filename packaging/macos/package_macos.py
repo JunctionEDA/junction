@@ -18,6 +18,8 @@ import shutil
 import subprocess
 import sys
 
+from disk_image import make_image
+
 BREW_PREFIXES = ("/opt/homebrew/", "/usr/local/opt/", "/usr/local/Cellar/")
 
 APP_NAME = "Junction"
@@ -330,10 +332,7 @@ def main():
     if os.path.exists(dmg):
         os.remove(dmg)
     print("building DMG …")
-    run(
-        "hdiutil", "create", "-srcfolder", staging, "-volname", APP_NAME,
-        "-fs", "HFS+", "-format", "UDZO", "-imagekey", "zlib-level=9", dmg,
-    )
+    make_image(staging, dmg, APP_NAME)
     print(f"done: {dmg} ({os.path.getsize(dmg) // (1024 * 1024)} MB)")
 
 

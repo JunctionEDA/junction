@@ -3,6 +3,21 @@
 // looked at before it is placed.  This is a preview, not the editor's renderer: it knows
 // the handful of shapes a converted part contains.
 
+import type { Part } from "./api";
+
+export function canPlace(ctx: ToolCtx | null, part: Part | null): string | null {
+  if (!ctx || !ctx.doc) return "Open a schematic or a board to place parts.";
+  if (ctx.viewOnly) return "This project is view-only for you.";
+  return missingDrawing(ctx.isSch, part);
+}
+
+export function missingDrawing(isSch: boolean, part: Part | null): string | null {
+  if (!part || !part.cad) return "No symbol or footprint is available for this part.";
+  if (isSch && !part.cad.symbol) return "This part has no schematic symbol.";
+  if (!isSch && !part.cad.footprint) return "This part has no footprint.";
+  return null;
+}
+
 type N = (string | number | N)[];
 
 function parse(text: string): N | null {

@@ -3185,7 +3185,7 @@ var PRODUCT_VERSION;
 var init_product_version = __esm({
   "web/domains/pcb/generated/product-version.ts"() {
     "use strict";
-    PRODUCT_VERSION = "2.4.4";
+    PRODUCT_VERSION = "2.4.5";
   }
 });
 
@@ -56003,6 +56003,21 @@ ${key32}`);
         }
         return { id: "board-setup", kind: "MODIFIED", typeName: BOARD_SETUP_TYPE2, properties };
       }
+      function parseValue2(raw2, kind) {
+        const s2 = String(raw2 || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
+        if (!s2 || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s2)) return null;
+        const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
+        let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s2);
+        if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
+        m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s2);
+        if (!m) return null;
+        let v = parseFloat(m[1]);
+        let unit4 = m[2];
+        if (unit4 === "m" && kind === "R") unit4 = "m";
+        if (unit4 === "M" && kind !== "R") unit4 = "m";
+        v *= mult[unit4] ?? 1;
+        return isFinite(v) ? v : null;
+      }
       var TAU2 = Math.PI * 2;
       var num52 = (v, d = 0) => typeof v === "number" && isFinite(v) ? v : d;
       function polyArea22(pts2) {
@@ -56284,21 +56299,6 @@ ${key32}`);
       var isChip4 = (f52) => /^(U|IC|M|MOD|Q)\d/i.test(f52.ref);
       var padName4 = (p) => `${p.fp.ref}.${p.number}`;
       var r312 = (v) => Math.round(v * 1e3) / 1e3;
-      function parseValue2(raw2, kind) {
-        const s2 = String(raw2 || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
-        if (!s2 || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s2)) return null;
-        const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
-        let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s2);
-        if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
-        m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s2);
-        if (!m) return null;
-        let v = parseFloat(m[1]);
-        let unit4 = m[2];
-        if (unit4 === "m" && kind === "R") unit4 = "m";
-        if (unit4 === "M" && kind !== "R") unit4 = "m";
-        v *= mult[unit4] ?? 1;
-        return isFinite(v) ? v : null;
-      }
       function bandOf3(m, chainParts) {
         const text52 = (fs2) => fs2.map((f52) => `${f52.lib} ${f52.value} ${f52.props.get("MPN") || ""} ${f52.props.get("Description") || ""}`).join(" ");
         const local2 = text52(chainParts), all2 = text52(m.footprints);
@@ -163282,10 +163282,13 @@ function collect(K23, doc2, isSch4, others = []) {
     const v = vendorRef(f5);
     const value = f5.Value || it.value || "";
     const footprint = isSch4 ? f5.Footprint || "" : K23.str(it.node[1]);
-    const key4 = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}`;
+    const lib = isSch4 && K23.kid(it.node, "lib_id");
+    const name = [f5["Part Name"], f5.Name, f5.Symbol].find((s2) => s2 && s2 !== "~") || (lib ? K23.str(lib[1]).split(":").pop() : "");
+    const identity = name || v.manufacturer ? `|${name || ""}|${v.manufacturer}` : "";
+    const key4 = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}${identity}`;
     let line3 = lines.get(key4);
     if (!line3) {
-      line3 = { key: key4, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f5["Part Choices"] || void 0, fields: f5 };
+      line3 = { key: key4, refs: [], ids: [], value, footprint, ...name ? { name } : {}, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f5["Part Choices"] || void 0, fields: f5 };
       lines.set(key4, line3);
     } else if (!line3.choices && f5["Part Choices"]) line3.choices = f5["Part Choices"];
     line3.refs.push(ref);
@@ -189310,6 +189313,7 @@ function registerSource(source) {
     id: source.id,
     label: String(source.label || source.id),
     kinds: Array.isArray(source.kinds) && source.kinds.length ? source.kinds : ["symbol", "footprint"],
+    configuredVendors: typeof source.configuredVendors === "function" ? source.configuredVendors.bind(source) : void 0,
     search: source.search.bind(source),
     fetch: source.fetch.bind(source),
     accepted: typeof source.accepted === "function" ? source.accepted.bind(source) : void 0
@@ -192842,6 +192846,14 @@ var init_item_props = __esm({
   }
 });
 
+// web/domains/pcb/library/chooser-search.ts
+var init_chooser_search = __esm({
+  "web/domains/pcb/library/chooser-search.ts"() {
+    "use strict";
+    init_core2();
+  }
+});
+
 // web/domains/pcb/library/preview.ts
 function sizeToBox(canvas3) {
   const dpr = window.devicePixelRatio || 1, w = Math.max(1, canvas3.clientWidth), h3 = Math.max(1, canvas3.clientHeight);
@@ -192942,11 +192954,19 @@ var init_pinned = __esm({
   }
 });
 
+// web/domains/pcb/parts/transport.ts
+var init_transport = __esm({
+  "web/domains/pcb/parts/transport.ts"() {
+    "use strict";
+  }
+});
+
 // web/domains/pcb/library/shown-sources.ts
 var PART_SOURCES, VENDOR_IDS2;
 var init_shown_sources = __esm({
   "web/domains/pcb/library/shown-sources.ts"() {
     "use strict";
+    init_transport();
     PART_SOURCES = [
       { id: "kicad", label: "KiCad Libraries" },
       { id: "lcsc", label: "LCSC" },
@@ -192958,12 +192978,22 @@ var init_shown_sources = __esm({
   }
 });
 
+// web/domains/pcb/library/part-filters.ts
+var init_part_filters = __esm({
+  "web/domains/pcb/library/part-filters.ts"() {
+    "use strict";
+    init_menufit();
+    init_shown_sources();
+  }
+});
+
 // web/domains/pcb/library/chooser.ts
 var ROW_H2, CSS9;
 var init_chooser = __esm({
   "web/domains/pcb/library/chooser.ts"() {
     "use strict";
     init_core2();
+    init_chooser_search();
     init_preview();
     init_sources();
     init_fpchoice();
@@ -192976,6 +193006,7 @@ var init_chooser = __esm({
     init_viewer3d_loader();
     init_kicon_dom();
     init_pinned();
+    init_part_filters();
     init_shown_sources();
     ROW_H2 = 22;
     CSS9 = `
@@ -193002,7 +193033,7 @@ var init_chooser = __esm({
 .klib-head span:last-child { border-right: 0; }
 .klib-head span:first-child { position: relative; overflow: visible; }
 .klib-colgrip { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; cursor: col-resize; z-index: 1; }
-.klib-tree { flex: 1; min-height: 80px; overflow: auto; border: 1px solid var(--line); background: var(--panel); outline: 0; position: relative; }
+.klib-tree { scrollbar-gutter: stable; overflow-anchor: none; flex: 1; min-height: 80px; overflow: auto; border: 1px solid var(--line); background: var(--panel); outline: 0; position: relative; }
 .klib-rows { position: relative; }
 .klib-row { position: absolute; left: 0; right: 0; height: ${ROW_H2}px; line-height: ${ROW_H2}px; display: grid; grid-template-columns: var(--klib-cols, var(--klib-col, 46%) 1fr); cursor: default; white-space: nowrap; user-select: none; }
 .klib-row:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
@@ -193041,10 +193072,11 @@ var init_chooser = __esm({
 .klib-fpsel { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
 .klib-fpsel k-select { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-2); padding: 3px 6px; color: var(--ink); font: 12px var(--font); }
 .klib-foot { align-items: center; }
+.klib-foot button[hidden] { display: none; }
 .klib-foot label { display: flex; gap: 6px; align-items: center; margin-right: 14px; white-space: nowrap; }
 .klib-foot input[type=checkbox] { width: auto; margin: 0; }
 .klib-foot .klib-vsep { width: 1px; align-self: stretch; margin: 3px 4px; background: var(--line); }
-.klib-status { color: var(--ink-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.klib-status { min-width: 0; color: var(--ink-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .klib-cols-dlg { width: 560px; }
 .klib-cols-body { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 8px; padding: 10px 12px; align-items: center; }
 .klib-cols-body .klib-colbox { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -225950,7 +225982,7 @@ async function openEditor(id) {
       return;
     }
   }
-  const wanted2 = new URLSearchParams(location.search).get("doc");
+  const params = new URLSearchParams(location.search), wanted2 = params.get("doc");
   if (boundPcb()) rootSchematic();
   if (!shellOn()) {
     await openPcbOnly(wanted2);
@@ -225980,8 +226012,7 @@ async function openEditor(id) {
       return;
     }
   }
-  if (rootPcb && enterPcb(rootPcb, (rootPcb.schematic || rootPcb.boards[0] || rootPcb.pro).docId)) {
-    rootSchematic();
+  if ((params.get("block") || params.get("parts")) && rootPcb && enterPcb(rootPcb, (rootPcb.schematic || rootPcb.boards[0] || rootPcb.pro).docId)) {
     const doc2 = firstDoc(state.docs, state.project.docs, null);
     if (doc2) {
       await openDoc(doc2);
@@ -226350,7 +226381,7 @@ async function openDoc(doc2) {
   }
   setupEditorChrome();
   publishDocs();
-  const several = state.docs.length > 1 || !!(boundPcb() && boundPcb().dir) || shellOn() && allDocs().some((d) => isHostedDoc(d));
+  const several = shellOn() || state.docs.length > 1 || !!(boundPcb() && boundPcb().dir);
   let url = `/p/${state.project.projectId}/edit` + (doc2.docType === "footprint" ? `?fp=${encodeURIComponent(doc2.docId)}` : several ? `?doc=${doc2.docId}` : "");
   const linked = new URLSearchParams(location.search).get("block");
   if (linked) url += (url.includes("?") ? "&" : "?") + "block=" + encodeURIComponent(linked);
@@ -269628,6 +269659,23 @@ install();
 // web/domains/pcb/fab/index.ts
 init_board_setup();
 
+// web/domains/pcb/parts/passive-value.ts
+function parseValue(raw2, kind) {
+  const s2 = String(raw2 || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
+  if (!s2 || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s2)) return null;
+  const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
+  let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s2);
+  if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
+  m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s2);
+  if (!m) return null;
+  let v = parseFloat(m[1]);
+  let unit2 = m[2];
+  if (unit2 === "m" && kind === "R") unit2 = "m";
+  if (unit2 === "M" && kind !== "R") unit2 = "m";
+  v *= mult[unit2] ?? 1;
+  return isFinite(v) ? v : null;
+}
+
 // web/domains/pcb/sim/em-model.ts
 init_outline();
 init_board_setup();
@@ -271714,21 +271762,6 @@ var isPassive2 = (f5) => /^(R|C|L|FB|JP|SJ|NT)\d/i.test(f5.ref) && f5.pads.filte
 var isChip = (f5) => /^(U|IC|M|MOD|Q)\d/i.test(f5.ref);
 var padName = (p) => `${p.fp.ref}.${p.number}`;
 var r32 = (v) => Math.round(v * 1e3) / 1e3;
-function parseValue(raw2, kind) {
-  const s2 = String(raw2 || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
-  if (!s2 || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s2)) return null;
-  const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
-  let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s2);
-  if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
-  m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s2);
-  if (!m) return null;
-  let v = parseFloat(m[1]);
-  let unit2 = m[2];
-  if (unit2 === "m" && kind === "R") unit2 = "m";
-  if (unit2 === "M" && kind !== "R") unit2 = "m";
-  v *= mult[unit2] ?? 1;
-  return isFinite(v) ? v : null;
-}
 function bandOf(m, chainParts) {
   const text7 = (fs2) => fs2.map((f5) => `${f5.lib} ${f5.value} ${f5.props.get("MPN") || ""} ${f5.props.get("Description") || ""}`).join(" ");
   const local = text7(chainParts), all2 = text7(m.footprints);

@@ -3,6 +3,8 @@
 // vendors. Kept on the server (GET/PUT /api/parts/sources, src/parts/sources.rs), so the web and
 // desktop choosers, the Vendor Parts dialog and the MCP all follow one choice.
 
+import { partsFetch } from "../parts/transport";
+
 export const PART_SOURCES: { id: string; label: string }[] = [
   { id: "kicad", label: "KiCad Libraries" },
   { id: "lcsc", label: "LCSC" },
@@ -19,7 +21,7 @@ const listeners = new Set<() => void>();
 /** The sources turned off (empty until the server answers, and when signed out). */
 export function hiddenSources(): Promise<Set<string>> {
   if (hidden) return Promise.resolve(hidden);
-  if (!loading) loading = fetch("/api/parts/sources", { credentials: "same-origin" })
+  if (!loading) loading = partsFetch("/api/parts/sources", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : { hidden: [] }))
     .then((j: { hidden?: string[] }) => (hidden = new Set(Array.isArray(j.hidden) ? j.hidden : [])), () => new Set<string>())
     .finally(() => { loading = null; });
@@ -32,7 +34,7 @@ export function hiddenSourcesNow(): Set<string> | null { return hidden; }
 export async function setSourceShown(id: string, shown: boolean): Promise<Set<string>> {
   const next = new Set(await hiddenSources());
   if (shown) next.delete(id); else next.add(id);
-  const r = await fetch("/api/parts/sources", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hidden: Array.from(next) }) });
+  const r = await partsFetch("/api/parts/sources", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hidden: Array.from(next) }) });
   const j = await r.json().catch(() => ({})) as { hidden?: string[]; message?: string };
   if (!r.ok) throw new Error(j.message || `The server answered ${r.status}.`);
   hidden = new Set(j.hidden || []);

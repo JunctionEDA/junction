@@ -1,0 +1,24 @@
+/* The native window supplies the frame. Keep preview actions visible at the bottom. */
+body { margin:0; background:var(--bench); color:var(--ink); font:var(--fs-base)/1.4 var(--font); }
+button,input,textarea { font:inherit; color:inherit; }
+#kp-dialog .kp { width:100vw; height:100vh; border:0; border-radius:0; box-shadow:none; }
+#kp-dialog .kp-side { width:clamp(305px,33%,430px); min-width:0; }
+#kp-dialog .kp-main { min-height:0; }
+#kp-dialog .kp-bom-toolbar #kp-bom-sum { min-width:160px; font-size:12px; }
+#kp-dialog .kp-bom-toolbar #kp-boards { max-width:60px; }
+#kp-dialog #kp-bom :is(td,th) { padding-inline:5px; }
+@media (max-width:1160px) {
+  #kp-dialog .kp-bom-toolbar #kp-bom-sum { order:1; flex-basis:100% !important; }
+  #kp-dialog .kp-bom-toolbar #kp-bom-match { margin-left:auto; }
+}
+#kp-dialog .kp-bar .kp-btn { padding:4px 8px; }
+#kp-dialog .kp-actions { flex-shrink:0; }
+#kp-dialog .kp-photo img { height:clamp(108px,22vh,190px); }
+#kp-dialog #kp-bom .kp-dim { max-width:clamp(120px,16vw,260px); }
+#kp-dialog #kp-bom td:nth-child(1) { max-width:120px; }
+#kp-dialog #kp-bom td:nth-child(4) { overflow-wrap:anywhere; min-width:125px; }
+#kp-dialog #kp-bom td:nth-child(4) .kp-dim { max-width:none; }
+#kp-dialog .kp-dim { line-height:1.45; }
+#notice:not(:empty) { position:fixed; z-index:500; bottom:12px; left:12px; max-width:60%;
+  background:var(--panel); border:1px solid var(--line-2); border-radius:var(--r-3);
+  color:var(--ink); padding:8px 12px; box-shadow:var(--shadow-dialog); }

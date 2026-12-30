@@ -663,6 +663,7 @@ void SCH_COLLAB_TOOL::beginSession( const nlohmann::json& aProject, const wxStri
     // the failed project's identity behind for Copy Share Link and History to act on.
     std::map<wxString, wxString> docIdByPath;
     std::map<wxString, wxString> pathByDocId;
+    std::map<wxString, wxString> remoteByDocId;
 
     if( aProject.contains( "docs" ) && aProject[ "docs" ].is_array() )
     {
@@ -672,13 +673,18 @@ void SCH_COLLAB_TOOL::beginSession( const nlohmann::json& aProject, const wxStri
                 continue;
 
             wxString docId = wxString::FromUTF8( doc.value( "docId", "" ) );
-            wxString path = wxString::FromUTF8( doc.value( "path", "" ) );
+            // The schematic sync engine works relative to this .kicad_pro. Other PCBs
+            // may contain a sheet with exactly the same local name.
+            wxString remote = wxString::FromUTF8( doc.value( "path", "" ) );
+            wxString path = COLLAB_PROJECT::LocalPath( m_frame->Prj().GetProjectPath(),
+                                                       m_frame->Prj().GetProjectName(), remote );
 
             if( docId.IsEmpty() || path.IsEmpty() )
                 continue;
 
             docIdByPath[ path ] = docId;
             pathByDocId[ docId ] = path;
+            remoteByDocId[ docId ] = remote;
         }
     }
 
@@ -698,6 +704,7 @@ void SCH_COLLAB_TOOL::beginSession( const nlohmann::json& aProject, const wxStri
 
     m_docIdByPath = std::move( docIdByPath );
     m_pathByDocId = std::move( pathByDocId );
+    m_remoteByDocId = std::move( remoteByDocId );
 
     COLLAB_SESSION& session = COLLAB_SESSION::Get();
 
@@ -829,6 +836,7 @@ void SCH_COLLAB_TOOL::endSession()
 
     m_docIdByPath.clear();
     m_pathByDocId.clear();
+    m_remoteByDocId.clear();
     m_lastSentState = nlohmann::json();
     m_lastSentDocId.clear();
     m_presenceDirty = false;
@@ -1230,7 +1238,7 @@ void SCH_COLLAB_TOOL::onTimer( wxTimerEvent& aEvent )
         { "children", children },
         { "ghost", ghost },
         { "dragLines", dragLines },
-        { "sheetFile", sheetFile.ToStdString( wxConvUTF8 ) },
+        { "sheetFile", m_remoteByDocId.at( docId ).ToStdString( wxConvUTF8 ) },
         { "sheetPath", m_frame->GetCurrentSheet().PathAsString().ToStdString( wxConvUTF8 ) },
     };
 
@@ -1322,6 +1330,7 @@ void SCH_COLLAB_TOOL::applyFollow()
 
     // Find the followed peer on whichever doc they currently present on.
     const nlohmann::json* state = nullptr;
+    wxString              peerSheet;
 
     for( const auto& [path, docId] : m_docIdByPath )
     {
@@ -1331,6 +1340,7 @@ void SCH_COLLAB_TOOL::applyFollow()
         if( it != peers.end() && it->second.state.is_object() )
         {
             state = &it->second.state;
+            peerSheet = path;
             break;
         }
     }
@@ -1343,8 +1353,6 @@ void SCH_COLLAB_TOOL::applyFollow()
     }
 
     // Sheet-follow: switch to the sheet the peer is looking at.
-    wxString peerSheet = wxString::FromUTF8( state->value( "sheetFile", "" ) );
-
     if( !peerSheet.IsEmpty() && peerSheet != currentSheetFile() )
     {
         for( const SCH_SHEET_PATH& path : m_frame->Schematic().Hierarchy() )
@@ -2355,10 +2363,10 @@ void SCH_COLLAB_TOOL::rebuildOverlay()
 
     std::set<KIID>                ghostedNow;
     wxString                      docId = currentDocId();
-    wxString                      sheetFile = currentSheetFile();
-
     if( !docId.IsEmpty() )
     {
+        const wxString& sheetFile = m_remoteByDocId.at( docId );
+
         for( const auto& [clientId, peer] : COLLAB_SESSION::Get().Peers( docId ) )
         {
             if( !peer.state.is_object() )

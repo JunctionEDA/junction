@@ -7,6 +7,8 @@
 // the chip pin that drives it.  A printed antenna (its copper is in the footprint) is simulated as it is; a ceramic
 // chip antenna's radiator is inside the part, so its pad gets a 50 ohm port instead and the board is checked as the
 // feed it presents.  Without an antenna a net (and optionally the far pad) gives the same two-port feed check.
+import { parseValue } from "../parts/passive-value";
+export { parseValue };
 import { boardShape } from "../viewer3d/outline";
 import type { FabContext } from "../fab";
 import { boardHeader } from "../canvas/board-setup";
@@ -90,23 +92,6 @@ const isPassive2 = (f: Footprint): boolean => /^(R|C|L|FB|JP|SJ|NT)\d/i.test(f.r
 const isChip = (f: Footprint): boolean => /^(U|IC|M|MOD|Q)\d/i.test(f.ref);
 const padName = (p: Pad): string => `${p.fp.ref}.${p.number}`;
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
-
-/** "2.2pF", "2p2", "3n9", "0R", "1k", "DNP": the part's value in SI, null when it has none. */
-export function parseValue(raw: string, kind: "R" | "C" | "L"): number | null {
-  const s = String(raw || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
-  if (!s || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s)) return null;
-  const mult: Record<string, number> = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
-  // RKM style: 2p2, 3n9, 4R7, 1k5
-  let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s);
-  if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
-  m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s);
-  if (!m) return null;
-  let v = parseFloat(m[1]); let unit = m[2];
-  if (unit === "m" && kind === "R") unit = "m";     // milliohm
-  if (unit === "M" && kind !== "R") unit = "m";     // "1Mf" is never meant; treat M as milli for C and L only when it is lower case
-  v *= mult[unit] ?? 1;
-  return isFinite(v) ? v : null;
-}
 
 /** The band a board's radio works in, from the parts on the RF chain and the board's other parts. */
 export function bandOf(m: BoardModel, chainParts: Footprint[]): { band: [number, number]; why: string } {

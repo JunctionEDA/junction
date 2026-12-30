@@ -48,6 +48,7 @@ struct BOM_PART
 {
     std::string ref, id, sheet, value, footprint;
     FIELDS      fields;
+    std::string symbol;   ///< Library item name, without the library prefix.
 };
 
 /// Which vendor part a set of fields names: { vendor (null or lcsc|mouser|digikey|farnell), vendorId, mpn, manufacturer }.

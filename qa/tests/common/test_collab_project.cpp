@@ -223,6 +223,148 @@ BOOST_AUTO_TEST_CASE( FilesRenamedInTheFolderAreFoundAsRenames )
 }
 
 
+BOOST_AUTO_TEST_CASE( MultipleBoardsHaveDistinctPathsAndLabels )
+{
+    using namespace COLLAB_PROJECT;
+
+    auto listing = nlohmann::json::parse( R"({
+        "projectFiles": [
+            "Carrier Telemetry/Carrier Telemetry.kicad_pro", "cookie.kicad_pro",
+            "Module Driver/Module Driver.kicad_pro", "a/deeper/module.kicad_pro",
+            "b/deeper/module.kicad_pro", "b/deeper/module.kicad_pro",
+            "../bad.kicad_pro", "/absolute.kicad_pro", "bad.collab/base/old.kicad_pro",
+            "broken//file.kicad_pro", "wrong.kicad_sch", 42
+        ] })" );
+    auto files = ProjectFiles( listing );
+
+    BOOST_REQUIRE_EQUAL( files.size(), 5 );
+    BOOST_CHECK_EQUAL( files.front(), wxString( "cookie.kicad_pro" ) );
+    BOOST_CHECK_EQUAL( BoardLabel( files[0], files ), wxString( "cookie" ) );
+    BOOST_CHECK_EQUAL( BoardLabel( files[1], files ), wxString( "Carrier Telemetry" ) );
+    BOOST_CHECK_EQUAL( BoardLabel( files[2], files ), wxString( "Module Driver" ) );
+    BOOST_CHECK_EQUAL( BoardLabel( files[3], files ), wxString( "a/deeper/module" ) );
+    BOOST_CHECK_EQUAL( BoardLabel( files[4], files ), wxString( "b/deeper/module" ) );
+
+    auto full = nlohmann::json::parse( R"({ "docs": [
+        { "path": "a.kicad_pro" }, { "path": "a/a.kicad_pro" }, { "path": "a.kicad_sch" }
+    ] })" );
+    files = ProjectFiles( full );
+    BOOST_REQUIRE_EQUAL( files.size(), 2 );
+    BOOST_CHECK_EQUAL( BoardLabel( files[1], files ), wxString( "a/a" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ExistingSingleBoardPreservesLocalRename )
+{
+    using namespace COLLAB_PROJECT;
+    SCRATCH_DIR projects( wxS( "one" ) );
+    wxString    pro = makeLocalCopy( projects.path, wxS( "new" ), wxS( "one" ) );
+    std::vector<wxString> files{ wxS( "original.kicad_pro" ) };
+
+    BOOST_CHECK_EQUAL( BoardCopy( pro, files.front(), files ), pro );
+    BOOST_CHECK( LinkBoard( pro, "http://server.test", "one", files.front(), files ) );
+    BOOST_CHECK_EQUAL( BoardCopy( pro, files.front(), files ), pro );
+}
+
+
+BOOST_AUTO_TEST_CASE( MultiBoardLinksAreScopedAcrossReopensAndRenames )
+{
+    using namespace COLLAB_PROJECT;
+    SCRATCH_DIR projects( wxS( "multiple" ) );
+    wxString    server = wxS( "http://server.test" );
+    wxString    id = wxS( "multi" );
+    wxString    rootPro = makeLocalCopy( projects.path, wxS( "top" ), id );
+    wxString    root = wxFileName( rootPro ).GetPath();
+    wxString    deep = wxS( "boards/rev B/module.kicad_pro" );
+    wxString    other = wxS( "boards/rev C/module.kicad_pro" );
+    std::vector<wxString> files{ wxS( "top.kicad_pro" ), deep, other };
+
+    auto put = [&]( const wxString& aRel, const wxString& aText )
+               {
+                   wxFileName f( root + wxFileName::GetPathSeparator()
+                                 + wxFileName( aRel, wxPATH_UNIX ).GetFullPath() );
+
+                   if( !f.DirExists() )
+                       BOOST_REQUIRE( f.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) );
+
+                   wxFFile out( f.GetFullPath(), wxS( "w" ) );
+                   BOOST_REQUIRE( out.Write( aText ) && out.Close() );
+                   return f.GetFullPath();
+               };
+
+    put( "top.kicad_pcb", "top" );
+    wxString selected = put( deep, "{}" );
+    wxString sibling = put( other, "{}" );
+    wxString dir = wxFileName( selected ).GetPath();
+    wxString board = put( "boards/rev B/module.kicad_pcb", "rev B" );
+    put( "boards/rev C/module.kicad_pcb", "rev C" );
+    put( "boards/rev B/sheets/power.kicad_sch", "power" );
+
+    // Old downloads only linked one .kicad_pro. Resolve another from it, even when
+    // the first one the archive supplied was nested and had a non-unique basename.
+    BOOST_CHECK_EQUAL( BoardCopy( rootPro, deep, files ), selected );
+    WriteLocalLink( dir, "module", server, id );
+    BOOST_CHECK_EQUAL( BoardCopy( selected, other, files ), sibling );
+    BOOST_CHECK_EQUAL( BoardCopy( selected, "top.kicad_pro", files ), rootPro );
+
+    BOOST_REQUIRE( LinkBoard( rootPro, server, id, "top.kicad_pro", files ) );
+    BOOST_REQUIRE( LinkBoard( selected, server, id, deep, files ) );
+    BOOST_CHECK( !LinkBoard( selected, server, "different", deep, files ) );
+    BOOST_CHECK( !LinkBoard( selected, server, id, other, files ) );
+    WriteLocalLink( dir, "module", server, id );
+    BOOST_CHECK_EQUAL( RemoteDirectory( dir, "module" ), wxString( "boards/rev B" ) );
+    BOOST_CHECK( RemoteDirectory( root, "top" ).empty() );
+    BOOST_CHECK_EQUAL( RemotePath( root, "top", "top.kicad_pcb" ), wxString( "top.kicad_pcb" ) );
+    BOOST_CHECK_EQUAL( RemotePath( dir, "module", "sheets/power.kicad_sch" ),
+                       wxString( "boards/rev B/sheets/power.kicad_sch" ) );
+    BOOST_CHECK_EQUAL( LocalPath( dir, "module", "boards/rev B/module.kicad_pcb" ),
+                       wxString( "module.kicad_pcb" ) );
+    BOOST_CHECK( LocalPath( root, "top", deep ).empty() );
+    BOOST_CHECK( LocalPath( dir, "module", "boards/rev C/module.kicad_pcb" ).empty() );
+    BOOST_CHECK( LocalPath( dir, "module", "boards/rev B2/module.kicad_pcb" ).empty() );
+    BOOST_CHECK( RemotePath( root, "top", "boards/rev B/module.kicad_pcb" ).empty() );
+    BOOST_CHECK( RemotePath( dir, "module", "../rev C/module.kicad_pcb" ).empty() );
+
+    SeedSyncBases( root, "top" );
+    SeedSyncBases( dir, "module" );
+    BOOST_CHECK_EQUAL( ReadSyncBase( root, "top", "top.kicad_pcb" ), "top" );
+    BOOST_CHECK( ReadSyncBase( root, "top", "boards/rev B/module.kicad_pcb" ).empty() );
+    BOOST_CHECK_EQUAL( ReadSyncBase( dir, "module", "module.kicad_pcb" ), "rev B" );
+
+    auto docs = nlohmann::json::parse( R"([
+        {"path":"top.kicad_pcb"}, {"path":"boards/rev B/module.kicad_pcb"},
+        {"path":"boards/rev C/module.kicad_pcb"}, {"path":"boards/rev B/sheets/power.kicad_sch"}
+    ])" );
+    BOOST_REQUIRE( wxRenameFile( board, wxFileName( dir, "renamed.kicad_pcb" ).GetFullPath() ) );
+    auto renames = FindLocalRenames( dir, "module", docs );
+    BOOST_REQUIRE_EQUAL( renames.size(), 1 );
+    BOOST_CHECK_EQUAL( renames[0].first, wxString( "boards/rev B/module.kicad_pcb" ) );
+    BOOST_CHECK_EQUAL( renames[0].second, wxString( "boards/rev B/renamed.kicad_pcb" ) );
+    BOOST_CHECK( FindLocalRenames( root, "top", docs ).empty() );
+
+    // The nested project itself follows the board. The adopted .collab directory can
+    // still name the old file when a fresh online listing arrives.
+    wxString renamed = wxFileName( dir, "renamed.kicad_pro" ).GetFullPath();
+    wxString remote = wxS( "boards/rev B/renamed.kicad_pro" );
+    BOOST_REQUIRE( wxRenameFile( selected, renamed ) );
+    docs[1]["path"] = "boards/rev B/renamed.kicad_pcb";
+    docs.push_back( { { "path", "boards/rev B/module.kicad_pro" } } );
+    renames = FindLocalRenames( dir, "renamed", docs );
+    BOOST_REQUIRE_EQUAL( renames.size(), 1 );
+    BOOST_CHECK_EQUAL( renames[0].first, deep );
+    BOOST_CHECK_EQUAL( renames[0].second, remote );
+    BOOST_CHECK_EQUAL( RemoteDirectory( dir, "renamed" ), wxString( "boards/rev B" ) );
+    BOOST_CHECK( BoardCopy( renamed, deep, files ).empty() );
+    files[1] = remote;
+    BOOST_CHECK_EQUAL( BoardCopy( renamed, remote, files ), renamed );
+    BOOST_CHECK_EQUAL( BoardCopy( renamed, other, files ), sibling );
+    BOOST_REQUIRE( LinkBoard( renamed, server, id, remote, files ) );
+    RecordLocalCopyIn( projects.path, id, renamed );
+    BOOST_CHECK_EQUAL( FindLocalCopyIn( projects.path, id ), renamed );
+    BOOST_CHECK_EQUAL( ReadSyncBase( dir, "renamed", "module.kicad_pcb" ), "rev B" );
+}
+
+
 BOOST_AUTO_TEST_CASE( CorruptRegistryRecovers )
 {
     SCRATCH_DIR registry( wxS( "reg" ) );
