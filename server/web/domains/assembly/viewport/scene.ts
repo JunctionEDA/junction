@@ -184,6 +184,29 @@ export class AssemblyScene {
     o.pieces = [];
   }
 
+  /**
+   * Where the pieces INSIDE some instances stand, relative to their instance (a flexible sub-assembly whose
+   * parts have moved): piece world = instance matrix × this.  A piece not named is back at its own place
+   * (SourcePiece.transform).  Instances not named are left alone.
+   */
+  setPieceTransforms(byInstance: ReadonlyMap<string, ReadonlyMap<string, readonly number[]> | null>): void {
+    let touched = false;
+    for (const [id, map] of byInstance) {
+      const o = this.instances.get(id); if (!o) continue;
+      for (const p of o.pieces) {
+        const t = (map && map.get(p.piece.id)) || p.piece.transform;
+        if (t) matrixOf(t, p.group.matrix); else p.group.matrix.identity();
+        touched = true;
+      }
+      o.group.updateMatrixWorld(true);
+    }
+    if (!touched) return;
+    this.viewport.look.contentChanged();
+    this.drawHighlight();
+    this.viewport.invalidate();
+    for (const fn of this.onChange) fn();
+  }
+
   /** Move instances: the fast path of a drag. */
   setTransforms(transforms: ReadonlyMap<string, readonly number[]>): void {
     for (const [id, t] of transforms) {

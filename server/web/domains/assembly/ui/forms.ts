@@ -2,7 +2,8 @@
 // a relation between two mates, an instance pattern.  Each builds its fields from what is in the assembly now
 // and, accepted, calls the editor.
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
-import type { Vec3 } from "../../mechanical/api";
+import { choiceLabel, configInputsOf, minimalChoice, optionsOf, resolveChoice, type ConfigChoice, type Vec3 } from "../../mechanical/api";
+import type { ItemDoc } from "../../../shared/itemdoc/itemdoc";
 import type { PatternItem, RelationItem } from "../document/extras";
 import { relationDef } from "../model/relations";
 import type { AssemblyEditor, FormField } from "./assembly";
@@ -72,5 +73,32 @@ export function askEditPattern(a: AssemblyEditor, p: PatternItem): void {
       linear ? { key: "spacing", label: "Distance", kind: "number", value: p.spacing || 0, unit: "mm" } : { key: "angle", label: "Angle", kind: "number", value: p.angle || 0, unit: "°" },
     ],
     accept: (v) => a.editPattern(p.id, linear ? { count: Number(v.count), spacing: Number(v.spacing) } : { count: Number(v.count), angle: Number(v.angle) }),
+  });
+}
+
+/**
+ * Which configuration of its part studio or sub-assembly an instance uses: a choice per input of the source
+ * (its lists and checkboxes; a number input keeps its default).  The source must have been read.
+ */
+export function askInstanceConfiguration(a: AssemblyEditor, id: string): void {
+  const i = a.getState().instances.find((x) => x.id === id);
+  if (!i || (i.source.kind !== "part" && i.source.kind !== "assembly")) return;
+  const src = (a.sources.handle(i.source.kind, i.source.docId) as { doc?: () => ItemDoc | null } | null)?.doc?.() || null;
+  if (!src) { a.host.toast("Its source has not been read yet. Try again in a moment.", 3000); return; }
+  const inputs = configInputsOf(src).filter((x) => x.kind !== "number");
+  if (!inputs.length) { a.host.toast(`${i.name} comes from a ${i.source.kind === "part" ? "part studio" : "sub-assembly"} with no configurations.`, 4000); return; }
+  const now = resolveChoice(src, (i.source as { configuration?: unknown }).configuration || {});
+  a.ask({
+    iconId: "asm:configurations", title: `${i.name}: configuration`, acceptLabel: "Done",
+    note: "This instance only. Other instances of the same part keep theirs.",
+    fields: inputs.map((x): FormField => (x.kind === "checkbox"
+      ? { key: x.id, label: x.name, kind: "boolean", value: now[x.id] === true }
+      : { key: x.id, label: x.name, kind: "choice", value: String(now[x.id]), options: optionsOf(x).map((o) => ({ value: o.id, label: o.name })) })),
+    accept: (v) => {
+      const choice: ConfigChoice = { ...now };
+      for (const x of inputs) choice[x.id] = x.kind === "checkbox" ? v[x.id] === true : String(v[x.id]);
+      const least = minimalChoice(src, choice);
+      a.setInstanceConfiguration(id, least, least ? choiceLabel(src, least) : "");
+    },
   });
 }

@@ -11,12 +11,12 @@
 // `showPanel`, `ask`, `commit`, `getState` / `subscribe`.
 import type { ReactNode } from "react";
 import { Plane, Vector3 } from "three";
-import { newId, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
+import { modifiedChange, newId, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { ItemDocSession, type SessionStatus } from "../../../shared/itemdoc/sync";
 import type { DocumentHostContext } from "../../../platform/documents/host";
 import { Viewport3D } from "../../../shared/viewport3d/viewport3d";
 import type { BodyMesh, GeomRef, Vec3 } from "../../mechanical/api";
-import { requestInContext } from "../../mechanical/api";
+import { minimalChoice, requestInContext, resolveChoice, hasConfigurations, type ConfigChoice } from "../../mechanical/api";
 import { viewKey } from "../../mechanical/api-ui";
 import { connectorOf } from "../connectors/infer";
 import { multiply } from "../core/transform";
@@ -31,19 +31,20 @@ import {
 } from "../document/extras";
 import { relationDef } from "../model/relations";
 import { planReplicate, replicateChoices, type ReplicateChoice } from "../model/replicate";
-import { ASSEMBLY_KIND, instancesOf, isInstance, isMate, matesOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type MateConnector, type MateItem, type Transform } from "../document/format";
+import { ASSEMBLY_KIND, IDENTITY, configuredDocument, instancesOf, isInstance, isMate, matesOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type MateConnector, type MateItem, type Transform } from "../document/format";
 import { MATES, TOOLS } from "../generated/page";
 import { buildProblem, endFrame, measureMates, reachOf, solveProblem, type Geometry, type MateInfo, type Problem, type ProblemExtras } from "../model/problem";
 import { frameInWorld, prepareA, prepareB } from "../solver/frames";
-import { applyPose, dot, inverse, poseDistance, poseOf, qaxis, qmul, qnorm, transformOf, type Pose } from "../solver/math";
+import { applyPose, compose, dot, inverse, poseDistance, poseOf, qaxis, qmul, qnorm, transformOf, type Pose } from "../solver/math";
 import { solve } from "../solver/solver";
 import { moveToOrigin as toOrigin, triadOf } from "../model/triad";
 import type { DragGoal, MateFrame } from "../solver/types";
 import { SourceManager } from "../sources/manager";
 import { contextItems } from "../document/context";
+import { flexChildOf, isFlexible, setInner, type FlexChild } from "../model/flexible";
 import { BoardPictures } from "../viewport/boards";
 import { PreviewPictures } from "../viewport/preview";
-import type { SourceOffer, SourcePiece } from "../sources/types";
+import type { SourceHandle, SourceOffer, SourcePiece } from "../sources/types";
 import { AssemblyScene, type AssemblyPick, type ConnectorMark } from "../viewport/scene";
 import type { TriadHandle } from "../viewport/triad";
 
@@ -159,6 +160,12 @@ export interface AssemblyState {
   pane: PaneDefinition | null;
   /** an earlier version on screen (showPast): the lists show it, and nothing can be edited */
   past: PastView | null;
+  /**
+   * The assembly's own configuration in view (by input id; {} the default one): kept in this browser, never in
+   * the document.  The instances, mates and solve on screen are that configuration's (format.ts
+   * configuredDocument); edits go to the document as it is stored.
+   */
+  configuration: ConfigChoice;
 }
 
 const EMPTY: AssemblyState = {
@@ -166,7 +173,9 @@ const EMPTY: AssemblyState = {
   instances: [], mates: [], groups: [], positions: [], connectors: [], selection: [], instanceInfo: {}, mateInfo: {}, dof: null, solveMs: 0, building: 0, kernelFailure: null,
   mating: null, inserting: null, connecting: false, renaming: null, explode: 0, exploding: false, animating: null, readout: null, panels: [], form: null, pane: null, past: null,
   relations: [], relationInfo: {}, rigids: [], patterns: [], explodes: [], explodeView: null, explodeDirty: false, picking: null, filter: { face: true, edge: true, vertex: true }, section: null, ui: {},
+  configuration: {},
 };
+const configKey = (docId: string) => `junction:assembly-configuration:${docId}`;
 
 export const mateDef = (type: string): MateDefinition | undefined => MATES.find((d) => d.type === type);
 const add3 = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -200,6 +209,7 @@ export class AssemblyEditor {
     // the view cube (AssemblyView, the part studio's ViewCubeControl), with its own triad, in place of the viewport's view buttons and triad
     this.viewport = new Viewport3D(canvasHost, { viewButtons: false, triad: false });
     this.viewport.fit();
+    try { const kept = localStorage.getItem(configKey(host.doc.docId)); if (kept) { const c = JSON.parse(kept); if (c && typeof c === "object" && !Array.isArray(c)) this.state = { ...this.state, configuration: c }; } } catch (e) { /* none kept */ }
     this.scene = new AssemblyScene(this.viewport);
     this.sources = new SourceManager(host.doc.docId, host.signedIn, () => this.queueRefresh());
     this.boards = new BoardPictures(this.viewport, this.sources);
@@ -302,6 +312,116 @@ export class AssemblyEditor {
     this.set({ past: { ...p, selection: next } });
   }
 
+  // ---------------------------------------------------------------- flexible sub-assemblies
+
+  /** The handle of an assembly document the sources have open: a top-level source, or a child inside one, any depth. */
+  private subHandle(docId: string): SourceHandle | null {
+    const seen = new Set<SourceHandle>();
+    const look = (h: SourceHandle | null): SourceHandle | null => {
+      if (!h || seen.has(h)) return null;
+      seen.add(h);
+      const d = h.doc ? h.doc() : null;
+      if (!d) return null;
+      for (const inner of instancesOf(d)) {
+        if (inner.source.kind !== "assembly" || !h.child) continue;
+        const c = h.child("assembly", inner.source.docId);
+        if (inner.source.docId === docId && c && c.doc && c.doc()) return c;
+        const deeper = look(c); if (deeper) return deeper;
+      }
+      return null;
+    };
+    const top = this.sources.handle("assembly", docId);
+    if (top && top.doc && top.doc()) return top;
+    const doc = this.session.doc;
+    if (!doc) return null;
+    for (const x of instancesOf(doc)) if (x.source.kind === "assembly") { const hit = look(this.sources.handle("assembly", x.source.docId)); if (hit) return hit; }
+    return null;
+  }
+  /** A sub-assembly's document as the sources have it open. */
+  subAssemblyDoc(docId: string): ItemDoc | null { const h = this.subHandle(docId); return h && h.doc ? h.doc() : null; }
+
+  /**
+   * What a flexible sub-assembly instance is solved from (model/flexible.ts): its document, read from the open
+   * source handle, and the frames of its instances' geometry, read from that handle's pieces.  The handle's
+   * pieces stand where the sub-assembly's own document puts them (`<child instance>/<piece>` at child transform ×
+   * piece local), so a frame in the child instance's own space is the piece's, moved back by the child's stored
+   * transform.  With this in the problem's extras, the solver opens the instance (model/problem.ts): its parts
+   * become bodies of this assembly's solve and its own mates move them here.
+   */
+  private flexChild = (i: InstanceItem): FlexChild | null => {
+    if (i.source.kind !== "assembly") return null;
+    const docId = i.source.docId;
+    const h = this.subHandle(docId), doc = h && h.doc ? h.doc() : null;
+    if (!h || !doc) return null;
+    const geometry: Geometry = {
+      frame: (inst, ref) => {
+        const snap = h.snapshot();
+        if (snap.status === "loading") return undefined;
+        const lead = inst.id + "/";
+        let piece = snap.pieces.find((p) => p.id === lead + ref.body);
+        let f = piece ? connectorOf(piece.mesh, ref) : null;
+        if (!f) for (const p of snap.pieces) { if (!p.id.startsWith(lead)) continue; f = connectorOf(p.mesh, ref); if (f) { piece = p; break; } }
+        if (!f || !piece) return null;
+        // the piece in the child instance's own space: its place in the sub-assembly, moved back by the child's stored transform
+        const local = compose(inverse(poseOf(storedTransform(inst))), piece.transform ? poseOf(piece.transform) : poseOf(IDENTITY));
+        return frameInWorld(local, f);
+      },
+      centre: (inst) => {
+        const snap = h.snapshot();
+        const mine = snap.pieces.filter((p) => p.id.startsWith(inst.id + "/"));
+        if (!mine.length) return null;
+        const back = inverse(poseOf(storedTransform(inst)));
+        const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+        for (const p of mine) {
+          const b = p.mesh.bbox, place = compose(back, p.transform ? poseOf(p.transform) : poseOf(IDENTITY));
+          for (let c = 0; c < 8; c++) {
+            const v = applyPose(place, [c & 1 ? b[3] : b[0], c & 2 ? b[4] : b[1], c & 4 ? b[5] : b[2]]);
+            for (let k = 0; k < 3; k++) { if (v[k] < lo[k]) lo[k] = v[k]; if (v[k] > hi[k]) hi[k] = v[k]; }
+          }
+        }
+        return [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+      },
+    };
+    return flexChildOf(doc, geometry, this.flexChild);
+  };
+
+  /**
+   * Where a piece of a flexible instance stands in assembly space, from the solve (this.display holds a pose per
+   * opened inner body, `<instance>/<child>` and deeper).  Null: the instance is not opened, or nothing of it is
+   * solved yet, so the piece stands rigidly with the instance.
+   */
+  private innerWorld(i: InstanceItem, piece: SourcePiece): Pose | null {
+    if (!isFlexible(i)) return null;
+    const segs = piece.id.split("/");
+    if (segs.length < 2) return null;
+    let body = i.id, doc = this.subAssemblyDoc(i.source.docId);
+    let deep: { pose: Pose; stored: Pose } | null = null, stored = poseOf(IDENTITY);
+    for (let k = 0; k < segs.length - 1 && doc; k++) {
+      const id = body + "/" + segs[k];
+      const pose = this.display.get(id);
+      if (!pose) break;
+      const item = doc.items.get(segs[k]);
+      if (!isInstance(item)) break;
+      stored = compose(stored, poseOf(storedTransform(item)));
+      deep = { pose, stored };
+      body = id;
+      doc = item.source.kind === "assembly" ? this.subAssemblyDoc(item.source.docId) : null;
+    }
+    if (!deep) return null;
+    // piece place in the sub-assembly = stored(path) × local, so local = inverse(stored) × place; world = body pose × local
+    return compose(deep.pose, compose(inverse(deep.stored), piece.transform ? poseOf(piece.transform) : poseOf(IDENTITY)));
+  }
+
+  /** The body of the solve a pick lands on: an opened inner part of a flexible instance, else the instance. */
+  private pickBody(pick: AssemblyPick): string {
+    const i = this.instance(pick.instance);
+    if (!i || !isFlexible(i)) return pick.instance;
+    const segs = pick.piece.split("/");
+    let body = pick.instance;
+    for (let k = 0; k < segs.length - 1; k++) { const id = body + "/" + segs[k]; if (!this.display.has(id)) break; body = id; }
+    return body;
+  }
+
   // ---------------------------------------------------------------- refresh: document + sources → solver → screen
   private geometry: Geometry = {
     frame: (instance, ref) => {
@@ -332,13 +452,26 @@ export class AssemblyEditor {
     const draft = this.draftItem(d);
     return [...mates.filter((m) => m.id !== d.id), ...(draft ? [draft] : [])];
   }
-  private extras(doc: ItemDoc): ProblemExtras { return { relations: relationsOf(doc), patterns: patternsOf(doc), rigids: rigidsOf(doc) }; }
-  private problem(doc: ItemDoc): Problem { return buildProblem(instancesOf(doc), this.activeMates(doc), this.connectors, MATES, this.geometry, this.live || undefined, this.extras(doc)); }
+  private extras(doc: ItemDoc): ProblemExtras {
+    return { relations: relationsOf(doc), patterns: patternsOf(doc), rigids: rigidsOf(doc), ...(instancesOf(doc).some((i) => isFlexible(i) && !i.suppressed) ? { flexible: this.flexChild } : {}) };
+  }
+  private problem(raw: ItemDoc): Problem { const doc = this.viewed(raw); return buildProblem(instancesOf(doc), this.activeMates(doc), this.connectors, MATES, this.geometry, this.live || undefined, this.extras(doc)); }
+  /** The document as the configuration in view leaves it (the stored one when it is the default). */
+  viewed(doc: ItemDoc): ItemDoc { return hasConfigurations(doc) ? configuredDocument(doc, resolveChoice(doc, this.state.configuration)) : doc; }
+  /** Look at the assembly in another of its configurations (null: the default).  Nothing is stored in the document. */
+  setConfiguration(choice: ConfigChoice | null): void {
+    const doc = this.session.doc;
+    const least = doc && choice ? minimalChoice(doc, choice) : null;
+    try { if (least) localStorage.setItem(configKey(this.host.doc.docId), JSON.stringify(least)); else localStorage.removeItem(configKey(this.host.doc.docId)); } catch (e) { /* private mode */ }
+    this.set({ configuration: least || {} });
+    this.queueRefresh();
+  }
 
   /** Read the document and the sources again, solve, draw.  `seed`: a mate whose second part should jump into place. */
   private refresh(o: { seed?: string; drives?: { mate: string; key: string; value: number }[] } = {}): void {
-    const doc = this.session.doc;
-    if (!doc || this.closed) return;
+    const raw = this.session.doc;
+    if (!raw || this.closed) return;
+    const doc = this.viewed(raw);
     const instances = instancesOf(doc), mates = matesOf(doc);
     this.connectors = new Map(connectorsOf(doc).map((c) => [c.id, c]));
     this.sources.sync(instances);
@@ -402,15 +535,19 @@ export class AssemblyEditor {
    */
   private follow(sound: boolean): void {
     clearTimeout(this.followTimer);
-    if (!sound || this.live || !this.state.canEdit) return;
-    const pending = (): ItemChange[] => (this.session.doc ? setTransforms(this.session.doc, this.transforms(), 1e-7) : []);
+    // another configuration than the default is looked at here only: its placements are not written for everyone
+    if (!sound || this.live || !this.state.canEdit || Object.keys(this.state.configuration).length) return;
+    const pending = (): ItemChange[] => (this.session.doc ? [...setTransforms(this.session.doc, this.transforms(), 1e-7), ...setInner(this.session.doc, this.display, undefined, 1e-7)] : []);
     if (!pending().length) return;   // (mate values are not rewritten here: they are what the solve aimed at)
     this.followTimer = setTimeout(() => { if (this.closed || this.live || this.drag || !this.state.canEdit) return; const changes = pending(); if (changes.length) this.session.commit(changes, { undoable: false }); }, 500);
   }
 
   /** What a finished gesture stores: the placements on screen and the values the mates have in them. */
   private settled(doc: ItemDoc): ItemChange[] {
-    return [...setTransforms(doc, this.transforms()), ...setMateValues(doc, measureMates(this.problem(doc), this.display))];
+    const values = measureMates(this.problem(doc), this.display);
+    const own = new Map(Array.from(values).filter(([id]) => !id.includes("/")));
+    // the places of the parts inside flexible instances (and their mates' values) are the parent's: model/flexible.ts
+    return [...setTransforms(doc, this.transforms()), ...setMateValues(doc, own), ...setInner(doc, this.display, values)];
   }
   private transforms(): Map<string, Transform> { const out = new Map<string, Transform>(); for (const [id, p] of this.display) out.set(id, transformOf(p)); return out; }
 
@@ -458,6 +595,26 @@ export class AssemblyEditor {
       out.set(id, t);
     }
     this.scene.setTransforms(out);
+    // the parts inside a flexible sub-assembly stand where the solve put them (viewport/scene.ts setPieceTransforms)
+    const flexed = new Map<string, Map<string, readonly number[]> | null>();
+    for (const i of instances) {
+      if (i.source.kind !== "assembly") continue;
+      let mine: Map<string, readonly number[]> | null = null;
+      if (isFlexible(i) && !i.suppressed) {
+        const carrier = this.display.get(i.id);
+        if (carrier) {
+          const back = inverse(carrier);
+          for (const p of this.sources.piecesOf(i).pieces) {
+            const world = this.innerWorld(i, p);
+            if (!world) continue;
+            if (!mine) mine = new Map();
+            mine.set(p.id, transformOf(compose(back, world)));
+          }
+        }
+      }
+      flexed.set(i.id, mine);
+    }
+    if (flexed.size) this.scene.setPieceTransforms(flexed);
     // the boards' pictures stand where their instances do
     this.boards.sync(instances.filter((i) => !i.suppressed && i.source && i.source.kind === "board").map((i) => ({ id: i.id, docId: i.source.docId, hidden: !!i.hidden })), (id) => out.get(id) || null);
   }
@@ -513,6 +670,12 @@ export class AssemblyEditor {
   private pickFrame(pick: AssemblyPick): MateFrame | null {
     const inst = this.instance(pick.instance), pose = this.display.get(pick.instance);
     if (!inst || !pose) return null;
+    // a piece of a flexible sub-assembly may stand away from its rigid place: its frame is where it is drawn
+    if (isFlexible(inst)) {
+      const piece = this.sources.piecesOf(inst).pieces.find((p) => p.id === pick.piece);
+      const world = piece && this.innerWorld(inst, piece);
+      if (piece && world) { const f = connectorOf(piece.mesh, { kind: pick.kind, name: pick.name }); return f ? frameInWorld(world, f) : null; }
+    }
     const f = this.geometry.frame(inst, { kind: pick.kind, body: pick.piece, name: pick.name });
     return f ? frameInWorld(pose, f) : null;
   }
@@ -541,6 +704,21 @@ export class AssemblyEditor {
   private edit(make: (doc: ItemDoc) => ItemChange[]): boolean { const doc = this.session.doc; return !!doc && this.commit(make(doc)); }
   rename(id: string, name: string): void { this.set({ renaming: null }); this.edit((doc) => renameItem(doc, id, name)); }
   startRename(id: string | null): void { this.set({ renaming: id }); }
+  /**
+   * The configuration of its part studio (or sub-assembly) an instance uses: a choice by input id (null: the
+   * default one), with its words beside it for readers that do not have the source (format.ts).
+   */
+  setInstanceConfiguration(id: string, choice: ConfigChoice | null, words: string): void {
+    this.edit((doc) => {
+      const i = doc.items.get(id);
+      if (!isInstance(i) || (i.source.kind !== "part" && i.source.kind !== "assembly")) return [];
+      const source = { ...i.source } as InstanceItem["source"];
+      if (choice && Object.keys(choice).length) { (source as { configuration?: ConfigChoice }).configuration = choice; (source as { configurationName?: string }).configurationName = words; }
+      else { delete (source as { configuration?: unknown }).configuration; delete (source as { configurationName?: unknown }).configurationName; }
+      const c = modifiedChange(i, { ...i, source });
+      return c ? [c] : [];
+    });
+  }
   setFixed(ids: string[], on: boolean): void { this.edit((doc) => setFixed(doc, ids, on)); }
   setHidden(ids: string[], on: boolean): void { this.edit((doc) => setHidden(doc, ids, on)); }
   setSuppressed(ids: string[], on: boolean): void { this.edit((doc) => setSuppressed(doc, ids, on)); }
@@ -935,27 +1113,8 @@ export class AssemblyEditor {
     const doc = this.session.doc, i = this.instance(id);
     if (!doc || !i) return;
     if (i.source.kind !== "part") { this.host.toast("Only a part can be edited in context. Select a part.", 3000); return; }
-    // a sub-assembly's document as the sources have it open (one inside another is reached through its parent)
-    const read = (docId: string): ItemDoc | null => {
-      const seen = new Set<unknown>();
-      const look = (h: any): ItemDoc | null => {
-        if (!h || seen.has(h)) return null; seen.add(h);
-        const d = typeof h.doc === "function" ? h.doc() : null;
-        if (!d) return null;
-        for (const inner of instancesOf(d)) if (inner.source.kind === "assembly") {
-          const c = typeof h.child === "function" ? h.child("assembly", inner.source.docId) : null;
-          if (inner.source.docId === docId && c && typeof c.doc === "function" && c.doc()) return c.doc();
-          const deeper = look(c); if (deeper) return deeper;
-        }
-        return null;
-      };
-      const top: any = this.sources.handle("assembly", docId);
-      if (top && typeof top.doc === "function" && top.doc()) return top.doc();
-      for (const x of instancesOf(doc)) if (x.source.kind === "assembly") { const hit = look(this.sources.handle("assembly", x.source.docId)); if (hit) return hit; }
-      return null;
-    };
     let r;
-    try { r = contextItems(doc, id, read); } catch (e) { this.host.toast(e instanceof Error ? e.message : String(e), 4000); return; }
+    try { r = contextItems(doc, id, (docId) => this.subAssemblyDoc(docId)); } catch (e) { this.host.toast(e instanceof Error ? e.message : String(e), 4000); return; }
     const name = (this.host.doc.path.split("/").pop() || "the assembly").replace(/\.jasm$/i, "");
     requestInContext(i.source.docId, { assembly: this.host.doc.docId, assemblyName: name, instance: i.id, instanceName: i.name, items: r.items, notes: r.notes });
     this.host.openDoc(i.source.docId);
@@ -1017,7 +1176,8 @@ export class AssemblyEditor {
     const solved = solveProblem(problem, { reach: reachOf(problem.mates) });
     const out = new Map<string, Transform>();
     for (const [inst, pose] of solved.result.poses) out.set(inst, transformOf(pose));
-    const changes = [...setTransforms(doc, out), ...setMateValues(doc, measureMates(problem, solved.result.poses))];
+    const values = measureMates(problem, solved.result.poses);
+    const changes = [...setTransforms(doc, out), ...setMateValues(doc, new Map(Array.from(values).filter(([x]) => !x.includes("/")))), ...setInner(doc, solved.result.poses, values)];
     if (changes.length) this.commit(changes);
     this.set({ selection: [id] });
   }
@@ -1187,7 +1347,9 @@ export class AssemblyEditor {
   }
 
   private startBodyDrag(pick: AssemblyPick, ev: PointerEvent): void {
-    const pose = this.display.get(pick.instance);
+    // a part inside a flexible sub-assembly is a body of the solve: dragging it moves it by the inner mates
+    const body = this.pickBody(pick);
+    const pose = this.display.get(body);
     if (!pose) return;
     if (!this.state.selection.includes(pick.instance)) this.select(pick.instance);
     const local = applyPose(inverse(pose), pick.point);
@@ -1198,10 +1360,10 @@ export class AssemblyEditor {
       if (Math.abs(den) < 1e-9) return null;
       const t = ((p0[0] - ray.origin.x) * n.x + (p0[1] - ray.origin.y) * n.y + (p0[2] - ray.origin.z) * n.z) / den;
       // it keeps the way it faces unless a mate turns it: a free part slides under the pointer, it does not swing round
-      const now = (this.live || this.display).get(pick.instance) || pose;
-      return { body: pick.instance, point: local, target: [ray.origin.x + ray.direction.x * t, ray.origin.y + ray.direction.y * t, ray.origin.z + ray.direction.z * t], hold: now.q };
+      const now = (this.live || this.display).get(body) || pose;
+      return { body, point: local, target: [ray.origin.x + ray.direction.x * t, ray.origin.y + ray.direction.y * t, ray.origin.z + ray.direction.z * t], hold: now.q };
     };
-    if (this.beginDrag(pick.instance, goal, null, () => null, ev)) { this.drag!.pending = ev; this.dragStep(); }
+    if (this.beginDrag(body === pick.instance ? pick.instance : body, goal, null, () => null, ev)) { this.drag!.pending = ev; this.dragStep(); }
   }
 
   private startTriadDrag(handle: TriadHandle, instance: string, ev: PointerEvent): void {

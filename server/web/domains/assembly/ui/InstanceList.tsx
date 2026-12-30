@@ -3,6 +3,7 @@
 // instance is in: fixed, held by its mates, how many freedoms they leave it, hidden, suppressed, and in red, with
 // the reason, a source that failed or a mate on it that cannot hold.  A click selects (Shift: a range, Ctrl: one
 // more); a right click offers everything that can be done to it; rows drag to another place or into a folder.
+import { askInstanceConfiguration } from "./forms";
 import { useState } from "react";
 import { cx } from "../../../shared/util";
 import { tipHandlers } from "../../mechanical/api-ui";
@@ -116,6 +117,7 @@ export function InstanceList({ assembly }: { assembly: AssemblyEditor }) {
       { label: all((i) => !!i.suppressed) ? "Unsuppress" : "Suppress", run: () => assembly.setSuppressed(ids, !all((i) => !!i.suppressed)), disabled: ro },
       { label: one && one.source.kind !== "part" ? "Open its source" : "Edit the part", run: () => assembly.openSource(one!.id), disabled: !one },
       { label: "Edit in context", run: () => assembly.editInContext(one!.id), disabled: ro || !one || one.source.kind !== "part" },
+      { label: "Configuration…", run: () => askInstanceConfiguration(assembly, one!.id), disabled: ro || !one || (one.source.kind !== "part" && one.source.kind !== "assembly") },
       { label: "Replace…", run: () => assembly.openInsert(one!.id), disabled: ro || !one || copy, rule: true },
       { label: "Move to origin", run: () => assembly.moveToOrigin(one!.id), disabled: ro || !one || !!s.instanceInfo[one.id]?.grounded },
       { label: "Move to origin and align", run: () => assembly.moveToOrigin(one!.id, true), disabled: ro || !one || !!s.instanceInfo[one.id]?.grounded },
