@@ -75,8 +75,10 @@ jobs:
           # libgit2 2.0 changed calls this commit uses; build with 1.9 as 2.4.4 did.
           G="$B/opt/libgit2@1.9"
           export PKG_CONFIG_PATH="$G/lib/pkgconfig"
-          if [ -e "$B/include/git2.h" ]; then brew unlink libgit2; fi
-          grep LIBGIT2_VERSION "$G/include/git2/version.h"
+          for h in "$G/include/git2/version.h" "$B/include/git2/version.h"; do
+            [ ! -e "$h" ] || grep -E 'LIBGIT2_VERSION +"1\.9\.' "$h" || { echo "$h is not libgit2 1.9"; exit 1; }
+          done
+          test -e "$G/lib/libgit2.dylib"
           cmake -S . -B build -G Ninja \
             -DLIBGIT2_INCLUDE_DIR="$G/include" \
             -DLIBGIT2_LIBRARIES="$G/lib/libgit2.dylib" \
