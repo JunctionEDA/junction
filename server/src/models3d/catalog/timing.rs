@@ -209,13 +209,13 @@ fn idler_options(so_far: &[&str]) -> Vec<Opt> {
 }
 fn idler_find(q: &Query) -> Vec<Found> {
     if other_pulley(q) || other_profile(q) { return Vec::new(); }
-    let idler = q.any(&["idler", "idle pulley", "idler pulley", "idler wheel", "tensioner pulley", "guide pulley", "perlin wheel", "belt idler"]);
+    let idler = q.any(&["idler", "idle pulley", "idler pulley", "idler wheel", "tensioner pulley", "guide pulley", "smooth pulley", "toothless pulley", "smooth timing pulley"]) || (q.has("pulley") && q.has("bearing"));
     let family = !idler && gt2_named(q) && !q.any(&["pulley", "belt", "loop", "clamp"]);   // "GT2" alone: after its pulleys
-    if !(idler && (gt2_named(q) || q.any(&["belt", "timing", "toothed", "smooth"]) || idler_words_only(q))) && !family { return Vec::new(); }
+    if !(idler && (gt2_named(q) || q.any(&["belt", "timing", "toothed", "smooth"]) || plain(q, &["idler", "pulley", "bearing", "wheel"]))) && !family { return Vec::new(); }
     let a = asked(q);
     if a.pitch.is_some_and(|p| p != GT2.pitch) { return Vec::new(); }
     let (toothed, smooth) = (q.any(&["toothed", "with teeth"]), q.any(&["smooth", "flat", "plain", "no teeth", "without teeth", "toothless"]));
-    if family && a != Asked::default() { return Vec::new(); }   // "GT2 20T 5 mm bore" is a pulley
+    if family && !a.only_a_width() { return Vec::new(); }   // "GT2 20T 5 mm bore" is a pulley
     let mut hits: Vec<(f64, Found)> = Vec::new();
     for (k, kind) in ["toothed", "smooth"].iter().enumerate() {
         if (k == 0 && smooth) || (k == 1 && toothed) { continue; }
@@ -227,8 +227,6 @@ fn idler_find(q: &Query) -> Vec<Found> {
     hits.sort_by(|x, y| x.0.total_cmp(&y.0));
     hits.into_iter().take(if family { 2 } else { 12 }).map(|h| h.1).collect()
 }
-/// "idler", "idler pulley", "idler 5 mm bore" say nothing of a chain or a rope.
-fn idler_words_only(q: &Query) -> bool { q.words.iter().all(|w| matches!(w.as_str(), "idler" | "idlers" | "pulley" | "pulleys" | "bore" | "mm" | "bearing" | "with" | "wheel") || w.starts_with(|c: char| c.is_ascii_digit())) }
 
 // ------------------------------------------------------------------ HTD and T pulleys
 
@@ -403,20 +401,22 @@ const BACK: f64 = 0.63;
 /// Half a tooth's width at the land.  A tooth is drawn as one arc through its tip, which stays inside a pulley's groove:
 /// two faces a tooth, where the kernel's own belt has six.
 const TOOTH: f64 = 0.62;
+/// The same tooth in the small picture of the results: along the belt, and how deep.
+const ROUGH: [P; 3] = [[-0.45, 0.56], [0.0, 0.75], [0.45, 0.56]];
 /// A belt of more teeth than this is drawn without them (two faces a tooth, and a part is to stay under 500).
 const MOST_TEETH: f64 = 240.0;
 /// The teeth of the two pulleys a closed belt is drawn round.
 const ROUND: f64 = 20.0;
 const BLACK: &str = "#25272a";
-/// Usual lengths of closed belts, the most usual first.
+/// Usual lengths of closed belts, the most asked for first; any whole number of teeth can be typed.
 const LOOPS: &[f64] = &[
-    200.0, 110.0, 112.0, 122.0, 130.0, 140.0, 150.0, 158.0, 160.0, 170.0, 180.0, 188.0, 190.0, 202.0, 210.0, 220.0, 232.0, 240.0, 250.0, 260.0, 280.0, 300.0, 320.0, 340.0, 360.0, 380.0, 400.0, 420.0, 440.0, 460.0, 480.0, 500.0,
-    520.0, 560.0, 600.0, 610.0, 640.0, 680.0, 700.0, 740.0, 760.0, 800.0, 852.0, 900.0, 960.0, 1000.0, 1100.0, 1140.0, 1220.0, 1280.0, 1350.0, 1500.0,
+    200.0, 280.0, 400.0, 110.0, 610.0, 158.0, 300.0, 852.0, 112.0, 122.0, 130.0, 140.0, 150.0, 160.0, 170.0, 180.0, 188.0, 190.0, 202.0, 210.0, 220.0, 232.0, 240.0, 250.0, 260.0, 320.0, 340.0, 360.0, 380.0, 420.0, 440.0,
+    460.0, 480.0, 500.0, 520.0, 560.0, 600.0, 640.0, 680.0, 700.0, 740.0, 760.0, 800.0, 900.0, 960.0, 1000.0, 1100.0, 1140.0, 1220.0, 1280.0, 1350.0, 1500.0,
 ];
 const LOOP_LEAST: f64 = 80.0;
 const LOOP_MOST: f64 = 3000.0;
 /// Straight stretches to start from; any length can be typed.
-const RUNS: &[f64] = &[300.0, 100.0, 150.0, 200.0, 250.0, 400.0, 500.0, 600.0, 800.0, 1000.0, 1500.0, 2000.0];
+const RUNS: &[f64] = &[300.0, 1000.0, 500.0, 100.0, 200.0, 150.0, 250.0, 400.0, 600.0, 800.0, 1500.0, 2000.0];
 const RUN_LEAST: f64 = 10.0;
 const RUN_MOST: f64 = 5000.0;
 
@@ -436,7 +436,7 @@ impl Way {
     }
     /// The outline `out` outside the pitch line.
     fn outline(&self, out: f64) -> Loop { let r = self.r + out; pen([0.0, r]).arc([0.0, 0.0], [0.0, -r], true).line([self.c, -r]).arc([self.c, 0.0], [self.c, r], true).close() }
-    /// The inside of the belt: `n` teeth and the lands between them, a tooth on the −X side of the first pulley. `fine`: teeth as arcs, else as three lines.
+    /// The inside of the belt: `n` teeth and the lands between them, a tooth on the −X side of the first pulley. `fine`: teeth as arcs, else roughly, for the picture.
     fn teeth(&self, n: usize, fine: bool) -> Loop {
         let land = -GT2.pld;
         let from = self.round() / 2.0;
@@ -444,7 +444,7 @@ impl Way {
         for i in 0..n {
             let s = from + GT2.pitch * i as f64;
             let (a, tip, (b, wheel)) = (self.at(s - TOOTH, land).0, self.at(s, land - GT2.depth).0, self.at(s + TOOTH, land));
-            p = if fine { p.arc(centre(a, tip, b), b, false) } else { p.line(tip).line(b) };
+            p = if fine { p.arc(centre(a, tip, b), b, false) } else { ROUGH.iter().fold(p, |p, [x, h]| p.line(self.at(s + x, land - h).0)).line(b) };
             let (next, there) = self.at(s + GT2.pitch - TOOTH, land);
             p = match (wheel, there) { (Some(c), Some(d)) if fine && c == d => p.arc(c, next, true), _ => p.line(next) };
         }
@@ -490,7 +490,7 @@ fn open_part(args: &[&str]) -> Option<Part> {
     let mut d = Draw::new("rubber");
     d.colour(BLACK);
     d.prism("belt", "Belt", Op::New, Axis::Z, 0.0, width, &[run(length, if toothed { n as usize } else { 0 }, true)]);
-    d.picture(vec![run(24.0, 12, false).points()]);
+    d.picture(vec![run(14.0, 7, false).points()]);
     Some(Part {
         title: format!("GT2 belt {} mm straight, {} mm wide", num(length), num(width)),
         description: format!("Straight run of GT2 (2GT) timing belt, open at both ends: {} mm long, {} mm wide, 1.38 mm thick, {} teeth of 2 mm pitch", num(length), num(width), num(n)),
@@ -506,63 +506,71 @@ fn run(length: f64, n: usize, fine: bool) -> Loop {
         let x = GT2.pitch * (i as f64 - (n as f64 - 1.0) / 2.0);
         let (a, tip, b) = ([x - TOOTH, land], [x, land - GT2.depth], [x + TOOTH, land]);
         p = p.line(a);
-        p = if fine { p.arc(centre(a, tip, b), b, true) } else { p.line(tip).line(b) };
+        p = if fine { p.arc(centre(a, tip, b), b, true) } else { ROUGH.iter().fold(p, |p, [dx, h]| p.line([x + dx, land - h])).line(b) };
     }
     p.line([e, land]).line([e, BACK - GT2.pld]).line([-e, BACK - GT2.pld]).close()
 }
 
-/// Is a belt asked for, and which: (closed, open).  "GT2" alone is both, after the pulleys.
-fn belts_asked(q: &Query) -> (bool, bool) {
+/// How many belts to answer with, closed and straight.
+fn belts_asked(q: &Query, a: &Asked) -> (usize, usize) {
     let named = gt2_named(q);
-    if q.any(&["pulley", "idler", "clamp", "clip", "holder", "tensioner", "gear", "wheel", "sprocket", "sander", "grinder"]) || other_belt(q) || (!named && other_profile(q)) { return (false, false); }
-    let (closed, open) = (q.any(&["closed", "loop", "endless", "continuous"]), q.any(&["open", "straight", "strip", "cut", "roll", "run", "meter", "metre"]));
-    let a = belt_asked(q);
+    if q.any(NOT_A_BELT) || other_belt(q) || (!named && other_profile(q)) || a.pitch.is_some_and(|p| p != GT2.pitch) { return (0, 0); }
     // a length says a belt too: "200-2GT-6", "GT2 400mm" (no pulley has a size of more than 80)
     let belt = q.any(&["belt", "loop"]) || a.length.is_some() || a.loose.iter().any(|l| *l > 80.0);
-    let alone = a == Asked::default();
-    if !(named && (belt || alone) || q.any(&["timing belt", "synchronous belt", "toothed belt"])) { return (false, false); }
-    (closed || !open, open || !closed)
+    // "GT2", "GT2 6 mm": one of each, after the pulleys
+    if named && !belt { return if a.only_a_width() { (1, 1) } else { (0, 0) }; }
+    if !(named || q.any(&["timing belt", "synchronous belt", "toothed belt"]) || q.has("belt") && plain(q, &["belt"])) { return (0, 0); }
+    let closed = q.any(&["closed", "loop", "endless", "continuous"]);
+    let open = q.any(&["open", "straight", "strip", "cut", "roll", "run"]) || (a.metres && !closed);
+    match (closed, open) { (true, false) => (12, 0), (false, true) => (0, 12), _ if a.teeth.is_some() => (12, 0), _ => (5, 5) }
 }
+/// With one of these words it is something for a belt.
+const NOT_A_BELT: &[&str] = &["pulley", "idler", "bore", "shaft", "clamp", "clip", "holder", "tensioner", "gear", "wheel", "sprocket", "sander", "grinder", "cover", "guard", "mount", "bracket", "actuator", "module", "stage", "rail", "cutter"];
 /// Belts without teeth.
 fn other_belt(q: &Query) -> bool { q.any(&["v belt", "vee belt", "vbelt", "poly v", "ribbed", "serpentine", "flat belt", "round belt", "conveyor"]) }
 
-fn belt_hits(q: &Query, usual: &[f64], may: fn(f64) -> bool, id: fn(&str, &str) -> [String; 2]) -> Vec<Found> {
-    let a = belt_asked(q);
-    if a.pitch.is_some_and(|p| p != GT2.pitch) { return Vec::new(); }
-    // the usual lengths, and one of the searcher's own
-    let own: Vec<f64> = a.length.into_iter().chain(a.teeth.map(|t| t * GT2.pitch)).chain(a.loose.iter().copied()).filter(|l| may(*l) && !usual.contains(l)).collect();
-    let mut hits: Vec<(f64, Found)> = Vec::new();
+/// The belts of the lengths and widths that were asked for, the usual ones first: `most` of them.
+fn belt_hits(a: &Asked, most: usize, usual: &[f64], may: fn(f64) -> bool, found_as: fn(u8, &str, &str) -> Found) -> Vec<Found> {
+    if most == 0 { return Vec::new(); }
+    let length = a.length.or(a.teeth.map(|t| t * GT2.pitch));
+    // besides the usual lengths one of the searcher's own; a small number is a length only when the width is known
+    let own: Vec<f64> = length.into_iter().chain(a.loose.iter().copied().filter(|l| *l >= 30.0 || a.belt.is_some())).map(round).filter(|l| may(*l) && !usual.contains(l)).collect();
+    let mut hits: Vec<(usize, Found)> = Vec::new();
     for (n, l) in own.iter().chain(usual).enumerate() { for (w, width) in BELTS.iter().enumerate() {
-        let length = a.length.or(a.teeth.map(|t| t * GT2.pitch));
-        let Some(score) = a.matches(&[(length, *l), (a.belt, *width)]) else { continue };
-        let [x, y] = id(&num(*l), &num(*width));
-        hits.push((n as f64 + 12.0 * w as f64, found(score, &[&x, &y])));
+        if let Some(score) = a.matches(&[(length, *l), (a.belt, *width)]) { hits.push((n + 12 * w, found_as(score, &num(*l), &num(*width)))); }
     } }
-    hits.sort_by(|x, y| x.0.total_cmp(&y.0));
-    // the name alone: one, after the pulleys
-    let most = if a != Asked::default() { 12 } else if q.any(&["belt", "loop"]) { 6 } else { 1 };
+    hits.sort_by_key(|h| h.0);
     hits.into_iter().take(most).map(|h| h.1).collect()
 }
-fn belt_find(q: &Query) -> Vec<Found> { if !belts_asked(q).0 { return Vec::new(); } belt_hits(q, LOOPS, |l| (LOOP_LEAST..=LOOP_MOST).contains(&l) && l % GT2.pitch == 0.0, |l, w| [l.into(), w.into()]) }
-fn open_find(q: &Query) -> Vec<Found> { if !belts_asked(q).1 { return Vec::new(); } belt_hits(q, RUNS, |l| (RUN_LEAST..=RUN_MOST).contains(&l), |l, w| [w.into(), l.into()]) }
+fn belt_find(q: &Query) -> Vec<Found> { let a = belt_asked(q); belt_hits(&a, belts_asked(q, &a).0, LOOPS, |l| (LOOP_LEAST..=LOOP_MOST).contains(&l) && l % GT2.pitch == 0.0, |s, l, w| found(s, &[l, w])) }
+fn open_find(q: &Query) -> Vec<Found> { let a = belt_asked(q); belt_hits(&a, belts_asked(q, &a).1, RUNS, |l| (RUN_LEAST..=RUN_MOST).contains(&l), |s, l, w| found(s, &[w, l])) }
 
 // ------------------------------------------------------------------ what was asked for
 
 /// The sizes a search says, each by the word beside it, and the numbers said without one.
 #[derive(Debug, Default, PartialEq)]
-struct Asked { teeth: Option<f64>, belt: Option<f64>, bore: Option<f64>, length: Option<f64>, pitch: Option<f64>, loose: Vec<f64> }
+struct Asked {
+    teeth: Option<f64>, belt: Option<f64>, bore: Option<f64>, length: Option<f64>, pitch: Option<f64>,
+    /// the shafts of the motor it is for
+    motor: &'static [f64],
+    /// the length was said in metres, as of belt from the roll
+    metres: bool,
+    loose: Vec<f64>,
+}
 #[derive(Clone, Copy, PartialEq)]
 enum Of { Teeth, Belt, Bore, Length, Metres, Pitch, Nema }
 impl Asked {
     fn set(&mut self, of: Of, v: f64) {
-        let (to, v) = match of {
-            Of::Teeth => (&mut self.teeth, v), Of::Belt => (&mut self.belt, v), Of::Bore => (&mut self.bore, v), Of::Length => (&mut self.length, v), Of::Metres => (&mut self.length, v * 1000.0), Of::Pitch => (&mut self.pitch, v),
-            // the shaft of a NEMA 17 stepper motor
-            Of::Nema => { if v == 17.0 { self.bore.get_or_insert(5.0); } return; }
+        let to = match of {
+            Of::Teeth => &mut self.teeth, Of::Belt => &mut self.belt, Of::Bore => &mut self.bore, Of::Length => &mut self.length, Of::Pitch => &mut self.pitch,
+            Of::Metres => { self.length.get_or_insert(v * 1000.0); self.metres = true; return; }
+            Of::Nema => { self.motor = match v as i64 { 8 => &[4.0], 11 | 14 | 16 | 17 => &[5.0], 23 => &[6.35, 8.0, 10.0], 24 => &[8.0, 10.0], 34 => &[14.0, 12.7], _ => &[] }; return; }
         };
         to.get_or_insert(v);
     }
-    fn knows(&self, of: Of) -> bool { match of { Of::Teeth => self.teeth.is_some(), Of::Belt => self.belt.is_some(), Of::Bore => self.bore.is_some(), Of::Length | Of::Metres => self.length.is_some(), Of::Pitch => self.pitch.is_some(), Of::Nema => false } }
+    fn knows(&self, of: Of) -> bool { match of { Of::Teeth => self.teeth.is_some(), Of::Belt => self.belt.is_some(), Of::Bore => self.bore.is_some(), Of::Length | Of::Metres => self.length.is_some(), Of::Pitch => self.pitch.is_some(), Of::Nema => !self.motor.is_empty() } }
+    /// Nothing is said but, at most, a belt's width: that fits pulleys, idlers and belts.
+    fn only_a_width(&self) -> bool { *self == Asked { belt: self.belt, pitch: self.pitch, loose: self.loose.clone(), ..Asked::default() } && self.loose.iter().all(|l| BELTS.contains(l)) }
 }
 
 /// For a pulley: "belt" is the word beside its width ("6 mm belt").
@@ -575,28 +583,37 @@ fn asked(q: &Query) -> Asked { read(q, |w| match w {
     _ => None,
 }) }
 /// For a belt: "belt" is what is asked for, and a number beside it may be any of its sizes.
-fn belt_asked(q: &Query) -> Asked { read(q, |w| match w {
-    "t" | "tooth" | "teeth" => Some(Of::Teeth),
-    "wide" | "width" | "w" => Some(Of::Belt),
-    "long" | "length" | "loop" | "loops" | "perimeter" | "circumference" => Some(Of::Length),
-    "meter" | "meters" | "metre" | "metres" => Some(Of::Metres),
-    "pitch" => Some(Of::Pitch),
-    _ => None,
-}) }
+fn belt_asked(q: &Query) -> Asked {
+    let mut a = read(q, |w| match w {
+        "t" | "tooth" | "teeth" => Some(Of::Teeth),
+        "wide" | "width" | "w" => Some(Of::Belt),
+        "long" | "length" | "perimeter" | "circumference" => Some(Of::Length),
+        "m" | "meter" | "meters" | "metre" | "metres" => Some(Of::Metres),
+        "pitch" => Some(Of::Pitch),
+        _ => None,
+    });
+    if q.any(&["gt2 2m", "2gt 2m"]) && a.length == Some(2000.0) { a.length = None; a.metres = false; }   // the profile's name, not two metres
+    a
+}
+/// A number in millimetres: "6", "6mm" (in "GT2-6mm"), "1/4", "0.25in".
+fn millimetres(w: &str) -> Option<f64> {
+    if let Some(n) = w.strip_suffix("in") { return super::threads::inch_value(n).map(|v| v * 25.4); }
+    if w.contains('/') { return super::threads::inch_value(w).map(|v| v * 25.4); }
+    w.strip_suffix("mm").unwrap_or(w).parse::<f64>().ok().filter(|v| v.is_finite())
+}
+/// Does the word after the number at `j` say what it is?  "belt 20 teeth": yes.  "bore 8 belt 10": no, "belt" has a number of its own.
+fn claimed(words: &[&str], j: usize, label: fn(&str) -> Option<Of>) -> bool {
+    words.get(j + 1).is_some_and(|w| label(w).is_some()) && !(words.get(j + 2).is_some_and(|w| millimetres(w).is_some()) && !claimed(words, j + 2, label))
+}
 fn read(q: &Query, label: fn(&str) -> Option<Of>) -> Asked {
     // "GT2-20T-W6-B5", "20-tooth": a hyphen parts words here
     let words: Vec<&str> = q.text().split(|c: char| c.is_whitespace() || c == '-').filter(|w| !w.is_empty()).collect();
-    let number = |w: &str| -> Option<f64> {
-        if let Some(n) = w.strip_suffix("in") { return super::threads::inch_value(n).map(|v| v * 25.4); }
-        if w.contains('/') { return super::threads::inch_value(w).map(|v| v * 25.4); }
-        w.parse::<f64>().ok().filter(|v| v.is_finite())
-    };
     let mut a = Asked::default();
     let mut used = vec![false; words.len()];
-    // a number and what it is in one word: "20t", "20teeth", "w6", "b5"
+    // a number and what it is in one word: "20t", "20teeth", "w6", "b5", "nema17"
     for (i, w) in words.iter().enumerate() {
         let n = w.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(w.len());
-        let said = if n > 0 { label(&w[n..]).zip(w[..n].parse::<f64>().ok()) } else { ["w", "b"].iter().find_map(|l| label(l).zip(w.strip_prefix(l).and_then(|n| n.parse::<f64>().ok()))) };
+        let said = if n > 0 { label(&w[n..]).zip(w[..n].parse::<f64>().ok()) } else { ["w", "b", "nema"].iter().find_map(|l| label(l).zip(w.strip_prefix(l).and_then(|n| n.parse::<f64>().ok()))) };
         if let Some((of, v)) = said { a.set(of, v); used[i] = true; }
     }
     // a word beside its number: the one before it ("5 mm bore"), else the one after ("bore 5", "bore diameter 5")
@@ -604,17 +621,24 @@ fn read(q: &Query, label: fn(&str) -> Option<Of>) -> Asked {
         let Some(of) = label(w).filter(|of| !a.knows(*of)) else { continue };
         let before = i.checked_sub(1).filter(|_| of != Of::Nema);
         let after = i + 1 + usize::from(words.get(i + 1).is_some_and(|w| matches!(*w, "dia" | "diameter" | "size" | "of" | "is" | "=")));
-        let at = before.into_iter().chain([after]).find_map(|j| words.get(j).filter(|_| !used[j]).and_then(|w| number(w)).map(|v| (j, v)));
+        let at = before.into_iter().chain((!claimed(&words, after, label)).then_some(after)).find_map(|j| words.get(j).filter(|_| !used[j]).and_then(|w| millimetres(w)).map(|v| (j, v)));
         if let Some((j, v)) = at { used[j] = true; a.set(of, v); }
     }
-    a.loose = words.iter().zip(&used).filter(|(_, u)| !**u).filter_map(|(w, _)| number(w)).collect();
+    a.loose = words.iter().zip(&used).filter(|(_, u)| !**u).filter_map(|(w, _)| millimetres(w)).collect();
+    // "2 mm GT2 belt": nothing here has a size of 2, so it is the pitch
+    if let Some(i) = a.loose.iter().position(|l| *l == GT2.pitch).filter(|_| a.pitch.is_none()) { a.loose.remove(i); a.pitch = Some(GT2.pitch); }
     a
 }
 fn same(a: f64, b: f64) -> bool { (a - b).abs() < 0.011 }
 
 impl Asked {
     /// How well a pulley of these sizes is what was asked for: None when it is not.
-    fn fits(&self, teeth: f64, belt: f64, bore: f64) -> Option<u8> { self.matches(&[(self.teeth, teeth), (self.belt, belt), (self.bore, bore)]) }
+    fn fits(&self, teeth: f64, belt: f64, bore: f64) -> Option<u8> {
+        let motor = self.motor.iter().any(|s| same(*s, bore));
+        if self.bore.is_none() && !self.motor.is_empty() && !motor { return None; }
+        let want = self.bore.or((motor && !self.loose.iter().any(|l| same(*l, bore))).then_some(bore));
+        self.matches(&[(self.teeth, teeth), (self.belt, belt), (want, bore)])
+    }
     /// Each size that was said, and what the part has. A number that no word spoke of may be any size not said otherwise.
     fn matches(&self, sizes: &[(Option<f64>, f64)]) -> Option<u8> {
         let mut open: Vec<f64> = Vec::new();
@@ -628,18 +652,28 @@ impl Asked {
 fn other_pulley(q: &Query) -> bool {
     q.any(&["v belt", "vee belt", "vbelt", "v pulley", "v groove", "v grooved", "poly v", "ribbed", "serpentine", "flat belt", "round belt", "conveyor", "cable", "rope", "wire", "wire rope", "sheave", "chain", "clothesline", "lifting", "hoist", "snatch", "pulley block", "crowned"])
 }
+/// With a pulley, belt or idler named and nothing beside it but sizes and words like these, the timing ones are meant: the catalogue has no others.
+const SAYS_NOTHING: &[&str] = &[
+    "a", "an", "and", "for", "of", "the", "with", "x", "m", "w", "b", "t", "printer", "printers", "cnc", "motor", "stepper", "drive", "transmission", "power", "small", "aluminium", "aluminum", "metal", "rubber", "black",
+    "teeth", "tooth", "toothed", "bore", "shaft", "hole", "wide", "width", "long", "length", "dia", "diameter", "pitch", "flange", "flanges", "flanged", "hub", "set", "screw", "screws", "closed", "loop", "endless", "open", "straight", "strip", "belt", "meter", "meters", "metre", "metres",
+];
+fn plain(q: &Query, nouns: &[&str]) -> bool {
+    q.text().split(|c: char| c.is_whitespace() || c == '-').all(|w| w.is_empty() || w.starts_with(|c: char| c.is_ascii_digit()) || w.starts_with("nema") || nouns.contains(&w.trim_end_matches('s')) || SAYS_NOTHING.contains(&w))
+}
 const TIMING: &[&str] = &["timing pulley", "timing belt pulley", "belt pulley", "toothed pulley", "toothed belt pulley", "synchronous pulley", "synchronous belt pulley", "sync pulley", "timing wheel", "synchronous wheel", "timing gear"];
 fn gt2_named(q: &Query) -> bool { q.any(&["gt2", "2gt", "gt 2", "2 gt", "gt2 2m", "2mgt", "gates gt2"]) }
 /// Another belt profile is named.
 fn other_profile(q: &Query) -> bool { q.any(&["htd", "gt3", "3gt", "gt5", "5gt", "gt8", "8gt", "mxl", "xl", "xxl", "at3", "at5", "at10", "t2.5", "t5", "t10", "t20", "3m", "5m", "8m", "14m", "s2m", "s3m", "s5m", "s8m"]) }
 
 fn gt2_find(q: &Query) -> Vec<Found> {
-    if other_pulley(q) || other_profile(q) || q.any(&["idler", "tensioner", "belt clamp", "belt loop", "closed loop"]) { return Vec::new(); }
+    if other_pulley(q) || other_profile(q) || q.any(&["idler", "tensioner", "bearing", "smooth", "toothless", "belt clamp", "belt loop", "closed loop"]) { return Vec::new(); }
     let pulley = q.any(&["pulley", "timing gear", "timing wheel", "synchronous wheel"]);
-    let named = gt2_named(q);
-    let alone = !q.any(&["belt", "loop", "clamp"]);   // "GT2 belt" asks for the belt
-    if !(named && (pulley || alone) || q.any(TIMING) || (pulley && q.words.len() == 1)) { return Vec::new(); }
+    let (named, timing) = (gt2_named(q), q.any(TIMING));
     let a = asked(q);
+    // "GT2 belt" asks for the belt; "GT2 belt 20T" and "GT2 belt 5 mm bore" cannot
+    let belt = q.any(&["belt", "loop", "clamp"]) && a.bore.is_none() && !a.teeth.is_some_and(|t| t * GT2.pitch < LOOP_LEAST);
+    // "pulley 50 mm" may be a diameter
+    if !(named && (pulley || !belt) || timing || q.has("pulley") && plain(q, &["pulley"]) && a.loose.iter().all(|l| *l <= 15.0)) { return Vec::new(); }
     if a.pitch.is_some_and(|p| p != GT2.pitch) { return Vec::new(); }
     let mut hits: Vec<(f64, Found)> = Vec::new();
     for (t, p) in GT2_PULLEYS.iter().enumerate() { for (w, belt) in BELTS.iter().enumerate() { for (b, bore) in BORES.iter().enumerate().filter(|b| *b.1 >= p.4 && *b.1 <= p.5) {
@@ -649,7 +683,7 @@ fn gt2_find(q: &Query) -> Vec<Found> {
     } } }
     hits.sort_by(|x, y| x.0.total_cmp(&y.0));
     // a search shows eight: leave places for the idlers and belts, or for the other pulleys, when nothing says which
-    let most = if a != Asked::default() { 12 } else if !pulley { 4 } else if named { 12 } else { 5 };
+    let most = if !pulley && a.only_a_width() { 4 } else if timing && !named && a == Asked::default() { 5 } else { 12 };
     hits.into_iter().take(most).map(|h| h.1).collect()
 }
 
@@ -682,13 +716,13 @@ pub static FAMILIES: &[Family] = &[
     Family {
         key: "gt2belt", name: "GT2 belts, closed", group: "Power transmission", kind: "Timing belts", standard: "GT2 (2GT)",
         words: "gt2 2gt timing belt closed loop endless synchronous toothed belt rubber 2 mm pitch length width teeth 3d printer",
-        options: |_| vec![Opt::nums("Length", LOOPS, "mm").free(LOOP_LEAST, LOOP_MOST, "mm"), Opt::nums("Belt width", BELTS, "mm")],
+        options: |_| vec![Opt::nums("Length", &listed(LOOPS.iter().copied()), "mm").free(LOOP_LEAST, LOOP_MOST, "mm"), Opt::nums("Belt width", BELTS, "mm")],
         find: belt_find, part: belt_part, samples: &[&["110", "6"], &["200", "6"], &["480", "10"], &["852", "9"]],
     },
     Family {
         key: "gt2open", name: "GT2 belt, straight", group: "Power transmission", kind: "Timing belts", standard: "GT2 (2GT)",
         words: "gt2 2gt timing belt open straight run strip cut length synchronous toothed belt rubber 2 mm pitch width teeth 3d printer",
-        options: |_| vec![Opt::nums("Belt width", BELTS, "mm"), Opt::nums("Length", RUNS, "mm").free(RUN_LEAST, RUN_MOST, "mm")],
+        options: |_| vec![Opt::nums("Belt width", BELTS, "mm"), Opt::nums("Length", &listed(RUNS.iter().copied()), "mm").free(RUN_LEAST, RUN_MOST, "mm")],
         find: open_find, part: open_part, samples: &[&["6", "100"], &["10", "33.5"], &["6", "1000"]],
     },
 ];
@@ -714,6 +748,14 @@ mod tests {
         assert_eq!(first("GT2 pulley for NEMA 17"), "gt2:20:6:5");
         assert_eq!(first("gt2 16t 5mm"), "gt2:16:6:5");
         assert_eq!(first("GT2 pulley 20 teeth 6 mm 8 mm"), "gt2:20:6:8");
+        assert_eq!(first("GT2 belt 20 teeth 5mm bore"), "gt2:20:6:5");
+        // a pulley of no kind named, and one for a motor
+        assert_eq!(first("20T pulley"), "gt2:20:6:5");
+        assert_eq!(first("pulley 16 teeth 5mm bore"), "gt2:16:6:5");
+        assert_eq!(first("3D printer pulley"), "gt2:20:6:5");
+        assert_eq!(first("NEMA 17 pulley"), "gt2:20:6:5");
+        assert_eq!(first("nema17 stepper motor pulley 16T"), "gt2:16:6:5");
+        assert!(ids("NEMA 23 pulley").len() >= 8 && ids("NEMA 23 pulley").iter().all(|i| ["6.35", "8", "10"].contains(&i.rsplit(':').next().unwrap())), "{:?}", ids("NEMA 23 pulley"));
         // every size asked for is in every answer
         for (q, has) in [("GT2 60T", "gt2:60:"), ("GT2 pulley 20T", "gt2:20:")] { assert!(ids(q).iter().filter(|i| i.starts_with("gt2:")).all(|i| i.starts_with(has)), "{q}: {:?}", ids(q)); }
         // no such size
@@ -738,6 +780,10 @@ mod tests {
         assert_eq!(first("16T toothed idler 3mm"), "gt2idler:toothed:16:6:3");
         assert_eq!(first("2GT 20 tooth idler 9mm belt"), "gt2idler:toothed:20:9:5");
         assert_eq!(first("timing belt idler 10mm wide smooth"), "gt2idler:smooth:20:10:5");
+        assert_eq!(first("GT2 pulley with bearing"), "gt2idler:toothed:20:6:5");
+        assert_eq!(first("GT2 16T pulley with 3mm bearing"), "gt2idler:toothed:16:6:3");
+        assert_eq!(first("GT2 smooth pulley 5mm"), "gt2idler:smooth:20:6:5");
+        assert_eq!(first("3D printer idler pulley"), "gt2idler:toothed:20:6:5");
         assert!(ids("GT2 idler").len() >= 8 && ids("GT2 idler").iter().all(|i| i.starts_with("gt2idler:")));
         assert!(!ids("GT2 20T 5mm bore").iter().any(|i| i.starts_with("gt2idler:")), "a size with GT2 is a pulley's");
         assert!(ids("GT2").iter().any(|i| i.starts_with("gt2idler:")), "GT2 alone shows idlers too");
@@ -782,14 +828,27 @@ mod tests {
         assert_eq!(first("GT2 belt loop 274mm"), "gt2belt:274:6");   // not in the list, but whole teeth
         assert_eq!(first("GT2 open belt 500mm"), "gt2open:6:500");
         assert_eq!(first("straight GT2 belt 10mm wide 345mm long"), "gt2open:10:345");
+        assert_eq!(first("GT2 belt 12 mm straight, 6 mm wide"), "gt2open:6:12");
         assert_eq!(first("GT2 belt 1 meter"), "gt2open:6:1000");
+        assert_eq!(first("GT2 belt 5m"), "gt2open:6:5000");
         assert_eq!(first("GT2 timing belt 15mm"), "gt2belt:200:15");
+        assert_eq!(first("GT2-2M belt 2 mm pitch 9mm wide"), "gt2belt:200:9");
+        assert_eq!(first("GT2 belt loop 6mm wide 610mm long"), "gt2belt:610:6");
+        assert_eq!(first("GT2 200x10"), "gt2belt:200:10");
+        assert_eq!(first("GT2 10 inch belt"), "gt2belt:254:6");
+        for q in ["belt", "belts", "drive belt", "belt drive", "rubber belt", "6mm belt", "3D printer belt", "GT2-6mm belt", "toothed belt", "GT2 belt 10mm"] {
+            let eight: Vec<String> = ids(q).into_iter().take(8).collect();
+            assert!(eight.len() == 8 && eight.iter().all(|i| i.starts_with("gt2belt:") || i.starts_with("gt2open:")) && eight[0].starts_with("gt2belt:200:") && eight[7].starts_with("gt2open:"), "{q}: {eight:?}");
+        }
+        for q in ["GT2 belt clamp", "belt tensioner", "belt sander", "seat belt", "tool belt", "belt buckle", "timing belt cover", "belt 5mm pitch", "HTD 5M belt", "XL timing belt", "belt 5m"] { assert!(!ids(q).iter().any(|i| i.starts_with("gt2belt:") || i.starts_with("gt2open:")), "{q}: {:?}", ids(q)); }
         assert!(ids("timing belt").iter().any(|i| i.starts_with("gt2belt:")) && ids("timing belt").iter().any(|i| i.starts_with("gt2open:")));
         assert!(ids("timing belt").iter().all(|i| i.starts_with("gt2belt:") || i.starts_with("gt2open:")), "a belt is not a pulley");
         assert!(ids("GT2 closed loop belt 275mm").is_empty(), "half a tooth");
         // the eight a search shows for the name alone: pulleys first, then the rest that runs with them
-        let eight: Vec<String> = ids("GT2").into_iter().take(8).collect();
-        for key in ["gt2:", "gt2idler:", "gt2belt:", "gt2open:"] { assert!(eight.iter().any(|i| i.starts_with(key)), "{key} is not among {eight:?}"); }
+        for q in ["GT2", "2GT", "GT2 6mm"] {
+            let eight: Vec<String> = ids(q).into_iter().take(8).collect();
+            for key in ["gt2:", "gt2idler:", "gt2belt:", "gt2open:"] { assert!(eight[0].starts_with("gt2:") && eight.iter().any(|i| i.starts_with(key)), "{q}: {key} is not among {eight:?}"); }
+        }
     }
 
     #[test]
@@ -804,7 +863,7 @@ mod tests {
 
     #[test]
     fn other_pulleys_are_not_answered() {
-        for q in ["v-belt pulley", "V belt pulley A section", "vee belt pulley 100mm", "cable pulley", "wire rope pulley", "rope pulley 6mm", "sheave", "flat belt pulley", "chain pulley", "poly-v pulley", "belt", "conveyor belt pulley", "20 tooth gear", "6mm belt", "5mm bore"] {
+        for q in ["v-belt pulley", "V belt pulley A section", "vee belt pulley 100mm", "cable pulley", "wire rope pulley", "rope pulley 6mm", "sheave", "flat belt pulley", "chain pulley", "poly-v pulley", "v-belt", "V belt A 40", "flat belt", "round belt 5mm", "conveyor belt", "conveyor belt pulley", "pulley 50mm", "20 tooth gear", "5mm bore", "clothesline pulley", "pulley block", "gear 20 teeth 5mm bore"] {
             let got: Vec<String> = ids(q).into_iter().filter(|i| super::FAMILIES.iter().any(|f| i.starts_with(&format!("{}:", f.key)))).collect();
             assert!(got.is_empty(), "\"{q}\" answered with {got:?}");
         }
