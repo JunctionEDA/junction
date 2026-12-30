@@ -66,3 +66,6 @@ thirdparty/clipper2/Clipper2Lib/**    -format.clang-format-kicad -whitespace
 
 # Tests compare fixtures byte for byte, so a Windows checkout must not add CR
 qa/data/**  -text
+
+# One test name a line: two branches that each add some keep both
+server/static/tests/list.txt text merge=union

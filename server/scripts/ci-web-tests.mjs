@@ -2,9 +2,9 @@
 // ci-web-tests.mjs — runs the web tests the way `npm test` does, but reports every file instead of stopping at
 // the first failure, and allows the files listed in static/tests/known-failures.txt to fail.
 //
-// The list of test files is read from package.json's "test" script, so `npm test` stays the one place to add a
-// test.  Exit status: 1 when a test outside the known-failures list fails (a regression), 0 otherwise.  A known
-// failure that now passes is reported so it can be taken off the list.
+// The list of test files is static/tests/list.txt, the one place to add a test (`npm test` reads it too).  Exit
+// status: 1 when a test outside the known-failures list fails (a regression), 0 otherwise.  A known failure that
+// now passes is reported so it can be taken off the list.
 //
 //   node scripts/ci-web-tests.mjs          (from server/)
 import { spawnSync } from "node:child_process";
@@ -13,13 +13,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const server = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pkg = JSON.parse(fs.readFileSync(path.join(server, "package.json"), "utf8"));
-const loop = /for t in (.*?); do/.exec(pkg.scripts.test);
-if (!loop) throw new Error('package.json\'s "test" script no longer has the "for t in …; do" loop this runner reads');
-const files = loop[1].trim().split(/\s+/);
-
-const knownPath = path.join(server, "static", "tests", "known-failures.txt");
-const known = new Set(fs.readFileSync(knownPath, "utf8").split("\n").map((l) => l.replace(/#.*/, "").trim()).filter(Boolean));
+const names = (file) => fs.readFileSync(path.join(server, "static", "tests", file), "utf8").split("\n").map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
+const files = names("list.txt");
+const known = new Set(names("known-failures.txt"));
 
 const results = [];
 const run = (name, cmd, args, cwd) => {
