@@ -83,6 +83,7 @@ const zip = await makeZip([['test.kicad_sch', sch], ['test.kicad_pro', '{}']]);
 const form = new FormData();
 form.append('archive', new Blob([zip], { type: 'application/zip' }), 'project.zip');
 form.append('name', 'e2e-project');
+form.append('private', '1');   // a project is public unless its owner says so
 const created = await fetch(`${BASE}/api/projects`, {
   method: 'POST', headers: { Authorization: `Bearer ${alice}` }, body: form });
 const project = await created.json();

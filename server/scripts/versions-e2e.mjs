@@ -102,6 +102,7 @@ const form = new FormData();
 form.append('file', new Blob([pcb]), 'ver.kicad_pcb');
 form.append('file', new Blob(['{"meta":{"version":1}}']), 'ver.kicad_pro');
 form.append('name', 'versions-e2e');
+form.append('private', '1');   // a project is public unless its owner says so
 const up = await fetch(`${BASE}/api/projects`, { method: 'POST', headers: { Authorization: `Bearer ${alice}` }, body: form });
 const project = await up.json();
 const pid = project.projectId;
