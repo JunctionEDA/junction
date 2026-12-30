@@ -7,6 +7,7 @@
 //   * and offers the vendors as a source to the editor's symbol and footprint choosers
 //     (window.KiCadLibrary) when that module is present.
 import { api, type Part, type PartInfo } from "./api";
+import { vendorReplies, vendorSearch } from "./vendor-search";
 import type { LibrarySource } from "../library/sources";
 import { defaultPartFilters, matchesPart, selectedVendors } from "../library/part-filters";
 import { placePart } from "./place";
@@ -59,21 +60,22 @@ function registerSource(): boolean {
       const q = query.trim();
       // the row leads with the unit price and stock (Description column); the details pane lists the price breaks
       const row = (p: PartInfo) => ({ id: `${p.vendor}:${p.vendor_id}`, name: p.mpn || p.vendor_id, description: [listingPrice(p.prices, p.stock).text, p.assembly, p.manufacturer, p.description].filter(Boolean).join(" — "), keywords: `${p.vendor_id} ${p.package}`, library: p.vendor_name, origin: p.vendor,
-        listing: { vendor_name: p.vendor_name, vendor_id: p.vendor_id, prices: p.prices, stock: p.stock, url: p.url, lead_weeks: (p as PartInfo & { lead_weeks?: number | null }).lead_weeks ?? null } });
+        listing: { vendor_name: p.vendor_name, vendor_id: p.vendor_id, assembly: p.assembly, prices: p.prices, stock: p.stock, url: p.url, lead_weeks: (p as PartInfo & { lead_weeks?: number | null }).lead_weeks ?? null } });
       // An empty search box lists the vendor parts this person placed lately (also in the desktop choosers)
       const vendors = selectedVendors(filters, await hiddenSources(), q);
       if (!vendors.length || signal?.aborted) return [];
       if (!q) {
-        try { return (await api.recent(20, signal)).filter((p) => vendors.includes(p.vendor) && matchesPart(filters, p)).map(row); }
+        const cache = vendorSearch(q, signal);
+        try { return (await (cache.recent ??= api.recent(20, signal))).filter((p) => vendors.includes(p.vendor) && matchesPart(filters, p)).map(row); }
         catch { return []; }
       }
       if (q.length < 2) return [];
       // Append in arrival order so a slower vendor can't move a row under the pointer.
       const got: PartInfo[] = [];
       const failures: string[] = [];
-      await Promise.all(vendors.map((v) => api.search(q, v, { drawn: true, chooser: true, assembly: filters.assembly, signal }).then((r) => {
+      await Promise.all(vendorReplies(q, vendors, filters.assembly, signal).map(({ reply }) => reply.then((r) => {
         if (signal?.aborted) return;
-        const hits = r.results.filter((p) => p.vendor === v && matchesPart(filters, p));
+        const hits = r.results.filter((p) => matchesPart(filters, p));
         got.push(...hits);
         for (const e of r.errors || []) if (e.code !== "vendor_not_configured") failures.push(e.message);
         if (hits.length) partial?.(got.map(row));

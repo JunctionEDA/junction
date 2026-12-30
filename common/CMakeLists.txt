@@ -1098,6 +1098,7 @@ set( COMMON_SRCS
     collab/collab_cursor_item.cpp
     collab/collab_proposals.cpp
     collab/desktop_vendor.cpp
+    collab/vendor_search_filters.cpp
     collab/dialog_requirements.cpp
     collab/dialog_vendor_bom.cpp
     datasheet/dialog_datasheet_part.cpp

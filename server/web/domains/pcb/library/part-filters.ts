@@ -19,10 +19,10 @@ export function allAssemblyClasses(selected: readonly string[]): boolean {
   return ASSEMBLY.every((id) => selected.includes(id));
 }
 
-/** A bare LCSC number identifies a single part when LCSC is among the chosen sources. */
+/** A bare LCSC number names one part. Hiding LCSC must not start unrelated vendor searches. */
 export function selectedVendors(filters: PartFilters, hidden: ReadonlySet<string>, query = ""): string[] {
   const ids = filters.vendors.filter((id) => !hidden.has(id));
-  return ids.includes("lcsc") && /^c\d+$/i.test(query.trim()) ? ["lcsc"] : ids;
+  return /^c\d+$/i.test(query.trim()) ? ids.filter((id) => id === "lcsc") : ids;
 }
 
 /** Keep unclassified parts only with no assembly restriction. Other suppliers have no JLCPCB class. */

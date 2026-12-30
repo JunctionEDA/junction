@@ -21,7 +21,7 @@ import { modelPreview, type PreviewApi } from "../editor/pcbdialogs/model3d";
 import { close3DViewer, show3DViewerOn } from "../editor/viewer3d-loader";
 import { bitmapButton, bitmapToggle, ensureIconCss, kicadIcon, CLOSE_MARK_SVG } from "../../../shared/components/kicon-dom";
 import { loadPinnedLibs, savePinnedLibs } from "./pinned";
-import { defaultPartFilters, partFilterControl, selectedVendors } from "./part-filters";
+import { defaultPartFilters, matchesPart, partFilterControl, selectedVendors } from "./part-filters";
 import { hiddenSources, hiddenSourcesNow, onShownSourcesChanged, PART_SOURCES, showInSearchItems } from "./shown-sources";
 
 export interface ChooserOptions {
@@ -399,7 +399,11 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       kicad: true,
       get hidden() { return hiddenSourcesNow() || undefined; },
       loadConfigured: () => sourceGroups.get("vendors")?.src?.configuredVendors?.(),
-      onChange() { onInput(true); input.focus(); },
+      onChange() {
+        if (inputTimer) onInput(true);
+        else { searchSources(); refresh(); }
+        input.focus();
+      },
     }) : null;
     if (filterButton) configBtn.before(filterButton);
     const vendorJump = document.createElement("button");
@@ -921,27 +925,35 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       preload(project.concat(order));
     }, (e: Error) => { if (closed) return; tableError = "KiCad libraries unavailable: " + (e.message || e); tablesIn = true; preload(project); refresh(!userPicked); });
 
-    let sourceTimer = 0, inputTimer = 0;
+    let sourceTimer = 0, inputTimer = 0, sourceRevision = 0;
     let sourceRequest: AbortController | undefined;
     function stopSources(): void {
       window.clearTimeout(sourceTimer);
       sourceRequest?.abort();
+      sourceRequest = undefined;
     }
     function searchSources(): void {
-      stopSources();
-      sourceRequest = new AbortController();
+      window.clearTimeout(sourceTimer);
+      // New text cancels the request. Filter changes only replace the visible subset.
+      sourceRequest ??= new AbortController();
       const { signal } = sourceRequest;
+      const revision = ++sourceRevision;
+      const stale = () => closed || signal.aborted || revision !== sourceRevision;
       for (const g of sourceGroups.values()) {
         if (!g.src || !groups.includes(g)) continue;
         const src = g.src; g.loading = true; g.error = "";
+        if (src.id === "vendors" && g.items?.length) {
+          const ids = selectedVendors(filters, hiddenSourcesNow() || new Set(), query);
+          g.items = g.items.filter((it) => it.origin && ids.includes(it.origin) && matchesPart(filters, { vendor: it.origin, assembly: it.listing?.assembly }));
+        }
         const toItems = (list: unknown): LibItem[] => (Array.isArray(list) ? list : []).map((r): LibItem => ({ id: String(r.id), name: String(r.name), description: r.description, keywords: r.keywords, library: r.library || src.label, source: src.id, origin: typeof r.origin === "string" && r.origin ? r.origin : undefined, listing: r.listing && typeof r.listing === "object" ? r.listing : undefined }));
         // a source may hand over its results as they come in (each vendor as it answers)
-        const partial = (list: unknown) => { if (closed || signal.aborted) return; g.items = toItems(list); queueRefresh(); };
+        const partial = (list: unknown) => { if (stale()) return; g.items = toItems(list); queueRefresh(); };
         Promise.resolve().then(() => src.search(query, kind, partial, filters, signal)).then((list) => {
-          if (closed || signal.aborted) return;
+          if (stale()) return;
           g.items = toItems(list);
           g.loading = false; queueRefresh();
-        }, (e: Error) => { if (closed || signal.aborted) return; g.items = []; g.loading = false; g.error = "Search failed: " + (e.message || e); queueRefresh(); });
+        }, (e: Error) => { if (stale()) return; g.items = []; g.loading = false; g.error = "Search failed: " + (e.message || e); queueRefresh(); });
       }
     }
 

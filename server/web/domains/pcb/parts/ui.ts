@@ -19,6 +19,7 @@ import { closeMark, kicadIcon } from "../../../shared/components/kicon-dom";
 import { popupMenu } from "../dialogs/dom";
 import { hiddenSources, hiddenSourcesNow, showInSearchItems } from "../library/shown-sources";
 import { defaultPartFilters, matchesPart, partFilterControl, selectedVendors } from "../library/part-filters";
+import { vendorReplies } from "./vendor-search";
 
 type Child = Node | string | null | undefined | false;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Record<string, unknown> | null, ...kids: (Child | Child[])[]): HTMLElementTagNameMap[K] {
@@ -162,6 +163,8 @@ class PartsDialog {
   // search
   private filters = defaultPartFilters();
   private request?: AbortController;
+  private searched = "";
+  private searchRevision = 0;
   private review?: AbortController;
   private q = ""; private results: PartInfo[] | null = null; private searchErrors: { vendor: string; message: string }[] = []; private searching = false;
   // the parts this person placed lately (web and desktop), listed until a search runs
@@ -271,15 +274,21 @@ class PartsDialog {
 
   private filtersChanged() {
     if (this.tab !== "search") return;
-    this.request?.abort();
-    ++this.partSeq;
-    this.sel = null; this.part = null; this.partErr = ""; this.partLoading = false;
-    if (this.q.trim().length >= 2) void this.search();
+    if (this.q.trim().length >= 2) void this.search(true);
     else {
+      this.request?.abort();
+      this.keepVisibleSelection(this.visibleRecent());
       this.results = null; this.searchErrors = []; this.searching = false; this.render();
       if (!this.recent) void this.loadRecent();
     }
     this.bodyEl.querySelector<HTMLInputElement>("#kp-q")?.focus();
+  }
+
+  private keepVisibleSelection(rows: PartInfo[]) {
+    const sel = this.sel;
+    if (!sel || rows.some((p) => p.vendor === sel.vendor && p.vendor_id === sel.id)) return;
+    ++this.partSeq;
+    this.sel = null; this.part = null; this.partErr = ""; this.partLoading = false;
   }
 
   private setTab(t: Tab) {
@@ -336,7 +345,15 @@ class PartsDialog {
 
   private renderSearch(): HTMLElement {
     const input = h("input", { type: "text", id: "kp-q", placeholder: "Part number, value or keywords — e.g. STM32F103C8T6, 10k 0603, C8734", value: this.q, style: "flex:1", spellcheck: "false", autocomplete: "off",
-      oninput: (ev: Event) => { this.q = (ev.target as HTMLInputElement).value; if (!this.q.trim() && (this.results || this.searchErrors.length)) this.filtersChanged(); },
+      oninput: (ev: Event) => {
+        this.q = (ev.target as HTMLInputElement).value;
+        if (!this.q.trim() && (this.results || this.searchErrors.length)) this.filtersChanged();
+        else if (this.q.trim() !== this.searched && this.request && !this.request.signal.aborted) {
+          this.request.abort();
+          this.keepVisibleSelection([]);
+          this.results = null; this.searchErrors = []; this.searching = false; this.render();
+        }
+      },
       onkeydown: (ev: KeyboardEvent) => { if (ev.key === "Enter") void this.search(); else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); this.step(ev.key === "ArrowDown" ? 1 : -1); } } });
     const sel = partFilterControl(this.filters, { configured: this.vendors.filter((v) => v.configured).map((v) => v.id),
       hidden: hiddenSourcesNow() ?? undefined, onChange: () => this.filtersChanged() });
@@ -455,34 +472,43 @@ class PartsDialog {
   }
 
   // ------------------------------------------------------------ search and part
-  private async search() {
+  private async search(filterChange = false) {
     const q = this.q.trim();
-    this.request?.abort();
+    const revision = ++this.searchRevision;
+    const reuse = filterChange && this.searched === q && this.request && !this.request.signal.aborted;
+    if (!reuse) {
+      this.request?.abort();
+      this.request = new AbortController();
+      this.searched = q;
+    }
+    const { signal } = this.request!;
     this.searching = false;
     if (q.length < 2) { this.searchErrors = [{ vendor: "", message: "Type at least two characters to search." }]; this.results = null; this.render(); return; }
     if (!this.vendors.length) return; // load() runs the search once it knows which vendors are available
     const hidden = hiddenSourcesNow() ?? new Set<string>();
     const available = this.vendors.filter((v) => v.configured && !hidden.has(v.id));
     const vendors = selectedVendors(this.filters, hidden, q).filter((id) => available.some((v) => v.id === id));
+    this.results = reuse ? (this.results || []).filter((p) => vendors.includes(p.vendor) && matchesPart(this.filters, p)) : [];
+    this.keepVisibleSelection(this.results);
     if (!vendors.length) {
-      this.results = []; this.searchErrors = [{ vendor: "", message: available.length ? "Choose a vendor in Filters." : "Enable a configured vendor in Show in Search." }];
+      const message = /^c\d+$/i.test(q) ? "Enable LCSC to search by LCSC part number." :
+        available.length ? "Choose a vendor in Filters." : "Enable a configured vendor in Show in Search.";
+      this.searchErrors = [{ vendor: "", message }];
       this.render(); return;
     }
-    // the results of the old text go at once: they no longer match what was asked
-    this.request = new AbortController();
-    const { signal } = this.request;
-    this.searching = true; this.searchErrors = []; this.results = []; this.render();
-    // Keep the server's combined search when possible. For a subset, only ask those vendors.
-    const requests = vendors.length === available.length ? ["all"] : vendors;
-    const replies = await Promise.all(requests.map(async (vendor) => {
-      try { return await api.search(q, vendor, { drawn: true, chooser: true, assembly: this.filters.assembly, signal }); }
+    const requests = vendorReplies(q, vendors, this.filters.assembly, signal, vendors.length === available.length ? "all" : "subset");
+    this.searching = !this.results.length; this.searchErrors = [];
+    if (!reuse || requests.some((r) => r.order < 0)) this.render();
+    const replies = await Promise.all(requests.map(async ({ vendor, reply }) => {
+      try { return await reply; }
       catch (e) { return { results: [], errors: [{ vendor, message: errText(e) }] }; }
     }));
-    if (signal.aborted) return;
-    this.results = replies.flatMap((r) => r.results).filter((p) => vendors.includes(p.vendor) && matchesPart(this.filters, p));
-    this.searchErrors = replies.flatMap((r) => r.errors);
+    if (signal.aborted || revision !== this.searchRevision) return;
+    this.results = replies.flatMap((r) => r.results).filter((p) => matchesPart(this.filters, p));
+    if (this.tab === "search") this.keepVisibleSelection(this.results);
+    this.searchErrors = replies.flatMap((r) => r.errors).filter((e, i, all) => all.findIndex((other) => other.message === e.message) === i);
     this.searching = false; this.render();
-    if (this.tab === "search" && this.results.length === 1) void this.select(this.results[0].vendor, this.results[0].vendor_id);
+    if (!reuse && this.tab === "search" && this.results.length === 1) void this.select(this.results[0].vendor, this.results[0].vendor_id);
   }
 
   private async select(vendor: string, id: string, lib?: string, refresh = false) {
@@ -581,6 +607,12 @@ class PartsDialog {
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
+    // WebKit can suspend animation frames in a background dialog. Flush any
+    // remaining price rows now so the table can't stay stuck on "loading".
+    if (redraw) {
+      cancelAnimationFrame(redraw);
+      if (this.bom === lines && this.tab === "bom") this.render();
+    }
     if (await fillLifecycles(lines.map((l) => l.part).filter(Boolean) as Part[], api.status) && this.bom === lines && this.tab === "bom") this.render();
   }
 
@@ -702,7 +734,10 @@ class PartsDialog {
     const progress = () => { status.textContent = `Searching LCSC… ${done++} of ${count} lines`; };
     const panel = h("div", { class: "kp-main kp-match" },
       h("div", { class: "kp-bar" }, h("b", null, "Auto Match LCSC"), status,
-        h("button", { class: "kp-btn", type: "button", id: "kp-match-cancel", onclick: () => this.setTab("bom") }, "Cancel")));
+        h("button", { class: "kp-btn", type: "button", id: "kp-match-cancel", onclick: () => {
+          // Review hasn't changed the BOM. Keep its prices, selection and preview.
+          this.review?.abort(); this.review = undefined; this.render();
+        } }, "Cancel")));
     this.bodyEl.replaceChildren(panel);
     progress();
     await findMatches(rows, this.boards, async q => {

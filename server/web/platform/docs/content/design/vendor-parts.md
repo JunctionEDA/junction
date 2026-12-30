@@ -28,9 +28,11 @@ Each row in the chooser carries a colored tag that says where the part comes fro
 
 ## Choose which vendors and libraries show
 
-If you only buy from one distributor, turn the others off. Right-click the **Vendors** group or any library in **Place Symbols** or **Place Footprints** and open **Show in Search**: tick or untick **KiCad Libraries**, **LCSC**, **Mouser**, **DigiKey** and **Farnell**. In the **Vendor Parts** window the same list is under **Show in Search…** next to the vendor menu.
+On desktop, sign in and open **Choose Symbol** or **Choose Footprint**. Under the search bar, use **Filters** to show or hide **KiCad**, **LCSC**, **DigiKey**, **Mouser** and **Farnell**. The **LCSC** row lets you narrow results to **Basic**, **Preferred** or **Extended** parts for this chooser. Leave all three checked to include parts without an assembly class.
 
-- A vendor you turn off is not asked at all, so searches come back sooner. The group is renamed for the vendors that are left, for example **Vendors (DigiKey)**.
+You can also right-click the **Vendors** group or a library and open **Show in Search**. In **Vendor Parts**, open **Show in Search…** beside **Filters** to change your saved choices.
+
+- Turning off a vendor hides its rows immediately. Turn it back on during the same search to restore its results. New searches skip hidden vendors.
 - **KiCad Libraries** hides the libraries of your global library table from the choosers. Your project's libraries, **Recently Used** and **Already Placed** stay. The power symbol tool always lists them.
 - The choice is kept on your account, so the browser and the desktop app follow it, and the assistant's `find_parts` searches only those vendors. At least one vendor stays on.
 - In the Vendor Parts window, **All vendors** means the vendors you kept; pick one vendor from the menu to search it anyway.

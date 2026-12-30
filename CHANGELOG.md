@@ -38,7 +38,10 @@ new version is out, so install this one by hand once more.
 - **Auto Match LCSC** suggests parts from the name or value and the footprint.
   Review the suggestions together and apply the ones you want. Parts you
   already picked are left alone.
-- Search DigiKey, LCSC or both. Narrow LCSC results to Basic or Extended parts.
+- In Choose Symbol and Choose Footprint, use the checkboxes under the search
+  bar to show KiCad, LCSC, DigiKey, Mouser or Farnell. Narrow LCSC results to
+  Basic, Preferred or Extended parts. Hiding a vendor and showing it again
+  reuses the results for the current search.
 - In the browser, start typing as soon as you press **A**. Loading vendor
   results keeps the symbol chooser in place.
 

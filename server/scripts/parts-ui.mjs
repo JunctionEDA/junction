@@ -120,6 +120,8 @@ async function chooserChecks(page) {
     { vendor: 'lcsc', vendor_name: 'LCSC', vendor_id: 'C2', mpn: 'TESTPART-E', assembly: 'extended' },
   ].map(p => ({ ...p, prices: [], stock: 100, manufacturer: 'Fixture', package: '0603', description: 'Fixture part' }));
   const partUrl = '**/api/parts/part?*', searchUrl = '**/api/parts/search?*', vendorsUrl = '**/api/parts/vendors';
+  const settingsUrl = '**/api/parts/sources';
+  await page.route(settingsUrl, route => route.fulfill({ json: route.request().method() === 'PUT' ? route.request().postDataJSON() : { hidden: [] } }));
   const vendors = ['lcsc', 'digikey', 'mouser', 'farnell'].map(id => ({ id, configured: true }));
   await page.route(vendorsUrl, route => route.fulfill({ json: { vendors } }));
   await page.route(partUrl, route => {
@@ -138,7 +140,7 @@ async function chooserChecks(page) {
     requests.push(vendor + (assembly ? '/' + assembly : ''));
     if (vendor === 'lcsc') await gate;
     // Deliberately include both classes so a stale/broader reply cannot sneak past the UI filter.
-    const results = offers.filter(p => p.vendor === vendor && params.get('q') === query);
+    const results = offers.filter(p => (vendor === 'all' || p.vendor === vendor) && params.get('q') === query);
     await route.fulfill({ json: { results, errors: [] } });
   });
   const dialog = page.locator('.klib-dialog[data-kind="symbol"]'), input = dialog.locator('.klib-filter input');
@@ -153,13 +155,29 @@ async function chooserChecks(page) {
     await row('official').waitFor();
     await row('digikey').waitFor();
     const local = await position(row('official')), dk = await position(row('digikey'));
+    const panel = page.locator('dialog.part-filters[open]');
+    for (const shown of [false, true]) {
+      await dialog.locator('.part-filter-button').click();
+      await panel.locator('input[value="lcsc"]').setChecked(shown);
+      await panel.locator('.primary').click();
+    }
     release();
     await row('lcsc').nth(1).waitFor();
+    check('toggling a pending supplier reuses the in-flight search and cached empty replies',
+      requests.sort().join() === 'digikey,farnell,lcsc,mouser', requests.join());
     check('late LCSC hits leave the selected library item and earlier DigiKey hit in place',
       await position(row('official')) === local && await position(row('digikey')) === dk && await row('official').evaluate(el => el.classList.contains('sel')));
     await shot(page, '00-chooser-arrivals');
 
-    const panel = page.locator('dialog.part-filters[open]');
+    requests.length = 0;
+    for (const shown of [false, true]) {
+      await dialog.locator('.klib-row.lib').filter({ hasText: 'Vendors (' }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Show in Search' }).hover();
+      await page.getByRole('menuitem', { name: 'LCSC', exact: true }).click();
+      await row('lcsc').first().waitFor({ state: shown ? 'visible' : 'hidden' });
+    }
+    check('Show in Search updates the vendor source without fetching again', !requests.length, requests.join());
+
     async function sources(ids, assembly) {
       await dialog.locator('.part-filter-button').click();
       const box = id => panel.locator(`input[value="${id}"]`);
@@ -176,13 +194,18 @@ async function chooserChecks(page) {
         const rows = document.querySelectorAll('.klib-rows .klib-row:not(.lib)');
         return rows.length === names.length && names.every(name => [...rows].some(r => r.textContent.includes(name)));
       }, wanted);
-      const expected = ids.map(id => id === 'lcsc' ? id + '/' + assembly : id).sort();
-      check('only the chosen sources and LCSC class are requested and shown: ' + expected.join(', '),
-        requests.sort().join() === expected.join() && await input.inputValue() === query, requests.join());
+      check('chooser filters existing results locally for ' + ids.join(', ') + (assembly ? ' / ' + assembly : ''),
+        !requests.length && await input.inputValue() === query, requests.join());
     }
     await sources(['digikey']);
     await sources(['lcsc'], 'basic');
     await sources(['lcsc', 'digikey'], 'extended');
+    await sources(['lcsc', 'digikey'], 'basic');
+    await sources(['digikey']);
+    await input.fill('otherpart');
+    await page.waitForRequest(req => req.url().includes('/api/parts/search?') && new URL(req.url()).searchParams.get('q') === 'otherpart');
+    await row('digikey').waitFor({ state: 'hidden' });
+    check('a new chooser query searches only enabled suppliers', requests.join() === 'digikey', requests.join());
     await dialog.locator('.klib-cancel').click();
     await page.keyboard.press('Escape');
     await openDialog(page);
@@ -202,10 +225,37 @@ async function chooserChecks(page) {
       requests.sort().join() === 'digikey,lcsc/basic' && await page.locator('#kp-results tr.kp-row').count() === 2 &&
       await page.locator('#kp-results tr[data-id="T-ND"]').count() === 1, requests.join());
     await shot(page, '00-vendor-parts-filtered');
+    async function toggleVendor(id, shown, count) {
+      await page.click('#kp-vendor');
+      await box(id).setChecked(shown);
+      await panel.locator('.primary').click();
+      await page.waitForFunction(n => document.querySelectorAll('#kp-results tr.kp-row').length === n, count);
+    }
+    requests.length = 0;
+    await toggleVendor('digikey', false, 1);
+    await toggleVendor('digikey', true, 2);
+    check('Vendor Parts hides and restores cached suppliers without searching', !requests.length, requests.join());
+    await toggleVendor('extended', true, 3);
+    await toggleVendor('basic', false, 2);
+    check('widening a restricted assembly search asks LCSC once, subsequent narrowing is local',
+      requests.join() === 'lcsc' && await page.locator('#kp-results tr[data-id="C2"]').count() === 1, requests.join());
+    requests.length = 0;
+    await page.click('#kp-vendor');
+    await panel.locator('.ghost').click();
+    await panel.locator('.primary').click();
+    await page.waitForSelector('#kp-results tr[data-id="C1"]');
+    check('enabling more vendors fetches only missing suppliers',
+      requests.sort().join() === 'farnell,mouser', requests.join());
+    requests.length = 0;
+    await page.click('#kp-go');
+    await page.waitForSelector('#kp-results tr[data-id="C2"]');
+    await toggleVendor('lcsc', false, 1);
+    await toggleVendor('lcsc', true, 3);
+    check('a combined search is reused across supplier toggles', requests.join() === 'all', requests.join());
     await page.click('.kp-x');
   } finally {
     release();
-    await page.unroute(libraries); await page.unroute(partUrl); await page.unroute(searchUrl); await page.unroute(vendorsUrl);
+    await page.unroute(libraries); await page.unroute(partUrl); await page.unroute(searchUrl); await page.unroute(vendorsUrl); await page.unroute(settingsUrl);
   }
 }
 async function matchChecks(page) {

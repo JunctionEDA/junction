@@ -8,6 +8,8 @@ COPY web ./web
 COPY scripts ./scripts
 # the headless editor (web/domains/pcb/mcp) bundles the editor's schematic and board tool modules
 COPY static/sch-tools.js static/pcb-tools.js ./static/
+# The desktop Vendor Parts page inlines the shared theme during build:parts.
+COPY static/theme.css ./static/
 # the Python runtime for KiCad's own plugins packs its pcbnew and wx modules (plugins/python) beside the interpreter
 COPY plugins/python ./plugins/python
 # the Python harness (harness/kicad_harness) is bundled into the program that runs run_python scripts

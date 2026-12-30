@@ -24,6 +24,7 @@ test("part search can combine suppliers without changing the saved hidden list o
   assert.deepEqual(selectedVendors(f, hidden, "STM32"), ["lcsc", "digikey"]);
   assert.deepEqual(selectedVendors(f, hidden, " c25804 "), ["lcsc"]);
   hidden.add("lcsc");
+  assert.deepEqual(selectedVendors(f, hidden, "C25804"), []);
   assert.deepEqual(selectedVendors(f, hidden, "STM32"), ["digikey"]);
   f.vendors = [];
   assert.deepEqual(selectedVendors(f, hidden), []);

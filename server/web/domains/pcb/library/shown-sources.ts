@@ -14,21 +14,28 @@ export const PART_SOURCES: { id: string; label: string }[] = [
 ];
 export const VENDOR_IDS = PART_SOURCES.filter((s) => s.id !== "kicad").map((s) => s.id);
 
-let hidden: Set<string> | null = null;
-let loading: Promise<Set<string>> | null = null;
-const listeners = new Set<() => void>();
+// The editor's chooser and its registered vendor source ship in separate bundles.
+// Share the saved preferences and listeners so either menu updates both immediately.
+interface SourceSettings {
+  hidden: Set<string> | null;
+  loading: Promise<Set<string>> | null;
+  listeners: Set<() => void>;
+}
+const host = globalThis as { KiCadPartSources?: SourceSettings };
+const settings: SourceSettings = host.KiCadPartSources ??= { hidden: null, loading: null, listeners: new Set() };
+const { listeners } = settings;
 
 /** The sources turned off (empty until the server answers, and when signed out). */
 export function hiddenSources(): Promise<Set<string>> {
-  if (hidden) return Promise.resolve(hidden);
-  if (!loading) loading = partsFetch("/api/parts/sources", { credentials: "same-origin" })
+  if (settings.hidden) return Promise.resolve(settings.hidden);
+  if (!settings.loading) settings.loading = partsFetch("/api/parts/sources", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : { hidden: [] }))
-    .then((j: { hidden?: string[] }) => (hidden = new Set(Array.isArray(j.hidden) ? j.hidden : [])), () => new Set<string>())
-    .finally(() => { loading = null; });
-  return loading;
+    .then((j: { hidden?: string[] }) => (settings.hidden = new Set(Array.isArray(j.hidden) ? j.hidden : [])), () => new Set<string>())
+    .finally(() => { settings.loading = null; });
+  return settings.loading;
 }
 /** What is known now, without waiting (null before the first answer). */
-export function hiddenSourcesNow(): Set<string> | null { return hidden; }
+export function hiddenSourcesNow(): Set<string> | null { return settings.hidden; }
 
 /** Turn one source on or off.  Throws with the server's message (e.g. the last vendor cannot go). */
 export async function setSourceShown(id: string, shown: boolean): Promise<Set<string>> {
@@ -37,9 +44,9 @@ export async function setSourceShown(id: string, shown: boolean): Promise<Set<st
   const r = await partsFetch("/api/parts/sources", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hidden: Array.from(next) }) });
   const j = await r.json().catch(() => ({})) as { hidden?: string[]; message?: string };
   if (!r.ok) throw new Error(j.message || `The server answered ${r.status}.`);
-  hidden = new Set(j.hidden || []);
+  settings.hidden = new Set(j.hidden || []);
   for (const fn of Array.from(listeners)) { try { fn(); } catch { /* one listener's trouble stays its own */ } }
-  return hidden;
+  return settings.hidden;
 }
 export function onShownSourcesChanged(fn: () => void): () => void { listeners.add(fn); return () => { listeners.delete(fn); }; }
 

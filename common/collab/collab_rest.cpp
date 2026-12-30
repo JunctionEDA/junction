@@ -363,14 +363,17 @@ std::optional<std::string> COLLAB_REST::DownloadPartModel( const wxString& aServ
 
 std::optional<nlohmann::json> COLLAB_REST::SearchParts( const wxString& aServerUrl, const wxString& aToken,
                                                         const wxString& aQuery, int aLimit, ERROR_INFO* aError,
-                                                        const wxString& aVendor )
+                                                        const wxString& aVendor, const wxString& aAssembly )
 {
     KICAD_CURL_EASY curl;
-    setupRequest( curl,
-                  wxString::Format( wxS( "%s/api/parts/search?vendor=%s&drawn=1&limit=%d&q=%s" ), aServerUrl,
-                                    wxString::FromUTF8( curl.Escape( aVendor.ToStdString( wxConvUTF8 ) ) ), aLimit,
-                                    wxString::FromUTF8( curl.Escape( aQuery.ToStdString( wxConvUTF8 ) ) ) ),
-                  aToken );
+    wxString url = wxString::Format( wxS( "%s/api/parts/search?vendor=%s&drawn=1&limit=%d&q=%s" ), aServerUrl,
+                                      wxString::FromUTF8( curl.Escape( aVendor.ToStdString( wxConvUTF8 ) ) ), aLimit,
+                                      wxString::FromUTF8( curl.Escape( aQuery.ToStdString( wxConvUTF8 ) ) ) );
+
+    if( !aAssembly.empty() )
+        url << wxS( "&assembly=" ) << wxString::FromUTF8( curl.Escape( aAssembly.ToStdString( wxConvUTF8 ) ) );
+
+    setupRequest( curl, url, aToken );
     curl.SetTimeout( 30 );
 
     return performJson( curl, aError );
