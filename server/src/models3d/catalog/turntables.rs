@@ -2,6 +2,8 @@
 //!
 //!   lazysusan      Lazy Susan bearings of pressed galvanised steel: two square plates, 2 to 12 inch
 //!   lazysusanring  Lazy Susan bearings of aluminium: two rings one inside the other, 120 to 1000 mm
+//!   slewing        slewing rings that slide on plastic: igus iglidur PRT-01-20 to PRT-01-300
+//!   crossroller    crossed roller bearings: RB2008 to RB20025, and RU42 to RU297 with mounting holes
 //!
 //! A part of the catalogue is one body, so the halves are drawn joined where the balls run.  The lower one's
 //! underside is Z = 0, the upper one's top face is the overall height, and every mounting hole can be reached
@@ -12,6 +14,7 @@
 //! https://simplybearings.co.uk (LAZY/4), 22 gauge sheet https://www.triangleoshkosh.com.  A 1/4 inch ball between two
 //! 22 gauge sheets makes the 5/16 inch height.  Aluminium rings: all of the ASL series of
 //! https://www.lily-bearing.com/product/applications/lazy-susan-bearings/, whose masses the drawn rings have.
+//! PRT-01: igus's catalogue, "Product range" of the iglidur PRT chapter.  RB and RU: the dimensions THK's models set and every maker keeps.
 
 use serde_json::{json, Map};
 
@@ -21,6 +24,8 @@ use super::{found, num, Family, Found, Opt, Part, Query, EXACT, NAMED, SIZED};
 
 const GALVANISED: &str = "#c2c8cc";
 const BALLS: &str = "#7f868d";
+/// iglidur J
+const PLASTIC: &str = "#e8dba4";
 /// g/cm³ over the drawn solid, balls and hollows together: the 4 inch one weighs its 0.149 kg
 const PRESSED: f64 = 6.5;
 
@@ -35,19 +40,24 @@ fn around(n: usize, diameter: f64, from: f64) -> Vec<P> { (0..n).map(|i| polar([
 /// How a hole begins: straight, with a cone of this diameter for a flat head, or with a step of this diameter and depth for a socket head.
 #[derive(Clone, Copy)]
 enum Mouth { Plain, Sunk(f64), Bored(f64, f64) }
-/// Holes right through the ring they stand on, drilled from above or from below: the kernel's own hole feature, one for all of them.
-fn drill(d: &mut Draw, id: &str, name: &str, at: &[P], diameter: f64, mouth: Mouth, from_below: bool) {
+/// Holes right through, drilled from the height `z` down, or up when `up`: the kernel's own hole feature, one for all of them.
+#[allow(clippy::too_many_arguments)]
+fn drill(d: &mut Draw, id: &str, name: &str, at: &[P], diameter: f64, mouth: Mouth, z: f64, up: bool) {
     let mut places = Map::new();
     for (i, p) in at.iter().enumerate() {
         places.insert(format!("p{i}"), json!({ "type": "point", "x": round(p[0]), "y": round(p[1]) }));
         places.insert(format!("c{i}"), json!({ "type": "circle", "center": format!("p{i}"), "r": round(diameter / 2.0) }));
     }
-    let sketch = format!("{id}-sketch");
-    d.feature(&sketch, "sketch", &format!("{name}: places"), json!({ "plane": { "kind": "plane", "plane": "top" }, "sketch": { "version": 1, "entities": places, "constraints": {} } }));
+    let (sketch, plane) = (format!("{id}-sketch"), format!("{id}-plane"));
+    let on = if z.abs() < 1e-9 { json!({ "kind": "plane", "plane": "top" }) } else {
+        d.feature(&plane, "plane", &format!("{name}: plane"), json!({ "method": "offset", "ref": { "kind": "plane", "plane": "top" }, "distance": round(z), "flip": false, "points": [], "faces": [], "axis": null, "angle": 45, "curve": null, "position": 0, "cylinder": null }));
+        json!({ "kind": "datum", "feature": plane })
+    };
+    d.feature(&sketch, "sketch", &format!("{name}: places"), json!({ "plane": on, "sketch": { "version": 1, "entities": places, "constraints": {} } }));
     let (kind, sink, (bore, deep)) = match mouth { Mouth::Plain => ("simple", diameter * 2.0, (diameter * 2.0, 1.0)), Mouth::Sunk(w) => ("csink", w, (w, 1.0)), Mouth::Bored(w, t) => ("cbore", w, (w, t)) };
     d.feature(id, "hole", name, json!({
-        "points": { "sketch": sketch, "regions": null }, "locations": [], "direction": null, "startFrom": "part", "holeType": kind, "series": "custom", "standard": "custom", "fit": "normal",
-        "diameter": diameter, "cboreDiameter": bore, "cboreDepth": deep, "csinkDiameter": sink, "csinkAngle": 90, "endType": "through", "depth": 10, "endFace": null, "tipAngle": 118, "flip": from_below, "targets": [],
+        "points": { "sketch": sketch, "regions": null }, "locations": [], "direction": null, "startFrom": "sketch", "holeType": kind, "series": "custom", "standard": "custom", "fit": "normal",
+        "diameter": diameter, "cboreDiameter": bore, "cboreDepth": deep, "csinkDiameter": sink, "csinkAngle": 90, "endType": "through", "depth": 10, "endFace": null, "tipAngle": 118, "flip": up, "targets": [],
     }));
 }
 
@@ -151,8 +161,8 @@ fn ring_part(args: &[&str]) -> Option<Part> {
     d.paint("balls", BALLS);
     d.turn("inner", "Inner ring", Op::Add, Axis::Z, [0.0; 3], &edge(open / 2.0, part - gap, proud, h));
     let (low, high) = (around(n, outer, 0.0), around(n, inner, 180.0 / n as f64));
-    drill(&mut d, "outer-holes", "Mounting holes, outer ring", &low, hole, Mouth::Sunk(sink), false);
-    drill(&mut d, "inner-holes", "Mounting holes, inner ring", &high, hole, Mouth::Sunk(sink), true);
+    drill(&mut d, "outer-holes", "Mounting holes, outer ring", &low, hole, Mouth::Sunk(sink), h - proud, false);
+    drill(&mut d, "inner-holes", "Mounting holes, inner ring", &high, hole, Mouth::Sunk(sink), proud, true);
     let mut seen: Vec<Vec<P>> = [od / 2.0, part + od * 0.004, part - od * 0.004, open / 2.0].map(|r| circle([0.0; 2], r).points()).to_vec();
     seen.extend(low.iter().chain(&high).map(|p| circle(*p, hole / 2.0).points()));
     d.picture(seen);
@@ -164,6 +174,177 @@ fn ring_part(args: &[&str]) -> Option<Part> {
     })
 }
 
+// ------------------------------------------------------------------ slewing rings on plastic
+
+/// igus PRT-01, by the letters of igus's drawing: the bore d (the size), D outside, D1 hole circle of the outer ring, d1 of the inner ring,
+/// d2 the inner ring's diameter, H its height, h the outer ring's; threads in the outer ring (how many, M), holes in the inner ring (how many, diameter),
+/// where the slots of the sliding pieces begin (R2) and their width (B); then mass in kg and the static load along the axis in kN
+struct Slew { size: &'static str, od: f64, outer: f64, inner: f64, hub: f64, high: f64, thin: f64, taps: (usize, f64), holes: (usize, f64), slot: (f64, f64), kg: f64, load: f64 }
+static SLEW: &[Slew] = &[
+    Slew { size: "100", od: 185.0, outer: 170.0, inner: 112.0, hub: 160.0, high: 34.0, thin: 12.0, taps: (12, 5.0), holes: (16, 5.5), slot: (69.0, 5.5), kg: 1.3, load: 55.0 },
+    Slew { size: "20", od: 80.0, outer: 70.0, inner: 31.0, hub: 60.0, high: 24.0, thin: 8.0, taps: (6, 4.0), holes: (6, 4.5), slot: (20.0, 3.5), kg: 0.2, load: 15.0 },
+    Slew { size: "30", od: 100.0, outer: 91.0, inner: 42.5, hub: 82.0, high: 29.0, thin: 10.0, taps: (8, 4.0), holes: (8, 4.5), slot: (29.0, 4.5), kg: 0.4, load: 27.0 },
+    Slew { size: "50", od: 150.0, outer: 135.0, inner: 65.0, hub: 120.0, high: 33.0, thin: 10.0, taps: (8, 6.0), holes: (16, 6.6), slot: (46.5, 4.5), kg: 1.0, load: 40.0 },
+    Slew { size: "60", od: 160.0, outer: 145.0, inner: 74.0, hub: 130.0, high: 33.0, thin: 10.0, taps: (10, 5.0), holes: (20, 5.5), slot: (51.5, 4.5), kg: 1.1, load: 50.0 },
+    Slew { size: "150", od: 250.0, outer: 235.0, inner: 165.0, hub: 220.0, high: 35.0, thin: 12.0, taps: (12, 5.0), holes: (16, 5.5), slot: (96.5, 5.5), kg: 2.2, load: 80.0 },
+    Slew { size: "200", od: 300.0, outer: 285.0, inner: 215.0, hub: 274.0, high: 38.0, thin: 15.0, taps: (12, 6.0), holes: (16, 6.6), slot: (124.0, 7.0), kg: 3.2, load: 100.0 },
+    Slew { size: "300", od: 450.0, outer: 430.0, inner: 320.0, hub: 410.0, high: 42.0, thin: 15.0, taps: (12, 8.0), holes: (16, 9.0), slot: (186.6, 7.0), kg: 7.6, load: 150.0 },
+];
+fn slewing_part(args: &[&str]) -> Option<Part> {
+    let [size] = args else { return None };
+    let s = SLEW.iter().find(|s| s.size == *size)?;
+    let (bore, rim, h) = (s.size.parse::<f64>().ok()? / 2.0, s.hub / 2.0, s.high);
+    // the outer ring runs half way up between the two flanges of the inner one, on a plastic film above, below and inside it
+    let (low, up) = ((h - s.thin) / 2.0, (h + s.thin) / 2.0);
+    let (film, c) = (1.5, 0.5);
+    let floor = rim - (rim - s.slot.0) * 0.8;
+    let band = |r0: f64, r1: f64, z: f64| std::f64::consts::PI * (r1 * r1 - r0 * r0) * z;
+    let volume = band(bore, rim, h) + band(rim, s.od / 2.0, s.thin);
+    let mut d = Draw::mixed("Aluminium with iglidur J", (s.kg / volume * 1e8).round() / 100.0, "#cbd0d4");
+    // the inner ring's screws are ISO 4762 for M5 and M6 and the low heads of DIN 7984 for M4 and M8
+    let (screw, step) = match s.holes.1 { v if v < 5.0 => ("M4", (8.0, 3.2)), v if v < 6.0 => ("M5", (10.0, 5.4)), v if v < 7.0 => ("M6", (11.0, 6.4)), _ => ("M8", (15.0, 5.6)) };
+    let (inner, outer) = (around(s.holes.0, s.inner, 0.0), around(s.taps.0, s.outer, 0.0));
+    // each ring is drilled while it is all there is: holes cut into the finished part take three times as long
+    d.turn("inner", "Inner ring", Op::New, Axis::Z, [0.0; 3], &[[bore + c, 0.0], [rim - c, 0.0], [rim, c], [rim, low - film], [floor, low - film], [floor, up + film], [rim, up + film], [rim, h - c], [rim - c, h], [bore + c, h], [bore, h - c], [bore, c]]);
+    drill(&mut d, "inner-holes", "Mounting holes, inner ring", &inner, s.holes.1, Mouth::Bored(step.0, step.1), h, false);
+    d.turn("slide", "Sliding pieces", Op::Add, Axis::Z, [0.0; 3], &[[floor - 0.3, low - film], [rim - 0.4, low - film], [rim - 0.4, up + film], [floor - 0.3, up + film]]);
+    d.paint("slide", PLASTIC);
+    d.turn("outer", "Outer ring", Op::Add, Axis::Z, [0.0; 3], &[[rim - 1.5, low], [s.od / 2.0 - c, low], [s.od / 2.0, low + c], [s.od / 2.0, up - c], [s.od / 2.0 - c, up], [rim - 1.5, up]]);
+    d.prism("outer-holes", "Threaded holes, outer ring", Op::Cut, Axis::Z, low, up, &outer.iter().map(|p| circle(*p, s.taps.1 / 2.0)).collect::<Vec<_>>());
+    // the ends of the sliding pieces show in slots at the inner ring's edge
+    let n = if s.holes.0 < 8 { 6 } else { 8 };
+    let slots: Vec<Loop> = (0..n).map(|i| rect(s.slot.0, -s.slot.1 / 2.0, rim + 1.0, s.slot.1 / 2.0).turned((i as f64 + 0.5) * 360.0 / n as f64)).collect();
+    d.prism("slots", "Ends of the sliding pieces", Op::Cut, Axis::Z, h - 0.3, h + 1.0, &slots);
+    d.paint("slots", PLASTIC);
+    let mut seen: Vec<Vec<P>> = [s.od / 2.0, rim, rim - s.od * 0.012, bore].map(|r| circle([0.0; 2], r).points()).to_vec();
+    seen.extend(inner.iter().map(|p| circle(*p, s.holes.1 / 2.0).points()));
+    seen.extend(outer.iter().map(|p| circle(*p, s.taps.1 / 2.0).points()));
+    d.picture(seen);
+    Some(Part {
+        title: format!("PRT-01-{size} slewing ring"),
+        description: format!("Slewing ring igus iglidur PRT-01-{size}, aluminium on plastic sliding pieces, runs dry: {size} mm bore, {} mm outside diameter, {} mm high; {} holes for {screw} on a {} mm circle in the inner ring, {} × M{} threads on a {} mm circle in the outer ring, up to {} kN along the axis", num(s.od), num(h), s.holes.0, num(s.inner), s.taps.0, num(s.taps.1), num(s.outer), num(s.load)),
+        note: "Drawn by Junction from igus's dimension table. The inner and the outer ring turn on one another in use; here they are one body. The steps for the screw heads, the outer ring standing half way up, and how many sliding pieces show are typical. The threads are drawn at their nominal diameter.".into(),
+        draw: d,
+    })
+}
+
+// ------------------------------------------------------------------ crossed roller bearings
+
+const RING_STEEL: &str = "#b9bec4";
+const RUBBER: &str = "#2c2f33";
+/// size, bore, outside diameter, width, the rollers' circle, chamfer, width of the oil groove round the outer ring
+type Rb = (&'static str, f64, f64, f64, f64, f64, f64);
+static RB: &[Rb] = &[
+    ("5013", 50.0, 80.0, 13.0, 64.0, 0.6, 2.5),
+    ("2008", 20.0, 36.0, 8.0, 27.0, 0.5, 2.0),
+    ("2508", 25.0, 41.0, 8.0, 32.0, 0.5, 2.0),
+    ("3010", 30.0, 55.0, 10.0, 41.5, 0.6, 2.5),
+    ("3510", 35.0, 60.0, 10.0, 46.5, 0.6, 2.5),
+    ("4010", 40.0, 65.0, 10.0, 51.5, 0.6, 2.5),
+    ("4510", 45.0, 70.0, 10.0, 56.5, 0.6, 2.5),
+    ("6013", 60.0, 90.0, 13.0, 74.0, 0.6, 2.5),
+    ("7013", 70.0, 100.0, 13.0, 84.0, 0.6, 2.5),
+    ("8016", 80.0, 120.0, 16.0, 98.0, 0.6, 3.0),
+    ("9016", 90.0, 130.0, 16.0, 108.0, 1.0, 3.0),
+    ("10016", 100.0, 140.0, 16.0, 119.3, 1.0, 3.5),
+    ("10020", 100.0, 150.0, 20.0, 123.0, 1.0, 3.5),
+    ("11012", 110.0, 135.0, 12.0, 121.8, 0.6, 2.5),
+    ("11015", 110.0, 145.0, 15.0, 126.5, 0.6, 3.5),
+    ("11020", 110.0, 160.0, 20.0, 133.0, 1.0, 3.5),
+    ("12016", 120.0, 150.0, 16.0, 134.2, 0.6, 3.5),
+    ("12025", 120.0, 180.0, 25.0, 148.7, 1.5, 3.5),
+    ("13015", 130.0, 160.0, 15.0, 144.5, 0.6, 3.5),
+    ("13025", 130.0, 190.0, 25.0, 158.0, 1.5, 3.5),
+    ("14016", 140.0, 175.0, 16.0, 154.8, 1.0, 2.5),
+    ("14025", 140.0, 200.0, 25.0, 168.0, 1.5, 3.5),
+    ("15013", 150.0, 180.0, 13.0, 164.0, 0.6, 2.5),
+    ("15025", 150.0, 210.0, 25.0, 178.0, 1.5, 3.5),
+    ("15030", 150.0, 230.0, 30.0, 188.0, 1.5, 4.5),
+    ("16025", 160.0, 220.0, 25.0, 188.6, 1.5, 3.5),
+    ("17020", 170.0, 220.0, 20.0, 191.0, 1.5, 3.5),
+    ("18025", 180.0, 240.0, 25.0, 210.0, 1.5, 3.5),
+    ("19025", 190.0, 240.0, 25.0, 211.9, 1.0, 3.5),
+    ("20025", 200.0, 260.0, 25.0, 230.0, 2.0, 3.5),
+];
+/// size, bore, outside diameter, width, the rollers' circle, chamfer; how many holes in each ring; the inner ring's hole circle and its thread (0: bored like
+/// the outer ring); the outer ring's hole circle; the bored hole's diameter and its step for the screw's head (diameter, depth), and that screw
+struct Ru { size: &'static str, d: f64, od: f64, wide: f64, rollers: f64, c: f64, n: usize, inner: f64, tap: f64, outer: f64, hole: f64, step: (f64, f64), screw: &'static str }
+const M3: (f64, (f64, f64), &str) = (3.4, (6.5, 3.3), "M3");
+const M4: (f64, (f64, f64), &str) = (4.5, (8.0, 4.4), "M4");
+const M5: (f64, (f64, f64), &str) = (5.5, (9.5, 5.4), "M5");
+const M8: (f64, (f64, f64), &str) = (9.0, (14.0, 8.6), "M8");
+const M10: (f64, (f64, f64), &str) = (11.0, (17.5, 10.8), "M10");
+const M12: (f64, (f64, f64), &str) = (14.0, (20.0, 13.0), "M12");
+#[allow(clippy::too_many_arguments)]
+const fn ru(size: &'static str, d: f64, od: f64, wide: f64, rollers: f64, c: f64, n: usize, inner: f64, tap: f64, outer: f64, by: (f64, (f64, f64), &'static str)) -> Ru {
+    Ru { size, d, od, wide, rollers, c, n, inner, tap, outer, hole: by.0, step: by.1, screw: by.2 }
+}
+static RU: &[Ru] = &[
+    ru("66", 35.0, 95.0, 15.0, 66.0, 0.6, 8, 45.0, 4.0, 83.0, M4),
+    ru("42", 20.0, 70.0, 12.0, 41.5, 0.6, 6, 28.0, 3.0, 57.0, M3),
+    ru("85", 55.0, 120.0, 15.0, 85.0, 0.6, 8, 65.0, 5.0, 105.0, M5),
+    ru("124", 80.0, 165.0, 22.0, 124.0, 1.0, 10, 97.0, 0.0, 148.0, M5),
+    ru("124X", 80.0, 165.0, 22.0, 124.0, 1.0, 10, 97.0, 5.0, 148.0, M5),
+    ru("148", 90.0, 210.0, 25.0, 147.5, 1.5, 12, 112.0, 0.0, 187.0, M8),
+    ru("148X", 90.0, 210.0, 25.0, 147.5, 1.5, 12, 112.0, 8.0, 187.0, M8),
+    ru("178", 115.0, 240.0, 28.0, 178.0, 1.5, 12, 139.0, 0.0, 217.0, M8),
+    ru("178X", 115.0, 240.0, 28.0, 178.0, 1.5, 12, 139.0, 8.0, 217.0, M8),
+    ru("228", 160.0, 295.0, 35.0, 227.5, 2.0, 12, 184.0, 0.0, 270.0, M10),
+    ru("228X", 160.0, 295.0, 35.0, 227.5, 2.0, 12, 184.0, 10.0, 270.0, M10),
+    ru("297", 210.0, 380.0, 40.0, 297.3, 2.5, 16, 240.0, 0.0, 350.0, M12),
+    ru("297X", 210.0, 380.0, 40.0, 297.3, 2.5, 16, 240.0, 12.0, 350.0, M12),
+];
+
+/// The two rings and the seals between them, standing on Z = 0; the holes that will be drilled are for the picture.
+fn rollers(bore: f64, od: f64, wide: f64, circle: f64, c: f64, holes: &[Loop]) -> Draw {
+    let mut d = Draw::mixed("Bearing steel, with rollers and seals", 7.2, RING_STEEL);
+    let seal = ((od - bore) * 0.055).clamp(0.9, 3.2);
+    let ring = |r0: f64, r1: f64, a: f64, b: f64| [[r0 + a, 0.0], [r1 - b, 0.0], [r1, b], [r1, wide - b], [r1 - b, wide], [r0 + a, wide], [r0, wide - a], [r0, a]];
+    let small = 0.25;
+    d.turn("inner", "Inner ring", Op::New, Axis::Z, [0.0; 3], &ring(bore / 2.0, circle / 2.0 - seal, c, small));
+    d.turn("seal", "Seals", Op::Add, Axis::Z, [0.0; 3], &[[circle / 2.0 - seal - 0.4, 0.5], [circle / 2.0 + seal + 0.4, 0.5], [circle / 2.0 + seal + 0.4, wide - 0.5], [circle / 2.0 - seal - 0.4, wide - 0.5]]);
+    d.paint("seal", RUBBER);
+    d.turn("outer", "Outer ring", Op::Add, Axis::Z, [0.0; 3], &ring(circle / 2.0 + seal, od / 2.0, small, c));
+    let rings = [od / 2.0, circle / 2.0 + seal, circle / 2.0 - seal, bore / 2.0].map(|r| super::draw::circle([0.0; 2], r));
+    d.picture(rings.iter().chain(holes).map(Loop::points).collect());
+    d
+}
+
+fn crossroller_part(args: &[&str]) -> Option<Part> {
+    let [series, size] = args else { return None };
+    match *series {
+        "rb" => {
+            let &(_, bore, od, wide, circle, c, groove) = RB.iter().find(|r| r.0 == *size)?;
+            let mut d = rollers(bore, od, wide, circle, c, &[]);
+            let (m, g) = (wide / 2.0, groove / 2.0);
+            d.turn("groove", "Oil groove", Op::Cut, Axis::Z, [0.0; 3], &[[od / 2.0 - g * 0.6, m - g * 0.5], [od / 2.0, m - g], [od / 2.0 + 1.0, m - g], [od / 2.0 + 1.0, m + g], [od / 2.0, m + g], [od / 2.0 - g * 0.6, m + g * 0.5]]);
+            Some(Part {
+                title: format!("RB{size} crossed roller bearing"),
+                description: format!("Crossed roller bearing RB{size}, for a housing (the outer ring is split, the inner ring turns): {} mm bore, {} mm outside diameter, {} mm wide, rollers on a {} mm circle, {} mm chamfer", num(bore), num(od), num(wide), num(circle), num(c)),
+                note: "Drawn by Junction from the RB series' standard dimensions, with seals (UU). The two rings turn on one another in use; here they are one body. Bore, outside diameter, width and chamfer are the standard's; the seals and the oil groove's depth are typical, and the rollers and oil holes are not modelled.".into(),
+                draw: d,
+            })
+        }
+        "ru" => {
+            let r = RU.iter().find(|r| r.size == *size)?;
+            let (inner, outer) = (around(r.n, r.inner, 0.0), around(r.n, r.outer, 180.0 / r.n as f64));
+            let (into, step) = if r.tap > 0.0 { (r.tap, Mouth::Plain) } else { (r.hole, Mouth::Bored(r.step.0, r.step.1)) };
+            let seen: Vec<Loop> = inner.iter().map(|p| circle(*p, into / 2.0)).chain(outer.iter().map(|p| circle(*p, r.hole / 2.0))).collect();
+            let mut d = rollers(r.d, r.od, r.wide, r.rollers, r.c, &seen);
+            drill(&mut d, "outer-holes", "Mounting holes, outer ring", &outer, r.hole, Mouth::Bored(r.step.0, r.step.1), r.wide, false);
+            drill(&mut d, "inner-holes", if r.tap > 0.0 { "Threaded holes, inner ring" } else { "Mounting holes, inner ring" }, &inner, into, step, r.wide, false);
+            let inside = if r.tap > 0.0 { format!("{} × M{} threads", r.n, num(r.tap)) } else { format!("{} holes for {}", r.n, r.screw) };
+            Some(Part {
+                title: format!("RU{size} crossed roller bearing"),
+                description: format!("Crossed roller bearing RU{size} with mounting holes, both rings in one piece: {} mm bore, {} mm outside diameter, {} mm wide; {inside} on a {} mm circle in the inner ring, {} holes for {} on a {} mm circle in the outer ring", num(r.d), num(r.od), num(r.wide), num(r.inner), r.n, r.screw, num(r.outer)),
+                note: format!("Drawn by Junction from the RU series' standard dimensions, with seals (UU). The two rings turn on one another in use; here they are one body. {} The seals are typical, and the rollers and the grease hole are not modelled.", if r.tap > 0.0 { "Threads are drawn at their nominal diameter." } else { "The steps for the screw heads are drawn on the upper face of both rings: check which side they are on in the bearing you buy." }),
+                draw: d,
+            })
+        }
+        _ => None,
+    }
+}
+
 // ------------------------------------------------------------------ finding them
 
 /// What a turntable of any kind is called.
@@ -171,12 +352,13 @@ const TURNTABLE: &[&str] = &["lazy susan", "lazysusan", "lazy suzan", "turntable
 /// Things that share a word with one and are something else.
 const OTHER: &[&str] = &["caster", "castor", "wheel", "screw", "bolt", "motor", "pillow block"];
 
-/// The sizes typed, in millimetres, the inches among them converted; a load ("500 lb") is not one, and a number up to `inches` is inches.
+/// The sizes typed, in millimetres, those in inches first; a plain number up to `inches` is inches too.  A load ("500 lb"), a count, a
+/// thickness ("5/16 inch") and "360 degrees" are no sizes.
 fn asked(q: &Query, inches: f64) -> Vec<f64> {
-    let mut out: Vec<f64> = q.inches().iter().map(|v| v * 25.4).collect();
+    let mut out: Vec<f64> = q.inches().iter().filter(|v| **v >= 1.0).map(|v| v * 25.4).collect();
     for (i, w) in q.words.iter().enumerate() {
-        let Some(v) = w.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0) else { continue };
-        if q.words.get(i + 1).is_some_and(|n| ["lb", "lbs", "pound", "pounds", "kg", "pack", "pcs"].contains(&n.as_str())) { continue; }
+        let Some(v) = w.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 1.0 && *v != 360.0) else { continue };
+        if q.words.get(i + 1).is_some_and(|n| ["lb", "lbs", "pound", "pounds", "kg", "kn", "pack", "pcs", "pieces", "degree", "degrees", "deg", "holes"].contains(&n.as_str())) { continue; }
         out.push(if v <= inches { v * 25.4 } else { v });
     }
     out
@@ -208,6 +390,43 @@ fn find_ring(q: &Query) -> Vec<Found> {
     out
 }
 
+/// A size by one measure of it, then by another: a slewing ring or bearing is asked for by its bore, else by its outside diameter.
+fn by_bore(typed: &[f64], sizes: &[(&'static str, f64, f64)]) -> Vec<Found> {
+    let Some(t) = typed.first().copied() else { return sizes.iter().map(|s| found(NAMED, &[s.0])).collect() };
+    for (score, outside) in [(EXACT, false), (SIZED, true)] {
+        let hits: Vec<_> = sizes.iter().filter(|s| ((if outside { s.2 } else { s.1 }) - t).abs() <= 0.5).collect();
+        // "50x80": the second number is the outside diameter
+        let both: Vec<_> = hits.iter().filter(|s| typed.len() > 1 && !outside && (s.2 - typed[1]).abs() <= 0.5).collect();
+        if !both.is_empty() { return both.iter().map(|s| found(score, &[s.0])).collect(); }
+        if !hits.is_empty() { return hits.iter().map(|s| found(if typed.len() > 1 { SIZED } else { score }, &[s.0])).collect(); }
+    }
+    Vec::new()
+}
+fn find_slewing(q: &Query) -> Vec<Found> {
+    if let Some(s) = SLEW.iter().find(|s| ["prt 01", "prt01", "prt"].iter().any(|p| q.has(&format!("{p} {}", s.size)))) { return vec![found(EXACT, &[s.size])]; }
+    let named = q.any(&["slewing ring", "slewing bearing", "slew ring", "slew bearing", "slewring", "slewing", "rotary table bearing", "prt 01", "prt01"]) || (q.has("igus") && q.any(TURNTABLE));
+    if !named || q.any(&["drive", "worm", "gear", "crane"]) || q.any(ROLLER) { return Vec::new(); }
+    by_bore(&asked(q, 0.0), &SLEW.iter().map(|s| (s.size, s.size.parse().unwrap(), s.od)).collect::<Vec<_>>())
+}
+const ROLLER: &[&str] = &["crossed roller", "cross roller", "crossroller"];
+fn find_crossroller(q: &Query) -> Vec<Found> {
+    // "RB5013", "RB 5013 UUCC0", "RU66UUCC0-P5"
+    let named = |prefix: &str| q.after(prefix).map(|n| { let digits = n.chars().take_while(char::is_ascii_digit).count(); (n[..digits].to_string(), n[digits..].starts_with('x')) });
+    if let Some(r) = named("rb").and_then(|(n, _)| RB.iter().find(|r| r.0 == n)) { return vec![found(EXACT, &["rb", r.0])]; }
+    if let Some((n, x)) = named("ru") {
+        // the X of "RU124X" is taken for a times sign when a word follows it, and then stands alone
+        let x = x || [format!(" ru{n} x "), format!(" ru {n} x ")].iter().any(|t| q.text().contains(t.as_str()));
+        let of = |size: String| RU.iter().find(|r| r.size == size);
+        if let Some(r) = (if x { of(format!("{n}X")) } else { None }).or_else(|| of(n)) { return vec![found(EXACT, &["ru", r.size])]; }
+    }
+    if !q.any(ROLLER) && !q.has("rotary table bearing") { return Vec::new(); }
+    let holes = q.any(&["mounting hole", "hole", "holes", "flange", "flanged", "ru"]);
+    let list = |series: &'static str, sizes: Vec<(&'static str, f64, f64)>, most: usize| by_bore(&asked(q, 0.0), &sizes).into_iter().take(most).map(move |f| Found { args: vec![series.to_string(), f.args[0].clone()], score: f.score }).collect::<Vec<_>>();
+    let rb = if holes { Vec::new() } else { list("rb", RB.iter().map(|r| (r.0, r.1, r.2)).collect(), 6) };
+    let ru = if q.has("rb") { Vec::new() } else { list("ru", RU.iter().map(|r| (r.size, r.d, r.od)).collect(), 6) };
+    rb.into_iter().chain(ru).collect()
+}
+
 pub static FAMILIES: &[Family] = &[
     Family {
         key: "lazysusan", name: "Lazy Susan bearing, square", group: "Bearings", kind: "Turntables", standard: "",
@@ -222,6 +441,25 @@ pub static FAMILIES: &[Family] = &[
         options: |_| vec![Opt::nums("Outside diameter", &RING.iter().map(|r| r.0.parse().unwrap()).collect::<Vec<_>>(), "mm")],
         find: find_ring,
         part: ring_part, samples: &[&["120"], &["300"], &["1000"]],
+    },
+    Family {
+        key: "slewing", name: "Slewing ring, igus PRT-01", group: "Bearings", kind: "Turntables", standard: "",
+        words: "slewing ring slew bearing turntable igus iglidur prt prt-01 plain polymer sliding rotary table swivel lubrication free aluminium",
+        options: |_| vec![Opt { label: "Bore", values: SLEW.iter().map(|s| (s.size.to_string(), format!("{} mm (PRT-01-{0})", s.size))).collect(), free: None }],
+        find: find_slewing,
+        part: slewing_part, samples: &[&["20"], &["100"], &["300"]],
+    },
+    Family {
+        key: "crossroller", name: "Crossed roller bearings (RB, RU)", group: "Bearings", kind: "Turntables", standard: "",
+        words: "crossed roller cross roller bearing rb ru rotary table robot joint slewing turntable precision mounting holes",
+        options: |so_far| {
+            let series = Opt { label: "Series", values: vec![("rb".into(), "RB, clamped in a housing".into()), ("ru".into(), "RU, with mounting holes".into())], free: None };
+            let size = |size: &str, d: f64, od: f64, wide: f64| (size.to_string(), format!("{size} ({} × {} × {} mm)", num(d), num(od), num(wide)));
+            let sizes = match so_far.first() { Some(&"ru") => RU.iter().map(|r| size(r.size, r.d, r.od, r.wide)).collect(), _ => RB.iter().map(|r| size(r.0, r.1, r.2, r.3)).collect() };
+            vec![series, Opt { label: "Size", values: sizes, free: None }]
+        },
+        find: find_crossroller,
+        part: crossroller_part, samples: &[&["rb", "2008"], &["rb", "20025"], &["ru", "42"], &["ru", "124"], &["ru", "228X"]],
     },
 ];
 
@@ -251,6 +489,23 @@ mod tests {
         assert_eq!(ids("lazy susan 12\"")[1], "lazysusanring:300");
         assert_eq!(ids("Lazy Susan bearing, 120 mm round aluminium")[0], "lazysusanring:120");
         assert!(ids("lazy susan").contains(&"lazysusanring:300".to_string()));
+        assert_eq!(ids("360 degree swivel plate"), ids("swivel plate"));
+        assert_eq!(ids("lazy susan 5/16\" thick 6\" square 500 lbs")[0], "lazysusan:6in");
+        assert_eq!(ids("PRT-01-60")[0], "slewing:60");
+        assert_eq!(ids("igus prt 01 100 slewing ring")[0], "slewing:100");
+        assert_eq!(ids("slewing ring 30mm bore")[0], "slewing:30");
+        assert_eq!(ids("slewing bearing 250 mm")[0], "slewing:150");
+        assert_eq!(ids("RB5013")[0], "crossroller:rb:5013");
+        assert_eq!(ids("RB5013UUCC0 crossed roller bearing")[0], "crossroller:rb:5013");
+        assert_eq!(ids("ru 66")[0], "crossroller:ru:66");
+        assert_eq!(ids("RU124X")[0], "crossroller:ru:124X");
+        assert_eq!(ids("RU148X crossed roller bearing")[0], "crossroller:ru:148X");
+        assert_eq!(ids("RU178XUUCC0 bearing")[0], "crossroller:ru:178X");
+        assert_eq!(ids("RU124UUCC0-P5")[0], "crossroller:ru:124");
+        assert_eq!(ids("cross roller bearing 50x80x13"), ["crossroller:rb:5013"]);
+        assert_eq!(ids("crossed roller bearing with mounting holes 35mm bore"), ["crossroller:ru:66"]);
+        assert!(ids("cross roller bearing").len() >= 8);
+        assert!(ids("rotary table bearing 100 mm bore").contains(&"slewing:100".to_string()));
         assert!(ids("swivel plate caster 2 inch").iter().all(|i| !i.starts_with("lazysusan")));
         assert!(ids("ball bearing 6 inch").iter().all(|i| !i.starts_with("lazysusan")));
     }
