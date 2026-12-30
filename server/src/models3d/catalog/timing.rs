@@ -1,6 +1,7 @@
 //! Timing belts and what they run on.
 //!
 //!   gt2        GT2 (2GT, 2 mm pitch) pulleys, as sold for 3D printers and small machines: teeth, belt width, bore
+//!   gt2idler   GT2 idlers with two ball bearings, toothed and smooth
 //!
 //! A pulley stands on Z = 0 with its toothed end down and its hub up, its axis on Z.  Its teeth are the kernel's own
 //! (`cf-timing-pulley`): real grooves, so a belt drawn beside it meshes.
@@ -9,7 +10,10 @@
 //! (GT2), and the toothed part is a millimetre wider than the belt.  The flanges and hubs of these pulleys follow no
 //! standard.  Those of 16, 20, 36, 40 and 60 teeth are the usual ones (Adafruit 1251 and 1253, 123-3D i2571, i2572 and
 //! i4767).  The flanges of the other sizes are typical, not from a drawing: a millimetre or two under those MISUMI lists
-//! for its 2GT pulleys, which is where the usual ones lie; its list ends at 60 teeth, and 72 and 80 go on in line.
+//! for its 2GT pulleys, which is where the usual ones lie; its list ends at 60 teeth, and 72 and 80 go on in line.  A 20-tooth pulley for a 10 mm belt is
+//! 19.5 to 20 mm long (Botland 18927).
+//!
+//! Idlers: 20 teeth with an 18 mm flange, 8.5 mm high for a 6 mm belt (VXB, Ooznest), 16 teeth with 13 mm (TinyTronics).
 
 use serde_json::json;
 
@@ -60,19 +64,17 @@ impl Pulley<'_> {
     /// The pulley from the side: flange, teeth, flange, hub and a set screw's hole.
     fn side(&self, screw_z: f64) -> Vec<Vec<P>> {
         let (rf, tf, rh, w, l) = (self.flange / 2.0, self.flange_t, self.hub / 2.0, self.toothed(), self.length());
-        let r = self.profile.tip_d(self.teeth) / 2.0;
         let mut out = vec![rect(-rf, 0.0, rf, tf).points(), rect(-rf, tf + w, rf, 2.0 * tf + w).points(), rect(-rh, 2.0 * tf + w, rh, l).points(), circle([0.0, screw_z], self.screw / 2.0).points()];
-        // the lands between the grooves on the near side, narrower towards the edges; not more of them than can be told apart
-        let step = (self.teeth / 24.0).ceil().max(1.0);
-        let n = (self.teeth / step).round();
-        for i in 0..n as usize {
-            let a = |k: f64| -> f64 { (k / n * 360.0).to_radians() };
-            let (a0, a1) = (a(i as f64 - 0.28), a(i as f64 + 0.28));
-            if a0.cos() <= 0.05 || a1.cos() <= 0.05 { continue; }
-            out.push(rect(r * a0.sin(), tf, r * a1.sin(), tf + w).points());
-        }
+        out.extend(lands(self.profile, self.teeth, tf, tf + w));
         out
     }
+}
+/// For a picture from the side: the lands between the grooves on the near side, from `z0` to `z1`, narrower towards the edges; not more of them than can be told apart.
+fn lands(profile: &Profile, teeth: f64, z0: f64, z1: f64) -> Vec<Vec<P>> {
+    let r = profile.tip_d(teeth) / 2.0;
+    let n = (teeth / (teeth / 24.0).ceil().max(1.0)).round();
+    let at = |k: f64| (k / n * 360.0).to_radians();
+    (0..n as usize).map(|i| (at(i as f64 - 0.28), at(i as f64 + 0.28))).filter(|(a, b)| a.cos() > 0.05 && b.cos() > 0.05).map(|(a, b)| rect(r * a.sin(), z0, r * b.sin(), z1).points()).collect()
 }
 
 // ------------------------------------------------------------------ GT2 pulleys
@@ -110,7 +112,7 @@ fn gt2_part(args: &[&str]) -> Option<Part> {
     let bore = value(bore, 1.0, 100.0).filter(|b| gt2_bores(row).contains(b))?;
     let &(teeth, flange, flange_t, hub, _, _) = row;
     let screw = if teeth <= 20.0 { 3.0 } else { 4.0 };
-    let p = Pulley { profile: &GT2, teeth, belt, bore, flange, flange_t, hub, hub_l: if belt >= 10.0 || teeth == 36.0 { 8.0 } else { 7.0 }, screw };
+    let p = Pulley { profile: &GT2, teeth, belt, bore, flange, flange_t, hub, hub_l: if belt > 10.0 || (teeth == 36.0 && belt < 9.0) { 8.0 } else { 7.0 }, screw };
     Some(Part {
         title: format!("GT2 pulley {}T, {} mm belt, {} mm bore", num(teeth), num(belt), num(bore)),
         description: format!("GT2 (2GT) timing pulley, 2 mm pitch: {} teeth, {} mm bore, for a {} mm belt; pitch diameter {:.2} mm, flanges {} mm, {} mm long, two M{} set screws at 90°", num(teeth), num(bore), num(belt), GT2.pitch_d(teeth), num(flange), num(p.length()), num(screw)),
@@ -118,6 +120,85 @@ fn gt2_part(args: &[&str]) -> Option<Part> {
         draw: p.draw(),
     })
 }
+
+// ------------------------------------------------------------------ GT2 idlers
+
+const IDLER_BELTS: &[f64] = &[6.0, 9.0, 10.0];
+/// teeth (of a smooth one: of the pulley it stands in for), flange diameter, diameter a smooth one's belt runs on, bores and the bearings' outside diameter, the usual one first
+type Idler = (f64, f64, f64, &'static [(f64, f64)]);
+static IDLERS: &[Idler] = &[(20.0, 18.0, 12.0, &[(5.0, 9.0), (3.0, 8.0), (4.0, 8.0)]), (16.0, 13.0, 9.7, &[(3.0, 7.0)])];
+fn idler_row(teeth: f64) -> Option<&'static Idler> { IDLERS.iter().find(|i| i.0 == teeth) }
+
+fn idler_part(args: &[&str]) -> Option<Part> {
+    let [kind, teeth, belt, bore] = args else { return None };
+    let toothed = match *kind { "toothed" => true, "smooth" => false, _ => return None };
+    let &(teeth, flange, barrel, bores) = idler_row(value(teeth, 1.0, 400.0)?)?;
+    let belt = value(belt, 1.0, 100.0).filter(|b| IDLER_BELTS.contains(b))?;
+    let bore = value(bore, 1.0, 100.0)?;
+    let &(_, bearing) = bores.iter().find(|b| b.0 == bore)?;
+    let (tf, h) = (0.75, belt + 2.5);
+    let (rf, rb, seat) = (flange / 2.0, bore / 2.0, bearing / 2.0);
+    let barrel = if toothed { GT2.tip_d(teeth) } else { barrel };
+    let mut d = Draw::new("aluminium");
+    d.colour(ALUMINIUM);
+    // the two bearings as one: a ring on the shaft as long as the idler, the shields and the outer rings a little inside
+    // it.  They go first: few faces to join, and the outer rings reach 0.02 mm into the seat, so that nothing only touches
+    let (ri, ro) = (rb + (seat - rb) * 0.36, rb + (seat - rb) * 0.78);
+    d.turn("shield", "Bearing shields", Op::New, Axis::Z, [0.0; 3], &[[ri - 0.05, 0.4], [ro + 0.05, 0.4], [ro + 0.05, h - 0.4], [ri - 0.05, h - 0.4]]);
+    d.turn("inner", "Bearing inner rings", Op::Add, Axis::Z, [0.0; 3], &[[rb, 0.0], [ri, 0.0], [ri, h], [rb, h]]);
+    d.turn("outer", "Bearing outer rings", Op::Add, Axis::Z, [0.0; 3], &[[ro, 0.2], [seat + 0.02, 0.2], [seat + 0.02, h - 0.2], [ro, h - 0.2]]);
+    for (id, c) in [("shield", "#7d8288"), ("inner", "#b9bec4"), ("outer", "#b9bec4")] { d.paint(id, c); }
+    if toothed {
+        d.feature("teeth", "cf-timing-pulley", "Teeth and flanges", json!({
+            "profile": GT2.kernel, "teeth": teeth, "beltWidth": belt, "flanges": "both", "flangeHeight": round(rf - barrel / 2.0), "flangeThickness": tf, "clearance": CLEARANCE,
+            "bore": bearing, "keyway": false, "hubDiameter": 0, "hubLength": 0, "plane": { "kind": "plane", "plane": "top" }, "x": 0, "y": 0, "angle": 0, "operation": "add",
+        }));
+        d.bounds([-rf, -rf, 0.0, rf, rf, h]);
+    } else {
+        let r = barrel / 2.0;
+        d.turn("body", "Body", Op::Add, Axis::Z, [0.0; 3], &[[seat, 0.0], [rf, 0.0], [rf, tf], [r, tf], [r, h - tf], [rf, h - tf], [rf, h], [seat, h]]);
+    }
+    let mut side = vec![rect(-rf, 0.0, rf, tf).points(), rect(-rf, h - tf, rf, h).points(), rect(-barrel / 2.0, tf, barrel / 2.0, h - tf).points()];
+    if toothed { side.pop(); side.extend(lands(&GT2, teeth, tf, h - tf)); }
+    d.picture(side);
+    let kind = if toothed { "toothed" } else { "smooth" };
+    Some(Part {
+        title: format!("GT2 idler {}T {kind}, {} mm belt, {} mm bore", num(teeth), num(belt), num(bore)),
+        description: format!("GT2 (2GT) {kind} idler pulley with two ball bearings: {}, {} mm bore, for a {} mm belt; flanges {} mm, {} mm high", if toothed { format!("{} teeth", num(teeth)) } else { format!("{} mm running diameter, to match {} teeth", num(barrel), num(teeth)) }, num(bore), num(belt), num(flange), num(h)),
+        note: format!("Drawn by Junction. {} The flanges and the height are the usual ones{}. The bearings' size varies from maker to maker, and their balls are not modelled.",
+            if toothed { "The bore, the teeth and the width for the belt are exact." } else { "The bore and the width for the belt are exact; the diameter the belt runs on is typical." },
+            if belt > 6.0 { ", the height worked out from that of the 6 mm idlers: check it" } else { "" }),
+        draw: d,
+    })
+}
+fn idler_options(so_far: &[&str]) -> Vec<Opt> {
+    let row = so_far.get(1).and_then(|t| t.parse().ok()).and_then(idler_row).unwrap_or(&IDLERS[0]);
+    let mut kind = Opt::of("Type", &["toothed", "smooth"]);
+    for v in &mut kind.values { v.1 = if v.0 == "toothed" { "Toothed".into() } else { "Smooth".into() }; }
+    vec![kind, Opt::nums("Size", &IDLERS.iter().map(|i| i.0).collect::<Vec<_>>(), "teeth"), Opt::nums("Belt width", IDLER_BELTS, "mm"), Opt::nums("Bore", &row.3.iter().map(|b| b.0).collect::<Vec<_>>(), "mm")]
+}
+fn idler_find(q: &Query) -> Vec<Found> {
+    if other_pulley(q) || other_profile(q) { return Vec::new(); }
+    let idler = q.any(&["idler", "idle pulley", "idler pulley", "idler wheel", "tensioner pulley", "guide pulley", "perlin wheel", "belt idler"]);
+    let family = !idler && gt2_named(q) && !q.any(&["pulley", "belt", "loop", "clamp"]);   // "GT2" alone: after its pulleys
+    if !(idler && (gt2_named(q) || q.any(&["belt", "timing", "toothed", "smooth"]) || idler_words_only(q))) && !family { return Vec::new(); }
+    let a = asked(q);
+    if a.pitch.is_some_and(|p| p != GT2.pitch) { return Vec::new(); }
+    let (toothed, smooth) = (q.any(&["toothed", "with teeth"]), q.any(&["smooth", "flat", "plain", "no teeth", "without teeth", "toothless"]));
+    if family && a != Asked::default() { return Vec::new(); }   // "GT2 20T 5 mm bore" is a pulley
+    let mut hits: Vec<(f64, Found)> = Vec::new();
+    for (k, kind) in ["toothed", "smooth"].iter().enumerate() {
+        if (k == 0 && smooth) || (k == 1 && toothed) { continue; }
+        for (t, i) in IDLERS.iter().enumerate() { for (w, belt) in IDLER_BELTS.iter().enumerate() { for (b, (bore, _)) in i.3.iter().enumerate() {
+            let Some(score) = a.fits(i.0, *belt, *bore) else { continue };
+            hits.push((k as f64 + 2.0 * t as f64 + 2.5 * b as f64 + 3.2 * w as f64, found(if toothed || smooth { score.max(SIZED) } else { score }, &[kind, &num(i.0), &num(*belt), &num(*bore)])));
+        } } }
+    }
+    hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+    hits.into_iter().take(if family { 4 } else { 12 }).map(|h| h.1).collect()
+}
+/// "idler", "idler pulley", "idler 5 mm bore" say nothing of a chain or a rope.
+fn idler_words_only(q: &Query) -> bool { q.words.iter().all(|w| matches!(w.as_str(), "idler" | "idlers" | "pulley" | "pulleys" | "bore" | "mm" | "bearing" | "with" | "wheel") || w.starts_with(|c: char| c.is_ascii_digit())) }
 
 // ------------------------------------------------------------------ what was asked for
 
@@ -205,10 +286,10 @@ fn gt2_find(q: &Query) -> Vec<Found> {
     let a = asked(q);
     if a.pitch.is_some_and(|p| p != GT2.pitch) { return Vec::new(); }
     let mut hits: Vec<(f64, Found)> = Vec::new();
-    for (t, p) in GT2_PULLEYS.iter().enumerate() { for (w, belt) in BELTS.iter().enumerate() { for (b, bore) in gt2_bores(p).iter().enumerate() {
+    for (t, p) in GT2_PULLEYS.iter().enumerate() { for (w, belt) in BELTS.iter().enumerate() { for (b, bore) in BORES.iter().enumerate().filter(|b| *b.1 >= p.4 && *b.1 <= p.5) {
         let Some(score) = a.fits(p.0, *belt, *bore) else { continue };
         // the usual ones first: a 6 mm belt before all others, then the usual teeth and bores mixed
-        hits.push((t as f64 + 1.7 * b as f64 + [0.0, 14.0, 12.0, 24.0][w], found(score, &[&num(p.0), &num(*belt), &num(*bore)])));
+        hits.push((t as f64 + 2.5 * b as f64 + [0.0, 14.0, 12.0, 24.0][w], found(score, &[&num(p.0), &num(*belt), &num(*bore)])));
     } } }
     hits.sort_by(|x, y| x.0.total_cmp(&y.0));
     let most = if a == Asked::default() { 8 } else { 12 };
@@ -225,6 +306,11 @@ pub static FAMILIES: &[Family] = &[
         key: "gt2", name: "GT2 timing pulleys", group: "Power transmission", kind: "Timing pulleys", standard: "GT2 (2GT)",
         words: "gt2 2gt timing pulley belt pulley toothed pulley synchronous pulley 2 mm pitch teeth tooth bore flange hub set screw aluminium 3d printer stepper motor",
         options: gt2_options, find: gt2_find, part: gt2_part, samples: &[&["16", "6", "5"], &["20", "6", "5"], &["36", "9", "8"], &["80", "10", "12"]],
+    },
+    Family {
+        key: "gt2idler", name: "GT2 idlers", group: "Power transmission", kind: "Timing pulleys", standard: "GT2 (2GT)",
+        words: "gt2 2gt idler pulley toothed smooth bearing timing belt tensioner guide wheel 3d printer corexy bore teeth",
+        options: idler_options, find: idler_find, part: idler_part, samples: &[&["toothed", "20", "6", "5"], &["toothed", "16", "6", "3"], &["smooth", "20", "10", "5"], &["smooth", "16", "9", "3"]],
     },
 ];
 
@@ -262,6 +348,21 @@ mod tests {
             assert_eq!(got.first().map(|g| (g.0, g.1.id.as_str())), Some((NAMED, "gt2:20:6:5")), "{q}");
             assert!(got.len() >= 8, "{q}");
         }
+    }
+
+    #[test]
+    fn idlers_are_found_as_people_type_them() {
+        assert_eq!(first("GT2 idler"), "gt2idler:toothed:20:6:5");
+        assert_eq!(first("idler pulley"), "gt2idler:toothed:20:6:5");
+        assert_eq!(first("GT2 idler pulley 20T 5mm bore"), "gt2idler:toothed:20:6:5");
+        assert_eq!(first("GT2 smooth idler 5mm bore 6mm belt"), "gt2idler:smooth:20:6:5");
+        assert_eq!(first("16T toothed idler 3mm"), "gt2idler:toothed:16:6:3");
+        assert_eq!(first("2GT 20 tooth idler 9mm belt"), "gt2idler:toothed:20:9:5");
+        assert_eq!(first("timing belt idler 10mm wide smooth"), "gt2idler:smooth:20:10:5");
+        assert!(ids("GT2 idler").len() >= 8 && ids("GT2 idler").iter().all(|i| i.starts_with("gt2idler:")));
+        assert!(!ids("GT2 20T 5mm bore").iter().any(|i| i.starts_with("gt2idler:")), "a size with GT2 is a pulley's");
+        assert!(ids("GT2").iter().any(|i| i.starts_with("gt2idler:")), "GT2 alone shows idlers too");
+        assert!(ids("chain idler sprocket").is_empty() && ids("GT2 idler 16T 5mm bore").is_empty());
     }
 
     #[test]
