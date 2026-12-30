@@ -10107,7 +10107,7 @@ var init_geom_sch = __esm({
   }
 });
 
-// ../../../junction/server/node_modules/clipper2-ts/dist/Core.js
+// node_modules/clipper2-ts/dist/Core.js
 function isSafeProduct(a, b) {
   if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b))
     return false;
@@ -10523,7 +10523,7 @@ function path2ContainsPath1(path1, path2) {
 }
 var ClipType, PathType, FillRule, PointInPolygonResult, maxSafeInteger, maxDeltaForSafeProduct, B0, B2, B4, B64, UINT64_MASK, IC_MaxInt64, IC_MaxCoord, IC_Invalid64, IC_floatingPointTolerance, IC_defaultMinimumEdgeLength, IC_maxCoordForSafeAreaProduct, IC_maxCoordForSafeCrossSq, InternalClipper, Point64Utils, PointDUtils, Rect64Utils, RectDUtils, InvalidRect64, InvalidRectD;
 var init_Core = __esm({
-  "../../../junction/server/node_modules/clipper2-ts/dist/Core.js"() {
+  "node_modules/clipper2-ts/dist/Core.js"() {
     (function(ClipType2) {
       ClipType2[ClipType2["NoClip"] = 0] = "NoClip";
       ClipType2[ClipType2["Intersection"] = 1] = "Intersection";
@@ -10767,7 +10767,7 @@ var init_Core = __esm({
   }
 });
 
-// ../../../junction/server/node_modules/clipper2-ts/dist/Engine.js
+// node_modules/clipper2-ts/dist/Engine.js
 function createIntersectNode(pt5, edge1, edge2) {
   return { pt: pt5, edge1, edge2 };
 }
@@ -10790,7 +10790,7 @@ function compareIntersectNodes(a, b) {
 }
 var B02, B22, B42, VertexFlags, ScanlineHeap, Vertex, LocalMinima, OutPt, JoinWith, HorzPosition, OutRec, HorzSegment, HorzJoin, Active, ClipperEngine, PolyPathBase, PolyPathD, PolyTreeD, ClipperBase, Clipper64, ClipperD, Clipper;
 var init_Engine = __esm({
-  "../../../junction/server/node_modules/clipper2-ts/dist/Engine.js"() {
+  "node_modules/clipper2-ts/dist/Engine.js"() {
     init_Core();
     B02 = BigInt(0);
     B22 = BigInt(2);
@@ -13740,10 +13740,10 @@ var init_Engine = __esm({
   }
 });
 
-// ../../../junction/server/node_modules/clipper2-ts/dist/Offset.js
+// node_modules/clipper2-ts/dist/Offset.js
 var JoinType, EndType, Group, ClipperOffset;
 var init_Offset = __esm({
-  "../../../junction/server/node_modules/clipper2-ts/dist/Offset.js"() {
+  "node_modules/clipper2-ts/dist/Offset.js"() {
     init_Core();
     init_Engine();
     (function(JoinType2) {
@@ -14361,7 +14361,7 @@ var init_Offset = __esm({
   }
 });
 
-// ../../../junction/server/node_modules/clipper2-ts/dist/Clipper.js
+// node_modules/clipper2-ts/dist/Clipper.js
 function intersectD(subject, clip2, fillRule, precision = 2) {
   return booleanOpD(ClipType.Intersection, subject, clip2, fillRule, precision);
 }
@@ -14445,7 +14445,7 @@ function scalePaths64(paths, scale2) {
 }
 var B23;
 var init_Clipper = __esm({
-  "../../../junction/server/node_modules/clipper2-ts/dist/Clipper.js"() {
+  "node_modules/clipper2-ts/dist/Clipper.js"() {
     init_Core();
     init_Engine();
     init_Offset();
@@ -14453,9 +14453,9 @@ var init_Clipper = __esm({
   }
 });
 
-// ../../../junction/server/node_modules/clipper2-ts/dist/index.js
+// node_modules/clipper2-ts/dist/index.js
 var init_dist = __esm({
-  "../../../junction/server/node_modules/clipper2-ts/dist/index.js"() {
+  "node_modules/clipper2-ts/dist/index.js"() {
     init_Core();
     init_Engine();
     init_Offset();
@@ -148656,9 +148656,9 @@ var init_outline = __esm({
   }
 });
 
-// ../../../junction/server/node_modules/opentype.js/dist/opentype.js
+// node_modules/opentype.js/dist/opentype.js
 var require_opentype = __commonJS({
-  "../../../junction/server/node_modules/opentype.js/dist/opentype.js"(exports2, module2) {
+  "node_modules/opentype.js/dist/opentype.js"(exports2, module2) {
     (function(global, factory) {
       typeof exports2 === "object" && typeof module2 !== "undefined" ? factory(exports2) : typeof define === "function" && define.amd ? define(["exports"], factory) : (global = global || self, factory(global.opentype = {}));
     })(exports2, (function(exports3) {
@@ -222197,7 +222197,7 @@ var init_thumbpush = __esm({
   }
 });
 
-// ../../../junction/server/node_modules/three/src/extras/lib/earcut.js
+// node_modules/three/src/extras/lib/earcut.js
 function earcut(data, holeIndices, dim = 2) {
   const hasHoles = holeIndices && holeIndices.length;
   const outerLen = hasHoles ? holeIndices[0] * dim : data.length;
@@ -222618,7 +222618,7 @@ function signedArea2(data, start, end, dim) {
   return sum;
 }
 var init_earcut = __esm({
-  "../../../junction/server/node_modules/three/src/extras/lib/earcut.js"() {
+  "node_modules/three/src/extras/lib/earcut.js"() {
   }
 });
 
