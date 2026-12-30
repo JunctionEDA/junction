@@ -126,6 +126,7 @@ export function runChamfer(studio: PartStudio, toolId: string, form: ChamferForm
     move(ev) { refresh(ev); },
     down(ev) {
       if (!take()) return;
+      now.clear();                         // what is typed next is the first number again
       const u = refresh(ev);
       if (mark) {
         const m = mark;
@@ -147,9 +148,14 @@ export function runChamfer(studio: PartStudio, toolId: string, form: ChamferForm
         if (mark && sides) { mark = { ...mark, along: mark.along === sides[1] ? sides[0] : sides[1] }; refresh(last); }
         return true;
       }
-      if (!now.key(ev, fields())) return false;
-      if (!now.typing) take();             // Tab: what was typed holds from here on
-      refresh(last);
+      if (now.key(ev, fields())) {
+        if (!now.typing) take();           // Tab: what was typed holds from here on
+        refresh(last);
+        return true;
+      }
+      if (ev.key !== "Backspace" && ev.key !== "Delete") return false;
+      // Backspace lets go of the side that was clicked; neither key deletes it, though it is lit
+      if (first && ev.key === "Backspace") { first = null; ed.select([]); refresh(last); }
       return true;
     },
     stop() { now.remove(); ed.showDraft(null); ed.setHover(null); },

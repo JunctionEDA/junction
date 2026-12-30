@@ -80,7 +80,7 @@ export class Measures {
   key(ev: KeyboardEvent, fields: readonly Field[]): boolean {
     if (!fields.length) return false;
     if (ev.key === "Tab") { if (this.take(fields)) this.field = (this.field + (ev.shiftKey ? fields.length - 1 : 1)) % fields.length; return true; }
-    if (ev.key === "Backspace") { this.buffer = this.buffer.slice(0, -1); return true; }
+    if (ev.key === "Backspace" && this.buffer) { this.buffer = this.buffer.slice(0, -1); return true; }
     if (ev.key.length === 1 && (this.buffer ? continuesValue(ev.key) : startsValue(ev.key))) { this.buffer += ev.key; return true; }
     return false;
   }
