@@ -3,6 +3,8 @@
 //!   t8       T8 (Tr8) screws of printers and small machines: lead 8, 4 or 2 mm, any length
 //!   t8nut    the brass flange nut of a T8 screw, plain or with a spring that takes up the play
 //!   t8block  the aluminium block that a T8 flange nut is screwed into
+//!   tr       the other trapezoidal screws, Tr8x1.5 to Tr40x7 and with two or four starts, any length
+//!   trnut    their nuts: bronze with a flange, hexagonal and round steel
 //!
 //! A screw stands on Z = 0 with its axis on Z.  A flange nut is bolted against Z = 0: its flange lies on the plate
 //! and its body goes down through the plate's hole.  A block stands on Z = 0 and its screw runs along Y.  A nut's
@@ -10,6 +12,8 @@
 //!
 //! Dimensions: trapezoidal threads ISO 2904 / DIN 103.  T8 nut: https://www.zyltech.com (flange, holes) and
 //! https://abra-electronics.com; block: https://ifuturetech.org and https://flyrobo.in (outside, M4 and M3 holes).
+//! Trapezoidal nuts: Mädler (https://www.maedler.de, C35Pb hexagonal and round nuts; flange nuts EFM as listed at
+//! https://eshop.ameco.cz); the flange nut of a 10 mm screw is a typical one.
 
 use super::draw::*;
 use super::{found, num, value, Family, Found, Opt, Part, Query, EXACT, NAMED, SIZED};
@@ -25,7 +29,7 @@ const FACES: f64 = 500.0;
 /// should; they stand at the thread's pitch, or up to twice as far apart when that is what it takes.  A longer screw
 /// has lines round its outside instead, at the pitch.  Every face is a cylinder on the axis or a flat square to it, so
 /// a mate takes the axis from wherever it is picked, and the outside is the full diameter.
-fn rod(dia: f64, pitch: f64, length: f64) -> (Draw, &'static str) {
+fn rod(dia: f64, pitch: f64, length: f64, stainless: bool) -> (Draw, &'static str) {
     let r = dia / 2.0;
     let c = (dia / 8.0).min(length / 4.0);
     let free = length - 2.0 * c - 0.2 * pitch;
@@ -44,7 +48,13 @@ fn rod(dia: f64, pitch: f64, length: f64) -> (Draw, &'static str) {
     }
     outline.extend([[r, length - c], [r - c, length], [0.0, length]]);
     // without its grooves the rod is heavier than the screw: the density makes up for it (a thread takes away what lies outside its pitch diameter)
-    let mut d = if grooved { Draw::new("stainless-steel") } else { Draw::mixed("Stainless steel, threaded rod", 8.0 * ((dia - pitch / 2.0) / dia).powi(2), "#b4b8bd") };
+    let solid = ((dia - pitch / 2.0) / dia).powi(2);
+    let mut d = match (grooved, stainless) {
+        (true, true) => Draw::new("stainless-steel"),
+        (true, false) => Draw::new("steel"),
+        (false, true) => Draw::mixed("Stainless steel, threaded rod", 8.0 * solid, "#b4b8bd"),
+        (false, false) => Draw::mixed("Steel, threaded rod", 7.85 * solid, "#8c9198"),
+    };
     d.turn("body", "Screw", Op::New, Axis::Z, [0.0; 3], &outline);
     let how = match (grooved, gap > pitch * 1.01) {
         (true, false) => "The thread is shown as rings at its pitch, not as a helix",
@@ -66,20 +76,24 @@ fn screw_picture(dia: f64, lead: f64) -> Vec<Vec<P>> {
 // ------------------------------------------------------------------ what was asked for
 
 /// Words for the screws themselves.
-const LEAD: &[&str] = &["lead screw", "leadscrew", "lead rod", "trapezoidal", "trapezoid", "trapeze screw", "trapezgewinde", "trapezgewindespindel", "trapezspindel", "acme", "power screw"];
+const LEAD: &[&str] = &["lead screw", "leadscrew", "lead rod", "trapezoidal", "trapezoid", "trapeze screw", "trapezgewinde", "trapezgewindespindel", "trapezspindel", "trapezgewindemutter", "trapezmutter", "spindelmutter", "acme", "power screw"];
 /// A query with one of these is about something that goes with a screw, or about something else that is called T8.
-const NOT_A_SCREW: &[&str] = &["nut", "leadnut", "coupler", "coupling", "bearing", "block", "bracket", "housing", "seat", "support", "mount", "holder", "ball screw", "ballscrew", "torx", "driver", "screwdriver", "bit", "stepper", "motor", "actuator", "pulley", "knob", "wheel", "tube", "lamp", "light"];
+const NOT_A_SCREW: &[&str] = &["coupler", "coupling", "bearing", "block", "bracket", "housing", "seat", "support", "mount", "holder", "ball screw", "ballscrew", "torx", "driver", "screwdriver", "bit", "stepper", "motor", "actuator", "pulley", "knob", "wheel", "tube", "lamp", "light"];
 
 /// What a query says about a metric screw: "T8", "tr8*8 400mm", "Tr 16 x 4", "10x2 lead screw", "T8 lead 2mm", "leadscrew 500".
 #[derive(Default, Debug)]
 struct Ask {
-    /// the diameter, and whether it was said as a designation ("T8", "Tr16")
-    dia: Option<f64>, named: bool,
+    /// the diameter, whether it was said as a designation ("T8", "Tr16"), and whether with the r that only a screw has ("T20" is a Torx too)
+    dia: Option<f64>, named: bool, tr: bool,
     lead: Option<f64>, length: Option<f64>,
 }
 
-/// `dias`: the diameters a plain number may be.
-fn ask(q: &Query, dias: &[f64]) -> Ask {
+/// The largest lead there is here: a larger number is a length.
+const LEADS: f64 = 14.0;
+/// The diameters of the metric screws drawn here: what a plain number may mean ("10mm lead screw").
+const METRIC: &[f64] = &[8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0, 36.0, 40.0];
+
+fn ask(q: &Query) -> Ask {
     let w = &q.words;
     let plain = |s: &String| s.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0);
     let mut a = Ask::default();
@@ -92,14 +106,15 @@ fn ask(q: &Query, dias: &[f64]) -> Ask {
         size.parse::<f64>().ok().filter(|v| *v > 0.0 && size.starts_with(|c: char| c.is_ascii_digit())).map(|v| (i, v, lead))
     });
     a.named = head.is_some();
-    let head = head.or_else(|| (0..w.len()).find_map(|i| plain(&w[i]).filter(|v| dias.contains(v) && w.get(i + 1).is_some_and(|x| x == "x")).map(|v| (i, v, None))));
+    a.tr = head.is_some_and(|h: (usize, f64, Option<f64>)| w[h.0].starts_with("tr") || (h.0 > 0 && w[h.0 - 1] == "tr"));
+    let head = head.or_else(|| (0..w.len()).find_map(|i| plain(&w[i]).filter(|v| METRIC.contains(v) && w.get(i + 1).is_some_and(|x| x == "x")).map(|v| (i, v, None))));
     if let Some((i, v, lead)) = head {
         a.dia = Some(v); a.lead = lead; used[i] = true;
         let mut j = i + 1;
         while w.get(j).is_some_and(|x| x == "x") {
             let Some(v) = w.get(j + 1).and_then(|n| n.split('p').next().and_then(|n| n.parse::<f64>().ok())) else { break };
             used[j + 1] = true;
-            if v > 40.0 { a.length = a.length.or(Some(v)); } else { a.lead = Some(v); }
+            if v > LEADS { a.length = a.length.or(Some(v)); } else { a.lead = Some(v); }
             j += 2;
         }
     }
@@ -110,6 +125,8 @@ fn ask(q: &Query, dias: &[f64]) -> Ask {
             if i > 0 && !used[i - 1] && w[i].trim_end_matches('s') == unit { if let Some(v) = plain(&w[i - 1]) { a.length = Some(v * mm); used[i - 1] = true; } }
         }
         if i > 0 && matches!(w[i].as_str(), "start" | "starts") { used[i - 1] = true; }
+        // the number of a standard
+        if i + 1 < w.len() && matches!(w[i].as_str(), "din" | "iso" | "en") { used[i + 1] = true; }
     }
     // "lead 8", "8mm lead", but not "300mm lead screw"; a pitch is passed over (T8 has 2 mm whatever its lead)
     for i in 0..w.len() {
@@ -121,11 +138,15 @@ fn ask(q: &Query, dias: &[f64]) -> Ask {
     for (i, n) in w.iter().enumerate() {
         if used[i] { continue; }
         let Some(v) = plain(n) else { continue };
-        if a.dia.is_none() && dias.contains(&v) { a.dia = Some(v); } else if v > 40.0 { a.length = a.length.or(Some(v)); } else { a.lead = a.lead.or(Some(v)); }
+        if a.dia.is_none() && METRIC.contains(&v) { a.dia = Some(v); } else if v > LEADS { a.length = a.length.or(Some(v)); } else { a.lead = a.lead.or(Some(v)); }
     }
     a.length = a.length.or_else(|| q.inches().iter().find(|v| **v >= 2.0).map(|v| v * 25.4));
     a
 }
+/// A screw that is asked for with its nut is still a screw.
+fn with_nut(q: &Query) -> bool { q.any(&["with nut", "with brass nut", "and nut", "with flange nut", "with copper nut", "with bronze nut"]) }
+/// A query that is not for a screw, whatever sizes it names.
+fn about_something_else(q: &Query) -> bool { (q.any(NUT) || q.any(NOT_A_SCREW)) && !with_nut(q) }
 /// How many starts a query names: "4 start", "2-start", "single start".
 fn starts(q: &Query) -> Option<f64> {
     if q.any(&["single start", "one start"]) { return Some(1.0); }
@@ -151,7 +172,7 @@ fn t8_part(args: &[&str]) -> Option<Part> {
     let [lead, length] = args else { return None };
     let &(lead, n) = T8.iter().find(|t| num(t.0) == *lead)?;
     let length = value(length, SHORTEST, LONGEST)?;
-    let (mut d, how) = rod(8.0, 2.0, length);
+    let (mut d, how) = rod(8.0, 2.0, length, true);
     d.picture(screw_picture(8.0, lead));
     Some(Part {
         title: format!("T8x{} lead screw, {} mm", num(lead), num(length)),
@@ -162,9 +183,8 @@ fn t8_part(args: &[&str]) -> Option<Part> {
 }
 
 fn t8_find(q: &Query) -> Vec<Found> {
-    let kit = q.any(&["with nut", "with brass nut", "and nut", "with flange nut", "with copper nut"]);
-    if q.any(NOT_A_SCREW) && !kit { return Vec::new(); }
-    let a = ask(q, METRIC);
+    if about_something_else(q) { return Vec::new(); }
+    let a = ask(q);
     let t8 = a.named && a.dia == Some(8.0);
     if !t8 && !(q.any(LEAD) && !a.named && a.dia.is_none_or(|d| d == 8.0) && q.inches().iter().all(|v| *v >= 2.0)) { return Vec::new(); }
     let sure = t8 || a.dia.is_some();
@@ -180,9 +200,6 @@ fn t8_find(q: &Query) -> Vec<Found> {
         (None, None) => [(8.0, 300.0), (8.0, 400.0), (8.0, 500.0), (2.0, 300.0), (4.0, 300.0), (8.0, 200.0), (8.0, 250.0), (8.0, 350.0), (8.0, 600.0), (8.0, 1000.0)].iter().map(|(l, len)| at(*l, *len)).collect(),
     }
 }
-
-/// The diameters of the metric screws drawn here.
-const METRIC: &[f64] = &[8.0, 10.0, 12.0, 14.0, 16.0, 20.0, 24.0, 30.0];
 
 fn t8_options(_: &[&str]) -> Vec<Opt> {
     vec![
@@ -288,7 +305,7 @@ fn t8nut_part(args: &[&str]) -> Option<Part> {
 }
 
 /// Words for a nut of a lead screw.
-const NUT: &[&str] = &["nut", "leadnut", "anti backlash", "antibacklash", "backlash"];
+const NUT: &[&str] = &["nut", "leadnut", "anti backlash", "antibacklash", "backlash", "mutter", "sechskantmutter", "flanschmutter", "trapezgewindemutter", "trapezmutter", "spindelmutter"];
 /// What such a nut is held in: a query with one of these is about that.
 const BLOCK: &[&str] = &["block", "bracket", "housing", "seat", "holder", "mount", "conversion"];
 /// Nuts of another kind that a "T8 nut" or an "8 mm nut" might also be, and things that have a nut.
@@ -297,11 +314,14 @@ const SPRUNG: &[&str] = &["anti backlash", "antibacklash", "backlash", "spring",
 
 fn t8nut_find(q: &Query) -> Vec<Found> {
     if !q.any(NUT) || q.any(BLOCK) || q.any(NOT_THIS_NUT) { return Vec::new(); }
-    let a = ask(q, METRIC);
+    let a = ask(q);
     let (t8, sprung) = (a.named && a.dia == Some(8.0), q.any(SPRUNG));
     if !t8 && !((q.any(LEAD) || q.any(&["lead nut", "leadnut", "backlash", "antibacklash"])) && !a.named && a.dia.is_none_or(|d| d == 8.0) && q.inches().is_empty()) { return Vec::new(); }
     let lead = a.lead.filter(|l| T8.iter().any(|t| t.0 == *l)).or_else(|| starts(q).and_then(|n| T8.iter().find(|t| t.1 == n)).map(|t| t.0));
-    let score = match (t8, lead) { (true, Some(_)) => EXACT, (true, None) => SIZED, _ if a.dia.is_some() => SIZED, _ if q.has("acme") => NAMED - 10, _ => NAMED };
+    // a hexagonal or a round nut is one of another screw's
+    let other = matches!(nut_kind(q), Some("hex" | "round"));
+    if other && !t8 { return Vec::new(); }
+    let score = match (t8, lead) { _ if other => NAMED, (true, Some(_)) => EXACT, (true, None) => SIZED, _ if a.dia.is_some() => SIZED, _ if q.has("acme") => NAMED - 10, _ => NAMED };
     let kinds: Vec<&str> = if sprung { vec!["antibacklash"] } else { T8_NUTS.iter().map(|k| k.0).collect() };
     kinds.iter().flat_map(|k| T8.iter().filter(|t| lead.is_none_or(|l| l == t.0)).map(move |t| found(if *k == "antibacklash" && !sprung { score - 5 } else { score }, &[&num(t.0), k]))).collect()
 }
@@ -338,7 +358,7 @@ fn t8block_part(args: &[&str]) -> Option<Part> {
 
 fn t8block_find(q: &Query) -> Vec<Found> {
     if !q.any(BLOCK) || q.any(&["bearing", "pillow", "ball screw", "ballscrew", "ball nut", "sfu", "sfk", "coupler", "coupling", "motor", "stepper", "lamp", "light", "led", "tube", "rail", "torx", "bit", "slot", "acme"]) { return Vec::new(); }
-    let a = ask(q, METRIC);
+    let a = ask(q);
     let t8 = a.dia == Some(8.0) && (a.named || q.any(LEAD));
     if (a.dia.is_some() && !t8) || q.inches().iter().any(|v| *v < 2.0) { return Vec::new(); }
     let nut = q.any(NUT);
@@ -353,6 +373,174 @@ fn t8block_find(q: &Query) -> Vec<Found> {
 }
 fn t8block_options(_: &[&str]) -> Vec<Opt> { vec![Opt { label: "Type", values: T8_BLOCKS.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect(), free: None }] }
 
+// ------------------------------------------------------------------ DIN 103 screws
+
+/// as it stands in an id, outside diameter, lead, pitch
+type Tr = (&'static str, f64, f64, f64);
+static TR: &[Tr] = &[
+    ("10x2", 10.0, 2.0, 2.0), ("10x3", 10.0, 3.0, 3.0), ("12x3", 12.0, 3.0, 3.0), ("14x3", 14.0, 3.0, 3.0), ("14x4", 14.0, 4.0, 4.0), ("16x4", 16.0, 4.0, 4.0), ("18x4", 18.0, 4.0, 4.0),
+    ("20x4", 20.0, 4.0, 4.0), ("22x5", 22.0, 5.0, 5.0), ("24x5", 24.0, 5.0, 5.0), ("26x5", 26.0, 5.0, 5.0), ("28x5", 28.0, 5.0, 5.0), ("30x6", 30.0, 6.0, 6.0), ("32x6", 32.0, 6.0, 6.0),
+    ("36x6", 36.0, 6.0, 6.0), ("40x7", 40.0, 7.0, 7.0), ("8x1.5", 8.0, 1.5, 1.5),
+    // with several starts
+    ("10x4", 10.0, 4.0, 2.0), ("10x8", 10.0, 8.0, 2.0), ("12x6", 12.0, 6.0, 3.0), ("16x8", 16.0, 8.0, 4.0), ("20x8", 20.0, 8.0, 4.0), ("24x10", 24.0, 10.0, 5.0), ("30x12", 30.0, 12.0, 6.0), ("40x14", 40.0, 14.0, 7.0),
+];
+/// "Tr16x4", "Tr16x8 P4"
+fn tr_name(t: &Tr) -> String { if t.2 > t.3 { format!("Tr{} P{}", t.0, num(t.3)) } else { format!("Tr{}", t.0) } }
+fn tr_label(t: &Tr) -> String { if t.2 > t.3 { format!("{} ({})", tr_name(t), starts_text(t.2 / t.3)) } else { tr_name(t) } }
+static TR_LENGTHS: &[f64] = &[500.0, 100.0, 200.0, 300.0, 400.0, 600.0, 750.0, 800.0, 1000.0, 1200.0, 1500.0, 2000.0, 3000.0];
+const LONGEST_BAR: f64 = 6000.0;
+
+fn tr_part(args: &[&str]) -> Option<Part> {
+    let [size, length] = args else { return None };
+    let t = TR.iter().find(|t| t.0 == *size)?;
+    let length = value(length, SHORTEST, LONGEST_BAR)?;
+    let (mut d, how) = rod(t.1, t.3, length, false);
+    d.picture(screw_picture(t.1, t.2));
+    Some(Part {
+        title: format!("{} trapezoidal lead screw, {} mm", tr_name(t), num(length)),
+        description: format!("Trapezoidal lead screw {}: {} mm outside diameter, {} mm of travel per turn{}, {} mm long, steel", tr_name(t), num(t.1), num(t.2), if t.2 > t.3 { format!(" ({}, {} mm pitch)", starts_text(t.2 / t.3), num(t.3)) } else { String::new() }, num(length)),
+        note: format!("Drawn by Junction. The outside diameter and the length are exact. {how}, so that the part stays light. The ends are plain: turn them down for your bearings with a feature of your own."),
+        draw: d,
+    })
+}
+
+/// The screws a query names by their diameter and lead, and whether it did so for certain; None when it is about something else.
+fn tr_asked(q: &Query, a: &Ask) -> Option<(Vec<&'static Tr>, u8)> {
+    let din = q.standard("din", "103") || q.standard("iso", "2904") || q.standard("iso", "2901");
+    let said = q.any(LEAD) || din;
+    if q.inches().iter().any(|v| *v < 2.0) { return None; }
+    let Some(dia) = a.dia else { return said.then(|| (["10x2", "12x3", "16x4", "20x4"].iter().filter_map(|n| TR.iter().find(|t| t.0 == *n)).collect(), if din { NAMED } else if q.has("acme") { NAMED - 12 } else { NAMED - 5 })) };
+    // a T10 is a Torx until it has a lead or the word for a screw
+    if !(a.tr || said || (a.named && a.lead.is_some())) { return None; }
+    let of: Vec<&'static Tr> = TR.iter().filter(|t| t.1 == dia).collect();
+    let lead = a.lead.or_else(|| starts(q).and_then(|n| of.iter().find(|t| t.2 == t.3 * n)).map(|t| t.2));
+    let exact: Vec<&'static Tr> = of.iter().copied().filter(|t| lead == Some(t.2)).collect();
+    // the 8 mm screws that people mean are those of `t8`
+    if exact.is_empty() { return (!of.is_empty() && dia != 8.0).then_some((of, SIZED)); }
+    Some((exact, EXACT))
+}
+
+fn tr_find(q: &Query) -> Vec<Found> {
+    if about_something_else(q) { return Vec::new(); }
+    let a = ask(q);
+    let Some((of, score)) = tr_asked(q, &a) else { return Vec::new() };
+    let length = a.length.filter(|l| *l >= SHORTEST && *l <= LONGEST_BAR);
+    let at = |t: &Tr, len: f64| found(if score == EXACT && length.is_none() { SIZED + 5 } else { score }, &[t.0, &num(len)]);
+    match length {
+        Some(len) => of.iter().map(|t| at(t, len)).collect(),
+        None => of.iter().map(|t| at(t, 500.0)).chain([300.0, 1000.0, 200.0, 400.0, 600.0, 800.0, 1500.0, 2000.0].iter().take(if a.dia.is_some() { 8 } else { 0 }).map(|len| at(of[0], *len))).collect(),
+    }
+}
+fn tr_options(_: &[&str]) -> Vec<Opt> {
+    vec![Opt { label: "Size", values: TR.iter().map(|t| (t.0.to_string(), tr_label(t))).collect(), free: None }, Opt::nums("Length", TR_LENGTHS, "mm").free(SHORTEST, LONGEST_BAR, "mm")]
+}
+
+// ------------------------------------------------------------------ nuts for them
+
+const BRONZE: &str = "#b58748";
+
+/// A hexagonal nut standing on Z = 0, its corners bevelled at both ends.
+fn hex_nut(d: &mut Draw, across: f64, high: f64, dia: f64, pitch: f64) {
+    d.prism("body", "Nut", Op::New, Axis::Z, 0.0, high, &[hexagon([0.0, 0.0], across, true)]);
+    let (flat, out) = (across * 0.475, across * 0.62);
+    let drop = (out - flat) * deg(30.0).tan();
+    d.turn("bevel-top", "Bevel, top", Op::Cut, Axis::Z, [0.0; 3], &[[flat, high], [out, high - drop], [out, high + 1.0], [flat, high + 1.0]]);
+    d.turn("bevel-bottom", "Bevel, bottom", Op::Cut, Axis::Z, [0.0; 3], &[[flat, 0.0], [flat, -1.0], [out, -1.0], [out, drop]]);
+    let wall = bore(dia / 2.0, pitch, high, 0.0);
+    let (first, last) = (wall[0], wall[wall.len() - 1]);
+    let mut tool = vec![[0.0, high + 1.0], [first[0], high + 1.0]];
+    tool.extend(wall);
+    tool.extend([[last[0], -1.0], [0.0, -1.0]]);
+    d.turn("bore", "Thread", Op::Cut, Axis::Z, [0.0; 3], &tool);
+    d.picture(vec![hexagon([0.0, 0.0], across, true).points(), circle([0.0, 0.0], dia / 2.0).points()]);
+}
+/// A plain round nut standing on Z = 0.
+fn round_nut(d: &mut Draw, outside: f64, high: f64, dia: f64, pitch: f64) {
+    let (r, c) = (outside / 2.0, (outside * 0.02).max(0.5));
+    let mut outline = vec![[r - c, 0.0], [r, c], [r, high - c], [r - c, high]];
+    outline.extend(bore(dia / 2.0, pitch, high, 0.0));
+    d.turn("body", "Nut", Op::New, Axis::Z, [0.0; 3], &outline);
+    d.picture(vec![circle([0.0, 0.0], r).points(), circle([0.0, 0.0], dia / 2.0).points()]);
+}
+
+/// The screw's diameter; across the flats of its hexagonal nut, outside its round nut, and how long both are; its
+/// flange nut: body, flange, bolt circle, hole, overall length, flange thickness (six holes)
+static TR_NUTS: &[(f64, f64, f64, f64, [f64; 6])] = &[
+    (10.0, 17.0, 22.0, 15.0, [25.0, 42.0, 34.0, 5.0, 25.0, 10.0]),
+    (12.0, 19.0, 26.0, 18.0, [28.0, 48.0, 38.0, 6.0, 28.0, 12.0]),
+    (14.0, 22.0, 30.0, 21.0, [28.0, 48.0, 38.0, 6.0, 35.0, 12.0]),
+    (16.0, 27.0, 36.0, 24.0, [28.0, 48.0, 38.0, 6.0, 44.0, 12.0]),
+    (18.0, 27.0, 40.0, 27.0, [28.0, 48.0, 38.0, 6.0, 44.0, 12.0]),
+    (20.0, 30.0, 45.0, 30.0, [32.0, 55.0, 45.0, 7.0, 44.0, 12.0]),
+    (24.0, 36.0, 50.0, 36.0, [32.0, 55.0, 45.0, 7.0, 44.0, 12.0]),
+    (28.0, 46.0, 60.0, 42.0, [38.0, 62.0, 50.0, 7.0, 46.0, 14.0]),
+    (30.0, 46.0, 60.0, 45.0, [38.0, 62.0, 50.0, 7.0, 46.0, 14.0]),
+    (32.0, 46.0, 60.0, 48.0, [38.0, 62.0, 50.0, 7.0, 46.0, 14.0]),
+    (36.0, 55.0, 75.0, 54.0, [45.0, 70.0, 58.0, 7.0, 59.0, 16.0]),
+    (40.0, 65.0, 80.0, 60.0, [63.0, 95.0, 78.0, 9.0, 73.0, 16.0]),
+];
+/// The kinds of nut a screw has: hexagonal ones are made for a single start, and those of the 10 mm screws with several starts have no usual size.
+fn tr_nut_kinds(t: &Tr) -> &'static [(&'static str, &'static str)] {
+    if !TR_NUTS.iter().any(|n| n.0 == t.1) || (t.1 == 10.0 && t.2 > t.3) { return &[]; }
+    if t.2 > t.3 { &[("flange", "Flange nut, bronze"), ("round", "Round nut, steel")] } else { &[("flange", "Flange nut, bronze"), ("hex", "Hexagonal nut, steel"), ("round", "Round nut, steel")] }
+}
+
+fn trnut_part(args: &[&str]) -> Option<Part> {
+    let [size, kind] = args else { return None };
+    let t = TR.iter().find(|t| t.0 == *size)?;
+    let &(kind, _) = tr_nut_kinds(t).iter().find(|k| k.0 == *kind)?;
+    let &(dia, across, outside, long, [body, flange, bolts, hole, high, thick]) = TR_NUTS.iter().find(|n| n.0 == t.1)?;
+    let name = tr_name(t);
+    let travel = format!("{} mm of travel per turn", num(t.2));
+    let bored = "The bore is drawn at the screw's outside diameter and the thread is not cut.";
+    if kind == "flange" {
+        let mut d = Draw::mixed("Bronze (CuSn7Zn4Pb7)", 8.8, BRONZE);
+        d.colour(BRONZE);
+        Flanged { dia, pitch: t.3, body, below: high - thick, flange, thick, above: 0.0, holes: 6, hole, circle: bolts, facing: 0.0 }.draw(&mut d);
+        let screw = match hole { h if h < 5.5 => "M4", h if h < 6.5 => "M5", h if h < 8.0 => "M6", _ => "M8" };
+        return Some(Part {
+            title: format!("{name} trapezoidal flange nut, bronze"),
+            description: format!("Bronze flange nut for a trapezoidal lead screw {name}, {travel}: {} mm body, {} mm flange with six {} mm holes ({screw}) on a {} mm circle, {} mm long", num(body), num(flange), num(hole), num(bolts), num(high)),
+            note: format!("Drawn by Junction. {} The flange lies on the plate (Z = 0) and the body goes down through a hole of its own diameter. {bored}", if dia == 10.0 { "The body, the flange and its holes are typical of nuts for this screw and not from a drawing: check them against the nut you buy." } else { "The dimensions are those of the usual ready-to-install nuts (EFM); other makers' flanges can differ." }),
+            draw: d,
+        });
+    }
+    let mut d = Draw::new("steel");
+    if kind == "hex" { hex_nut(&mut d, across, long, dia, t.3); } else { round_nut(&mut d, outside, long, dia, t.3); }
+    let (what, wide) = if kind == "hex" { ("hexagonal", format!("{} mm across the flats", num(across))) } else { ("round", format!("{} mm outside diameter", num(outside))) };
+    Some(Part {
+        title: format!("{name} trapezoidal {} nut, steel", if kind == "hex" { "hex" } else { "round" }),
+        description: format!("Steel {what} nut for a trapezoidal lead screw {name}, {travel}: {wide}, {} mm long", num(long)),
+        note: format!("Drawn by Junction with the usual sizes of steel nuts for DIN 103 screws, one and a half times the screw's diameter long. {}{bored}", if kind == "hex" { "" } else { "A round nut is welded or pressed in, so its length and outside may be turned to fit. " }),
+        draw: d,
+    })
+}
+
+/// Which kind of nut a query names.
+fn nut_kind(q: &Query) -> Option<&'static str> {
+    if q.any(&["flange", "flanged", "flanschmutter"]) { return Some("flange"); }
+    if q.any(&["hex", "hexagon", "hexagonal", "sechskant", "sechskantmutter"]) { return Some("hex"); }
+    if q.any(&["round", "cylindrical", "cylinder", "rund"]) { return Some("round"); }
+    if q.any(&["bronze", "brass", "gunmetal"]) { return Some("flange"); }
+    None
+}
+
+fn trnut_find(q: &Query) -> Vec<Found> {
+    if !q.any(NUT) || q.any(BLOCK) || q.any(NOT_THIS_NUT) || q.any(SPRUNG) || with_nut(q) { return Vec::new(); }
+    let Some((of, score)) = tr_asked(q, &ask(q)) else { return Vec::new() };
+    let kind = nut_kind(q);
+    let mut out = Vec::new();
+    for t in of { for (n, k) in tr_nut_kinds(t).iter().enumerate() { if kind.is_none_or(|w| w == k.0) { out.push((n, found(score, &[t.0, k.0]))); } } }
+    // several screws: each one's first kind before the others
+    if kind.is_none() { out.sort_by_key(|o| o.0); }
+    out.into_iter().map(|o| o.1).take(12).collect()
+}
+fn trnut_options(so_far: &[&str]) -> Vec<Opt> {
+    let sized = || TR.iter().filter(|t| !tr_nut_kinds(t).is_empty());
+    let t = so_far.first().and_then(|s| sized().find(|t| t.0 == *s)).unwrap_or(&TR[0]);
+    vec![Opt { label: "Screw", values: sized().map(|t| (t.0.to_string(), tr_label(t))).collect(), free: None }, Opt { label: "Type", values: tr_nut_kinds(t).iter().map(|(k, n)| (k.to_string(), n.to_string())).collect(), free: None }]
+}
+
 pub static FAMILIES: &[Family] = &[
     Family {
         key: "t8", name: "T8 lead screws (Tr8)", group: "Linear motion", kind: "Lead screws", standard: "", words: "t8 tr8 t8x8 t8x4 t8x2 tr8x8 tr8x2 8mm lead screw leadscrew trapezoidal acme threaded rod spindle z axis 3d printer",
@@ -365,6 +553,14 @@ pub static FAMILIES: &[Family] = &[
     Family {
         key: "t8block", name: "T8 nut housing block", group: "Linear motion", kind: "Lead screws", standard: "", words: "t8 tr8 nut housing bracket block seat holder mount conversion aluminium aluminum lead screw leadscrew trapezoidal flange nut 3d printer cnc",
         options: t8block_options, find: t8block_find, part: t8block_part, samples: &[&["housing"]],
+    },
+    Family {
+        key: "tr", name: "Trapezoidal lead screws (Tr)", group: "Linear motion", kind: "Lead screws", standard: "DIN 103", words: "tr10x2 tr12x3 tr16x4 tr20x4 tr24x5 tr30x6 t10 t12 t16 t20 trapezoidal lead screw leadscrew threaded rod spindle bar power screw acme metric din 103 iso 2904 cnc",
+        options: tr_options, find: tr_find, part: tr_part, samples: &[&["10x2", "100"], &["16x8", "300"], &["30x6", "1000"], &["40x7", "3000"]],
+    },
+    Family {
+        key: "trnut", name: "Trapezoidal nuts (Tr)", group: "Linear motion", kind: "Lead screws", standard: "DIN 103", words: "tr10x2 tr12x3 tr16x4 tr20x4 tr24x5 tr30x6 trapezoidal nut flange flanged hex hexagonal round cylindrical bronze steel lead screw nut leadscrew power screw din 103",
+        options: trnut_options, find: trnut_find, part: trnut_part, samples: &[&["10x2", "flange"], &["40x7", "flange"], &["16x4", "hex"], &["20x8", "round"]],
     },
 ];
 
@@ -424,5 +620,39 @@ mod tests {
     fn t8_blocks_are_found() {
         for q in ["T8 nut housing", "T8 nut bracket", "T8 nut block", "lead screw nut housing", "T8 trapezoidal lead screw nut housing bracket aluminum", "nut seat T8", "T8 bracket"] { first(q, "t8block:housing"); }
         for q in ["KP08 bearing block", "T8 lamp holder", "pillow block", "bracket", "ball screw nut housing", "motor mount"] { assert!(!ids(q).iter().any(|i| i.starts_with("t8block:")), "{q}: {:?}", ids(q)); }
+    }
+
+    #[test]
+    fn din_103_screws_are_found() {
+        first("Tr10x2 500mm", "tr:10x2:500");
+        first("TR16x4 lead screw 750 mm", "tr:16x4:750");
+        first("trapezoidal screw 12x3", "tr:12x3:500");
+        first("10mm lead screw", "tr:10x2:500");
+        first("20mm trapezoidal rod 1m", "tr:20x4:1000");
+        first("Tr 24 x 5 x 1200", "tr:24x5:1200");
+        first("T12x3 lead screw 300", "tr:12x3:300");
+        first("T10 lead screw 8mm lead 400mm", "tr:10x8:400");
+        first("Tr20 x 8 P4 1000", "tr:20x8:1000");
+        first("Tr16 two start 500mm", "tr:16x8:500");
+        first("Tr8x1.5 300mm", "tr:8x1.5:300");
+        first("trapezgewindespindel tr 30x6 2000", "tr:30x6:2000");
+        first("DIN 103 screw", "tr:10x2:500");
+        assert!(ids("trapezoidal screw").iter().any(|i| i.starts_with("tr:")));
+        for q in ["T20 torx screw", "T10", "T10 bit", "16x4", "20mm shaft", "M10x2 rod"] { assert!(!ids(q).iter().any(|i| i.starts_with("tr:")), "{q}: {:?}", ids(q)); }
+    }
+
+    #[test]
+    fn din_103_nuts_are_found() {
+        first("Tr16x4 nut", "trnut:16x4:flange");
+        first("Tr20x4 hex nut", "trnut:20x4:hex");
+        first("trapezoidal nut 12x3", "trnut:12x3:flange");
+        first("Tr30x6 round steel nut", "trnut:30x6:round");
+        first("bronze trapezoidal nut tr24x5", "trnut:24x5:flange");
+        first("10mm lead screw nut", "trnut:10x2:flange");
+        first("T10x2 brass nut", "trnut:10x2:flange");
+        first("Tr20x8 P4 nut", "trnut:20x8:flange");
+        first("sechskantmutter trapezgewinde tr 16x4", "trnut:16x4:hex");
+        assert!(ids("trapezoidal hex nut").iter().all(|i| i.starts_with("trnut:") && i.ends_with(":hex")), "{:?}", ids("trapezoidal hex nut"));
+        for q in ["M16 nut", "hex nut", "T20 nut slot", "T8 nut", "round nut"] { assert!(!ids(q).iter().any(|i| i.starts_with("trnut:")), "{q}: {:?}", ids(q)); }
     }
 }
