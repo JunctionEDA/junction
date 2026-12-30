@@ -2,13 +2,14 @@
 //! JSON manifest (the release file's name, address, size and SHA-256, as GitHub reports them) and signs it with the
 //! same Ed25519 key as engine bundles.  The signed bytes start with UPDATE_DOMAIN, so an update manifest can never pass
 //! for an engine bundle's manifest or the other way round.  The desktop installs a downloaded release only when
-//! `verify-update` says the signature checks against a key built into this program and the file matches.
+//! the signature checks against a key built into this program and the file matches (install.rs does the installing).
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine as _;
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use std::io::Read;
+use std::fs::File;
+use std::io::{Read, Seek};
 use std::path::Path;
 
 /// What is prefixed to an update manifest's text before it is signed.
@@ -36,9 +37,10 @@ fn signed_bytes(manifest: &[u8]) -> Vec<u8> {
     v
 }
 
-fn file_sha256(path: &Path) -> Result<(String, u64)> {
+/// SHA-256 and size of an open file, read from its start.
+fn sha256(f: &mut File) -> Result<(String, u64)> {
     use sha2::{Digest, Sha256};
-    let mut f = std::fs::File::open(path).with_context(|| format!("{} is missing", path.display()))?;
+    f.rewind()?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut n = 0u64;
@@ -53,9 +55,8 @@ fn file_sha256(path: &Path) -> Result<(String, u64)> {
     Ok((h.finalize().iter().map(|x| format!("{x:02x}")).collect(), n))
 }
 
-/// Checks `dir`: update.json signed by update.sig under a trusted key, and the release file it names beside them with
-/// the size and SHA-256 it gives.  `platform`, when given, must be the manifest's.
-pub fn verify(dir: &Path, keys: &[String], platform: Option<&str>) -> Result<UpdateManifest> {
+/// The manifest in `dir`, when update.sig signs it under a trusted key and it is an update for `platform` (when given).
+pub fn manifest(dir: &Path, keys: &[String], platform: Option<&str>) -> Result<UpdateManifest> {
     let bytes = std::fs::read(dir.join("update.json")).context("there is no update.json")?;
     let m: UpdateManifest = serde_json::from_slice(&bytes).context("update.json is not an update manifest")?;
     let sig_text = std::fs::read_to_string(dir.join("update.sig")).context("the update is not signed")?;
@@ -82,17 +83,47 @@ pub fn verify(dir: &Path, keys: &[String], platform: Option<&str>) -> Result<Upd
     if m.file.is_empty() || m.file.contains(['/', '\\', ':']) || m.file.starts_with('.') {
         bail!("the update names a file outside its folder: {}", m.file);
     }
-    let (sha, size) = file_sha256(&dir.join(&m.file))?;
+    Ok(m)
+}
+
+/// The open release file has the size and SHA-256 of the manifest.
+pub fn matches(f: &mut File, m: &UpdateManifest) -> Result<()> {
+    let (sha, size) = sha256(f)?;
     if size != m.size || !sha.eq_ignore_ascii_case(&m.sha256) {
         bail!("{} does not match the update manifest", m.file);
     }
+    Ok(())
+}
+
+/// Checks `dir`: update.json signed by update.sig under a trusted key, and the release file it names beside them with
+/// the size and SHA-256 it gives.  `platform`, when given, must be the manifest's.
+pub fn verify(dir: &Path, keys: &[String], platform: Option<&str>) -> Result<UpdateManifest> {
+    let m = manifest(dir, keys, platform)?;
+    let path = dir.join(&m.file);
+    matches(&mut File::open(&path).with_context(|| format!("{} is missing", path.display()))?, &m)?;
     Ok(m)
+}
+
+/// The manifest for a release file, as junctioneda.com makes it (server/src/downloads.rs).  For tests.
+pub fn describe(file: &Path, version: &str, platform: &str, url: &str) -> Result<UpdateManifest> {
+    let mut f = File::open(file).with_context(|| format!("{} is missing", file.display()))?;
+    let (sha256, size) = sha256(&mut f)?;
+    let name = file.file_name().and_then(|n| n.to_str()).ok_or_else(|| anyhow!("{} has no name", file.display()))?;
+    Ok(UpdateManifest { format: 1, kind: "desktop-update".into(), version: version.into(), platform: platform.into(), file: name.into(), url: url.into(), size, sha256 })
+}
+
+/// Signs `dir`/update.json into update.sig and answers with the public key.  For tests; the server signs the real ones.
+pub fn sign(dir: &Path, secret_b64: &str) -> Result<String> {
+    let bytes = std::fs::read(dir.join("update.json")).context("there is no update.json")?;
+    let kb: [u8; 32] = b64().decode(secret_b64.trim()).context("the key is not base64")?.try_into().map_err(|_| anyhow!("the key is not 32 bytes"))?;
+    let sk = SigningKey::from_bytes(&kb);
+    std::fs::write(dir.join("update.sig"), format!("{}\n", b64().encode(sk.sign(&signed_bytes(&bytes)).to_bytes())))?;
+    Ok(b64().encode(sk.verifying_key().to_bytes()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
 
     fn write(dir: &Path, sk: &SigningKey, file: &[u8], tamper: impl Fn(&mut serde_json::Value)) {
         use sha2::{Digest, Sha256};
@@ -132,6 +163,13 @@ mod tests {
         let text = std::fs::read(dir.join("update.json")).unwrap();
         std::fs::write(dir.join("update.sig"), b64().encode(sk.sign(&text).to_bytes())).unwrap();
         assert!(verify(&dir, &public, None).is_err(), "an engine-style signature must not pass");
+
+        // the test verbs make what the server makes
+        std::fs::write(dir.join("Junction-9.9.9-macos.dmg"), b"release").unwrap();
+        let m = describe(&dir.join("Junction-9.9.9-macos.dmg"), "9.9.9", "macos", "https://example.test/x.dmg").unwrap();
+        std::fs::write(dir.join("update.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(sign(&dir, &b64().encode(sk.to_bytes())).unwrap(), public[0]);
+        assert_eq!(verify(&dir, &public, Some("macos")).unwrap().size, 7);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

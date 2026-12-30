@@ -7,6 +7,8 @@ The desktop uses it for **engine bundles**: when junctioneda.com offers a build 
 the desktop was built with, the desktop downloads it at start-up and runs the design rules check and Fill All Zones
 on it (`common/engine_host`, `pcbnew/engine`). A fix to the engine then reaches every desktop without a reinstall.
 
+It also installs new releases of the desktop app itself, on macOS, Windows and Linux: see [Desktop updates](#desktop-updates).
+
 ## Protocol
 
 `junction-engine-host run --bundle <dir> --engine board|schematic` reads one JSON request per line on stdin and
@@ -53,6 +55,53 @@ Make a key pair with `junction-engine-host keygen`. The secret goes into the ser
 (`ENGINE_SIGNING_KEY`), the public half into the desktop build (`-DJUNCTION_ENGINE_PUBLIC_KEY=...`, which the release
 workflows take from the repository variable `JX_ENGINE_PUBLIC_KEY`).
 
+## Desktop updates
+
+The desktop (`kicad/desktop_update.cpp`) downloads a release into `<user cache>/desktop-update/<version>/`: the
+release file, `update.json` (its name, size and SHA-256) and `update.sig` (the server's signature over that, same key as
+for engine bundles, `src/update.rs`). This program does the rest (`src/install.rs`, `src/procs.rs`). `--target` is the
+copy of Junction to replace: the `.app` on macOS, the folder that holds `usr/` on Linux, `...\bin\junction.exe` on Windows.
+
+    prepare-update <version folder> --platform P --target T
+
+While Junction is open. Checks the signature and the file; on macOS and Linux unpacks the release into `new/` (or into
+`.junction-update/` beside the installed copy when no rename reaches that from the cache), checks that it is Junction in that
+version (macOS: code signature and bundle identifier too) and starts it once: `kicad-cli version`, and one export each
+that loads the board and the schematic editor. A release that needs a newer system or a library this computer lacks is
+found here. Its home folder is a scratch one. `prepared.json` is written last. The answer is one line on stdout,
+`{"ok":true,...}` or `{"ok":false,"error":"<a sentence for the person>"}` (exit code 1); what it did goes to stderr.
+Running it again for a release that is ready takes milliseconds.
+
+    install-update <desktop-update folder> --platform P --target T --version V --wait-pid PID [--relaunch] [--window HWND]
+
+As Junction quits. Takes `install.lock`, answers with one line on stdout and closes it: `started`, `declined` (Windows
+was not given permission), `busy` (another install holds the lock for more than half a second, or on Windows another
+program of the copy is open) or `failed <sentence>`. Then it waits for that Junction and for every other program of the
+copy to end, exchanges the old and the new version in one step (`renameat2`, `renamex_np`; on a disk that cannot, two
+renames, the first taken back when the second fails), writes `result.json`, opens Junction again, and deletes the old
+version. On Windows it runs the release's installer instead (`/S /UPDATE /D=<folder>`), through the handle it was
+checked by, so that what gets administrator rights is the file that was signed. When that ends and there is no
+`junction.exe` (it was stopped halfway, or could not put the old files back), a message box offers to run it once more,
+which repairs that. Junction is opened again with `--relaunch`, or with the arguments in the file `relaunch`, which a
+Junction that was started meanwhile leaves behind. The lock is free again before Junction is opened. Exit codes: 0
+installed, 1 failed, 3 busy, 4 declined. `install.log` says what happened.
+
+    update-busy --platform P --target T [--except-pid PID]...
+
+One line per open program of the copy, `pid<TAB>name`, without the given ones and what those started. Exit code 10 when
+there is any, 0 when there is none.
+
+    describe-update <file> --platform P --version V --url U      prints the update.json of a release file
+    sign-update <folder> --key-file <file>                       writes update.sig
+
+These two do what the server does, for tests. The verbs above trust the keys built in, and `--trust-key K` for tests.
+
+Until the exchange the installed copy is the old version, after it the new one, whatever stops this program and
+whenever. The one exception is a disk without an exchange: there the program killed, or the computer without
+power, exactly between the two renames leaves the old version in `new/` under the name `.junction-old-<number>`.
+
+`cargo test --release` runs all this with stand-ins for Junction (`tests/update.rs`), on each of the three systems.
+
 ## Commands
 
     junction-engine-host selftest <bundle> [--bundled]      checks a bundle and compiles both modules into --cache
@@ -60,6 +109,7 @@ workflows take from the repository variable `JX_ENGINE_PUBLIC_KEY`).
     junction-engine-host manifest <dir> --version <name> [--built <time>]
     junction-engine-host sign <dir> --key-file <file>
     junction-engine-host keygen
+    junction-engine-host verify-update|prepare-update|install-update|update-busy|describe-update|sign-update    see above
 
 `--bundled` skips the signature (a bundle that came with the program, or a local test build). `--cache <dir>`
 keeps compiled modules (`.cwasm`, keyed by the module's SHA-256), so an engine starts in about 60 ms after the first

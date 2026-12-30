@@ -10,6 +10,11 @@ publish = false
 name = "junction-engine-host"
 path = "src/main.rs"
 
+# plays the parts of Junction and its installer itself, so it brings its own main()
+[[test]]
+name = "update"
+harness = false
+
 [dependencies]
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "parallel-compilation", "std", "gc", "gc-drc", "threads", "anyhow"] }
 anyhow = "1"
@@ -21,6 +26,20 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 getrandom = "0.3"
 libc = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.release]
 opt-level = 3

@@ -685,6 +685,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "wasmtime",
+ "windows-sys",
 ]
 
 [[package]]

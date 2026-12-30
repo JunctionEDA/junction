@@ -12,6 +12,16 @@
 //!   junction-engine-host keygen
 //!   junction-engine-host verify-update <dir> [--platform macos|windows|linux]
 //!       Checks a downloaded desktop release (update.rs): update.json, update.sig and the file they name.
+//!   junction-engine-host prepare-update <dir> --platform P --target T
+//!   junction-engine-host install-update <folder of all updates> --platform P --target T --version V
+//!                        [--wait-pid PID] [--relaunch] [--window HWND] [--wait-limit <s>] [--patience <s>]
+//!   junction-engine-host update-busy --platform P --target T [--except-pid PID]...
+//!       Gets such a release ready, puts it in place of the copy of Junction at T, and says what is open (install.rs).
+//!   junction-engine-host describe-update <file> --platform P --version V --url U
+//!   junction-engine-host sign-update <dir> --key-file <file>      (or JX_ENGINE_SIGNING_KEY)
+//!       What the server does for a release, for tests.
+//!
+//!   The verify and update verbs also trust every --trust-key K (tests only).
 //!
 //! The engine never sees the computer's disk.  Its files live in memory (vfs.rs); the host copies files in
 //! (fs_put / fs_import) only from folders named with --allow-read, and copies results out (fs_export) only into
@@ -20,8 +30,10 @@
 
 mod asmconst;
 mod bundle;
-mod update;
 mod emhost;
+mod install;
+mod procs;
+mod update;
 mod vfs;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -30,7 +42,7 @@ use emhost::{Answer, Arg, Instance, Limits, Ret};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 struct Opts {
     module: Option<PathBuf>,
@@ -50,11 +62,19 @@ struct Opts {
     built: Option<String>,
     key_file: Option<PathBuf>,
     platform: Option<String>,
+    target: Option<PathBuf>,
+    url: String,
+    wait_pid: Option<u32>,
+    except_pid: Vec<u32>,
+    relaunch: bool,
+    window: isize,
+    wait_limit: u64,
+    patience: u64,
     positional: Vec<String>,
 }
 
 fn parse(args: &[String]) -> Result<Opts> {
-    let mut o = Opts { module: None, js: None, bundle: None, engine: "board".into(), bundled: false, abi: None, sch_abi: None, allow_read: vec![], allow_write: vec![], cache: None, verbose: false, trust: vec![], memory_mb: 3584, version: None, built: None, key_file: None, platform: None, positional: vec![] };
+    let mut o = Opts { module: None, js: None, bundle: None, engine: "board".into(), bundled: false, abi: None, sch_abi: None, allow_read: vec![], allow_write: vec![], cache: None, verbose: false, trust: vec![], memory_mb: 3584, version: None, built: None, key_file: None, platform: None, target: None, url: String::new(), wait_pid: None, except_pid: vec![], relaunch: false, window: 0, wait_limit: 600, patience: 15, positional: vec![] };
     let mut i = 0;
     let val = |i: &mut usize| -> Result<String> {
         *i += 1;
@@ -79,6 +99,14 @@ fn parse(args: &[String]) -> Result<Opts> {
             "--built" => o.built = Some(val(&mut i)?),
             "--key-file" => o.key_file = Some(val(&mut i)?.into()),
             "--platform" => o.platform = Some(val(&mut i)?),
+            "--target" => o.target = Some(val(&mut i)?.into()),
+            "--url" => o.url = val(&mut i)?,
+            "--wait-pid" => o.wait_pid = Some(val(&mut i)?.parse()?),
+            "--except-pid" => o.except_pid.push(val(&mut i)?.parse()?),
+            "--relaunch" => o.relaunch = true,
+            "--window" => o.window = val(&mut i)?.parse()?,
+            "--wait-limit" => o.wait_limit = val(&mut i)?.parse()?,
+            "--patience" => o.patience = val(&mut i)?.parse()?,
             x if x.starts_with("--") => bail!("unknown option {x}"),
             x => o.positional.push(x.to_string()),
         }
@@ -549,6 +577,63 @@ fn selftest(o: &Opts) -> Result<Value> {
     Ok(report)
 }
 
+/// The verbs that install a desktop release; None: not one of them.  They need no engine, and no thread but this one.
+fn update_verb(verb: &str, o: &Opts) -> Option<Result<i32>> {
+    let first = || o.positional.get(1).map(PathBuf::from).ok_or_else(|| anyhow!("{verb} needs a folder"));
+    let platform = || o.platform.as_deref().ok_or_else(|| anyhow!("{verb} needs --platform"));
+    let target = || o.target.as_deref().ok_or_else(|| anyhow!("{verb} needs --target"));
+    let version = || o.version.clone().ok_or_else(|| anyhow!("{verb} needs --version"));
+    let keys = || -> Vec<String> { bundle::built_in_keys().into_iter().chain(o.trust.iter().cloned()).collect() };
+    // whoever started this may have stopped reading
+    let say = |line: String| std::io::stdout().write_all(format!("{line}\n").as_bytes()).ok();
+    let run = || -> Result<i32> {
+        Ok(match verb {
+            "prepare-update" => {
+                let v = install::prepare(&first()?, platform()?, target()?, &keys(), !o.trust.is_empty());
+                say(v.to_string());
+                (v["ok"] != true) as i32
+            }
+            "install-update" => install::install(&install::Install {
+                dir: first()?,
+                platform: platform()?.into(),
+                target: target()?.into(),
+                version: version()?,
+                pid: o.wait_pid,
+                relaunch: o.relaunch,
+                window: o.window,
+                keys: keys(),
+                test: !o.trust.is_empty(),
+                limit: Duration::from_secs(o.wait_limit),
+                patience: Duration::from_secs(o.patience),
+            }),
+            "update-busy" => {
+                let (lines, code) = install::busy(platform()?, target()?, &o.except_pid).map_err(|e| anyhow!(e))?;
+                lines.into_iter().for_each(|l| {
+                    say(l);
+                });
+                code
+            }
+            "describe-update" => {
+                say(serde_json::to_string(&update::describe(&first()?, &version()?, platform()?, &o.url)?)?);
+                0
+            }
+            _ => {
+                let public = update::sign(&first()?, &signing_key(o)?)?;
+                say(json!({ "ok": true, "public": public }).to_string());
+                0
+            }
+        })
+    };
+    ["prepare-update", "install-update", "update-busy", "describe-update", "sign-update"].contains(&verb).then(run)
+}
+
+fn signing_key(o: &Opts) -> Result<String> {
+    match &o.key_file {
+        Some(f) => Ok(std::fs::read_to_string(f)?),
+        None => std::env::var("JX_ENGINE_SIGNING_KEY").map_err(|_| anyhow!("sign needs --key-file or JX_ENGINE_SIGNING_KEY")),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let o = match parse(&args) {
@@ -559,6 +644,12 @@ fn main() {
         }
     };
     let verb = o.positional.first().cloned().unwrap_or_default();
+    if let Some(r) = update_verb(&verb, &o) {
+        std::process::exit(r.unwrap_or_else(|e| {
+            let _ = writeln!(std::io::stderr(), "{e:#}");
+            2
+        }));
+    }
     // Engines run deep (KiCad's parsers and the router recurse); give them a stack to match a browser's.
     let r = std::thread::Builder::new().stack_size(512 << 20).spawn(move || -> Result<()> {
         match verb.as_str() {
@@ -602,11 +693,7 @@ fn main() {
             }
             "sign" => {
                 let dir = PathBuf::from(o.positional.get(1).ok_or_else(|| anyhow!("sign <dir>"))?);
-                let key = match &o.key_file {
-                    Some(f) => std::fs::read_to_string(f)?,
-                    None => std::env::var("JX_ENGINE_SIGNING_KEY").map_err(|_| anyhow!("sign needs --key-file or JX_ENGINE_SIGNING_KEY"))?,
-                };
-                let public = bundle::sign(&dir, &key)?;
+                let public = bundle::sign(&dir, &signing_key(&o)?)?;
                 println!("{}", json!({ "ok": true, "public": public }));
                 Ok(())
             }
@@ -628,7 +715,7 @@ fn main() {
                 Ok(())
             }
             _ => {
-                eprintln!("usage: junction-engine-host run|verify|verify-update|selftest|manifest|sign|keygen ... (see the top of src/main.rs)");
+                eprintln!("usage: junction-engine-host run|verify|selftest|manifest|sign|keygen|verify-update|prepare-update|install-update|update-busy|describe-update|sign-update ... (see the top of src/main.rs)");
                 std::process::exit(2);
             }
         }
