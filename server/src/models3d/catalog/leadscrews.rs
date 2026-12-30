@@ -1,10 +1,15 @@
 //! Lead screws: trapezoidal and ACME screws and the nuts that run on them.
 //!
 //!   t8       T8 (Tr8) screws of printers and small machines: lead 8, 4 or 2 mm, any length
+//!   t8nut    the brass flange nut of a T8 screw, plain or with a spring that takes up the play
+//!   t8block  the aluminium block that a T8 flange nut is screwed into
 //!
-//! A screw stands on Z = 0 with its axis on Z.
+//! A screw stands on Z = 0 with its axis on Z.  A flange nut is bolted against Z = 0: its flange lies on the plate
+//! and its body goes down through the plate's hole.  A block stands on Z = 0 and its screw runs along Y.  A nut's
+//! bore is the screw's outside diameter, so that a screw fills its nut and the two do not overlap.
 //!
-//! Dimensions: trapezoidal threads ISO 2904 / DIN 103.
+//! Dimensions: trapezoidal threads ISO 2904 / DIN 103.  T8 nut: https://www.zyltech.com (flange, holes) and
+//! https://abra-electronics.com; block: https://ifuturetech.org and https://flyrobo.in (outside, M4 and M3 holes).
 
 use super::draw::*;
 use super::{found, num, value, Family, Found, Opt, Part, Query, EXACT, NAMED, SIZED};
@@ -98,6 +103,14 @@ fn ask(q: &Query, dias: &[f64]) -> Ask {
             j += 2;
         }
     }
+    // "1m", "1.5 m", "50cm" is a length, and the number of "4 start" is nothing of the kind
+    for i in 0..w.len() {
+        for (unit, mm) in [("cm", 10.0), ("m", 1000.0), ("meter", 1000.0), ("metre", 1000.0)] {
+            if let Some(v) = w[i].strip_suffix(unit).and_then(|n| plain(&n.to_string())) { a.length = Some(v * mm); }
+            if i > 0 && !used[i - 1] && w[i].trim_end_matches('s') == unit { if let Some(v) = plain(&w[i - 1]) { a.length = Some(v * mm); used[i - 1] = true; } }
+        }
+        if i > 0 && matches!(w[i].as_str(), "start" | "starts") { used[i - 1] = true; }
+    }
     // "lead 8", "8mm lead", but not "300mm lead screw"; a pitch is passed over (T8 has 2 mm whatever its lead)
     for i in 0..w.len() {
         if !matches!(w[i].as_str(), "lead" | "pitch") || w.get(i + 1).is_some_and(|n| n.starts_with("screw") || n == "rod" || n == "nut") { continue; }
@@ -173,15 +186,185 @@ const METRIC: &[f64] = &[8.0, 10.0, 12.0, 14.0, 16.0, 20.0, 24.0, 30.0];
 
 fn t8_options(_: &[&str]) -> Vec<Opt> {
     vec![
-        Opt { label: "Lead", values: T8.iter().map(|(l, n)| (num(*l), format!("{} mm ({})", num(*l), starts_text(*n)))).collect(), free: None },
+        t8_leads(),
         Opt::nums("Length", T8_LENGTHS, "mm").free(SHORTEST, LONGEST, "mm"),
     ]
 }
+
+// ------------------------------------------------------------------ T8 nuts
+
+/// Brass and bronze as they look: said outright, since not every view asks a part's material for its colour.
+const BRASS: &str = "#c9a44c";
+
+/// The inside of a nut from `top` down to `bottom`, as part of a turned outline: a bore of radius `r` opened a little
+/// at both ends, with a fine groove at each turn of the thread.  The grooves go outwards, as the thread's own do, so
+/// that the bore stays the screw's outside diameter.
+fn bore(r: f64, pitch: f64, top: f64, bottom: f64) -> Vec<P> {
+    let c = (pitch * 0.2).clamp(0.3, 1.2);
+    let (half, deep) = (pitch * 0.18, pitch * 0.125);
+    let n = ((top - bottom - 2.0 * c) / pitch - 0.2).floor().max(0.0) as usize;
+    let first = (top + bottom + (n as f64 - 1.0) * pitch) / 2.0;
+    let mut out = vec![[r + c, top], [r, top - c]];
+    for i in 0..n { let z = first - i as f64 * pitch; out.extend([[r, z + half], [r + deep, z + half], [r + deep, z - half], [r, z - half]]); }
+    out.extend([[r, bottom + c], [r + c, bottom]]);
+    out
+}
+
+/// A nut with a round flange, bolted against Z = 0.
+struct Flanged {
+    /// the screw's outside diameter and pitch
+    dia: f64, pitch: f64,
+    /// the body that goes through the plate: diameter, and how far it reaches below the flange
+    body: f64, below: f64,
+    /// diameter and thickness; how far the body stands out above it
+    flange: f64, thick: f64, above: f64,
+    /// how many bolt holes, their diameter and the circle they stand on, and the first one's direction
+    holes: usize, hole: f64, circle: f64, facing: f64,
+}
+impl Flanged {
+    fn bolts(&self) -> Vec<Loop> { (0..self.holes).map(|i| circle(polar([0.0, 0.0], self.circle / 2.0, self.facing + 360.0 / self.holes as f64 * i as f64), self.hole / 2.0)).collect() }
+    fn draw(&self, d: &mut Draw) {
+        let (b, f, top) = (self.body / 2.0, self.flange / 2.0, self.thick + self.above);
+        let (c, e) = ((self.body * 0.03).max(0.3), (self.thick * 0.08).max(0.25));
+        let mut outline = vec![[b - c, -self.below], [b, c - self.below], [b, 0.0], [f - e, 0.0], [f, e], [f, self.thick - e], [f - e, self.thick]];
+        if self.above > 0.0 { outline.extend([[b, self.thick], [b, top - c], [b - c, top]]); }
+        outline.extend(bore(self.dia / 2.0, self.pitch, top, -self.below));
+        d.turn("body", "Nut", Op::New, Axis::Z, [0.0; 3], &outline);
+        d.prism("holes", "Bolt holes", Op::Cut, Axis::Z, 0.0, self.thick, &self.bolts());
+        let mut seen = vec![circle([0.0, 0.0], f).points(), circle([0.0, 0.0], self.dia / 2.0).points()];
+        seen.extend(self.bolts().iter().map(Loop::points));
+        d.picture(seen);
+    }
+}
+
+const T8_NUT: Flanged = Flanged { dia: 8.0, pitch: 2.0, body: 10.2, below: 10.0, flange: 22.0, thick: 3.5, above: 1.5, holes: 4, hole: 3.5, circle: 16.0, facing: 45.0 };
+const SPRING: &str = "#9aa0a6";
+/// The kinds of T8 nut, as they stand in an id.
+static T8_NUTS: &[(&str, &str)] = &[("flange", "Flange nut"), ("antibacklash", "Anti-backlash, with a spring")];
+
+fn t8nut_part(args: &[&str]) -> Option<Part> {
+    let [lead, kind] = args else { return None };
+    let &(lead, n) = T8.iter().find(|t| num(t.0) == *lead)?;
+    let mut d = Draw::new("brass");
+    d.colour(BRASS);
+    let thread = format!("Tr8x{}{}", num(lead), if n > 1.0 { " (P2)" } else { "" });
+    if *kind == "flange" {
+        T8_NUT.draw(&mut d);
+        return Some(Part {
+            title: format!("T8x{} flange nut, brass", num(lead)),
+            description: format!("Brass flange nut for a T8 lead screw, {thread}, {} mm of travel per turn: 22 mm flange with four 3.5 mm holes (M3) on a 16 mm circle, 10.2 mm body, 15 mm long", num(lead)),
+            note: "Drawn by Junction. The flange lies on the plate (Z = 0) and the body goes down through a hole of 10.5 mm or more. The flange's diameter and its holes are the usual ones; its thickness (3.5 mm), the body (10.2 mm) and the length (15 mm) are typical, so check them against your nut. POM nuts have the same flange and holes, and their length varies. The bore is drawn at the screw's outside diameter and the thread is not cut.".into(),
+            draw: d,
+        });
+    }
+    if *kind != "antibacklash" { return None; }
+    // the nut upside down on its plate, so that the spring and the second nut stand clear of it
+    let (body, collar, end, rise) = (5.1, 7.0, 26.5, 22.5);
+    let mut outline = vec![[body - 0.3, -1.5], [body, -1.2], [body, 0.0], [10.75, 0.0], [11.0, 0.25], [11.0, 3.25], [10.75, 3.5], [body, 3.5], [body, rise], [collar - 0.3, rise], [collar, rise + 0.3], [collar, end - 0.3], [collar - 0.3, end]];
+    outline.extend(bore(4.0, 2.0, end, -1.5));
+    d.turn("body", "Nuts", Op::New, Axis::Z, [0.0; 3], &outline);
+    // the spring as rings: a comb whose back is inside the nut
+    let (wire, coils, radius) = (1.3, 7, 6.5);
+    let gap = (rise - 3.5) / coils as f64;
+    let mut comb = vec![[body - 0.3, 3.6]];
+    for i in 0..coils {
+        let z = 3.5 + gap * (i as f64 + 0.5);
+        let (h, b) = (wire / 2.0, wire * 0.21);
+        comb.extend([[body - 0.1, z - h], [radius - h + b, z - h], [radius, z - b], [radius, z + b], [radius - h + b, z + h], [body - 0.1, z + h]]);
+    }
+    comb.push([body - 0.3, rise - 0.1]);
+    d.turn("spring", "Spring", Op::Add, Axis::Z, [0.0; 3], &comb);
+    d.paint("spring", SPRING);
+    d.prism("holes", "Bolt holes", Op::Cut, Axis::Z, 0.0, 3.5, &T8_NUT.bolts());
+    let mut seen = vec![rect(-11.0, 0.0, 11.0, 3.5), rect(-body, -1.5, body, 0.0), rect(-collar, rise, collar, end)];
+    seen.extend((0..5).map(|i| { let z = 5.3 + 3.55 * i as f64; poly(&[[-6.5, z - 0.6], [6.5, z + 0.8], [6.5, z + 2.4], [-6.5, z + 1.0]]) }));
+    d.picture(seen.iter().map(Loop::points).collect());
+    Some(Part {
+        title: format!("T8x{} anti-backlash nut, spring loaded", num(lead)),
+        description: format!("Spring-loaded brass anti-backlash nut for a T8 lead screw, {thread}, {} mm of travel per turn: 22 mm flange with four 3.5 mm holes (M3) on a 16 mm circle, about 28 mm long", num(lead)),
+        note: "Drawn by Junction as one body: the flange nut, its spring (shown as rings) and the small second nut that the spring pushes away from it. The flange lies on the plate (Z = 0) with the spring standing up from it and a 1.5 mm collar of 10.2 mm in the plate's hole. The flange's diameter and its holes are the usual ones; the length is typical and depends on how far the spring is pressed together. The bore is drawn at the screw's outside diameter and the thread is not cut.".into(),
+        draw: d,
+    })
+}
+
+/// Words for a nut of a lead screw.
+const NUT: &[&str] = &["nut", "leadnut", "anti backlash", "antibacklash", "backlash"];
+/// What such a nut is held in: a query with one of these is about that.
+const BLOCK: &[&str] = &["block", "bracket", "housing", "seat", "holder", "mount", "conversion"];
+/// Nuts of another kind that a "T8 nut" or an "8 mm nut" might also be, and things that have a nut.
+const NOT_THIS_NUT: &[&str] = &["slot", "tslot", "t slot", "v slot", "hammer", "drop in", "roll in", "spring nut", "extrusion", "profile", "lock nut", "locknut", "nyloc", "wing", "cap nut", "acorn", "jam", "coupling", "coupler", "bearing", "ball screw", "ballscrew", "ball nut", "ballnut", "torx", "lamp", "light"];
+const SPRUNG: &[&str] = &["anti backlash", "antibacklash", "backlash", "spring", "spring loaded", "preloaded", "zero play"];
+
+fn t8nut_find(q: &Query) -> Vec<Found> {
+    if !q.any(NUT) || q.any(BLOCK) || q.any(NOT_THIS_NUT) { return Vec::new(); }
+    let a = ask(q, METRIC);
+    let (t8, sprung) = (a.named && a.dia == Some(8.0), q.any(SPRUNG));
+    if !t8 && !((q.any(LEAD) || q.any(&["lead nut", "leadnut", "backlash", "antibacklash"])) && !a.named && a.dia.is_none_or(|d| d == 8.0) && q.inches().is_empty()) { return Vec::new(); }
+    let lead = a.lead.filter(|l| T8.iter().any(|t| t.0 == *l)).or_else(|| starts(q).and_then(|n| T8.iter().find(|t| t.1 == n)).map(|t| t.0));
+    let score = match (t8, lead) { (true, Some(_)) => EXACT, (true, None) => SIZED, _ if a.dia.is_some() => SIZED, _ if q.has("acme") => NAMED - 10, _ => NAMED };
+    let kinds: Vec<&str> = if sprung { vec!["antibacklash"] } else { T8_NUTS.iter().map(|k| k.0).collect() };
+    kinds.iter().flat_map(|k| T8.iter().filter(|t| lead.is_none_or(|l| l == t.0)).map(move |t| found(if *k == "antibacklash" && !sprung { score - 5 } else { score }, &[&num(t.0), k]))).collect()
+}
+
+fn t8_leads() -> Opt { Opt { label: "Lead", values: T8.iter().map(|(l, n)| (num(*l), format!("{} mm ({})", num(*l), starts_text(*n)))).collect(), free: None } }
+fn t8nut_options(_: &[&str]) -> Vec<Opt> { vec![t8_leads(), Opt { label: "Type", values: T8_NUTS.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect(), free: None }] }
+
+// ------------------------------------------------------------------ T8 nut housing
+
+static T8_BLOCKS: &[(&str, &str)] = &[("housing", "Housing for the flange nut, 34 × 30 × 28 mm")];
+
+fn t8block_part(args: &[&str]) -> Option<Part> {
+    let [kind] = args else { return None };
+    if *kind != "housing" { return None; }
+    // across the screw, up, along the screw; the screw's height
+    let (wide, high, long, axis) = (34.0, 30.0, 28.0, 15.0);
+    let (w, l) = (wide / 2.0, long / 2.0);
+    let mut d = Draw::new("aluminium");
+    d.prism("body", "Block", Op::New, Axis::Y, -l, l, &[chamfered(-w, 0.0, w, high, 1.0)]);
+    d.prism("bore", "Bore for the nut", Op::Cut, Axis::Y, -l, l, &[circle([0.0, axis], 5.25)]);
+    let tapped: Vec<Loop> = [45.0, 135.0, 225.0, 315.0].iter().map(|a| circle(polar([0.0, axis], 8.0, *a), 1.5)).collect();
+    d.prism("nut-holes", "M3 holes for the nut", Op::Cut, Axis::Y, -l, -l + 10.0, &tapped);
+    d.prism("mounting", "Mounting holes", Op::Cut, Axis::Z, 0.0, high, &[[-12.0, -9.0], [12.0, -9.0], [12.0, 9.0], [-12.0, 9.0]].map(|c| circle(c, 2.25)));
+    let mut seen = vec![chamfered(-w, 0.0, w, high, 1.0).points(), circle([0.0, axis], 5.25).points()];
+    seen.extend(tapped.iter().map(Loop::points));
+    d.picture(seen);
+    Some(Part {
+        title: "T8 nut housing block, 34 x 30 x 28 mm".into(),
+        description: "Aluminium housing (bracket, conversion seat) for the 22 mm flange nut of a T8 lead screw: 34 mm wide, 30 mm high, 28 mm along the screw, 10.5 mm bore, four M3 holes on a 16 mm circle for the nut, four holes for M4 to mount it".into(),
+        note: "Drawn by Junction. The outside and the nut's holes are the usual ones. The screw's height (15 mm above the base) and the mounting holes (24 × 18 mm apart, right through for M4) are typical and differ between sellers, so measure your block before drilling. The screw runs along Y; the nut's flange goes against the face at −Y with its body in the bore.".into(),
+        draw: d,
+    })
+}
+
+fn t8block_find(q: &Query) -> Vec<Found> {
+    if !q.any(BLOCK) || q.any(&["bearing", "pillow", "ball screw", "ballscrew", "ball nut", "sfu", "sfk", "coupler", "coupling", "motor", "stepper", "lamp", "light", "led", "tube", "rail", "torx", "bit", "slot", "acme"]) { return Vec::new(); }
+    let a = ask(q, METRIC);
+    let t8 = a.dia == Some(8.0) && (a.named || q.any(LEAD));
+    if (a.dia.is_some() && !t8) || q.inches().iter().any(|v| *v < 2.0) { return Vec::new(); }
+    let nut = q.any(NUT);
+    let score = match (t8, nut) {
+        (true, true) => EXACT,
+        (true, false) => SIZED,
+        (false, true) if q.any(LEAD) || q.any(&["nut housing", "nut block", "nut bracket", "nut seat", "nut holder", "nut mount", "backlash", "leadnut"]) => NAMED,
+        (false, false) if q.any(LEAD) => NAMED - 10,
+        _ => return Vec::new(),
+    };
+    T8_BLOCKS.iter().map(|b| found(score, &[b.0])).collect()
+}
+fn t8block_options(_: &[&str]) -> Vec<Opt> { vec![Opt { label: "Type", values: T8_BLOCKS.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect(), free: None }] }
 
 pub static FAMILIES: &[Family] = &[
     Family {
         key: "t8", name: "T8 lead screws (Tr8)", group: "Linear motion", kind: "Lead screws", standard: "", words: "t8 tr8 t8x8 t8x4 t8x2 tr8x8 tr8x2 8mm lead screw leadscrew trapezoidal acme threaded rod spindle z axis 3d printer",
         options: t8_options, find: t8_find, part: t8_part, samples: &[&["8", "100"], &["2", "300"], &["4", "550"], &["8", "1000"]],
+    },
+    Family {
+        key: "t8nut", name: "T8 lead screw nuts", group: "Linear motion", kind: "Lead screws", standard: "", words: "t8 tr8 t8x8 t8x4 t8x2 tr8x8 tr8x2 nut brass copper flange lead screw leadscrew nut lead nut trapezoidal acme anti backlash antibacklash spring loaded pom delrin 3d printer z axis",
+        options: t8nut_options, find: t8nut_find, part: t8nut_part, samples: &[&["8", "flange"], &["2", "antibacklash"]],
+    },
+    Family {
+        key: "t8block", name: "T8 nut housing block", group: "Linear motion", kind: "Lead screws", standard: "", words: "t8 tr8 nut housing bracket block seat holder mount conversion aluminium aluminum lead screw leadscrew trapezoidal flange nut 3d printer cnc",
+        options: t8block_options, find: t8block_find, part: t8block_part, samples: &[&["housing"]],
     },
 ];
 
@@ -213,8 +396,33 @@ mod tests {
         first("T8 2mm pitch 8mm lead 450mm", "t8:8:450");
         first("lead screw 8mm 12 inch", "t8:8:304.8");
         first("T8 lead screw with nut 300mm", "t8:8:300");
+        first("T8 lead screw 1m", "t8:8:1000");
+        first("T8 2 start lead screw 50 cm", "t8:4:500");
         assert_eq!(ids("T8x8 lead screw, 300 mm")[0], "t8:8:300");
         assert_eq!(ids("T8 400mm"), ["t8:8:400", "t8:2:400", "t8:4:400"]);
         for q in ["T8 torx driver", "T8 coupler", "KP08 bearing", "ball screw", "T8 lamp"] { assert!(!ids(q).iter().any(|i| i.starts_with("t8:")), "{q}: {:?}", ids(q)); }
+    }
+
+    #[test]
+    fn t8_nuts_are_found() {
+        assert_eq!(ids("T8 nut")[..3], ["t8nut:8:flange", "t8nut:2:flange", "t8nut:4:flange"]);
+        first("T8 brass nut", "t8nut:8:flange");
+        first("T8 lead screw nut", "t8nut:8:flange");
+        first("lead screw nut", "t8nut:8:flange");
+        first("8mm leadscrew nut", "t8nut:8:flange");
+        first("Tr8x2 nut", "t8nut:2:flange");
+        first("tr8*4 flange nut", "t8nut:4:flange");
+        first("T8 POM nut 8mm lead", "t8nut:8:flange");
+        first("T8 nut 2 start", "t8nut:4:flange");
+        first("anti backlash nut", "t8nut:8:antibacklash");
+        first("T8 anti-backlash nut 2mm", "t8nut:2:antibacklash");
+        first("T8 spring loaded nut", "t8nut:8:antibacklash");
+        for q in ["T8 slot nut", "M8 nut", "flange nut", "T nut", "ball nut", "T8 lead screw 300mm"] { assert!(!ids(q).iter().any(|i| i.starts_with("t8nut:")), "{q}: {:?}", ids(q)); }
+    }
+
+    #[test]
+    fn t8_blocks_are_found() {
+        for q in ["T8 nut housing", "T8 nut bracket", "T8 nut block", "lead screw nut housing", "T8 trapezoidal lead screw nut housing bracket aluminum", "nut seat T8", "T8 bracket"] { first(q, "t8block:housing"); }
+        for q in ["KP08 bearing block", "T8 lamp holder", "pillow block", "bracket", "ball screw nut housing", "motor mount"] { assert!(!ids(q).iter().any(|i| i.starts_with("t8block:")), "{q}: {:?}", ids(q)); }
     }
 }
