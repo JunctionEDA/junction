@@ -309,3 +309,6 @@ mcad-heights
 onshape-link
 onshape-features
 onshape-standin
+sketch-chamfers
+sketch-circles
+sketch-slots
