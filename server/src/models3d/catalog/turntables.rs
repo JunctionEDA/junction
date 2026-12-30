@@ -1,6 +1,7 @@
 //! Turntables: two plates or rings that turn on one another, one screwed to what is below and one to what is above.
 //!
 //!   lazysusan      Lazy Susan bearings of pressed galvanised steel: two square plates, 2 to 12 inch
+//!   lazysusanring  Lazy Susan bearings of aluminium: two rings one inside the other, 120 to 1000 mm
 //!
 //! A part of the catalogue is one body, so the halves are drawn joined where the balls run.  The lower one's
 //! underside is Z = 0, the upper one's top face is the overall height, and every mounting hole can be reached
@@ -9,7 +10,10 @@
 //! Square plates: hole spacing, opening and height of the 3 and 4 inch https://cherrytreetoys.com (lazy-susan-3-square-turntable,
 //! lazy-susan-turntable-4-square), openings and loads https://bearwood.com/HARDWARE-LAZYSUSAN.HTML, height and mass
 //! https://simplybearings.co.uk (LAZY/4), 22 gauge sheet https://www.triangleoshkosh.com.  A 1/4 inch ball between two
-//! 22 gauge sheets makes the 5/16 inch height.
+//! 22 gauge sheets makes the 5/16 inch height.  Aluminium rings: all of the ASL series of
+//! https://www.lily-bearing.com/product/applications/lazy-susan-bearings/, whose masses the drawn rings have.
+
+use serde_json::{json, Map};
 
 use super::draw::*;
 use super::threads::inch_text;
@@ -24,6 +28,28 @@ const PRESSED: f64 = 6.5;
 fn mm(v: f64) -> String { num((v * 10.0).round() / 10.0) }
 /// 3.1875 → "3-3/16 in (81 mm)"
 fn both(inches: f64) -> String { format!("{} in ({} mm)", inch_text(inches), mm(inches * 25.4)) }
+
+/// `n` places on a circle about the axis, the first `from` degrees round.
+fn around(n: usize, diameter: f64, from: f64) -> Vec<P> { (0..n).map(|i| polar([0.0; 2], diameter / 2.0, from + 360.0 * i as f64 / n as f64)).collect() }
+
+/// How a hole begins: straight, with a cone of this diameter for a flat head, or with a step of this diameter and depth for a socket head.
+#[derive(Clone, Copy)]
+enum Mouth { Plain, Sunk(f64), Bored(f64, f64) }
+/// Holes right through the ring they stand on, drilled from above or from below: the kernel's own hole feature, one for all of them.
+fn drill(d: &mut Draw, id: &str, name: &str, at: &[P], diameter: f64, mouth: Mouth, from_below: bool) {
+    let mut places = Map::new();
+    for (i, p) in at.iter().enumerate() {
+        places.insert(format!("p{i}"), json!({ "type": "point", "x": round(p[0]), "y": round(p[1]) }));
+        places.insert(format!("c{i}"), json!({ "type": "circle", "center": format!("p{i}"), "r": round(diameter / 2.0) }));
+    }
+    let sketch = format!("{id}-sketch");
+    d.feature(&sketch, "sketch", &format!("{name}: places"), json!({ "plane": { "kind": "plane", "plane": "top" }, "sketch": { "version": 1, "entities": places, "constraints": {} } }));
+    let (kind, sink, (bore, deep)) = match mouth { Mouth::Plain => ("simple", diameter * 2.0, (diameter * 2.0, 1.0)), Mouth::Sunk(w) => ("csink", w, (w, 1.0)), Mouth::Bored(w, t) => ("cbore", w, (w, t)) };
+    d.feature(id, "hole", name, json!({
+        "points": { "sketch": sketch, "regions": null }, "locations": [], "direction": null, "startFrom": "part", "holeType": kind, "series": "custom", "standard": "custom", "fit": "normal",
+        "diameter": diameter, "cboreDiameter": bore, "cboreDepth": deep, "csinkDiameter": sink, "csinkAngle": 90, "endType": "through", "depth": 10, "endFace": null, "tipAngle": 118, "flip": from_below, "targets": [],
+    }));
+}
 
 // ------------------------------------------------------------------ square, pressed steel
 
@@ -89,6 +115,55 @@ fn square_part(args: &[&str]) -> Option<Part> {
     })
 }
 
+// ------------------------------------------------------------------ round, aluminium
+
+/// size, outside diameter, opening, hole circle of the inner ring, hole circle of the outer ring, height, load and mass in pounds; the most usual first
+type Ring = (&'static str, f64, f64, f64, f64, f64, u32, f64);
+static RING: &[Ring] = &[
+    ("300", 300.0, 246.0, 257.0, 286.0, 9.0, 330, 1.23),
+    ("120", 119.8, 80.0, 88.0, 110.0, 8.5, 100, 0.30),
+    ("140", 140.0, 89.0, 101.0, 128.0, 8.5, 120, 0.46),
+    ("200", 200.0, 146.0, 159.0, 187.0, 9.0, 180, 0.77),
+    ("250", 250.0, 196.0, 207.5, 238.0, 9.0, 260, 1.01),
+    ("350", 350.0, 297.0, 307.0, 336.0, 9.0, 400, 1.43),
+    ("400", 400.0, 337.0, 350.0, 383.0, 11.0, 520, 2.31),
+    ("450", 449.0, 388.0, 401.5, 433.0, 11.0, 580, 2.53),
+    ("500", 498.0, 430.0, 447.0, 481.0, 12.0, 630, 3.41),
+    ("600", 600.0, 525.0, 542.0, 580.5, 12.0, 740, 4.62),
+    ("800", 797.0, 704.0, 725.0, 772.5, 14.0, 990, 6.72),
+    ("1000", 990.0, 878.0, 904.75, 961.0, 16.0, 1450, 8.82),
+];
+fn ring_part(args: &[&str]) -> Option<Part> {
+    let [size] = args else { return None };
+    let &(name, od, open, inner, outer, h, load, mass) = RING.iter().find(|r| r.0 == *size)?;
+    // screws that fit between the edges of each ring, and how many
+    let (hole, sink, screw) = if od < 130.0 { (3.8, 7.2, "3.5 mm") } else if od < 380.0 { (4.5, 8.8, "M4") } else { (5.5, 10.4, "M5") };
+    let n = if od < 180.0 { 4 } else if od < 280.0 { 6 } else { 8 };
+    // the rings part half way between the two hole circles; each stands proud of the other on its own side, so only it touches what it is screwed to
+    let (part, gap, proud) = ((inner + outer) / 4.0, 0.5, 0.8);
+    let edge = |r0: f64, r1: f64, z0: f64, z1: f64| { let c = 0.8; [[r0 + c, z0], [r1 - c, z0], [r1, z0 + c], [r1, z1 - c], [r1 - c, z1], [r0 + c, z1], [r0, z1 - c], [r0, z0 + c]] };
+    // the density that gives the maker's mass, steel balls and all: over the two rings and what joins them, in mm³
+    let band = |r0: f64, r1: f64, z: f64| std::f64::consts::PI * (r1 * r1 - r0 * r0) * z;
+    let volume = band(part + gap, od / 2.0, h - proud) + band(open / 2.0, part - gap, h - proud) + band(part - gap, part + gap, 3.2);
+    let mut d = Draw::mixed("Aluminium with steel balls", (mass * 453.592 / (volume * 0.98) * 1000.0 * 100.0).round() / 100.0, "#d2d6da");
+    d.turn("outer", "Outer ring", Op::New, Axis::Z, [0.0; 3], &edge(part + gap, od / 2.0, 0.0, h - proud));
+    d.turn("balls", "Balls", Op::Add, Axis::Z, [0.0; 3], &[[part - 1.5, h / 2.0 - 1.6], [part + 1.5, h / 2.0 - 1.6], [part + 1.5, h / 2.0 + 1.6], [part - 1.5, h / 2.0 + 1.6]]);
+    d.paint("balls", BALLS);
+    d.turn("inner", "Inner ring", Op::Add, Axis::Z, [0.0; 3], &edge(open / 2.0, part - gap, proud, h));
+    let (low, high) = (around(n, outer, 0.0), around(n, inner, 180.0 / n as f64));
+    drill(&mut d, "outer-holes", "Mounting holes, outer ring", &low, hole, Mouth::Sunk(sink), false);
+    drill(&mut d, "inner-holes", "Mounting holes, inner ring", &high, hole, Mouth::Sunk(sink), true);
+    let mut seen: Vec<Vec<P>> = [od / 2.0, part + od * 0.004, part - od * 0.004, open / 2.0].map(|r| circle([0.0; 2], r).points()).to_vec();
+    seen.extend(low.iter().chain(&high).map(|p| circle(*p, hole / 2.0).points()));
+    d.picture(seen);
+    Some(Part {
+        title: format!("Lazy Susan bearing, {name} mm round aluminium"),
+        description: format!("Round aluminium Lazy Susan (turntable) bearing: {} mm outside diameter, {} mm opening, {} mm high, mounting holes for {screw} countersunk screws on a {} mm circle in the outer ring and a {} mm circle in the inner ring, for up to {load} lb ({} kg)", num(od), num(open), num(h), num(outer), num(inner), num((load as f64 * 0.4536).round())),
+        note: "Drawn by Junction from the ASL series' dimensions. The two rings turn on one another in use; here they are one body. The outer ring stands on Z = 0 and is screwed down from above, the inner ring carries what is on top and is screwed to it from below. Outside diameter, opening, height and both hole circles are the maker's; the number and size of the holes are typical, so check them against the bearing you buy. The balls are not modelled.".into(),
+        draw: d,
+    })
+}
+
 // ------------------------------------------------------------------ finding them
 
 /// What a turntable of any kind is called.
@@ -119,9 +194,18 @@ fn by_size(typed: Option<f64>, sizes: &[(&'static str, f64)]) -> Vec<Found> {
     }
 }
 
+const ALUMINIUM: &[&str] = &["aluminium", "aluminum", "alu", "alloy"];
+const STEEL: &[&str] = &["steel", "galvanised", "galvanized", "zinc"];
+
 fn find_square(q: &Query) -> Vec<Found> {
-    if !q.any(TURNTABLE) || q.any(OTHER) || q.any(&["round", "ring", "aluminium", "aluminum"]) { return Vec::new(); }
+    if !q.any(TURNTABLE) || q.any(OTHER) || q.any(ALUMINIUM) || q.any(&["round", "ring", "circular"]) { return Vec::new(); }
     by_size(asked(q, 12.0).first().copied(), &SQUARE.iter().map(|s| (s.id, s.side * 25.4)).collect::<Vec<_>>())
+}
+fn find_ring(q: &Query) -> Vec<Found> {
+    if !q.any(TURNTABLE) || q.any(OTHER) || q.any(STEEL) || q.has("square") { return Vec::new(); }
+    let mut out = by_size(asked(q, 40.0).first().copied(), &RING.iter().map(|r| (r.0, r.0.parse().unwrap())).collect::<Vec<_>>());
+    out.truncate(6);
+    out
 }
 
 pub static FAMILIES: &[Family] = &[
@@ -131,6 +215,13 @@ pub static FAMILIES: &[Family] = &[
         options: |_| vec![Opt { label: "Size", values: SQUARE.iter().map(|s| (s.id.to_string(), format!("{} in ({} mm)", num(s.side), num((s.side * 25.4).round())))).collect(), free: None }],
         find: find_square,
         part: square_part, samples: &[&["2in"], &["4in"], &["6in"], &["12in"]],
+    },
+    Family {
+        key: "lazysusanring", name: "Lazy Susan bearing, round aluminium", group: "Bearings", kind: "Turntables", standard: "",
+        words: "lazy susan bearing turntable round ring circular aluminium aluminum alloy swivel plate rotating rotary hardware dining table tv base ball bearing",
+        options: |_| vec![Opt::nums("Outside diameter", &RING.iter().map(|r| r.0.parse().unwrap()).collect::<Vec<_>>(), "mm")],
+        find: find_ring,
+        part: ring_part, samples: &[&["120"], &["300"], &["1000"]],
     },
 ];
 
@@ -153,6 +244,13 @@ mod tests {
         assert_eq!(ids("turntable bearing")[0], "lazysusan:4in");
         assert_eq!(ids("rotating turntable hardware")[0], "lazysusan:4in");
         assert_eq!(ids("swivel plate bearing")[0], "lazysusan:4in");
+        assert_eq!(ids("aluminium lazy susan 300mm")[0], "lazysusanring:300");
+        assert_eq!(ids("round aluminum lazy susan turntable bearing 12 inch")[0], "lazysusanring:300");
+        assert_eq!(ids("lazy susan bearing 400 mm")[0], "lazysusanring:400");
+        assert_eq!(ids("16\" lazy susan")[0], "lazysusanring:400");
+        assert_eq!(ids("lazy susan 12\"")[1], "lazysusanring:300");
+        assert_eq!(ids("Lazy Susan bearing, 120 mm round aluminium")[0], "lazysusanring:120");
+        assert!(ids("lazy susan").contains(&"lazysusanring:300".to_string()));
         assert!(ids("swivel plate caster 2 inch").iter().all(|i| !i.starts_with("lazysusan")));
         assert!(ids("ball bearing 6 inch").iter().all(|i| !i.starts_with("lazysusan")));
     }
