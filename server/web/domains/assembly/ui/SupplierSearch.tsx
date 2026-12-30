@@ -34,7 +34,7 @@ export function SupplierTabs({ tab, setTab }: { tab: InsertTab; setTab(t: Insert
   );
 }
 
-const EXAMPLES = ["M5x20 socket head", "DIN 912 M3x8", "1/4-20 x 1 button head", "M4 nut", "608 bearing", "2020 extrusion 300", "91251A431"];
+const EXAMPLES = ["M5x20 socket head", "DIN 912 M3x8", "1/4-20 x 1 button head", "M4 nut", "608 bearing", "UCP205", "NEMA 17", "GT2 pulley 20T", "T8 lead screw 300", "lazy susan 6 inch", "2020 extrusion 300", "91251A431"];
 const LINK = '<path d="M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/><path d="M14 4h6v6"/><path d="M20 4l-9 9"/>';
 const BOX = '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/>';
 
@@ -193,13 +193,13 @@ export function SupplierSearch({ assembly }: { assembly: AssemblyEditor }) {
       onDragLeave={(ev) => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setDragging(false); }}
       onDrop={dropped}>
       <div className="flex-none p-2 border-b border-line">
-        <input ref={input} className="input w-full" type="search" value={query} placeholder="Part number or size: 91251A431, M5x20 socket head…" aria-label="Search suppliers" data-supplier-query spellCheck={false} autoComplete="off"
+        <input ref={input} className="input w-full" type="search" value={query} placeholder="Name, size or part number: NEMA 17, M5x20…" aria-label="Search suppliers" data-supplier-query spellCheck={false} autoComplete="off"
           onChange={(ev) => setQuery(ev.target.value)} onKeyDown={(ev) => { if (ev.key === "Enter") ev.preventDefault(); if (ev.key === "Escape" && query) { ev.stopPropagation(); setQuery(""); } }} />
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto" role="listbox" aria-label="Models">
         {state === "idle" ? (
           <div className="p-2 flex flex-col gap-1.5">
-            <p className="note m-0">Type a supplier's part number, or a standard size. Click a result to place it.</p>
+            <p className="note m-0">Type a part's name or size, or a supplier's part number. Click a result to place it.</p>
             <div className="flex flex-wrap gap-1">
               {EXAMPLES.map((e) => <button key={e} type="button" className="btn sm ghost h-5.5 px-1.5 border border-line font-mono text-xs" data-example onClick={() => { setQuery(e); input.current?.focus(); }}>{e}</button>)}
             </div>

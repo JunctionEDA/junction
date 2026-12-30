@@ -266,8 +266,9 @@ pub(crate) fn standard_search(q: &str, limit: usize) -> Vec<ModelHit> {
     if let Some(spec) = standard::Spec::from_id(q) { return vec![standard_hit(&spec)]; }
     let found = catalog::search(q, limit);
     let (sure, named): (Vec<_>, Vec<_>) = found.iter().partition(|(score, _)| *score >= catalog::SIZED);
+    let fasteners = standard::search(q, limit);
     let mut out: Vec<ModelHit> = Vec::new();
-    let all = sure.into_iter().map(|(_, i)| catalog_hit(i)).chain(standard::search(q, limit).iter().map(standard_hit)).chain(named.into_iter().map(|(_, i)| catalog_hit(i)));
+    let all = sure.into_iter().map(|(_, i)| catalog_hit(i)).chain(fasteners.iter().map(standard_hit)).chain(named.into_iter().map(|(_, i)| catalog_hit(i)));
     for h in all { if out.len() < limit.max(1) && !out.iter().any(|o| o.title.eq_ignore_ascii_case(&h.title)) { out.push(h); } }
     out
 }
