@@ -22,6 +22,7 @@ import { modifiedChange, newId, orderBetween, removedChange, addedChange, stable
 import type { GeomRef } from "../../mechanical/api";
 import { multiply } from "../core/transform";
 import { connectorsOf, freeName, type ConnectorItem } from "../document/edits";
+import { followInMotions } from "../document/motion";
 import { patternsOf, relationsOf, rigidsOf, type PatternItem, type RelationItem, type RigidItem } from "../document/extras";
 import { IDENTITY, instancesOf, isInstance, matesOf, transformOf as storedTransform, type InstanceItem, type MateConnector, type MateItem, type Transform } from "../document/format";
 import { compose, inverse, poseOf, transformOf, type Pose } from "../solver/math";
@@ -340,6 +341,14 @@ export function dissolveSubassembly(doc: ItemDoc, id: string, child: ItemDoc): D
     if (x.type === "position" && x.transforms && typeof x.transforms === "object" && id in (x.transforms as JsonObject)) changes.push({ id: x.id, kind: "MODIFIED", typeName: "position", props: [{ path: ["transforms", id], del: true }] });
     if (x.type === "explode" && x.offsets && typeof x.offsets === "object" && id in (x.offsets as JsonObject)) changes.push({ id: x.id, kind: "MODIFIED", typeName: "explode", props: [{ path: ["offsets", id], del: true }] });
   }
+  // the motion studies: a mate that was inside is now one of this assembly's, the instance is now its parts
+  const removed = new Set(changes.filter((c) => c.kind === "REMOVED").map((c) => c.id));
+  changes.push(...followInMotions(doc, (x) => {
+    if (x === id) return items.map((i) => i.id);
+    if (!x.startsWith(id + SEP)) return removed.has(x) ? null : undefined;
+    const [head, ...deeper] = x.slice(id.length + 1).split(SEP), to = ids.get(head);
+    return to ? [to, ...deeper].join(SEP) : null;
+  }));
   changes.push(removedChange(inst));
   return { changes, items, lost };
 }
@@ -351,7 +360,7 @@ export interface NewSubassembly {
   changes(docId: string): ItemChange[];
   /** the id the new instance will have */
   instance: string;
-  /** true when mates between the moved instances left them freedoms: the new instance is then flexible */
+  /** true when mates between the moved instances (or inside a flexible one of them) left them freedoms: the new instance is then flexible */
   flexible: boolean;
 }
 
@@ -389,7 +398,7 @@ export function moveToSubassembly(doc: ItemDoc, ids: readonly string[], name?: s
   for (const g of rigidsOf(doc)) if (g.instances.every((x) => set.has(x))) { items.push(g); gone.push(g); }
   for (const p of patterns) { items.push(p); gone.push(p); }
   const instance = newId();
-  const flexible = innerMates.length > 0;
+  const flexible = innerMates.length > 0 || moving.some(isFlexible);
   return {
     items, instance, flexible,
     changes(docId: string): ItemChange[] {
@@ -429,6 +438,8 @@ export function moveToSubassembly(doc: ItemDoc, ids: readonly string[], name?: s
         if (x.type === "position" && x.transforms && typeof x.transforms === "object") { const props = Object.keys(x.transforms as JsonObject).filter((k) => set.has(k)).map((k) => ({ path: ["transforms", k], del: true })); if (props.length) out.push({ id: x.id, kind: "MODIFIED", typeName: "position", props }); }
         if (x.type === "explode" && x.offsets && typeof x.offsets === "object") { const props = Object.keys(x.offsets as JsonObject).filter((k) => set.has(k)).map((k) => ({ path: ["offsets", k], del: true })); if (props.length) out.push({ id: x.id, kind: "MODIFIED", typeName: "explode", props }); }
       }
+      // the motion studies drive the mates that went inside by their path through the new instance
+      out.push(...followInMotions(doc, (x) => (set.has(x) ? instance : mateIds.has(x) || set.has(x.split(SEP)[0]) ? instance + SEP + x : undefined)));
       for (const g of gone) out.push(removedChange(g));
       for (const i of moving) out.push(removedChange(i));
       return out;

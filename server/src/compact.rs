@@ -64,7 +64,7 @@ pub async fn fold(pool: &PgPool, doc: &Document) -> Result<Option<i64>, String> 
         },
     });
     let reply = crate::mcp::hosts()
-        .call(FOLD_HOST, request, Duration::from_secs(240))
+        .call(FOLD_HOST, request, Duration::from_secs(240), crate::mcp_host::Call::quick())
         .await
         .map_err(|e| e.to_string())?;
     if reply["ok"] != true {

@@ -15,6 +15,7 @@
 //! carries a bearer token and stands alone, so any replica can answer it.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -29,7 +30,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use crate::error::AppResult;
-use crate::mcp_host::HostPool;
+use crate::mcp_host::{Call, HostPool, Work, BEGUN};
 use crate::oauth::{self, Caller};
 use crate::{persist, AppState};
 
@@ -240,7 +241,7 @@ fn build_catalog() -> Vec<Tool> {
         let title = t["title"].as_str().unwrap_or(&name).to_string();
         let write = t["write"].as_bool().unwrap_or(false);
         let project = t["input_schema"]["properties"].get("project").is_some();
-        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "cancel_run" | "view_datasheet");
+        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "cancel_run" | "view_datasheet" | "folders");
         out.push(Tool {
             def: json!({ "name": name, "title": title, "description": t["description"], "inputSchema": t["input_schema"],
                          "annotations": annotations(&title, write, name == "undo_changes" || name == "redo_changes") }),
@@ -274,7 +275,7 @@ fn build_catalog() -> Vec<Tool> {
         "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets",
         "get_items", "run_checks", "review_design", "check_layout", "hand_route", "layout_reuse", "layout_candidates", "design_assertions", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "plan_routes", "main_paths", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "cancel_run", "apply_changes", "propose_fixes", "list_proposals",
         "undo_changes", "redo_changes", "list_changes", "read_document", "list_comments", "add_comment", "resolve_comment", "list_checkpoints",
-        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "split_symbol_units", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "create_pcb", "get_geometry",
+        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "split_symbol_units", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "create_pcb", "folders", "get_geometry",
     ];
     out.sort_by_key(|t| order.iter().position(|n| t.def["name"] == *n).unwrap_or(order.len()));
     out
@@ -410,7 +411,7 @@ async fn resource_read(state: &AppState, caller: &Caller, uri: &str) -> Result<V
             "canWrite": false, "user": { "id": caller.user.id, "login": caller.user.login, "name": caller.user.login },
             "tool": "cad_reference", "project": Value::Null, "args": { "topic": topic },
         });
-        let reply = hosts().call(caller.user.id, request, Duration::from_secs(60)).await.map_err(|e| (-32603, e.to_string()))?;
+        let reply = hosts().call(caller.user.id, request, Duration::from_secs(60), Call::quick()).await.map_err(|e| (-32603, e.to_string()))?;
         return match reply["result"].as_str() {
             Some(body) if reply["ok"] == true => text(body.to_string()),
             _ => Err((-32603, reply["error"].as_str().unwrap_or("The page could not be read.").to_string())),
@@ -513,7 +514,8 @@ pub async fn post(State(state): State<AppState>, headers: HeaderMap, body: Bytes
     let progress = message["params"]["_meta"].get("progressToken").cloned();
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(8);
     tokio::spawn(async move {
-        let work = handle(&state, &caller, &site, message);
+        let begun = Arc::new(AtomicBool::new(false));
+        let work = BEGUN.scope(begun.clone(), handle(&state, &caller, &site, message));
         tokio::pin!(work);
         let mut tick = tokio::time::interval(Duration::from_secs(10));
         tick.tick().await;
@@ -530,7 +532,13 @@ pub async fn post(State(state): State<AppState>, headers: HeaderMap, body: Bytes
                         None => ": working\n\n".to_string(),
                     };
                     if tx.send(Ok(Bytes::from(frame))).await.is_err() {
-                        return;   // the client went away; the call itself is left to finish
+                        // The client went away.  A call that has begun is left to finish, and what it changed goes
+                        // into the list of changes; one still waiting for its turn is not made at all: nobody would
+                        // hear of it, and the client may well send it again.
+                        if begun.load(Ordering::Relaxed) {
+                            let _ = work.await;
+                        }
+                        return;
                     }
                 }
             }
@@ -846,7 +854,8 @@ async fn list_projects(state: &AppState, caller: &Caller, site: &str, args: &Val
 async fn get_project(state: &AppState, site: &str, p: &ProjectCtx, cad: bool) -> Result<Value, String> {
     let members = persist::list_members(&state.pool, p.id).await.map_err(internal)?;
     let kind = |t: &str| crate::dockind::of(t).name;
-    Ok(json!({
+    let empty = crate::mcp_folders::empty_folders(state, &p.docs).await;
+    let mut out = json!({
         "id": p.id, "name": p.name, "your_role": p.role, "url": format!("{site}/p/{}/edit", p.id),
         "documents": p.docs.iter().map(|d| json!({ "path": d.path, "type": kind(&d.doc_type) })).collect::<Vec<_>>(),
         "members": members.iter().map(|m| json!({ "login": m.login, "role": m.role })).collect::<Vec<_>>(),
@@ -856,7 +865,11 @@ async fn get_project(state: &AppState, site: &str, p: &ProjectCtx, cad: bool) ->
         } else {
             "Schematic sheets and the board are what the document parameter of the other tools takes."
         },
-    }))
+    });
+    if !empty.is_empty() {
+        out["empty_folders"] = json!(empty);
+    }
+    Ok(out)
 }
 
 async fn list_changes(state: &AppState, caller: &Caller, p: &ProjectCtx, args: &Value) -> Result<Value, String> {
@@ -991,8 +1004,80 @@ fn metered_kind(name: &str, args: &Value) -> Option<&'static str> {
     }
 }
 
+/// How long a call may be expected to compute (mcp_host.rs: long work keeps off the lanes quick calls need).
+fn work_of(name: &str, args: &Value) -> Work {
+    const LONG_EDITS: &[&str] = &["autoroute", "auto_place", "route", "sketch_route", "route_bus", "route_multiple", "active_route", "sketch_place", "tune", "tune_flight", "retrace"];
+    let long = match name {
+        "run_python" | "simulate_em" | "simulate" | "simulate_power" | "layout_candidates" => true,
+        "apply_changes" => args["edits"].as_array().is_some_and(|l| l.iter().any(|e| e["op"].as_str().is_some_and(|op| LONG_EDITS.contains(&op)))),
+        _ => false,
+    };
+    if long { Work::Long } else { Work::Quick }
+}
+
+/// The folder of the PCB (a KiCad project of its own inside the project) a call names, lower case; "" at the root.
+fn pcb_folder(p: &ProjectCtx, named: &str) -> String {
+    let named = named.trim().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    // each PCB as (folder, name), the deepest first
+    let mut pcbs: Vec<(String, String)> = p.docs.iter().filter_map(|d| d.path.to_lowercase().strip_suffix(".kicad_pro").map(|s| match s.rsplit_once('/') {
+        Some((folder, name)) => (folder.to_string(), name.to_string()),
+        None => (String::new(), s.to_string()),
+    })).collect();
+    pcbs.sort_by_key(|(folder, _)| std::cmp::Reverse(folder.len()));
+    let begins = |prefix: &str| !prefix.is_empty() && (named == prefix || named.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/')));
+    pcbs.iter().find(|(folder, _)| begins(folder)).or_else(|| pcbs.iter().find(|(_, name)| begins(name))).map(|(folder, _)| folder.clone()).unwrap_or_default()
+}
+
+/// What a call changes (mcp_host.rs, `Call::writes`).  Only edits of a design: a comment, a checkpoint or an export
+/// has no order to keep with them.
+fn writes_of(name: &str, args: &Value, project: Option<&ProjectCtx>, undone: Option<Uuid>) -> Option<String> {
+    let p = project?;
+    if args["dry_run"] == true || args["propose"] == true {
+        return None;
+    }
+    let said = args["document"].as_str().unwrap_or("");
+    let design = |named: &str, what: &str| {
+        let folder = pcb_folder(p, named);
+        // one document by several names ("board", "Motor/board", "Motor/Motor.kicad_pcb") is one document
+        let what = what.trim().replace('\\', "/").to_lowercase();
+        let short = what.rsplit('/').next().unwrap_or("").to_string();
+        let of_type = |ext: &str| p.docs.iter().map(|d| d.path.to_lowercase()).filter(|d| d.ends_with(ext) && pcb_folder(p, d) == folder).collect::<Vec<_>>();
+        let doc = match short.as_str() {
+            "*" => "*".to_string(),
+            "board" | "pcb" | "the board" => of_type(".kicad_pcb").first().and_then(|d| d.rsplit('/').next().map(str::to_string)).unwrap_or(short),
+            "schematic" | "sch" | "root" | "the schematic" => {
+                let stem = p.docs.iter().map(|d| d.path.to_lowercase()).find(|d| d.ends_with(".kicad_pro") && pcb_folder(p, d) == folder).map(|d| d.replace(".kicad_pro", ".kicad_sch"));
+                stem.and_then(|d| d.rsplit('/').next().map(str::to_string)).unwrap_or(short)
+            }
+            _ => match p.docs.iter().map(|d| d.path.to_lowercase()).find(|d| d.rsplit('/').next().is_some_and(|f| f == short || f.strip_suffix(".kicad_sch") == Some(short.as_str()) || f.strip_suffix(".kicad_pcb") == Some(short.as_str())) && pcb_folder(p, d) == folder) {
+                Some(d) => d.rsplit('/').next().unwrap_or("").to_string(),
+                None => short,
+            },
+        };
+        Some(format!("design/{}/{folder}/{doc}", p.id))
+    };
+    let cad = |named: &str| Some(format!("cad/{}/{}", p.id, named.trim().to_lowercase().trim_end_matches(".jpart").trim_end_matches(".jasm")));
+    match name {
+        // a sheet's title and paper stand apart from what is drawn on it: naming a sheet does not wait for a script
+        "apply_changes" if args["edits"].as_array().is_some_and(|l| l.iter().all(|e| e["op"] == "set_page")) => None,
+        "apply_changes" => design(said, said),
+        "run_python" => design(args["pcb"].as_str().unwrap_or(said), "*"),
+        "set_constraints" | "layout_reuse" | "layout_candidates" | "hdi" | "mcad_exchange" => design(said, "board"),
+        "cad_edit_features" | "cad_edit_assembly" => cad(said),
+        // a name that is taken is refused: two of these at once must not both find it free
+        "cad_create_part_studio" | "cad_create_assembly" | "cad_import" | "create_pcb" | "cad_remove_documents" | "cad_trash" => Some(format!("documents/{}", p.id)),
+        "undo_changes" | "redo_changes" => {
+            let path = p.docs.iter().find(|d| Some(d.id) == undone).map(|d| d.path.clone())?;
+            if path.ends_with(".jpart") || path.ends_with(".jasm") { cad(&path) } else { design(&path, &path) }
+        }
+        _ => None,
+    }
+}
+
 async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, name: &str, mut args: Value) -> Result<Value, String> {
-    if tool.write && !caller.can_write {
+    // listing the folders asks no more of the connection and the person than reading the project does
+    let writes = tool.write && !(name == "folders" && args["action"] == "list");
+    if writes && !caller.can_write {
         return Err("This connection was allowed to read only. To let it make changes, disconnect it under Connected apps and connect again with \"Let it make changes\" ticked.".into());
     }
     let project = if tool.project { Some(resolve_project(state, caller, &args["project"]).await?) } else { None };
@@ -1000,7 +1085,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     // The person's role on the project decides, whatever the connection was allowed: a
     // commenter's assistant may comment, a viewer's may only read.  The endpoints the tools
     // go through refuse as well (http.rs, ws.rs); this is the answer a model can act on.
-    if let (true, Some(p)) = (tool.write, &project) {
+    if let (true, Some(p)) = (writes, &project) {
         let commenting = matches!(name, "add_comment" | "resolve_comment");
         let allowed = match p.role.as_str() {
             "editor" => true,
@@ -1032,6 +1117,10 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
             return Ok(json!([text_content(&get_project(state, site, project.as_ref().expect("project"), cad).await?)]));
         }
         "list_changes" => return Ok(json!([text_content(&list_changes(state, caller, project.as_ref().expect("project"), &args).await?)])),
+        "folders" => {
+            let p = project.as_ref().expect("project");
+            return Ok(json!([text_content(&crate::mcp_folders::run(state, &caller.user, p.id, &p.name, &p.docs, &args).await?)]));
+        }
         "get_design_guide" => return Ok(json!([{ "type": "text", "text": guide(args["topic"].as_str().unwrap_or(""))? }])),
         "view_datasheet" => {
             let url = args["url"].as_str().unwrap_or("").trim().to_string();
@@ -1049,7 +1138,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
 
     // undo_changes and redo_changes: the record of what to take back (or, once undone, what to put
     // back) is kept here; the editor does it, and hands over the record for the opposite direction.
-    let mut undoing: Option<(i64, bool)> = None;
+    let mut undoing: Option<(i64, bool, Uuid)> = None;
     if name == "undo_changes" || name == "redo_changes" {
         let redo = name == "redo_changes";
         let p = project.as_ref().expect("project");
@@ -1084,7 +1173,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
             return Err(format!("\"{title}\" (change {id}) is too large or too old to {} as a whole. Make a new change instead.", if redo { "redo" } else { "undo" }));
         };
         args["__record"] = json!({ "docId": row.get::<Uuid, _>("doc_id"), "title": title, "undo": undo });
-        undoing = Some((id, redo));
+        undoing = Some((id, redo, row.get("doc_id")));
     }
     if name == "create_project" {
         // Every other tool finds a project by its name, so a second one of the same name is a trap.
@@ -1096,6 +1185,12 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
             return Err(format!("This person already has a project named \"{wanted}\" (id {id}). Work on that one, or choose another name."));
         }
         args["__site"] = json!(site);
+    }
+    // cad_import takes an earlier export by the name it was written under: whichever process wrote it
+    if let ("cad_import", Some(file), Some(p)) = (name, args["file"].as_str().map(str::to_string), project.as_ref()) {
+        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM project_exports WHERE project_id = $1 AND lower(name) = lower($2) ORDER BY created_at DESC LIMIT 1")
+            .bind(p.id).bind(file.trim()).fetch_optional(&state.pool).await.map_err(internal)?;
+        args["__export"] = json!(id);
     }
     if name == "export_fab" || name == "kicad_export" || name == "cad_export" || name == "drawings" || name == "systems" || name == "harnesses" {
         args["__site"] = json!(site);
@@ -1140,7 +1235,8 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         }
     }
     let started = std::time::Instant::now();
-    let reply = hosts().call(caller.user.id, request, limit).await.map_err(|e| e.to_string())?;
+    let call = Call { work: work_of(name, &request["args"]), writes: writes_of(name, &request["args"], project.as_ref(), undoing.as_ref().map(|u| u.2)) };
+    let reply = hosts().call(caller.user.id, request, limit, call).await.map_err(|e| e.to_string())?;
     if let Some(kind) = metered {
         let cost = crate::billing::credit_cost(kind, started.elapsed().as_secs_f64());
         crate::billing::record_usage(state, caller.user.id, project_id, kind, cost).await;
@@ -1181,7 +1277,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
             result["undo"] = json!("The edits were applied, but no undo record could be stored for all of them.");
         }
     }
-    if let Some((id, redo)) = undoing {
+    if let Some((id, redo, _)) = undoing {
         // The record now runs the other way: what this call did, to be taken back by the opposite tool.
         let back = reply.get("swap").filter(|u| u.to_string().len() <= MAX_UNDO_BYTES);
         if let Err(e) = sqlx::query("UPDATE mcp_changes SET undone_at = CASE WHEN $2 THEN NULL ELSE now() END, undo = $3 WHERE id = $1")
@@ -1371,10 +1467,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn which_calls_keep_an_order() {
+        let doc = |path: &str| persist::Document { id: Uuid::new_v4(), project_id: Uuid::nil(), path: path.into(), doc_type: String::new() };
+        let p = ProjectCtx { id: Uuid::nil(), name: "cookie".into(), role: "editor".into(), docs: vec![
+            doc("cookie.kicad_pro"), doc("cookie.kicad_sch"), doc("cookie.kicad_pcb"), doc("fpga.kicad_sch"),
+            doc("Module Driver/Module Driver.kicad_pro"), doc("Module Driver/Module Driver.kicad_sch"), doc("Module Driver/Module Driver.kicad_pcb"), doc("Plate.jpart"),
+        ] };
+        let w = |name: &str, args: Value| writes_of(name, &args, Some(&p), None).unwrap_or_default().replace(&format!("/{}", Uuid::nil()), "");
+        let edit = json!([{ "op": "move" }]);
+        // one board, whatever it is called
+        for said in ["Module Driver/board", "module driver/Module Driver.kicad_pcb", "Module Driver/pcb"] {
+            assert_eq!(w("apply_changes", json!({ "document": said, "edits": edit })), "design/module driver/module driver.kicad_pcb", "{said}");
+        }
+        for said in ["board", "cookie.kicad_pcb", "cookie/board"] {
+            assert_eq!(w("apply_changes", json!({ "document": said, "edits": edit })), "design//cookie.kicad_pcb", "{said}");
+        }
+        assert_eq!(w("apply_changes", json!({ "document": "schematic", "edits": edit })), "design//cookie.kicad_sch");
+        assert_eq!(w("apply_changes", json!({ "document": "FPGA", "edits": edit })), "design//fpga.kicad_sch");
+        assert_eq!(w("run_python", json!({ "pcb": "Module Driver" })), "design/module driver/*");
+        assert_eq!(w("run_python", json!({})), "design//*");
+        assert_eq!(w("cad_edit_features", json!({ "document": "plate" })), w("cad_edit_features", json!({ "document": "Plate.jpart" })));
+        let board = p.docs[6].id;
+        assert_eq!(writes_of("undo_changes", &json!({}), Some(&p), Some(board)).unwrap(), format!("design/{}/module driver/module driver.kicad_pcb", Uuid::nil()));
+        // nothing is changed, or nothing another edit could get in the way of
+        for (name, args) in [("render_view", json!({ "document": "board" })), ("run_python", json!({ "dry_run": true })), ("apply_changes", json!({ "document": "board", "propose": true, "edits": edit })),
+                             ("apply_changes", json!({ "document": "cookie.kicad_sch", "edits": [{ "op": "set_page", "title": "Main" }] })), ("add_comment", json!({ "document": "board" }))] {
+            assert_eq!(w(name, args), "", "{name}");
+        }
+        assert_eq!(work_of("run_python", &json!({})), Work::Long);
+        assert_eq!(work_of("apply_changes", &json!({ "edits": [{ "op": "autoroute" }] })), Work::Long);
+        assert_eq!(work_of("apply_changes", &json!({ "edits": [{ "op": "set_page" }] })), Work::Quick);
+        assert_eq!(work_of("cad_edit_features", &json!({})), Work::Quick);
+    }
+
+    #[test]
     fn catalog_is_complete_and_well_formed() {
         let tools = catalog();
         let names: Vec<&str> = tools.iter().map(|t| t.def["name"].as_str().unwrap()).collect();
-        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "split_symbol_units", "enclosure_from_board", "layout_reuse", "layout_candidates", "design_assertions", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "plan_routes", "main_paths"] {
+        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "split_symbol_units", "enclosure_from_board", "layout_reuse", "layout_candidates", "design_assertions", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "plan_routes", "main_paths", "folders"] {
             assert!(names.contains(&want), "{want} is missing");
         }
         // What only makes sense inside the editor is not offered.

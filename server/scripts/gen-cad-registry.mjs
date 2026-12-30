@@ -1,6 +1,6 @@
 // gen-cad-registry.mjs — writes the lists of what the mechanical and assembly domains are made of.
 //
-// A feature, a toolbar tool, a side panel, a worker service or a mate type is one file in its folder with a
+// A feature, a toolbar tool, a side panel, a worker service, a mate type or a motion track kind is one file in its folder with a
 // default export.  This script lists those files, so adding one never means editing a shared index (ten people
 // adding features at once would all be changing the same lines).  It writes
 //
@@ -8,6 +8,7 @@
 //   web/domains/mechanical/generated/worker.ts   features, services        (the worker bundle)
 //   web/domains/assembly/generated/page.ts       mate types, tools, panels
 //   web/domains/assembly/generated/mates.ts      mate types               (the AI tools' host)
+//   web/domains/assembly/generated/tracks.ts     motion study track kinds (the page and the AI tools' host)
 //
 // which are not committed (.gitignore): `npm run check`, `npm run build` and the tests run this first.
 // A file whose name starts with "_" or ends in ".test.ts" is skipped.
@@ -53,6 +54,9 @@ write(path.join(asm, "generated", "page.ts"), [
 // the mate types alone, for what runs without a page (the AI tools' host, assembly/mcp/host.ts)
 write(path.join(asm, "generated", "mates.ts"), [
   { name: "MATES", type: "MateDefinition", from: "../core/mate", dir: path.join(asm, "mates"), rel: "../mates" },
+]);
+write(path.join(asm, "generated", "tracks.ts"), [
+  { name: "TRACKS", type: "TrackDefinition", from: "../core/track", dir: path.join(asm, "tracks"), rel: "../tracks" },
 ]);
 
 // The sketch constraint solver (FreeCAD's PlaneGCS, npm @salusoft89/planegcs, LGPL-2.1-or-later) is a .wasm of

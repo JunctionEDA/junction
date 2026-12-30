@@ -67,7 +67,7 @@ pub(crate) fn folder_name(name: &str) -> Option<String> {
     Some(cleaned)
 }
 
-fn in_folder(path: &str, folder: &str) -> bool {
+pub(crate) fn in_folder(path: &str, folder: &str) -> bool {
     folder.is_empty() || (path.len() > folder.len() + 1 && path.starts_with(folder) && path.as_bytes()[folder.len()] == b'/')
 }
 
@@ -150,9 +150,16 @@ pub async fn ensure_shell(
     Path(id): Path<Uuid>,
 ) -> AppResult<Response> {
     editor(&state, &user, id).await?;
+    let (doc, existing) = ensure_shell_core(&state, &user, id).await?;
+    Ok(Json(json!({ "docId": doc.id, "path": doc.path, "docType": doc.doc_type, "existing": existing })).into_response())
+}
+
+/// The project's own document, made when it is first needed: the route above and the assistant's `folders`
+/// tool (mcp_folders.rs).  True: the project already had one.
+pub(crate) async fn ensure_shell_core(state: &AppState, user: &persist::User, id: Uuid) -> AppResult<(Document, bool)> {
     let docs = persist::project_documents(&state.pool, id).await?;
     if let Some(d) = docs.iter().find(|d| d.doc_type == "project_shell") {
-        return Ok(Json(json!({ "docId": d.id, "path": d.path, "docType": d.doc_type, "existing": true })).into_response());
+        return Ok((d.clone(), true));
     }
     // two people opening the project at once: the path is unique, so one of them makes it and the other finds it
     let doc = match persist::create_document(&state.pool, id, SHELL_PATH, "project_shell").await {
@@ -160,12 +167,12 @@ pub async fn ensure_shell(
         Err(_) => {
             let docs = persist::project_documents(&state.pool, id).await?;
             let d = docs.iter().find(|d| d.doc_type == "project_shell").ok_or(AppError::NotFound)?;
-            return Ok(Json(json!({ "docId": d.id, "path": d.path, "docType": d.doc_type, "existing": true })).into_response());
+            return Ok((d.clone(), true));
         }
     };
     persist::insert_snapshot_new(&state.pool, doc.id, 0, SHELL_TEXT.as_bytes(), Some(user.id)).await?;
-    notify_docs(&state, id, &user, "added", doc.id, &doc.path, &doc.doc_type, None).await;
-    Ok(Json(json!({ "docId": doc.id, "path": doc.path, "docType": doc.doc_type, "existing": false })).into_response())
+    notify_docs(state, id, user, "added", doc.id, &doc.path, &doc.doc_type, None).await;
+    Ok((doc, false))
 }
 
 #[derive(Deserialize)]
@@ -306,30 +313,51 @@ pub async fn move_folder(
     editor(&state, &user, id).await?;
     let from = clean_folder(&req.from).ok_or_else(|| AppError::BadRequest("bad folder".into()))?;
     let to = clean_folder(&req.to).ok_or_else(|| AppError::BadRequest("bad folder".into()))?;
+    let moved = move_folder_core(&state, &user, id, &from, &to, req.stems).await?;
+    Ok(Json(json!({ "ok": true, "moved": moved.len(), "to": to })).into_response())
+}
+
+/// The folder and everything in it, at another path: the route above and the assistant's `folders` tool
+/// (mcp_folders.rs).  `from` and `to` are already clean (`clean_folder`); access is the caller's to check.
+/// Gives back where each document went.
+pub(crate) async fn move_folder_core(
+    state: &AppState,
+    user: &persist::User,
+    id: Uuid,
+    from: &str,
+    to: &str,
+    stems: bool,
+) -> AppResult<Vec<(Uuid, String)>> {
     let docs = persist::project_documents(&state.pool, id).await?;
-    let plan = plan_move(&docs, &from, &to, req.stems).map_err(AppError::BadRequest)?;
-    for (_, path) in &plan {
+    let plan = plan_move(&docs, from, to, stems).map_err(AppError::BadRequest)?;
+    set_paths(state, id, &plan).await?;
+    if let Some((doc, _)) = plan.first() {
+        notify_docs(state, id, user, "renamed", *doc, to, "folder", Some(from)).await;
+    }
+    Ok(plan)
+}
+
+/// Give documents of a project new paths: all of them, or none.
+pub(crate) async fn set_paths(state: &AppState, project: Uuid, plan: &[(Uuid, String)]) -> AppResult<()> {
+    for (_, path) in plan {
         if safe_zip_name(path).as_deref() != Some(path.as_str()) || !allowed_file(path) || is_local_state_path(path) {
             return Err(AppError::BadRequest(format!("“{path}” is not a path a project can hold")));
         }
     }
     let mut tx = state.pool.begin().await?;
     // two steps, so that swapping letter case (or names inside the folder) never meets the unique path on the way
-    for (doc, _) in &plan {
+    for (doc, _) in plan {
         sqlx::query("UPDATE documents SET path = '\u{1}moving/' || id::text WHERE id = $1 AND project_id = $2")
             .bind(doc)
-            .bind(id)
+            .bind(project)
             .execute(&mut *tx)
             .await?;
     }
-    for (doc, path) in &plan {
-        sqlx::query("UPDATE documents SET path = $3 WHERE id = $1 AND project_id = $2").bind(doc).bind(id).bind(path).execute(&mut *tx).await?;
+    for (doc, path) in plan {
+        sqlx::query("UPDATE documents SET path = $3 WHERE id = $1 AND project_id = $2").bind(doc).bind(project).bind(path).execute(&mut *tx).await?;
     }
     tx.commit().await?;
-    if let Some((doc, _)) = plan.first() {
-        notify_docs(&state, id, &user, "renamed", *doc, &to, "folder", Some(&from)).await;
-    }
-    Ok(Json(json!({ "ok": true, "moved": plan.len(), "to": to })).into_response())
+    Ok(())
 }
 
 #[derive(Deserialize)]

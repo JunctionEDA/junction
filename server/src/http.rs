@@ -2584,7 +2584,7 @@ pub async fn notify_sheet_changed(state: &AppState, project_id: Uuid, parent: Uu
 /// The document types a client may delete or move: library files (a footprint, a symbol library, a library table,
 /// a 3D model, a drawing sheet), other loose files, and the part studios and assemblies the document tabs create,
 /// rename and delete.  A project's own schematic, board and project file stay put.
-fn doc_is_movable(doc_type: &str) -> bool {
+pub(crate) fn doc_is_movable(doc_type: &str) -> bool {
     // the project's own document (shell.rs) stays where it is
     matches!(doc_type, "footprint" | "symbol_lib" | "lib_table" | "model3d" | "worksheet" | "spice_model" | "design_block" | "database_lib" | "other")
         || (crate::itemdoc::is_item_doc(doc_type) && doc_type != "project_shell")
