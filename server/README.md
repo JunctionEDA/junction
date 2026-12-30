@@ -505,8 +505,9 @@ How it is built:
   and disconnects them. Cookies are never accepted on `/mcp`.
 - **Tools** (`src/mcp.rs`, `web/domains/pcb/mcp/`): the design tools are the shared ones (`web/domains/pcb/ai/tools.json`,
   `design.ts`, `proposals.ts`, `library.ts`), not a second implementation. They are written against the web
-  editor's document model, so the server runs them in a **headless editor**: a Node process per signed-in
-  person (`web/domains/pcb/mcp/host.ts`, bundled to `static/dist/mcp-host.js` and embedded in the binary) that joins the
+  editor's document model, so the server runs them in a **headless editor**: a Node process per
+  signed-in person, or several while their assistants are busy at once (`src/mcp_host.rs`; the program is
+  `web/domains/pcb/mcp/host.ts`, bundled to `static/dist/mcp-host.js` and embedded in the binary), that joins the
   document over the ordinary collaboration WebSocket as a peer named "Name (App)", keeps it in step with
   everyone's edits, and sends its own as ordinary ops. Nothing about a change made this way is special to the
   desktop app or the web editor.
@@ -560,7 +561,9 @@ tool exported. The tools are described for contributors in `web/domains/mechanic
 | Variable | |
 |---|---|
 | `KC_NODE` | the `node` to run the headless editor with (default `node` on the PATH; Node 20 or newer). The Docker image includes it. Without Node the endpoint still answers, the project and change-list tools work, and the design tools say the editor is unavailable. `run_python` also needs the Python runtime (`static/dist/pyodide`, built by `npm run build`, in the image at `/usr/local/share/kicad-collab/pyodide`; `KC_PYODIDE_DIR` overrides) |
-| `MCP_MAX_HOSTS` | how many people's headless editors may run at once (default 24; the least recently used is stopped; each exits by itself after 15 idle minutes) |
+| `MCP_MAX_HOSTS` | how many headless editors may run at once, for everyone together (default 24; the one quiet the longest makes room) |
+| `KC_MCP_HOSTS_PER_USER` | how many of them one person may have (default 4), so that a small edit does not wait behind a script or a route; long work takes half of them at most. A second one starts only when the first is busy, and goes after two quiet minutes |
+| `KC_MCP_HOST_IDLE_S` | a person's last headless editor is stopped after this many seconds without a call (default 300) |
 
 ## Running
 

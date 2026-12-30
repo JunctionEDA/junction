@@ -240,7 +240,7 @@ async fn repair_board(state: &AppState, board: Uuid, project: Uuid, owner: i64) 
         "user": { "id": 0, "login": "", "name": "" }, "project": null, "tool": "repair_demo_ground",
         "args": { "board": String::from_utf8(board_bytes)?, "schematic": String::from_utf8(sch_bytes)?, "projectFile": project_file },
     });
-    let reply = crate::mcp::hosts().call(i64::MIN + 1, req, std::time::Duration::from_secs(60)).await
+    let reply = crate::mcp::hosts().call(i64::MIN + 1, req, std::time::Duration::from_secs(60), crate::mcp_host::Call::quick()).await
         .map_err(anyhow::Error::msg)?;
     if reply["ok"] != true { anyhow::bail!("Could not verify the corrected copper") }
     let Some(content) = reply["result"]["text"].as_str() else { return Ok(false) };

@@ -4,13 +4,22 @@
 //! editor's own modules (web/domains/pcb/ai, the schematic and board tools, the autorouter): TypeScript
 //! that works on a parsed document.  This server never parses a KiCad file, so for MCP it
 //! runs those modules in Node (web/domains/pcb/mcp/host.ts, built into static/dist/mcp-host.js and
-//! embedded here): one process per person using the endpoint, started on their first tool
-//! call and gone after a quarter of an hour of silence.  A process holds the documents the
-//! person's calls touched, joined over the collaboration socket like any editor, and takes
-//! one call at a time.
+//! embedded here), in processes that belong to the person using the endpoint: started on
+//! their first tool call and gone after a few minutes of silence.  A process holds the
+//! documents the person's calls touched, joined over the collaboration socket like any
+//! editor, and takes one call at a time.
 //!
-//! One process per person, not one for everybody: a call can be an autoroute that computes
-//! for minutes, and it must not hold up anyone else's.
+//! Processes per person, not one for everybody: a call can be an autoroute that computes
+//! for minutes, and it must not hold up anyone else's.  Several per person, because one
+//! person often has several assistants at work: with a single process a three-line edit of
+//! a part waited behind a board script until its client gave up.  Each process is a lane:
+//!
+//! - a call goes to a lane that is free, a new one is started only when none is;
+//! - long work (a script, a route, a field simulation) may take half of the lanes at most, so
+//!   there is always one that only quick calls use;
+//! - two calls that change the same thing never run side by side, they keep their order;
+//! - a call whose caller has gone before its turn came is dropped, one that has begun is
+//!   left to finish and holds its lane until it does.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -22,7 +31,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 const HOST_JS: &str = include_str!("../static/dist/mcp-host.js");
 /// The process a run_python script runs in (web/domains/pcb/harness/sandbox.ts); the host starts it from beside itself.
@@ -137,14 +146,48 @@ pub fn job_control(run: &str, user: i64, keep: bool) -> bool {
     std::fs::write(job_file(run), what).is_ok()
 }
 
+/// How long a call may be expected to keep its process: a script, a route or a simulation computes for
+/// minutes, everything else answers in seconds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Work {
+    Quick,
+    Long,
+}
+
+/// What the pool has to know about a call besides the request itself.
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub work: Work,
+    /// What the call changes, when it changes something: "design/<project>/<PCB folder>/<document>", or with `*` for
+    /// the document when it may be any of that PCB (a script).  Two calls of one person that change the same thing
+    /// run one after the other, in the order they came: a client that gave up on an edit and sends it again, or an
+    /// assistant that sends two edits of one board at once, gets what it got with a single process.
+    pub writes: Option<String>,
+}
+
+/// Whether two calls change the same thing.
+fn clash(a: &Option<String>, b: &Option<String>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else { return false };
+    let within = |all: &str, one: &str| all.strip_suffix('*').is_some_and(|prefix| one.starts_with(prefix));
+    a == b || within(a, b) || within(b, a)
+}
+
+impl Call {
+    pub fn quick() -> Self {
+        Call { work: Work::Quick, writes: None }
+    }
+}
+
+tokio::task_local! {
+    /// Set once the call made inside this scope has begun to run: a caller that went away before that takes its
+    /// call with it, one that went away later leaves it to finish (mcp.rs, the event stream).
+    pub static BEGUN: Arc<AtomicBool>;
+}
+
 struct Host {
-    /// Held for the length of a call: the process runs one at a time, and a call's time
-    /// limit must start when it starts running, not while it waits behind a long one.
-    gate: tokio::sync::Mutex<()>,
     stdin: tokio::sync::Mutex<ChildStdin>,
     pending: Pending,
     alive: Arc<AtomicBool>,
-    last_used: Mutex<Instant>,
     /// Dropping the child stops the process (kill_on_drop).
     child: Mutex<Option<Child>>,
 }
@@ -163,21 +206,127 @@ impl Host {
         self.pending.lock().unwrap().clear();
     }
 
-    fn idle(&self) -> bool {
-        self.gate.try_lock().is_ok() && self.pending.lock().unwrap().is_empty()
+    /// Send one request and wait for its answer.  The caller has the process to itself.
+    async fn ask(&self, id: u64, mut request: Value, limit: Duration) -> Result<Value, HostError> {
+        request["id"] = id.into();
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        let mut line = request.to_string();
+        line.push('\n');
+        let written = {
+            let mut stdin = self.stdin.lock().await;
+            match stdin.write_all(line.as_bytes()).await {
+                Ok(()) => stdin.flush().await,
+                Err(e) => Err(e),
+            }
+        };
+        if written.is_err() {
+            self.stop();
+            return Err(HostError::Died);
+        }
+        match tokio::time::timeout(limit, rx).await {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(_)) => Err(HostError::Died),
+            Err(_) => {
+                // The process computes and hears nothing meanwhile: stop it, the next call starts a fresh one.
+                self.stop();
+                Err(HostError::TimedOut)
+            }
+        }
     }
 }
 
+/// The call a lane is running.
+struct Now {
+    work: Work,
+    writes: Option<String>,
+    tool: String,
+    since: Instant,
+}
+
+struct Lane {
+    id: u64,
+    host: Arc<Host>,
+    now: Option<Now>,
+    last_used: Instant,
+}
+
+/// A call waiting for a lane, in the order the calls came.
+struct Waiter {
+    ticket: u64,
+    work: Work,
+    writes: Option<String>,
+}
+
+#[derive(Default)]
+struct Person {
+    /// The first one is the longest running, and the one a call prefers: its documents are open.
+    lanes: Vec<Lane>,
+    waiting: Vec<Waiter>,
+    /// The lane that began or finished a call last.  A process keeps short-lived copies of documents it does not
+    /// hold open; when another lane has been at work since, it is told to read them anew (`othersWorked`).
+    touched: u64,
+    /// The PCB of each project the person's calls worked on last, for a call that names none: whichever lane runs it.
+    last_pcb: HashMap<String, String>,
+}
+
+impl Person {
+    /// The free lane a call may take now, a place for a new one, or neither (it waits).
+    fn place(&self, ticket: u64, call: &Call, per_person: usize) -> Place {
+        let held = |key: &Option<String>| self.lanes.iter().any(|l| l.now.as_ref().is_some_and(|n| clash(&n.writes, key)));
+        if held(&call.writes) {
+            return Place::Wait;
+        }
+        for w in self.waiting.iter().filter(|w| w.ticket < ticket) {
+            // an earlier change of the same thing goes first, and so does an earlier call that could take the same lane
+            if clash(&w.writes, &call.writes) || (w.work == call.work && !held(&w.writes)) {
+                return Place::Wait;
+            }
+        }
+        let long = self.lanes.iter().filter(|l| l.now.as_ref().is_some_and(|n| n.work == Work::Long)).count();
+        if call.work == Work::Long && per_person > 1 && long >= (per_person / 2).max(1) {
+            return Place::Wait;
+        }
+        match self.lanes.iter().position(|l| l.now.is_none()) {
+            Some(at) => Place::Free(at),
+            None if self.lanes.len() < per_person => Place::Start,
+            None => Place::Wait,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Place {
+    Free(usize),
+    Start,
+    Wait,
+}
+
+/// The program a lane runs: Node with the embedded host, or another one in a test.
+struct Program {
+    node: String,
+    script: Option<PathBuf>,
+}
+
 pub struct HostPool {
-    hosts: Mutex<HashMap<i64, Arc<Host>>>,
+    people: Mutex<HashMap<i64, Person>>,
+    /// Told whenever a lane is freed or a waiting call goes away.
+    freed: Notify,
     next_id: AtomicU64,
+    program: Program,
+    /// Processes in all (`MCP_MAX_HOSTS`).
     max: usize,
+    /// Processes of one person (`KC_MCP_HOSTS_PER_USER`, default 4).
+    per_person: usize,
     /// A person's process is stopped after this long without a call (`KC_MCP_HOST_IDLE_S`, default 300 s).
     /// Each one holds a Node heap of a few hundred megabytes once it has loaded a board, and before this
     /// they were only stopped to make room for a 25th person, so every person who had used the tools
     /// since the last deploy kept one: the server's memory grew by that much for good.
     idle_limit: Duration,
 }
+
+/// A second and later process of one person is there for a busy moment: it goes sooner.
+const EXTRA_IDLE: Duration = Duration::from_secs(120);
 
 fn node_binary() -> String {
     std::env::var("KC_NODE").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "node".into())
@@ -198,35 +347,91 @@ fn script_path() -> Result<&'static PathBuf, String> {
     .map_err(Clone::clone)
 }
 
+fn env_number(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).filter(|n| *n > 0).unwrap_or(default)
+}
+
+/// A call's place among those waiting; dropped (its turn came, or its caller went away) it leaves the line.
+struct Waiting<'a> {
+    pool: &'a HostPool,
+    person: i64,
+    ticket: u64,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        if let Some(p) = self.pool.people.lock().unwrap().get_mut(&self.person) {
+            p.waiting.retain(|w| w.ticket != self.ticket);
+        }
+        self.pool.freed.notify_waiters();
+    }
+}
+
+/// A lane given to a call.  Dropped when the call is over, which frees the lane, or forgets it when its process is gone.
+struct Given {
+    pool: &'static HostPool,
+    person: i64,
+    lane: u64,
+    host: Arc<Host>,
+}
+
+impl Drop for Given {
+    fn drop(&mut self) {
+        if let Some(p) = self.pool.people.lock().unwrap().get_mut(&self.person) {
+            p.touched = self.lane;
+            let alive = self.host.alive.load(Ordering::Relaxed);
+            p.lanes.retain(|l| l.id != self.lane || alive);
+            if let Some(l) = p.lanes.iter_mut().find(|l| l.id == self.lane) {
+                l.now = None;
+                l.last_used = Instant::now();
+            }
+        }
+        self.pool.freed.notify_waiters();
+    }
+}
+
 impl HostPool {
     pub fn new() -> Self {
-        let max = std::env::var("MCP_MAX_HOSTS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(24);
-        let idle_s = std::env::var("KC_MCP_HOST_IDLE_S").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(300);
-        HostPool { hosts: Mutex::new(HashMap::new()), next_id: AtomicU64::new(1), max, idle_limit: Duration::from_secs(idle_s) }
+        Self::with(Program { node: node_binary(), script: None }, env_number("MCP_MAX_HOSTS", 24) as usize, env_number("KC_MCP_HOSTS_PER_USER", 4) as usize, Duration::from_secs(env_number("KC_MCP_HOST_IDLE_S", 300)))
+    }
+
+    fn with(program: Program, max: usize, per_person: usize, idle_limit: Duration) -> Self {
+        HostPool { people: Mutex::new(HashMap::new()), freed: Notify::new(), next_id: AtomicU64::new(1), program, max, per_person, idle_limit }
+    }
+
+    /// The server's own work (a journal folded into a file) runs as a person with a negative id: one process, as
+    /// nobody waits for it.
+    fn lanes_of(&self, person: i64) -> usize {
+        if person < 0 { 1 } else { self.per_person }
     }
 
     /// Stop every process that has had no call for longer than the idle limit (and forget dead ones).
     /// The next call of that person starts a fresh one, which reads the design again.
     pub fn stop_idle(&self) -> usize {
-        let mut hosts = self.hosts.lock().unwrap();
-        let before = hosts.len();
-        hosts.retain(|_, h| {
-            if !h.alive.load(Ordering::Relaxed) {
-                return false;
-            }
-            let quiet = h.last_used.lock().unwrap().elapsed() > self.idle_limit;
-            if quiet && h.idle() {
-                h.stop();
-                return false;
-            }
-            true
-        });
-        before - hosts.len()
+        let mut people = self.people.lock().unwrap();
+        let mut stopped = 0;
+        for p in people.values_mut() {
+            let mut kept = 0;
+            p.lanes.retain(|l| {
+                let limit = if kept == 0 { self.idle_limit } else { self.idle_limit.min(EXTRA_IDLE) };
+                let alive = l.host.alive.load(Ordering::Relaxed);
+                if l.now.is_none() && (!alive || l.last_used.elapsed() > limit) {
+                    l.host.stop();
+                    stopped += 1;
+                    return false;
+                }
+                kept += 1;
+                true
+            });
+        }
+        // what a person worked on last is kept for as long as they have a process
+        people.retain(|_, p| !p.lanes.is_empty() || !p.waiting.is_empty());
+        stopped
     }
 
     /// How many processes are running, and their process ids (for the admin page's memory figures).
     pub fn pids(&self) -> Vec<u32> {
-        self.hosts.lock().unwrap().values().filter_map(|h| h.child.lock().unwrap().as_ref().and_then(Child::id)).collect()
+        self.people.lock().unwrap().values().flat_map(|p| p.lanes.iter()).filter_map(|l| l.host.child.lock().unwrap().as_ref().and_then(Child::id)).collect()
     }
 
     /// Check for idle processes once a minute for as long as the server runs.
@@ -244,9 +449,12 @@ impl HostPool {
         });
     }
 
-    async fn spawn(&self) -> Result<Arc<Host>, HostError> {
-        let script = script_path().map_err(HostError::Unavailable)?;
-        let mut child = Command::new(node_binary())
+    fn spawn(&self) -> Result<Arc<Host>, HostError> {
+        let script = match &self.program.script {
+            Some(path) => path,
+            None => script_path().map_err(HostError::Unavailable)?,
+        };
+        let mut child = Command::new(&self.program.node)
             // An autoroute of a dense board allocates a lot; the default heap of a small container is not enough.
             .arg("--max-old-space-size=1024")
             .arg(script)
@@ -294,90 +502,269 @@ impl HostPool {
             }
         });
 
-        Ok(Arc::new(Host {
-            gate: tokio::sync::Mutex::new(()),
-            stdin: tokio::sync::Mutex::new(stdin),
-            pending,
-            alive,
-            last_used: Mutex::new(Instant::now()),
-            child: Mutex::new(Some(child)),
-        }))
+        Ok(Arc::new(Host { stdin: tokio::sync::Mutex::new(stdin), pending, alive, child: Mutex::new(Some(child)) }))
     }
 
-    async fn host_for(&self, user_id: i64) -> Result<Arc<Host>, HostError> {
-        {
-            let mut hosts = self.hosts.lock().unwrap();
-            hosts.retain(|_, h| h.alive.load(Ordering::Relaxed));
-            if let Some(h) = hosts.get(&user_id) {
-                return Ok(h.clone());
-            }
-            if hosts.len() >= self.max {
-                // Make room by stopping the process that has been quiet the longest.
-                let quiet = hosts
-                    .iter()
-                    .filter(|(_, h)| h.idle())
-                    .min_by_key(|(_, h)| *h.last_used.lock().unwrap())
-                    .map(|(id, _)| *id);
-                match quiet {
-                    Some(id) => {
-                        if let Some(h) = hosts.remove(&id) {
-                            h.stop();
-                        }
-                    }
-                    None => return Err(HostError::Busy),
+    /// Give the call a lane if it may have one now; `None`: it waits for one.
+    fn give(&'static self, person: i64, ticket: u64, call: &Call, request: &mut Value) -> Result<Option<Given>, HostError> {
+        let mut people = self.people.lock().unwrap();
+        for p in people.values_mut() {
+            p.lanes.retain(|l| l.now.is_some() || l.host.alive.load(Ordering::Relaxed));
+        }
+        let at = match people.entry(person).or_default().place(ticket, call, self.lanes_of(person)) {
+            Place::Wait => return Ok(None),
+            Place::Free(at) => at,
+            Place::Start => {
+                if people.values().map(|p| p.lanes.len()).sum::<usize>() >= self.max && !make_room(&mut people) {
+                    // every process of the server is at work: wait for one of their own, if they have any
+                    return if people[&person].lanes.is_empty() { Err(HostError::Busy) } else { Ok(None) };
                 }
-            }
-        }
-        let host = self.spawn().await?;
-        let mut hosts = self.hosts.lock().unwrap();
-        // Two first calls of one person can race here; the second process is dropped and stops.
-        Ok(hosts.entry(user_id).or_insert(host).clone())
-    }
-
-    /// Run one tool call in the person's process and wait for its answer.
-    pub async fn call(&self, user_id: i64, mut request: Value, limit: Duration) -> Result<Value, HostError> {
-        let mut host = self.host_for(user_id).await?;
-        let mut running = host.gate.lock().await;
-        if !host.alive.load(Ordering::Relaxed) {
-            // It was stopped while this call waited its turn (the one ahead timed out).
-            drop(running);
-            host = self.host_for(user_id).await?;
-            running = host.gate.lock().await;
-        }
-        let _running = running;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        request["id"] = id.into();
-        let (tx, rx) = oneshot::channel();
-        host.pending.lock().unwrap().insert(id, tx);
-        *host.last_used.lock().unwrap() = Instant::now();
-
-        let mut line = request.to_string();
-        line.push('\n');
-        let written = {
-            let mut stdin = host.stdin.lock().await;
-            match stdin.write_all(line.as_bytes()).await {
-                Ok(()) => stdin.flush().await,
-                Err(e) => Err(e),
+                let host = self.spawn()?;
+                let lanes = &mut people.get_mut(&person).expect("entered above").lanes;
+                lanes.push(Lane { id: self.next_id.fetch_add(1, Ordering::Relaxed), host, now: None, last_used: Instant::now() });
+                lanes.len() - 1
             }
         };
-        if written.is_err() {
-            host.stop();
-            self.hosts.lock().unwrap().retain(|_, h| !Arc::ptr_eq(h, &host));
-            return Err(HostError::Died);
+        let p = people.get_mut(&person).expect("entered above");
+        let others_busy = p.lanes.iter().any(|l| l.now.is_some());
+        let lane = &mut p.lanes[at];
+        if (p.touched != 0 && p.touched != lane.id) || others_busy {
+            request["othersWorked"] = true.into();
         }
-        match tokio::time::timeout(limit, rx).await {
-            Ok(Ok(reply)) => {
-                *host.last_used.lock().unwrap() = Instant::now();
-                Ok(reply)
-            }
-            Ok(Err(_)) => Err(HostError::Died),
-            Err(_) => {
-                // Calls are run one after another, so a call that never returns blocks the
-                // person's next ones: stop the process, the next call starts a fresh one.
-                host.stop();
-                self.hosts.lock().unwrap().retain(|_, h| !Arc::ptr_eq(h, &host));
-                Err(HostError::TimedOut)
-            }
+        if let Some(pcb) = request["project"]["projectId"].as_str().and_then(|id| p.last_pcb.get(id)) {
+            request["lastPcb"] = pcb.clone().into();
         }
+        p.touched = lane.id;
+        lane.now = Some(Now { work: call.work, writes: call.writes.clone(), tool: request["tool"].as_str().unwrap_or("").to_string(), since: Instant::now() });
+        Ok(Some(Given { pool: self, person, lane: lane.id, host: lane.host.clone() }))
+    }
+
+    /// The calls of this person that are running, longest first: the tool and for how many seconds.
+    pub fn running(&self, person: i64) -> Vec<(String, u64)> {
+        let people = self.people.lock().unwrap();
+        let mut out: Vec<(String, u64)> = people.get(&person).map(|p| p.lanes.iter().filter_map(|l| l.now.as_ref()).map(|n| (n.tool.clone(), n.since.elapsed().as_secs())).collect()).unwrap_or_default();
+        out.sort_by_key(|x| std::cmp::Reverse(x.1));
+        out
+    }
+
+    /// Run one tool call in a process of this person and wait for its answer.  Dropped while it waits for a lane,
+    /// the call is never made; dropped later, it runs to its end (or its time limit) and keeps its lane until then.
+    pub async fn call(&'static self, person: i64, mut request: Value, limit: Duration, call: Call) -> Result<Value, HostError> {
+        let given = {
+            let ticket = self.next_id.fetch_add(1, Ordering::Relaxed);
+            self.people.lock().unwrap().entry(person).or_default().waiting.push(Waiter { ticket, work: call.work, writes: call.writes.clone() });
+            let _line = Waiting { pool: self, person, ticket };
+            loop {
+                // listening before looking, so that a lane freed in between is not missed
+                let freed = self.freed.notified();
+                tokio::pin!(freed);
+                freed.as_mut().enable();
+                if let Some(given) = self.give(person, ticket, &call, &mut request)? {
+                    break given;
+                }
+                freed.await;
+            }
+        };
+        let _ = BEGUN.try_with(|b| b.store(true, Ordering::Relaxed));
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let project = request["project"]["projectId"].as_str().map(str::to_string);
+        // A task of its own: the process works on the call whether or not the caller is still there, so the lane is
+        // not free, and the time limit not off, before it is done.
+        let run = tokio::spawn(async move {
+            let reply = given.host.ask(id, request, limit).await;
+            if let (Ok(r), Some(project)) = (&reply, project) {
+                if let Some(pcb) = r["lastPcb"].as_str() {
+                    if let Some(p) = given.pool.people.lock().unwrap().get_mut(&given.person) {
+                        p.last_pcb.insert(project, pcb.to_string());
+                    }
+                }
+            }
+            drop(given);
+            reply
+        });
+        run.await.unwrap_or(Err(HostError::Died))
+    }
+}
+
+/// Stop the process that has been quiet the longest, whoever's it is.
+fn make_room(people: &mut HashMap<i64, Person>) -> bool {
+    let quiet = people.iter().flat_map(|(id, p)| p.lanes.iter().map(move |l| (*id, l))).filter(|(_, l)| l.now.is_none()).min_by_key(|(_, l)| l.last_used).map(|(id, l)| (id, l.id));
+    let Some((person, lane)) = quiet else { return false };
+    let lanes = &mut people.get_mut(&person).expect("found above").lanes;
+    if let Some(at) = lanes.iter().position(|l| l.id == lane) {
+        lanes.remove(at).host.stop();
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn call(work: Work, writes: Option<&str>) -> Call {
+        Call { work, writes: writes.map(str::to_string) }
+    }
+
+    /// A stand-in for the headless editor: it answers `sleep` after `ms` with its process id, blocking like a real
+    /// computation does, and says what it was told besides.
+    fn pool(per_person: usize, max: usize) -> Option<&'static HostPool> {
+        if !std::process::Command::new(node_binary()).arg("--version").output().is_ok_and(|o| o.status.success()) {
+            eprintln!("skipped: no node on this machine");
+            return None;
+        }
+        static N: AtomicU64 = AtomicU64::new(0);
+        let script = std::env::temp_dir().join(format!("kc-fake-host-{}-{}.js", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        std::fs::write(&script, r#"
+            const block = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+            require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+              const r = JSON.parse(line), a = r.args || {};
+              if (a.ms) block(a.ms);
+              if (a.die) process.exit(1);
+              process.stdout.write(JSON.stringify({ id: r.id, ok: true, lastPcb: a.pcb, result: { pid: process.pid, n: a.n, lastPcb: r.lastPcb, othersWorked: !!r.othersWorked, at: Date.now() } }) + "\n");
+            });
+        "#).unwrap();
+        Some(Box::leak(Box::new(HostPool::with(Program { node: node_binary(), script: Some(script) }, max, per_person, Duration::from_secs(300)))))
+    }
+
+    fn sleep(ms: u64) -> Value {
+        json!({ "tool": "sleep", "project": { "projectId": "p" }, "args": { "ms": ms } })
+    }
+    const LIMIT: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn what_changes_the_same_thing() {
+        let k = |s: &str| Some(s.to_string());
+        assert!(clash(&k("design/p/a/board"), &k("design/p/a/board")));
+        assert!(clash(&k("design/p/a/*"), &k("design/p/a/board")) && clash(&k("design/p/a/board"), &k("design/p/a/*")));
+        assert!(clash(&k("design/p/a/*"), &k("design/p/a/*")));
+        assert!(!clash(&k("design/p/a/*"), &k("design/p/b/board")));
+        assert!(!clash(&k("design/p/a/one.kicad_sch"), &k("design/p/a/two.kicad_sch")));
+        assert!(!clash(&None, &None) && !clash(&None, &k("design/p/a/*")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quick_call_does_not_wait_behind_long_ones() {
+        let Some(pool) = pool(4, 24) else { return };
+        pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
+        // more long calls than there are lanes for them: two run, two wait
+        let long: Vec<_> = (0..4).map(|_| tokio::spawn(pool.call(1, sleep(3000), LIMIT, call(Work::Long, None)))).collect();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(pool.running(1).len(), 2, "half of the lanes at most");
+        for _ in 0..3 {
+            let began = Instant::now();
+            pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
+            assert!(began.elapsed() < Duration::from_millis(1500), "waited {:?}", began.elapsed());
+        }
+        for l in long {
+            l.await.unwrap().unwrap();
+        }
+        assert!(pool.pids().len() <= 4);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_more_processes_than_allowed_and_none_without_need() {
+        let Some(pool) = pool(3, 24) else { return };
+        let a = pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap()["result"]["pid"].clone();
+        let b = pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap()["result"]["pid"].clone();
+        assert_eq!(a, b, "one call at a time needs one process");
+        let all: Vec<_> = (0..12).map(|_| tokio::spawn(pool.call(1, sleep(100), LIMIT, Call::quick()))).collect();
+        let mut pids = std::collections::HashSet::new();
+        for c in all {
+            pids.insert(c.await.unwrap().unwrap()["result"]["pid"].as_u64().unwrap());
+        }
+        assert_eq!(pids.len(), 3);
+        // the server's own work keeps to one process
+        let own: Vec<_> = (0..4).map(|_| tokio::spawn(pool.call(-5, sleep(50), LIMIT, Call::quick()))).collect();
+        for c in own {
+            c.await.unwrap().unwrap();
+        }
+        assert_eq!(pool.pids().len(), 4);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn changes_of_one_document_keep_their_order() {
+        let Some(pool) = pool(4, 24) else { return };
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let mut all = Vec::new();
+        for (n, key, ms, work) in [(0, "design/p/a/*", 600, Work::Long), (1, "design/p/a/board", 200, Work::Quick), (2, "design/p/a/board", 0, Work::Quick), (3, "design/p/b/board", 0, Work::Quick)] {
+            let done = done.clone();
+            all.push(tokio::spawn(async move {
+                pool.call(1, sleep(ms), LIMIT, call(work, Some(key))).await.unwrap();
+                done.lock().unwrap().push(n);
+            }));
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        for c in all {
+            c.await.unwrap();
+        }
+        assert_eq!(*done.lock().unwrap(), vec![3, 0, 1, 2]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_caller_that_goes_away() {
+        let Some(pool) = pool(1, 24) else { return };
+        let begun = Arc::new(AtomicBool::new(false));
+        // gone while the call runs: the lane stays taken until the process is done with it, so the next call's own
+        // time limit does not run while it waits
+        let first = tokio::spawn(BEGUN.scope(begun.clone(), pool.call(1, sleep(1500), LIMIT, Call::quick())));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(begun.load(Ordering::Relaxed));
+        first.abort();
+        // gone while it waits: never made
+        let waiting = Arc::new(AtomicBool::new(false));
+        let second = tokio::spawn(BEGUN.scope(waiting.clone(), pool.call(1, sleep(5000), LIMIT, Call::quick())));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        second.abort();
+        let began = Instant::now();
+        pool.call(1, sleep(0), Duration::from_millis(700), Call::quick()).await.expect("the wait is not part of its limit");
+        assert!(began.elapsed() < Duration::from_secs(4), "the call nobody waited for was made");
+        assert!(!waiting.load(Ordering::Relaxed));
+        assert_eq!(pool.pids().len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_process_that_hangs_or_dies_is_replaced() {
+        let Some(pool) = pool(1, 24) else { return };
+        assert!(matches!(pool.call(1, sleep(10_000), Duration::from_millis(400), Call::quick()).await, Err(HostError::TimedOut)));
+        pool.call(1, sleep(0), LIMIT, Call::quick()).await.expect("a fresh process");
+        let dies = json!({ "tool": "x", "args": { "die": true } });
+        assert!(matches!(pool.call(1, dies, LIMIT, Call::quick()).await, Err(HostError::Died)));
+        pool.call(1, sleep(0), LIMIT, Call::quick()).await.expect("a fresh process");
+        assert!(pool.running(1).is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn lanes_share_what_the_person_worked_on() {
+        let Some(pool) = pool(2, 24) else { return };
+        let on = |pcb: &str, ms: u64| json!({ "tool": "x", "project": { "projectId": "p" }, "args": { "pcb": pcb, "ms": ms } });
+        let r = pool.call(1, on("Motor", 0), LIMIT, Call::quick()).await.unwrap();
+        assert_eq!((&r["result"]["lastPcb"], &r["result"]["othersWorked"]), (&Value::Null, &json!(false)));
+        let r = pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
+        assert_eq!((&r["result"]["lastPcb"], &r["result"]["othersWorked"]), (&json!("Motor"), &json!(false)));
+        // the first lane is busy: the second one learns both
+        let busy = tokio::spawn(pool.call(1, sleep(800), LIMIT, call(Work::Long, None)));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let r = pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
+        assert_eq!((&r["result"]["lastPcb"], &r["result"]["othersWorked"]), (&json!("Motor"), &json!(true)));
+        busy.await.unwrap().unwrap();
+        // another person's calls know nothing of it
+        let r = pool.call(2, sleep(0), LIMIT, Call::quick()).await.unwrap();
+        assert_eq!((&r["result"]["lastPcb"], &r["result"]["othersWorked"]), (&Value::Null, &json!(false)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_server_stops_an_idle_process_or_says_it_is_busy() {
+        let Some(pool) = pool(4, 2) else { return };
+        pool.call(1, sleep(0), LIMIT, Call::quick()).await.unwrap();
+        let a = tokio::spawn(pool.call(2, sleep(1500), LIMIT, Call::quick()));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let b = tokio::spawn(pool.call(3, sleep(1500), LIMIT, Call::quick()));   // the first person's idle one goes
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(pool.pids().len(), 2);
+        assert!(matches!(pool.call(4, sleep(0), LIMIT, Call::quick()).await, Err(HostError::Busy)));
+        pool.call(2, sleep(0), LIMIT, Call::quick()).await.expect("waits for a lane of their own");
+        a.await.unwrap().unwrap();
+        b.await.unwrap().unwrap();
     }
 }

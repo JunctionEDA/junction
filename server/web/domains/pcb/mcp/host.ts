@@ -91,7 +91,7 @@ library.useDatasheetEngine((r) => nodeEngineDatasheet(r));
 const K = (): any => W.KiCadCanvas;
 
 interface Project { projectId: string; name: string; role: string; docs: DocEntry[] }
-interface Request { /** the run this call is (the server's get_run / cancel_run name it) */ run?: string; id: number; base: string; /** the public origin the client reached the server on: what a link for a person starts with */ site?: string; token: string; agent: string; canWrite: boolean; user: { id: number; login: string; name: string }; tool: string; project: Project | null; args: any }
+interface Request { /** the run this call is (the server's get_run / cancel_run name it) */ run?: string; id: number; base: string; /** the public origin the client reached the server on: what a link for a person starts with */ site?: string; token: string; agent: string; canWrite: boolean; user: { id: number; login: string; name: string }; tool: string; project: Project | null; args: any; /** the PCB of this project the person's calls worked on last (src/mcp_host.rs) */ lastPcb?: string; /** another of the person's processes has worked since this one's last call */ othersWorked?: boolean }
 interface Reply { result: unknown; record?: unknown; records?: unknown[]; swap?: unknown; svg?: string; svgs?: string[] }
 
 const SESSION_IDLE_MS = 5 * 60 * 1000, PROCESS_IDLE_MS = 15 * 60 * 1000;
@@ -3831,6 +3831,11 @@ export function scopeToPcb(req: Request): { pcb: string; note: string } | null {
 
 async function handle(req: Request): Promise<any> {
   currentRun = typeof req.run === "string" ? req.run : "";
+  // One person's calls may run in several of these processes (src/mcp_host.rs).  What outlives a call here is either
+  // live (the documents held open) or handed over: the PCB used last, and word that another process has been at work
+  // since, so that the short-lived copies of documents kept here may be older than what it changed.
+  if (req.project && typeof req.lastPcb === "string") lastPcb.set(req.project.projectId, req.lastPcb);
+  if (req.othersWorked) { design.forgetDocs(); proCache.clear(); druCache.clear(); }
   useFontProject(req.project ? req.project.projectId : "");
   conn = { base: req.base, token: req.token, agent: req.agent || "" };
   // Links a tool gives a person are on the site the client reached (the server's `site`), never on `base`, which
@@ -3854,7 +3859,7 @@ async function handle(req: Request): Promise<any> {
       (r.result as Record<string, unknown>).pcb = chosen.pcb;
       if (chosen.note) (r.result as Record<string, unknown>).pcbs = chosen.note;
     }
-    return Object.assign({ id: req.id, ok: true }, r);
+    return Object.assign({ id: req.id, ok: true, lastPcb: chosen && req.project ? lastPcb.get(req.project.projectId) : undefined }, r);
   }
   catch (e) {
     const told = e instanceof ToolError || e instanceof McpToolError;
