@@ -3,6 +3,7 @@
 //!   nema            NEMA 8, 11, 14, 16, 17, 23, 24 and 34 hybrid stepper motors, by body length and shaft
 //!   byj48           28BYJ-48, the small geared 5 V or 12 V stepper with a blue wire cover
 //!   nemaplanetary   NEMA 17 and 23 motors with a planetary gearbox, by ratio and motor length
+//!   nemalinear      NEMA 11, 17 and 23 motors with a T8 or Tr6.35 lead screw for a shaft, by motor, screw and its length
 //!   nemamount       bent steel L brackets with a slotted foot, for NEMA 14, 17, 23 and 34
 //!   nemaplate       flat plates that hold a NEMA 17 or 23 motor beside a V-slot rail
 //!   nemadamper      steel and rubber vibration dampers for NEMA 17 and 23
@@ -18,6 +19,8 @@
 //! stages, shaft, mass): …/nema-17-stepper-motor-bipolar-l-48mm-w-gear-ratio-5-1-planetary-gearbox-17hs19-1684s-pg5
 //! and …/nema-23-stepper-motor-bipolar-l-56mm-w-gear-ratio-4-1-planetary-gearbox-23hs22-2804s-pg4; their front holes
 //! and pilot are the usual ones of 36 and 56 mm gearboxes.  28BYJ-48: its data sheet's drawing.
+//! Motors with a screw: the lengths of motor and screw and the leads that StepperOnline sells (17E19S1684MB4-300RS: 48 mm,
+//! lead 8 mm, 300 mm; 23E22S2004AJ-300RS: lead 2 mm; 11E18S1004FD5-150RS: lead 1.27 mm); the screws as in `leadscrews.rs`.
 //! Brackets, plates and dampers fit the motors' faces; for the rest only these were found: NEMA 34 bracket 100 × 100 mm
 //! (https://botland.store, 16953), OpenBuilds' NEMA 23 plate 96.5 × 60 × 3 mm (https://3dprintingcanada.com), NEMA 23
 //! damper 56 × 56 × 6 mm (https://robu.in).  Everything else about them is typical, and their notes say so.
@@ -230,13 +233,17 @@ fn back(d: &mut Draw, f: &Frame, l: f64, z: f64, leads: bool) {
         }
     }
 }
+/// An edge in a picture.  Pictures are filled by the even-odd rule, so a loop inside another is a hole in it; given twice it is only a line.
+fn edge(l: &Loop) -> [Vec<P>; 2] { [l.points(), l.points()] }
 /// The picture of a motor in the results: its face, from the front.
 fn front_view(f: &Frame, &(dia, _, cut): &Shaft) -> Vec<Vec<P>> {
     let hole = match f.fix { Fix::Tapped(_, d, _) | Fix::Flange(d, ..) => d / 2.0 };
     let outline = if matches!(f.fix, Fix::Tapped(..)) { f.outline(0.0) } else { f.flange() };
     let end = match cut { Cut::Flat(across, _) => d_shaft([0.0, 0.0], dia / 2.0, across - dia / 2.0, 90.0), Cut::Key(..) => circle([0.0, 0.0], dia / 2.0) };
-    let mut v = vec![outline.points(), circle([0.0, 0.0], f.pilot.0 / 2.0).points(), end.points()];
+    let mut v = vec![outline.points()];
     v.extend(f.at_holes().map(|p| circle(p, hole).points()));
+    v.extend(edge(&circle([0.0, 0.0], f.pilot.0 / 2.0)));
+    v.extend(edge(&end));
     v
 }
 
@@ -302,7 +309,16 @@ fn byj_part(args: &[&str]) -> Option<Part> {
         d.prism(id, name, Op::Add, Axis::Y, OFF - 25.0, OFF - 16.0, &[circle([(i as f64 - 2.0) * 2.2, -h + 3.2], 0.75)]);
         d.paint(id, colour);
     }
-    d.picture(vec![circle([0.0, OFF], r).points(), slot([-17.5, OFF], [17.5, OFF], 3.5).points(), rounded(-7.3, OFF - 17.0, 7.3, OFF - 13.0, 1.2).points(), circle([0.0, 0.0], 4.5).points(), pen([1.5, -2.0]).line([1.5, 2.0]).arc([0.0, 0.0], [-1.5, 2.0], true).line([-1.5, -2.0]).arc([0.0, 0.0], [1.5, -2.0], true).close().points()].into_iter().chain([-17.5, 17.5].map(|x| circle([x, OFF], 2.1).points())).collect());
+    // the picture: can, ears and wire cover in one outline
+    let (c, ear, wire) = ([0.0, OFF], (r * r - 3.5f64.powi(2)).sqrt(), (r * r - 7.3f64.powi(2)).sqrt());
+    let outline = pen([ear, OFF + 3.5]).line([17.5, OFF + 3.5]).arc([17.5, OFF], [17.5, OFF - 3.5], false).line([ear, OFF - 3.5]).arc(c, [7.3, OFF - wire], false).line([7.3, OFF - 17.0]).line([-7.3, OFF - 17.0]).line([-7.3, OFF - wire])
+        .arc(c, [-ear, OFF - 3.5], false).line([-17.5, OFF - 3.5]).arc([-17.5, OFF], [-17.5, OFF + 3.5], false).line([-ear, OFF + 3.5]).arc(c, [ear, OFF + 3.5], false).close();
+    let end = pen([1.5, -2.0]).line([1.5, 2.0]).arc([0.0, 0.0], [-1.5, 2.0], true).line([-1.5, -2.0]).arc([0.0, 0.0], [1.5, -2.0], true).close();
+    let mut v = vec![outline.points()];
+    v.extend([-17.5, 17.5].map(|x| circle([x, OFF], 2.1).points()));
+    v.extend(edge(&circle([0.0, 0.0], 4.5)));
+    v.extend(edge(&end));
+    d.picture(v);
     Some(Part {
         title: format!("28BYJ-48 stepper motor, {volts} V"),
         description: format!("28BYJ-48 geared stepper motor, {volts} V DC, 64 to 1 reduction: 28 mm can 19 mm deep, two 4.2 mm holes 35 mm apart, 5 mm shaft 10 mm long with two flats 3 mm apart, 8 mm off the can's centre, about 37 g"),
@@ -372,11 +388,86 @@ fn geared_part(args: &[&str]) -> Option<Part> {
     let at = [45.0, 135.0, 225.0, 315.0].map(|a| polar([0.0, 0.0], pcd / 2.0, a));
     d.prism("holes", "Mounting holes", Op::Cut, Axis::Z, -deep, 0.0, &at.map(|p| circle(p, dia / 2.0)));
     shaft(&mut d, &g.shaft);
-    d.picture([plate.points(), circle([0.0, 0.0], r).points(), circle([0.0, 0.0], pr).points(), circle([0.0, 0.0], g.shaft.0 / 2.0).points()].into_iter().chain(at.map(|p| circle(p, dia / 2.0).points())).collect());
+    let mut v = vec![plate.points()];
+    v.extend(at.map(|p| circle(p, dia / 2.0).points()));
+    for round in [r, pr, g.shaft.0 / 2.0] { v.extend(edge(&circle([0.0, 0.0], round))); }
+    d.picture(v);
     Some(Part {
         title: format!("NEMA {nema} planetary gear stepper motor, {ratio} to 1, {} mm motor", num(l)),
         description: format!("NEMA {nema} stepper motor {} mm long with a {ratio} to 1 planetary gearbox: gearbox {} mm round and {} mm long, {} mm in all, four {thread} holes on a {} mm circle, {} mm deep, {} mm pilot, {}, about {}", num(l), num(g.dia), num(box_long), num(box_long + l), num(pcd), num(deep), num(g.pilot.0), shaft_text(&g.shaft), mass(grams)),
         note: "Drawn by Junction. The gearbox's length, its ratio and the shaft are those of the usual PG gearboxes; the holes and the pilot of its face are the usual ones for this diameter, and the flange between gearbox and motor differs from maker to maker: check them against your motor's drawing. The mounting face is the gearbox's; the gears are not modelled.".into(),
+        draw: d,
+    })
+}
+
+// ------------------------------------------------------------------ with a lead screw for a shaft
+
+/// A motor whose shaft is a lead screw ("external linear"): the motors, the screws and the usual lengths of screw it is sold with.
+struct Linear { nema: &'static str, motors: &'static [f64], screws: &'static [&'static str], lengths: &'static [f64] }
+static LINEARS: &[Linear] = &[
+    Linear { nema: "17", motors: &[48.0, 34.0, 40.0], screws: &["T8x8", "T8x2", "T8x4", "Tr6.35x1.27"], lengths: &[300.0, 100.0, 150.0, 200.0, 250.0, 350.0, 400.0, 500.0] },
+    Linear { nema: "23", motors: &[56.0, 76.0, 45.0, 66.0], screws: &["T8x8", "T8x2", "T8x4", "Tr6.35x1.27"], lengths: &[300.0, 100.0, 150.0, 200.0, 250.0, 400.0, 500.0] },
+    Linear { nema: "11", motors: &[45.0, 32.0, 51.0], screws: &["Tr6.35x1.27"], lengths: &[100.0, 150.0, 200.0, 250.0, 300.0] },
+];
+/// A screw's name, diameter, lead, pitch.
+static SCREWS: &[(&str, f64, f64, f64)] = &[("T8x8", 8.0, 8.0, 2.0), ("T8x2", 8.0, 2.0, 2.0), ("T8x4", 8.0, 4.0, 2.0), ("Tr6.35x1.27", 6.35, 1.27, 1.27)];
+const SHORTEST: f64 = 50.0;
+const LONGEST: f64 = 1000.0;
+/// How many rings the thread may be shown with: four faces each.
+const RINGS: f64 = 80.0;
+
+/// Half the profile of the screw, from the face of the motor to `long`, and the volume that makes.  Its thread is shown
+/// as rings half a pitch deep, at its pitch or, on a longer screw, as far apart as the most of them takes.  (Mere lines
+/// round it would not last: the kernel joins them when the screw is added to the motor.)
+fn lead_screw(boss: f64, dia: f64, pitch: f64, long: f64) -> (Vec<P>, f64) {
+    let (r, root, c) = (dia / 2.0, (dia - pitch) / 2.0, pitch * 0.5);
+    let start = boss + 2.0;   // the journal shows a little before the thread begins
+    let free = long - start - c - pitch * 0.4;
+    let gap = pitch.max(free / RINGS);
+    let n = (free / gap + 1e-6).floor() as usize;
+    let first = start + (long - start - c - n as f64 * gap) / 2.0;
+    let mut o: Vec<P> = vec![[0.0, -0.2], [root - 0.1, -0.2], [root - 0.1, start], [r, start]];
+    for i in 0..n {
+        let (mid, half) = (first + (i as f64 + 0.5) * gap, gap * 0.275);
+        o.extend([[r, mid - half], [root, mid - half], [root, mid + half], [r, mid + half]]);
+    }
+    o.extend([[r, long - c], [r - c, long], [0.0, long]]);
+    (o, std::f64::consts::PI * long * (r * r - 0.55 * (r * r - root * root)))
+}
+
+/// `17:48:T8x8:300`: the frame, the motor's length, the screw, and how far it stands out from the mounting face.
+fn linear_part(args: &[&str]) -> Option<Part> {
+    let [nema, l, screw, long] = args else { return None };
+    let g = LINEARS.iter().find(|g| g.nema == *nema)?;
+    let f = frame(nema)?;
+    let l = value(l, f.range.0, f.range.1)?;
+    let &(screw, dia, lead, pitch) = g.screws.iter().find(|s| *s == screw).and_then(|s| SCREWS.iter().find(|x| x.0 == *s))?;
+    let long = value(long, SHORTEST, LONGEST)?;
+    let body = slabs(f, l, 0.0);
+    // the thread takes away what lies outside its pitch diameter
+    let grams = f.grams(l) + 7.85e-3 * std::f64::consts::PI / 4.0 * (dia - pitch / 2.0).powi(2) * long;
+    let (thread, solid) = lead_screw(f.pilot.1, dia, pitch, long);
+    let solid = solid + volume(&body) + area(&circle([0.0, 0.0], f.pilot.0 / 2.0)) * f.pilot.1;
+    let mut d = Draw::mixed("Linear stepper motor", grams / solid * 1000.0, CAP);
+    d.colour(CAP);
+    stack(&mut d, &body, true);
+    face(&mut d, f, dia - pitch);
+    back(&mut d, f, l, -l, true);
+    // last, so that only one step has all its faces to look at
+    d.turn("screw", "Lead screw", Op::Add, Axis::Z, [0.0; 3], &thread);
+    d.paint("screw", "#b4b8bd");
+    // the picture: the motor from the side with a piece of its screw, the threads climbing
+    let (h, (front, rear), r) = (f.half(), f.caps_at(l), dia / 2.0 * 1.25);
+    let up = f.side * 1.5;
+    let mut v = vec![rect(-h, -front, h, 0.0), rect(-h + 0.6, rear - l, h - 0.6, -front), rect(-h, -l, h, rear - l), rect(-f.pilot.0 / 2.0, 0.0, f.pilot.0 / 2.0, f.pilot.1), rect(-r, f.pilot.1, r, up)];
+    let step = f.side / 9.0;
+    v.extend((1..((up - f.pilot.1) / step - 0.5) as usize).map(|i| { let z = f.pilot.1 + i as f64 * step; poly(&[[-r, z - step * 0.3], [r, z], [r, z + step * 0.4], [-r, z + step * 0.1]]) }));
+    d.picture(v.iter().map(|l| l.points()).collect());
+    let starts = match (lead / pitch).round() as u32 { 1 => "single start".to_string(), n => format!("{n} starts") };
+    Some(Part {
+        title: format!("NEMA {nema} linear stepper motor, {} mm, {screw} screw {} mm", num(l), num(long)),
+        description: format!("NEMA {nema} external linear stepper motor {} mm long with a {screw} lead screw for a shaft: {} mm screw, {} mm lead ({starts}), {} mm from the mounting face to its end; {} mm square, {}, {} mm pilot, about {}", num(l), num(dia), num(lead), num(long), num(f.side), fixing(f), num(f.pilot.0), mass(grams)),
+        note: "Drawn by Junction. The face is that of NEMA ICS 16. The screw's length is counted from the mounting face; its end is drawn plain, and some makers turn it down for a bearing. The thread is shown as rings, not cut, and the nut is left out: place one on the screw and give it its travel there. The body can be 1 or 2 mm longer, and the end caps, the holes' depth and the place of the leads are typical: check them against your motor's datasheet.".into(),
         draw: d,
     })
 }
@@ -516,7 +607,10 @@ fn damper_part(args: &[&str]) -> Option<Part> {
     d.paint("inside", "#1f2023");
     d.prism("clearance", "Motor's screw holes", Op::Cut, Axis::Z, 0.0, low, &[[h, h], [-h, -h]].map(|p| circle(p, m.hole / 2.0)));
     d.prism("tapped", "Frame's tapped holes", Op::Cut, Axis::Z, high, m.high, &[[-h, h], [h, -h]].map(|p| circle(p, m.thread.1 / 2.0)));
-    d.picture(vec![lower.points(), upper.points(), circle([0.0, 0.0], m.bore / 2.0).points(), circle([h, h], m.hole / 2.0).points(), circle([-h, -h], m.hole / 2.0).points(), circle([-h, h], m.thread.1 / 2.0).points(), circle([h, -h], m.thread.1 / 2.0).points()]);
+    let mut v = vec![rounded(-a, -a, a, a, 3.5).points(), circle([0.0, 0.0], m.bore / 2.0).points()];
+    for (x, y, dia) in [(h, h, m.hole), (-h, -h, m.hole), (-h, h, m.thread.1), (h, -h, m.thread.1)] { v.push(circle([x, y], dia / 2.0).points()); }
+    v.extend(edge(&upper));
+    d.picture(v);
     Some(Part {
         title: format!("NEMA {nema} stepper motor vibration damper"),
         description: format!("Steel and rubber vibration damper for a NEMA {nema} stepper motor: {0} × {0} × {1} mm, {2} mm pilot hole, two {3} mm holes for the motor's screws and two {4} holes for the frame's, {5} mm apart", num(f.side), num(m.high), num(m.bore), num(m.hole), m.thread.0, num(f.holes)),
@@ -696,6 +790,59 @@ fn geared_find(q: &Query) -> Vec<Found> {
     out
 }
 
+/// Words that make a stepper with a screw something else: other kinds of it, and what runs on or beside one.
+const NOT_LINEAR: &[&str] = &["captive", "non captive", "noncaptive", "rail", "bearing", "guide", "slide", "stage", "module", "ball screw", "ballscrew", "coupler", "coupling", "bracket", "mount", "mounting", "plate", "damper", "driver", "servo", "dc", "pulley", "gearbox", "planetary", "geared"];
+
+/// The screws of a list that a query names: by the designation ("T8x8", "tr8x8", "Tr6.35x1.27"), by the diameter alone or by the lead ("lead 2mm").
+fn screws_asked(q: &Query, screws: &[&'static str]) -> Vec<&'static str> {
+    let w = &q.words;
+    let plain = |i: usize| w.get(i).and_then(|n| n.parse::<f64>().ok());
+    let head = (0..w.len()).find_map(|i| w[i].strip_prefix("tr").or_else(|| w[i].strip_prefix('t')).and_then(|n| n.parse::<f64>().ok()).map(|d| (i, d)));
+    let said = |i: usize| w[i] == "lead" && !w.get(i + 1).is_some_and(|n| n.starts_with("screw") || matches!(n.as_str(), "rod" | "length" | "wire"));
+    let lead = head.filter(|h| w.get(h.0 + 1).is_some_and(|x| x == "x")).and_then(|h| plain(h.0 + 2)).filter(|v| *v < 20.0)
+        .or_else(|| (0..w.len()).filter(|i| said(*i)).find_map(|i| plain(i + 1).or_else(|| i.checked_sub(1).and_then(plain))));
+    SCREWS.iter().filter(|s| screws.contains(&s.0) && head.is_none_or(|h| (h.1 - s.1).abs() < 0.4) && lead.is_none_or(|l| (l - s.2).abs() < 0.02)).map(|s| s.0).collect()
+}
+/// StepperOnline's numbers for them: 17E19S1684MB4-300RS is NEMA 17, 1.9 inches of motor, MB a lead of 8 mm, 300 mm of screw.
+fn linear_model(w: &str) -> Option<(&'static Linear, f64, Option<&'static str>, f64)> {
+    let g = LINEARS.iter().find(|g| w.starts_with(g.nema))?;
+    let r = w[2..].strip_prefix('e').or_else(|| w[2..].strip_prefix("ls"))?;
+    let l = [("17", "13", 34.0), ("17", "16", 40.0), ("17", "19", 48.0), ("23", "18", 45.0), ("23", "22", 56.0), ("23", "26", 66.0), ("23", "30", 76.0), ("11", "13", 32.0), ("11", "18", 45.0), ("11", "20", 51.0)].iter().find(|x| x.0 == g.nema && r.starts_with(x.1))?.2;
+    let long = w.rsplit('-').next()?.trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<f64>().ok().filter(|v| (SHORTEST..=LONGEST).contains(v))?;
+    let screw = if g.screws.len() == 1 { Some(g.screws[0]) } else { [("mb", "T8x8"), ("aj", "T8x2")].iter().find(|c| r.contains(c.0)).map(|c| c.1) };
+    Some((g, l, screw, long))
+}
+fn linear_find(q: &Query) -> Vec<Found> {
+    if let Some((g, l, screw, long)) = q.words.iter().find_map(|w| linear_model(w)) {
+        return g.screws.iter().filter(|s| screw.is_none_or(|x| x == **s)).map(|s| found(if screw.is_some() { EXACT } else { SIZED }, &[g.nema, &num(l), s, &num(long)])).collect();
+    }
+    if !q.any(LINEAR) || q.any(NOT_LINEAR) { return Vec::new(); }
+    let (f, left) = asked(q);
+    if f.is_none() && (q.after("nema").is_some() || !q.any(STEPPER)) { return Vec::new(); }
+    let mut out = Vec::new();
+    for g in LINEARS.iter().filter(|g| f.is_none_or(|f| f.nema == g.nema)) {
+        let range = frame(g.nema).map(|f| f.range).unwrap_or((20.0, 80.0));
+        // of two lengths the first is the motor's; one alone is the screw's unless it is that of a motor
+        let mut rest: Vec<f64> = left.iter().copied().filter(|v| *v >= 20.0).collect();
+        let usual = |v: &f64| g.motors.iter().any(|m| (m - v).abs() <= 1.1);
+        let motor = if rest.len() > 1 { rest.iter().position(|v| *v >= range.0 && *v <= range.1) } else { rest.iter().position(usual) }.map(|i| rest.remove(i));
+        let long = rest.into_iter().find(|v| (SHORTEST..=LONGEST).contains(v));
+        let screws = screws_asked(q, g.screws);
+        let Some(&screw) = screws.first() else { continue };
+        let every = f.is_some() && motor.is_some() && long.is_some() && screws.len() == 1;
+        let score = if every { EXACT } else if f.is_some() { SIZED } else { NAMED };
+        let (m, s) = (motor.unwrap_or(g.motors[0]), long.unwrap_or(g.lengths[0]));
+        let mut add = |m: f64, screw: &str, s: f64| out.push(found(if (Some(m), Some(s)) == (motor, long) || !every { score } else { SIZED }, &[g.nema, &num(m), screw, &num(s)]));
+        add(m, screw, s);
+        // the size asked for in the other screws, in the usual lengths, on the other motors
+        for x in &screws[1..] { add(m, x, s); }
+        if long.is_none() { for x in &g.lengths[1..] { add(m, screw, *x); } }
+        if motor.is_none() { for x in &g.motors[1..] { add(*x, screw, s); } }
+    }
+    out.truncate(12);
+    out
+}
+
 /// What a motor is held by.
 const MOUNT: &[&str] = &["mount", "mounting", "bracket", "holder", "halterung", "motorhalterung"];
 const PLATE: &[&str] = &["plate", "motorplate"];
@@ -768,6 +915,21 @@ pub static FAMILIES: &[Family] = &[
         find: geared_find, part: geared_part, samples: &[&["17", "5.18", "48"], &["17", "50.9", "34"], &["23", "15.3", "56"]],
     },
     Family {
+        key: "nemalinear", name: "Linear steppers with a lead screw", group: "Motors and actuators", kind: "Stepper motors", standard: "NEMA ICS 16",
+        words: "nema 11 17 23 nema11 nema17 nema23 external linear stepper motor lead screw leadscrew integrated threaded shaft actuator t8 tr8x8 tr8x2 tr8x4 tr6.35x1.27 acme trapezoidal z axis 17e19s1684mb4-300rs",
+        options: |so_far| {
+            let g = so_far.first().and_then(|n| LINEARS.iter().find(|g| g.nema == *n)).unwrap_or(&LINEARS[0]);
+            let range = frame(g.nema).map(|f| f.range).unwrap_or((20.0, 80.0));
+            vec![
+                sizes(&["17", "23", "11"]),
+                Opt::nums("Motor length", g.motors, "mm").free(range.0, range.1, "mm"),
+                Opt::of("Screw", g.screws),
+                Opt::nums("Screw length", g.lengths, "mm").free(SHORTEST, LONGEST, "mm"),
+            ]
+        },
+        find: linear_find, part: linear_part, samples: &[&["11", "32", "Tr6.35x1.27", "100"], &["17", "48", "T8x8", "300"], &["23", "56", "T8x2", "400"]],
+    },
+    Family {
         key: "nemamount", name: "Stepper motor L brackets", group: "Motors and actuators", kind: "Motor mounts", standard: "",
         words: "nema 14 17 23 34 nema14 nema17 nema23 nema34 stepper motor mount mounting bracket l bracket angle bent steel holder slotted foot 35 42 57 86",
         options: |_| vec![sizes(&["17", "23", "34", "14"])],
@@ -830,8 +992,18 @@ mod tests {
     }
 
     #[test]
+    fn linear_steppers_are_found() {
+        for (q, id) in [
+            ("NEMA 17 linear stepper", "nemalinear:17:48:T8x8:300"), ("linear stepper motor", "nemalinear:17:48:T8x8:300"), ("stepper motor with lead screw", "nemalinear:17:48:T8x8:300"), ("NEMA 17 stepper motor with T8 lead screw 300mm and brass nut", "nemalinear:17:48:T8x8:300"), ("nema17 linear actuator 200mm", "nemalinear:17:48:T8x8:200"),
+            ("NEMA 23 external linear stepper 76mm 400mm", "nemalinear:23:76:T8x8:400"), ("nema 11 linear stepper 150mm", "nemalinear:11:45:Tr6.35x1.27:150"), ("NEMA 17 lead screw stepper T8x2 250mm", "nemalinear:17:48:T8x2:250"), ("nema 17 linear stepper tr8x4 34mm 150mm", "nemalinear:17:34:T8x4:150"),
+            ("nema 17 external linear tr6.35x1.27", "nemalinear:17:48:Tr6.35x1.27:300"), ("nema 17 linear stepper lead 2mm", "nemalinear:17:48:T8x2:300"), ("17E19S1684MB4-300RS", "nemalinear:17:48:T8x8:300"), ("11E18S1004FD5-150RS", "nemalinear:11:45:Tr6.35x1.27:150"), ("42 linear stepper 40mm", "nemalinear:17:40:T8x8:300"),
+        ] { assert_eq!(first(q), id, "{q}: {:?}", ids(q)); }
+        for q in ["NEMA 17 non-captive linear stepper", "linear rail", "linear bearing", "linear actuator", "T8 lead screw", "lead screw 300mm", "nema 17 coupler 5mm to 8mm lead screw", "NEMA 17", "stepper motor", "nema 34 linear stepper", "nema 17 linear rail"] { assert!(ids(q).iter().all(|i| !i.starts_with("nemalinear")), "{q}: {:?}", ids(q)); }
+    }
+
+    #[test]
     fn a_stepper_has_one_id() {
         for id in ["nema:17:48", "nema:17:33.5", "nema:23:56:8", "nema:34:98:12.7"] { assert!(item(id).is_some(), "{id}"); }
-        for id in ["nema:17", "nema:17:48:5", "nema:23:56", "nema:23:56:10", "nema:17:500", "nema:17:48.0", "nema:9:40", "nema:34:80:8"] { assert!(item(id).is_none(), "{id}"); }
+        for id in ["nema:17", "nema:17:48:5", "nema:23:56", "nema:23:56:10", "nema:17:500", "nema:17:48.0", "nema:9:40", "nema:34:80:8", "nemalinear:17:48:T8x8", "nemalinear:11:45:T8x8:100", "nemalinear:17:48:t8x8:300", "nemalinear:17:48:T8x8:3000"] { assert!(item(id).is_none(), "{id}"); }
     }
 }
