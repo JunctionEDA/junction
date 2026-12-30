@@ -8,7 +8,7 @@
 // It talks to nothing but the kernel, so it runs the same in the worker (worker.ts) and in a node test.
 import { stableJson } from "../../../shared/itemdoc/itemdoc";
 import type { FeatureDefinition } from "../core/feature";
-import { DEFAULT_PLANES, toWorld, type Frame, type GeomRef, type PlaneRef } from "../core/geometry";
+import { DEFAULT_PLANES, toWorld, turnFrame, type Frame, type GeomRef, type PlaneRef } from "../core/geometry";
 import { curvePolylines, pointOf } from "../sketch/format";
 import { ShapeIndex, type Kernel } from "./occ";
 import type { BodyResult, DatumView, FeatureInput, FeatureReport, RegenResult, SketchView } from "./protocol";
@@ -264,21 +264,29 @@ export function resolveRef(state: ModelState, ref: GeomRef): Resolved {
 }
 
 export function frameOf(k: Kernel, state: ModelState, plane: PlaneRef, resolver: Resolver = resolveRef): Frame {
-  if (!plane || plane.kind === "plane") {
-    const p = DEFAULT_PLANES[(plane && plane.plane) || "top"];
-    if (!p) throw new FeatureError("The sketch plane is not one of Top, Front or Right.");
-    return p.frame;
-  }
-  if (plane.kind === "datum") {
-    const d = state.datums && state.datums[plane.feature];
-    if (!d || d.kind !== "plane" || !d.frame) throw new FeatureError("The reference plane this sketch is on is missing, suppressed or failed.");
-    return d.frame;
-  }
-  const r = resolver(state, plane.ref);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const frame = r.kind === "face" ? k.faceFrame(r.shape as any) : null;
-  if (!frame) throw new FeatureError("A sketch needs a flat face. Pick a planar face or one of the default planes.");
-  return frame;
+  const frame = ((): Frame => {
+    if (!plane || plane.kind === "plane") {
+      const p = DEFAULT_PLANES[(plane && plane.plane) || "top"];
+      if (!p) throw new FeatureError("The sketch plane is not one of Top, Front or Right.");
+      return p.frame;
+    }
+    if (plane.kind === "datum") {
+      const d = state.datums && state.datums[plane.feature];
+      if (!d || d.kind !== "plane" || !d.frame) throw new FeatureError("The reference plane this sketch is on is missing, suppressed or failed.");
+      return d.frame;
+    }
+    const r = resolver(state, plane.ref);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const f = r.kind === "face" ? k.faceFrame(r.shape as any) : null;
+    if (!f) throw new FeatureError("A sketch needs a flat face. Pick a planar face or one of the default planes.");
+    return f;
+  })();
+  // the OPT-IN turn of the frame (x_axis, flip_y on the plane reference, core/geometry.ts turnFrame); a plane
+  // reference without one gets the very frame resolved above, so nothing stored before these keys existed moves
+  if (!plane || (plane.x_axis === undefined && plane.flip_y !== true)) return frame;
+  const turned = turnFrame(frame, plane);
+  if (typeof turned === "string") throw new FeatureError(`The sketch plane's ${turned}.`);
+  return turned;
 }
 
 /** A sketch as the page draws it. */

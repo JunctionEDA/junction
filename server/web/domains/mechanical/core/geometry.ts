@@ -24,6 +24,45 @@ export const toWorld = (f: Frame, p: Vec2): Vec3 => [
 ];
 export const toPlane = (f: Frame, p: Vec3): Vec2 => { const d = sub(p, f.origin); return [dot(d, f.x), dot(d, f.y)]; };
 
+/** The world directions a sketch's +x may be asked to follow: the optional `x_axis` of a PlaneRef. */
+export const WORLD_AXES: { [axis: string]: Vec3 } = {
+  "+X": [1, 0, 0], "-X": [-1, 0, 0], "+Y": [0, 1, 0], "-Y": [0, -1, 0], "+Z": [0, 0, 1], "-Z": [0, 0, -1],
+};
+
+/**
+ * An OPT-IN turn of a sketch plane's frame, carried on the PlaneRef (`{ kind: "face", ref, x_axis: "+X" }`).
+ * A plane reference without these keys resolves exactly as it always has, so no stored document moves or flips.
+ */
+export type FrameTurn = { x_axis?: "+X" | "-X" | "+Y" | "-Y" | "+Z" | "-Z"; flip_y?: boolean };
+
+/**
+ * The frame turned as a plane reference asks; the frame itself, untouched, when it asks nothing.
+ *  - `x_axis`: the sketch's +x follows this world direction as closely as possible (the direction projected
+ *    into the plane); y is remade as normal × x.  One parallel to the plane's normal is refused: the string
+ *    returned says so.
+ *  - `flip_y`: the frame is then turned half a turn about its x axis, so +y runs the other way.  The normal
+ *    reverses with it, because a frame is always right-handed (normal = x × y): y cannot flip alone.
+ */
+export function turnFrame(frame: Frame, turn: FrameTurn): Frame | string {
+  let f = frame;
+  if (turn.x_axis !== undefined) {
+    const w = WORLD_AXES[turn.x_axis];
+    if (!w) return `x_axis must be one of ${Object.keys(WORLD_AXES).map((a) => `"${a}"`).join(", ")} (the world direction the sketch's +x follows)`;
+    const p = sub(w, scale(f.normal, dot(w, f.normal)));
+    if (length(p) < 1e-6) {
+      const r = (v: number): number => { const x = Math.round(v * 1e4) / 1e4; return Object.is(x, -0) ? 0 : x; };
+      return `x_axis "${turn.x_axis}" is parallel to the sketch plane's normal [${f.normal.map(r).join(", ")}]: give a direction that lies along the plane`;
+    }
+    const x = normalize(p);
+    f = { ...f, x, y: cross(f.normal, x) };
+  }
+  if (turn.flip_y === true) {
+    const neg = (v: Vec3): Vec3 => [v[0] === 0 ? 0 : -v[0], v[1] === 0 ? 0 : -v[1], v[2] === 0 ? 0 : -v[2]];
+    f = { ...f, y: neg(f.y), normal: neg(f.normal) };
+  }
+  return f;
+}
+
 /** The three planes every part studio starts with.  The ids are stored in documents: never rename one. */
 export type DefaultPlaneId = "top" | "front" | "right";
 export const DEFAULT_PLANES: Record<DefaultPlaneId, { title: string; frame: Frame }> = {
@@ -42,8 +81,29 @@ export type GeomKind = "face" | "edge" | "vertex";
  */
 export interface GeomRef extends JsonObject { kind: GeomKind; body: string; name: string }
 
-/** Where a sketch lies: a default plane, a planar face of a body, or a reference plane (a `plane` feature). */
-export type PlaneRef = { kind: "plane"; plane: DefaultPlaneId } | { kind: "face"; ref: GeomRef } | { kind: "datum"; feature: string };
+/**
+ * Where a sketch lies: a default plane, a planar face of a body, or a reference plane (a `plane` feature).
+ * Either may carry a FrameTurn (`x_axis`, `flip_y`), which turns the resolved frame; without one the frame is
+ * exactly the plane's own.
+ */
+export type PlaneRef = ({ kind: "plane"; plane: DefaultPlaneId } | { kind: "face"; ref: GeomRef } | { kind: "datum"; feature: string }) & FrameTurn;
+
+/** `frame` turned as a plane reference asks, or null where it cannot be (building the sketch says why). */
+export function turnedFrame(frame: Frame | null | undefined, plane: FrameTurn): Frame | null {
+  const f = frame ? turnFrame(frame, plane) : null;
+  return typeof f === "string" ? null : f;
+}
+
+/**
+ * The reference for a sketch that is moved from the plane `was` to the plane `to`, which faces `normal`: the
+ * turn it carried goes with it, so picking another plane does not undo it.  An x_axis along the new normal
+ * cannot be followed there and is left out.
+ */
+export function movedPlane(to: PlaneRef, was: PlaneRef | null | undefined, normal: Vec3 | null): PlaneRef {
+  const w = was && was.x_axis !== undefined ? WORLD_AXES[was.x_axis] : undefined;
+  const along = !!w && !!normal && length(sub(w, scale(normal, dot(w, normal)))) < 1e-3;
+  return { ...to, ...(w && !along ? { x_axis: was!.x_axis } : {}), ...(was && was.flip_y === true ? { flip_y: true } : {}) };
+}
 
 export function isGeomRef(v: unknown): v is GeomRef {
   const r = v as GeomRef | null;

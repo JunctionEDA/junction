@@ -5,7 +5,7 @@ section: mech
 order: 4
 new: true
 where: In a part studio, open a sketch
-keywords: [sketch, use edge, project, projection, intersection, silhouette, pierce, chamfer, slot, pattern, linear pattern, circular pattern, arc length, dimension, quadrant, constraint]
+keywords: [sketch, axes, direction, face, mirrored, use edge, project, projection, intersection, silhouette, pierce, chamfer, slot, pattern, linear pattern, circular pattern, arc length, dimension, quadrant, constraint]
 ---
 ## Geometry that follows the model
 
@@ -33,6 +33,14 @@ A sketch can only use geometry from features above it in the feature list.
 | **Quadrant** | Click a point and a circle or arc: the point goes to the nearest quadrant, level with the centre or straight above or below it. |
 
 Patterns stay patterns: the copies follow the original, so a change to the original reaches every copy. Changing the number of copies or the spacing after the pattern is made is available through the assistant for now, not yet on screen.
+
+## Which way a sketch on a face runs
+
+A sketch on a face follows the face, not the model: its origin is the point of the face's plane nearest the model's origin, and on the underside of a box, for example, Y runs the other way.
+
+The assistant now reads those directions with every sketch it makes, so what it draws lands where you asked. It can also turn a new sketch's axes: ask for a sketch whose X runs along the model's X, or for one that is turned over. A sketch turned like that stays turned when you edit it or pick another plane for it.
+
+Sketches you already have stay exactly where they are.
 
 ## More dimensions
 

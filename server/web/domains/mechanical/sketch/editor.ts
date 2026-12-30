@@ -11,7 +11,7 @@
 // The part studio (ui/studio.ts) knows none of this.  It says which sketch is open and which tool id is in
 // hand; the editor follows by subscribing, and reaches the document only through `studio.commit`.
 import { commandForEvent } from "../ui/keymap-store";
-import { DEFAULT_PLANES, type Frame, type PlaneRef, type Vec2 } from "../core/geometry";
+import { DEFAULT_PLANES, turnedFrame, type Frame, type PlaneRef, type Vec2 } from "../core/geometry";
 import { getPrefs, subscribePrefs } from "../ui/prefs";
 import type { PartStudio } from "../ui/studio";
 import { dimensionText, drawDimension, lenNum, angNum, setSketchUnits, sketchUnits, typedFactor } from "./dims";
@@ -134,7 +134,7 @@ export class SketchEditor {
     const id = this.state.featureId; if (!id) return null;
     const f = this.studio.getState().features.find((x) => x.id === id);
     const plane = f && (f.params.plane as unknown as PlaneRef | undefined);
-    return this.studio.view.sketchFrame(id) || (plane && plane.kind === "plane" && DEFAULT_PLANES[plane.plane] ? DEFAULT_PLANES[plane.plane].frame : null);
+    return this.studio.view.sketchFrame(id) || (plane && plane.kind === "plane" ? turnedFrame(DEFAULT_PLANES[plane.plane]?.frame, plane) : null);
   }
   /** millimetres per pixel */
   get px(): number { return this.studio.viewport.pixelSize(); }

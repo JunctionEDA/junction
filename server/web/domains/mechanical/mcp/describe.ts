@@ -168,6 +168,27 @@ export function datumJson(d: DatumView & { measure?: { name: string; value: numb
   return out;
 }
 
+/** A sketch frame's axes in world coordinates, compactly: unit vectors and origin to 3 decimals. */
+export function frameAxes(f: { origin: Vec3; x: Vec3; y: Vec3; normal: Vec3 }): JsonObject {
+  const r3 = (v: number): number => { const x = Math.round(v * 1000) / 1000; return Object.is(x, -0) ? 0 : x; };
+  const v3 = (a: Vec3): number[] => [r3(a[0]), r3(a[1]), r3(a[2])];
+  return { origin: v3(f.origin), x: v3(f.x), y: v3(f.y), normal: v3(f.normal) };
+}
+
+/**
+ * The axes of every sketch an edit added or changed (`touched`), by the sketch's name, from the model as built:
+ * what cad_edit_features reports under sketches.<name>.axes, so nobody has to guess which way a face sketch runs.
+ */
+export function sketchAxes(features: readonly { id: string; name: string; featureType: string }[], touched: readonly string[], built: readonly { featureId: string; frame: { origin: Vec3; x: Vec3; y: Vec3; normal: Vec3 } }[]): { [name: string]: JsonObject } {
+  const out: { [name: string]: JsonObject } = {};
+  for (const f of features) {
+    if (f.featureType !== "sketch" || !touched.includes(f.id)) continue;
+    const sk = built.find((x) => x.featureId === f.id);
+    if (sk) out[f.name] = frameAxes(sk.frame);
+  }
+  return out;
+}
+
 /** A sketch as built: where its plane is in the model, and every curve's ends and length there. */
 export function sketchPlacement(v: SketchView, limit = 60): JsonObject {
   const curves = v.curves.slice(0, limit).map((c): JsonObject => { const p = polylineJson(c.points, 2); return { entity: c.entity, ...(c.construction ? { construction: true } : {}), length: p.length as number, start: p.start as number[], end: p.end as number[], ...(p.closed ? { closed: true } : {}) }; });

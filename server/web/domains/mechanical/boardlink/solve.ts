@@ -3,7 +3,7 @@
 //
 // Every length that leaves here is in the board's units (whole nanometres, Y down) and went through
 // transform.ts.  A drive that cannot be solved keeps the geometry it had and gets a line in `errors`.
-import { DEFAULT_PLANES, toWorld, type Frame, type GeomRef, type PlaneRef, type Vec3 } from "../core/geometry";
+import { DEFAULT_PLANES, toWorld, turnedFrame, type Frame, type GeomRef, type PlaneRef, type Vec3 } from "../core/geometry";
 import type { ServiceContext } from "../kernel/service";
 import type { Body, Shape } from "../kernel/types";
 import { pointOf } from "../sketch/format";
@@ -26,6 +26,13 @@ function findFace(ctx: ServiceContext, ref: GeomRef): { body: Body; shape: Shape
 }
 
 function planeFrame(ctx: ServiceContext, plane: PlaneRef): Frame {
+  // turned as the reference asks (x_axis, flip_y), as the feature that shows the board has it
+  const turned = turnedFrame(ownFrame(ctx, plane), plane);
+  if (!turned) throw lost("The board's x_axis runs along the normal of the plane it lies on.");
+  return turned;
+}
+
+function ownFrame(ctx: ServiceContext, plane: PlaneRef): Frame {
   if (plane.kind === "plane") { const p = DEFAULT_PLANES[plane.plane]; if (!p) throw lost("The board's plane is not a plane of this part studio."); return p.frame; }
   if (plane.kind === "datum") {   // a reference plane feature
     const d = ctx.state.datums && ctx.state.datums[plane.feature];

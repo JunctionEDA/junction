@@ -52,7 +52,7 @@ import { loadSolver } from "../sketch/solver/load";
 import type { SketchSolver } from "../sketch/solver/solve";
 import { catalogText, featureCatalog } from "./catalog";
 import { MoveError, planBoardMove, type StandingBoard, type Target } from "./board-move";
-import { bodyChanges, bodyStamp, datumJson, describeFeature, describePart, minThickness, placedBox, sketchPlacement } from "./describe";
+import { bodyChanges, bodyStamp, datumJson, describeFeature, describePart, minThickness, placedBox, sketchAxes, sketchPlacement } from "./describe";
 import { ANALYSIS_CHECKS, analysisChecks } from "./analysis-checks";
 import { SIMULATION_CHECKS, simulationChecks } from "./simulation-check";
 import { mechanicalOf, studiesOf, type Mechanical } from "../simulation/study";
@@ -1059,6 +1059,15 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
     if (Object.keys(plan.sketches).length) r.sketches = plan.sketches;
     return r;
   };
+  // every sketch this call adds or sets reports its axes in world coordinates (sketches.<name>.axes), read from
+  // the model as built, so which way a face sketch runs is never a guess (reference.ts, topic "sketch")
+  const addAxes = async (d: ItemDoc): Promise<void> => {
+    try {
+      const built = await s.regen(d);
+      const bag = plan.sketches as { [name: string]: JsonObject };
+      for (const [name, axes] of Object.entries(sketchAxes(featuresOf(d), plan.touched, built.result.sketches))) bag[name] = { ...(bag[name] || {}), axes };
+    } catch (e) { /* a model that cannot be rebuilt in this call reports no axes */ }
+  };
   const sayNew = (r: any): string[] => (r.features || []).filter((f: any) => f.status === "error" && !failedBefore.has(f.id)).map((f: any) => `${f.name}: ${f.message || "failed"} Hint: ${hintFor(f.message || "", f.type)}`);
   try {
     const live = await s.regen(doc).catch((e) => { if (e instanceof McpToolError && !(e instanceof RebuildPending)) return null; throw e; });
@@ -1075,6 +1084,7 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
       const newly = sayNew(would);
       if (a.atomic === true && newly.length) throw new McpToolError(`Nothing was changed (atomic): the edits are valid but ${newly.length === 1 ? "a feature" : `${newly.length} features`} would fail to build. ${newly.join("; ")}`);
       if (dry) {
+        await addAxes(plan.after);
         // a feature that would newly fail is said once, under would_fail, not again under problems
         const shaped = shape(would);
         if (newly.length && Array.isArray(shaped.problems)) {
@@ -1126,6 +1136,7 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
     }
     if (got.lost.length) done.push(...got.lost.slice(0, 6));
     const after = await report(s, await s.doc(), { compact: true, brief: true, before });
+    await addAxes(await s.doc());
     const reply: McpReply = { result: { document: s.entry.path, applied: done, ...shape(after) } };
     reply.record = recordOf();
     return reply;

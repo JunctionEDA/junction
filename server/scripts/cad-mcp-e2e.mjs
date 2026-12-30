@@ -161,7 +161,7 @@ try {
   const lugArea = Math.PI * 16 + 5 * 6 - (Math.PI * 16) * (0.25) - 0;   // the circle and the web, less their overlap (a quarter of the circle lies in the web)
   const boxExpect = 80 * 50 * 30 - 75 * 45 * 27.5 - 2 * Math.PI * 1.7 * 1.7 * 2.5 + 2 * 20 * (lugArea - Math.PI * 2.25);
   check('one body, named Box, of the volume the numbers give (within 1.5 %)', !!boxBody && box.data.bodies.length === 1 && boxBody.name === 'Box' && Math.abs(boxBody.volume_mm3 - boxExpect) / boxExpect < 0.015, boxBody && `${boxBody.volume_mm3} vs ${boxExpect.toFixed(1)}`);
-  check('the outline sketch is fully defined, and the answer is small', box.data.sketches.Outline.fully_defined === true && box.data.sketches.Outline.freedoms === 0 && box.chars < 3500, `${box.chars} characters`);
+  check('the outline sketch is fully defined, and the answer is small (each of the five sketches says its axes)', box.data.sketches.Outline.fully_defined === true && box.data.sketches.Outline.freedoms === 0 && box.chars < 4000, `${box.chars} characters`);
   check('the expression is kept and the variable listed', box.data.variables[0].name === 'wall' && box.data.variables[0].used_by === 2, JSON.stringify(box.data.variables));
 
   const described = await tool('cad_describe', { project, document: 'Box' });

@@ -4,7 +4,7 @@
 // A sketch tool is not a constraint solver.  It writes solved coordinates into the sketch (sketch/format.ts);
 // snapping to existing points and to round numbers is what keeps outlines closed until a solver exists.
 import type { ItemChange, JsonObject } from "../../../shared/itemdoc/itemdoc";
-import { DEFAULT_PLANES, toWorld, type Frame, type PlaneRef, type Vec2, type Vec3 } from "../core/geometry";
+import { DEFAULT_PLANES, toWorld, turnedFrame, type Frame, type PlaneRef, type Vec2, type Vec3 } from "../core/geometry";
 import type { PartStudio } from "../ui/studio";
 import { emptySketch, pointOf, type SketchData, type SketchEntity } from "./format";
 
@@ -29,7 +29,7 @@ export function openSketch(studio: PartStudio): { featureId: string; data: Sketc
   const s = studio.getState(); if (!s.sketch) return null;
   const f = s.features.find((x) => x.id === s.sketch!.featureId); if (!f) return null;
   const plane = f.params.plane as unknown as PlaneRef | undefined;
-  const frame = studio.view.sketchFrame(f.id) || (plane && plane.kind === "plane" && DEFAULT_PLANES[plane.plane] ? DEFAULT_PLANES[plane.plane].frame : null);
+  const frame = studio.view.sketchFrame(f.id) || (plane && plane.kind === "plane" ? turnedFrame(DEFAULT_PLANES[plane.plane]?.frame, plane) : null);
   if (!frame) return null;
   const data = (f.params.sketch as unknown as SketchData) || emptySketch();
   return { featureId: f.id, data: { ...emptySketch(), ...data, entities: data.entities || {}, constraints: data.constraints || {} }, frame };

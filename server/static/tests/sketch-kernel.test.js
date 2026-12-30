@@ -190,3 +190,53 @@ test("sketch-intersect, sketch-pierce, and Use edge on a tilted circle", async (
   a = svc("sketch-pierce")({ ref: { kind: "edge", body: "e1", name: rim }, frame: mid });
   assert.equal(a.points.length, 0); assert.match(a.why, /does not pass/);
 });
+
+test("sketch plane frames: a face's axes never move, and x_axis / flip_y turn only the sketch that asks", async () => {
+  const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES);
+  const r0 = await engine.regenerate([sketch("s1", rect(0, 0, 40, 20, "r")), extrude("e1", "s1")], 2);
+  assert.deepEqual(r0.features.map((f) => f.status), ["ok", "ok"], r0.features.map((f) => f.message).join());
+  const body = engine.state.bodies[0];
+  const faceRef = (re) => ({ kind: "face", ref: { kind: "face", body: body.id, name: body.topo.faces.find((f) => re.test(f.name)).name } });
+  const flat = (f) => JSON.parse(JSON.stringify(f));   // -0 becomes 0, so the numbers can be compared exactly
+  // THE face-sketch contract, which a stored sketch (one without x_axis / flip_y) must keep forever: the normal
+  // points out of the solid, x is the underlying surface's own first direction, y = normal x x, and the origin is
+  // the point of the face's plane nearest the model origin.  On the bottom of a block that makes y world -Y.
+  assert.deepEqual(flat(K.frameOf(k, engine.state, faceRef(/:end:/))), { origin: [0, 0, 10], x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] });
+  assert.deepEqual(flat(K.frameOf(k, engine.state, faceRef(/:start:/))), { origin: [0, 0, 0], x: [1, 0, 0], y: [0, -1, 0], normal: [0, 0, -1] }, "a face that looks down has y along world -Y");
+  // x_axis: the sketch's +x follows a world direction, projected into the plane; y is remade as normal x x
+  assert.deepEqual(flat(K.frameOf(k, engine.state, { ...faceRef(/:start:/), x_axis: "+Y" })), { origin: [0, 0, 0], x: [0, 1, 0], y: [1, 0, 0], normal: [0, 0, -1] });
+  // flip_y: half a turn about x, so y runs the other way and the normal reverses with it (right-handed throughout)
+  assert.deepEqual(flat(K.frameOf(k, engine.state, { ...faceRef(/:start:/), x_axis: "+X", flip_y: true })), { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] });
+  assert.deepEqual(flat(K.frameOf(k, engine.state, { kind: "plane", plane: "top", x_axis: "-Y", flip_y: false })), { origin: [0, 0, 0], x: [0, -1, 0], y: [1, 0, 0], normal: [0, 0, 1] });
+  // a direction along the plane's normal cannot be an x axis, and the message says so
+  assert.throws(() => K.frameOf(k, engine.state, { ...faceRef(/:start:/), x_axis: "-Z" }), /parallel to the sketch plane's normal/);
+
+  // built on the turned bottom frame, a half-disc (a line and an arc: arcs and regions work on a turned frame)
+  // lands where the world directions say and cuts the block; a plain face sketch beside it keeps the old mapping
+  const half = { h1: pt(20, 0), h2: pt(0, 0), hc: pt(10, 0), arc: { type: "arc", center: "hc", start: "h1", end: "h2" }, base: { type: "line", a: "h2", b: "h1" } };
+  const bottomPlain = faceRef(/:start:/), bottomTurned = { ...bottomPlain, x_axis: "+X", flip_y: true };
+  const r1 = await engine.regenerate([
+    sketch("s1", rect(0, 0, 40, 20, "r")), extrude("e1", "s1"),
+    // the turned frame: sketch (x, y) is world (x, y, 0); its normal +Z points into the block, so remove needs no flip
+    sketch("s2", half, bottomTurned), extrude("e2", "s2", { operation: "remove", depth: 4 }),
+    // the plain frame exactly as it always was: sketch (30, -5) is world (30, 5, 0); remove runs along -normal with flip
+    sketch("s3", { c: pt(30, -5), k: { type: "circle", center: "c", r: 2 } }, bottomPlain), extrude("e3", "s3", { operation: "remove", depth: 10, flip: true }),
+  ], 6);
+  assert.deepEqual(r1.features.map((f) => f.status), Array(6).fill("ok"), r1.features.map((f) => f.message).join());
+  assert.deepEqual(flat(engine.state.sketches.s2.frame), { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] });
+  assert.deepEqual(flat(engine.state.sketches.s3.frame), { origin: [0, 0, 0], x: [1, 0, 0], y: [0, -1, 0], normal: [0, 0, -1] });
+  near(volumes(k, engine)[0], 40 * 20 * 10 - (Math.PI * 100 / 2) * 4 - Math.PI * 4 * 10, 1e-6);
+  // the same circle on an x_axis-only turn (no flip): sketch (x, y) is world (y, x, 0)
+  const r2 = await engine.regenerate([
+    sketch("s1", rect(0, 0, 40, 20, "r")), extrude("e1", "s1"),
+    sketch("s2", { c: pt(5, 30), k: { type: "circle", center: "c", r: 2 } }, { ...bottomPlain, x_axis: "+Y" }), extrude("e2", "s2", { operation: "remove", depth: 10, flip: true }),
+  ], 4);
+  assert.deepEqual(r2.features.map((f) => f.status), Array(4).fill("ok"), r2.features.map((f) => f.message).join());
+  const hole = engine.state.bodies[0].topo.faces.find((f) => /e2:side:k/.test(f.name));
+  assert.ok(hole, "the cut went through the block at world (30, 5)");
+  near(volumes(k, engine)[0], 40 * 20 * 10 - Math.PI * 4 * 10, 1e-6);
+  // and the parallel x_axis fails the sketch feature with the message, instead of building something odd
+  const r3 = await engine.regenerate([sketch("s1", rect(0, 0, 40, 20, "r")), extrude("e1", "s1"), sketch("s4", half, { ...bottomPlain, x_axis: "+Z" })], 3);
+  assert.equal(r3.features[2].status, "error");
+  assert.match(r3.features[2].message, /parallel to the sketch plane's normal/);
+});

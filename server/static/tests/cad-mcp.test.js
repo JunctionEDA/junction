@@ -216,3 +216,73 @@ test("a reference field takes default planes, reference geometry and sketch curv
   const bad = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "fillet", params: { edges: [{ kind: "datum", feature: "x" }] } }]);
   assert.match(bad.problems[0], /edges must be a list of references/);
 });
+
+test("a face sketch reports its axes; x_axis and flip_y are stored on the plane, checked, and opt-in only", async () => {
+  const D = load("domains/mechanical/mcp/describe.ts");
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, BLOCK));
+  const first = await build(doc);
+  const body = first.engine.state.bodies[0];
+  const bottom = body.topo.faces.find((f) => /:start:/.test(f.name)).name;
+  const bodies = [{ id: body.id, name: body.name, createdBy: body.createdBy, mesh: first.result.bodies.find((b) => b.id === body.id).mesh }];
+  const flat = (v) => JSON.parse(JSON.stringify(v));
+
+  // without the option the stored plane is exactly what it always was: no new keys, so nothing stored moves
+  const plain = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "sketch", name: "Under", plane: { kind: "face", body: body.id, name: bottom }, shapes: [{ type: "point", x: 30, y: 5 }] }], { bodies });
+  assert.deepEqual(plain.problems, []);
+  assert.deepEqual(F.featuresOf(plain.after).at(-1).params.plane, { kind: "face", ref: { kind: "face", body: body.id, name: bottom } });
+  apply(doc, plain);
+
+  // with it, x_axis and flip_y ride on the plane reference, outside the face ref, written flat or through a pick
+  const turned = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "sketch", name: "Turned", plane: { kind: "face", body: body.id, name: bottom, x_axis: "+X", flip_y: true }, shapes: [{ type: "point", x: 30, y: 5 }] }], { bodies });
+  assert.deepEqual(turned.problems, []);
+  assert.deepEqual(F.featuresOf(turned.after).at(-1).params.plane, { kind: "face", ref: { kind: "face", body: body.id, name: bottom }, x_axis: "+X", flip_y: true });
+  apply(doc, turned);
+  const picked = M.resolvePicks({ op: "add", type: "sketch", plane: { kind: "face", body: body.id, pick: "bottom", x_axis: "+Y", flip_y: true } }, bodies, F.featuresOf(doc), new Map());
+  assert.deepEqual(picked.plane, { kind: "face", body: body.id, name: bottom, x_axis: "+Y", flip_y: true });
+  // written beside plane in the edit, they land on the plane reference too
+  const beside = M.planEdits(doc, K.FEATURES, [{ op: "add", type: "sketch", plane: "front", x_axis: "-Z" }]);
+  assert.deepEqual(beside.problems, []);
+  assert.deepEqual(F.featuresOf(beside.after).at(-1).params.plane, { kind: "plane", plane: "front", x_axis: "-Z" });
+
+  // checked when planned: the six words, flip_y a boolean, and a default plane's normal is known at once
+  assert.match(M.planEdits(doc, K.FEATURES, [{ op: "add", type: "sketch", plane: { kind: "plane", plane: "top", x_axis: "sideways" } }]).problems[0], /x_axis must be "\+X", "-X", "\+Y", "-Y", "\+Z" or "-Z"/);
+  assert.match(M.planEdits(doc, K.FEATURES, [{ op: "add", type: "sketch", plane: { kind: "plane", plane: "top", x_axis: "-Z" } }]).problems[0], /parallel to the sketch plane's normal/);
+  assert.match(M.planEdits(doc, K.FEATURES, [{ op: "add", type: "sketch", plane: { kind: "plane", plane: "top", flip_y: "yes" } }]).problems[0], /flip_y must be true or false/);
+
+  // built: the plain sketch keeps the face's own frame (y along world -Y on a face that looks down), the turned
+  // one is turned, and the axes an edit's result reports (sketches.<name>.axes) say so in world coordinates
+  const r = await build(doc);
+  const under = F.featuresOf(doc).find((f) => f.name === "Under"), turn = F.featuresOf(doc).find((f) => f.name === "Turned");
+  const axes = D.sketchAxes(F.featuresOf(doc), [under.id, turn.id], r.result.sketches);
+  assert.deepEqual(axes, {
+    Under: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, -1, 0], normal: [0, 0, -1] },
+    Turned: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], normal: [0, 0, 1] },
+  });
+  // the sketches' own points say the same: Under's (30, 5) lands at world (30, -5, 0), Turned's at (30, 5, 0)
+  const view = (id) => r.result.sketches.find((s) => s.featureId === id);
+  assert.deepEqual(flat(view(under.id).points[0].position), [30, -5, 0]);
+  assert.deepEqual(flat(view(turn.id).points[0].position), [30, 5, 0]);
+  // cad_get_features { feature: <the sketch> } reports the same axes under placement
+  const placed = D.sketchPlacement(view(turn.id));
+  assert.deepEqual({ origin: placed.origin, x: placed.x, y: placed.y, normal: placed.normal }, axes.Turned);
+  // only the sketches an edit touched report axes, and the rounding is to 3 decimals with no -0
+  assert.deepEqual(D.sketchAxes(F.featuresOf(doc), [turn.id], r.result.sketches), { Turned: axes.Turned });
+  assert.deepEqual(D.frameAxes({ origin: [0.0004, -0.0004, 0], x: [0.7071067, -0.7071067, 0], y: [0.7071067, 0.7071067, 0], normal: [-0, 0, 1] }),
+    { origin: [0, 0, 0], x: [0.707, -0.707, 0], y: [0.707, 0.707, 0], normal: [0, 0, 1] });
+});
+
+test("a sketch moved to another plane on screen keeps how its axes were turned, and is drawn that way before the worker answers", () => {
+  const G = load("domains/mechanical/core/geometry.ts");
+  const face = { kind: "face", ref: { kind: "face", body: "b", name: "e:end" } }, top = { kind: "plane", plane: "top" };
+  // the studio's setSketchPlane: the plane picked, with the turn of the plane the sketch was on
+  assert.deepEqual(G.movedPlane(face, { ...top, x_axis: "+Y", flip_y: true }, [0, 0, 1]), { ...face, x_axis: "+Y", flip_y: true });
+  assert.deepEqual(G.movedPlane({ kind: "datum", feature: "p1" }, { ...face, x_axis: "-X" }, [0, 0.6, 0.8]), { kind: "datum", feature: "p1", x_axis: "-X" });
+  // a sketch that was not turned gets the plane as it was picked, with no new keys
+  assert.deepEqual(G.movedPlane(face, top, [0, 0, 1]), face); assert.deepEqual(G.movedPlane(top, undefined, null), top); assert.deepEqual(G.movedPlane(top, { ...face, flip_y: false }, [0, 0, 1]), top);
+  // an x_axis along the new plane's normal would fail the sketch, with nothing on screen to take it off: it is left out
+  assert.deepEqual(G.movedPlane({ kind: "plane", plane: "right" }, { ...top, x_axis: "-X", flip_y: true }, [1, 0, 0]), { kind: "plane", plane: "right", flip_y: true });
+  // the frame the page draws on until the worker says it: the very frame of the plane, turned only when asked
+  const f = G.DEFAULT_PLANES.front.frame;
+  assert.equal(G.turnedFrame(f, { kind: "plane", plane: "front" }), f); assert.equal(G.turnedFrame(undefined, top), null); assert.equal(G.turnedFrame(f, { x_axis: "+Y" }), null);
+  assert.deepEqual(G.turnedFrame(f, { x_axis: "-Z" }), G.turnFrame(f, { x_axis: "-Z" }));
+});

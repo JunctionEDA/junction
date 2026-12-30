@@ -386,6 +386,8 @@ new JSON item document kind is one line there and gets history, branches, mergin
 ```ts
 params: {
   plane: { kind: "plane", plane: "top" | "front" | "right" } | { kind: "face", ref: GeomRef } | { kind: "datum", feature },
+         // any of them with x_axis?: "+X"…"-Z" and flip_y?: true, an opt-in turn of the frame (core/geometry.ts
+         // turnFrame); without the keys the frame is the plane's own, always: no stored sketch may move
   sketch: {
     version: 1,
     entities: {                                  // a map, keyed by short ids

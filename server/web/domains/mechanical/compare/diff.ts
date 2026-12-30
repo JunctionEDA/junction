@@ -53,7 +53,7 @@ export function valueText(v: Json | undefined, field: ParamField | undefined, do
       if (!v.sketch && faces) return faces;
       return (f ? f.name : "a sketch that is gone") + regions + (faces ? `, ${faces}` : "");
     }
-    if (field.kind === "plane" && isObject(v)) return v.kind === "plane" ? `${String(v.plane)[0].toUpperCase()}${String(v.plane).slice(1)} plane` : "a face";
+    if (field.kind === "plane" && isObject(v)) return (v.kind === "plane" ? `${String(v.plane)[0].toUpperCase()}${String(v.plane).slice(1)} plane` : "a face") + (v.x_axis ? `, x along ${String(v.x_axis)}` : "") + (v.flip_y === true ? ", turned over" : "");
     if (field.kind === "refs") { const n = Array.isArray(v) ? v.length : 1; return `${n} ${field.of.join(" or ")}${n === 1 ? "" : "s"}`; }
     if (field.kind === "bodies" && Array.isArray(v)) return v.length ? `${v.length} bod${v.length === 1 ? "y" : "ies"}` : "every body";
   }

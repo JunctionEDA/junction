@@ -67,8 +67,7 @@ const SKETCH = `# Sketches
 
 In cad_edit_features a sketch is added or changed with these keys beside op/type:
 
-- plane: "top" | "front" | "right", a face ({ kind: "face", body, name } or a pick: { kind: "face", body, pick: "top" }),
-  or the name of a plane feature.
+- plane: "top" | "front" | "right", a face ({ kind: "face", body, name } or a pick), or a plane feature's name.
 - shapes: the geometry, replacing what the sketch held. Coordinates are millimetres in the plane.
   { type: "rectangle", x1, y1, x2, y2 }, { type: "circle", cx, cy, r }, { type: "polygon", points: [[x, y], ...] } (closed),
   { type: "line", x1, y1, x2, y2 }, { type: "ellipse", cx, cy, rx, ry, angle? },
@@ -76,49 +75,53 @@ In cad_edit_features a sketch is added or changed with these keys beside op/type
   { type: "bezier", points }, { type: "text", x, y, height, text, bold?, italic? },
   ${EXTRA_SHAPES}.
   Any shape takes construction: true (drawn, encloses nothing).
-- define: true adds the constraints and dimensions that hold the shapes as drawn, so the sketch is fully
-  defined for a person who opens it.
-- tools: [{ tool, ... }] projects model edges into the sketch (they follow the model) and runs fillet, chamfer,
-  offset, mirror, patterns, transform, trim: cad_reference topic "sketch-tools".
+- define: true adds the constraints and dimensions that hold the shapes as drawn (sides square to the axes, sizes
+  and positions as dimensions, the rest pinned), so the sketch is fully defined.
+- tools: [{ tool, ... }]: project model edges (they follow the model), fillet, chamfer, offset, mirror, patterns,
+  transform, trim: cad_reference topic "sketch-tools".
 - constraints: [{ type, refs, value?, axis? }] by hand. Types: ${CONSTRAINT_TYPES.join(", ")}.
   refs are entity ids, or { entity, at: "start" | "end" | "center" } for a point of a curve; "$origin" is the
-  sketch origin. A distance takes one line (its length), two points (axis: "x" | "y" for the horizontal or vertical
-  distance), or a point and a line; radius and diameter take a circle or an arc; angle takes two lines (degrees).
-  value may be an expression with variables ("width / 2"). The sketch is solved; if the constraints cannot all
-  hold nothing is changed and the conflicting ones are named.
-- entities: { id: entity | null } changes single points and curves (op "set"). It does not change a dimension
-  that says otherwise, and an edit that contradicts one is refused, naming it: give the dimension its new value
-  in the same edit, constraints: [{ id: "d1", value: 12 }], or redraw with shapes.
+  sketch origin. A distance takes one line (its length), two points (axis: "x" | "y"), or a point and a line;
+  radius and diameter a circle or an arc; angle two lines (degrees). value may be an expression with variables
+  ("width / 2"). The sketch is solved; constraints that cannot all hold are refused and named.
+- entities: { id: entity | null } changes single points and curves (op "set"). An edit that contradicts a
+  dimension is refused, naming it: give the dimension its new value in the same edit, constraints:
+  [{ id: "d1", value: 12 }], or redraw with shapes.
 - A dimension whose value is an expression follows its variables: set_variable solves every sketch that uses
-  the variable, and is refused (nothing changes) when one cannot be solved with the new value.
+  one again, and is refused when one of them cannot be solved.
 
-What each constraint's refs are: coincident: two points, or a point and a curve; horizontal, vertical: a line, or
+The refs of each constraint: coincident: two points, or a point and a curve; horizontal, vertical: a line, or
 two points; parallel, perpendicular, collinear: two lines; equal: two lines, or two circles or arcs; tangent: a
 line and a circle or arc, or two of those; concentric: two circles or arcs; midpoint: a point and a line;
 symmetric: [point, point, line] in that order (the two points mirrored in the line); fix: a point.
-Numbers in shapes are plain numbers (no expressions); a size that follows a variable is a dimension:
+Numbers in shapes are plain; a size that follows a variable is a dimension:
 { type: "distance", refs: ["l1"], value: "width" }.
 
 ## Where a sketch lies
-- top, front, right: the origin is the model origin.
-- A plane feature: its own origin and axes; cad_get_features { feature: <the plane> } gives them.
-- A face: the origin is the point of the face's plane nearest the model origin, NOT the middle of the face, so
-  on the top face of a block the sketch (x, y) are the model's (x, y). The sketch is seen from outside the
-  solid: x is the surface's own first direction and y = normal x x. So on a face that looks down (a bottom
-  face) y is mirrored: a rectangle drawn at y = 100 lands at model y = -100; give y with the opposite sign there.
-  A face that looks back or left is mirrored the same way in its other axis.
-- cad_get_features { feature: <the sketch> } returns placement: the origin and the x, y axes in model space and
-  where every curve ended up. Read it (or cad_render_view with show: ["sketches"]) instead of guessing.
+- top, front, right: the origin is the model origin (top x +X y +Y, front x +X y +Z, right x +Y y +Z).
+- A plane feature: its own origin and axes; cad_get_features { feature } gives them.
+- A face: the origin is the point of the face's plane nearest the model origin, NOT the middle of the face. The
+  normal points out of the solid, x is the surface's own first direction, and y = normal x x. On a box the
+  top has the model's x and y; on a face that looks down y is mirrored (drawn at y = 100 is model y = -100);
+  one that looks back has x along -X, one that looks left x along -Y.
+- Never guess: every edit's result reports each sketch it added or set under sketches.<name>.axes ({ origin, x,
+  y, normal }, world coordinates; dry_run too); cad_get_features { feature: <the sketch> } returns the same
+  under placement, with every curve's ends.
+- To orient a NEW sketch, give x_axis and/or flip_y on the plane (or beside it in the edit):
+  plane: { kind: "face", body: "$b", pick: "bottom", x_axis: "+X", flip_y: true }. x_axis ("+X"..."-Z"): the
+  world direction +x follows, projected into the plane (one along the normal is refused); y = normal x x.
+  flip_y then turns the frame half a turn about x: +y runs the other way and the normal (an extrude's default
+  direction) reverses with it.
 
-Entity ids are short and in sequence per kind (p1, p2 … points, l1 … lines, c1 … circles, a1 … arcs), in the order
-the shapes are given; the result of the edit lists each shape's ids under sketches.<name>.shapes. A rectangle is
-p1..p4 (corners, from x1,y1 counter-clockwise when x2 > x1 and y2 > y1) and l1..l4 (l1 is the first side, p1 to p2).
+Entity ids run in sequence per kind (p1, p2 … points, l1 … lines, c1 … circles, a1 … arcs), in the order
+the shapes are given; the edit's result lists each shape's ids under sketches.<name>.shapes. A rectangle is
+p1..p4 (corners, counter-clockwise from x1,y1 when x2 > x1 and y2 > y1) and l1..l4 (l1 is p1 to p2).
 
 A closed loop of lines and arcs that share end points, or a circle, is a region. A loop inside another is a hole,
 so a rectangle with a circle in it extrudes to a plate with a hole. The result says how many regions a sketch
-has (a plate with its hole is one region, the hole's own disc is not counted apart): 0 means an extrude of it
-will fail. Construction geometry encloses nothing and gives no hole position: a hole needs a point or a circle that is not construction. The faces an extrude makes are named after the sketch curves, so
-redrawing a sketch (shapes) renames them; changing sizes with entities or dimensions keeps the names.
+has (that plate is one): with 0 an extrude of it fails. A hole needs a point or a circle
+that is not construction. The faces an extrude makes are named after the sketch curves, so redrawing a sketch
+(shapes) renames them; changing sizes with entities or dimensions does not.
 `;
 
 const REFERENCES = `# References: naming faces, edges and vertices

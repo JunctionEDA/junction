@@ -827,8 +827,9 @@ test("a sketch says where it lies in the model: on a bottom face its y axis is t
   const ys = under.curves.flatMap((c) => [c.start[1], c.end[1]]);
   assert.equal(Math.min(...ys), -30); assert.equal(Math.max(...ys), -10);
   assert.equal(under.curves.length, 4); assert.equal(under.curves[0].length, 10);
-  // and the reference page says so
-  assert.match(REF.reference("sketch"), /bottom\s+face\) y is mirrored/); assert.match(REF.reference("sketch"), /NOT the middle of the face/);
+  // and the reference page says so, with the opt-in way to turn a new sketch's axes
+  assert.match(REF.reference("sketch"), /looks down y is mirrored/); assert.match(REF.reference("sketch"), /NOT the middle of the face/);
+  assert.match(REF.reference("sketch"), /sketches\.<name>\.axes/); assert.match(REF.reference("sketch"), /x_axis and\/or flip_y on the plane/);
   assert.match(REF.reference("sketch"), /symmetric: \[point, point, line\]/);
   const reading = REF.reference("reading");
   assert.ok(reading.length > 400 && reading.length < 6000); assert.match(reading, /cut_list/); assert.match(reading, /points_along/);

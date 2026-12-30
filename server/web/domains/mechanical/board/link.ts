@@ -18,7 +18,7 @@
 // `window.JunctionBoardLink` is the open studio's link, for tests and the console (`.stats`, `.boards()`).
 import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { stableJson } from "../../../shared/itemdoc/itemdoc";
-import { DEFAULT_PLANES, type Frame, type PlaneRef } from "../core/geometry";
+import { DEFAULT_PLANES, turnedFrame, type Frame, type PlaneRef } from "../core/geometry";
 import * as edits from "../document/edits";
 import type { FeatureItem } from "../document/format";
 import type { BodyResult, FeatureInput, RegenResult } from "../kernel/protocol";
@@ -277,7 +277,8 @@ export class BoardLink {
     let frame: Frame | null = null;
     if (!plane || plane.kind === "plane") {
       const p = DEFAULT_PLANES[(plane && plane.plane) || "top"];
-      if (p) frame = boardFrame(p.frame, { x: num(f.params.x, 0), y: num(f.params.y, 0), z: num(f.params.z, 0), angle: num(f.params.angle, 0), flip: !!f.params.flip }, reader.thickness);
+      const at = p ? turnedFrame(p.frame, plane || {}) : null;
+      if (at) frame = boardFrame(at, { x: num(f.params.x, 0), y: num(f.params.y, 0), z: num(f.params.z, 0), angle: num(f.params.angle, 0), flip: !!f.params.flip }, reader.thickness);
     } else frame = this.workerFrames[f.id]?.frame || null;   // on a face of the model: only the worker knows where that is
     sh.frame = frame;
     if (!frame) { sh.display.setVisible(false); return; }

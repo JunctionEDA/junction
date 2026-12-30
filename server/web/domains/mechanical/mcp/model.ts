@@ -10,7 +10,7 @@ import { applyChanges, invertChange, newId, newItemDoc, type Item, type ItemChan
 import type { ConfigTarget } from "../document/configurations";
 import { deleteProjectVariable, projectVariablesOf, setProjectVariable } from "../document/project-variables";
 import type { FeatureDefinition } from "../core/feature";
-import { isGeomRef } from "../core/geometry";
+import { DEFAULT_PLANES, WORLD_AXES, isGeomRef, turnFrame, type DefaultPlaneId, type FrameTurn } from "../core/geometry";
 import { profileFaces } from "../features/_profile";
 import { isColor, setBodyLook } from "../document/appearance-items";
 import * as edits from "../document/edits";
@@ -293,6 +293,16 @@ function validate(def: FeatureDefinition, params: JsonObject, features: FeatureI
     } else if (f.kind === "plane") {
       const ok = isObject(v) && ((v.kind === "plane" && ["top", "front", "right"].includes(v.plane as string)) || (v.kind === "face" && isObject(v.ref) && typeof v.ref.name === "string") || (v.kind === "datum" && typeof v.feature === "string"));
       if (!ok) problems.push(`${f.key} must be "top", "front", "right", a face ({ kind: "face", body, name } or a pick), or { kind: "datum", feature: <a plane feature> }`);
+      else {
+        // the optional turn of the frame (x_axis, flip_y); a default plane's normal is known here, so an x_axis along it is refused at once
+        const t = v as FrameTurn & { kind?: string; plane?: string };
+        if (t.x_axis !== undefined && !(typeof t.x_axis === "string" && WORLD_AXES[t.x_axis])) problems.push(`${f.key}.x_axis must be "+X", "-X", "+Y", "-Y", "+Z" or "-Z": the world direction the sketch's +x follows, projected into the plane`);
+        else if (t.flip_y !== undefined && typeof t.flip_y !== "boolean") problems.push(`${f.key}.flip_y must be true or false`);
+        else if (t.x_axis !== undefined && t.kind === "plane") {
+          const turned = turnFrame(DEFAULT_PLANES[t.plane as DefaultPlaneId].frame, t);
+          if (typeof turned === "string") problems.push(`${f.key}: ${turned}`);
+        }
+      }
     } else if (f.kind === "refs") {
       // a single reference whose default is an empty list (Loft's start and end faces) is unset when left so
       if (f.single && Array.isArray(v) && !v.length) continue;
@@ -439,8 +449,16 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
           if (given.plane !== undefined && !asked) params[f.key] = subst(given.plane as Json);
           const pv = params[f.key];
           if (typeof pv === "string") { const hit = ["top", "front", "right"].includes(pv.toLowerCase()) ? null : byKey(pv); params[f.key] = hit ? { kind: "datum", feature: hit.id } : { kind: "plane", plane: pv.toLowerCase() }; }
-          else if (isGeomRef(pv) && pv.kind === "face") params[f.key] = { kind: "face", ref: pv };
-          else if (isObject(pv) && (asked || given.plane !== undefined)) params[f.key] = byName(pv, f.key) as Json;
+          else if (isGeomRef(pv) && pv.kind === "face") {
+            // a bare face reference; a frame turn written inside it belongs on the plane reference
+            const { x_axis, flip_y, ...ref } = pv as JsonObject;
+            params[f.key] = { kind: "face", ref, ...(x_axis !== undefined ? { x_axis } : {}), ...(flip_y !== undefined ? { flip_y } : {}) };
+          } else if (isObject(pv) && (asked || given.plane !== undefined)) params[f.key] = byName(pv, f.key) as Json;
+          // x_axis / flip_y may ride beside plane in a sketch edit: stored on the plane reference (cad_reference "sketch")
+          if (def.type === "sketch" && (given.x_axis !== undefined || given.flip_y !== undefined)) {
+            const at = params[f.key];
+            if (isObject(at)) params[f.key] = { ...at, ...(given.x_axis !== undefined ? { x_axis: given.x_axis } : {}), ...(given.flip_y !== undefined ? { flip_y: given.flip_y } : {}) };
+          }
         }
         const v = params[f.key];
         if (f.kind === "number" && typeof v === "string" && asked) {
@@ -809,7 +827,8 @@ export function resolvePicks(edit: Json, bodies: readonly KnownBody[], features:
     if (v.pick !== undefined && (v.kind === "face" || v.kind === "edge" || v.kind === "vertex")) {
       const found = one(v);
       if (found.length !== 1) throw new PickError(`${JSON.stringify(v.pick)} finds ${found.length} ${v.kind}s, and one is wanted here. Leave "all" out, or narrow it (nearest: [x, y, z]).`);
-      return found[0];
+      // a frame turn riding on a sketch plane's pick survives the pick being resolved
+      return { ...found[0], ...(v.x_axis !== undefined ? { x_axis: v.x_axis } : {}), ...(v.flip_y !== undefined ? { flip_y: v.flip_y } : {}) };
     }
     const out: JsonObject = {};
     for (const [k, x] of Object.entries(v)) out[k] = walk(x as Json);

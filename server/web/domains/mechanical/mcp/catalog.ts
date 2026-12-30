@@ -63,7 +63,7 @@ export function fieldDoc(f: ParamField): JsonObject {
       out.stores = "{ sketch: <id of an earlier sketch feature>, regions: null (all closed regions) or [region ids] }; the sketch's name, id or $ref alone is accepted too";
       if (f.faces) out.stores += ". Flat faces of bodies can be the profile too, alone or beside a sketch: { sketch: null, faces: [{ kind: \"face\", body, name }] } (names from cad_get_bodies); each face is used with its holes, along its own normal (out of the solid for new and add, into it for remove and intersect). A single face reference, or a list of them, is accepted too";
       break;
-    case "plane": out.stores = "{ kind: \"plane\", plane: \"top\" | \"front\" | \"right\" }, { kind: \"face\", ref: { kind: \"face\", body, name } } or { kind: \"datum\", feature: <id, exact name or $ref of a plane feature> }; \"top\", \"front\" or \"right\" alone is accepted too, and so is a face reference or pick alone, or a plane feature's name"; break;
+    case "plane": out.stores = "{ kind: \"plane\", plane: \"top\" | \"front\" | \"right\" }, { kind: \"face\", ref: { kind: \"face\", body, name } } or { kind: \"datum\", feature: <id, exact name or $ref of a plane feature> }; \"top\", \"front\" or \"right\" alone is accepted too, and so is a face reference or pick alone, or a plane feature's name. Optional x_axis (\"+X\"…\"-Z\") and flip_y beside kind turn a sketch's axes (cad_reference \"sketch\")"; break;
     case "refs": {
       const forms = f.of.length ? [`{ kind: ${f.of.map((k) => `"${k}"`).join(" | ")}, body, name } (names from cad_get_bodies)`] : [];
       if (f.planes) forms.push(`{ kind: "plane", plane: "top" | "front" | "right" }`);

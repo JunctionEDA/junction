@@ -16,8 +16,8 @@ import { Viewport3D } from "../../../shared/viewport3d/viewport3d";
 import * as THREE from "three";
 import type { FeatureDefinition, ParamField } from "../core/feature";
 import { dynamicDef, dynamicDefs } from "../core/dynamic";
-import type { PlaneRef } from "../core/geometry";
-import { DEFAULT_PLANES } from "../core/geometry";
+import type { PlaneRef, Vec3 } from "../core/geometry";
+import { DEFAULT_PLANES, movedPlane, turnedFrame } from "../core/geometry";
 import * as edits from "../document/edits";
 import { PART_STUDIO_KIND, featureInputs, featuresOf, nextName, orderAt, rollbackIndex, type FeatureItem } from "../document/format";
 import { FEATURES, TOOLS } from "../generated/page";
@@ -717,7 +717,7 @@ export class PartStudio {
     const f = this.state.features.find((x) => x.id === id);
     const plane = f && (f.params.plane as unknown as PlaneRef | undefined);
     const datum = plane && plane.kind === "datum" ? this.state.datums.find((d) => d.featureId === plane.feature) : undefined;
-    const frame = this.view.sketchFrame(id) || (plane && plane.kind === "plane" ? DEFAULT_PLANES[plane.plane]?.frame : datum?.frame || null);
+    const frame = this.view.sketchFrame(id) || (plane ? turnedFrame(plane.kind === "plane" ? DEFAULT_PLANES[plane.plane]?.frame : datum?.frame, plane) : null);
     if (frame) this.viewport.lookAlong(new THREE.Vector3(...frame.normal).negate(), new THREE.Vector3(...frame.y));
   }
   /** Leave the open sketch, keeping what was drawn (the ✓). */
@@ -767,16 +767,17 @@ export class PartStudio {
       const ref = valueAfterPick({ key: "plane", label: "", kind: "plane" }, undefined, p);
       if (ref === undefined || !this.doc) return;
       this.pickSketchPlane(false);
-      this.setSketchPlane(ref as unknown as PlaneRef);
+      this.setSketchPlane(ref as unknown as PlaneRef, this.view.normalOf(p)?.normal || null);
     };
     this.planeTaker = take;
     this.pointerOverride = { move: (ev) => this.view.hoverAt(ev), up: (ev) => { const p = this.view.pick(ev); if (p) take(p); } };
     this.setUi({ pickingPlane: true, planeCleared: cleared });
   }
-  /** Move the open sketch to another plane. */
-  setSketchPlane(ref: PlaneRef): void {
+  /** Move the open sketch to another plane, which faces `normal`.  A turn of its axes (x_axis, flip_y) goes with it. */
+  setSketchPlane(ref: PlaneRef, normal: Vec3 | null = ref.kind === "plane" ? DEFAULT_PLANES[ref.plane]?.frame.normal || null : null): void {
     const s = this.state.sketch; if (!s || !this.doc) return;
-    this.commit(edits.setParamPath(this.doc, s.featureId, ["plane"], ref as unknown as JsonObject));
+    const was = this.state.features.find((x) => x.id === s.featureId)?.params.plane as unknown as PlaneRef | undefined;
+    this.commit(edits.setParamPath(this.doc, s.featureId, ["plane"], movedPlane(ref, was, normal) as unknown as JsonObject));
     if (getPrefs().sketchNormal) window.setTimeout(() => this.faceSketch(), 250);
   }
   /** Take a sketch tool in hand ("select" puts it down).  The tool's own file installs its pointer handling. */
