@@ -2,7 +2,7 @@
 //!
 //!   t8       T8 (Tr8) screws of printers and small machines: lead 8, 4 or 2 mm, any length
 //!   t8nut    the brass flange nut of a T8 screw, plain or with a spring that takes up the play
-//!   t8block  the aluminium block that a T8 flange nut is screwed into
+//!   t8block  the aluminium block that a T8 flange nut is screwed into, and the plastic block that is a nut itself
 //!   tr       the other trapezoidal screws, Tr8x1.5 to Tr40x7 and with two or four starts, any length
 //!   trnut    their nuts: bronze with a flange, hexagonal and round steel
 //!   acme     inch ACME screws, 1/4-16 to 2-4, any length in inches
@@ -13,7 +13,8 @@
 //! bore is the screw's outside diameter, so that a screw fills its nut and the two do not overlap.
 //!
 //! Dimensions: trapezoidal threads ISO 2904 / DIN 103.  T8 nut: https://www.zyltech.com (flange, holes) and
-//! https://abra-electronics.com; block: https://ifuturetech.org and https://flyrobo.in (outside, M4 and M3 holes).
+//! https://abra-electronics.com; block: https://ifuturetech.org and https://flyrobo.in (outside, M4 and M3 holes);
+//! nut block: OpenBuilds' own, as measured in bd_warehouse (Apache-2.0).
 //! Trapezoidal nuts: Mädler (https://www.maedler.de, C35Pb hexagonal and round nuts; flange nuts EFM as listed at
 //! https://eshop.ameco.cz); the flange nut of a 10 mm screw is a typical one.  ACME: threads ASME B1.5, hexagonal nuts
 //! the heavy pattern of ASME B18.2.2; there is no standard for their flange nuts, which are typical ones.
@@ -82,7 +83,7 @@ fn screw_picture(dia: f64, lead: f64) -> Vec<Vec<P>> {
 /// Words for the screws themselves.
 const LEAD: &[&str] = &["lead screw", "leadscrew", "lead rod", "trapezoidal", "trapezoid", "trapeze screw", "trapezgewinde", "trapezgewindespindel", "trapezspindel", "trapezgewindemutter", "trapezmutter", "spindelmutter", "acme", "power screw"];
 /// A query with one of these is about something that goes with a screw, or about something else that is called T8.
-const NOT_A_SCREW: &[&str] = &["coupler", "coupling", "bearing", "block", "bracket", "housing", "seat", "support", "mount", "holder", "ball screw", "ballscrew", "torx", "driver", "screwdriver", "bit", "stepper", "motor", "actuator", "pulley", "knob", "wheel", "tube", "lamp", "light"];
+const NOT_A_SCREW: &[&str] = &["coupler", "coupling", "bearing", "block", "bracket", "housing", "seat", "support", "mount", "holder", "torx", "driver", "screwdriver", "bit", "stepper", "motor", "actuator", "pulley", "knob", "wheel", "tube", "lamp", "light"];
 
 /// What a query says about a metric screw: "T8", "tr8*8 400mm", "Tr 16 x 4", "10x2 lead screw", "T8 lead 2mm", "leadscrew 500".
 #[derive(Default, Debug)]
@@ -149,8 +150,14 @@ fn ask(q: &Query) -> Ask {
 }
 /// A screw that is asked for with its nut is still a screw.
 fn with_nut(q: &Query) -> bool { q.any(&["with nut", "with brass nut", "and nut", "with flange nut", "with copper nut", "with bronze nut"]) }
+/// A ball screw, its nut, its housing or its end bearing, by its designation: "SFU1605", "DSG16H", "BK12".
+fn ball_screw(q: &Query) -> bool {
+    q.any(&["ball screw", "ballscrew", "ball nut", "ballnut"]) || q.words.iter().any(|w| ["sfu", "sfk", "sfe", "sfs", "dfu", "dsg", "bk", "bf", "ek", "ef", "fk", "ff"].iter().any(|p| w.strip_prefix(p).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))))
+}
 /// A query that is not for a screw, whatever sizes it names.
-fn about_something_else(q: &Query) -> bool { (q.any(NUT) || q.any(NOT_A_SCREW)) && !with_nut(q) }
+fn about_something_else(q: &Query) -> bool { ((q.any(NUT) || q.any(NOT_A_SCREW)) && !with_nut(q)) || ball_screw(q) }
+/// A query for a nut of one of these screws, not for what it is held in nor for another kind of nut.
+fn for_a_nut(q: &Query) -> bool { q.any(NUT) && !q.any(BLOCK) && !q.any(NOT_THIS_NUT) && !ball_screw(q) }
 /// How many starts a query names: "4 start", "2-start", "single start".
 fn starts(q: &Query) -> Option<f64> {
     if q.any(&["single start", "one start"]) { return Some(1.0); }
@@ -313,11 +320,11 @@ const NUT: &[&str] = &["nut", "leadnut", "anti backlash", "antibacklash", "backl
 /// What such a nut is held in: a query with one of these is about that.
 const BLOCK: &[&str] = &["block", "bracket", "housing", "seat", "holder", "mount", "conversion"];
 /// Nuts of another kind that a "T8 nut" or an "8 mm nut" might also be, and things that have a nut.
-const NOT_THIS_NUT: &[&str] = &["slot", "tslot", "t slot", "v slot", "hammer", "drop in", "roll in", "spring nut", "extrusion", "profile", "lock nut", "locknut", "nyloc", "wing", "cap nut", "acorn", "jam", "coupling", "coupler", "bearing", "ball screw", "ballscrew", "ball nut", "ballnut", "torx", "lamp", "light"];
+const NOT_THIS_NUT: &[&str] = &["slot", "tslot", "t slot", "v slot", "hammer", "drop in", "roll in", "spring nut", "extrusion", "profile", "lock nut", "locknut", "nyloc", "wing", "cap nut", "acorn", "jam", "coupling", "coupler", "bearing", "torx", "lamp", "light"];
 const SPRUNG: &[&str] = &["anti backlash", "antibacklash", "backlash", "spring", "spring loaded", "preloaded", "zero play"];
 
 fn t8nut_find(q: &Query) -> Vec<Found> {
-    if !q.any(NUT) || q.any(BLOCK) || q.any(NOT_THIS_NUT) { return Vec::new(); }
+    if !for_a_nut(q) { return Vec::new(); }
     let a = ask(q);
     let (t8, sprung) = (a.named && a.dia == Some(8.0), q.any(SPRUNG));
     if !t8 && !((q.any(LEAD) || q.any(&["lead nut", "leadnut", "backlash", "antibacklash"])) && !a.named && a.dia.is_none_or(|d| d == 8.0) && !inch_size(q)) { return Vec::new(); }
@@ -335,10 +342,38 @@ fn t8nut_options(_: &[&str]) -> Vec<Opt> { vec![t8_leads(), Opt { label: "Type",
 
 // ------------------------------------------------------------------ T8 nut housing
 
-static T8_BLOCKS: &[(&str, &str)] = &[("housing", "Housing for the flange nut, 34 × 30 × 28 mm")];
+static T8_BLOCKS: &[(&str, &str)] = &[("housing", "Housing for the flange nut, 34 × 30 × 28 mm"), ("nutblock", "Anti-backlash nut block (OpenBuilds), 34 × 33 × 12 mm")];
+
+/// OpenBuilds' plastic block that is the nut itself: a slot leaves one end of it springy, and a screw through that end
+/// spreads the thread until it has no play.  It is bolted flat to a plate by two screws whose nuts sit in its far side.
+fn t8_nut_block() -> Part {
+    const BLACK: &str = "#3b3e43";
+    let (high, axis) = (12.0, 6.0);
+    let mut d = Draw::mixed("POM (acetal, Delrin)", 1.41, BLACK);
+    d.colour(BLACK);
+    let slot = pen([-17.5, 10.0]).line([9.0, 10.0]).arc([9.0, 12.5], [9.0, 15.0], true).line([-17.5, 15.0]).close();
+    let two = |r: f64| [circle([-10.0, 0.0], r), circle([10.0, 0.0], r)];
+    d.prism("body", "Block", Op::New, Axis::Z, 0.0, high, &[rounded(-17.0, -10.0, 17.0, 23.0, 3.0)]);
+    d.prism("slot", "Slot", Op::Cut, Axis::Z, 0.0, high, &[slot.clone()]);
+    d.prism("holes", "Mounting holes", Op::Cut, Axis::Z, 0.0, high, &two(2.55));
+    d.prism("seats", "Seats for spacers", Op::Cut, Axis::Z, 0.0, 2.0, &two(4.5));
+    d.prism("nuts", "Pockets for M5 nuts", Op::Cut, Axis::Z, high - 5.0, high, &[hexagon([-10.0, 0.0], 8.0, false), hexagon([10.0, 0.0], 8.0, false)]);
+    d.prism("bore", "Thread", Op::Cut, Axis::Y, -10.0, 23.0, &[circle([0.0, axis], 4.0)]);
+    d.prism("adjust", "Adjusting screw hole", Op::Cut, Axis::Y, 14.0, 23.0, &[circle([-10.0, axis], 2.5)]);
+    let mut seen = vec![rounded(-17.0, -10.0, 17.0, 23.0, 3.0).points(), pen([-17.0, 10.0]).line([9.0, 10.0]).arc([9.0, 12.5], [9.0, 15.0], true).line([-17.0, 15.0]).close().points()];
+    seen.extend(two(2.55).iter().map(Loop::points));
+    d.picture(seen);
+    Part {
+        title: "T8x8 anti-backlash nut block, POM".into(),
+        description: "Black POM (Delrin) anti-backlash nut block for a T8 lead screw, Tr8x8 (P2), 8 mm of travel per turn, OpenBuilds pattern: 34 × 33 mm, 12 mm high, screw axis 6 mm above the plate, two holes for M5 20 mm apart, M5 adjusting screw".into(),
+        note: "Drawn by Junction. The face with the two round seats lies on the plate (Z = 0) and the M5 nuts sit in the hexagonal pockets on the far side. The screw runs along Y; its bore is drawn at the screw's outside diameter and the thread is not cut. The adjusting screw is not included.".into(),
+        draw: d,
+    }
+}
 
 fn t8block_part(args: &[&str]) -> Option<Part> {
     let [kind] = args else { return None };
+    if *kind == "nutblock" { return Some(t8_nut_block()); }
     if *kind != "housing" { return None; }
     // across the screw, up, along the screw; the screw's height
     let (wide, high, long, axis) = (34.0, 30.0, 28.0, 15.0);
@@ -361,7 +396,8 @@ fn t8block_part(args: &[&str]) -> Option<Part> {
 }
 
 fn t8block_find(q: &Query) -> Vec<Found> {
-    if !q.any(BLOCK) || q.any(&["bearing", "pillow", "ball screw", "ballscrew", "ball nut", "sfu", "sfk", "coupler", "coupling", "motor", "stepper", "lamp", "light", "led", "tube", "rail", "torx", "bit", "slot", "acme"]) { return Vec::new(); }
+    let own = q.has("openbuilds") && q.any(NUT);
+    if !(q.any(BLOCK) || own) || ball_screw(q) || q.any(&["bearing", "pillow", "coupler", "coupling", "motor", "stepper", "lamp", "light", "led", "tube", "rail", "torx", "bit", "slot", "acme"]) { return Vec::new(); }
     let a = ask(q);
     let t8 = a.dia == Some(8.0) && (a.named || q.any(LEAD));
     if (a.dia.is_some() && !t8) || inch_size(q) { return Vec::new(); }
@@ -369,11 +405,15 @@ fn t8block_find(q: &Query) -> Vec<Found> {
     let score = match (t8, nut) {
         (true, true) => EXACT,
         (true, false) => SIZED,
+        _ if own => SIZED,
         (false, true) if q.any(LEAD) || q.any(&["nut housing", "nut block", "nut bracket", "nut seat", "nut holder", "nut mount", "backlash", "leadnut"]) => NAMED,
         (false, false) if q.any(LEAD) => NAMED - 10,
         _ => return Vec::new(),
     };
-    T8_BLOCKS.iter().map(|b| found(score, &[b.0])).collect()
+    // the plastic block is a nut itself: it comes first when that is what was said
+    let plastic = q.any(SPRUNG) || q.any(&["openbuilds", "pom", "delrin", "acetal", "plastic"]);
+    let metal = q.any(&["housing", "bracket", "seat", "conversion", "aluminium", "aluminum"]);
+    [("nutblock", plastic, metal), ("housing", !plastic, false)].iter().map(|(k, first, out)| found(if *out { score - 10 } else if *first { score } else { score - 5 }, &[k])).collect()
 }
 fn t8block_options(_: &[&str]) -> Vec<Opt> { vec![Opt { label: "Type", values: T8_BLOCKS.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect(), free: None }] }
 
@@ -530,7 +570,7 @@ fn nut_kind(q: &Query) -> Option<&'static str> {
 }
 
 fn trnut_find(q: &Query) -> Vec<Found> {
-    if !q.any(NUT) || q.any(BLOCK) || q.any(NOT_THIS_NUT) || q.any(SPRUNG) || with_nut(q) { return Vec::new(); }
+    if !for_a_nut(q) || q.any(SPRUNG) || with_nut(q) { return Vec::new(); }
     let Some((of, score)) = tr_asked(q, &ask(q)) else { return Vec::new() };
     let kind = nut_kind(q);
     let mut out = Vec::new();
@@ -666,7 +706,7 @@ fn acmenut_part(args: &[&str]) -> Option<Part> {
     })
 }
 fn acmenut_find(q: &Query) -> Vec<Found> {
-    if !q.any(NUT) || q.any(BLOCK) || q.any(NOT_THIS_NUT) || q.any(SPRUNG) || with_nut(q) { return Vec::new(); }
+    if !for_a_nut(q) || q.any(SPRUNG) || with_nut(q) { return Vec::new(); }
     let Some((of, score, _)) = acme_asked(q) else { return Vec::new() };
     let kind = nut_kind(q);
     let mut out = Vec::new();
@@ -689,8 +729,8 @@ pub static FAMILIES: &[Family] = &[
         options: t8nut_options, find: t8nut_find, part: t8nut_part, samples: &[&["8", "flange"], &["2", "antibacklash"]],
     },
     Family {
-        key: "t8block", name: "T8 nut housing block", group: "Linear motion", kind: "Lead screws", standard: "", words: "t8 tr8 nut housing bracket block seat holder mount conversion aluminium aluminum lead screw leadscrew trapezoidal flange nut 3d printer cnc",
-        options: t8block_options, find: t8block_find, part: t8block_part, samples: &[&["housing"]],
+        key: "t8block", name: "T8 nut housing block", group: "Linear motion", kind: "Lead screws", standard: "", words: "t8 tr8 nut housing bracket block seat holder mount conversion aluminium aluminum lead screw leadscrew trapezoidal flange nut anti backlash openbuilds pom delrin 3d printer cnc",
+        options: t8block_options, find: t8block_find, part: t8block_part, samples: &[&["housing"], &["nutblock"]],
     },
     Family {
         key: "tr", name: "Trapezoidal lead screws (Tr)", group: "Linear motion", kind: "Lead screws", standard: "DIN 103", words: "tr10x2 tr12x3 tr16x4 tr20x4 tr24x5 tr30x6 t10 t12 t16 t20 trapezoidal lead screw leadscrew threaded rod spindle bar power screw acme metric din 103 iso 2904 cnc",
@@ -742,7 +782,7 @@ mod tests {
         first("T8 2 start lead screw 50 cm", "t8:4:500");
         assert_eq!(ids("T8x8 lead screw, 300 mm")[0], "t8:8:300");
         assert_eq!(ids("T8 400mm"), ["t8:8:400", "t8:2:400", "t8:4:400"]);
-        for q in ["T8 torx driver", "T8 coupler", "KP08 bearing", "ball screw", "T8 lamp"] { assert!(!ids(q).iter().any(|i| i.starts_with("t8:")), "{q}: {:?}", ids(q)); }
+        for q in ["T8 torx driver", "T8 coupler", "KP08 bearing", "ball screw", "SFU1605 lead screw 500", "T8 lamp"] { assert!(!ids(q).iter().any(|i| i.starts_with("t8:")), "{q}: {:?}", ids(q)); }
     }
 
     #[test]
@@ -765,7 +805,8 @@ mod tests {
     #[test]
     fn t8_blocks_are_found() {
         for q in ["T8 nut housing", "T8 nut bracket", "T8 nut block", "lead screw nut housing", "T8 trapezoidal lead screw nut housing bracket aluminum", "nut seat T8", "T8 bracket"] { first(q, "t8block:housing"); }
-        for q in ["KP08 bearing block", "T8 lamp holder", "pillow block", "bracket", "ball screw nut housing", "motor mount"] { assert!(!ids(q).iter().any(|i| i.starts_with("t8block:")), "{q}: {:?}", ids(q)); }
+        for q in ["anti backlash nut block", "T8 anti-backlash nut block", "openbuilds nut block", "openbuilds lead screw nut", "delrin nut block lead screw"] { first(q, "t8block:nutblock"); }
+        for q in ["KP08 bearing block", "T8 lamp holder", "pillow block", "bracket", "ball screw nut housing", "SFU1204 nut housing", "motor mount"] { assert!(!ids(q).iter().any(|i| i.starts_with("t8block:")), "{q}: {:?}", ids(q)); }
     }
 
     #[test]
