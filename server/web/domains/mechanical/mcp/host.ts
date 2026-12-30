@@ -239,11 +239,34 @@ export class RebuildPending extends McpToolError {
 }
 
 /**
+ * The meshes an engine's last models were given, by body revision, the longest unused first.  A revision is given
+ * out once, when a feature makes or changes a body, so a body that still has the revision it had is the same body
+ * and its mesh still holds (what a browser tab goes by, kernel/client.ts).  One edit asks for the model five or
+ * six times (as it is, as planned, as saved), and meshing every body of it anew each time was most of what an edit
+ * of a long part studio cost.  Besides the bodies of the model as it is, a few more are kept (a dry run goes from
+ * the model as it is to the planned one, and the next call comes back), and never more than KEEP_MESH_BYTES of them.
+ */
+const lastMeshes = new WeakMap<RegenEngine, Map<number, BodyMesh>>();
+const KEEP_MESH_BYTES = 64 * 1024 * 1024, KEEP_MESHES = 6;
+const meshBytes = (m: BodyMesh): number => m.positions.byteLength + m.normals.byteLength + m.indices.byteLength + m.edges.positions.byteLength + m.vertices.positions.byteLength;
+
+/**
  * Rebuild with a time limit: `engine.regenerate` calls `progress` before each feature it evaluates, and a
- * progress that throws stops it there with every feature built so far still cached.
+ * progress that throws stops it there with every feature built so far still cached.  Every body of the result
+ * has its mesh; only the bodies whose mesh is not at hand are meshed for it.
  */
 export async function regenerateUntil(engine: RegenEngine, features: readonly FeatureInput[], rollback: number, deadline: number, path = "The part studio"): Promise<RegenResult> {
-  return engine.regenerate(features, rollback, [], deadline ? (i) => { if (Date.now() > deadline) throw new RebuildPending(i, Math.min(rollback, features.length), path); } : undefined);
+  let kept = lastMeshes.get(engine);
+  if (!kept) { kept = new Map(); lastMeshes.set(engine, kept); }
+  const had = new Map(kept);
+  const result = await engine.regenerate(features, rollback, Array.from(had.keys()), deadline ? (i) => { if (Date.now() > deadline) throw new RebuildPending(i, Math.min(rollback, features.length), path); } : undefined);
+  for (const b of result.bodies) {
+    if (!b.mesh) b.mesh = had.get(b.rev);
+    if (b.mesh) { kept.delete(b.rev); kept.set(b.rev, b.mesh); }
+  }
+  let bytes = 0, count = 0;
+  for (const [rev, mesh] of Array.from(kept).reverse()) if (++count > result.bodies.length + KEEP_MESHES || (bytes += meshBytes(mesh)) > KEEP_MESH_BYTES) kept.delete(rev);
+  return result;
 }
 
 // ---------------------------------------------------------------- the project's own document (project variables)

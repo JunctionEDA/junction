@@ -4,6 +4,7 @@
 // and measure-body-brep.ts.  Every kernel object made here is deleted before the function returns.
 import { cross, dot, length, normalize, sub, type Vec3 } from "../core/geometry";
 import type { Kernel } from "../kernel/occ";
+import { tightBox } from "../kernel/tessellate";
 import type { Shape } from "../kernel/types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -228,14 +229,7 @@ export function placed(k: Kernel, shape: Shape, t: readonly number[] | null | un
 
 /** The tight box of a shape from its exact geometry: [xmin, ymin, zmin, xmax, ymax, zmax]. */
 export function boxOf(k: Kernel, shape: Shape): [number, number, number, number, number, number] {
-  const oc = k.oc as Any;
-  const bin = new Bin();
-  try {
-    const b = bin.add(new oc.Bnd_Box());
-    oc.BRepBndLib.AddOptimal(shape, b, false, false);
-    if (b.IsVoid()) return [0, 0, 0, 0, 0, 0];
-    return [b.GetXMin(), b.GetYMin(), b.GetZMin(), b.GetXMax(), b.GetYMax(), b.GetZMax()];
-  } finally { bin.empty(); }
+  return (tightBox(k, shape) || [0, 0, 0, 0, 0, 0]).slice() as [number, number, number, number, number, number];
 }
 
 export function volumeOf(k: Kernel, shape: Shape): { volume: number; centre: Vec3 } {

@@ -211,3 +211,32 @@ test("Remove that splits a body makes two bodies; Remove that misses warns", asy
   assert.equal(r.bodies.length, 1);
   engine.dispose();
 });
+
+test("the box of a part with rounded circular edges is the exact one, and a round inside it is not searched for its extremes", async () => {
+  const k = await boot(), oc = k.oc, T = require("./cad-load").load("domains/mechanical/kernel/tessellate.ts"), engine = new K.RegenEngine(k, K.FEATURES);
+  const circle = (x, y) => ({ c: { type: "point", x, y }, o: { type: "circle", center: "c", r: 4 } });
+  const doc = [sketch("s", rect(0, 0, 60, 40, "r")), extrude("e", "s", { depth: 5 }), sketch("t1", circle(12, 20)), extrude("b1", "t1", { operation: "add", depth: 11 }), sketch("t2", circle(40, 20)), extrude("b2", "t2", { operation: "add", depth: 9 })];
+  await engine.regenerate(doc, doc.length, "none");
+  const tops = engine.state.bodies[0].topo.edges.filter((e) => /b\d:end/.test(e.name) && /b\d:side/.test(e.name)); assert.equal(tops.length, 2);
+  doc.push({ id: "f", type: "fillet", name: "f", suppressed: false, params: { edges: tops.map((e) => ({ kind: "edge", body: engine.state.bodies[0].id, name: e.name })), radius: 1 } });
+  const r = await engine.regenerate(doc, doc.length, "none"); assert.deepEqual(r.features.filter((f) => f.status !== "ok"), []);
+  const part = engine.state.bodies[0].shape, B = oc.BRepBndLib, real = B.AddOptimal;
+  /** What the kernel's own search says, of a shape as a whole. */
+  const searched = (shape) => { const b = new oc.Bnd_Box(); real.call(B, shape, b, false, false); const v = [b.GetXMin(), b.GetYMin(), b.GetZMin(), b.GetXMax(), b.GetYMax(), b.GetZMax()]; b.delete(); return v; };
+  const same = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 2e-6, `${a} is not ${b}`));
+  let rounds = 0;
+  B.AddOptimal = Object.assign((s, ...a) => {
+    if (s.ShapeType() === oc.TopAbs_ShapeEnum.TopAbs_FACE) { const ad = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(s), false); if (ad.GetType() === oc.GeomAbs_SurfaceType.GeomAbs_Torus) rounds++; ad.delete(); }
+    return real.call(B, s, ...a);
+  }, real);   // (the kernel's glue keeps its overloads on the function)
+  try {
+    same(T.exactBox(k, part), [0, 0, 0, 60, 40, 11]); same(T.exactBox(k, part), searched(part));
+    assert.equal(rounds, 0, "the plate and the bosses reach as far as their rounds do");
+    // the caller may write in what it gets
+    const mine = T.exactBox(k, part); mine.fill(99); same(T.exactBox(k, part), [0, 0, 0, 60, 40, 11]);
+    // a ring alone, whole and a piece of one, straight and tilted: there the rounds are what is furthest out
+    const at = (d) => new oc.gp_Ax2(new oc.gp_Pnt(5, -3, 2), new oc.gp_Dir(...d));
+    for (const mk of [new oc.BRepPrimAPI_MakeTorus(at([0, 0, 1]), 10, 2), new oc.BRepPrimAPI_MakeTorus(at([1, 2, 3]), 10, 2), new oc.BRepPrimAPI_MakeTorus(at([1, -2, 0.5]), 8, 3, 0.3, 2.1, 1.9)]) { const s = mk.Shape(); same(T.exactBox(k, s), searched(s)); }
+    assert.ok(rounds >= 3);
+  } finally { B.AddOptimal = real; engine.dispose(); }
+});

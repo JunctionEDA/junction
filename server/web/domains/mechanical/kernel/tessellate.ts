@@ -40,15 +40,71 @@ export function qualityFor(k: Kernel, body: Body): MeshQuality {
   };
 }
 
-/** The tight box of a shape from its exact geometry, [xmin, ymin, zmin, xmax, ymax, zmax]; null when it has none. */
-export function exactBox(k: Kernel, shape: unknown): BodyMesh["bbox"] | null {
-  const oc = k.oc as any; const box = new oc.Bnd_Box();
+/** The box of the whole torus a face lies on, or null when it lies on another kind of surface. */
+function torusBox(oc: any, face: unknown): number[] | null {
+  const ad = new oc.BRepAdaptor_Surface(face, false);
   try {
-    oc.BRepBndLib.AddOptimal(shape, box, false, false);
-    if (box.IsVoid()) return null;
-    const b: BodyMesh["bbox"] = [box.GetXMin(), box.GetYMin(), box.GetZMin(), box.GetXMax(), box.GetYMax(), box.GetZMax()];
-    return b.every((v) => Number.isFinite(v)) ? b : null;
-  } catch (e) { return null; } finally { box.delete(); }
+    if (ad.GetType() !== oc.GeomAbs_SurfaceType.GeomAbs_Torus) return null;
+    // this kernel build does not hand out gp_Torus: the centre, the axis and the two radii are read off four of its points
+    const at = (u: number, v: number): number[] => { const p = ad.Value(u, v), r = [p.X(), p.Y(), p.Z()]; p.delete(); return r; };
+    const a = at(0, 0), b = at(Math.PI, 0), c = at(0, Math.PI), d = at(0, Math.PI / 2);
+    const o = a.map((v, i) => (v + b[i]) / 2), outer = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / 2, x = a.map((v, i) => (v - o[i]) / outer);
+    const inner = c.reduce((s, v, i) => s + (v - o[i]) * x[i], 0), ring = (outer + inner) / 2, tube = (outer - inner) / 2;
+    // along an axis of the model the ring reaches as far as it is not tilted out of it, and the tube its radius more
+    const half = d.map((v, i) => ring * Math.sqrt(Math.max(0, 1 - ((v - o[i] - ring * x[i]) / tube) ** 2)) + tube);
+    return [...o.map((v, i) => v - half[i]), ...o.map((v, i) => v + half[i])];
+  } finally { ad.delete(); }
+}
+
+const boxes = new WeakMap<object, readonly number[] | null>();
+/** What a box may be short of BRepBndLib::AddOptimal's, in mm (its own search stops at 1e-7). */
+const BOX_SLACK = 1e-6;
+/**
+ * The six numbers of `exactBox` as BRepBndLib::AddOptimal has them, or null when nothing is in the shape.
+ *
+ * AddOptimal is quick on planes, cylinders, cones and spheres, but it searches for the extremes of a torus, some
+ * 7 ms a face in this build: on a plate with 45 rounded bosses that was 0.32 of its 0.33 s, more than meshing the
+ * plate, every time the part changed.  A piece of a torus lies within the box of the whole one, which is plain
+ * arithmetic; where the other faces span that box already (the round of a boss, of a hole, of a corner: nearly
+ * all of them) the piece cannot reach further, and nothing is searched.
+ *
+ * A shape is not changed once it is made, so its box is worked out once and kept for as long as the shape is held:
+ * the mesh, the mass properties and the measuring services all ask for it.
+ */
+export function tightBox(k: Kernel, shape: unknown): readonly number[] | null {
+  const had = boxes.get(shape as object);
+  if (had !== undefined) return had;
+  const oc = k.oc as any, E = oc.TopAbs_ShapeEnum, box = new oc.Bnd_Box(), mine: { delete(): void }[] = [box];
+  const add = (s: unknown) => oc.BRepBndLib.AddOptimal(s, box, false, false);
+  const read = (): number[] | null => box.IsVoid() ? null : [box.GetXMin(), box.GetYMin(), box.GetZMin(), box.GetXMax(), box.GetYMax(), box.GetZMax()];
+  const each = (what: unknown, outside: unknown, fn: (s: any) => void) => {
+    const ex = new oc.TopExp_Explorer(shape, what, outside); mine.push(ex);
+    for (; ex.More(); ex.Next()) { const s = ex.Current(); mine.push(s); fn(s); }
+  };
+  try {
+    const flat: unknown[] = [], round: { face: unknown; reach: number[] }[] = [];
+    each(E.TopAbs_FACE, E.TopAbs_SHAPE, (s) => { const face = oc.TopoDS.Face(s); mine.push(face); const reach = torusBox(oc, face); if (reach) round.push({ face, reach }); else flat.push(face); });
+    if (!round.length) add(shape);
+    else {
+      flat.forEach(add);
+      each(E.TopAbs_EDGE, E.TopAbs_FACE, add); each(E.TopAbs_VERTEX, E.TopAbs_EDGE, add);   // what is on no face, and on no edge
+      for (const { face, reach } of round) {
+        const b = read();
+        if (!b || ![0, 1, 2].every((i) => reach[i] >= b[i] - BOX_SLACK && reach[i + 3] <= b[i + 3] + BOX_SLACK)) add(face);
+      }
+    }
+    const b = read();
+    boxes.set(shape as object, b);
+    return b;
+  } finally { for (const o of mine.reverse()) o.delete(); }
+}
+
+/** The tight box of a shape from its exact geometry, [xmin, ymin, zmin, xmax, ymax, zmax]; null when it has none.  The caller's own copy. */
+export function exactBox(k: Kernel, shape: unknown): BodyMesh["bbox"] | null {
+  try {
+    const b = tightBox(k, shape);
+    return b && b.every((v) => Number.isFinite(v)) ? b.slice() as BodyMesh["bbox"] : null;
+  } catch (e) { return null; }
 }
 
 export function tessellate(k: Kernel, body: Body, q: MeshQuality = qualityFor(k, body)): BodyMesh {

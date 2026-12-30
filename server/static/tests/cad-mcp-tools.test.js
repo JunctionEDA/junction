@@ -950,6 +950,32 @@ test("a rebuild that runs out of time stops between two features, keeps what it 
   engine.dispose();
 });
 
+test("a body that did not change keeps its mesh: an edit, a dry run and a reading mesh only what is new", async () => {
+  const two = [...BLOCK, { op: "add", type: "sketch", ref: "t", name: "Second", plane: "top", shapes: [{ type: "rectangle", x1: 100, y1: 0, x2: 110, y2: 10 }] }, { op: "add", type: "extrude", name: "Second body", params: { profile: "$t", depth: 4 } }];
+  const doc = apply(emptyDoc(), M.planEdits(emptyDoc(), K.FEATURES, two));
+  const with_ = (edits) => apply(I.parseItemDoc(I.serializeItemDoc(doc), "part-studio"), M.planEdits(doc, K.FEATURES, edits)), taller = with_([{ op: "set", feature: "Second body", params: { depth: 6 } }]);
+  const k = await boot(), engine = new K.RegenEngine(k, K.FEATURES), X = k.oc.ReplicadMeshExtractor, real = X.extract;
+  const build = (d) => { const i = IN.studioInputs(d); return H.regenerateUntil(engine, i.features, i.rollback, 0); };
+  let meshed = 0; X.extract = Object.assign((...a) => { meshed++; return real.apply(X, a); }, real);   // (the kernel's glue keeps its overloads on the function)
+  try {
+    const first = await build(doc); assert.equal(first.bodies.length, 2); assert.equal(meshed, 2);
+    const again = await build(doc);
+    assert.equal(meshed, 2, "nothing changed, nothing is meshed");
+    assert.deepEqual(again.bodies.map((b) => b.mesh === first.bodies.find((x) => x.id === b.id).mesh), [true, true]);
+    const planned = await build(taller);
+    assert.equal(meshed, 3, "only the body that changed");
+    assert.deepEqual(planned.bodies.map((b) => Math.round(b.mesh.bbox[5])), [first.bodies[0].mesh.bbox[5], 6]);
+    assert.equal(planned.bodies[0].mesh, first.bodies[0].mesh);
+    // back to the model as it is, as after a dry run: the changed body was built anew, and has a mesh of its own again
+    const back = await build(doc);
+    assert.equal(meshed, 4); assert.deepEqual(back.bodies.map((b) => b.mesh.bbox), first.bodies.map((b) => b.mesh.bbox));
+    assert.deepEqual(back.bodies.map((b) => [b.mesh.faces.names, b.mesh.edges.names]), first.bodies.map((b) => [b.mesh.faces.names, b.mesh.edges.names]));
+    // features added at the end and taken off again (a dry run): the model as it was is still at hand
+    const more = with_([{ op: "add", type: "sketch", ref: "u", plane: "top", shapes: [{ type: "circle", cx: 105, cy: 5, r: 2 }] }, { op: "add", type: "extrude", params: { profile: "$u", operation: "add", depth: 9 } }]);
+    await build(more); assert.equal(meshed, 5); await build(doc); assert.equal(meshed, 5, "the body as it was before the dry run keeps its mesh");
+  } finally { X.extract = real; engine.dispose(); }
+});
+
 test("an export is named for cad_import by its resource, its link or its id; fields that are only sometimes there can be asked for", () => {
   const id = "fb25a8c1-1a22-4589-9c69-ba75a7710b15";
   assert.equal(H.exportIdOf(`junction://exports/${id}`), id);
