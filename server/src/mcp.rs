@@ -29,6 +29,8 @@ use serde_json::{json, Map, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
+use futures_util::future::{BoxFuture, FutureExt, Shared};
+
 use crate::error::AppResult;
 use crate::mcp_host::{Call, HostPool, Work, BEGUN};
 use crate::oauth::{self, Caller};
@@ -675,11 +677,33 @@ tokio::task_local! {
     static RUN_ID: String;
 }
 
-/// A tool call that outlived the wait its caller was given: it goes on here and get_run collects it.
+/// A tool call that outlived the wait its caller was given: it goes on, and get_run collects it.  Any number of
+/// get_run calls may wait for one run, and its result stays a while after it was given: an answer lost on the way
+/// (a client that was cut off) can be asked for again.
+#[derive(Clone)]
 struct Run {
     user: i64,
     started: Instant,
-    task: tokio::task::JoinHandle<Result<Value, String>>,
+    /// Set once the call has a process to run in.  Until then it waits for one, or for a change of the same thing.
+    begun: Arc<AtomicBool>,
+    /// Takes the call back; only good before it has begun, since what it changed must still be recorded after that.
+    stop: tokio::task::AbortHandle,
+    end: Shared<BoxFuture<'static, Result<Value, String>>>,
+    /// When its result was given.
+    given: Option<Instant>,
+}
+
+/// A call whose caller is waiting for it and does not know of the run yet.  When the caller goes away before the
+/// call has begun it is not made at all: nobody would hear of it, and they may well send it again.
+struct Unheard<'a>(Option<(&'a str, &'a Run)>);
+
+impl Drop for Unheard<'_> {
+    fn drop(&mut self) {
+        if let Some((id, run)) = self.0.take().filter(|(_, run)| !run.begun.load(Ordering::Relaxed)) {
+            run.stop.abort();
+            crate::mcp_host::job_end(id);
+        }
+    }
 }
 
 /// How long a call may take before it is answered with a run to collect.  Claude's connectors give
@@ -687,29 +711,46 @@ struct Run {
 const RUN_WAIT: Duration = Duration::from_secs(45);
 /// A run nobody collected is forgotten after this long (its edits stay; only the report is lost).
 const RUN_KEPT: Duration = Duration::from_secs(3600);
+/// And one whose result was given after this long.
+const RUN_GIVEN: Duration = Duration::from_secs(600);
 
 fn runs() -> &'static Mutex<HashMap<String, Run>> {
     static RUNS: OnceLock<Mutex<HashMap<String, Run>>> = OnceLock::new();
     RUNS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The tools that can take minutes run as a task of their own, so that a caller who stops waiting
-/// (or is cut off) does not stop the work, and the change records are stored whatever happens.
+/// A call to the design tools runs as a task of its own, so that a caller who stops waiting (or is
+/// cut off) does not stop the work, and the change records are stored whatever happens.  One that takes
+/// longer than a client waits is answered with a run to collect: no call leaves its client to give up on it.
 async fn run_tool(state: &AppState, caller: &Arc<Caller>, site: &str, tool: &'static Tool, name: &str, args: Value) -> Result<Value, String> {
     if name == "get_run" {
         let id = args["run_id"].as_str().unwrap_or("").to_string();
-        let run = { let mut all = runs().lock().unwrap(); if all.get(&id).is_some_and(|r| r.user == caller.user.id) { all.remove(&id) } else { None } };
+        let run = runs().lock().unwrap().get(&id).filter(|r| r.user == caller.user.id).cloned();
         let Some(run) = run else {
-            return Err("RUN_NOT_FOUND: There is no run with that id still waiting to be collected: its result was already returned, or it is more than an hour old. list_changes shows what it changed.".into());
+            return Err("RUN_NOT_FOUND: There is no run with that id: the id is wrong, or its result was given more than ten minutes ago (or never asked for in an hour). list_changes shows what it changed.".into());
         };
         // wait_s 0 only looks: where the run is and the end of its log, at once
         let wait = Duration::from_secs(args["wait_s"].as_u64().unwrap_or(45).min(50));
         let tail = args["log_lines"].as_u64().unwrap_or(12).min(200) as usize;
-        return settle(id, run, wait, tail).await;
+        let end = settle(&id, &run, wait, tail).await;
+        return end.unwrap_or_else(|still| Ok(still));
     }
     if name == "cancel_run" {
         let id = args["run_id"].as_str().unwrap_or("").to_string();
         let keep = args["keep"].as_bool().unwrap_or(false);
+        // a call that has not begun is simply taken back
+        let queued = {
+            let mut all = runs().lock().unwrap();
+            if all.get(&id).is_some_and(|r| r.user == caller.user.id && !r.begun.load(Ordering::Relaxed)) { all.remove(&id) } else { None }
+        };
+        if let Some(run) = queued {
+            run.stop.abort();
+            crate::mcp_host::job_end(&id);
+            return Ok(json!([text_content(&json!({
+                "ok": true, "run_id": id, "asked": "cancel", "state": "cancelled",
+                "note": "The call was still waiting for its turn and was taken back. Nothing was changed and there is nothing to collect.",
+            }))]));
+        }
         if !crate::mcp_host::job_control(&id, caller.user.id, keep) {
             return Err("RUN_NOT_FOUND: There is no run with that id still working: it has finished (get_run returns its result), or the id is wrong.".into());
         }
@@ -722,51 +763,68 @@ async fn run_tool(state: &AppState, caller: &Arc<Caller>, site: &str, tool: &'st
             },
         }))]));
     }
-    if !matches!(name, "run_python" | "apply_changes") {
+    if !tool.host {
         return call_tool(state, caller, site, tool, name, args).await;
     }
     let (state, caller, site, name) = (state.clone(), caller.clone(), site.to_string(), name.to_string());
     let user = caller.user.id;
     let id = Uuid::new_v4().simple().to_string()[..12].to_string();
     crate::mcp_host::job_begin(&id, user);
-    let task = tokio::spawn(RUN_ID.scope(id.clone(), async move { call_tool(&state, &caller, &site, tool, &name, args).await }));
-    // KC_MCP_RUN_WAIT (seconds) shortens the wait, for tests of the hand-over
-    let wait = std::env::var("KC_MCP_RUN_WAIT").ok().and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(RUN_WAIT);
-    settle(id, Run { user, started: Instant::now(), task }, wait, 6).await
-}
-
-/// The run's result when it comes within `wait`; otherwise the run is kept and the answer says how to collect it.
-async fn settle(id: String, mut run: Run, wait: Duration, tail: usize) -> Result<Value, String> {
-    match tokio::time::timeout(wait, &mut run.task).await {
-        Ok(Ok(result)) => {
+    // the event stream's own flag where the call came over one, so that both know when it has begun
+    let begun = BEGUN.try_with(Clone::clone).unwrap_or_default();
+    let task = tokio::spawn(BEGUN.scope(begun.clone(), RUN_ID.scope(id.clone(), {
+        let id = id.clone();
+        async move {
+            let end = call_tool(&state, &caller, &site, tool, &name, args).await;
             crate::mcp_host::job_end(&id);
-            result
+            end
         }
-        Ok(Err(e)) => {
-            crate::mcp_host::job_end(&id);
+    })));
+    let stop = task.abort_handle();
+    let end = async move {
+        task.await.unwrap_or_else(|e| {
             tracing::error!("mcp: a run stopped: {e}");
             Err("The run stopped unexpectedly. list_changes shows what it changed before that.".into())
+        })
+    };
+    let run = Run { user, started: Instant::now(), begun, stop, end: end.boxed().shared(), given: None };
+    // KC_MCP_RUN_WAIT (seconds) shortens the wait, for tests of the hand-over
+    let wait = std::env::var("KC_MCP_RUN_WAIT").ok().and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(RUN_WAIT);
+    let mut unheard = Unheard(Some((&id, &run)));
+    let end = settle(&id, &run, wait, 6).await;
+    unheard.0 = None;
+    end.unwrap_or_else(|still| {
+        let mut all = runs().lock().unwrap();
+        all.retain(|_, r| r.given.map_or(r.started.elapsed() < RUN_KEPT, |at| at.elapsed() < RUN_GIVEN));
+        all.insert(id.clone(), run.clone());
+        Ok(still)
+    })
+}
+
+/// The run's result when it comes within `wait`; otherwise (`Err`) what to say of a run that is still going: where it
+/// is and how to collect it.
+async fn settle(id: &str, run: &Run, wait: Duration, tail: usize) -> Result<Result<Value, String>, Value> {
+    if let Ok(end) = tokio::time::timeout(wait, run.end.clone()).await {
+        if let Some(r) = runs().lock().unwrap().get_mut(id) {
+            r.given.get_or_insert_with(Instant::now);
         }
-        Err(_) => {
-            let seconds = run.started.elapsed().as_secs();
-            // where it is and the end of its log, from what the call has told so far (an autoroute, a placement)
-            let told = crate::mcp_host::job_snapshot(&id, run.user, tail).unwrap_or(Value::Null);
-            let mut all = runs().lock().unwrap();
-            all.retain(|old, r| {
-                let keep = r.started.elapsed() < RUN_KEPT;
-                if !keep {
-                    crate::mcp_host::job_end(old);
-                }
-                keep
-            });
-            all.insert(id.clone(), run);
-            Ok(json!([text_content(&json!({
-                "running": true, "run_id": id, "state": "running", "seconds": seconds,
-                "progress": told["progress"], "log_lines": told["log_lines"], "log": told["log"], "asked": told["asked"],
-                "note": "Still working: the design is drawn in the document as each part of the script finishes planning. Call get_run with this run_id to wait for the result (wait_s 0 only looks at the progress and the log); cancel_run stops it (keep: true keeps what an autoroute has routed so far). Do not start the same call again.",
-            }))]))
-        }
+        return Ok(end);
     }
+    let seconds = run.started.elapsed().as_secs();
+    if !run.begun.load(Ordering::Relaxed) {
+        let ahead: Vec<Value> = hosts().running(run.user).into_iter().map(|(tool, s)| json!({ "tool": tool, "running_s": s })).collect();
+        return Err(json!([text_content(&json!({
+            "running": true, "run_id": id, "state": "waiting", "seconds": seconds, "waiting_for": ahead,
+            "note": "This call has not begun. It waits for an earlier call of yours: one that changes the same thing, or a free process when several long ones are at work (waiting_for lists what is running). It goes ahead by itself; call get_run with this run_id for its result, or cancel_run to take it back. Do not send the same call again.",
+        }))]));
+    }
+    // where it is and the end of its log, from what the call has told so far (an autoroute, a placement)
+    let told = crate::mcp_host::job_snapshot(id, run.user, tail).unwrap_or(Value::Null);
+    Err(json!([text_content(&json!({
+        "running": true, "run_id": id, "state": "running", "seconds": seconds,
+        "progress": told["progress"], "log_lines": told["log_lines"], "log": told["log"], "asked": told["asked"],
+        "note": "Still working (what a script or a change draws appears in the document as each part of it is ready). Call get_run with this run_id to wait for the result (wait_s 0 only looks at the progress and the log); cancel_run stops it (keep: true keeps what an autoroute has routed so far). Do not start the same call again.",
+    }))]))
 }
 
 // ------------------------------------------------------------------ projects
@@ -1076,11 +1134,96 @@ fn writes_of(name: &str, args: &Value, project: Option<&ProjectCtx>, undone: Opt
     }
 }
 
+/// Names an edit is often given by mistake, and the op that does it.
+const MEANT: &[(&str, &str)] = &[
+    ("title", "set_page"), ("paper", "set_page"), ("title_block", "set_page"), ("sheet_title", "set_page"), ("page_size", "set_page"), ("revision", "set_page"), ("rename_sheet", "set_page"),
+    ("value", "set_field"), ("reference", "set_field"), ("footprint", "set_field"), ("property", "set_field"),
+    ("delete", "remove"), ("delete_item", "remove"), ("rotate", "move"), ("flip", "move"), ("position", "move"),
+    ("symbol", "add_symbol"), ("component", "add_symbol"), ("part", "add_symbol"), ("place", "add_symbol"), ("wire", "add_wire"), ("connect", "add_wire"),
+    ("label", "add_label"), ("net_label", "add_label"), ("global_label", "add_label"), ("no_connect", "add_no_connect"), ("junction", "add_junction"), ("text", "add_text"),
+    ("track", "add_track"), ("via", "add_via"), ("zone", "add_item"), ("pour", "add_item"), ("subsheet", "add_sheet"), ("sub_sheet", "add_sheet"),
+    ("auto_route", "autoroute"), ("autoplace", "auto_place"), ("sync", "update_from_schematic"), ("update_pcb", "update_from_schematic"), ("rules", "set_rules"),
+    ("type", "add"), ("feature", "add"), ("sketch", "add"), ("extrude", "add"), ("delete_feature", "delete"), ("variable", "set_variable"), ("material", "set_part"), ("name", "set_part"), ("color", "set_part"),
+];
+
+/// The op of this list an edit named `said` was meant to be, if it can be told.
+fn meant_op<'a>(said: &str, ops: &[&'a str]) -> Option<&'a str> {
+    let said = said.trim().to_lowercase().replace(['-', ' '], "_");
+    let known = |op: &str| ops.iter().copied().find(|o| *o == op);
+    // "set_title", "add_title", "change_title" and "title" are one thing to say
+    let bare = ["set_", "add_", "change_", "create_", "update_", "edit_"].iter().find_map(|p| said.strip_prefix(p)).unwrap_or(&said);
+    known(&said)
+        .or_else(|| known(bare))
+        .or_else(|| [said.as_str(), bare].iter().find_map(|s| MEANT.iter().find(|(a, op)| a == s && known(op).is_some()).and_then(|(_, op)| known(op))))
+        .or_else(|| ops.iter().copied().find(|o| ["set_", "add_"].iter().any(|p| o.strip_prefix(p) == Some(bare))))
+        .or_else(|| ops.iter().copied().map(|o| (o, strsim(&said, o))).filter(|(o, d)| *d <= 1 + o.len() / 5).min_by_key(|(_, d)| *d).map(|(o, _)| o))
+}
+
+/// How many letters apart two words are.
+fn strsim(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut diagonal = std::mem::replace(&mut row[0], i + 1);
+        for (j, y) in b.iter().enumerate() {
+            let next = (diagonal + usize::from(x != *y)).min(row[j] + 1).min(row[j + 1] + 1);
+            diagonal = std::mem::replace(&mut row[j + 1], next);
+        }
+    }
+    row[b.len()]
+}
+
+/// What is wrong with a call whose edits name no `op`, or one the tool does not have.  Told at once, before a
+/// document is opened or another call waited for: the client learns what to send instead of running into its own
+/// time limit.
+fn misnamed_edits(tool: &Tool, args: &Value) -> Option<String> {
+    let ops: Vec<&str> = tool.def["inputSchema"]["properties"]["edits"]["items"]["properties"]["op"]["enum"].as_array()?.iter().filter_map(Value::as_str).collect();
+    let text = tool.def["description"].as_str().unwrap_or("");
+    // the line of the description that says what an op takes: "- set_page (schematic): {paper?, title?, ...}"
+    let usage = |op: &str| -> String {
+        let line = text.lines().find(|l| l.strip_prefix("- ").is_some_and(|l| l.split([':', '(']).next().unwrap_or("").split(',').any(|w| w.trim() == op)));
+        match line.and_then(|l| l.find('{').and_then(|a| l[a..].find('}').map(|b| &l[a..a + b + 1]))) {
+            Some(takes) => format!(" {op} takes {takes}."),
+            None => String::new(),
+        }
+    };
+    let mut wrong = Vec::new();
+    for (i, e) in args["edits"].as_array()?.iter().enumerate() {
+        let n = i + 1;
+        let Some(fields) = e.as_object() else {
+            wrong.push(format!("edit {n} is not an object"));
+            continue;
+        };
+        let said = fields.get("op").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        if said.is_some_and(|op| ops.contains(&op)) {
+            continue;
+        }
+        let (what, meant) = match said {
+            Some(op) => (format!("edit {n}: there is no op \"{op}\""), meant_op(op, &ops)),
+            // { "set_title": "Main" }: the name of the edit was given as a field
+            None => (format!("edit {n} has no op"), fields.keys().find_map(|k| meant_op(k, &ops))),
+        };
+        wrong.push(match meant {
+            Some(op) => format!("{what}. Did you mean {{ \"op\": \"{op}\", ... }}?{}", usage(op)),
+            None => what,
+        });
+    }
+    if wrong.is_empty() {
+        return None;
+    }
+    let more = wrong.len().saturating_sub(6);
+    wrong.truncate(6);
+    Some(format!("Nothing was changed. Every edit is an object that names what it does in `op`.\n- {}{}\nThe ops are: {}.", wrong.join("\n- "), if more > 0 { format!("\n- and {more} more") } else { String::new() }, ops.join(", ")))
+}
+
 async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, name: &str, mut args: Value) -> Result<Value, String> {
     // listing the folders asks no more of the connection and the person than reading the project does
     let writes = tool.write && !(name == "folders" && args["action"] == "list");
     if writes && !caller.can_write {
         return Err("This connection was allowed to read only. To let it make changes, disconnect it under Connected apps and connect again with \"Let it make changes\" ticked.".into());
+    }
+    if let Some(wrong) = misnamed_edits(tool, &args) {
+        return Err(wrong);
     }
     let project = if tool.project { Some(resolve_project(state, caller, &args["project"]).await?) } else { None };
 
@@ -1239,7 +1382,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         request["run"] = json!(run);
     }
     // The autorouter may be given up to five minutes by the call itself.
-    let limit = Duration::from_secs(if name == "apply_changes" { 420 } else if name == "run_python" { 480 } else { 150 });
+    let limit = Duration::from_secs(if name == "apply_changes" { 420 } else if name == "run_python" { 480 } else { 300 });
     // Server compute is metered on the hosted service (billing.rs); off on self-hosted servers.
     let metered = metered_kind(name, &request["args"]);
     let project_id = project.as_ref().map(|p| p.id);
@@ -1514,6 +1657,31 @@ mod tests {
         assert_eq!(work_of("apply_changes", &json!({ "edits": [{ "op": "autoroute" }] })), Work::Long);
         assert_eq!(work_of("apply_changes", &json!({ "edits": [{ "op": "set_page" }] })), Work::Quick);
         assert_eq!(work_of("cad_edit_features", &json!({})), Work::Quick);
+    }
+
+    #[test]
+    fn edits_without_a_known_op_are_told_at_once() {
+        let said = |name: &str, edits: Value| misnamed_edits(catalog().iter().find(|t| t.def["name"] == name).unwrap(), &json!({ "edits": edits }));
+        // what an assistant sent, and waited over two minutes on
+        let e = said("apply_changes", json!([{ "set_title": "FPGA" }])).unwrap();
+        assert!(e.contains("edit 1 has no op") && e.contains(r#"{ "op": "set_page", ... }"#) && e.contains("set_page takes {paper?, width?, height?, title?"), "{e}");
+        for (tool, wrong, right) in [
+            ("apply_changes", "set_title", "set_page"), ("apply_changes", "rename_sheet", "set_page"), ("apply_changes", "delete", "remove"), ("apply_changes", "add_component", "add_symbol"),
+            ("apply_changes", "auto_route", "autoroute"), ("apply_changes", "set_value", "set_field"), ("apply_changes", "add_wires", "add_wire"), ("apply_changes", "Set-Layers", "set_layers"),
+            ("apply_changes", "stackup", "set_stackup"), ("cad_edit_features", "set_material", "set_part"), ("cad_edit_features", "variable", "set_variable"), ("cad_edit_features", "add_sketch", "add"),
+            ("cad_edit_assembly", "add_mate", "mate"), ("cad_edit_assembly", "inserts", "insert"),
+        ] {
+            let e = said(tool, json!([{ "op": wrong }])).unwrap();
+            assert!(e.contains(&format!("there is no op \"{wrong}\". Did you mean {{ \"op\": \"{right}\", ... }}?")), "{tool} {wrong}: {e}");
+        }
+        assert!(said("cad_edit_features", json!([{ "type": "sketch", "plane": "top" }])).unwrap().contains(r#"{ "op": "add", ... }"#));
+        // nothing near it: the list is still there to choose from
+        let e = said("apply_changes", json!([{ "op": "set_page", "title": "A" }, { "op": "frobnicate" }, 7])).unwrap();
+        assert!(e.contains("- edit 2: there is no op \"frobnicate\"\n- edit 3 is not an object\nThe ops are: set_field, "), "{e}");
+        // good edits pass, and what is not a list of edits is the tool's own to refuse
+        assert!(said("apply_changes", json!([{ "op": "set_page", "title": "FPGA" }, { "op": "annotate" }, { "op": "set_net", "ids": [], "net": "GND" }])).is_none());
+        assert!(said("cad_edit_features", json!([{ "op": "add", "type": "sketch" }])).is_none());
+        assert!(said("apply_changes", json!("[]")).is_none() && said("run_python", json!([{}])).is_none());
     }
 
     #[test]

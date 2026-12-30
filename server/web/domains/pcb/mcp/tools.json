@@ -2925,7 +2925,7 @@
     "name": "get_run",
     "title": "Get run result",
     "write": false,
-    "description": "Wait for a run_python or apply_changes call that was still working when it answered (its answer had running: true and a run_id). Returns that call's result when it is finished, or running: true again with the time so far, where the run is (progress: the router's pass, connections done and routed) and the last lines of its log; then call get_run again. cancel_run stops it. The work goes on by itself in the meantime and the people in the document see the edits arrive.",
+    "description": "Wait for a call that was still working when it answered: any tool that takes longer than 45 seconds answers with running: true and a run_id instead of its result. Returns that call's result when it is finished, or running: true again with the time so far, whether it is running or waiting for an earlier call, where the run is (progress: the router's pass, connections done and routed) and the last lines of its log; then call get_run again. cancel_run stops it. The work goes on by itself in the meantime and the people in the document see the edits arrive.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2941,7 +2941,7 @@
     "name": "cancel_run",
     "title": "Stop or cancel a run",
     "write": false,
-    "description": "Stop a run_python or apply_changes call that is still working (its answer had running: true and a run_id). By default it is cancelled: an autoroute or a placement that is still computing lays nothing down, and a script's further edits are refused (edits it already made stay; undo_changes takes them back). With keep: true an autoroute stops and lays down the best state it has so far, checked against the rules like a full run. The run ends within about a second of its next step; call get_run for how it ended.",
+    "description": "Stop a call that is still working (its answer had running: true and a run_id). One that is still waiting for its turn is taken back at once. By default it is cancelled: an autoroute or a placement that is still computing lays nothing down, and a script's further edits are refused (edits it already made stay; undo_changes takes them back). With keep: true an autoroute stops and lays down the best state it has so far, checked against the rules like a full run. The run ends within about a second of its next step; call get_run for how it ended.",
     "input_schema": {
       "type": "object",
       "properties": {

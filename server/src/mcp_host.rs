@@ -392,7 +392,10 @@ impl Drop for Given {
 
 impl HostPool {
     pub fn new() -> Self {
-        Self::with(Program { node: node_binary(), script: None }, env_number("MCP_MAX_HOSTS", 24) as usize, env_number("KC_MCP_HOSTS_PER_USER", 4) as usize, Duration::from_secs(env_number("KC_MCP_HOST_IDLE_S", 300)))
+        // KC_MCP_HOST_JS: a mcp-host.js on disk (harness-sandbox.js beside it) instead of the embedded one, so that a
+        // change of the tools can be tried without building the server again
+        let script = std::env::var_os("KC_MCP_HOST_JS").map(PathBuf::from).filter(|p| p.is_file());
+        Self::with(Program { node: node_binary(), script }, env_number("MCP_MAX_HOSTS", 24) as usize, env_number("KC_MCP_HOSTS_PER_USER", 4) as usize, Duration::from_secs(env_number("KC_MCP_HOST_IDLE_S", 300)))
     }
 
     fn with(program: Program, max: usize, per_person: usize, idle_limit: Duration) -> Self {

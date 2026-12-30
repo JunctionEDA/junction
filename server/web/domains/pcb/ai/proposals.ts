@@ -2228,6 +2228,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           break;
         }
         default: {
+          if (typeof e.op !== "string" || !e.op) throw new ToolError(`it has no op. An edit names what it does: { op: "set_page", title: "Main" }, { op: "move", ref: "R1", x: 50, y: 40 }`);
           if (!BOARD_OPS.has(e.op) && !SHEET_OPS.has(e.op)) throw new ToolError(`unknown op "${e.op}"`);
           const both = SHEET_OPS.has(e.op) && BOARD_OPS.has(e.op);
           if (!both) { if (SHEET_OPS.has(e.op)) schOnly(e.op); else pcbOnly(e.op); }

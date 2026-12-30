@@ -125,8 +125,8 @@ const before = await tracks();
   const ar = end && routeOf(end);
   check('the stopped run lays down what it had routed', !!end && !end.isError && !!ar && ar.stopped === 'stopped' && ar.routed > 0 && ar.engine === 'core' && Array.isArray(ar.log) && /^stopped/.test(ar.log[ar.log.length - 1]), end && end.text.slice(0, 900));
   check('the board has the new tracks', (await tracks()) !== before);
-  const gone = await call('get_run', { run_id: id });
-  check('a collected run is gone', gone.isError && gone.error.code === 'RUN_NOT_FOUND');
+  const again = await call('get_run', { run_id: id, wait_s: 0 });
+  check('a result can be asked for again, in case it was lost on the way', !again.isError && JSON.stringify(again.data) === JSON.stringify(end.data), again.text && again.text.slice(0, 200));
 }
 
 // ------------------------------------------------------------------ a run that is cancelled
