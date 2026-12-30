@@ -241,7 +241,7 @@ fn build_catalog() -> Vec<Tool> {
         let title = t["title"].as_str().unwrap_or(&name).to_string();
         let write = t["write"].as_bool().unwrap_or(false);
         let project = t["input_schema"]["properties"].get("project").is_some();
-        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "cancel_run" | "view_datasheet");
+        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "cancel_run" | "view_datasheet" | "folders");
         out.push(Tool {
             def: json!({ "name": name, "title": title, "description": t["description"], "inputSchema": t["input_schema"],
                          "annotations": annotations(&title, write, name == "undo_changes" || name == "redo_changes") }),
@@ -275,7 +275,7 @@ fn build_catalog() -> Vec<Tool> {
         "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets",
         "get_items", "run_checks", "review_design", "check_layout", "hand_route", "layout_reuse", "layout_candidates", "design_assertions", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "plan_routes", "main_paths", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "cancel_run", "apply_changes", "propose_fixes", "list_proposals",
         "undo_changes", "redo_changes", "list_changes", "read_document", "list_comments", "add_comment", "resolve_comment", "list_checkpoints",
-        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "split_symbol_units", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "create_pcb", "get_geometry",
+        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "split_symbol_units", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "create_pcb", "folders", "get_geometry",
     ];
     out.sort_by_key(|t| order.iter().position(|n| t.def["name"] == *n).unwrap_or(order.len()));
     out
@@ -854,7 +854,8 @@ async fn list_projects(state: &AppState, caller: &Caller, site: &str, args: &Val
 async fn get_project(state: &AppState, site: &str, p: &ProjectCtx, cad: bool) -> Result<Value, String> {
     let members = persist::list_members(&state.pool, p.id).await.map_err(internal)?;
     let kind = |t: &str| crate::dockind::of(t).name;
-    Ok(json!({
+    let empty = crate::mcp_folders::empty_folders(state, &p.docs).await;
+    let mut out = json!({
         "id": p.id, "name": p.name, "your_role": p.role, "url": format!("{site}/p/{}/edit", p.id),
         "documents": p.docs.iter().map(|d| json!({ "path": d.path, "type": kind(&d.doc_type) })).collect::<Vec<_>>(),
         "members": members.iter().map(|m| json!({ "login": m.login, "role": m.role })).collect::<Vec<_>>(),
@@ -864,7 +865,11 @@ async fn get_project(state: &AppState, site: &str, p: &ProjectCtx, cad: bool) ->
         } else {
             "Schematic sheets and the board are what the document parameter of the other tools takes."
         },
-    }))
+    });
+    if !empty.is_empty() {
+        out["empty_folders"] = json!(empty);
+    }
+    Ok(out)
 }
 
 async fn list_changes(state: &AppState, caller: &Caller, p: &ProjectCtx, args: &Value) -> Result<Value, String> {
@@ -1070,7 +1075,9 @@ fn writes_of(name: &str, args: &Value, project: Option<&ProjectCtx>, undone: Opt
 }
 
 async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, name: &str, mut args: Value) -> Result<Value, String> {
-    if tool.write && !caller.can_write {
+    // listing the folders asks no more of the connection and the person than reading the project does
+    let writes = tool.write && !(name == "folders" && args["action"] == "list");
+    if writes && !caller.can_write {
         return Err("This connection was allowed to read only. To let it make changes, disconnect it under Connected apps and connect again with \"Let it make changes\" ticked.".into());
     }
     let project = if tool.project { Some(resolve_project(state, caller, &args["project"]).await?) } else { None };
@@ -1078,7 +1085,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     // The person's role on the project decides, whatever the connection was allowed: a
     // commenter's assistant may comment, a viewer's may only read.  The endpoints the tools
     // go through refuse as well (http.rs, ws.rs); this is the answer a model can act on.
-    if let (true, Some(p)) = (tool.write, &project) {
+    if let (true, Some(p)) = (writes, &project) {
         let commenting = matches!(name, "add_comment" | "resolve_comment");
         let allowed = match p.role.as_str() {
             "editor" => true,
@@ -1110,6 +1117,10 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
             return Ok(json!([text_content(&get_project(state, site, project.as_ref().expect("project"), cad).await?)]));
         }
         "list_changes" => return Ok(json!([text_content(&list_changes(state, caller, project.as_ref().expect("project"), &args).await?)])),
+        "folders" => {
+            let p = project.as_ref().expect("project");
+            return Ok(json!([text_content(&crate::mcp_folders::run(state, &caller.user, p.id, &p.name, &p.docs, &args).await?)]));
+        }
         "get_design_guide" => return Ok(json!([{ "type": "text", "text": guide(args["topic"].as_str().unwrap_or(""))? }])),
         "view_datasheet" => {
             let url = args["url"].as_str().unwrap_or("").trim().to_string();
@@ -1493,7 +1504,7 @@ mod tests {
     fn catalog_is_complete_and_well_formed() {
         let tools = catalog();
         let names: Vec<&str> = tools.iter().map(|t| t.def["name"].as_str().unwrap()).collect();
-        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "split_symbol_units", "enclosure_from_board", "layout_reuse", "layout_candidates", "design_assertions", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "plan_routes", "main_paths"] {
+        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "split_symbol_units", "enclosure_from_board", "layout_reuse", "layout_candidates", "design_assertions", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "plan_routes", "main_paths", "folders"] {
             assert!(names.contains(&want), "{want} is missing");
         }
         // What only makes sense inside the editor is not offered.

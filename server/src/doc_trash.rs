@@ -145,7 +145,7 @@ pub(crate) fn mentions(text: &str, target: &Document) -> bool {
 }
 
 /// A document as it stands: an item document folded, anything else its newest stored file and the ops' text after it.
-async fn text_now(state: &AppState, d: &Document) -> Option<String> {
+pub(crate) async fn text_now(state: &AppState, d: &Document) -> Option<String> {
     let (seq, bytes) = persist::latest_snapshot(&state.pool, d.id).await.ok()??;
     let file = String::from_utf8(bytes).ok()?;
     let ops = persist::ops_since(&state.pool, d.id, seq).await.ok().unwrap_or_default();
@@ -194,7 +194,7 @@ async fn editor(state: &AppState, user: &persist::User, project: Uuid) -> AppRes
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct RemoveRequest {
     #[serde(default)]
     pub paths: Vec<String>,
@@ -227,10 +227,16 @@ pub async fn remove(
     LenientJson(req): LenientJson<RemoveRequest>,
 ) -> AppResult<Response> {
     editor(&state, &user, id).await?;
+    Ok(Json(remove_core(&state, &user, id, &req).await?).into_response())
+}
+
+/// The removal itself: the route above and the assistant's `folders` tool (mcp_folders.rs).  Access is the
+/// caller's to check.
+pub(crate) async fn remove_core(state: &AppState, user: &persist::User, id: Uuid, req: &RemoveRequest) -> AppResult<Value> {
     let docs = persist::project_documents(&state.pool, id).await?;
     let planned = if req.any { plan_any(&docs, &req.paths, req.folder.as_deref()) } else { plan_targets(&docs, &req.paths, req.folder.as_deref()) };
     let targets = planned.map_err(AppError::BadRequest)?;
-    let deps = dependents(&state, &docs, &targets).await;
+    let deps = dependents(state, &docs, &targets).await;
     let mut edited = Vec::new();
     if req.untouched {
         for t in &targets {
@@ -258,7 +264,7 @@ pub async fn remove(
             return Err(AppError::BadRequest(format!("nothing was removed: {}. {}", blocked.join("; "),
                 if deps.is_empty() { String::new() } else { format!("Dependents: {}", deps.iter().map(|d| format!("{} -> {}", d["document"].as_str().unwrap_or(""), d["references"])).collect::<Vec<_>>().join("; ")) })));
         }
-        return Ok(Json(json!({ "dry_run": true, "action": action, "documents": listed, "dependents": deps, "blocked": blocked })).into_response());
+        return Ok(json!({ "dry_run": true, "action": action, "documents": listed, "dependents": deps, "blocked": blocked }));
     }
 
     let batch = Uuid::new_v4();
@@ -274,10 +280,10 @@ pub async fn remove(
     }
     tx.commit().await?;
     for t in &targets {
-        notify_docs(&state, id, &user, "deleted", t.id, &t.path, &t.doc_type, None).await;
+        notify_docs(state, id, user, "deleted", t.id, &t.path, &t.doc_type, None).await;
     }
-    Ok(Json(json!({ "removed": listed, "permanent": req.permanent, "batch": (!req.permanent).then_some(batch), "dependents": deps,
-                    "restore": (!req.permanent).then(|| format!("restore with batch {batch}")) })).into_response())
+    Ok(json!({ "removed": listed, "permanent": req.permanent, "batch": (!req.permanent).then_some(batch), "dependents": deps,
+               "restore": (!req.permanent).then(|| format!("restore with batch {batch}")) }))
 }
 
 /// GET /api/projects/{id}/doc-trash
@@ -318,6 +324,12 @@ pub async fn restore(
     LenientJson(req): LenientJson<RestoreRequest>,
 ) -> AppResult<Response> {
     editor(&state, &user, id).await?;
+    Ok(Json(restore_core(&state, &user, id, &req).await?).into_response())
+}
+
+/// The restoring itself: the route above and the assistant's `folders` tool (mcp_folders.rs).  Access is the
+/// caller's to check.
+pub(crate) async fn restore_core(state: &AppState, user: &persist::User, id: Uuid, req: &RestoreRequest) -> AppResult<Value> {
     let rows = sqlx::query("SELECT doc_id, path, doc_type FROM doc_trash WHERE project_id = $1 AND batch = $2 ORDER BY path")
         .bind(id).bind(req.batch).fetch_all(&state.pool).await?;
     if rows.is_empty() {
@@ -339,7 +351,7 @@ pub async fn restore(
     }
     let listed: Vec<Value> = chosen.iter().map(|c| json!({ "path": c.1, "doc_type": c.2, "docId": c.0 })).collect();
     if req.dry_run {
-        return Ok(Json(json!({ "dry_run": true, "restore": listed })).into_response());
+        return Ok(json!({ "dry_run": true, "restore": listed }));
     }
     let mut tx = state.pool.begin().await?;
     for (doc, path, _) in &chosen {
@@ -348,9 +360,9 @@ pub async fn restore(
     }
     tx.commit().await?;
     for (doc, path, doc_type) in &chosen {
-        notify_docs(&state, id, &user, "added", *doc, path, doc_type, None).await;
+        notify_docs(state, id, user, "added", *doc, path, doc_type, None).await;
     }
-    Ok(Json(json!({ "restored": listed })).into_response())
+    Ok(json!({ "restored": listed }))
 }
 
 #[derive(Deserialize)]

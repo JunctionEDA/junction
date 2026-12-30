@@ -3,6 +3,7 @@
     "id": "2026-12-30",
     "date": "2026-12-30",
     "items": [
+      { "title": "Project folders through the MCP", "summary": "An AI connected through the MCP can now make folders in a project, rename and move them, put part studios, assemblies and files in them, and delete them to the trash and back. Everyone with the project open sees each change at once. Parts keep working wherever they go, and a 3D model that a board uses is not moved away from it without asking.", "doc": "ai/mcp" },
       { "title": "The desktop app updates itself", "summary": "When a new release is out, the desktop app downloads it in the background, checks its signature, and installs it when you quit. Restart Now installs it straight away and opens Junction again. Works on macOS, Windows and Linux, and can be turned off in Preferences > Packages and Updates. From desktop 2.4.5.", "doc": "reference/desktop-updates" }
     ]
   },

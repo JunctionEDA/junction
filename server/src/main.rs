@@ -45,6 +45,7 @@ mod lenient_json;
 mod merge;
 mod libs;
 mod mcp;
+mod mcp_folders;
 mod mcp_host;
 mod oauth;
 mod pages;

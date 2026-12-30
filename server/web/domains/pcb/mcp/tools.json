@@ -94,6 +94,28 @@
     }
   },
   {
+    "name": "folders",
+    "title": "Project folders",
+    "write": true,
+    "description": "Create and organize the folders of a project, as the person does on its Home tab. Everyone who has the project open sees it at once. action list: every folder with how many files are directly in it, empty folders included. create: a new empty folder at path, with any parents it needs. move: rename or move the folder from, with everything in it, to the path to (a PCB's folder takes its own files' names along). move_documents: put documents, by their exact paths, in the folder to, which is made if it is not there; \"\" is the project's root. delete: the folder at path and everything in it go to the project's trash; dry_run says what would go. restore: put back what a delete took, by its batch. Part studios and assemblies keep working wherever they are moved. A 3D model, sub-sheet or library file is found by its path, so moving one away from a board, schematic or library table that uses it is refused with the names unless force is given. A PCB's own folder holds only that PCB: nothing moves into it, and its files move only with it.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "The project: its id or exact name, from list_projects." },
+        "action": { "type": "string", "enum": ["list", "create", "move", "move_documents", "delete", "restore"] },
+        "path": { "type": "string", "description": "create, delete: the folder, for example \"Enclosure/Fasteners\"." },
+        "from": { "type": "string", "description": "move: the folder as it is now." },
+        "to": { "type": "string", "description": "move: the folder's new path. move_documents: the folder the documents go into, \"\" for the project's root." },
+        "documents": { "type": "array", "items": { "type": "string" }, "maxItems": 200, "description": "move_documents: the documents' exact paths, from get_project." },
+        "batch": { "type": "string", "description": "restore: the batch a delete returned." },
+        "dry_run": { "type": "boolean", "description": "delete, restore: say what would happen and change nothing." },
+        "force": { "type": "boolean", "description": "Go ahead although other documents lose what they use, or a deleted folder holds a whole PCB. Only once the person agreed." }
+      },
+      "required": ["project", "action"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "get_design_guide",
     "title": "Design guide",
     "write": false,
