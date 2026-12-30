@@ -627,6 +627,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/parts/model-file", get(parts::get_model_file))
         .route("/api/models3d/providers", get(models3d::list_providers))
         .route("/api/models3d/search", get(models3d::search))
+        .route("/api/models3d/catalog", get(models3d::get_catalog))
+        .route("/api/models3d/configure", get(models3d::configure))
         .route("/api/models3d/model", get(models3d::get_model))
         .route("/api/models3d/image", get(models3d::get_image))
         .route("/api/libraries", get(parts::list_libraries).post(parts::create_library))

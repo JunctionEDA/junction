@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use serde_json::{json, Value};
 
-use super::{check_step, download, enc, env_opt, env_url, from_app, http, mcmaster_number, standard, Cx, MResult, Model, ModelHit, Provider};
+use super::{catalog, check_step, download, enc, env_opt, env_url, from_app, http, mcmaster_number, standard, Cx, MResult, Model, ModelHit, Provider};
 use crate::kicadlib;
 use crate::parts;
 use crate::parts::vendors::{self, ErrKind, VendorErr};
@@ -41,7 +41,11 @@ fn text(v: &Value, keys: &[&str]) -> String {
     keys.iter().find_map(|k| match v.get(*k) { Some(Value::String(s)) => Some(s.trim().to_string()), Some(Value::Number(n)) => Some(n.to_string()), _ => None }).unwrap_or_default()
 }
 /// A query that names hardware or a supplier's number is not a search of an electronics catalogue.
-fn is_hardware(q: &str) -> bool { mcmaster_number(q).is_some() || !standard::search(q, 1).is_empty() }
+fn is_hardware(q: &str) -> bool {
+    mcmaster_number(q).is_some() || !standard::search(q, 1).is_empty()
+        // boards, connectors and switches are drawn too, and are what an electronics catalogue sells
+        || catalog::search(q, 1).first().is_some_and(|(_, i)| i.family.group != "Electronics")
+}
 
 // ------------------------------------------------------------------ LCSC
 

@@ -330,15 +330,33 @@ async function getBom(req: McpRequest): Promise<McpReply> {
 
 // ---------------------------------------------------------------- suppliers' models and standard parts
 
-async function searchModels(req: McpRequest, query: string): Promise<ModelSearch> {
-  return (await api(req, `/api/models3d/search?q=${encodeURIComponent(query)}`)) as ModelSearch;
+async function searchModels(req: McpRequest, query: string, o: { provider?: string; limit?: number } = {}): Promise<ModelSearch> {
+  return (await api(req, `/api/models3d/search?q=${encodeURIComponent(query)}${o.provider ? `&provider=${encodeURIComponent(o.provider)}` : ""}${o.limit ? `&limit=${o.limit}` : ""}`)) as ModelSearch;
+}
+
+/** The kinds of standard part the server draws ("families"), or one kind's sizes and choices ("family:nema", "family:nema:17"). */
+async function browseTool(req: McpRequest, q: string): Promise<McpReply | null> {
+  if (/^(families|catalogue|catalog)$/i.test(q)) {
+    const r = (await api(req, "/api/models3d/catalog")) as { groups: { name: string; families: { key: string; name: string; standard: string; id: string }[] }[] };
+    return { result: { groups: Object.fromEntries(r.groups.map((g) => [g.name, g.families.map((f) => `${f.key}: ${f.name}${f.standard && !f.name.includes(f.standard) ? ` (${f.standard})` : ""}, e.g. ${f.id}`)])),
+      note: "Look at one kind's sizes with query \"family:<key>\". Its id is a part: cad_edit_assembly { op: \"insert\", standard: \"<id>\" }." } };
+  }
+  const m = /^family:\s*([a-z0-9]+)((?::[^:]+)*)$/i.exec(q);
+  if (!m) return null;
+  const r = (await api(req, `/api/models3d/configure?family=${encodeURIComponent(m[1])}${m[2] ? `&values=${encodeURIComponent(m[2].slice(1))}` : ""}`)) as { family: string; name: string; standard: string; id: string | null; part: ModelHit | null; options: { label: string; value: string; values: [string, string][]; free: { min: number; max: number; unit: string } | null }[] };
+  return { result: { family: r.family, name: r.name, ...(r.standard ? { standard: r.standard } : {}), id: `${[r.family, ...r.options.map((o) => `<${o.label.toLowerCase()}>`)].join(":")}`,
+    choices: r.options.map((o) => ({ choice: o.label, values: o.values.map(([v, t]) => (v === t || t === `${v} mm` ? v : `${v} (${t})`)), ...(o.free ? { or_any: `${o.free.min} to ${o.free.max} ${o.free.unit}` } : {}) })),
+    ...(r.part ? { example: { id: r.part.id, title: r.part.title, description: r.part.description, size_mm: r.part.size, note: r.part.note } } : {}),
+    note: "The values of a later choice can depend on an earlier one: ask again with \"family:<key>:<first value>\". Insert with cad_edit_assembly { op: \"insert\", standard: \"<id>\" }." } };
 }
 
 async function searchTool(req: McpRequest): Promise<McpReply> {
   const q = typeof req.args.query === "string" ? req.args.query.trim() : "";
-  if (!q) throw new McpToolError("query is what to look for: a standard size (\"M5x20 socket head\", \"M4 nut\", \"608 bearing\") or a supplier's part number.");
-  const r = await searchModels(req, q);
+  if (!q) throw new McpToolError("query is what to look for: a standard part (\"M5x20 socket head\", \"NEMA 17 48mm\", \"UCP205\", \"GT2 20T pulley 5mm bore\"), a supplier's part number, or \"families\" for every kind of part drawn here.");
+  const browsed = await browseTool(req, q);
+  if (browsed) return browsed;
   const limit = Math.max(1, Math.min(30, Math.round(Number(req.args.limit) || 10)));
+  const r = await searchModels(req, q, { limit });
   const rows = r.results.slice(0, limit).map((h) => ({
     title: h.title, model: { provider: h.provider, id: h.id, title: h.title }, supplier: h.supplier, part_number: h.part_number || undefined, description: h.description || undefined,
     ...(h.size ? { size_mm: h.size } : {}), ...(h.generated ? { drawn_from_standard: true } : {}),
@@ -346,7 +364,7 @@ async function searchTool(req: McpRequest): Promise<McpReply> {
   }));
   return {
     result: { query: q, count: r.results.length, results: rows, ...(r.errors && r.errors.length ? { errors: r.errors.map((e) => `${e.name}: ${e.message}`) } : {}),
-      note: rows.some((x) => x.placeable) ? "Place one with cad_edit_assembly { op: \"insert\", model: <a result's model> }, or { op: \"insert\", standard: \"<the same words>\" } for the first drawn standard part. size_mm is the part's box." : "Nothing here can be placed. Try a standard size (\"M5x20 socket head\", \"M4 hex nut\", \"M4 washer\", \"608 bearing\")." },
+      note: rows.some((x) => x.placeable) ? "Place one with cad_edit_assembly { op: \"insert\", model: <a result's model> }, or { op: \"insert\", standard: \"<the same words>\" } for the first drawn standard part. size_mm is the part's box." : "Nothing here can be placed. Try a standard part (\"M5x20 socket head\", \"608 bearing\", \"NEMA 17\"), or query \"families\" for every kind of part drawn here." },
   };
 }
 
@@ -391,14 +409,16 @@ async function resolveInsert(req: McpRequest, p: McpProject, self: McpDocEntry, 
         const r = await searchModels(req, e.standard.trim());
         // the words asked for must be the part's: a search that finds something else ("flange" answered with a nut) is not it
         const asked = e.standard.toLowerCase().split(/[^a-z]+/).filter((w: string) => w.length >= 3 && !/^m\d/.test(w) && !["and", "the", "with", "for", "mm"].includes(w));
-        const fits = (h: ModelHit): boolean => { const text = `${h.title} ${h.description} ${h.part_number}`.toLowerCase(); return asked.every((w: string) => text.includes(w) || text.includes(w.replace(/s$/, ""))); };
+        const fits = (h: ModelHit): boolean => { if (h.id === e.standard.trim()) return true; const text = `${h.title} ${h.description} ${h.part_number} ${h.keywords || ""}`.toLowerCase(); return asked.every((w: string) => text.includes(w) || text.includes(w.replace(/s$/, ""))); };
         hit = r.results.find((h) => h.generated && h.format && !h.upload && fits(h)) || r.results.find((h) => h.format && !h.upload && fits(h));
-        if (!hit) return { offers: [], problem: `nothing that can be placed matches "${e.standard}"${r.results.length ? ` (found: ${r.results.slice(0, 4).map((h) => h.title).join(", ")})` : ""}. Try a standard size such as "M5x20 socket head", "M4 hex nut", "M4 washer", "608 bearing", or look with cad_search_models` };
+        if (!hit) return { offers: [], problem: `nothing that can be placed matches "${e.standard}"${r.results.length ? ` (found: ${r.results.slice(0, 4).map((h) => h.title).join(", ")})` : ""}. Try a standard part such as "M5x20 socket head", "608 bearing", "NEMA 17 48mm", or look with cad_search_models (query "families" lists every kind)` };
       } else if (e.model && typeof e.model === "object" && typeof e.model.provider === "string" && typeof e.model.id === "string") {
-        const r = await searchModels(req, String(e.model.title || e.model.id.split("|").pop() || e.model.id)).catch(() => null);
+        // a drawn part is found again by its id; a supplier's by its name, which is what its search takes
+        const drawn = e.model.provider === "standard";
+        const r = await searchModels(req, drawn ? e.model.id : String(e.model.title || e.model.id.split("|").pop() || e.model.id), drawn ? { provider: "standard" } : {}).catch(() => null);
         hit = (r && r.results.find((h) => h.provider === e.model.provider && h.id === e.model.id)) || ({ provider: e.model.provider, id: e.model.id, supplier: e.model.provider, part_number: "", title: String(e.model.title || e.model.id), description: "", format: "step", url: "", generated: false } as ModelHit);
         if (hit.upload || !hit.format) return { offers: [], problem: hit.note || `${hit.title} has no model the server can fetch; the person can download the supplier's STEP file and add it to the project, then insert it as a part` };
-      } else return { offers: [], problem: "standard is a size in words (\"M5x20 socket head\"); model is { provider, id, title } from cad_search_models" };
+      } else return { offers: [], problem: "standard is a part in words (\"M5x20 socket head\") or its id (\"nema:17:48\"); model is { provider, id, title } from cad_search_models" };
       entry = await modelStudio(req, p, hit); supplier = supplierOf(hit); title = hit.title;
     } else if (e.part !== undefined) entry = findDocument(p, e.part, ["part_studio"], "part studio", "(none; cad_create_part_studio makes one)");
     else return { offers: [] };

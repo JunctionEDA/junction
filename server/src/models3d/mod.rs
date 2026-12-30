@@ -5,8 +5,9 @@
 //! an assembly.  Every source is a `Provider`: `search(query)` lists what it has, `fetch(id)`
 //! brings one model — a STEP file, or a part studio for the parts Junction draws itself.
 //!
-//!   standard    — standard hardware drawn from its standard's dimensions (standard.rs).  No
-//!                 network, no credentials: screws, nuts, washers, pins, bearings, extrusions.
+//!   standard    — standard parts drawn from their standard's (or their usual maker's) dimensions.
+//!                 No network, no credentials: the catalogue of families (catalog/), and the screws,
+//!                 nuts, washers, pins, bearings and extrusions of standard.rs.
 //!   mcmaster    — McMaster-Carr, through their Product Information API, which needs an approved
 //!                 account and a client certificate (mcmaster.rs).  Their website is not read.
 //!                 Without credentials a part number is answered with the link to their page and
@@ -25,11 +26,15 @@
 //!
 //! - `GET /api/models3d/providers` — the providers, and which are configured.
 //! - `GET /api/models3d/search?q=WORDS[&provider=ID]` — matching models from every provider.
+//! - `GET /api/models3d/catalog` — the families of standard parts, by group, for a picker.
+//! - `GET /api/models3d/configure?family=KEY&values=A:B` (or `id=KEY:A:B`) — one family's choices given what is
+//!   chosen so far, and the part they make.
 //! - `GET /api/models3d/model?provider=ID&id=ID` — one model's file (`X-Model-Format`: step or jpart).
 //! - `GET /api/models3d/image?provider=ID&id=ID` — a supplier's picture of the part, when it has one.
 
 pub mod mcmaster;
 pub mod sources;
+pub mod catalog;
 pub mod standard;
 
 use std::sync::OnceLock;
@@ -98,6 +103,9 @@ pub struct ModelHit {
     /// a search to try instead, when this row cannot be placed as it is
     #[serde(skip_serializing_if = "String::is_empty")]
     pub hint: String,
+    /// other words people use for the part, for a reader that checks a row against what was asked for
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub keywords: String,
 }
 
 /// A fetched model.
@@ -230,19 +238,50 @@ pub(crate) fn standard_hit(spec: &standard::Spec) -> ModelHit {
     }
 }
 
+pub(crate) fn catalog_hit(i: &catalog::Item) -> ModelHit {
+    let p = &i.part;
+    ModelHit {
+        provider: "standard".into(),
+        supplier: "Standard part".into(),
+        id: i.id.clone(),
+        part_number: p.title.clone(),
+        title: p.title.clone(),
+        description: p.description.clone(),
+        format: "jpart".into(),
+        thumb: Some(p.draw.thumbnail()),
+        size: Some(p.draw.extent()),
+        generated: true,
+        note: p.note.clone(),
+        keywords: format!("{} {} {} {}", i.family.words, i.family.name, i.family.kind, i.family.standard).trim().to_string(),
+        ..Default::default()
+    }
+}
+
+/// The standard parts a query names: a part's own id first, then what the catalogue is sure of, the fasteners of
+/// standard.rs, and last the usual sizes of a family that was only named ("stepper motor").
+pub(crate) fn standard_search(q: &str, limit: usize) -> Vec<ModelHit> {
+    let q = q.trim();
+    // a supplier's number is that supplier's row and its own model: nothing drawn is offered beside it
+    if mcmaster_number(q).is_some() { return Vec::new(); }
+    if let Some(spec) = standard::Spec::from_id(q) { return vec![standard_hit(&spec)]; }
+    let found = catalog::search(q, limit);
+    let (sure, named): (Vec<_>, Vec<_>) = found.iter().partition(|(score, _)| *score >= catalog::SIZED);
+    let mut out: Vec<ModelHit> = Vec::new();
+    let all = sure.into_iter().map(|(_, i)| catalog_hit(i)).chain(standard::search(q, limit).iter().map(standard_hit)).chain(named.into_iter().map(|(_, i)| catalog_hit(i)));
+    for h in all { if out.len() < limit.max(1) && !out.iter().any(|o| o.title.eq_ignore_ascii_case(&h.title)) { out.push(h); } }
+    out
+}
+
 impl Provider for Standard {
     fn id(&self) -> &'static str { "standard" }
     fn name(&self) -> &'static str { "Standard parts" }
-    fn note(&self) -> &'static str { "Screws, nuts, washers, pins, bearings and T-slot extrusions drawn from their ISO, DIN and ASME dimensions. No network needed." }
+    fn note(&self) -> &'static str { "Fasteners, bearings, motion parts, motors, extrusions and more, drawn from their standard's or usual maker's dimensions. No network needed." }
     fn search<'a>(&'a self, _cx: &'a Cx<'a>, q: &'a str, limit: usize) -> BoxFuture<'a, MResult<Vec<ModelHit>>> {
-        Box::pin(async move {
-            // a supplier's number is that supplier's row and its own model: nothing drawn is offered beside it
-            if mcmaster_number(q).is_some() { return Ok(Vec::new()); }
-            Ok(standard::search(q, limit).iter().map(standard_hit).collect())
-        })
+        Box::pin(async move { Ok(standard_search(q, limit)) })
     }
     fn fetch<'a>(&'a self, _cx: &'a Cx<'a>, id: &'a str) -> BoxFuture<'a, MResult<Model>> {
         Box::pin(async move {
+            if let Some(i) = catalog::item(id) { return Ok(Model { format: "jpart", bytes: catalog::part_studio(&i).into_bytes(), name: i.part.title.clone() }); }
             let spec = standard::Spec::from_id(id).ok_or_else(|| VendorErr::new(ErrKind::NotFound, "There is no such standard part."))?;
             Ok(Model { format: "jpart", bytes: standard::part_studio(&spec).into_bytes(), name: spec.part_number() })
         })
@@ -311,6 +350,37 @@ pub async fn search(State(state): State<AppState>, AuthUser(user): AuthUser, Que
         }
     }
     Ok(Json(json!({ "query": text, "results": results, "errors": errors, "providers": providers().iter().map(|p| provider_json(p.as_ref())).collect::<Vec<_>>() })))
+}
+
+/// GET /api/models3d/catalog — every family of standard parts, by group, each with the part its first choices make.
+pub async fn get_catalog(State(state): State<AppState>, AuthUser(user): AuthUser) -> AppResult<Json<Value>> {
+    need_cad(&state, user.id).await?;
+    static LIST: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    Ok(Json(LIST.get_or_init(catalog::listing).clone()))
+}
+
+#[derive(Deserialize)]
+pub struct ConfigureQuery {
+    /// a part's id ("nema:17:48"), or
+    #[serde(default)]
+    id: Option<String>,
+    /// a family's key and the values chosen so far, in order, a colon between them
+    #[serde(default)]
+    family: Option<String>,
+    #[serde(default)]
+    values: Option<String>,
+}
+
+/// GET /api/models3d/configure?id=KEY:A:B | family=KEY[&values=A:B] — a family's choices, and the part they make.
+pub async fn configure(State(state): State<AppState>, AuthUser(user): AuthUser, Query(q): Query<ConfigureQuery>) -> AppResult<Json<Value>> {
+    need_cad(&state, user.id).await?;
+    let whole = match (&q.id, &q.family) { (Some(id), _) => id.clone(), (None, Some(f)) => format!("{f}:{}", q.values.as_deref().unwrap_or("")), _ => String::new() };
+    let whole = clean_id(whole.trim_end_matches(':'))?.to_string();
+    let mut it = whole.split(':');
+    let key = it.next().unwrap_or("");
+    let mut out = catalog::configure(key, &it.collect::<Vec<_>>()).ok_or_else(|| AppError::Api(StatusCode::NOT_FOUND, "not_found", "There is no such family of standard parts.".into()))?;
+    out["part"] = out["id"].as_str().and_then(catalog::item).map(|i| json!(catalog_hit(&i))).unwrap_or(Value::Null);
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]

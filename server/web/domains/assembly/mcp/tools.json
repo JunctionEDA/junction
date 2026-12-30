@@ -55,7 +55,7 @@
               "part": { "type": "string", "description": "insert, replace: a part studio, by path or name." },
               "body": { "type": "string", "description": "Which body (id, name, or the feature that made it); insert: every solid when omitted." },
               "assembly": { "type": "string", "description": "insert, replace: another assembly, as one rigid instance." },
-              "standard": { "type": "string", "description": "insert, replace: a standard part in words (\"M4x12 socket head\", \"608 bearing\")." },
+              "standard": { "type": "string", "description": "insert, replace: a standard part in words (\"M4x12 socket head\") or its id." },
               "model": { "type": "object", "description": "insert, replace: a result's model from cad_search_models." },
               "instance": { "type": "string", "description": "An instance: its name, its id, or \"$ref\"." },
               "instances": { "type": "array", "items": { "type": "string" }, "description": "group, pattern, folder: instances, as instance." },
@@ -98,7 +98,7 @@
     "title": "Find hardware and suppliers' models",
     "write": false,
     "open_world": true,
-    "description": "Search for 3D models to place in an assembly: standard hardware the server draws from the standard's dimensions (\"M5x20 socket head\", \"M4 hex nut\", \"608 bearing\") and the server's suppliers' parts by part number. Each result has a title, supplier and part number, size in millimetres, whether it can be placed, and a model for cad_edit_assembly { op: \"insert\", model }. Searching adds nothing to the project.",
+    "description": "Search for 3D models to place in an assembly: standard parts the server draws (\"M5x20 socket head\", \"UCP205\", \"NEMA 17 48mm\", \"GT2 20T pulley\") and suppliers' parts by part number. query \"families\" lists every kind drawn, \"family:nema\" one kind's sizes. Each result has a title, part number, size in mm, whether it can be placed, and a model for cad_edit_assembly { op: \"insert\", model }.",
     "input_schema": {
       "type": "object",
       "properties": {

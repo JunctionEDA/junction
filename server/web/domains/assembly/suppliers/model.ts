@@ -36,6 +36,8 @@ export interface ModelHit {
   license?: string;
   /** a search to try instead */
   hint?: string;
+  /** other words people use for the part ("plummer block" for a pillow block) */
+  keywords?: string;
 }
 
 export interface ModelProvider { id: string; name: string; note: string; configured: boolean; needs: string[]; signup: string }

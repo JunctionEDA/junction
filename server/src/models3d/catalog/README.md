@@ -63,10 +63,12 @@ springs, splines, O-rings, knobs, hinges, patterns, fillets and so on. Their par
 drawing cannot know its size.
 
 - `prism`'s outline is in the other two axes, in order: along Z it is (x, y), along Y (x, z), along X (y, z).
-- Several outlines in one `prism` must not overlap or lie inside one another: every region is filled, so a hole is a cut
-  of its own.
+- An outline inside another in the same `prism` is a hole in it (`&[rect(…), circle(bore)]`), which builds in half the
+  time of a hole cut afterwards. Outlines of one `prism` must not cross, and a third one inside the hole would be a
+  loose piece.
 - `picture` sets the outline shown in the results list when the one made by itself (the first shape, from above or from
-  the side) does not say what the part is.
+  the side) does not say what the part is. It is filled even-odd: a loop inside another shows as a hole. To show a boss
+  or an edge inside an outline instead, give its loop twice, the second a hair smaller.
 
 ## Checking
 

@@ -329,7 +329,8 @@ const NOT_THIS_NUT: &[&str] = &["slot", "tslot", "t slot", "v slot", "hammer", "
 const SPRUNG: &[&str] = &["anti backlash", "antibacklash", "backlash", "spring", "spring loaded", "preloaded", "zero play"];
 
 fn t8nut_find(q: &Query) -> Vec<Found> {
-    if !for_a_nut(q) { return Vec::new(); }
+    // a motor with a screw in it comes with its nut
+    if !for_a_nut(q) || q.any(&["nema", "stepper", "motor"]) { return Vec::new(); }
     let a = ask(q);
     let (t8, sprung) = (a.named && a.dia == Some(8.0), q.any(SPRUNG));
     if !t8 && !((q.any(LEAD) || q.any(&["lead nut", "leadnut", "backlash", "antibacklash"])) && !a.named && a.dia.is_none_or(|d| d == 8.0) && !inch_size(q)) { return Vec::new(); }

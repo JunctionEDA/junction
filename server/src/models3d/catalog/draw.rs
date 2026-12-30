@@ -11,7 +11,8 @@
 //! The two coordinates of an outline are the other two axes in order: (x, y) for a prism along Z, (x, z)
 //! along Y, (y, z) along X.  A turned profile is (radius, coordinate along the axis).
 //!
-//! Loops of one prism are united, also where one lies inside another: a hole is a `Cut` of its own.
+//! A loop inside another loop of the same prism is a hole in it, and builds in half the time of a hole cut afterwards;
+//! a loop inside that hole is a separate piece, so do not nest a third.  Loops of one prism must not cross.
 
 use std::collections::BTreeMap;
 

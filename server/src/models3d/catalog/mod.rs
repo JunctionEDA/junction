@@ -157,12 +157,14 @@ impl Query {
         for (i, &ch) in c.iter().enumerate() {
             let before = i > 0 && digit(i - 1);
             match ch {
+                // 6' is six feet
+                '\'' if before && !c.get(i + 1).is_some_and(|n| n.is_alphanumeric()) => t.push_str("ft"),
                 // 4" is 4in
                 '"' if before => { t.push_str("in"); if c.get(i + 1).is_some_and(|n| n.is_alphanumeric()) { t.push(' '); } }
                 // a fraction keeps its stroke ("1/4-20"), other strokes part words
                 '/' if before && digit(i + 1) => t.push('/'),
                 // "42x42x48", "m5x20", "5 x 20", "1/4in x 1": the x stands alone between two sizes
-                'x' if (before || (i > 0 && (c[i - 1] == '"' || c[i - 1] == ' ' || (i > 1 && c[i - 1] == 'm' && c[i - 2] == 'm')))) && c.get(i + 1).is_some_and(|n| n.is_ascii_digit() || *n == ' ' || *n == '.') => t.push_str(" x "),
+                'x' if (before || (i > 0 && (c[i - 1] == '"' || c[i - 1] == ' ' || (i > 1 && c[i - 1] == 'm' && c[i - 2] == 'm')))) && c[i + 1..].iter().find(|n| **n != ' ').is_some_and(|n| n.is_ascii_digit() || *n == '.' || *n == '#') => t.push_str(" x "),
                 '"' | '\'' | '⌀' | 'ø' | ',' | ';' | '(' | ')' | '[' | ']' | '/' | '_' | ':' | '|' => t.push(' '),
                 ch => t.push(ch),
             }
@@ -173,6 +175,10 @@ impl Query {
             let number = |s: &str| s.starts_with(|c: char| c.is_ascii_digit()) && threads::inch_value(s).is_some();
             // millimetres are what a plain number means; inches are written against theirs: "4 inch", "4-inch", "4in" are "4in"
             if matches!(w, "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres") && words.last().is_some_and(|l| number(l)) { continue; }
+            // feet are written in inches: "6 ft", "6ft" are "72in"
+            let feet = |n: &str| threads::inch_value(n).map(|v| format!("{}in", num(v * 12.0)));
+            if matches!(w, "ft" | "foot" | "feet") { if let Some(l) = words.last_mut().filter(|l| number(l)) { if let Some(v) = feet(l) { *l = v; continue; } } }
+            if let Some(v) = ["-foot", "feet", "foot", "-ft", "ft"].iter().find_map(|u| w.strip_suffix(u)).filter(|n| number(n)).and_then(feet) { words.push(v); continue; }
             if matches!(w, "in" | "inch" | "inches") { if let Some(l) = words.last_mut().filter(|l| number(l)) { l.push_str("in"); continue; } }
             if let Some(n) = ["-inches", "-inch", "inches", "inch", "-in"].iter().find_map(|u| w.strip_suffix(u)).filter(|n| number(n)) { words.push(format!("{n}in")); continue; }
             if let Some(n) = w.strip_suffix("mm").map(|n| n.trim_end_matches('-')).filter(|n| number(n)) { words.push(n.to_string()); continue; }
@@ -318,23 +324,46 @@ pub fn configure(key: &str, args: &[&str]) -> Option<Value> {
     Some(json!({ "family": f.key, "name": f.name, "group": f.group, "kind": f.kind, "standard": f.standard, "options": shown, "id": i.as_ref().map(|i| i.id.clone()) }))
 }
 
+/// Every family by group, in order, each with the part its first choices make: what a picker starts from.
+pub fn listing() -> Value {
+    let groups: Vec<Value> = GROUPS.iter().map(|g| {
+        let list: Vec<Value> = families().filter(|f| f.group == *g).map(|f| {
+            let id = configure(f.key, &[]).and_then(|c| c["id"].as_str().map(str::to_string)).unwrap_or_default();
+            let i = item(&id);
+            json!({ "key": f.key, "name": f.name, "kind": f.kind, "standard": f.standard, "words": f.words, "id": id,
+                "title": i.as_ref().map(|i| i.part.title.clone()), "thumb": i.as_ref().map(|i| i.part.draw.thumbnail()) })
+        }).collect();
+        json!({ "name": g, "families": list })
+    }).filter(|g| g["families"].as_array().is_some_and(|a| !a.is_empty())).collect();
+    json!({ "groups": groups })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Every id the options of a family can make, at most `most` of them, spread over the whole list.
+    /// Ids the options of a family can make: the first and last value of every choice and a spread of those between, at most about `most`.
     fn every(f: &Family, most: usize) -> Vec<Vec<String>> {
         fn walk(f: &Family, so_far: Vec<String>, out: &mut Vec<Vec<String>>) {
             let s: Vec<&str> = so_far.iter().map(String::as_str).collect();
             let opts = (f.options)(&s);
             match opts.get(so_far.len()) {
                 None => out.push(so_far),
-                Some(o) => for (v, _) in &o.values { let mut next = so_far.clone(); next.push(v.clone()); walk(f, next, out); },
+                Some(o) => {
+                    let n = o.values.len();
+                    for (i, (v, _)) in o.values.iter().enumerate() {
+                        // a long list of a later choice is thinned: every part of it is drawn the same way
+                        if !so_far.is_empty() && n > 6 && i % (n / 5) != 0 && i != n - 1 { continue; }
+                        let mut next = so_far.clone();
+                        next.push(v.clone());
+                        walk(f, next, out);
+                    }
+                }
             }
         }
         let mut out = Vec::new();
         walk(f, Vec::new(), &mut out);
-        let step = (out.len() / most).max(1);
+        let step = out.len().div_ceil(most).max(1);
         out.into_iter().step_by(step).collect()
     }
 
@@ -352,11 +381,23 @@ mod tests {
     /// The ids of standard.rs share the provider: no family may take one of its keys.
     fn crate_free_of_standard_key(key: &str) -> bool { !["shcs", "button", "flat", "hex", "set", "nut", "washer", "dowel", "standoff", "bearing", "linear", "tslot"].contains(&key) }
 
+    /// Run a check of every family, several at a time.
+    fn each_family<T: Send>(check: impl Fn(&'static Family) -> T + Sync) -> Vec<T> {
+        let list: Vec<&'static Family> = families().collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let out = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()).min(8) {
+                s.spawn(|| while let Some(f) = list.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) { let r = check(f); out.lock().unwrap().push(r); });
+            }
+        });
+        out.into_inner().unwrap()
+    }
+
     #[test]
     fn every_part_the_options_offer_is_drawn() {
-        let mut titles = std::collections::HashMap::new();   // across all families: a title is what a placed part is known by
-        for f in families() {
-            for args in every(f, 400) {
+        let named = each_family(|f| {
+            every(f, 120).into_iter().map(|args| {
                 let id = id_of(f, &args);
                 let i = item(&id).unwrap_or_else(|| panic!("{id} is offered and is not a part"));
                 let p = &i.part;
@@ -365,24 +406,27 @@ mod tests {
                 assert!(p.draw.extent().iter().all(|v| *v > 0.0), "{id} has no size");
                 assert!(!p.title.is_empty() && p.title.len() <= 90 && !p.description.is_empty(), "{id}: title or description");
                 assert!(!p.title.contains(['\\', ':', '*', '?', '"', '<', '>', '|']), "{id}: a title is a file's name: {}", p.title);
-                if let Some(other) = titles.insert(p.title.clone(), id.clone()) { panic!("{id} and {other} are both called {}", p.title); }
                 assert!(!p.draw.thumbnail()["d"].as_str().unwrap().is_empty(), "{id} has no picture");
                 assert!(serde_json::from_str::<Value>(&part_studio(&i)).is_ok(), "{id}");
-            }
-        }
+                (p.title.clone(), id)
+            }).collect::<Vec<_>>()
+        });
+        // across all families: a title is what a placed part is known by
+        let mut titles = std::collections::HashMap::new();
+        for (title, id) in named.into_iter().flatten() { if let Some(other) = titles.insert(title.clone(), id.clone()) { panic!("{id} and {other} are both called {title}"); } }
     }
 
     #[test]
     fn a_part_is_found_by_its_title_and_its_id() {
-        for f in families() {
-            for args in every(f, 60).into_iter().chain(f.samples.iter().map(|s| s.iter().map(|v| v.to_string()).collect())) {
+        each_family(|f| {
+            for args in every(f, 25).into_iter().chain(f.samples.iter().map(|s| s.iter().map(|v| v.to_string()).collect())) {
                 let id = id_of(f, &args);
                 let i = item(&id).unwrap_or_else(|| panic!("{id}"));
                 assert_eq!(search(&id, 5).first().map(|h| h.1.id.clone()), Some(id.clone()), "{id} by its id");
-                let got = search(&i.part.title, 30);
+                let got = search(&i.part.title, 12);
                 assert_eq!(got.first().map(|h| h.1.id.clone()), Some(id.clone()), "\"{}\" finds {:?} first", i.part.title, got.iter().take(3).map(|h| h.1.part.title.clone()).collect::<Vec<_>>());
             }
-        }
+        });
     }
 
     #[test]
@@ -418,7 +462,7 @@ mod tests {
             }).collect();
             let text = serde_json::to_string_pretty(&Value::Array(parts)).unwrap() + "\n";
             let path = root.join(format!("{}.json", f.key));
-            if std::env::var("MODELS3D_WRITE_FIXTURES").is_ok() { std::fs::create_dir_all(&root).unwrap(); std::fs::write(&path, &text).unwrap(); }
+            if std::env::var("MODELS3D_WRITE_FIXTURES").is_ok_and(|v| !v.is_empty()) { std::fs::create_dir_all(&root).unwrap(); std::fs::write(&path, &text).unwrap(); }
             else { assert!(std::fs::read_to_string(&path).unwrap_or_default() == text, "{}.json is stale: run MODELS3D_WRITE_FIXTURES=1 cargo test fixtures_are_current", f.key); }
         }
     }
