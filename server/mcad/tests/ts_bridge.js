@@ -1,6 +1,7 @@
 // ts_bridge.js — Junction's own IDX code (pcb-tools/mcad-idx.ts, built into static/pcb-tools.js) for the Python
 // tests: they check that what the add-ins write reads in Junction the same, and the other way round.
-// Reads one JSON request on stdin: {op: "board"} | {op: "baseline"} | {op: "read", xml} | {op: "proposals", xml} | {op: "apply", xml}.
+// Reads one JSON request on stdin: {op: "board"} | {op: "baseline"} | {op: "read", xml} | {op: "proposals", xml} | {op: "apply", xml} |
+// {op: "segments", polys}.
 "use strict";
 const path = require("path");
 const STATIC = path.join(__dirname, "..", "..", "static");
@@ -32,6 +33,7 @@ let input = ""; process.stdin.on("data", (d) => { input += d; }).on("end", () =>
   if (q.op === "board") out = { text: BOARD };
   else if (q.op === "baseline") { const b = X.baselineExport(doc, X.exchangeState(null), { date: DATE }); out = { xml: b.xml, items: b.items }; }
   else if (q.op === "read") out = X.readIdx(q.xml);
+  else if (q.op === "segments") out = q.polys.map((p) => X.segments(p));
   else if (q.op === "proposals" || q.op === "apply") {
     const ps = X.proposalsFor(doc, X.readIdx(q.xml)); out = { proposals: ps.map((p) => ({ id: p.id, kind: p.kind, text: p.text, applicable: p.applicable, why: p.why })) };
     if (q.op === "apply") { const r = X.applyProposals(doc, ps.filter((p) => p.applicable)); for (const c of r.changes) K.applyChange(doc, c, 1e6); out.skipped = r.skipped.map((s) => s.why); out.items = X.idxItems(doc); }

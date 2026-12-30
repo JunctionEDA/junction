@@ -10,10 +10,12 @@ Only the Python standard library is used.
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import secrets
 import ssl
+import sys
 import threading
 import time
 import urllib.error
@@ -31,6 +33,17 @@ class JunctionError(Exception):
     """Something the person should read: a tool's answer that is an error, or the server out of reach."""
 
 
+class SignInNeeded(JunctionError):
+    """Nobody is signed in, or the sign-in has run out or was revoked: the add-in offers to sign in."""
+
+
+SignedOut = SignInNeeded
+
+
+class ConnectionLost(JunctionError):
+    """The server could not be reached, or its answer did not come through: the call may have arrived all the same."""
+
+
 def _load():
     try:
         with open(CONFIG, "r", encoding="utf-8") as f:
@@ -41,13 +54,9 @@ def _load():
 
 def _save(cfg):
     os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
-    tmp = CONFIG + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    tmp = "%s.%d.tmp" % (CONFIG, os.getpid())     # two CAD tools may save at once
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=1)
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
     os.replace(tmp, CONFIG)
 
 
@@ -75,7 +84,13 @@ def _context():
         import certifi  # noqa: F401
         return ssl.create_default_context(cafile=certifi.where())
     except Exception:
-        return ssl.create_default_context()
+        pass
+    have = ssl.get_default_verify_paths()
+    if sys.platform != "win32" and not have.cafile and not (have.capath and os.listdir(have.capath)):
+        for path in ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem"):
+            if os.path.exists(path):
+                return ssl.create_default_context(cafile=path)
+    return ssl.create_default_context()
 
 
 def _http(method, url, body=None, headers=None, timeout=120):
@@ -90,9 +105,23 @@ def _http(method, url, body=None, headers=None, timeout=120):
         with urllib.request.urlopen(req, timeout=timeout, context=_context() if url.startswith("https:") else None) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
-        return e.code, e.read()
-    except (urllib.error.URLError, OSError) as e:
-        raise JunctionError("%s could not be reached: %s" % (urllib.parse.urlsplit(url).netloc, getattr(e, "reason", e)))
+        try:
+            return e.code, e.read()
+        except (http.client.HTTPException, OSError):
+            return e.code, b""
+    except urllib.error.URLError as e:
+        raise ConnectionLost("%s could not be reached: %s" % (urllib.parse.urlsplit(url).netloc, e.reason))
+    except (http.client.HTTPException, OSError) as e:
+        raise ConnectionLost("The connection to %s broke off (%s)." % (urllib.parse.urlsplit(url).netloc, "no answer in time" if isinstance(e, TimeoutError) or "timed out" in str(e) else type(e).__name__))
+
+
+def _login_of(token):
+    """The login a token is for (its middle part is plain JSON); None when it does not say."""
+    try:
+        payload = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))).get("login")
+    except Exception:
+        return None
 
 
 _PAGE = ("<!doctype html><meta charset=utf-8><title>Junction</title><body style=\"font:15px system-ui;background:#111;color:#eee;"
@@ -157,12 +186,7 @@ def login(server=None, open_browser=webbrowser.open, timeout=300, pump=None):
 
 def remember(server, token, expires_in=30 * 86400):
     """Keep a token for a server (the sign-in does this; tests hand one in).  Returns the login it is for."""
-    login_ = None
-    try:
-        payload = token.split(".")[1]
-        login_ = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))).get("login")
-    except Exception:
-        pass
+    login_ = _login_of(token)
     cfg = _load()
     cfg["server"] = server.rstrip("/")
     cfg.setdefault("tokens", {})[cfg["server"]] = {"token": token, "login": login_, "expires": time.time() + float(expires_in) - 60}
@@ -177,6 +201,16 @@ def logout(server=None):
     _save(cfg)
 
 
+CUT = "(cut: too long; ask for less with a filter)"     # what the server puts at the end of an answer it cut
+
+
+def _may_repeat(tool, args):
+    """Whether a call can be made again when its answer did not come through: it reads, or the second time changes nothing."""
+    if tool == "mcad_exchange":
+        return args.get("action") != "send_baseline" and not args.get("decide")
+    return tool in ("list_projects", "get_project", "get_run")
+
+
 class Client(object):
     """Calls Junction's MCP tools with the saved token."""
 
@@ -186,22 +220,54 @@ class Client(object):
         if token is None:
             tok = (_load().get("tokens") or {}).get(self.server) or {}
             if not tok.get("token") or tok.get("expires", 0) <= time.time():
-                raise JunctionError("Sign in to Junction first.")
+                raise SignInNeeded("Sign in to Junction first.")
             token = tok["token"]
         self.token = token
+        self.login = _login_of(token)
         self._id = 0
+
+    def _signed_out(self):
+        # the saved token is dead: forget it, unless somebody has signed in again meanwhile
+        if ((_load().get("tokens") or {}).get(self.server) or {}).get("token") == self.token:
+            logout(self.server)
+        raise SignInNeeded("Junction asked to sign in again (the sign-in has run out or was revoked).")
 
     def call(self, tool, **args):
         """One tool call; its answer (the JSON the tool returns) or JunctionError with the tool's message."""
+        out = self._sure(tool, {k: v for k, v in args.items() if v is not None})
+        end = time.time() + 600
+        while isinstance(out, dict) and out.get("running") and out.get("run_id"):
+            if time.time() > end:
+                raise JunctionError("Junction is still working on this. Try again in a few minutes.")
+            time.sleep(0.5)
+            out = self._sure("get_run", {"run_id": out["run_id"]})
+        return out
+
+    def _sure(self, tool, args):
+        """A call; when the connection breaks, or somebody else did the same at the same moment, once more, where a
+        second time does no harm."""
+        try:
+            return self._call(tool, args)
+        except JunctionError as e:
+            if not _may_repeat(tool, args) or "in time" in str(e) or not (isinstance(e, ConnectionLost) or "at the same moment" in str(e)):
+                raise
+            time.sleep(1)
+            return self._call(tool, args)
+
+    def _call(self, tool, args):
         self._id += 1
-        args = {k: v for k, v in args.items() if v is not None}
         status, raw = _http("POST", self.server + "/mcp", {"jsonrpc": "2.0", "id": self._id, "method": "tools/call", "params": {"name": tool, "arguments": args}},
                             {"Authorization": "Bearer " + self.token, "Accept": "application/json"}, timeout=300)
         if status == 401:
-            raise JunctionError("Junction asked to sign in again (the sign-in has run out or was revoked).")
+            self._signed_out()
+        if status == 413:
+            raise JunctionError("This is more than Junction takes at once. Send fewer changes at a time.")
         if status != 200:
             raise JunctionError("Junction answered %d: %s" % (status, raw[:300].decode("utf-8", "replace")))
-        msg = json.loads(raw.decode("utf-8"))
+        try:
+            msg = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            raise JunctionError("%s did not answer as Junction does. Check the server's address in the settings." % self.server)
         if "error" in msg:
             raise JunctionError(msg["error"].get("message") or str(msg["error"]))
         res = msg.get("result") or {}
@@ -215,14 +281,38 @@ class Client(object):
                 break
             except ValueError:
                 continue
-        if isinstance(out, dict) and out.get("running") and out.get("run_id"):
-            return self.call("get_run", run_id=out["run_id"])
+        if out is None and texts and texts[-1].endswith(CUT):
+            return {"cut": True}
         return out if out is not None else {"text": " ".join(texts)}
+
+    def download(self, url):
+        """A file Junction made, from the link a tool gave."""
+        u = urllib.parse.urlsplit(url)
+        # the link names the server's public address; the token goes to the server we are signed in to, and nowhere else
+        status, raw = _http("GET", self.server + u.path + ("?" + u.query if u.query else ""), None, {"Authorization": "Bearer " + self.token})
+        if status == 401:
+            self._signed_out()
+        if status != 200:
+            raise JunctionError("The file could not be downloaded from Junction (%d). Try again." % status)
+        return raw
 
     def projects(self):
         r = self.call("list_projects")
         rows = r.get("projects") if isinstance(r, dict) else r
         return rows or []
 
+    def boards(self, project):
+        """The paths of the project's boards, for one that has several."""
+        docs = self.call("get_project", project=project).get("documents") or []
+        paths = [d.get("path") if isinstance(d, dict) else d for d in docs]
+        return [p for p in paths if p and p.lower().endswith(".kicad_pcb")]
+
     def mcad(self, project, action, **args):
-        return self.call("mcad_exchange", project=project, action=action, **args)
+        """One step of the exchange.  With inline=True the answer has the IDX file's text under idx, however long it is."""
+        r = self.call("mcad_exchange", project=project, action=action, **args)
+        if args.get("inline") and isinstance(r, dict) and r.get("cut"):
+            if action == "send_baseline":      # it is agreed now, only the answer was too long
+                return self.mcad(project, "get_baseline", **{k: v for k, v in args.items() if k != "confirm"})
+            r = self.call("mcad_exchange", project=project, action=action, **{k: v for k, v in args.items() if k != "inline"})
+            r["idx"] = self.download(r["download"]).decode("utf-8")
+        return r

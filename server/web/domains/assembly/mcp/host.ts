@@ -48,12 +48,12 @@ const NO_ASSEMBLY = "(none; cad_create_assembly makes one)";
 const baseName = (p: string) => p.split("/").pop() || p;
 const stemOf = (p: string) => baseName(p).replace(/\.[^.]+$/, "");
 
-class OpenAssembly extends OpenDoc {
+export class OpenAssembly extends OpenDoc {
   constructor(entry: McpDocEntry, req: McpRequest) { super(entry, req, ASSEMBLY_KIND); }
 }
 const open = new Map<string, OpenAssembly>();
 
-function assemblyOf(req: McpRequest, entry: McpDocEntry): OpenAssembly {
+export function assemblyOf(req: McpRequest, entry: McpDocEntry): OpenAssembly {
   let a = open.get(entry.docId);
   if (!a) { a = new OpenAssembly(entry, req); open.set(entry.docId, a); }
   a.conn = { base: req.base, token: req.token, agent: req.agent }; a.lastUsed = Date.now();

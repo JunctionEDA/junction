@@ -67,9 +67,13 @@ import { findPerson, highlight, people, resolveTargets, settle, traceNet } from 
 import { unpackPoint3 } from "../../mechanical/api";
 import { topLevelSheetsOf } from "../editor/bootpick";
 import { sheetFiles } from "../ai/hierarchy";
+import { boardHeights, modelsLate } from "./model-boxes";
+import { projectModelUrl } from "../viewer3d/project-model";
 import { DocSession, editProjectFile, readRulesDocument, readTextDocument, writeRulesDocument, writeTextDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
 import { McpToolError } from "../../../platform/mcp/host";
 import { DOMAIN_TOOLS } from "../../mcp-tools";
+import type { Link, LinkEnv } from "./onshape-sync";
+import type { IdxInbox } from "../tools/pcb-tools/mcad-idx";
 import * as VM from "../canvas/variant-model";
 import * as Drift from "../dialogs/library-drift-logic";
 import { lookupLibraryItems } from "../library/lib-lookup";
@@ -159,7 +163,7 @@ async function api(path: string, init?: any): Promise<any> {
   let r: any;
   try { r = await W.fetch(path, init); } catch { throw new ToolError("The server could not be reached."); }
   const text = await r.text(); let body: any = null; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
-  if (!r.ok) throw new ToolError((body && body.message) || `The server refused the request (${r.status}).`);
+  if (!r.ok) throw Object.assign(new ToolError((body && body.message) || `The server refused the request (${r.status}).`), { code: body && body.error });
   return body;
 }
 const post = (path: string, body: unknown, method = "POST") => api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -344,6 +348,8 @@ async function withDocument<T>(req: Request, name: unknown, fn: (sess: DocSessio
   const p = needProject(req); const entry = findDocument(p, name); const sess = session(entry);
   const pro = await projectFile(p); const doc = await sess.current();
   sheetContext(doc, entry, p, pro);
+  // the 3D models kept in this project, for whatever reads the parts' models
+  W.KiCadProjectModel = (stem: string, ext?: string) => projectModelUrl(p.docs, stem, ext);
   // a board text set in a font is written with its outlines, as pcbnew stores them: the font files have to be here
   if (doc && doc.type === "pcb" && req.canWrite) { try { await K().loadFontsFor(doc); } catch { /* written without outlines */ } }
   const dru = entry.docType === "kicad_pcb" ? await rulesFile(p) : null;
@@ -3248,37 +3254,151 @@ async function bomExportTool(req: Request): Promise<Reply> {
   });
 }
 
+// ---------------------------------------------------------------- the live link to Onshape (mcp/onshape-sync.ts)
+
+const waitMs = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, ms));
+const boardPath = (p: Project, id: string): string => (p.docs.find((d) => d.docId === id) || { path: "another board" }).path;
+/** What the steps of the link work with: this board, the exchange record in the project file, the server's endpoints. */
+function onshapeEnv(p: Project, sess: DocSession, link: { id: string }): LinkEnv {
+  const O = W.PcbTools.onshape, X = W.PcbTools.mcadIdx, at = `/api/projects/${p.projectId}/onshape/${link.id}`, pro = p.docs.find((d) => d.docType === "kicad_pro");
+  return {
+    O, X, doc: sess.entry.docId, boardName: (id) => boardPath(p, id), now: () => new Date(),
+    board: async () => { const doc = await sess.current() as any, items: any[] = X.idxItems(doc, { heights: await boardHeights(doc) }); return { items, notes: items.some((i) => i.kind === "board") ? X.boardNotes(doc) : [], late: modelsLate() > 0 }; },
+    exchange: async () => { const text = await projectFile(p, true); return X.exchangeState(text ? JSON.parse(text) : null); },
+    keep: pro ? async (change) => {
+      const saved = await editProjectFile(conn, pro.docId, (j) => { const next = change(X.exchangeState(j)); if (next) setPath(j, ["junction", "mcad_exchange"], next); }, "MCAD exchange"); proCache.set(pro.docId, { at: Date.now(), text: saved.text });
+    } : null,
+    load: () => api(`${at}/state`), save: async (state, rev, waiting) => (await post(`${at}/state`, { state, rev, waiting }, "PUT")).rev,
+    read: (seq) => post(`${at}/read`, { seq }), write: (text, seq) => post(`${at}/data`, { text, seq }),
+  };
+}
+const onshapeLink = async (p: Project, doc: string): Promise<Link | null> => (await api(`/api/projects/${p.projectId}/onshape?doc=${doc}`)).link;
+
+/** mcad_exchange with action onshape: the live link of a board to an Onshape Part Studio. */
+async function onshapeTool(req: Request, p: Project): Promise<Reply> {
+  const a = req.args || {}, what = String(a.do || "status"), board = findDocument(p, a.document || "board"), all = `/api/projects/${p.projectId}/onshape`;
+  if (board.docType !== "kicad_pcb") throw new ToolError(`${board.path} is not a board.`); if (what !== "status") needWrite(req, p);
+  const S = await import("./onshape-sync"); let link = await onshapeLink(p, board.docId);
+  const none = "This board has no link to Onshape yet. do: \"link\" makes one: in a new Onshape document, or in the one whose address you give as url.";
+  // Onshape may take minutes to write the file, and the board is not needed for it
+  if (what === "enclosure") { if (!link) throw new ToolError(none); const E = await import("../../assembly/mcp/onshape-enclosure"); return E.bringEnclosure(req as never, p as never, link as never, typeof a.tab === "string" ? a.tab : "", typeof a.type === "string" ? a.type : "") as Promise<Reply>; }
+  // the options of the link, as the server names them
+  const options = { auto: typeof a.auto === "boolean" ? a.auto : undefined, parts: typeof a.parts === "string" ? a.parts : undefined, minHeight: a.min_height === undefined ? undefined : Number(a.min_height), dailyCap: a.daily_cap === undefined ? undefined : Number(a.daily_cap) };
+  return withDocument(req, board.docId, async (sess, doc) => {
+    if (what === "link") {
+      if (link) throw new ToolError(`This board is linked to Onshape already: ${link.url}. To link it to another document, remove that link first (do: "unlink").`);
+      const name = baseName(board.path).replace(/\.kicad_pcb$/, ""); let start: { data: string; state: unknown; rough: boolean }; try { start = W.PcbTools.onshape.startLink(doc, { name, parts: options.parts, minHeight: options.minHeight, heights: await boardHeights(doc) }); } catch (e) { throw new ToolError((e as Error).message); }
+      try { link = (await post(`${all}/link`, { docId: board.docId, name, target: typeof a.url === "string" && a.url.trim() ? { url: a.url.trim() } : { new: { public: a.public === true } }, data: start.data, state: start.state, rough: start.rough, options })).link as Link; }
+      catch (e) { const code = (e as { code?: string }).code, m = (e as Error).message; throw code === "onshape_public_only" ? new ToolError(`${m} Ask the person, then call again with public: true or with the document's url.`) : code === "onshape_signin" ? new ToolError(`${m} The person does that in Junction: File > Export > MCAD Exchange, under Onshape.`) : e; }
+      const first = await S.syncLink(onshapeEnv(p, sess, link)); return { result: { ...first, text: `The board is linked to Onshape: ${link.url}. ${first.text}`, url: link.url } };
+    }
+    if (!link) throw new ToolError(none);
+    const env = onshapeEnv(p, sess, link);
+    if (what === "status") return { result: await S.linkStatus(env) };
+    if (what === "sync") return { result: await S.syncLink(env, { send: a.send !== false, check: a.check !== false }) };
+    if (what === "options") {
+      const was = link, now = (await post(`${all}/${link.id}`, options, "PATCH")).link as Link, other = now.parts !== was.parts || (now.parts === "tall" && now.minHeight !== was.minHeight);
+      const text = `${now.auto ? "Changes on either side are brought over by themselves" : "Changes are brought over when somebody asks for it"}; ${now.parts === "all" ? "all parts go" : now.parts === "none" ? "no parts go" : `parts higher than ${now.minHeight} mm go`} to Onshape; at most ${now.dailyCap} calls a day.`;
+      const r = other ? await S.syncLink(env) : null; return { result: { ...(r || {}), text: r ? `${text} ${r.text}` : text, auto: now.auto, parts: now.parts, min_height: now.minHeight, daily_cap: now.dailyCap } };
+    }
+    if (what === "unlink") {
+      const tabs = a.tabs === "delete"; if (tabs && a.confirm !== true) throw new ToolError("This deletes the board's three tabs in Onshape, with everything modelled in its Part Studio. Ask the person, then call again with confirm: true.");
+      const r = await api(`${all}/${link.id}?tabs=${tabs ? "delete" : "keep"}`, { method: "DELETE" }); return { result: { text: (r && r.note) || `The link to Onshape is removed. ${tabs ? "Its tabs are deleted there." : "Its tabs stay there as they are."}` } };
+    }
+    throw new ToolError("do is status, link, sync, options, enclosure or unlink.");
+  });
+}
+
+/** import without idx, when what waits for review came from Onshape: list it, or take and turn down; Onshape hears the
+ *  answer at once.  null when nothing waits, or another tool's proposal does. */
+async function onshapeReview(req: Request, p: Project): Promise<Reply | null> {
+  const a = req.args || {}, X = W.PcbTools && W.PcbTools.mcadIdx, text = X ? await projectFile(p, true) : null, box: IdxInbox | null = text ? X.exchangeState(JSON.parse(text)).inbox : null; if (!box || box.from !== "Onshape") return null;
+  const board = findDocument(p, box.doc && p.docs.some((d) => d.docId === box.doc) ? box.doc : "board"); needWrite(req, p);
+  if (a.document && findDocument(p, a.document).docId !== board.docId) throw new ToolError(`What waits for review now came from Onshape for ${board.path}: answer that first (document: "${board.path}").`);
+  const S = await import("./onshape-sync"), link = await onshapeLink(p, board.docId);
+  return withDocument(req, board.docId, async (sess, doc) => {
+    const env = onshapeEnv(p, sess, link || { id: "" }), tell = async () => (link ? S.afterReview(env, waitMs) : "The board has no link to Onshape any more, so nothing was sent there.");
+    const ps: any[] = X.proposalsFor(doc, X.readIdx(box.idx)), decide = a.decide && typeof a.decide === "object" ? a.decide as Record<string, unknown> : null;
+    if (!ps.length) { await env.keep!((now) => (now.inbox && now.inbox.date === box.date ? { ...now, inbox: null } : null)); return { result: { from: "Onshape", board: board.path, proposals: [], note: "The board has these changes already.", text: await tell() } }; }
+    if (!decide) return { result: { from: "Onshape", board: board.path, proposals: ps.map((q) => ({ id: q.id, kind: q.kind, item: q.itemKind, name: q.name, change: q.text, applicable: q.applicable, why_not: q.why || undefined })),
+      note: "Nothing changed yet. Show the person these changes; call again with decide: {id: \"accept\" | \"reject\" | \"reject: why\"} (a change not named is rejected). Accepted ones change the board. A rejected part goes back to its place in Onshape too, and the people there read the reason on the Junction board feature." } };
+    const other = Object.keys(decide).filter((k) => !ps.some((q) => q.id === k)); if (other.length) throw new ToolError(`The changes that wait for review are others now (${other.join(", ")} is not one of them). Call import again without decide to see them.`);
+    const take = (q: any) => decide[q.id] === "accept" || decide[q.id] === true, why = (q: any) => { const v = decide[q.id]; return typeof v === "string" && v.startsWith("reject:") ? v.slice(7).trim() : ""; };
+    if (link) await S.claimReview(env, box.date);
+    const chosen = ps.filter(take), r = X.applyProposals(Object.assign(Object.create(Object.getPrototypeOf(doc)), doc, { items: new Map(doc.items) }), chosen), failed = new Map<string, string>(r.skipped.map((x: any) => [x.p.id, x.why]));
+    const undo: UndoRecord = r.changes.length ? await sess.commit(r.changes) : { inverse: [], after: {} }, now = await sess.current();
+    const decided = ps.map((q) => ({ p: q, accepted: take(q) && !failed.has(q.id), comment: take(q) ? failed.get(q.id) : why(q) || q.why || "Rejected in ECAD" }));
+    let was: unknown = null, next: unknown = null; await env.keep!((x) => { if (!x.inbox || x.inbox.date !== box.date) return null; was = x; return (next = X.afterProposal(now, x, decided)); });
+    // the review goes into the same change: undo_changes puts it up again together with the board (mcp/exchange-undo.ts)
+    const mcad = was ? (await import("./exchange-undo")).exchangeBefore(was as never, next as never) : null;
+    return { result: { took: decided.filter((d) => d.accepted).length, of: ps.length, board_changes: r.changes.length, failed: decided.filter((d) => take(d.p) && !d.accepted).map((d) => `${d.p.text}: ${d.comment}`), text: await tell(), note: "undo_changes takes the board changes back and puts the changes from Onshape up for review again." },
+      record: r.changes.length ? { docId: sess.entry.docId, title: `Changes from Onshape (${chosen.length})`, edits: chosen.map((q) => q.text), undo: mcad ? Object.assign({}, undo, { mcad }) : undo } : undefined };
+  });
+}
+
+/**
+ * The board an exchange is about: the one `document` names, by its path or by its id (which an MCAD add-in keeps: a
+ * rename does not change it), else the PCB's own.  The exchange is kept in the project file, so of several boards
+ * beside one project file only the first (the one named like it) can have one.
+ */
+function exchangeBoard(p: Project, name: unknown): DocEntry {
+  const boards = p.docs.filter((d) => d.docType === "kicad_pcb"); const main = pcbsOf(p.docs, p.name).map((x) => x.boards[0]).find(Boolean) || boards[0];
+  if (!main) throw new ToolError(`${p.name} has no board any more.`);
+  const q = typeof name === "string" ? name.trim().toLowerCase() : ""; if (!q || /^(board|pcb|the board)$/.test(q)) return main;
+  const hit = boards.find((d) => d.docId === q || d.path.toLowerCase() === q) || boards.find((d) => baseName(d.path).toLowerCase() === q);
+  if (!hit) throw new ToolError(`The board this was linked to is no longer in ${p.name}. The project has ${main.path}.`);
+  if (hit.docId !== main.docId) throw new ToolError(`${hit.path} shares its project file with ${main.path}, which keeps the MCAD exchange. Give it a PCB of its own to exchange it.`);
+  return hit;
+}
+
 async function mcadExchange(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {}; const action = String(a.action || "status");
-  return withDocument(req, "board", async (sess, doc, ed) => {
+  // the link to Onshape is a board's own (of several boards beside one project file, each can have one)
+  if (action === "onshape") return onshapeTool(req, p);
+  if (action === "import" && a.hold !== true && !(typeof a.idx === "string" && a.idx.trim())) { const r = await onshapeReview(req, p); if (r) return r; }
+  const board = exchangeBoard(p, a.document);
+  return withDocument(req, board.docId, async (sess, doc, ed) => {
     const X = W.PcbTools && W.PcbTools.mcadIdx; if (!X) throw new ToolError("The MCAD exchange is not loaded.");
     const pro = p.docs.find((d) => d.docType === "kicad_pro");
     const text = pro ? await projectFile(p, true) : null; const state = X.exchangeState(text ? JSON.parse(text) : null);
-    const save = async (next: unknown) => {
+    const kept = (j: any) => JSON.stringify((j && j.junction && j.junction.mcad_exchange) || null); const was = kept(text ? JSON.parse(text) : null);
+    // two people in the exchange at once: the second does not write over what the first agreed (`again` works its part out anew)
+    const save = async (next: unknown, again?: (state: unknown) => unknown) => {
       if (!pro) throw new ToolError("This project has no .kicad_pro file to keep the exchange in.");
-      const saved = await editProjectFile(conn, pro.docId, (j) => setPath(j, ["junction", "mcad_exchange"], next), "MCAD exchange"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); ed.proSettings = saved.text;
+      const saved = await editProjectFile(conn, pro.docId, (j) => {
+        if (kept(j) !== was) { if (!again) throw new ToolError("Somebody else used the MCAD exchange of this board at the same moment. Try again."); next = again(X.exchangeState(j)); }
+        setPath(j, ["junction", "mcad_exchange"], next);
+      }, "MCAD exchange"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); ed.proSettings = saved.text;
     };
     const items = (list: any[]) => list.slice(0, 60).map((i: any) => ({ kind: i.kind, name: i.name, x: i.x === undefined ? undefined : r3(i.x), y: i.y === undefined ? undefined : r3(i.y), height_estimated: i.heightGuess || undefined }));
+    // the parts' heights come from their 3D models (ten seconds at most, then an estimate, which is said)
+    const guessed = (list: any[]) => { const names = list.filter((i: any) => i.heightGuess && i.height > 0).map((i: any) => i.name); return names.length ? { count: names.length, parts: names.slice(0, 40), note: `Their height is an estimate from the package name (marked HEIGHT_ESTIMATED in the file). ${modelsLate() ? "Some 3D models were still being read: call again in a few seconds for the real heights." : "No 3D model of theirs could be read: give them a Height field in mm."}` } : undefined; };
     if (action === "status") {
-      const b = state.baseline, pend = state.pending; const d = b ? X.diffItems(b.items, X.idxItems(doc)) : null;
-      return { result: { baseline: b ? { agreed: b.date, items: b.items.length } : null, waiting_for_answer_to: pend ? { file: pend.file, sent: pend.date, changes: pend.items.length + pend.removed.length } : undefined,
+      const b = state.baseline, pend = state.pending; const now = X.idxItems(doc, { heights: b ? await boardHeights(doc) : undefined }); const d = b ? X.diffItems(b.items, now) : null;
+      const notes: string[] = X.boardNotes ? X.boardNotes(doc) : [];
+      return { result: { board: { path: board.path, id: board.docId }, baseline: b ? { agreed: b.date, items: b.items.length } : null, waiting_for_answer_to: pend ? { file: pend.file, sent: pend.date, changes: pend.items.length + pend.removed.length } : undefined,
         since_baseline: d ? { changed: d.changed.map((c: any) => ({ kind: c.now.kind, name: c.now.name, what: c.what })), added: items(d.added), removed: items(d.removed) } : undefined,
-        board_items: items(X.idxItems(doc)).length,
-        inbox: state.inbox ? { from: state.inbox.from, by: state.inbox.by, sent: state.inbox.date, changes: state.inbox.changes, note: "An MCAD add-in sent this proposal: import without idx lists its changes, then decide takes or rejects them." } : undefined,
+        board_items: now.length, estimated_heights: b ? guessed(now) : undefined,
+        not_sent: notes.length ? notes : undefined,
+        // what was turned down of the last changes an add-in sent, for its next pull (sent = the inbox's date then)
+        answer: state.reviewed ? { from: state.reviewed.from, sent: state.reviewed.date, decided: state.reviewed.decided.filter((d: any) => !d.accepted).map((d: any) => ({ key: d.key, name: d.name, accepted: false, comment: d.comment })) } : undefined,
+        inbox: state.inbox ? { from: state.inbox.from, by: state.inbox.by, sent: state.inbox.date, file: state.inbox.file, changes: state.inbox.changes, note: `${state.inbox.from === "Onshape" ? "The link to Onshape" : "An MCAD add-in"} sent this proposal: import without idx lists its changes, then decide takes or rejects them.` } : undefined,
         note: b ? "send_changes sends what changed since the baseline as a proposal; import takes the MCAD side's file." : "No baseline yet: send_baseline sends the whole board once (outline, thickness, cutouts, holes, parts with place, side, outline and height, keep-outs)." } };
     }
     if (action === "get_baseline") {
-      const r = X.agreedBaseline(state); if (!r) throw new ToolError("There is no baseline yet. Send the baseline first.");
+      const open = !!state.baseline && state.baseline.items.some((i: any) => i.heightGuess);
+      const r = X.agreedBaseline(state, { now: open ? X.idxItems(doc, { heights: await boardHeights(doc) }) : undefined }); if (!r) throw new ToolError("There is no baseline yet. Send the baseline first.");
       if (a.inline === true) return { result: { file: r.file, items: r.items.length, agreed: state.baseline.date, idx: r.xml } };
       return { result: Object.assign({ file: r.file, items: r.items.length, agreed: state.baseline.date }, await storeExport(p, r.file, r.xml, a.__site)) };
     }
     needWrite(req, p);
     if (action === "send_baseline" || action === "send_changes") {
-      const r = action === "send_baseline" ? X.baselineExport(doc, state) : (state.baseline ? X.changesExport(doc, state) : null);
-      if (!r) throw new ToolError(state.baseline ? "Nothing has changed mechanically since the baseline." : "There is no baseline yet. Send the baseline first.");
+      if (action === "send_changes" && !state.baseline) throw new ToolError("There is no baseline yet. Send the baseline first.");
       if (action === "send_baseline" && state.baseline && a.confirm !== true) throw new ToolError("A new baseline replaces the one the MCAD side has, and any proposal still waiting for an answer is dropped. Ask the person, then call again with confirm: true.");
+      const o = { heights: await boardHeights(doc) }, r = action === "send_baseline" ? X.baselineExport(doc, state, o) : X.changesExport(doc, state, o);
+      if (!r) throw new ToolError("Nothing has changed mechanically since the baseline.");
       const out = a.inline === true ? { file: r.file, idx: r.xml } : await storeExport(p, r.file, r.xml, a.__site); await save(r.state);
-      return { result: Object.assign({ sent: r.file }, out, r.diff ? { changes: { changed: r.diff.changed.length, added: r.diff.added.length, removed: r.diff.removed.length } } : { items: r.items.length },
+      return { result: Object.assign({ sent: r.file }, out, r.diff ? { changes: { changed: r.diff.changed.length, added: r.diff.added.length, removed: r.diff.removed.length } } : { items: r.items.length }, { estimated_heights: guessed(r.items || r.diff.added.concat(r.diff.changed.map((c: any) => c.now))) },
         { note: "Give the person the download link to import into the MCAD tool; its answer comes back with action import." }) };
     }
     if (action === "import") {
@@ -3292,13 +3412,14 @@ async function mcadExchange(req: Request): Promise<Reply> {
         return { result: { answer_to: state.pending.file, from: f.system || undefined, accepted: r.accepted, rejected: r.rejected,
           note: r.rejected.length ? "The board still has the rejected changes; they go out again with the next proposal unless they are undone." : undefined } };
       }
-      const ps: any[] = X.proposalsFor(doc, f);
+      const heights = await boardHeights(doc);
+      const ps: any[] = X.proposalsFor(doc, f, state.baseline && state.baseline.items, { heights });
       if (a.hold === true) {
         // an MCAD add-in's proposal: kept in the project for someone here to review (File > Export > MCAD Exchange, or decide)
         if (f.kind === "changes" && f.changes.length && f.changes.every((c: any) => c.accepted !== undefined)) throw new ToolError("This file answers a proposal; import it without hold.");
         if (!ps.length) return { result: { held: false, proposals: [], note: "The MCAD side proposes nothing the board does not already have." } };
-        await save(X.holdProposal(state, f, text, { file: typeof a.file === "string" && a.file ? a.file : undefined, by: (req.user && req.user.login) || undefined }));
-        return { result: { held: true, proposals: ps.map((q) => ({ id: q.id, kind: q.kind, item: q.itemKind, name: q.name, change: q.text, applicable: q.applicable, why_not: q.why || undefined })),
+        const held = X.holdProposal(state, f, text, { file: typeof a.file === "string" && a.file ? a.file : undefined, by: (req.user && req.user.login) || undefined }); await save(held);
+        return { result: { held: true, sent: held.inbox.date, proposals: ps.map((q) => ({ id: q.id, kind: q.kind, item: q.itemKind, name: q.name, change: q.text, applicable: q.applicable, why_not: q.why || undefined })),
           note: "Kept for review: the board's MCAD Exchange dialog (File > Export > MCAD Exchange) shows it, and import without idx with decide takes or rejects it." } };
       }
       if (!ps.length) {
@@ -3313,19 +3434,20 @@ async function mcadExchange(req: Request): Promise<Reply> {
       const chosen = ps.filter((q) => take(q));
       const scratch = Object.assign(Object.create(Object.getPrototypeOf(doc)), doc, { items: new Map(doc.items) });
       const r = X.applyProposals(scratch, chosen); let undo: UndoRecord = { inverse: [], after: {} };
+      if (kept(JSON.parse(await projectFile(p, true) || "{}")) !== was) throw new ToolError("Somebody else answered or sent a proposal at the same moment. List the changes again, then decide.");
       if (r.changes.length) undo = await sess.commit(r.changes);
       const failed = new Set(r.skipped.map((x: any) => x.p.id));
       const reason = (q: any) => { const v = decide[q.id]; return typeof v === "string" && v.startsWith("reject:") ? v.slice(7).trim() : ""; };
       const decided = ps.map((q) => ({ p: q, accepted: take(q) && !failed.has(q.id), comment: !take(q) ? (reason(q) || q.why || "Rejected in ECAD") : failed.has(q.id) ? r.skipped.find((x: any) => x.p.id === q.id).why : undefined }));
-      const now = await sess.current(); const next = X.afterProposal(now, state, decided);
-      const resp = X.responseExport(f, decided, next.sequence); const out = a.inline === true ? { file: resp.file, idx: resp.xml } : await storeExport(p, resp.file, resp.xml, a.__site); await save(next);
+      const now = await sess.current(); const next = X.afterProposal(now, state, decided, { heights });
+      const resp = X.responseExport(f, decided, next.sequence); const out = a.inline === true ? { file: resp.file, idx: resp.xml } : await storeExport(p, resp.file, resp.xml, a.__site); await save(next, (s) => X.afterProposal(now, s, decided, { heights }));
       // the exchange state as it was goes into the same change, so that undo_changes takes the baseline back with the board (mcp/exchange-undo.ts)
       const mcadWas = (await import("./exchange-undo")).exchangeBefore(state as never, next as never);
       return { result: Object.assign({ took: decided.filter((d) => d.accepted).length, of: ps.length, board_changes: r.changes.length, response: resp.file }, out,
         { failed: r.skipped.filter((x: any) => chosen.includes(x.p)).map((x: any) => `${x.p.text}: ${x.why}`), note: "Give the person the response file's link for the MCAD side. undo_changes takes the board changes back, and the exchange baseline with them (the MCAD side has the response already: tell it)." }),
         record: r.changes.length ? { docId: sess.entry.docId, title: `MCAD proposal (${chosen.length} change${chosen.length === 1 ? "" : "s"})`, edits: chosen.map((q) => q.text), undo: mcadWas ? Object.assign({}, undo, { mcad: mcadWas }) : undo } : undefined };
     }
-    throw new ToolError("action is status, get_baseline, send_baseline, send_changes or import.");
+    throw new ToolError("action is status, get_baseline, send_baseline, send_changes, import or onshape.");
   });
 }
 
@@ -3887,6 +4009,8 @@ async function handle(req: Request): Promise<any> {
     // the electronics tools see one PCB of the project; the other domains' tools see the whole project
     scope = null;
     // create_pcb works on the project's PCBs as a whole
+    // the server names the board of an Onshape link by its id
+    if (req.tool === "mcad_exchange" && req.args && typeof req.args.doc === "string" && !req.args.document) req.args.document = req.args.doc;
     const chosen = TOOLS[req.tool] && req.tool !== "create_pcb" ? scopeToPcb(req) : null;
     announce(req);
     let r: Reply;

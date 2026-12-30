@@ -60,7 +60,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `layout_reuse` | Place a chip's small parts the way they sat round the same chip on another of your boards, with their tracks and vias ([Reuse Past Layout](/docs/design/layout-reuse)) |
 | `layout_candidates` | Place the board several ways, score each, apply one or save them as branches ([Layout candidates](/docs/design/layout-candidates)) |
 | `design_assertions` | Requirement checks measured on the board (length, impedance, decap distance, IR drop), pass or fail, strict for CI ([Design assertions](/docs/collaboration/design-assertions)) |
-| `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, IDX |
+| `export_fab`, `drawings`, `mcad_exchange` | Fabrication package, drawings, exchange with mechanical CAD (IDX files, the [add-ins](/docs/fab/mcad-addins), the live link to Onshape) |
 | `bom_export` | The BOM as CSV for an ERP or PLM (SAP, NetSuite, Arena, Duro or your own template) |
 | `kicad_export` | One file written by KiCad's own exporters (Gerbers, drill, STEP, PDF, netlists and the rest) |
 | `get_run`, `cancel_run` | Wait for, stop or cancel a call that takes long, such as an autoroute ([Long calls](#long-calls-and-several-at-once)) |

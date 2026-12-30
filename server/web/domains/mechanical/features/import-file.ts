@@ -1,7 +1,7 @@
 // import-file.ts — the Import feature: a STEP or BREP file stored with the project, read into real B-rep
 // bodies that later features can cut, fillet and sketch on.
 //
-// params: { file: { docId, path, name, bytes, format } | null, split: "solids" | "one" }
+// params: { file: { docId, path, name, bytes, format } | null, split: "solids" | "one", names?: ImportNames }
 //
 // The file itself is a document of the project (kernel/ops/exchange-files.ts); the feature only names it, so
 // every collaborator and every reload reads the same bytes.  The Import tool (tools/import-file.ts) uploads the
@@ -9,9 +9,10 @@
 //
 // Names.  An imported face is `<feature>:s<solid>:f<face>`: the solid's place in the file and the face's place
 // in that solid, in OpenCascade's explorer order.  Edges and vertices follow from the faces as everywhere else.
-// The order is fixed for a given file, so references survive any rebuild and any change after the import.  They
-// do NOT survive replacing the file with another version: a re-exported file may list solids and faces in a
-// different order, and a reference may then land on another face or fail.
+// The order is fixed for a given file, so references survive any rebuild and any change after the import.  A file
+// that replaces an earlier version of itself may list its solids and faces in another order: whoever replaces it
+// matches the two versions first (kernel/ops/exchange-match.ts) and stores the answer in `names`, and the bodies and
+// faces that are still there keep the names they had.  Without `names` a reference may land on another face or fail.
 //
 // Body names come from the file's products (kernel/ops/exchange-stepinfo.ts).  A file of several top-level
 // products names each body after its product; an assembly names its solids after its leaf parts, in the order
@@ -21,6 +22,7 @@
 import { defineFeature } from "../core/feature";
 import { importCache, importKey } from "../kernel/ops/exchange-cache";
 import { projectFileBytes, type ProjectFileRef } from "../kernel/ops/exchange-files";
+import { importedBody, type ImportNames } from "../kernel/ops/exchange-match";
 import { bodiesOf, readBrep, readStep, sniffFormat, type ReadResult } from "../kernel/ops/exchange-step";
 import { leafParts, rootName, stepStructure } from "../kernel/ops/exchange-stepinfo";
 import type { EvalContext, Shape } from "../kernel/types";
@@ -29,6 +31,8 @@ export interface ImportParams {
   [key: string]: any;   // eslint-disable-line @typescript-eslint/no-explicit-any
   file: (ProjectFileRef & { format?: "step" | "brep" }) | null;
   split: "solids" | "one";
+  /** what the solids and faces are called when this file replaced an earlier version of it; absent: by their place in the file */
+  names?: ImportNames | null;
 }
 
 const stem = (p: string): string => (p.split("/").pop() || p).replace(/\.[^.]+$/, "");
@@ -72,7 +76,8 @@ export default defineFeature<ImportParams>({
     if (!file || !file.docId) throw ctx.fail("Choose a file to import.");
     const fileName = file.name || stem(file.path);
     const fid = ctx.feature.id;
-    const namer = (tag: string) => (_face: unknown, index: number) => `${fid}:${tag}:f${index + 1}`;
+    /** solid `i` of `count` as a body: the end of its id, and its faces' names */
+    const called = (i: number, count: number) => { const c = importedBody(p.names, fid, i, count); return { suffix: c.suffix, faces: (_face: unknown, index: number) => c.face(index) }; };
     // Read before in this browser: the bodies come back from their B-rep, and the file is not downloaded
     // (kernel/ops/exchange-cache.ts).  Faces keep their order through BREP, so the names are the same.
     const cache = importCache(), key = importKey(file, p.split);
@@ -84,7 +89,7 @@ export default defineFeature<ImportParams>({
           for (const b of hit.bodies) { const s = (ctx.oc as never as { BRepToolsWrapper: { Read(text: string): Shape } }).BRepToolsWrapper.Read(b.brep); if (!s || s.IsNull()) throw new Error("empty"); shapes.push(s); }
         } catch (e) { for (const s of shapes) { try { (s as never as { delete(): void }).delete(); } catch (x) { /* gone */ } } shapes.length = 0; }
         if (shapes.length) {
-          shapes.forEach((shape, i) => ctx.addBody(shape, namer(`s${i + 1}`), { suffix: shapes.length > 1 ? `s${i + 1}` : undefined, name: hit.bodies[i].name }));
+          shapes.forEach((shape, i) => { const c = called(i, shapes.length); ctx.addBody(shape, c.faces, { suffix: c.suffix, name: hit.bodies[i].name }); });
           if (hit.sheets) ctx.warn(`${hit.sheets} of the imported bodies ${hit.sheets === 1 ? "is a surface" : "are surfaces"}, not ${hit.sheets === 1 ? "a solid" : "solids"}.`);
           return;
         }
@@ -111,9 +116,9 @@ export default defineFeature<ImportParams>({
       const names = p.split === "one" ? [read.roots.length ? importNames(format === "step" ? bytes : null, read, read.roots.map(() => 1), stem(fileName))[0] : stem(fileName)] : importNames(format === "step" ? bytes : null, read, perRoot, stem(fileName));
       const sheets = bodies.filter((b) => b.ShapeType() !== (ctx.oc as never as { TopAbs_ShapeEnum: { TopAbs_SOLID: unknown } }).TopAbs_ShapeEnum.TopAbs_SOLID && p.split !== "one").length;
       bodies.forEach((shape, i) => {
-        const tag = `s${i + 1}`;
+        const c = called(i, bodies.length);
         keep.add(shape);
-        ctx.addBody(shape, namer(tag), { suffix: bodies.length > 1 ? tag : undefined, name: names[i] || `${stem(fileName)} ${i + 1}` });
+        ctx.addBody(shape, c.faces, { suffix: c.suffix, name: names[i] || `${stem(fileName)} ${i + 1}` });
       });
       if (cache) {
         // kept for the next time; a store that is full or refused is not an error

@@ -397,6 +397,45 @@ File → GitHub Sync… in the web editor).
 `GITHUB_API_URL` / `GITHUB_WEB_URL` point the server at another GitHub
 (Enterprise, or the test stand-in).
 
+## Live Onshape link
+
+A board and one Onshape document kept the same, both ways (`src/onshape.rs`, migration 0347). In the document
+Junction makes three tabs: `<board> data.json` (the board as JSON), a Feature Studio "Junction features"
+(`onshape/junction.fs`, which imports it) and a Part Studio whose first feature builds the board from it. What was
+changed there is read with `onshape/readback.fs`, one call that measures the board's own bodies. The comparison and the
+review run in the person's headless editor (`mcad_exchange {action: "onshape"}`); the server holds the accounts, makes
+every call and counts it.
+
+| Method | Path | |
+| --- | --- | --- |
+| GET/PATCH/DELETE | `/api/me/onshape` | the caller's Onshape account with its calls this year and today · `{allowance}`: calls a year its plan has · disconnect (links stay and wait) |
+| PUT | `/api/me/onshape/keys` | connect with an API key pair `{accessKey, secretKey, baseUrl?, allowance?}`; tried with one call before it is kept |
+| GET | `/api/onshape/oauth/start?next=` | "Connect with Onshape" (OAuth); comes back to `next` with `onshape=ok` or `onshape_error=<sentence>` |
+| GET | `/api/projects/{id}/onshape?doc=` | the board's link, the caller's account, and whether OAuth is set up |
+| POST | `/api/projects/{id}/onshape/link` | make the link in a new document or one whose address is given; a step that fails takes away what was made |
+| PATCH/DELETE | `/api/projects/{id}/onshape/{linkId}` | options `{auto, parts, minHeight, dailyCap}` (editors) · remove it, `?tabs=keep\|delete` (whoever made it, or who manages the project) |
+| POST | `/api/projects/{id}/onshape/{linkId}/sync` | sync now |
+| POST | `.../data` · `.../read` · `.../relink`, GET/PUT `.../state` | what the sync itself uses |
+| GET | `.../tabs` | the document's Part Studios and assemblies, the board's first |
+| POST | `.../enclosure` | `{elementId, type}`: that tab as a STEP file without the board's own bodies, kept as the project's exports are, and where the board is in it (`src/onshape_step.rs`); 5 to 7 calls. `.../sync` with `{enclosure: {elementId, type}}` brings it into the project as a part studio and an assembly |
+
+Onshape allows an account a number of calls a year (2,500 on most plans), so every call that counts there is counted
+here, per account, link and day. Nothing is sent once the account's number is used, and the automatic sync also stops at
+the link's own daily number (40). It runs 45 s after the last edit of the board (tracks, vias and texts do not count)
+or the last change in Onshape, at most every 5 minutes, and once for all servers on one database. After a failure it
+tries again after 5 minutes, 30 minutes, 3 hours and then once a day. Making a link in a new document takes 9 calls,
+a sync usually 1 to 3.
+
+| Setting | |
+| --- | --- |
+| `ONSHAPE_CLIENT_ID`, `ONSHAPE_CLIENT_SECRET` | an OAuth app from Onshape's developer portal, with the redirect address `PUBLIC_URL/api/onshape/oauth/callback` and the rights to read the profile and to read, write and delete documents. Without them people connect with API keys. Onshape charges the calls of an app that is not in its App Store to the app's owner, not to the person signed in |
+| `ONSHAPE_APP_ALLOWANCE` | how many calls a year everybody who connected through that app may use together |
+| `PUBLIC_URL` | must be https and reachable from the internet for Onshape to report changes (a webhook per link; Onshape tries it at once, and the link shows whether it came through); otherwise a change there is noticed at the next sync |
+
+API keys and tokens are sealed with the server's key, as the GitHub tokens are. Tests: `cargo test onshape`, and
+`scripts/onshape-server-check.mjs` against a stand-in for Onshape (`scripts/fake-onshape.mjs`,
+`KC_ONSHAPE_TEST_BASE`), so no account and no calls are needed.
+
 ## Designing with an AI assistant
 
 There is no chat inside the editor and the server holds no model API key. An AI assistant works on a

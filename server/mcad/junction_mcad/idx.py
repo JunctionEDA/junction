@@ -28,8 +28,14 @@ KIND_WORD = {"board": "Board outline", "cutout": "Cutout", "component": "Compone
 
 # ---------------------------------------------------------------- small geometry
 
+def jround(v):
+    """Math.round of JavaScript: halves go up (Python's round takes them to the even side: 23812.5 is 1/16 inch)."""
+    x = math.ceil(v)
+    return x - 1 if x - 0.5 > v else x
+
+
 def r4(v):
-    x = round(float(v) * 1e4) / 1e4
+    x = jround(float(v) * 1e4) / 1e4
     return 0.0 if x == 0 else x
 
 
@@ -69,23 +75,29 @@ def seg_d(p, a, b):
 
 
 def simplify(P0):
-    """Drop repeated points, the closing point, and points on the straight line between their neighbours."""
+    """Drop repeated points, the closing point, edges shorter than 0.001 mm, and points on the straight line between the
+    points kept beside them.  Measured from the last point kept, so a curve given as very many points keeps its shape."""
     P = []
     for p in P0:
-        if not P or math.hypot(P[-1][0] - p[0], P[-1][1] - p[1]) > 1e-6:
+        if not P or math.hypot(P[-1][0] - p[0], P[-1][1] - p[1]) > 1e-3:
             P.append(p)
-    while len(P) > 1 and math.hypot(P[0][0] - P[-1][0], P[0][1] - P[-1][1]) <= 1e-6:
+    while len(P) > 1 and math.hypot(P[0][0] - P[-1][0], P[0][1] - P[-1][1]) <= 1e-3:
         P.pop()
-    if len(P) < 4:
-        return [rp(p) for p in P]
-    out = []
     n = len(P)
-    for i in range(n):
-        a, b, c = P[(i + n - 1) % n], P[i], P[(i + 1) % n]
+    if n < 4:
+        return [rp(p) for p in P]
+
+    def off(a, b, c):
         cr = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
         l = math.hypot(c[0] - a[0], c[1] - a[1]) or 1
-        if abs(cr) / l > 1e-4:
-            out.append(rp(b))
+        return abs(cr) / l > 1e-4
+    first = next((i for i in range(n) if off(P[(i + n - 1) % n], P[i], P[(i + 1) % n])), 0)
+    out = [rp(P[first])]
+    last = first
+    for i in range(first + 1, first + n):
+        if i - last > 1000 or any(off(P[last % n], P[k % n], P[(i + 1) % n]) for k in range(last + 1, i + 1)):
+            out.append(rp(P[i % n]))
+            last = i
     return out if len(out) >= 3 else [rp(p) for p in P]
 
 
@@ -98,14 +110,26 @@ def same_poly(A, B, tol=0.01):
     """Two outlines the same within tol mm, whatever point they start at and whichever way they run."""
     if not A or not B:
         return not A and not B
+    if A == B:
+        return True
 
-    def d(P, Q):
-        m = 0.0
+    def along(P, Q):
+        # every point of P near an edge of Q; the search goes on from the edge found last, as both run along the same line
+        n, at = len(Q), 0
         for p in P:
-            b = min(seg_d(p, Q[i], Q[(i + 1) % len(Q)]) for i in range(len(Q)))
-            m = max(m, b)
-        return m
-    return d(A, B) <= tol and d(B, A) <= tol
+            for k in range(n // 2 + 1):
+                i = (at + k) % n
+                if seg_d(p, Q[i], Q[(i + 1) % n]) <= tol:
+                    at = i
+                    break
+                i = (at + n - k) % n
+                if k and seg_d(p, Q[i], Q[(i + 1) % n]) <= tol:
+                    at = i
+                    break
+            else:
+                return False
+        return True
+    return along(A, B) and along(B, A)
 
 
 def arc_from3(a, b, c):
@@ -140,6 +164,220 @@ def circle_pts(c, d, n=48):
     return [[c[0] + d / 2 * math.cos(i * 2 * math.pi / n), c[1] + d / 2 * math.sin(i * 2 * math.pi / n)] for i in range(n)]
 
 
+# ---------------------------------------------------------------- arcs, found again from their chords
+#
+# Outlines travel as points: an arc of the board is there as short chords (0.0001 mm off the arc at most), a circle
+# as 48 chords, a round courtyard as 24.  A CAD model wants the arc back: one round face instead of a hundred flat
+# ones.  mcad-idx.ts has the same function, step for step, so both sides find the same arcs.
+
+ROUNDING = 1e-4      # the points were rounded to this
+MIN_CHORDS = 4       # fewer chords say too little to call them an arc
+
+
+def _dist(a, b):
+    dx, dy = a[0] - b[0], a[1] - b[1]
+    return math.sqrt(dx * dx + dy * dy)
+
+
+def segments(poly, tol=0.005):
+    """A closed outline as lines, arcs and circles, in the outline's own direction:
+
+    [("line", a, b) | ("arc", a, m, b) | ("circle", centre, radius)], m being a point in the middle of the arc.
+
+    Four or more chords that turn by the same small angle, with their points on one circle (within tol), are an arc.
+    A polygon stays a polygon: a hexagon turns by 60 degrees at each corner, a flattened arc by 7.5 at most (by 15 in
+    a full circle of 24 points, and by up to 24 where the chords are less than 0.02 mm off the arc)."""
+    P = []
+    for p in poly:
+        q = (float(p[0]), float(p[1]))
+        if not P or _dist(P[-1], q) > 1e-6:
+            P.append(q)
+    while len(P) > 1 and _dist(P[0], P[-1]) <= 1e-6:
+        P.pop()
+    n = len(P)
+    if n < 2:
+        return []
+    ln = [_dist(P[i], P[(i + 1) % n]) for i in range(n)]   # chord i runs from point i to point i + 1
+    turn = []                                              # the sine of the turn at point i; 0 where no arc goes on
+    for i in range(n):
+        a, b, c = P[(i + n - 1) % n], P[i], P[(i + 1) % n]
+        ux, uy, vx, vy = b[0] - a[0], b[1] - a[1], c[0] - b[0], c[1] - b[1]
+        la, lb = ln[(i + n - 1) % n], ln[i]
+        s = (ux * vy - uy * vx) / (la * lb)
+        flat = abs(s) * min(la, lb) < ROUNDING / 2
+        turn.append(0.0 if flat or ux * vx + uy * vy <= 0 or abs(s) > 0.42 else s)
+
+    def goes_on(i):
+        """Chord i goes on from chord i - 1 as the next chord of the same arc would."""
+        la, lb, t = ln[(i + n - 1) % n], ln[i % n], turn[i % n]
+        return t != 0 and abs(la - lb) <= 0.03 * max(la, lb) + 3 * ROUNDING
+
+    def alike(i):
+        """The turns at points i - 1 and i are the same, as far as rounded points can tell."""
+        s, t = turn[(i + n - 1) % n], turn[i % n]
+        return s * t > 0 and abs(s - t) <= 0.25 * max(abs(s), abs(t)) + 6 * ROUNDING / ln[(i + n - 1) % n]
+
+    def fit(a, b, near):
+        """The circle that chords a .. b - 1 are cut from (centre x, centre y, radius), or None."""
+        count = b - a if b - a == n else b - a + 1
+        mx = my = 0.0
+        for k in range(count):
+            q = P[(a + k) % n]
+            mx += q[0]
+            my += q[1]
+        mx /= count
+        my /= count
+        suu = svv = suv = su3 = sv3 = 0.0
+        for k in range(count):
+            q = P[(a + k) % n]
+            u, v = q[0] - mx, q[1] - my
+            w = u * u + v * v
+            suu += u * u
+            svv += v * v
+            suv += u * v
+            su3 += u * w
+            sv3 += v * w
+        det = suu * svv - suv * suv
+        if det <= 1e-12 * (suu + svv) * (suu + svv):
+            return None
+        uc = (su3 * svv - sv3 * suv) / (2 * det)
+        vc = (sv3 * suu - su3 * suv) / (2 * det)
+        c = (mx + uc, my + vc)
+        r = math.sqrt(uc * uc + vc * vc + (suu + svv) / count)
+        for k in range(count):
+            if abs(_dist(P[(a + k) % n], c) - r) > near:
+                return None
+        for k in range(a, b):
+            x = ln[k % n] / r
+            if not (x <= 0.135 or (x <= 0.42 and ln[k % n] * x / 8 <= 0.02) or (b - a == n and x <= 0.265)):
+                return None
+        for k in range(a if b - a == n else a + 1, b):
+            la, lb = ln[(k + n - 1) % n], ln[k % n]
+            want = (la + lb) / (2 * r)
+            if abs(abs(turn[k % n]) - want) > 0.15 * want + 3 * ROUNDING / min(la, lb):
+                return None
+        return (c[0], c[1], r)
+
+    # where the outline certainly does not go on as one arc; nowhere: a circle, or one smooth curve
+    start = next((i for i in range(n) if not goes_on(i) or not alike(i)), None)
+    if start is None:
+        ring = fit(0, n, tol)
+        if ring:
+            return [("circle", (r4(ring[0]), r4(ring[1])), r4(ring[2]))]
+        start = 0
+    pieces = []                                            # [first chord, chord after the last, circle or None]
+    i, end = start, start + n
+    while i < end:
+        j = i + 1
+        while j < end and goes_on(j) and (j == i + 1 or alike(j)):
+            j += 1
+        ring = fit(i, j, tol) if j - i >= MIN_CHORDS else None
+        if ring:
+            pieces.append([i, j, ring])
+        else:
+            # not one arc: the longest exact arcs in it (two arcs that run into each other), the rest as it is
+            a = i
+            while a < j:
+                b = a + 2 * MIN_CHORDS
+                ring = fit(a, b, 3 * ROUNDING) if b <= j else None
+                if not ring:
+                    pieces.append([a, a + 1, None])
+                    a += 1
+                    continue
+                step, bad = 2 * MIN_CHORDS, j + 1
+                while b < j:
+                    to = min(j, b + step)
+                    more = fit(a, to, 3 * ROUNDING)
+                    if not more:
+                        bad = to
+                        break
+                    b, ring, step = to, more, step * 2
+                while bad - b > 1:
+                    to = (b + bad) // 2
+                    more = fit(a, to, 3 * ROUNDING) if to <= j else None
+                    if more:
+                        b, ring = to, more
+                    else:
+                        bad = to
+                pieces.append([a, b, ring])
+                a = b
+        i = j
+    # arcs of one circle that follow each other are one arc (a circle drawn as two halves)
+    i = 0
+    while len(pieces) > 1 and i < len(pieces):
+        one, two = pieces[i], pieces[(i + 1) % len(pieces)]
+        ring = None
+        if one[2] and two[2]:
+            to = one[1] + two[1] - two[0]
+            ring = fit(one[0], to, 3 * ROUNDING)
+        if ring:
+            at = (i + 1) % len(pieces)
+            one[1], one[2] = to, ring
+            pieces.pop(at)
+            if at == 0:
+                i -= 1
+        else:
+            i += 1
+    if len(pieces) == 1 and pieces[0][2] and pieces[0][1] - pieces[0][0] == n:
+        ring = pieces[0][2]
+        return [("circle", (r4(ring[0]), r4(ring[1])), r4(ring[2]))]
+    # start with the piece that holds the first chord
+    first = next(k for k, p in enumerate(pieces) if p[0] % n == 0 or p[0] % n + p[1] - p[0] > n)
+    out = []
+    for a, b, ring in pieces[first:] + pieces[:first]:
+        if not ring:
+            out.append(("line", P[a % n], P[b % n]))
+            continue
+        # three points hold an arc badly when its ends nearly touch: two halves then
+        cuts = [a, (a + b) // 2, b] if _dist(P[a % n], P[b % n]) < ring[2] / 4 else [a, b]
+        for g, h in zip(cuts, cuts[1:]):
+            q, s = P[(g + h) // 2 % n], P[(g + h + 1) // 2 % n]
+            x, y = (q[0] + s[0]) / 2 - ring[0], (q[1] + s[1]) / 2 - ring[1]
+            f = ring[2] / math.sqrt(x * x + y * y)
+            out.append(("arc", P[g % n], (_r6(ring[0] + x * f), _r6(ring[1] + y * f)), P[h % n]))
+    return out
+
+
+def _r6(v):
+    x = math.floor(v * 1e6 + 0.5) / 1e6
+    return 0.0 if x == 0 else x
+
+
+def _fine_arcs(P):
+    """An outline with its arcs cut anew, 0.001 mm off at most; None when it has none."""
+    segs = segments(P)
+    if all(s[0] == "line" for s in segs):
+        return None
+    out = []
+
+    def cut(c, r, a0, sweep, end):
+        n = max(2, int(math.ceil(abs(sweep) / (2 * math.acos(max(0.0, 1 - 1e-3 / r))))))
+        for i in range(n + 1 if end else n):
+            out.append([c[0] + r * math.cos(a0 + sweep * i / n), c[1] + r * math.sin(a0 + sweep * i / n)])
+    for s in segs:
+        if s[0] == "circle":
+            cut(s[1], s[2], 0.0, 2 * math.pi, False)
+            continue
+        g = arc_from3(*s[1:]) if s[0] == "arc" else None
+        if not g:
+            out += [s[1], s[-1]]
+            continue
+        a0, am, a1 = (math.atan2(q[1] - g[1], q[0] - g[0]) for q in s[1:])
+        t = 2 * math.pi
+        sweep = (a1 - a0) % t
+        cut(g, g[2], a0, sweep if (am - a0) % t <= sweep else sweep - t, True)
+    return out
+
+
+def same_shape(A, B, tol=0.01):
+    """Two outlines the same within tol, however their arcs are cut into chords: a CAD tool gives a true arc back, or cuts
+    it its own way, and 48 chords of a 100 mm circle are 0.1 mm off it."""
+    if not A or not B or same_poly(A, B, tol):
+        return same_poly(A, B, tol)
+    a, b = _fine_arcs(A), _fine_arcs(B)
+    return bool(a or b) and same_poly(a or A, b or B, tol)
+
+
 # ---------------------------------------------------------------- comparing
 
 def _near(a, b, t):
@@ -162,12 +400,12 @@ def item_diff(a, b):
             out.append("turned from %s° to %s°" % (_f(a.get("rot")), _f(b.get("rot"))))
         if k == "component" and (a.get("side") or "top") != (b.get("side") or "top"):
             out.append("to the %s side" % b.get("side"))
-        if k == "component" and not _near(a.get("height"), b.get("height"), 0.01) and not (b.get("heightGuess") and a.get("heightGuess")):
+        if k == "component" and not _near(a.get("height"), b.get("height"), 0.01) and not b.get("heightGuess"):       # an estimate says nothing about the height
             out.append("height %s → %s mm" % (_f(a.get("height")), _f(b.get("height"))))
         if k == "hole" and not _near(a.get("d"), b.get("d"), 0.001):
             out.append("diameter %s → %s mm" % (_f(a.get("d")), _f(b.get("d"))))
     else:
-        if not same_poly(a.get("poly"), b.get("poly")):
+        if not same_shape(a.get("poly"), b.get("poly")):
             out.append("outline changed")
         if k == "board" and not _near(a.get("thickness"), b.get("thickness"), 0.001):
             out.append("thickness %s → %s mm" % (_f(a.get("thickness")), _f(b.get("thickness"))))
@@ -176,8 +414,19 @@ def item_diff(a, b):
     return out
 
 
+def one_key_each(items):
+    """Every key once: in a list made before two pads of one number were told apart, the later hole gets the key it has now."""
+    seen, out, twice = {}, [], False
+    for i in items:
+        c = seen[i["key"]] = seen.get(i["key"], 0) + 1
+        twice = twice or c > 1
+        out.append(i if c == 1 else dict(i, key="%s~%d" % (i["key"], c)))
+    return out if twice else items
+
+
 def diff_items(was, now):
     """The changes from one model to another, by key: {added, removed, changed: [{was, now, what}]}."""
+    was, now = one_key_each(was), one_key_each(now)
     W = {i["key"]: i for i in was}
     N = {i["key"]: i for i in now}
     out = {"added": [], "removed": [], "changed": []}
@@ -197,7 +446,7 @@ def diff_items(was, now):
 
 def merge_items(base, items, removed):
     """Items merged into a model by key; removed keys dropped."""
-    m = {i["key"]: i for i in base}
+    m = {i["key"]: i for i in one_key_each(base)}
     for k in removed:
         m.pop(k, None)
     for i in items:
@@ -240,6 +489,12 @@ def _num(v):
         return str(int(x))
     s = repr(x)
     return s
+
+
+def _dir(v):
+    """A number of the placement matrix: 9 decimals (4, as files had before, turn 30 degrees into 30.0007)."""
+    s = ("%.9f" % v).rstrip("0").rstrip(".")
+    return "0" if s == "-0" else s
 
 
 def _geom_type(it):
@@ -347,7 +602,7 @@ def write_idx(kind, items, changes=None, creator="", system="Junction MCAD add-i
                      '<pdm:Transformation><pdm:TransformationType>d2</pdm:TransformationType><pdm:xx>%s</pdm:xx><pdm:xy>%s</pdm:xy><pdm:yx>%s</pdm:yx><pdm:yy>%s</pdm:yy>%s%s%s</pdm:Transformation>%s</pdm:ItemInstance>'
                      '%s<pdm:ReferenceName>%s</pdm:ReferenceName>%s</foundation:Item>') % (
             asm, _geom_type(it), _esc(it["name"]), ident(it["key"]), inst, d, _esc(sys_), _esc(it["name"]),
-            _num(c), _num(-s), _num(s), _num(c), val("pdm:tx", tx), val("pdm:ty", ty), val("pdm:zOffset", z_off) if k == "component" else "", props,
+            _dir(c), _dir(-s), _dir(s), _dir(c), val("pdm:tx", tx), val("pdm:ty", ty), val("pdm:zOffset", z_off) if k == "component" else "", props,
             ("<pdm:AssembleToName>%s</pdm:AssembleToName>" % side) if side else "", _esc(it["key"]), "<pdm:BaseLine>true</pdm:BaseLine>" if kind == "baseline" else ""))
         item_ids[it["key"]] = asm
         return asm
@@ -670,6 +925,8 @@ def read_idx(src):
                     continue
                 s = shapes[0]
                 item = {"key": key, "kind": kind, "name": name, "poly": simplify(ccw([rp(place(p)) for p in s["pts"]]))}
+                if kind == "cutout" and props.get("OWNER"):
+                    item["owner"] = props["OWNER"]
                 if kind == "keepout":
                     item["keepout"] = "component" if re.search(r"COMPONENT|PLACE", gt) else "route" if re.search(r"ROUTE|TRACE", gt) else "via" if "VIA" in gt else "other"
                     item["z0"], item["z1"] = r4(s["z0"]), r4(s["z1"])
@@ -686,7 +943,10 @@ def read_idx(src):
             else:
                 ss = [x for x in shapes if not x["inverted"]]
                 s = ss[0] if ss else None
-                rot = norm180(math.degrees(math.atan2(yx, xx)))
+                rot = norm180(math.atan2(yx, xx) * 180 / math.pi)
+                if tf is not None and all(re.match(r"^-?\d*(\.\d{0,4})?$", _text(_kid(tf, k))) for k in ("xx", "xy", "yx", "yy")):
+                    # a matrix with 4 decimals or fewer knows the turn to 0.004 degrees: the nearest hundredth is the angle meant
+                    rot = norm180(jround(rot * 100) / 100)
                 bottom = "BOT" in asm or (tf is not None and xx * yy - xy * yx < 0)
                 item = {"key": key, "kind": kind, "name": name, "x": r4(tx), "y": r4(-ty), "rot": r4(rot if math.isfinite(rot) else 0),
                         "side": "bottom" if bottom else "top"}

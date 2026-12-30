@@ -268,7 +268,7 @@ export function resolveRef(state: ModelState, ref: GeomRef): Resolved {
     const hit = group(b).find((n) => n.name === ref.name);
     if (hit) return { kind: ref.kind, body: b, shape: hit.shape, name: hit.name };
   }
-  throw new FeatureError(`A ${ref.kind} this feature refers to no longer exists. Edit the feature and pick it again.`);
+  throw new FeatureError(`${ref.kind === "edge" ? "An" : "A"} ${ref.kind} this feature refers to no longer exists. Edit the feature and pick it again.`);
 }
 
 export function frameOf(k: Kernel, state: ModelState, plane: PlaneRef, resolver: Resolver = resolveRef): Frame {

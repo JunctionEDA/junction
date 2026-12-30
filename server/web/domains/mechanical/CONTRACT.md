@@ -1748,6 +1748,14 @@ not download the file. Measured on the 4.4 MB, 22-part demo STEP in Chromium (so
 `scripts/cad-exchange-ui.mjs` prints it): the Import feature 7.6 s reading the file, 0.5 s from the kept B-rep;
 from page load to the model on screen 14.4 s and 7.0 s.
 
+*A newer version of the file.* Another CAD system lists solids and faces in another order each time it writes a
+model, so whoever replaces a feature's file (the enclosure from Onshape, `assembly/mcp/onshape-enclosure.ts`)
+first holds the two versions against each other with `matchImport` (`kernel/ops/exchange-match.ts`): solids by
+place, by the faces they share and by name; faces by place and size, then by surface, then by the faces beside
+them. The answer goes into the feature's `names` with the new `file`: which number each solid and face of the
+new file is to have. What is still there keeps its name, a new face gets a number nobody had, and a reference to
+one that is gone fails. `file` never changes without `names`. Tested by `static/tests/cad-exchange-match.test.js`.
+
 ## Custom features: fabrication (`features/cf-fab-*.ts`)
 
 Twenty-five features for laser cutting, CNC routing, woodworking joints and 3D printing, in the Custom features
@@ -2209,6 +2217,7 @@ Beyond the table under "Geometry names":
 | Boolean subtract with an offset | the faces cut by a grown tool are `<id>:from(<the tool's face>)` |
 | Split face, Draft about a parting plane | the first piece keeps the name, the others are `name~2`, `name~3`, … |
 | Fillet | `<id>:from(<the edge's name>)`; a full round `<id>:from(<the centre face's name>)` |
+| Import | `<id>:s<solid>:f<face>`, by their place in the file, or as `names` says when the file replaced an earlier one |
 | Import mesh | `<id>:s<body>:f<face>`, by the kernel's order for that file and those options |
 | Derived | a body `<fid>:<body id in the source>`, a face `<fid>:d(<name in the source>)` |
 
@@ -2535,6 +2544,9 @@ that means it answers with `// hook-order-ok: <why>` on the line of the call. Ru
 - **Meshes** are per body, not per view: a small hole on a large part with hundreds of faces is an octagon when
   zoomed into (see "Meshes"); there is no refinement on zoom.
 - **Kernel memory** is released per cached feature; a very long session on a very large model has not been profiled.
+- **A newer version of an imported file.** A hole that was deleted while another of about the same size was made
+  near it is taken for the same hole, moved. A face is never matched further away than a third of its part, and
+  a part that was turned as well as changed is a new part.
 - **Import.** The cache is per browser: every collaborator's browser reads a file once. A file replaced under
   the same document id and size would be served from the cache; uploads never do that. Reading a large STEP for
   the first time is as slow as it was (the 24 MB module of the demos took about a minute and a half to first

@@ -136,7 +136,12 @@ pub(crate) async fn desktop_choice(state: &AppState, desktop: PendingDesktop) ->
     let ticket = auth::random_token();
     auth::pending_put(state, KIND_PICK, &ticket, &desktop).await?;
     let q = format!("desktop={}", auth::urlencode(&ticket));
-    Ok(Html(choice_page(state, &q, &configured(), "Sign in to the desktop app", "Pick the account you use on the web. The app on this computer asks you to allow it next.")).into_response())
+    let (title, app) = match auth::app_name(desktop.app.as_deref()).map(|n| crate::pages::esc(&n)) {
+        Some(name) => (format!("Sign in to Junction from {name}"), name),
+        None => ("Sign in to the desktop app".into(), "The app".into()),
+    };
+    let blurb = format!("Pick the account you use on the web. {app} on this computer asks you to allow it next.");
+    Ok(Html(choice_page(state, &q, &configured(), &title, &blurb)).into_response())
 }
 
 pub(crate) async fn take_desktop_ticket(state: &AppState, ticket: &str) -> AppResult<PendingDesktop> {

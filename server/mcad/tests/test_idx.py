@@ -55,6 +55,22 @@ class PythonOnly(unittest.TestCase):
         c1 = next(i for i in f["items"] if i["key"] == "c1")
         self.assertEqual((c1["side"], c1["rot"], c1.get("heightGuess")), ("bottom", -45, True))
 
+    def test_numbers_as_javascript_writes_them(self):
+        # halves go up, as Math.round takes them (1/16 inch = 1.5875 mm, 3/32 = 2.38125), and a turn keeps its angle
+        self.assertEqual([I.r4(2.38125), I.r4(-2.38125), I.r4(0.00005), I.r4(-0.00005)], [2.3813, -2.3812, 0.0001, 0])
+        for rot in (30, 12.5, -112.25, 0, 90, 180, 33.3333):
+            it = {"key": "u", "kind": "component", "name": "U", "x": 1, "y": 2, "rot": rot, "side": "top", "height": 1, "poly": SQUARE}
+            text = I.write_idx("baseline", [it])
+            self.assertEqual(I.read_idx(text)["items"][0]["rot"], rot)
+            old = __import__("re").sub(r"<pdm:(xx|xy|yx|yy)>([^<]*)<", lambda m: "<pdm:%s>%s<" % (m.group(1), I._num(float(m.group(2)))), text)
+            self.assertAlmostEqual(I.read_idx(old)["items"][0]["rot"], rot, delta=0.005 if rot == 33.3333 else 0)
+
+    def test_two_holes_of_one_pad_number(self):
+        a = {"key": "f#SH", "kind": "hole", "name": "J1-SH", "x": 1, "y": 1, "d": 2, "plated": False, "owner": "f"}
+        b = dict(a, x=9)
+        self.assertEqual(I.diff_items([a, b], [a, dict(b, key="f#SH~2")]), {"added": [], "removed": [], "changed": []})
+        self.assertEqual([i["key"] for i in I.merge_items([a, b], [], [])], ["f#SH", "f#SH~2"])
+
     def test_changes_and_answer(self):
         was = [{"key": "u1", "kind": "component", "name": "U1", "x": 10, "y": 5, "rot": 0, "side": "top", "height": 1, "poly": SQUARE}]
         now = [dict(was[0], x=11, rot=180), {"key": "MCAD_HOLE_1", "kind": "hole", "name": "Boss", "x": 1, "y": 1, "d": 2.5, "plated": False}]
@@ -97,8 +113,110 @@ class PythonOnly(unittest.TestCase):
             I.read_idx("<foo/>")
 
 
+def flat_arc(c, r, a0, a1, step=None):
+    """An arc cut into chords as Junction's outlines are (0.0001 mm off the arc), or by a fixed angle (degrees)."""
+    step = math.radians(step) if step else 2 * math.acos(1 - 1e-4 / r)
+    a0, a1 = math.radians(a0), math.radians(a1)
+    n = max(4, int(math.ceil(abs(a1 - a0) / step)))
+    return [[c[0] + r * math.cos(a0 + (a1 - a0) * i / n), c[1] + r * math.sin(a0 + (a1 - a0) * i / n)] for i in range(n + 1)]
+
+
+def rounded(w, h, r, step=None, x=0, y=0):
+    """A rectangle with round corners, as points rounded the way the exchange rounds them."""
+    p = (flat_arc((x + w - r, y + r), r, -90, 0, step) + flat_arc((x + w - r, y + h - r), r, 0, 90, step)
+         + flat_arc((x + r, y + h - r), r, 90, 180, step) + flat_arc((x + r, y + r), r, 180, 270, step))
+    return [I.rp(q) for q in p]
+
+
+def ngon(n, r, turn=0.0, c=(50, 40)):
+    return [I.rp((c[0] + r * math.cos(2 * math.pi * i / n + turn), c[1] + r * math.sin(2 * math.pi * i / n + turn))) for i in range(n)]
+
+
+class Segments(unittest.TestCase):
+    """Arcs found again from the chords an outline travels as."""
+
+    def kinds(self, poly):
+        from junction_mcad import cadmath as M
+        k = [s[0] for s in M.segments(poly)]
+        return {x: k.count(x) for x in sorted(set(k))}
+
+    def test_round_corners_are_arcs(self):
+        from junction_mcad import cadmath as M
+        for r in (0.1, 0.5, 1, 3, 14):
+            for step in (None, 7.5):
+                got = M.segments(rounded(60, 30, r, step))
+                self.assertEqual(sorted(s[0] for s in got), ["arc"] * 4 + ["line"] * 4, (r, step))
+                for s in got:
+                    if s[0] == "arc":
+                        self.assertAlmostEqual(I.arc_from3(*s[1:])[2], r, delta=0.001 * max(1, r))
+                # one closed loop: each piece starts where the one before it ended
+                self.assertTrue(all(a[-1] == b[1] for a, b in zip(got, got[1:] + got[:1])))
+
+    def test_the_start_of_the_list_does_not_matter(self):
+        p = rounded(60, 30, 3)
+        for k in (1, 40, 97, 98, 200, len(p) - 1):
+            self.assertEqual(self.kinds(p[k:] + p[:k]), {"arc": 4, "line": 4}, k)
+            self.assertEqual(self.kinds(list(reversed(p[k:] + p[:k]))), {"arc": 4, "line": 4}, k)
+
+    def test_circles(self):
+        from junction_mcad import cadmath as M
+        for n in (24, 48, 360):
+            self.assertEqual(M.segments(ngon(n, 7.5, 0.1)), [("circle", (50, 40), 7.5)], n)
+        # drawn as two halves, and as four quarters of different fineness
+        self.assertEqual(M.segments([I.rp(p) for p in flat_arc((5, 5), 2, 0, 180) + flat_arc((5, 5), 2, 180, 360)]), [("circle", (5, 5), 2)])
+        self.assertEqual(M.segments([I.rp(p) for p in flat_arc((5, 5), 2, 0, 100, 7.5) + flat_arc((5, 5), 2, 100, 360, 7.5)]), [("circle", (5, 5), 2)])
+
+    def test_polygons_stay_polygons(self):
+        for n in (3, 4, 5, 6, 8, 10, 12, 16):
+            self.assertEqual(self.kinds(ngon(n, 20, 0.2)), {"line": n})
+        zigzag = [[i, (i % 2) * 0.1] for i in range(40)] + [[39, 5], [0, 5]]
+        self.assertEqual(self.kinds(zigzag), {"line": 42})
+        self.assertEqual(self.kinds([[0, 0], [40, 0], [40, 20], [0, 20]]), {"line": 4})
+        # a curve that is not round stays as it is
+        bez = [[(1 - t) ** 3 * 0 + 3 * (1 - t) ** 2 * t * 4 + 3 * (1 - t) * t * t * 6 + t ** 3 * 20, 3 * (1 - t) ** 2 * t * 12] for t in [i / 16 for i in range(17)]]
+        self.assertEqual(self.kinds(bez + [[20, -5], [0, -5]]), {"line": 19})
+
+    def test_arcs_that_touch_stay_apart(self):
+        from junction_mcad import cadmath as M
+        # an egg: a wide end and a narrow one, joined by lines; a slot; two arcs of different radius that run into each other; an S
+        slot = flat_arc((10, 0), 2, -90, 90) + flat_arc((0, 0), 2, 90, 270)
+        self.assertEqual(self.kinds([I.rp(p) for p in slot]), {"arc": 2, "line": 2})
+        spiral = flat_arc((0, 0), 5, 0, 90) + flat_arc((0, 1), 4, 90, 180)[1:] + [[-4, -5], [5, -5]]
+        got = M.segments([I.rp(p) for p in spiral])
+        self.assertEqual([s[0] for s in got], ["arc", "arc", "line", "line", "line"])
+        self.assertEqual([round(I.arc_from3(*s[1:])[2], 3) for s in got[:2]], [5, 4])
+        s_curve = flat_arc((0, 5), 5, -90, 0) + flat_arc((10, 5), 5, 180, 90)[1:] + [[10, 20], [0, 20]]
+        self.assertEqual(self.kinds([I.rp(p) for p in s_curve]), {"arc": 2, "line": 3})
+
+
 @unittest.skipUnless(NODE and BUILT, "needs node and the built static/pcb-tools.js")
 class AgainstJunction(unittest.TestCase):
+    def test_the_same_arcs_on_both_sides(self):
+        """cadmath.segments and mcadIdx.segments give the same pieces, number for number."""
+        import random
+        from junction_mcad import cadmath as M
+        rnd = random.Random(5)
+        polys = [rounded(60, 30, r, step, 100, 80) for r in (0.1, 0.33, 2, 9.7) for step in (None, 7.5)] + [ngon(n, r, 0.3) for n in (3, 6, 12, 24, 48, 100) for r in (0.4, 3, 45)]
+        for _ in range(60):   # chains of lines and arcs that run into each other
+            x, y, a, p = 100.0, 80.0, 0.0, [[100.0, 80.0]]
+            for _ in range(rnd.randint(2, 8)):
+                if rnd.random() < 0.4:
+                    d = 10 ** rnd.uniform(-1.3, 1.5)
+                    x, y = x + d * math.cos(a), y + d * math.sin(a)
+                    p.append([x, y])
+                else:
+                    r, sweep, side = 10 ** rnd.uniform(-1, 1.6), rnd.uniform(10, 200), rnd.choice((-1, 1))
+                    c = (x - side * r * math.sin(a), y + side * r * math.cos(a))
+                    b = math.degrees(math.atan2(y - c[1], x - c[0]))
+                    p += flat_arc(c, r, b, b + side * sweep, rnd.choice((None, 7.5, 3)))[1:]
+                    x, y = p[-1]
+                    a += math.radians(side * sweep)
+            polys.append([I.rp(q) for q in p + [[60, 60]]])
+        theirs = ts("segments", polys=polys)
+        for poly, t in zip(polys, theirs):
+            mine = [dict(zip({"line": ("k", "a", "b"), "arc": ("k", "a", "m", "b"), "circle": ("k", "c", "r")}[s[0]], s)) for s in M.segments(poly)]
+            self.assertEqual(json.loads(json.dumps(mine)), t)
+
     def test_junction_baseline_reads_the_same_here(self):
         b = ts("baseline")
         mine = I.read_idx(b["xml"])
@@ -237,6 +355,74 @@ class CadMath(unittest.TestCase):
         self.assertEqual(M.parse_keepout_name("Keep-out: Antenna [route]"), ("Antenna", "route"))
         self.assertIsNone(M.parse_keepout_name("Sketch3"))
 
+    def cad(self, items):
+        """What a CAD tool gives back for a board drawn with true arcs: the outline and the loops inside it."""
+        from junction_mcad import cadmath as M
+
+        def loop(it):
+            segs = M.segments([M.cad_xy(p) for p in it["poly"]])
+            if segs[0][0] == "circle":
+                return {"circle": (segs[0][1][0], segs[0][1][1], 2 * segs[0][2])}
+            strokes = []
+            for s in segs:
+                if s[0] == "line":
+                    strokes.append([s[1], s[2]])
+                else:   # the CAD tool cuts arcs its own way: 0.001 mm off, not where Junction cut them
+                    cx, cy, r = I.arc_from3(*s[1:])
+                    fine = I.arc_pts((cx, cy), s[1], s[3], s[2])
+                    n = len(fine) * 3
+                    a0, a1 = math.atan2(s[1][1] - cy, s[1][0] - cx), math.atan2(s[3][1] - cy, s[3][0] - cx)
+                    am = math.atan2(s[2][1] - cy, s[2][0] - cx)
+                    sweep = (a1 - a0) % (2 * math.pi)
+                    sweep = sweep if (am - a0) % (2 * math.pi) <= sweep else sweep - 2 * math.pi
+                    strokes.append([(cx + r * math.cos(a0 + sweep * k / n), cy + r * math.sin(a0 + sweep * k / n)) for k in range(n + 1)])
+            return {"pts": M.chain(strokes)}
+        board = next(i for i in items if i["kind"] == "board")
+        inner = [loop(i) for i in items if i["kind"] == "cutout"] + [{"circle": (i["x"], -i["y"], i["d"]), "key": i["key"]} for i in items if i["kind"] == "hole"]
+        return loop(board), inner
+
+    def test_nothing_changed_reads_as_nothing_changed(self):
+        """Round corners, a large round board, round cutouts and slots: drawn as arcs, cut anew by the CAD tool."""
+        from junction_mcad import cadmath as M
+        slot = [I.rp(p) for p in I.arc_pts((33, 20), (33, 18.5), (33, 21.5), (34.5, 20)) + I.arc_pts((28, 20), (28, 21.5), (28, 18.5), (26.5, 20))]
+        hole = {"key": "fp#1", "kind": "hole", "name": "H1", "x": 6, "y": 6, "d": 3.2, "plated": False, "owner": "fp"}
+        for board in (rounded(60, 30, 5), rounded(60, 30, 5, 7.5), [I.rp((30 + 50 * math.cos(i * math.pi / 24), 15 + 50 * math.sin(i * math.pi / 24))) for i in range(48)]):
+            items = [{"key": "BOARD", "kind": "board", "name": "Board", "poly": I.simplify(I.ccw(board)), "thickness": 1.6},
+                     {"key": "CUTOUT_1", "kind": "cutout", "name": "Cutout 1", "poly": I.simplify(I.ccw([I.rp((15 + 6 * math.cos(i * math.pi / 24), 15 + 6 * math.sin(i * math.pi / 24))) for i in range(48)]))},
+                     {"key": "fp2#1~slot", "kind": "cutout", "name": "J1 slot", "poly": I.simplify(I.ccw(slot)), "owner": "fp2"}, hole]
+            outer, inner = self.cad(items)
+            self.assertEqual(sorted(M.board_items(outer, inner, 1.6, items), key=lambda i: i["key"]), sorted(items, key=lambda i: i["key"]))
+
+    def test_round_cutouts_stay_cutouts(self):
+        from junction_mcad import cadmath as M
+        circle = lambda x, y, r: I.simplify(I.ccw([I.rp((x + r * math.cos(i * math.pi / 24), y + r * math.sin(i * math.pi / 24))) for i in range(48)]))  # noqa: E731
+        items = [{"key": "BOARD", "kind": "board", "name": "Board", "poly": [[0, 0], [60, 0], [60, 30], [0, 30]], "thickness": 1.6},
+                 {"key": "CUTOUT_1", "kind": "cutout", "name": "Cutout 1", "poly": circle(15, 15, 6)},
+                 {"key": "CUTOUT_2", "kind": "cutout", "name": "Cutout 2", "poly": [[30, 10], [40, 10], [40, 20], [30, 20]]},
+                 {"key": "fp#1", "kind": "hole", "name": "H1", "x": 5, "y": 5, "d": 3.2, "plated": False, "owner": "fp"}]
+        outer, _ = self.cad(items)
+        # the round cutout moved and grew, the square one was stretched, a copy of the hole was made, and a hole drawn
+        got = M.board_items(outer, [{"circle": (20, -15, 13)}, {"pts": [(30, -10), (44, -10), (44, -20), (30, -20)]},
+                                    {"circle": (50, -5, 3.2), "key": "fp#1"}, {"circle": (5, -5, 3.2), "key": "fp#1"}, {"circle": (50, -25, 2)}], 1.6, items)
+        d = I.diff_items(items, got)
+        self.assertEqual(sorted((c["now"]["key"], c["what"]) for c in d["changed"]), [("CUTOUT_1", ["outline changed"]), ("CUTOUT_2", ["outline changed"])])
+        self.assertEqual([(a["kind"], a["x"], a["y"], a["d"]) for a in d["added"]], [("hole", 50, 5, 3.2), ("hole", 50, 25, 2)])
+        self.assertEqual(d["removed"], [])
+        self.assertEqual([round(v, 3) for v in M.round_of(next(i for i in got if i["key"] == "CUTOUT_1"))], [20, 15, 13])
+        # a round board
+        r = M.board_items({"circle": (0, 0, 80)}, [], 1.6, [])
+        self.assertEqual((len(r), M.round_of(r[0])), (1, (0, 0, 80)))
+
+    def test_a_keepout_drawn_here_is_known_again_after_junction_took_it(self):
+        from junction_mcad import cadmath as M
+        pts = [(1, -1), (9, -1), (9, -5), (1, -5)]
+        new = M.keepout_item("Keep-out: Boss [route]", pts, None, [], 1.6)
+        self.assertEqual((new["key"], new["keepout"], new["name"]), ("MCAD_KEEPOUT_BOSS", "route", "Boss"))
+        taken = [dict(new, key="uuid-1", z0=-1.6, z1=0.0), dict(new, key="uuid-2")]
+        self.assertEqual(I.diff_items(taken[:1], [M.keepout_item("Keep-out: Boss [route]", pts, None, taken[:1], 1.6)]), {"added": [], "removed": [], "changed": []})
+        self.assertEqual(M.keepout_item("Keep-out: Boss [route]", pts, None, taken, 1.6, used=("uuid-1",))["key"], "uuid-2")
+        self.assertEqual(M.keepout_item("Keep-out: Boss [via]", pts, None, taken, 1.6)["key"], "MCAD_KEEPOUT_BOSS")
+
     def test_chain(self):
         from junction_mcad import cadmath as M
         pts = M.chain([[(1, 0), (0, 0)], [(1, 0), (1, 1)], [(0, 1), (1, 1)], [(0, 1), (0, 0)]])
@@ -251,7 +437,7 @@ class PushPull(unittest.TestCase):
         j, cad = FakeClient(board), FakeCad()
         r = S.pull(j, cad, "p")
         self.assertEqual(r["built"], 3)
-        self.assertEqual(j.calls, ["status", "send_baseline"])
+        self.assertEqual(j.calls, ["status", "send_baseline", "status", "get_baseline"])
         # the board moves U1 and U2; the person takes U1's move only
         j.board = [dict(i, x=15) if i["key"] in ("u1", "u2") else i for i in board]
         r = S.pull(j, cad, "p", choose=lambda rows: [row["item"]["key"] == "u1" for row in rows])
@@ -267,7 +453,7 @@ class PushPull(unittest.TestCase):
         self.assertEqual(j.inbox["changes"], 1)
         # a pull now asks before it replaces the unpushed... nothing is unpushed, but the push is waiting
         asked = []
-        r = S.pull(j, cad, "p", confirm=lambda t: asked.append(t) or False)
+        r = S.pull(j, cad, "p", confirm=lambda t: asked.append(t) or False, system="Fusion 360")
         self.assertTrue(r["cancelled"])
         self.assertIn("waiting for review", asked[0])
 

@@ -54,6 +54,10 @@ const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", 
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
 /// What a tool may return as text before it is cut (the assistant's own limit).
 const MAX_RESULT_CHARS: usize = 120_000;
+/// The same for a file asked for inside the answer (`mcad_exchange` with `inline`): a CAD add-in reads it, no model.
+const MAX_INLINE_CHARS: usize = 32 * 1024 * 1024;
+/// One request: a CAD add-in sends the whole board's changes inside the call.
+pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// An undo is not kept for a change whose inverse is larger than this (a deleted pour with its fill).
 const MAX_UNDO_BYTES: usize = 6 * 1024 * 1024;
 
@@ -1032,12 +1036,16 @@ fn guide(topic: &str) -> Result<String, String> {
 }
 
 fn text_content(result: &Value) -> Value {
+    text_up_to(result, MAX_RESULT_CHARS)
+}
+
+fn text_up_to(result: &Value, most: usize) -> Value {
     let mut text = match result {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     };
-    if text.len() > MAX_RESULT_CHARS {
-        let mut cut = MAX_RESULT_CHARS;
+    if text.len() > most {
+        let mut cut = most;
         while !text.is_char_boundary(cut) {
             cut -= 1;
         }
@@ -1059,6 +1067,15 @@ fn internal_token(state: &AppState, caller: &Caller) -> String {
 fn own_address() -> String {
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
     format!("http://127.0.0.1:{port}")
+}
+
+/// Run a tool as this person for the server itself (onshape.rs: a board's sync) and give its result as the tool wrote it.
+pub(crate) async fn run_for(state: &AppState, user: &persist::User, name: &str, args: Value) -> Result<Value, String> {
+    let tool = catalog().iter().find(|t| t.def["name"] == name).ok_or_else(|| format!("This server has no tool {name}."))?;
+    let caller = Caller { user: user.clone(), can_write: true, client: "Junction".into() };
+    let content = call_tool(state, &caller, state.cfg.site_url.trim_end_matches('/'), tool, name, args).await?;
+    let text = content.as_array().into_iter().flatten().find(|c| c["type"] == "text").and_then(|c| c["text"].as_str()).unwrap_or("null");
+    Ok(serde_json::from_str(text).unwrap_or_else(|_| json!({ "text": text })))
 }
 
 /// Run a tool and return its MCP content, or the message of a failure the model can act on.
@@ -1545,6 +1562,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     }
     // The autorouter may be given up to five minutes by the call itself.
     let limit = Duration::from_secs(if name == "apply_changes" { 420 } else if name == "run_python" { 480 } else { 300 });
+    let most = if name == "mcad_exchange" && request["args"]["inline"] == true { MAX_INLINE_CHARS } else { MAX_RESULT_CHARS };
     // Server compute is metered on the hosted service (billing.rs); off on self-hosted servers.
     let metered = metered_kind(name, &request["args"]);
     let project_id = project.as_ref().map(|p| p.id);
@@ -1624,7 +1642,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     }
     // files the tool made, as links to resources the client can read (an export)
     if let Some(links) = reply["links"].as_array().filter(|l| !l.is_empty()) {
-        let mut content = vec![text_content(&result)];
+        let mut content = vec![text_up_to(&result, most)];
         for l in links.iter().take(8) {
             if let (Some(uri), Some(name)) = (l["uri"].as_str(), l["name"].as_str()) {
                 let mut link = json!({ "type": "resource_link", "uri": uri, "name": name });
@@ -1645,7 +1663,7 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
             text_content(&result),
         ]));
     }
-    Ok(json!([text_content(&result)]))
+    Ok(json!([text_up_to(&result, most)]))
 }
 
 enum ScriptStep {
@@ -1973,6 +1991,14 @@ mod tests {
         assert!(said("apply_changes", json!([{ "op": "set_page", "title": "FPGA" }, { "op": "annotate" }, { "op": "set_net", "ids": [], "net": "GND" }])).is_none());
         assert!(said("cad_edit_features", json!([{ "op": "add", "type": "sketch" }])).is_none());
         assert!(said("apply_changes", json!("[]")).is_none() && said("run_python", json!([{}])).is_none());
+    }
+
+    #[test]
+    fn a_file_asked_for_inside_the_answer_is_not_cut() {
+        let long = json!({ "idx": "x".repeat(MAX_RESULT_CHARS) });
+        assert!(text_content(&long)["text"].as_str().unwrap().ends_with("(cut: too long; ask for less with a filter)"));
+        let whole = text_up_to(&long, MAX_INLINE_CHARS);
+        assert_eq!(serde_json::from_str::<Value>(whole["text"].as_str().unwrap()).unwrap(), long);
     }
 
     #[test]

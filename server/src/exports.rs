@@ -18,7 +18,7 @@ use crate::error::{AppError, AppResult};
 use crate::persist;
 use crate::AppState;
 
-const MAX_BYTES: usize = 40 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 40 * 1024 * 1024;
 const KEEP: i64 = 8;
 const KEEP_DAYS: i32 = 14;
 
@@ -44,18 +44,25 @@ fn safe_name(name: &str) -> String {
 /// `POST /api/projects/{id}/exports?name=board-jlcpcb.zip` with the file as the body.
 async fn store(State(state): State<AppState>, AuthUser(user): AuthUser, Path(id): Path<Uuid>, Query(q): Query<StoreQuery>, body: Bytes) -> AppResult<Json<Value>> {
     persist::effective_role(&state.pool, user.id, id).await?.ok_or(AppError::Forbidden)?;
-    if body.is_empty() || body.len() > MAX_BYTES {
+    let (export, name) = keep(&state, id, user.id, &q.name, &body).await?;
+    Ok(Json(json!({ "id": export, "name": name, "bytes": body.len(), "path": format!("/api/exports/{export}"), "keptDays": KEEP_DAYS })))
+}
+
+/// Keep a file for a project (whoever calls this has checked that the person belongs to it), and drop the oldest ones.
+/// Returns its id, for `GET /api/exports/{id}`, and the name it has.
+pub(crate) async fn keep(state: &AppState, project: Uuid, user: i64, name: &str, bytes: &[u8]) -> AppResult<(Uuid, String)> {
+    if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err(AppError::BadRequest("the file is empty or too large".into()));
     }
-    let name = safe_name(&q.name);
+    let name = safe_name(name);
     let row = sqlx::query("INSERT INTO project_exports (project_id, name, bytes, created_by) VALUES ($1, $2, $3, $4) RETURNING id")
-        .bind(id).bind(&name).bind(&body[..]).bind(user.id).fetch_one(&state.pool).await?;
+        .bind(project).bind(&name).bind(bytes).bind(user).fetch_one(&state.pool).await?;
     let export: Uuid = row.get("id");
     sqlx::query(
         "DELETE FROM project_exports WHERE created_at < now() - make_interval(days => $2)
             OR (project_id = $1 AND id NOT IN (SELECT id FROM project_exports WHERE project_id = $1 ORDER BY created_at DESC LIMIT $3))")
-        .bind(id).bind(KEEP_DAYS).bind(KEEP).execute(&state.pool).await?;
-    Ok(Json(json!({ "id": export, "name": name, "bytes": body.len(), "path": format!("/api/exports/{export}"), "keptDays": KEEP_DAYS })))
+        .bind(project).bind(KEEP_DAYS).bind(KEEP).execute(&state.pool).await?;
+    Ok((export, name))
 }
 
 /// `GET /api/exports/{id}`: the file, for a member of its project.

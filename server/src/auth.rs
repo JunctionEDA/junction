@@ -73,6 +73,9 @@ pub struct PendingDesktop {
     pub code_challenge: String,
     pub redirect_uri: String,
     pub state: String,
+    /// The program that asks, when it is not the desktop app (see `who_asks`).
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 /// One-time desktop auth code -> (pkce info, user id).
@@ -617,6 +620,34 @@ pub async fn adopt(
     Ok((CookieJar::new().add(cookie), Redirect::to(&pending.next)).into_response())
 }
 
+/// The name a program gives itself in its sign-in request, cut down to a short plain one: the request can come from
+/// anywhere, and the name is only shown.
+pub(crate) fn app_name(name: Option<&str>) -> Option<String> {
+    let plain: String = name?.chars().filter(|c| c.is_alphanumeric() || " .-_+".contains(*c)).take(40).collect();
+    let plain = plain.trim();
+    (!plain.is_empty()).then(|| plain.to_string())
+}
+
+/// What the Allow page says of who asks, as HTML: its heading, the request, and when to go on.  A CAD program with a
+/// Junction add-in gives its name; without one it is the desktop app.
+fn who_asks(app: Option<&str>) -> (String, String, String) {
+    match app_name(app) {
+        None => (
+            "Junction wants to sign in as you".into(),
+            "The desktop app on this computer is asking to use your account for 30 days.".into(),
+            "Only continue if you just chose <b>File &rarr; Sign In to Collaboration</b> in Junction.".into(),
+        ),
+        Some(name) => {
+            let name = crate::pages::esc(&name);
+            (
+                format!("{name} wants to sign in to Junction as you"),
+                format!("The Junction add-in in {name} on this computer is asking to use your account for 30 days."),
+                format!("Only continue if you just pressed <b>Sign In</b> in {name}."),
+            )
+        }
+    }
+}
+
 pub(crate) async fn finish_login(
     state: &AppState,
     jar: CookieJar,
@@ -652,6 +683,7 @@ pub(crate) async fn finish_login(
     if let Some(desktop) = pending.desktop {
         let code = random_token();
         let redirect_uri = desktop.redirect_uri.clone();
+        let (title, asks, only_if) = who_asks(desktop.app.as_deref());
         pending_put(
             state,
             KIND_DESKTOP,
@@ -677,14 +709,14 @@ pub(crate) async fn finish_login(
 <div class="dialog">
   <div class="titlebar"><span class="mark">{mark}</span>Authorize sign-in<span class="host">{host}</span></div>
   <div class="body">
-    <h1>Junction wants to sign in as you</h1>
-    <p>The desktop app on this computer is asking to use your account for 30 days.</p>
+    <h1>{title}</h1>
+    <p>{asks}</p>
     <dl class="kv">
       <dt>Account</dt><dd><b>{login}</b></dd>
       <dt>App address</dt><dd><code>{uri}</code></dd>
       <dt>Access</dt><dd>Your online projects and live sessions</dd>
     </dl>
-    <p class="muted">Only continue if you just chose <b>File &rarr; Sign In to Collaboration</b> in Junction.
+    <p class="muted">{only_if}
        The address above is the app that receives the sign-in — a stranger's app would show a different one.</p>
   </div>
   <form method="post" action="/auth/desktop/confirm" class="actions">
@@ -698,6 +730,9 @@ pub(crate) async fn finish_login(
             host = crate::pages::esc(&host),
             uri = crate::pages::esc(&redirect_uri),
             login = crate::pages::esc(&user.login),
+            title = title,
+            asks = asks,
+            only_if = only_if,
             code = crate::pages::esc(&code),
         );
 
@@ -763,6 +798,8 @@ pub struct DesktopAuthorizeQuery {
     pub state: String,
     pub code_challenge: String,
     pub code_challenge_method: String,
+    /// The program that asks: "FreeCAD", "Fusion 360".  Not given by the desktop app.
+    pub app: Option<String>,
 }
 
 pub async fn desktop_authorize(
@@ -814,6 +851,7 @@ pub async fn desktop_authorize(
         code_challenge: q.code_challenge,
         redirect_uri: q.redirect_uri,
         state: q.state,
+        app: app_name(q.app.as_deref()),
     };
 
     // Already signed in in this browser? Complete immediately without GitHub.
@@ -925,5 +963,22 @@ mod tests {
         let body: CadBody = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
         assert!(body.enabled);
         assert!(serde_json::from_str::<CadBody>("{}").is_err(), "the setting is said, not assumed");
+    }
+
+    #[test]
+    fn the_allow_page_names_who_asks() {
+        let (title, asks, only_if) = who_asks(None);
+        assert_eq!(title, "Junction wants to sign in as you");
+        assert!(asks.starts_with("The desktop app on this computer") && only_if.contains("Sign In to Collaboration"));
+        let (title, asks, only_if) = who_asks(Some("Fusion 360"));
+        assert_eq!(title, "Fusion 360 wants to sign in to Junction as you");
+        assert!(asks.contains("add-in in Fusion 360") && only_if.contains("<b>Sign In</b> in Fusion 360."));
+        // a name, never markup, and never a long one; an empty one is the desktop app
+        assert_eq!(app_name(Some("<img src=x onerror=\"a()\">&")).as_deref(), Some("img srcx onerrora"));
+        assert_eq!(app_name(Some(&"x".repeat(500))).map(|n| n.len()), Some(40));
+        assert_eq!(who_asks(Some(" <>\n")).0, "Junction wants to sign in as you");
+        // a request stored by a server from before the name existed
+        let old: PendingDesktop = serde_json::from_str(r#"{"code_challenge":"c","redirect_uri":"http://127.0.0.1:1/callback","state":"s"}"#).unwrap();
+        assert!(old.app.is_none());
     }
 }

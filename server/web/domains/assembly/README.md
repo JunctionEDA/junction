@@ -34,6 +34,7 @@ document/display.ts    one person's view (hide, isolate, transparent), display s
 services/partslist.ts  structured and flattened parts list, part properties (kept in the part studio), balloons
 services/inertia.ts    volume, area, centre, inertia tensor, principal axes from the tessellation
 mcp/more.ts            the assistant's edits for all of the above
+mcp/onshape-enclosure.ts  the enclosure somebody modelled in Onshape around a linked board, brought into the project (below)
 model/replicate.ts     Replicate: the holes of a part that are like the one a mate is in, which mates of an
                        instance can be replicated, and the copies with their mates (the editor and the assistant share it)
 sources/               where an instance's geometry comes from: part.ts, subassembly.ts, board.ts,
@@ -355,6 +356,32 @@ The solver runs on the page's thread; it has not needed a worker.
   y up, z from the back face), so Insert places a new board with its middle at the assembly's origin.
 - A part studio that holds a Board feature is built with its board, so "Board 1" and "Board 1 parts" are
   offered among its parts, already where the studio puts them.
+
+## The enclosure from Onshape (`mcp/onshape-enclosure.ts`)
+
+A board can be linked to a Part Studio in Onshape (`server/src/onshape.rs`). What somebody models around
+it there comes back with one click: `bringEnclosure(req, project, link, tab?, type?)`, called by `mcad_exchange
+{action: "onshape", do: "enclosure"}` and, through the server, by the Onshape link's window.
+
+- **The first time** it makes `models/Enclosure (Onshape).step`, the part studio `Enclosure/Enclosure (Onshape).jpart`
+  (Board, Import, Board fit) and, when no assembly of the project has this board yet, `Enclosure/<board> with
+  enclosure.jasm` with both. With several boards in the project each has its own, named after it.
+- **After that** the part studio is brought up to date: a new STEP file under the same Import feature. Its `names`
+  keep the bodies and faces that are still there under the names they had (`mechanical/kernel/ops/exchange-match.ts`), so
+  features, mates and derived parts built on them go on working. What does not is in `lost`, a sentence each. New parts
+  are added to the assembly this made; other assemblies are only looked at. Four older files are kept.
+- **Where it stands.** Everything is in the frame the link uses: x right, y up, the board's underside at z = 0, the
+  link's `origin` (a point of the board's sheet) at 0, 0. The server says where the board is in the exported tab (12
+  numbers) and which bodies are the board's own; `mechanical/mcp/import-version.ts placedFile` moves the file back by
+  the first and leaves out the second. A file that needs neither is stored as Onshape wrote it. Files in metres,
+  millimetres or inches come out the same.
+- **How it is found again**: an item `onshape-enclosure` in the part studio names the link, the board, the Import feature
+  and the tab, so the documents can be renamed and moved. Nothing without that item is ever changed.
+- Undo: the first time, the new documents go to the trash; after that the edits are taken back.
+
+Tests: `static/tests/cad-exchange-match.test.js` (what keeps its name), `static/tests/cad-import-version.test.js` (units,
+several parts, an assembly, the board left out) and `scripts/onshape-enclosure-e2e.mjs` (a real server, the real kernel
+and a stand-in for Onshape; it draws pictures).
 
 ## Limits
 

@@ -6,7 +6,7 @@
 	"description": {
 		"": "Junction MCAD exchange: pull a Junction board (outline, holes, parts, keep-outs) into the design and push mechanical changes back as proposals."
 	},
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"runOnStartup": true,
 	"supportedOS": "windows|mac",
 	"editEnabled": true

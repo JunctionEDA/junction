@@ -78,6 +78,7 @@ import { installViewSwitcher } from "./view-switcher";
 import "../mech";   // the board link: outline, holes and keep-outs driven by a part studio (web/domains/pcb/mech)
 import "./title";
 import { constraintTools } from "./panels/constraints";
+import { projectModelUrl } from "../viewer3d/project-model";
 
 registerBomView();   // a PCB's bill of materials as a view of its tab (the shell opens it like a document)
 import "./cad-usage";   // on a board: the way to the part studios and assemblies that use it
@@ -1408,25 +1409,9 @@ async function importLibraryFiles(files: { path: string; text: string }[]): Prom
   if (models.added.length && project) store.set({ project: Object.assign({}, project) });
   return { added: [...sym.added, ...fp.added, ...models.added], updated: [...sym.updated, ...fp.updated, ...models.updated], failed: [...sym.failed, ...fp.failed, ...models.failed] };
 }
-// A 3D model kept in the project, for the 3D viewer and the model report (viewer3d/models.ts): the project path a
-// footprint names, without its extension, to where that document's text is read; with `ext`, the file of exactly that
-// extension (Collect And Embed 3D Models embeds the file named, a .wrl as well as a .step), else its STEP file.
-(globalThis as { KiCadProjectModel?: (stem: string, ext?: string) => string | null }).KiCadProjectModel = (stem, ext) => {
-  const extRe = ext ? new RegExp("\\." + ext.replace(/[^A-Za-z0-9]/g, "") + "$", "i") : /\.(step|stp)$/i;
-  const docs = (state.project ? state.project.docs : []).filter((d) => d.docType === "model3d" && extRe.test(d.path));
-  const want = stem.toLowerCase();
-  let hit = docs.find((d) => d.path.toLowerCase().replace(extRe, "") === want);
-  if (!hit && (want.startsWith("/") || /^[a-z]:\//.test(want))) {
-    // an absolute path from someone's machine: the project file whose own path (from its first real folder on) ends it,
-    // at least a folder and a file name deep; the longest such match
-    let best = 0;
-    for (const d of docs) {
-      const own = d.path.toLowerCase().replace(extRe, "").replace(/^(?:\.\.\/)+/, "");
-      if (own.split("/").length >= 2 && want.endsWith("/" + own) && own.length > best) { best = own.length; hit = d; }
-    }
-  }
-  return hit ? `/api/docs/${hit.docId}/content` : null;
-};
+// A 3D model kept in the project, for the 3D viewer and the model report (viewer3d/models.ts): where the document a
+// footprint's path names is read from.
+(globalThis as { KiCadProjectModel?: (stem: string, ext?: string) => string | null }).KiCadProjectModel = (stem, ext) => projectModelUrl(state.project ? state.project.docs : [], stem, ext);
 /** The project's custom design rules (.kicad_dru) replaced by `text`: the existing rules document, or a new one beside the board. */
 async function saveCustomRules(path: string, text: string): Promise<boolean> {
   const project = state.project;

@@ -60,6 +60,7 @@ import { openQueryEdit } from "./query-edit";
 import { openPanelize } from "./panelize";
 import { openBodyClearance } from "./body-clearance";
 import { importIdx, openMcadExchange } from "./mcad-exchange";
+import { installMcadNotice } from "./onshape-link";
 import { drawFlexArea, openRigidFlexSetup } from "./rigid-flex";
 import { openHdiSetup } from "./hdi";
 import { drawCavity, openEmbeddedSetup, placeOnInnerLayer, returnToSurface } from "./embedded";
@@ -185,6 +186,7 @@ export function installPcbDialogs(): void {
   action("optimizeSwaps", "Optimize Pin and Gate Swaps...", "", openPinSwaps);   // swap groups and gates over the whole board (pin-swaps.ts)
   action("mcadExchange", "MCAD Exchange (IDX)...", "", (ctx) => { void openMcadExchange(ctx); });   // incremental ECAD/MCAD exchange (mcad-exchange.ts)
   action("mcadImport", "IDX from MCAD...", "", (ctx) => { void importIdx(ctx); });
+  installMcadNotice((o) => { void openMcadExchange(toolCtx({}) as ToolCtx, o); });   // changes from Onshape, Fusion 360 or FreeCAD that wait for review (onshape-link.ts)
   action("simplifyPolygons", "Simplify Polygons", "", simplifyPolygons);
   action("mergePolygons", "Merge Polygons", "", booleanPolygons("mergePolygons"));
   action("subtractPolygons", "Subtract Polygons", "", booleanPolygons("subtractPolygons"));

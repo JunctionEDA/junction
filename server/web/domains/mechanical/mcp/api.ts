@@ -8,6 +8,7 @@ export {
   undoRecorded, type Built, type Scene, type SceneKind, type ScenePart,
 } from "./host";
 export { featureModelFile, setFeatureParamsByType } from "./host";
+export { nextVersion, placedFile } from "./import-version";
 export { fieldDoc } from "./catalog";
 export { looksOf } from "../document/appearance-items";
 export { mechanicalOf, type Mechanical } from "../simulation/study";

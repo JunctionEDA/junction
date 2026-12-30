@@ -11,7 +11,12 @@ export interface ProjectFileRef { docId: string; path: string; name?: string; by
 
 type Hook = (file: ProjectFileRef) => Promise<Uint8Array | null> | Uint8Array | null;
 
+/** Files read before they are stored (mcp/import-version.ts), by the id their reference has. */
+export const heldFiles = new Map<string, Uint8Array>();
+
 export async function projectFileBytes(file: ProjectFileRef): Promise<Uint8Array> {
+  const here = heldFiles.get(file.docId);
+  if (here) return here;
   const hook = (globalThis as { __junctionProjectFile?: Hook }).__junctionProjectFile;
   if (hook) { const got = await hook(file); if (got) return got; }
   const name = file.name || file.path;

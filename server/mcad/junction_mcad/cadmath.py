@@ -11,6 +11,7 @@ top parts draw (u, -v) of the footprint's (u, v); bottom parts, which the half t
 import math
 
 from . import idx as I
+from .idx import same_shape, segments  # noqa: F401  (an outline as lines, arcs and circles: see there)
 
 
 def cad_xy(p):
@@ -75,52 +76,135 @@ def chain(strokes, tol=1e-4):
     return out
 
 
-def board_items(outline, inner, thickness, synced):
-    """The board, its cutouts and its holes as items, from the CAD outline (CAD points, mm) and the loops inside it.
+def circle_points(cx, cy, d):
+    """A circle of the CAD model (CAD frame) as board points, fine enough to be found again as that circle."""
+    n = max(48, int(math.ceil(2 * math.pi / (2 * math.acos(1 - min(1.0, 0.004 / d))))))
+    return [[cx + d / 2 * math.cos(i * 2 * math.pi / n), -cy + d / 2 * math.sin(i * 2 * math.pi / n)] for i in range(n)]
 
-    inner: [{"circle": (cx, cy, d), "key": key or None}] or [{"pts": [...], "key": key or None}] in CAD points.
-    Keys come from what the CAD tool kept on each hole; cutouts match the agreed ones by shape; new ones get MCAD_ keys."""
+
+def round_of(item):
+    """(x, y, diameter) of a cutout or board outline that is one circle (board frame); None when it is not."""
+    s = segments(item.get("poly") or [])
+    return (s[0][1][0], s[0][1][1], 2 * s[0][2]) if len(s) == 1 and s[0][0] == "circle" else None
+
+
+def loop_poly(loop):
+    """A closed loop of the CAD model as an outline on the board: {"circle": (cx, cy, d)}, {"pts": [...]} or just points."""
+    if isinstance(loop, dict):
+        if loop.get("circle"):
+            return I.simplify(I.ccw(circle_points(*loop["circle"])))
+        loop = loop["pts"]
+    return I.simplify(I.ccw([board_xy(p) for p in loop]))
+
+
+def _was(poly, items, tol=0.05):
+    """The agreed item with this outline, or None."""
+    return next((i for i in items if same_shape(i["poly"], poly, tol)), None)
+
+
+def _nearest(poly, items):
+    """The agreed item this outline was before it moved or was reshaped: the nearest one it touches or is as large as."""
+    def box(P):
+        return min(p[0] for p in P), min(p[1] for p in P), max(p[0] for p in P), max(p[1] for p in P)
+    a, c, best = box(poly), I.centroid(poly), None
+    for i in items:
+        b, q, size = box(i["poly"]), I.centroid(i["poly"]), abs(I.area(i["poly"]))
+        touch = a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
+        d = math.hypot(q[0] - c[0], q[1] - c[1])
+        if (touch or abs(abs(I.area(poly)) - size) <= 0.01 * size) and (best is None or d < best[0]):
+            best = (d, i)
+    return best[1] if best else None
+
+
+def board_items(outline, inner, thickness, synced):
+    """The board, its cutouts and its holes as items, from the CAD outline and the loops inside it (CAD frame, mm).
+
+    outline: points, or {"circle": (cx, cy, d)} for a round board.
+    inner: [{"circle": (cx, cy, d), "key": key or None}] or [{"pts": [...], "key": key or None}].
+    Keys come from what the CAD tool kept on each loop, else from the agreed item at the same place (or with the same
+    outline); a loop that is no agreed item gets a new MCAD_ key.  A circle is a hole, unless it is a round cutout of the
+    board.  Whatever still looks like the agreed item comes back exactly as agreed, however its arcs were cut."""
     old = {i["key"]: i for i in synced}
     board = next((i for i in synced if i["kind"] == "board"), None)
+    poly = loop_poly(outline)
     out = [{"key": board["key"] if board else "BOARD", "kind": "board", "name": "Board",
-            "poly": I.simplify(I.ccw([board_xy(p) for p in outline])), "thickness": I.r4(thickness)}]
+            "poly": board["poly"] if board and same_shape(board["poly"], poly) else poly, "thickness": I.r4(thickness)}]
     used = set()
-    n_cut = n_hole = 0
-    for loop in inner:
-        if loop.get("circle"):
-            cx, cy, d = loop["circle"]
-            key = loop.get("key")
-            was = old.get(key) if key else None
-            if not was:
-                was = next((i for i in synced if i["kind"] == "hole" and i["key"] not in used and math.hypot(i["x"] - cx, i["y"] + cy) < 0.01 and abs(i["d"] - d) < 0.01), None)
+    counts = {"HOLE": 0, "CUTOUT": 0}
+
+    def new_key(word):
+        while True:
+            counts[word] += 1
+            key = "MCAD_%s_%d" % (word, counts[word])
+            if key not in old and key not in used:
+                return key
+
+    def free(kind):
+        return [i for i in synced if i["kind"] == kind and i["key"] not in used]
+
+    def hole(loop, was):
+        cx, cy, d = loop["circle"]
+        key = was["key"] if was else new_key("HOLE")
+        if not was and loop.get("key") and loop["key"] not in used and loop["key"] not in old:
+            key = loop["key"]
+        used.add(key)
+        h = {"key": key, "kind": "hole", "name": was["name"] if was else "MCAD hole %d" % counts["HOLE"],
+             "x": I.r4(cx), "y": I.r4(-cy), "d": I.r4(d), "plated": bool(was and was.get("plated"))}
+        if was and was.get("owner"):
+            h["owner"] = was["owner"]
+        out.append(h)
+
+    def cutout(poly, was, exact=False):
+        key = was["key"] if was else new_key("CUTOUT")
+        used.add(key)
+        c = {"key": key, "kind": "cutout", "name": was["name"] if was else "MCAD cutout %d" % counts["CUTOUT"], "poly": was["poly"] if exact else poly}
+        if was and was.get("owner"):
+            c["owner"] = was["owner"]
+        out.append(c)
+
+    def by_key(loop, kind):
+        was = old.get(loop.get("key"))
+        return was if was and was["kind"] == kind and was["key"] not in used else None
+
+    def at(loop, i):
+        cx, cy, d = loop["circle"]
+        return math.hypot(i["x"] - cx, i["y"] + cy) < 0.01 and abs(i["d"] - d) < 0.01
+    # first what is where it was (a copy of it carries the same key), then what the CAD tool knows by its key, then what
+    # moved or was reshaped, then what is new
+    circles, shapes = [l for l in inner if l.get("circle")], [(l, loop_poly(l)) for l in inner if not l.get("circle")]
+    for test in (lambda l: next((i for i in [by_key(l, "hole")] if i and at(l, i)), None), lambda l: by_key(l, "hole"), lambda l: next((i for i in free("hole") if at(l, i)), None)):
+        left = []
+        for loop in circles:
+            was = test(loop)
             if was:
-                key = was["key"]
+                hole(loop, was)
             else:
-                n_hole += 1
-                key = key or "MCAD_HOLE_%d" % n_hole
-                while key in old or key in used:
-                    n_hole += 1
-                    key = "MCAD_HOLE_%d" % n_hole
-            used.add(key)
-            h = {"key": key, "kind": "hole", "name": was["name"] if was else "MCAD hole %d" % n_hole, "x": I.r4(cx), "y": I.r4(-cy), "d": I.r4(d), "plated": bool(was and was.get("plated"))}
-            if was and was.get("owner"):
-                h["owner"] = was["owner"]
-            out.append(h)
+                left.append(loop)
+        circles = left
+    rest = []
+    for loop, poly in shapes + [(l, loop_poly(l)) for l in circles]:
+        was = _was(poly, free("cutout"))
+        if was:
+            cutout(poly, was, exact=same_shape(was["poly"], poly))
         else:
-            poly = I.simplify(I.ccw([board_xy(p) for p in loop["pts"]]))
-            was = next((i for i in synced if i["kind"] == "cutout" and i["key"] not in used and I.same_poly(i["poly"], poly, 0.05)), None)
-            if not was and loop.get("key") in old:
-                was = old[loop["key"]]
+            rest.append((loop, poly))
+    later = []
+    for loop, poly in rest:
+        was = by_key(loop, "cutout")
+        if was:
+            cutout(poly, was)
+        else:
+            later.append((loop, poly))
+    for loop, poly in later:
+        if loop.get("circle"):
+            # a round cutout that moved or changed its size, else a hole made here
+            was = _nearest(poly, [i for i in free("cutout") if round_of(i)])
             if was:
-                key, name = was["key"], was["name"]
+                cutout(poly, was)
             else:
-                n_cut += 1
-                key, name = "MCAD_CUTOUT_%d" % n_cut, "MCAD cutout %d" % n_cut
-                while key in old or key in used:
-                    n_cut += 1
-                    key, name = "MCAD_CUTOUT_%d" % n_cut, "MCAD cutout %d" % n_cut
-            used.add(key)
-            out.append({"key": key, "kind": "cutout", "name": name, "poly": poly})
+                hole(loop, None)
+        else:
+            cutout(poly, _nearest(poly, free("cutout")))
     return out
 
 
@@ -150,12 +234,18 @@ def parse_keepout_name(label):
     return (t or "Keep-out", kind)
 
 
-def keepout_item(label, pts, key, synced, thickness):
-    """A keep-out item from a CAD sketch (its label and its outline in CAD points)."""
+def keepout_item(label, pts, key, synced, thickness, used=()):
+    """A keep-out item from a CAD sketch: its label, its outline (CAD points, or {"circle": (cx, cy, d)}) and the key the
+    CAD tool kept on it.  A sketch without a key that is an agreed keep-out (the same outline and kind: one drawn here and
+    taken in Junction since) is that one, unless its key is in used."""
     parsed = parse_keepout_name(label) or ("Keep-out", "component")
+    poly = loop_poly(pts)
     was = next((i for i in synced if i["key"] == key), None) if key else None
+    if not key:
+        was = _was(poly, [i for i in synced if i["kind"] == "keepout" and i.get("keepout") == parsed[1] and i["key"] not in used])
+        key = was["key"] if was else None
     it = {"key": key or "MCAD_KEEPOUT_" + "".join(ch for ch in parsed[0].upper() if ch.isalnum())[:24],
-          "kind": "keepout", "name": parsed[0], "poly": I.simplify(I.ccw([board_xy(p) for p in pts])), "keepout": parsed[1]}
+          "kind": "keepout", "name": parsed[0], "poly": was["poly"] if was and same_shape(was["poly"], poly) else poly, "keepout": parsed[1]}
     if was:
         it["z0"], it["z1"] = was.get("z0"), was.get("z1")
     else:

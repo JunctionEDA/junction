@@ -10,6 +10,25 @@ const TOP = { x: 0, y: 0, width: 1440, height: 96 };
 // the Devboard demo's board outline in mm, with a margin [x, y, w, h]
 const BOARD = [114, 61, 64.5, 33];
 
+// ---- the Onshape link, on the stand-in for Onshape: node scripts/fake-onshape.mjs --port 8130, the server with
+// KC_ONSHAPE_TEST_BASE=http://127.0.0.1:8130, and E2E_ONSHAPE=http://127.0.0.1:8130 for this script.  Each picture makes
+// what it needs of the ones before: the account, the link, a change over there.
+const onshape = async (what, body = {}) => { const r = await fetch(`${process.env.E2E_ONSHAPE}/__test/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), t = await r.text(); if (!r.ok) throw new Error(`${what}: ${t}`); return JSON.parse(t); };
+const ons = (key) => `[data-k="onshape"] [data-k="ons-${key}"]`, sub = (key) => `.kd-overlay[data-k="${key}"]`, dialogOf = (key) => `${sub(key)} .kd-dialog`;
+const seen = (h, sel, ms = 60000) => h.page.locator(sel).first().waitFor({ timeout: ms });
+async function exchangeWindow(h, upTo) {
+  await h.run('File', 'Export', 'module:mcadExchange'); await seen(h, '[data-k="onshape"]');
+  await seen(h, `${ons('keys')}, ${ons('link')}, ${ons('send')}`);
+  if (upTo === 'keys') return;
+  if (await h.page.locator(ons('keys')).count()) {
+    await h.click(ons('keys')); await h.page.fill(`${sub('onshapeKeys')} [data-k="ons-access"]`, 'fakeAccessAda'); await h.page.fill(`${sub('onshapeKeys')} [data-k="ons-secret"]`, 'fakeSecretAda');
+    await h.click(`${sub('onshapeKeys')} [data-k="sub-ok"]`); await seen(h, ons('link'));
+  }
+  if (upTo === 'account') return;
+  if (await h.page.locator(ons('link')).count()) { await h.click(ons('link')); await h.click(`${sub('onshapeLink')} [data-k="sub-ok"]`); await seen(h, ons('send'), 120000); }
+  await h.page.waitForFunction((s) => /^Send Now$/.test(document.querySelector(s)?.textContent.trim() || ''), ons('send'), { timeout: 120000 });
+}
+
 export const RECIPES = [
   // ---------------------------------------------------------------- getting started
   { name: 'gs-projects', open: '/', settle: 1500 },
@@ -110,7 +129,14 @@ export const RECIPES = [
   // ---------------------------------------------------------------- fabrication
   { name: 'fab-drawing-editor', open: 'pcb', steps: async (h) => { await h.run('File', 'Fabrication Outputs', 'module:drawingEditor'); await h.wait(2500); } },
   { name: 'fab-panelize', open: 'pcb', steps: async (h) => { await h.run('File', 'Fabrication Outputs', 'module:panelize'); await h.wait(2000); }, clip: 'dialog' },
-  { name: 'fab-mcad-exchange', open: 'pcb', steps: async (h) => { await h.run('File', 'Export', 'module:mcadExchange'); await h.wait(1500); }, clip: 'dialog' },
+  { name: 'fab-mcad-exchange', open: 'pcb', steps: async (h) => { await exchangeWindow(h, 'keys'); await h.page.waitForFunction(() => !/^Reading/.test(document.querySelector('[data-k="heights"]')?.textContent || ''), null, { timeout: 60000 }); }, clip: 'dialog' },
+  { name: 'fab-onshape-connect', open: 'pcb', steps: async (h) => { await exchangeWindow(h, 'keys'); await h.click(ons('keys')); await h.page.fill(`${sub('onshapeKeys')} [data-k="ons-access"]`, 'x'.repeat(24)); await h.page.fill(`${sub('onshapeKeys')} [data-k="ons-secret"]`, 'x'.repeat(40)); }, clip: dialogOf('onshapeKeys') },
+  { name: 'fab-onshape-link', open: 'pcb', steps: async (h) => { await exchangeWindow(h, 'account'); await h.click(ons('link')); await h.wait(600); }, clip: dialogOf('onshapeLink') },
+  { name: 'fab-onshape-state', open: 'pcb', steps: async (h) => { await exchangeWindow(h); await h.wait(1500); }, clip: '.pd-box:has(> [data-k="onshape"])' },
+  { name: 'fab-onshape-review', open: 'pcb', steps: async (h) => {
+    await exchangeWindow(h); await onshape('edit', { op: 'movePart', key: 'J1', dx: 1.5, dy: 0, rot: 0 }); await onshape('edit', { op: 'keepout', name: 'Snap hook', kind: 'component', side: 'top', height: 6, rect: [2, 2, 8, 6] });
+    await h.click(ons('check')); await seen(h, ons('review')); await h.click(ons('review')); await seen(h, sub('idxProposals')); await h.wait(800); }, clip: dialogOf('idxProposals') },
+  { name: 'fab-onshape-enclosure', open: 'pcb', steps: async (h) => { await exchangeWindow(h); await onshape('edit', { op: 'box', name: 'Case', min: [-2, -2, -6], max: [66, 34, -2.5] }); await h.click(ons('enclosure')); await seen(h, `${sub('onshapeEnclosure')} .ons-tabs input`); await h.wait(400); }, clip: dialogOf('onshapeEnclosure') },
   { name: 'fab-step-export', open: 'pcb', steps: async (h) => { await h.run('File', 'Export', 'exportSTEP'); await h.wait(1500); }, clip: 'dialog' },
   { name: 'fab-outputs-menu', open: 'pcb', steps: async (h) => { await h.menu('File', 'Fabrication Outputs', 'generateGerbers'); }, clip: 'menu', maxH: 560 },
 

@@ -337,6 +337,7 @@ export class ModelStore {
   private have = new Map<string, ModelState>();
   private swapped = new Map<string, string>();
   private generated = new Map<string, string>();
+  private matched = new Map<string, string>();
   private bodies = new Map<string, string>();
   private asked = new Map<string, Promise<void>>();
   private pool: { w: Worker; busy: number }[] = [];
@@ -353,6 +354,9 @@ export class ModelStore {
 
   /** "Library/Name" of the model the server gave in place of the one asked for, when it had to. */
   replacement(url: string): string | undefined { return this.swapped.get(url); }
+
+  /** How close that model is ("same", "base", "variant", "similar", "generated"; server/src/kicadlib.rs), nothing for the model asked for. */
+  match(url: string): string | undefined { return this.matched.get(url); }
 
   /** The package family of a model drawn by the generator (server/src/modelgen), for messages. */
   generatedFamily(url: string): string | undefined { return this.generated.get(url); }
@@ -378,7 +382,7 @@ export class ModelStore {
       if (resp.ok) {
         const bytes = await resp.arrayBuffer();
         const mesh = flattenOcct(await this.tessellate(bytes));
-        if (mesh) { state = /[?&]placed=1(?:&|$)/.test(url) ? vendorPlaced(mesh, resp.headers) : mesh; const rep = resp.headers.get("x-model-replacement"); if (rep) this.swapped.set(url, rep); const gen = resp.headers.get("x-model-generated"); if (gen) this.generated.set(url, gen); }
+        if (mesh) { state = /[?&]placed=1(?:&|$)/.test(url) ? vendorPlaced(mesh, resp.headers) : mesh; const rep = resp.headers.get("x-model-replacement"); if (rep) this.swapped.set(url, rep); const gen = resp.headers.get("x-model-generated"); if (gen) this.generated.set(url, gen); const how = resp.headers.get("x-model-match") || (gen ? "generated" : ""); if (how) this.matched.set(url, how); }
       }
     } catch { /* stays missing: the stand-in solid is drawn */ }
     this.have.set(url, state); this.asked.delete(url);

@@ -17,6 +17,8 @@ mod teams;
 mod teamhooks;
 mod tokens;
 mod oidc;
+mod onshape;
+mod onshape_step;
 mod jira;
 mod ext;
 mod blobs;
@@ -172,7 +174,7 @@ fn mcp_routes() -> Router<AppState> {
     use axum::http::{header, Method};
     use tower_http::cors::{Any, CorsLayer};
     Router::new()
-        .route("/mcp", post(mcp::post).get(mcp::get).delete(mcp::delete))
+        .route("/mcp", post(mcp::post).layer(DefaultBodyLimit::max(mcp::MAX_BODY_BYTES)).get(mcp::get).delete(mcp::delete))
         .route("/.well-known/oauth-protected-resource", get(oauth::protected_resource))
         .route("/.well-known/oauth-protected-resource/mcp", get(oauth::protected_resource))
         .route("/.well-known/oauth-authorization-server", get(oauth::authorization_server))
@@ -309,6 +311,7 @@ async fn main() -> anyhow::Result<()> {
 
     fonts::spawn_refresh();
     teamhooks::start(state.clone());
+    onshape::start(state.clone());
 
     // Stored schematics written before 2026-11-15 can carry a quoted `private` keyword KiCad refuses.
     {
@@ -548,6 +551,8 @@ async fn main() -> anyhow::Result<()> {
         .merge(secrets::routes())
         .merge(plm::routes())
         .merge(jira::routes())
+        .merge(onshape::routes())
+        .merge(onshape_step::routes())
         .merge(teamhooks::routes())
         .merge(tokens::routes())
         .merge(ext::routes())
