@@ -211,6 +211,12 @@ pub async fn styleguide_page() -> Response {
     let page = PAGE.get_or_init(|| include_str!("../static/styleguide.html").replace("{{THEME}}", THEME_CSS).replace("{{MARK}}", MARK));
     ([(header::CACHE_CONTROL, "no-cache")], Html(page.clone())).into_response()
 }
+/// `/pricing` (static/pricing.html): the public plans and prices, linked from the home page.
+pub async fn pricing_page() -> Response {
+    static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let page = PAGE.get_or_init(|| include_str!("../static/pricing.html").replace("{{THEME}}", THEME_CSS).replace("{{MARK}}", MARK));
+    ([(header::CACHE_CONTROL, "no-cache")], Html(page.clone())).into_response()
+}
 /// `/docs` and every page under it: the documentation site (static/docs.html, drawn by web/platform/docs from
 /// the Markdown pages in web/platform/docs/content, gathered by scripts/build-docs.mjs).
 pub async fn docs_page() -> Response {

@@ -374,6 +374,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/static/dist/docs.js", get(pages::docs_js))
         .route("/static/dist/styleguide.js", get(pages::styleguide_js))
         .route("/welcome", get(pages::landing_page))
+        .route("/pricing", get(pages::pricing_page))
         .route("/download", get(downloads::releases))
         .route("/download/{os}", get(downloads::download))
         .route("/download/mcad/{kind}", get(mcad_addins::download))

@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing: Junction</title>
+<meta name="description" content="Junction is free for every designer, hosted or self-hosted. Teams and companies pay for control: shared workspaces, SSO, audit logs, approvals and part lifecycle.">
+<meta name="theme-color" content="#001023">
+<link rel="icon" type="image/svg+xml" href="/brand/j2/icon.svg"><link rel="alternate icon" href="/brand/j2/favicon.ico" sizes="any">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<script>document.documentElement.classList.add("js");try{var s=localStorage,t=s.getItem("kui.theme");if(t!=="light"&&t!=="dark"&&t!=="system")t="system";document.documentElement.setAttribute("data-theme",t)}catch(e){document.documentElement.setAttribute("data-theme","system")}</script>
+<style>
+{{THEME}}
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  html, body { margin: 0; }
+  :root { --page: var(--sheet); }
+  :root[data-theme="dark"] { --page: var(--panel); }
+  @media (prefers-color-scheme: dark) { :root[data-theme="system"] { --page: var(--panel); } }
+  body { color: var(--ink); font: 16px/1.6 var(--font); -webkit-font-smoothing: antialiased; background-color: var(--page); overflow-x: clip; }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+         background-image: radial-gradient(circle, color-mix(in srgb, var(--line-2) 70%, transparent) 0.9px, transparent 1.2px);
+         background-size: 20px 20px; background-position: 10px 10px; }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  h1, h2, h3, p { margin: 0; }
+  .wrap { width: min(1180px, 100% - 48px); margin-inline: auto; }
+
+  /* nav, as on the home page */
+  .nav { position: sticky; top: 0; z-index: 30; border-bottom: 1px solid transparent; transition: background-color .25s, border-color .25s; }
+  .nav.stuck { background: color-mix(in srgb, var(--bench) 88%, transparent); border-bottom-color: var(--line); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  .nav .wrap { display: flex; align-items: center; gap: 28px; height: 58px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 600; font-size: 15px; }
+  .brand:hover { text-decoration: none; }
+  .brand svg { width: 24px; height: 24px; display: block; }
+  .nav nav { display: flex; gap: 22px; margin-left: 8px; }
+  .nav nav a { color: var(--ink-2); font-size: 14px; }
+  .nav nav a:hover, .nav nav a[aria-current] { color: var(--ink); text-decoration: none; }
+  .nav .sp { flex: 1; }
+  .icon-btn { width: 34px; height: 34px; display: grid; place-items: center; background: none; border: 1px solid transparent; border-radius: 3px; color: var(--ink-2); }
+  .icon-btn:hover { border-color: var(--line); color: var(--ink); }
+  .icon-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .icon-btn .moon { display: none; }
+  :root[data-theme="dark"] .icon-btn .moon { display: block; } :root[data-theme="dark"] .icon-btn .sun { display: none; }
+  @media (prefers-color-scheme: dark) { :root[data-theme="system"] .icon-btn .moon { display: block; } :root[data-theme="system"] .icon-btn .sun { display: none; } }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 10px 18px; border-radius: 3px; border: 1px solid var(--line);
+         background: var(--panel); color: var(--ink); font: 500 15px/1.3 var(--font); white-space: nowrap; transition: border-color .15s, background-color .15s; }
+  .btn:hover { border-color: var(--ink-3); text-decoration: none; }
+  .btn.primary { background: var(--accent); border-color: var(--accent-2); color: var(--on-accent); }
+  .btn.primary:hover { background: var(--accent-2); }
+  .btn.sm { padding: 6px 13px; font-size: 14px; }
+
+  main, footer { text-shadow: 0 0 2px var(--page), 0 0 2px var(--page), 0 0 5px var(--page); }
+  .plans, .sheet-h, .titleblock, .btn, .cmp, .period { text-shadow: none; }
+
+  /* head */
+  .head { padding: clamp(32px, 5vw, 64px) 0 0; display: grid; gap: 16px; }
+  .eyebrow { font: 500 13px var(--font); color: var(--ink-3); }
+  h1 { font-size: clamp(28px, 4vw, 52px); line-height: 1.15; font-weight: 600; text-wrap: balance; max-width: 22ch; }
+  .lead { color: var(--ink-2); font-size: clamp(16px, 1.35vw, 18.5px); line-height: 1.55; max-width: 62ch; text-wrap: pretty; }
+
+  /* billing switch */
+  .period { display: inline-flex; border: 1px solid var(--line-2); border-radius: 3px; overflow: hidden; background: var(--panel); margin-top: 8px; width: max-content; }
+  .period button { all: unset; box-sizing: border-box; cursor: pointer; padding: 7px 14px; font: 500 14px var(--font); color: var(--ink-2); }
+  .period button + button { border-left: 1px solid var(--line-2); }
+  .period button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+  .period button:focus-visible { box-shadow: inset 0 0 0 2px var(--blue); }
+  .period small { font-size: 12px; opacity: .8; margin-left: 4px; }
+
+  /* plan columns: one drawing sheet split by rules, square and flat like the app */
+  .plans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 28px; border: 1.5px solid var(--ink); background: var(--paper); }
+  .plan { padding: 22px 20px 24px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .plan + .plan { border-left: 1px solid var(--line-2); }
+  .plan.pick { box-shadow: inset 0 3px 0 var(--ink); }
+  .plan h2 { font-size: 19px; font-weight: 600; line-height: 1.25; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .plan h2 small { font: 500 11.5px var(--font); color: var(--ink-2); border: 1px solid var(--line-2); border-radius: 2px; padding: 1px 6px; }
+  .plan .for { color: var(--ink-2); font-size: 14.5px; line-height: 1.5; min-height: 4.5em; }
+  .price { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; align-content: flex-start; min-height: 112px; }
+  .price b { font-size: 34px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .price span { color: var(--ink-2); font-size: 13.5px; line-height: 1.35; }
+  .price .note { flex-basis: 100%; font-size: 12.5px; color: var(--ink-3); }
+  .plan .btn { width: 100%; }
+  .plan ul { list-style: none; margin: 4px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line); display: grid; gap: 7px; font-size: 14.5px; line-height: 1.45; }
+  .plan li { display: grid; grid-template-columns: 16px 1fr; gap: 8px; color: var(--ink); }
+  .plan li::before { content: ""; width: 9px; height: 9px; margin-top: 6px; border: 1.5px solid var(--ink-2); border-radius: 50%; }
+  .plan li.lead-in { grid-template-columns: 1fr; color: var(--ink-2); font-size: 13.5px; }
+  .plan li.lead-in::before { content: none; }
+  [data-period="month"] .y, [data-period="year"] .m { display: none; }
+
+  .free-line { margin-top: 18px; color: var(--ink-2); font-size: 15px; max-width: 80ch; }
+
+  /* sections */
+  section { padding: clamp(56px, 8vw, 104px) 0 0; }
+  .sheet-h { display: grid; grid-template-columns: minmax(0, 1fr) auto; border: 1.5px solid var(--ink); background: var(--paper); }
+  .sheet-h h2 { padding: 14px 16px 12px; min-width: 0; font-size: clamp(22px, 2.5vw, 31px); line-height: 1.2; font-weight: 600; }
+  .sheet-n { display: flex; align-items: center; padding: 0 16px; border-left: 1px solid var(--ink); font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+  .sec-lead { margin-top: 18px; }
+
+  /* comparison table */
+  .cmp-wrap { margin-top: 28px; overflow-x: auto; border: 1px solid var(--line-2); background: var(--paper); }
+  .cmp { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 760px; }
+  .cmp th, .cmp td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .cmp thead th { position: sticky; top: 0; background: var(--bench); font-weight: 600; font-size: 14px; border-bottom: 1px solid var(--line-2); }
+  .cmp td { color: var(--ink-2); }
+  .cmp td:first-child, .cmp th:first-child { color: var(--ink); width: 34%; }
+  .cmp tr.grp th { background: var(--panel); font: 500 12px var(--font); color: var(--ink-3); padding-top: 16px; }
+  .cmp .y::before { content: "Yes"; color: var(--ink); }
+  .cmp .n::before { content: "\2014"; color: var(--ink-3); }
+  .cmp tbody tr:last-child td { border-bottom: 0; }
+
+  /* questions */
+  .notes { list-style: none; margin: 28px 0 0; padding: 0; counter-reset: n; border-top: 1px solid var(--line); }
+  .notes li { padding: 14px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 8px 32px; }
+  .notes b { font-weight: 600; }
+  .notes span { color: var(--ink-2); font-size: 15px; line-height: 1.55; }
+
+  .close { padding-bottom: clamp(40px, 5vw, 64px); }
+  .close .acts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+
+  /* footer title block, as on the home page */
+  .titleblock { margin: 0 0 40px; border: 1.5px solid var(--ink); display: grid; grid-template-columns: 2.2fr 1fr 1fr 1fr; gap: 1px; font-size: 13.5px; background: var(--ink); }
+  .titleblock > div { padding: 9px 12px; min-width: 0; background: var(--paper); }
+  .titleblock small { display: block; font-size: 11.5px; color: var(--ink-3); }
+  .titleblock a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+  .titleblock .big { font-weight: 600; font-size: 16px; display: flex; align-items: center; gap: 9px; }
+  .titleblock .big svg { width: 20px; height: 20px; }
+  .titleblock .wide { grid-column: span 4; color: var(--ink-2); font-size: 12.5px; }
+
+  @media (max-width: 1000px) {
+    .plans { grid-template-columns: 1fr 1fr; }
+    .plan:nth-child(3) { border-left: 0; }
+    .plan:nth-child(n+3) { border-top: 1px solid var(--line-2); }
+  }
+  @media (max-width: 900px) {
+    .nav nav { display: none; }
+    .notes li { grid-template-columns: 1fr; }
+    .titleblock { grid-template-columns: 1fr 1fr; }
+    .titleblock .wide, .titleblock .t1 { grid-column: span 2; }
+  }
+  @media (max-width: 640px) {
+    .plans { grid-template-columns: 1fr; }
+    .plan + .plan { border-left: 0; border-top: 1px solid var(--line-2); }
+    .plan .for, .price { min-height: 0; }
+    .sheet-n { display: none; }
+  }
+  @media (max-width: 520px) {
+    .wrap { width: calc(100% - 32px); }
+    .brand span { display: none; }
+  }
+</style>
+</head>
+<body data-period="year">
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="/welcome" aria-label="Junction">{{MARK}}<span>Junction</span></a>
+    <nav aria-label="Sections">
+      <a href="/welcome#make">How a board gets made</a>
+      <a href="/welcome#ai">Design with an AI</a>
+      <a href="/welcome#together">Working together</a>
+      <a href="/pricing" aria-current="page">Pricing</a>
+      <a href="/docs">Docs</a>
+    </nav>
+    <span class="sp"></span>
+    <button class="icon-btn" id="theme" type="button" aria-label="Switch between light and dark">
+      <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M5.3 18.7l1.5-1.5M17.2 6.8l1.5-1.5"/></svg>
+      <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+    </button>
+    <a class="btn sm" href="/signin?next=/">Sign in</a>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <div class="head">
+      <p class="eyebrow">Pricing</p>
+      <h1>Free for every designer. Paid for teams that need control.</h1>
+      <p class="lead">The whole editor, live collaboration, history, every check and simulation, and the AI tools are free, in the cloud or on your own server. Teams and companies pay for shared workspaces, sign-in through their identity provider, audit trails, approvals and part lifecycle.</p>
+      <div class="period" role="group" aria-label="Billing period">
+        <button type="button" data-p="year" aria-pressed="true">Yearly <small>save 17%</small></button>
+        <button type="button" data-p="month" aria-pressed="false">Monthly</button>
+      </div>
+    </div>
+
+    <div class="plans">
+      <div class="plan">
+        <h2>Free</h2>
+        <p class="for">For anyone designing boards, alone or with friends, hosted by us.</p>
+        <div class="price"><b>$0</b><span>forever</span></div>
+        <a class="btn" href="/signin?next=/">Start designing</a>
+        <ul>
+          <li>Schematic, PCB, symbol and footprint editors</li>
+          <li>Live cursors, comments, history and branches</li>
+          <li>DRC, ERC, SI, PI, thermal and simulation</li>
+          <li>Fab outputs, drawings and BOM checks</li>
+          <li>AI and MCP tools with your own model</li>
+          <li>Unlimited public and private projects</li>
+          <li>Unlimited live editors on your own projects</li>
+          <li>Try a team with up to 3 editors</li>
+          <li>Free viewers and commenters</li>
+          <li>2 GB storage, 90 days of history</li>
+          <li>500 cloud compute credits a month</li>
+        </ul>
+      </div>
+
+      <div class="plan">
+        <h2>Self-hosted</h2>
+        <p class="for">For labs, clubs and companies that keep everything on their own machines.</p>
+        <div class="price"><b>$0</b><span>open source, GPL-3.0</span></div>
+        <a class="btn" href="https://github.com/JunctionEDA/junction/blob/master/server/README.md">Read the install guide</a>
+        <ul>
+          <li class="lead-in">Everything in Free, plus:</li>
+          <li>No limits on storage, history or compute</li>
+          <li>Your server, your database, your network</li>
+          <li>Project roles and share links</li>
+          <li>Community support on GitHub</li>
+        </ul>
+      </div>
+
+      <div class="plan pick">
+        <h2>Team <small>Most teams</small></h2>
+        <p class="for">For hardware teams who want a shared workspace without running a server.</p>
+        <div class="price">
+          <b class="y">$20</b><b class="m">$24</b><span>per editor<br>per month</span>
+          <span class="note y">Billed yearly, $240 per editor</span><span class="note m">Billed monthly</span>
+        </div>
+        <a class="btn primary" href="/signin?next=/">Start a 14-day trial</a>
+        <ul>
+          <li class="lead-in">Everything in Free, plus:</li>
+          <li>Team workspace with owners, admins and members</li>
+          <li>Team libraries for symbols, footprints and 3D</li>
+          <li>Unlimited editors in the team</li>
+          <li>50 GB pooled, plus 10 GB per editor</li>
+          <li>Unlimited version history</li>
+          <li>3,000 compute credits per editor a month, pooled</li>
+          <li>Jira links and a 30-day audit view</li>
+          <li>Email support, answered in 2 business days</li>
+        </ul>
+      </div>
+
+      <div class="plan">
+        <h2>Enterprise</h2>
+        <p class="for">For companies that need control, compliance and their own deployment.</p>
+        <div class="price">
+          <b>Custom</b>
+          <span class="note">Priced for your team and deployment</span>
+        </div>
+        <a class="btn" href="mailto:sales@junctioneda.com?subject=Junction%20Enterprise">Contact sales</a>
+        <ul>
+          <li class="lead-in">Everything in Team, plus:</li>
+          <li>SAML single sign-on and SCIM provisioning</li>
+          <li>Full audit log, export and SIEM stream</li>
+          <li>Org roles, custom roles and policies</li>
+          <li>Release approvals, sign-offs and ECOs</li>
+          <li>Database libraries and lifecycle rules</li>
+          <li>PLM and Jira integration, webhooks</li>
+          <li>Self-hosted or dedicated cloud, US or EU</li>
+          <li>Air-gapped install available</li>
+          <li>SLA support with a named contact</li>
+        </ul>
+      </div>
+    </div>
+    <p class="free-line">Viewers and commenters never take a seat on any plan. Students, teachers and open-hardware projects get Team free: <a href="mailto:hello@junctioneda.com?subject=Junction%20for%20education">ask us</a>.</p>
+  </div>
+
+  <section id="compare">
+    <div class="wrap">
+      <div class="sheet-h"><h2>Compare plans</h2><span class="sheet-n">Sheet 2</span></div>
+      <p class="lead sec-lead">Nothing that is free today will ever become paid. Paid plans add tools for running a team, not for designing a board.</p>
+      <div class="cmp-wrap">
+        <table class="cmp">
+          <thead><tr><th scope="col">Feature</th><th scope="col">Free</th><th scope="col">Self-hosted</th><th scope="col">Team</th><th scope="col">Enterprise</th></tr></thead>
+          <tbody>
+            <tr class="grp"><th colspan="5" scope="colgroup">Design</th></tr>
+            <tr><td>Desktop app and browser editor</td><td class="y"></td><td class="y"></td><td class="y"></td><td class="y"></td></tr>
+            <tr><td>Live collaboration, comments, history, branches</td><td class="y"></td><td class="y"></td><td class="y"></td><td class="y"></td></tr>
+            <tr><td>DRC, ERC, Constraint Manager, SI, PI, thermal, simulation</td><td class="y"></td><td class="y"></td><td class="y"></td><td class="y"></td></tr>
+            <tr><td>Autorouter and placer in the browser</td><td class="y"></td><td class="y"></td><td class="y"></td><td class="y"></td></tr>
+            <tr><td>AI and MCP tools with your own model</td><td class="y"></td><td class="y"></td><td class="y"></td><td class="y"></td></tr>
+            <tr><td>GitHub sync</td><td class="y"></td><td class="y"></td><td class="y"></td><td class="y"></td></tr>
+            <tr class="grp"><th colspan="5" scope="colgroup">Usage</th></tr>
+            <tr><td>Projects</td><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td></tr>
+            <tr><td>Live editors on your own projects</td><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td></tr>
+            <tr><td>Editors in a team workspace</td><td>Up to 3</td><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td></tr>
+            <tr><td>Storage</td><td>2 GB</td><td>Your disk</td><td>50 GB + 10 GB per editor</td><td>Unlimited</td></tr>
+            <tr><td>Version history</td><td>90 days</td><td>Forever</td><td>Forever</td><td>Forever, with retention rules</td></tr>
+            <tr><td>Cloud compute credits a month</td><td>500</td><td>Your hardware</td><td>3,000 per editor</td><td>Your hardware or pooled</td></tr>
+            <tr class="grp"><th colspan="5" scope="colgroup">Team and security</th></tr>
+            <tr><td>Project roles and share links</td><td class="y"></td><td class="y"></td><td class="y"></td><td class="y"></td></tr>
+            <tr><td>Team workspace and team libraries</td><td class="n"></td><td class="n"></td><td class="y"></td><td class="y"></td></tr>
+            <tr><td>SAML SSO and SCIM provisioning</td><td class="n"></td><td class="n"></td><td class="n"></td><td class="y"></td></tr>
+            <tr><td>Audit log</td><td class="n"></td><td class="n"></td><td>30 days</td><td>Unlimited, export, SIEM</td></tr>
+            <tr><td>Org roles, custom roles and policies</td><td class="n"></td><td class="n"></td><td>Owner, admin, member</td><td class="y"></td></tr>
+            <tr class="grp"><th colspan="5" scope="colgroup">Release and parts</th></tr>
+            <tr><td>Releases, part revisions and where-used</td><td class="y"></td><td class="y"></td><td class="y"></td><td class="y"></td></tr>
+            <tr><td>Approval workflows and sign-offs</td><td class="n"></td><td class="n"></td><td class="n"></td><td class="y"></td></tr>
+            <tr><td>Gated releases and ECO tracking</td><td class="n"></td><td class="n"></td><td class="n"></td><td class="y"></td></tr>
+            <tr><td>Database libraries and enforced part lifecycle</td><td class="n"></td><td class="n"></td><td class="n"></td><td class="y"></td></tr>
+            <tr><td>Jira</td><td class="n"></td><td class="n"></td><td class="y"></td><td class="y"></td></tr>
+            <tr><td>PLM (Arena, Teamcenter, Windchill)</td><td class="n"></td><td class="n"></td><td class="n"></td><td class="y"></td></tr>
+            <tr class="grp"><th colspan="5" scope="colgroup">Deployment and support</th></tr>
+            <tr><td>Where it runs</td><td>Our cloud</td><td>Your server</td><td>Our cloud</td><td>Your server or a dedicated cloud</td></tr>
+            <tr><td>Data residency (US or EU)</td><td class="n"></td><td class="n"></td><td class="n"></td><td class="y"></td></tr>
+            <tr><td>Air-gapped install</td><td class="n"></td><td class="n"></td><td class="n"></td><td>Add-on</td></tr>
+            <tr><td>Support</td><td>Community</td><td>Community</td><td>Email, 2 business days</td><td>SLA, 4 hours for critical issues</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="questions">
+    <div class="wrap">
+      <div class="sheet-h"><h2>Questions</h2><span class="sheet-n">Sheet 3</span></div>
+      <ul class="notes">
+        <li><b>Do I need Team to design with friends?</b><span>No. Projects you own can have as many live editors as you like, free. Team is for a shared workspace that the company owns, with pooled storage, team libraries and admin controls.</span></li>
+        <li><b>Who counts as an editor?</b><span>Anyone who can edit a team project. Viewers and commenters are always free, so reviewers, managers and your fab house never need a seat.</span></li>
+        <li><b>What are compute credits?</b><span>They pay for work our servers do for you: server-side autorouting, harness scripts, and EM and SPICE jobs. Everything that runs in your browser or desktop app is free and unlimited. Extra credits are $10 per 1,000.</span></li>
+        <li><b>Do I need to pay to use AI?</b><span>No. Connect any AI model you already use through the MCP tools. You pay your model provider, not us.</span></li>
+        <li><b>What happens if we stop paying?</b><span>Nothing is deleted and you can keep editing. If a payment fails, the team keeps its plan for 14 days while you fix it. After that it drops back to Free limits: history older than 90 days is hidden, not deleted, and new uploads pause while storage is over 2 GB. Upgrading again brings everything back.</span></li>
+        <li><b>Is self-hosted really free?</b><span>Yes. The editor, server and every design feature are open source under GPL-3.0. Enterprise adds a separate service, under a commercial licence, for SSO, audit, approvals and the rest.</span></li>
+        <li><b>Can we try Enterprise first?</b><span>Yes, with a 30-day trial licence for your own server or a dedicated trial workspace. Write to us and we'll set it up.</span></li>
+        <li><b>How does the Team trial work?</b><span>Each team gets one 14-day trial. You add a card at the start and you're charged when the trial ends, unless you cancel first. Adding editors later is charged right away for the rest of the period. Removing editors takes effect at renewal.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="close">
+    <div class="wrap">
+      <div class="sheet-h"><h2>Start free, bring the team later</h2><span class="sheet-n">Sheet 4</span></div>
+      <p class="lead sec-lead">Make an account, open a board, and share the link. Upgrade only when your team needs it.</p>
+      <div class="acts">
+        <a class="btn primary" href="/signin?next=/">Start designing</a>
+        <a class="btn" href="/download">Download the desktop app</a>
+        <a class="btn" href="mailto:sales@junctioneda.com?subject=Junction%20Enterprise">Contact sales</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <div class="titleblock">
+    <div class="t1"><small>Title</small><span class="big">{{MARK}}Junction</span></div>
+    <div><small>Source</small><a href="https://github.com/JunctionEDA/junction">GitHub</a></div>
+    <div><small>Releases</small><a href="https://github.com/JunctionEDA/junction/releases">Downloads</a></div>
+    <div><small>License</small>Open source, GPL-3.0</div>
+    <div class="t1"><small>Drawn by</small><a href="https://github.com/notaroomba">notaroomba</a></div>
+    <div><small>Guide</small><a href="https://github.com/JunctionEDA/junction/blob/master/COLLABORATION.md">Collaboration</a></div>
+    <div><small>Explore</small><a href="/gallery">Public projects</a></div>
+    <div><small>Sheet</small>Pricing</div>
+    <div class="wide">Prices in US dollars, before tax. An independent fork of <a href="https://www.kicad.org/">KiCad</a>, not affiliated with or endorsed by the KiCad project. Built on the work of the KiCad developers.</div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var btn = document.getElementById("theme");
+  if (btn) btn.addEventListener("click", function () {
+    var cur = root.dataset.theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : root.dataset.theme || "light";
+    var next = cur === "dark" ? "light" : "dark";
+    root.dataset.theme = next;
+    try { localStorage.setItem("kui.theme", next); } catch (e) {}
+  });
+  var nav = document.getElementById("nav");
+  var stick = function () { nav.classList.toggle("stuck", window.scrollY > 8); };
+  window.addEventListener("scroll", stick, { passive: true }); stick();
+  document.querySelectorAll(".period button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.body.dataset.period = b.dataset.p;
+      document.querySelectorAll(".period button").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
+    });
+  });
+})();
+</script>
+</body>
+</html>

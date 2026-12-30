@@ -242,6 +242,16 @@
   .get-grid { display: grid; grid-template-columns: 1fr 1fr; margin-top: 44px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; }
   .get-grid > div { padding: clamp(22px, 3vw, 36px); display: grid; gap: 14px; align-content: start; }
   .get-grid > div + div { border-left: 1px solid var(--line); }
+  .price-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 44px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; }
+  .price-grid > div { padding: clamp(22px, 3vw, 32px); display: grid; gap: 12px; align-content: start; }
+  .price-grid > div + div { border-left: 1px solid var(--line); }
+  .price-grid h3 { font-size: 20px; font-weight: 600; }
+  .price-grid .amt { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+  .price-grid .amt b { font-size: 32px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .price-grid .amt span { color: var(--ink-2); font-size: 14px; }
+  .price-grid p { color: var(--ink-2); font-size: 15px; }
+  .price-grid .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+  .price-more { margin-top: 18px; color: var(--ink-2); font-size: 15px; }
   .get-grid h3 { font-size: 22px; letter-spacing: -.015em; font-weight: 600; }
   .get-grid p { color: var(--ink-2); font-size: 15.5px; }
   .get-grid ol { margin: 0; padding: 0 0 0 20px; color: var(--ink-2); font-size: 15px; display: grid; gap: 4px; }
@@ -338,6 +348,8 @@
     .together-grid { grid-template-columns: 1fr; }
     .get-grid { grid-template-columns: 1fr; }
     .get-grid > div + div { border-left: 0; border-top: 1px solid var(--line); }
+    .price-grid { grid-template-columns: 1fr; }
+    .price-grid > div + div { border-left: 0; border-top: 1px solid var(--line); }
     .titleblock { grid-template-columns: 1fr 1fr; }
     .titleblock .wide, .titleblock .t1, .titleblock > div:nth-child(4), .titleblock > div:nth-child(8), .titleblock > div:nth-child(n+9) { grid-column: span 2; }
   }
@@ -367,6 +379,7 @@
       <a href="#ai">Design with an AI</a>
       <a href="#together">Working together</a>
       <a href="#get">Get it</a>
+      <a href="/pricing">Pricing</a>
       <a href="/docs">Docs</a>
     </nav>
     <span class="sp"></span>
@@ -441,7 +454,7 @@
 
 <section class="story" id="make" data-chapter="0">
   <div class="wrap story-head">
-    <div class="sheet-h rv"><h2 data-stroke>How a board gets made</h2><span class="sheet-n">Sheet 1 / 4</span></div>
+    <div class="sheet-h rv"><h2 data-stroke>How a board gets made</h2><span class="sheet-n">Sheet 1 / 5</span></div>
     <p class="lead rv" style="--i:1; margin-top:18px">One design, from the first wire to a finished board, in a file everyone has open. Scroll to follow it.</p>
   </div>
   <div class="story-track">
@@ -468,7 +481,7 @@
 
 <section class="ai" id="ai">
   <div class="wrap story-head">
-    <div class="sheet-h rv"><h2 data-stroke>Design with an AI</h2><span class="sheet-n">Sheet 2 / 4</span></div>
+    <div class="sheet-h rv"><h2 data-stroke>Design with an AI</h2><span class="sheet-n">Sheet 2 / 5</span></div>
     <p class="lead rv" style="--i:1; margin-top:18px">Connect an AI app to your projects over MCP and ask it for a board. Its edits land in the same files, live, like anyone else's. This is a recorded run, played back as you scroll.</p>
   </div>
   <div class="ai-track">
@@ -498,7 +511,7 @@
 
 <section id="together">
   <div class="wrap">
-    <div class="sheet-h rv"><h2 data-stroke>Working together</h2><span class="sheet-n">Sheet 3 / 4</span></div>
+    <div class="sheet-h rv"><h2 data-stroke>Working together</h2><span class="sheet-n">Sheet 3 / 5</span></div>
     <p class="lead rv" style="--i:1; margin-top:18px">What you see when someone else is in the file.</p>
     <div class="together-grid">
       <div class="shots">
@@ -525,7 +538,7 @@
 
 <section id="get" style="padding-top:0">
   <div class="wrap">
-    <div class="sheet-h rv"><h2 data-stroke>Get it</h2><span class="sheet-n">Sheet 4 / 4</span></div>
+    <div class="sheet-h rv"><h2 data-stroke>Get it</h2><span class="sheet-n">Sheet 4 / 5</span></div>
     <p class="lead rv" style="--i:1; margin-top:18px">Use the desktop app or the browser. It is the same project either way.</p>
     <div class="get-grid rv" style="--i:2">
       <div>
@@ -552,6 +565,34 @@
       </div>
     </div>
 
+  </div>
+</section>
+
+<section id="pricing" style="padding-top:0">
+  <div class="wrap">
+    <div class="sheet-h rv"><h2 data-stroke>Pricing</h2><span class="sheet-n">Sheet 5 / 5</span></div>
+    <p class="lead rv" style="--i:1; margin-top:18px">Free for every designer. Teams pay for a shared workspace.</p>
+    <div class="price-grid rv" style="--i:2">
+      <div>
+        <h3>Free</h3>
+        <div class="amt"><b>$0</b><span>forever</span></div>
+        <p>Every editor, live collaboration, checks, simulation and the AI tools. Unlimited live editors on your own projects, 2 GB storage, 90 days of history and 500 compute credits a month. Self-hosting is free too, with no limits.</p>
+        <div class="acts"><a class="btn" href="/signin?next=/">Start designing</a></div>
+      </div>
+      <div>
+        <h3>Team</h3>
+        <div class="amt"><b>$20</b><span>per editor a month, billed yearly, or $24 monthly</span></div>
+        <p>A team workspace and libraries, unlimited editors and history, pooled storage and compute credits, and email support. Viewers and commenters are free. 14-day trial.</p>
+        <div class="acts"><a class="btn primary" href="/signin?next=/">Start a trial</a></div>
+      </div>
+      <div>
+        <h3>Enterprise</h3>
+        <div class="amt"><b>Custom</b></div>
+        <p>SAML sign-on and SCIM, full audit log, custom roles, release approvals and ECOs, PLM links, and self-hosted or dedicated cloud with an SLA.</p>
+        <div class="acts"><a class="btn" href="mailto:sales@junctioneda.com?subject=Junction%20Enterprise">Contact sales</a></div>
+      </div>
+    </div>
+    <p class="price-more rv"><a href="/pricing">Compare all plans</a> · Prices in US dollars, before tax.</p>
   </div>
 </section>
 
