@@ -103,6 +103,8 @@ export class ItemDocSession {
   get canRedo(): boolean { return this.redoStack.length > 0; }
   /** edits made here that the server has not acknowledged yet */
   get unsaved(): number { return this.pending.length; }
+  /** the server's sequence number this copy stands at (0 before it is read): what /api/docs/<id>/at/<seq> takes */
+  get seq(): number { return this.lastSeq; }
   /** everybody else in the document now (the list `onPeers` is given) */
   peerList(): SessionPeer[] { return Array.from(this.peers.values()); }
 

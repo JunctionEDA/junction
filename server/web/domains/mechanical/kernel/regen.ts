@@ -16,7 +16,9 @@ import { qualityFor, tessellate, type MeshQuality } from "./tessellate";
 import { FeatureError, type Body, type BodyTopo, type Datum, type EvalContext, type FaceNamer, type ModelState, type NamedShape, type Resolved, type Shape, type SketchGeometry } from "./types";
 
 interface Deletable { delete(): void }
-interface Entry { json: string; state: ModelState; owned: Deletable[]; report: FeatureReport }
+interface Entry { json: string; state: ModelState; owned: Deletable[]; report: FeatureReport; input?: FeatureInput }
+/** How a feature's picks are found: by name (`resolveRef`), or, for a feature run again elsewhere (`ctx.rerun`), as its caller says. */
+type Resolver = (state: ModelState, ref: GeomRef) => Resolved;
 
 /** Features that bring geometry in as it is: a file from elsewhere is shown as it came, sound or not. */
 const UNCHECKED = new Set(["import", "import-mesh"]);
@@ -126,7 +128,7 @@ export class RegenEngine {
     const state = built ? this.entries[built - 1].state : EMPTY;
     this.state = state;
     // a nested engine whose feature is gone from the list is let go
-    if (this.nested.size) { const ids = new Set(features.map((f) => f.id)); for (const [key, n] of Array.from(this.nested)) if (!ids.has(key) && !n.busy) { n.engine.dispose(); this.nested.delete(key); } }
+    if (this.nested.size) { const ids = new Set(features.map((f) => f.id)); for (const [key, n] of Array.from(this.nested)) if (!ids.has(key.split("#")[0]) && !n.busy) { n.engine.dispose(); this.nested.delete(key); } }
     const reports: FeatureReport[] = features.map((f, i) => {
       if (i >= built) return { id: f.id, status: "rolled-back" };
       const r = this.entries[i].report;
@@ -144,7 +146,7 @@ export class RegenEngine {
     return { features: reports, bodies, sketches, datums, rebuiltFrom, ms: Date.now() - t0 };
   }
 
-  private async run(f: FeatureInput, json: string, before: ModelState): Promise<Entry> {
+  private async run(f: FeatureInput, json: string, before: ModelState, resolver: Resolver = resolveRef): Promise<Entry> {
     const k = this.k;
     // a family of types built by one definition: "script:<id>.<hash>" is the "script" feature (features/script.ts)
     const def = this.defs.get(f.type) || (f.type.includes(":") ? this.defs.get(f.type.slice(0, f.type.indexOf(":"))) : undefined);
@@ -204,15 +206,26 @@ export class RegenEngine {
         const i = this.entries.findIndex((e) => e.report.id === id);
         return i < 0 ? null : { before: i ? this.entries[i - 1].state : EMPTY, after: this.entries[i].state, status: this.entries[i].report.status };
       },
-      resolve: (ref) => resolveRef(state, ref),
-      frameOf: (plane) => frameOf(k, state, plane),
+      resolve: (ref) => resolver(state, ref),
+      frameOf: (plane) => frameOf(k, state, plane, resolver),
+      rerun: async (seedId, o) => {
+        const e = this.entries.find((x) => x.report.id === seedId);
+        if (!e || !e.input) throw new FeatureError("A feature to copy is not above this one in the list. Move it up, or pick another.");
+        const scope = k.scope;
+        try {
+          const r = await this.run({ ...e.input, id: o.id }, "", { ...state, bodies: o.bodies.slice() }, o.resolve);
+          owned.push(...r.owned);
+          if (r.report.status === "error") throw new FeatureError(r.report.message || "The feature could not be built there.");
+          return { state: r.state, warning: r.report.status === "warning" ? r.report.message : undefined };
+        } finally { k.scope = scope; }
+      },
       own: (o) => { owned.push(o); return o; },
       tmp: (o) => { temp.push(o); return o; },
       fail: (m) => new FeatureError(m),
       warn: (m) => { notes.push(m); },
       info: (m) => { infos.push(m); },
       handle: (h) => { handles.push(h); },
-      build: (features, rollback) => this.buildNested(f.id, features, rollback),
+      build: (features, rollback, key) => this.buildNested(key ? `${f.id}#${key}` : f.id, features, rollback),
     };
     let report: FeatureReport;
     let result = state;
@@ -236,7 +249,7 @@ export class RegenEngine {
     if (handles.length) report.handles = handles;
     if (infos.length && report.status !== "error") report.info = infos.join(" · ");
     report.ms = Date.now() - t0;
-    return { json, state: result, owned, report };
+    return { json, state: result, owned, report, input: f };
   }
 }
 
@@ -250,7 +263,7 @@ export function resolveRef(state: ModelState, ref: GeomRef): Resolved {
   throw new FeatureError(`A ${ref.kind} this feature refers to no longer exists. Edit the feature and pick it again.`);
 }
 
-export function frameOf(k: Kernel, state: ModelState, plane: PlaneRef): Frame {
+export function frameOf(k: Kernel, state: ModelState, plane: PlaneRef, resolver: Resolver = resolveRef): Frame {
   if (!plane || plane.kind === "plane") {
     const p = DEFAULT_PLANES[(plane && plane.plane) || "top"];
     if (!p) throw new FeatureError("The sketch plane is not one of Top, Front or Right.");
@@ -261,7 +274,7 @@ export function frameOf(k: Kernel, state: ModelState, plane: PlaneRef): Frame {
     if (!d || d.kind !== "plane" || !d.frame) throw new FeatureError("The reference plane this sketch is on is missing, suppressed or failed.");
     return d.frame;
   }
-  const r = resolveRef(state, plane.ref);
+  const r = resolver(state, plane.ref);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const frame = r.kind === "face" ? k.faceFrame(r.shape as any) : null;
   if (!frame) throw new FeatureError("A sketch needs a flat face. Pick a planar face or one of the default planes.");

@@ -55,7 +55,8 @@ In a feature's Properties, a field that a column drives is marked with the input
 
 Every input is also a variable, so an expression can follow it directly.
 
+An assembly has configurations of its own, and an instance can use any configuration of its part: see [Configurations of an assembly](/docs/mech/assembly-structure).
+
 ### What is not finished
 
-- An assembly instance can use a chosen configuration, but only the assistant can set it for now. The Insert dialog has no chooser yet.
-- An assembly's own configurations are not wired in the editor.
+- The Insert dialog has no chooser: insert the part, then right-click the instance and choose **Configuration…**.

@@ -22,3 +22,7 @@ export { KeymapSheet } from "./ui/KeymapDialog";
 export { Sheet } from "./ui/Sheet";
 // The file tools' dialog frame and the browser download, for another editor's own Export (the assembly's tools/export.tsx).
 export { download, formatBytes, openDialog, type DialogHandle } from "./tools/_dialog";
+// The configuration inputs and tables of the part studio's Configurations panel, for the assembly's own
+// configurations (panels/configurations.tsx ConfigTables with the editor's ConfigHost).
+export { ConfigTables, type ConfigHost } from "./panels/configurations";
+export { FilterPopup, type ListOption } from "./ui/FilterList";

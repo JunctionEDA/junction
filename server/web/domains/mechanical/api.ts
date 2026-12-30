@@ -14,7 +14,7 @@ export { BoardFeed, BOARD_FEATURE_TYPE, type BoardFeedOptions } from "./board/fe
 export { DerivedFeed, DERIVED_FEATURE_TYPE, type DerivedFeedOptions } from "./document/derived-sources";
 export { projectVariablesFor, watchProjectVariables } from "./document/project-variables";
 export { bindProjectVariables, projectVariablesOf, sketchesFollow } from "./document/variables";
-export { CONFIG_INPUT_TYPE, choiceKey, choiceLabel, chosenValues, configInputsOf, configurationsJson, hasConfigurations, minimalChoice, parseChoice, resolveChoice, type ConfigChoice, type ConfigColumn, type ConfigInput } from "./document/configurations";
+export { CONFIG_INPUT_TYPE, choiceKey, choiceLabel, chosenValues, configInputsOf, configurationsJson, hasConfigurations, minimalChoice, optionsOf, parseChoice, resolveChoice, type ConfigChoice, type ConfigColumn, type ConfigInput } from "./document/configurations";
 // (the sketch solver, for a builder that must solve such sketches itself, is in api-solver.ts: it carries the solver's WebAssembly)
 export { startedSolver as startedSketchSolver } from "./sketch/solver/solve";
 // a board as it looks, for another 3D editor that places one (an assembly): board/README.md
@@ -45,3 +45,6 @@ export { zip } from "./kernel/ops/exchange-zip";
 // (history/state.ts, history/frozen-board.ts), for the assembly's earlier view.
 export { boardsText, projectStateAt, seqAt, timeOf, type ProjectState } from "./history/state";
 export { frozenSocket, type FrozenSocket, type SeqOf } from "./history/frozen-board";
+// Edit in context (document/in-context.ts, features/assembly-context.ts): the assembly page hands a request over
+export { requestInContext, inContextEdits, type InContextRequest } from "./document/in-context";
+export { ASSEMBLY_CONTEXT_FEATURE } from "./features/assembly-context";

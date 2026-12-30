@@ -44,6 +44,8 @@ export interface SourceSnapshot {
 /** One open source document. */
 export interface SourceHandle {
   snapshot(): SourceSnapshot;
+  /** the point of its history the source document stands at, when the kind is an item document */
+  seq?(): number;
   /** the worker that holds this document's B-rep, when the kind has one and it is running (analysis tools) */
   kernel?(): KernelClient | null;
   /**

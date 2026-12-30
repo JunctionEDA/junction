@@ -23,7 +23,7 @@ export default defineFeature<SurfacePatternParams>({
   toolbarOrder: 305, toolbarSection: "library", toolbarMenu: "Patterns & texture", toolbarKeep: 0,
   defaults: () => ({ ...copyDefaults(), face: null, countU: 8, countV: 3, inset: 0 }),
   schema: [
-    ...copyFields("Copy"),
+    ...copyFields("Copy", { reapply: true }),
     { key: "face", label: "Face", kind: "refs", of: ["face"], single: true, hint: "The face to spread the copies over; the original should sit on it." },
     { key: "countU", label: "Count, first direction", kind: "number", unit: "none", min: 1, step: 1, hint: "Round a cylinder or cone; across a flat or free-form face." },
     { key: "countV", label: "Count, second direction", kind: "number", unit: "none", min: 1, step: 1, hint: "Along a cylinder's axis." },
@@ -116,6 +116,6 @@ export default defineFeature<SurfacePatternParams>({
     if (lost.length) ctx.warn(`${lost.join(" and ")} fall past the face's end and were left out (${nu * nv - 1 - off - instances.length} copies fewer). Move the original, or keep further from the ends.`);
     if (closer.length) ctx.info(`The rows of the ${closer.join(" and the ")} direction are closer together than an even spread: the original is off the even rows, and the last would fall past the face's end.`);
     if (!instances.length && !off && !lost.length) ctx.warn("Counts of one make no copies.");
-    copyInstances(ctx, p, instances, "pattern");
+    return copyInstances(ctx, p, instances, "pattern");
   },
 });

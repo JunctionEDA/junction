@@ -1,11 +1,11 @@
 ---
 title: Assembly structure, parts lists and display
-summary: Flexible sub-assemblies, dissolve, mirror, a structured parts list with part properties, and what is available through the assistant for now.
+summary: Flexible sub-assemblies, configurations of an assembly, dissolve, mirror, a structured parts list with part properties, and what is available through the assistant for now.
 section: mech
 order: 9
 new: true
 where: In an assembly, the toolbar and the Bill of materials panel
-keywords: [assembly, flexible, sub-assembly, dissolve, mirror, mate connector, pattern, parts list, bom, structured, flattened, part number, revision, display state, named view, exploded view, steps]
+keywords: [assembly, flexible, sub-assembly, configuration, variant, dissolve, mirror, mate connector, pattern, parts list, bom, structured, flattened, part number, revision, display state, named view, exploded view, steps]
 ---
 ## In the editor
 
@@ -13,10 +13,30 @@ keywords: [assembly, flexible, sub-assembly, dissolve, mirror, mate connector, p
 - **Move to origin** and **Move to origin and align**, in an instance's right-click menu in the instance list, put the instance's origin on the assembly's (and its axes along the assembly's). Its mates come along as in a drag; a fixed instance does not move.
 - **Mirror** makes a copy of the selected instances on the other side of a plane (**YZ: left to right**, **XZ: front to back** or **XY: top to bottom**, picked from a list, through a distance you type). Its form, like the other assembly forms (Position, patterns, mate values), opens in the **Properties** pane at the top of the right dock, not over the model. A part that is its own mirror image is mirrored exactly. A part with a hand is placed the same hand and Junction tells you: mirror the part in its part studio and Replace the copy.
 - **Bill of materials** has **Structured** (parts under the sub-assembly they are in) and **Flattened** (every part once, its quantities added up), and a **Rev** column. A click on a line selects its instances.
-- **Flexible sub-assembly** marks the selected sub-assembly as flexible, so its own mates are solved with this assembly's and its parts can move here. Its parts' places are kept in this assembly; the sub-assembly's own document is not changed.
+- **Edit in context**, in an instance's right-click menu, opens the part with the other parts around it: see [Edit a part in its assembly](/docs/mech/edit-in-context).
 
-> [!warn]
-> A flexible sub-assembly is solved by the assistant and stored in the document, but the editor does not move or draw its inner parts yet. Interference, the bill of materials and mass properties read its parts where its own document has them.
+## Flexible sub-assemblies
+
+A sub-assembly is placed as one rigid piece: a hinge you insert is as open as its own document has it. Select it and choose **Flexible sub-assembly** (type it in the tool search, or find it under **More**) to let its parts move here.
+
+- Drag a part inside it. It moves the way the sub-assembly's own mates let it: the leaf of a hinge turns, a drawer slides.
+- Where its parts stand is kept in this assembly, for this instance. The sub-assembly's own document is not changed, so two hinges in one assembly can be open by different amounts.
+- A mate of this assembly can hold a part inside it, and then moves it.
+- Mass properties, interference, export and the picture of the assembly use the parts where you see them.
+- Choose the command again to make it rigid. Its parts go back to where its own document has them.
+
+## Configurations of an assembly
+
+One assembly can be several variants: with and without a handle, with the short or the long bracket, with the door at another offset.
+
+1. Choose **Configurations** (in the tool search or under **More**). The panel opens at the right.
+2. **Add list** for named variants, or **Add checkbox** for an option that is on or off.
+3. **Add column** to say what the variants change: an instance's **Suppressed**, the **Configuration** of its part, or a number of a mate, such as its offset or a limit.
+4. Fill in the table. A cell for a part's configuration takes what its part studio calls it, such as `Large` or `Size=Large`. An empty cell leaves the assembly as it is.
+
+The chooser beside each input shows you that variant. It is your own view: the document and other people's screens stay as they are. **Default** goes back.
+
+To use one part in another size without making variants of the assembly, right-click the instance and choose **Configuration…**. Only that instance changes.
 
 ## Through the assistant only, for now
 

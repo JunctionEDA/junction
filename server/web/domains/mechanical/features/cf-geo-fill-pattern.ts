@@ -23,7 +23,7 @@ export default defineFeature<FillPatternParams>({
   toolbarOrder: 302, toolbarSection: "library", toolbarMenu: "Patterns & texture", toolbarKeep: 0,
   defaults: () => ({ ...copyDefaults(), face: null, layout: "hex", spacing: 8, spacing2: 8, angle: 0, margin: 4 }),
   schema: [
-    ...copyFields("Copy"),
+    ...copyFields("Copy", { reapply: true }),
     { key: "face", label: "Face to fill", kind: "refs", of: ["face"], single: true, hint: "A flat face. Copies go wherever the lattice lies on it." },
     { key: "layout", label: "Layout", kind: "enum", options: LAYOUT_OPTIONS },
     { key: "spacing", label: "Spacing", kind: "number", unit: "mm", min: 0.01, step: 1, hint: "Centre to centre." },
@@ -44,6 +44,6 @@ export default defineFeature<FillPatternParams>({
     if (!inside.length) ctx.warn("No copy fits: the face is smaller than the spacing and margin leave room for.");
     // each copy moves in the face's plane, from where the original is
     const instances: Instance[] = inside.map((s) => ({ key: s.key, trsf: placement(ctx, toWorld(f.frame, anchor), toWorld(f.frame, s.at), f.frame.normal) }));
-    copyInstances(ctx, p, instances, "pattern");
+    return copyInstances(ctx, p, instances, "pattern");
   },
 });

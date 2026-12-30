@@ -299245,6 +299245,10 @@ var ItemDocSession = class {
   get unsaved() {
     return this.pending.length;
   }
+  /** the server's sequence number this copy stands at (0 before it is read): what /api/docs/<id>/at/<seq> takes */
+  get seq() {
+    return this.lastSeq;
+  }
   /** everybody else in the document now (the list `onPeers` is given) */
   peerList() {
     return Array.from(this.peers.values());

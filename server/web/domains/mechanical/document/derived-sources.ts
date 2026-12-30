@@ -26,6 +26,7 @@ import type { ConfigChoice } from "./configurations";
 import { PART_STUDIO_KIND } from "./format";
 import { studioInputs, type InputFilter } from "./inputs";
 import { partNamesOf } from "./part-items";
+import { ASSEMBLY_CONTEXT_FEATURE, sourceKey } from "../features/assembly-context";
 
 export const DERIVED_FEATURE_TYPE = "derived";
 /** What `$source` holds: a part studio as worker input. */
@@ -61,6 +62,9 @@ async function fetchDocAt(docId: string, seq: number): Promise<ItemDoc> {
   for (const op of at.ops || []) if (op.seq <= at.seq) applyChanges(doc, op.changes);
   return doc;
 }
+
+/** How many part studios deep parts edited around each other are followed. */
+const MAX_CONTEXTS = 8;
 
 interface Entry { source: SourceDoc; inner: DerivedFeed; more: { filters: InputFilter[]; pending(): boolean; close(): void } }
 
@@ -131,6 +135,7 @@ export class DerivedFeed {
     if (this.closed) return inputs;
     const wanted = new Set<string>();
     const out = inputs.map((f) => {
+      if (f.type === ASSEMBLY_CONTEXT_FEATURE && !f.suppressed) return this.contextInput(f, wanted);
       const docId = f.type === DERIVED_FEATURE_TYPE ? f.params.source : null;
       if (typeof docId !== "string" || !docId || f.suppressed) return f;
       const chain = this.chain;
@@ -151,6 +156,33 @@ export class DerivedFeed {
     for (const [key, e] of Array.from(this.open)) if (!wanted.has(key)) { e.source.close(); e.inner.close(); e.more.close(); this.open.delete(key); }
     return out;
   };
+
+  /**
+   * An Assembly context feature (features/assembly-context.ts) gets every part studio its parts come from, as a
+   * Derived feature gets its source: `$sources` by `sourceKey` (document and configuration), `$sourceErrors` for
+   * one that cannot be read.  A part that would lead back to a studio being built (the lid shaped round the box,
+   * the box round the lid) is read as it was when its context was taken (`seq`), which is older than what it is
+   * built for, so this ends; `MAX_CONTEXTS` bounds how many such steps are followed.
+   */
+  private contextInput(f: FeatureInput, wanted: Set<string>): FeatureInput {
+    const items = Array.isArray(f.params.items) ? (f.params.items as { docId?: unknown; configuration?: unknown; self?: unknown; seq?: unknown }[]) : [];
+    const sources: { [key: string]: { features: FeatureInput[]; rollback: number } } = {}, errors: { [key: string]: string } = {};
+    const chain = this.chain;
+    for (const it of items) {
+      if (!it || typeof it.docId !== "string" || !it.docId || it.self) continue;
+      const cfg = it.configuration && typeof it.configuration === "object" && !Array.isArray(it.configuration) ? (it.configuration as ConfigChoice) : {};
+      const key = sourceKey(it.docId, cfg);
+      if (key in sources || key in errors) continue;
+      const round = chain.includes(it.docId), at = round && typeof it.seq === "number" && it.seq > 0 ? Math.floor(it.seq) : 0;
+      if (round && (!at || chain.length >= MAX_CONTEXTS)) { errors[key] = `it would go round in a circle through ${this.name(it.docId)}. Choose Edit in context again in the assembly.`; continue; }
+      wanted.add(this.key(it.docId, at));
+      const e = this.entry(it.docId, at), doc = e.source.doc();
+      if (!doc) { const why = e.source.failed(); if (why) errors[key] = `${this.name(it.docId)} cannot be read: ${why}.`; continue; }
+      const input = studioInputs(doc, { configuration: cfg, filters: [e.inner.filter, ...e.more.filters] });
+      sources[key] = { features: input.features, rollback: input.rollback };
+    }
+    return { ...f, params: { ...f.params, $sources: sources as never, $sourceErrors: errors as never } };
+  }
 
   private sourceChanged(): void {
     if (this.closed) return;

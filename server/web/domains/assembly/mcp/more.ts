@@ -26,7 +26,7 @@ import { poseOf } from "../solver/math";
 import type { MateFrame } from "../solver/types";
 import type { AssemblyGeometry, PlanContext, Solved, SolveOptions, SourcePieces } from "./model";
 
-export const MORE_OPS = ["flexible", "dissolve", "subassembly", "connector", "mirror", "snap", "display", "view", "properties", "pin"];
+export const MORE_OPS = ["flexible", "dissolve", "subassembly", "connector", "mirror", "snap", "display", "view", "properties", "pin", "edit_in_context"];
 
 /** A sub-assembly document a plan makes: the host creates it (or has, when `docId` is real) and writes `items` into it. */
 export interface PlanCreated { edit: number; docId: string; name: string; items: Item[] }
@@ -266,6 +266,10 @@ export function planMore(env: MoreEnv): boolean {
       done.push(`set ${Object.keys(patch).join(", ")} of the part "${i.name}" shows, in its part studio: every assembly that places it sees them`);
       return true;
     }
+    case "edit_in_context":
+      // made by the host before planning (mcp/host.ts editInContextEdits): it writes the part studio
+      bad("edit_in_context goes to the part studio and is made before the assembly's edits; this one was not");
+      return true;
     case "pin": {
       // a part instance kept at a point of its part studio's history, or let follow it again
       const list = e.instances !== undefined ? several(e.instances, 1, "the ones to pin") : (() => { const i = instance(e.instance); return i ? [i] : null; })();

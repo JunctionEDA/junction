@@ -621,7 +621,7 @@ test("every tool of both domains is described, has a function in its host, and n
   for (const t of all.filter((x) => /measure|bodies|find_geometry|edit_features|edit_assembly|get_assembly|export|check|describe/.test(x.name))) assert.match(t.description, /[Mm]illimetres|mm3/, `${t.name} states its unit`);
   // the whole catalogue of CAD tools is cheap to list
   const size = JSON.stringify(all).length;
-  assert.ok(size < 40000, `the CAD tool definitions are ${size} characters`);
+  assert.ok(size < 44000, `the CAD tool definitions are ${size} characters`);   // raised from 40000 on 2026-12-30 for edit in context, project moves and the rest of the Onshape gaps
   // the ops the tool describes are the ops the planner takes
   const ops = all.find((t) => t.name === "cad_edit_features").input_schema.properties.edits.items.properties.op.enum;
   assert.deepEqual(ops, M.EDIT_OPS);

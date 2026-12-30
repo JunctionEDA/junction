@@ -183,7 +183,7 @@ export function innerPlacements(instances: readonly InstanceItem[], solved: Read
 }
 
 /** The changes that keep the solved places of the parts inside flexible instances (and their mates' values) in the parent. */
-export function setInner(doc: ItemDoc, solved: ReadonlyMap<string, readonly number[] | Pose>, values?: ReadonlyMap<string, { [key: string]: number }>): ItemChange[] {
+export function setInner(doc: ItemDoc, solved: ReadonlyMap<string, readonly number[] | Pose>, values?: ReadonlyMap<string, { [key: string]: number }>, eps = 1e-9): ItemChange[] {
   const out: ItemChange[] = [], all = instancesOf(doc), places = innerPlacements(all, solved);
   for (const i of all) {
     if (!isFlexible(i)) continue;
@@ -191,7 +191,7 @@ export function setInner(doc: ItemDoc, solved: ReadonlyMap<string, readonly numb
     const inner = places.get(i.id);
     if (inner) {
       const was = (i.inner && typeof i.inner === "object" ? i.inner : {}) as { [k: string]: number[] };
-      const same = Object.keys(inner).length === Object.keys(was).length && Object.keys(inner).every((k) => Array.isArray(was[k]) && was[k].length === 12 && inner[k].every((v, n) => Math.abs(v - was[k][n]) <= 1e-9));
+      const same = Object.keys(inner).length === Object.keys(was).length && Object.keys(inner).every((k) => Array.isArray(was[k]) && was[k].length === 12 && inner[k].every((v, n) => Math.abs(v - was[k][n]) <= eps));
       if (!same) next.inner = inner;
     }
     if (values) {
