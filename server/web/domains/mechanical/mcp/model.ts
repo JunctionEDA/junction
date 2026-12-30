@@ -25,7 +25,7 @@ import { constraintText } from "../sketch/refs";
 import type { SketchSolver } from "../sketch/solver/solve";
 import { NAMES_NOTE, UNITS_NOTE, fieldDoc, similarTypes, typeDoc } from "./catalog";
 import { PickError, pickGeometry, type GeoKind } from "./select";
-import { EXTRA_SHAPES, SHAPE_TYPES, defineShapes, extraShape, sketchReport, sketchTools, userConstraints, type ShapeIds, type SketchReport } from "./sketch";
+import { EXTRA_SHAPES, SHAPE_TYPES, defineShapes, extraShape, settleDefine, sketchReport, sketchTools, userConstraints, type ShapeIds, type SketchReport } from "./sketch";
 
 type Defs = readonly FeatureDefinition[];
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -277,6 +277,8 @@ function validate(def: FeatureDefinition, params: JsonObject, features: FeatureI
       const ok = isObject(v) && ((v.kind === "plane" && ["top", "front", "right"].includes(v.plane as string)) || (v.kind === "face" && isObject(v.ref) && typeof v.ref.name === "string") || (v.kind === "datum" && typeof v.feature === "string"));
       if (!ok) problems.push(`${f.key} must be "top", "front", "right", a face ({ kind: "face", body, name } or a pick), or { kind: "datum", feature: <a plane feature> }`);
     } else if (f.kind === "refs") {
+      // a single reference whose default is an empty list (Loft's start and end faces) is unset when left so
+      if (f.single && Array.isArray(v) && !v.length) continue;
       const list = f.single ? [v] : v;
       // besides faces, edges and vertices, a field may take a default plane, reference geometry or a sketch curve
       const ok = (r: unknown) => isObject(r) && ((typeof r.name === "string" && f.of.includes(r.kind as never))
@@ -449,7 +451,15 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
           }
         }
         if (f.kind === "features" && asked) { const l = typeof v === "string" ? [v] : v; if (Array.isArray(l)) params[f.key] = l.map((x): Json => (typeof x === "string" ? (byKey(x) || { id: x }).id : x)); }
-        if (f.kind === "bodies" && asked) { const l = typeof v === "string" ? [v] : v; if (Array.isArray(l)) params[f.key] = l.flatMap((x): Json[] => (typeof x === "string" ? bodyIds(x) : [x])); }
+        if (f.kind === "bodies" && asked) {
+          const l = typeof v === "string" ? [v] : v;
+          if (Array.isArray(l)) {
+            // a name that is no body of the model as built and no feature would be stored as it is and found by nothing
+            const lost = (o.bodies && o.bodies.length ? l : []).filter((x): x is string => typeof x === "string" && !!x && !bodiesNamed(o.bodies || [], x, features, refs, partNamesOf(work)).length && !byKey(x));
+            if (lost.length) { bad(`${f.key}: there is no body ${lost.map((x) => `"${x}"`).join(", ")}. The bodies are: ${(o.bodies || []).map((b) => partNamesOf(work)[b.id] || b.name).join(", ")}`); failed = true; }
+            params[f.key] = l.flatMap((x): Json[] => (typeof x === "string" ? bodyIds(x) : [x]));
+          }
+        }
         if (f.kind === "refs" && f.single && Array.isArray(v) && v.length === 1 && asked) params[f.key] = v[0];
         if (f.kind === "refs" && !f.single && isObject(v) && asked) params[f.key] = [v];
         if (f.kind === "refs" && asked) {
@@ -480,7 +490,10 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
         const constrained = given.define === true || given.constraints !== undefined || given.tools !== undefined;
         if (given.define === true) {
           if (!ids.length) { bad("define: true constrains the shapes drawn in the same edit; give shapes too"); return null; }
-          data = { ...data, constraints: { ...data.constraints, ...defineShapes(data, ids) } };
+          const defined = defineShapes(data, ids);
+          data = { ...data, constraints: { ...data.constraints, ...defined } };
+          // what the shapes' constraints say twice is taken out again, where the solver can say which repeat
+          if (o.solver) data = settleDefine(data, new Set(Object.keys(defined)), o.solver);
         }
         // tool steps (project, fillet, pattern, …: mcp/sketch.ts), on the sketch as the shapes, entities and define
         // left it: a fillet then keeps what define said of the corner it rounds
@@ -765,6 +778,31 @@ const hasPick = (v: unknown): boolean => {
 /** Whether an edit can only be planned against the model as built (it picks geometry, or names a part). */
 export const needsModel = (e: unknown): boolean => isObject(e) && (e.op === "set_part" || hasPick(e));
 
+/**
+ * Whether an add or set names, in a bodies parameter, something that is neither a body known now nor a feature:
+ * a body that edits before it in the same call make (by its part name), so the model must be built to find it.
+ */
+function namesUnbuilt(e: unknown, defs: Defs, work: ItemDoc, bodies: readonly KnownBody[], refs: ReadonlyMap<string, string>): boolean {
+  if (!isObject(e) || (e.op !== "add" && e.op !== "set") || !isObject(e.params)) return false;
+  const features = featuresOf(work);
+  const had = e.op === "set" && typeof e.feature === "string" ? features.find((f) => f.id === e.feature || f.name === e.feature) : null;
+  const type = e.op === "add" ? e.type : had ? had.featureType : null;
+  const def = typeof type === "string" ? definitionFor(defs, { featureType: type, params: (had ? had.params : {}) as JsonObject }) : undefined;
+  if (!def) return false;
+  const names = partNamesOf(work);
+  for (const f of def.schema) {
+    if (f.kind !== "bodies") continue;
+    const v = (e.params as JsonObject)[f.key], l = typeof v === "string" ? [v] : Array.isArray(v) ? v : [];
+    for (const x of l) {
+      if (typeof x !== "string" || !x) continue;
+      if (x.startsWith("$") && refs.has(x.slice(1))) continue;
+      if (bodiesNamed(bodies, x, features, refs, names).length || features.some((g) => g.id === x || g.name.toLowerCase() === x.toLowerCase())) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 /** The body a reference names among the built ones; throws a PickError that lists them. */
 export function findBody(bodies: readonly KnownBody[], key: unknown, features: readonly FeatureItem[], refs: ReadonlyMap<string, string>, names: { [id: string]: string } = {}): KnownBody {
   const listed = () => bodies.map((b) => `${names[b.id] || b.name} (made by ${features.find((f) => f.id === b.createdBy)?.name || b.createdBy})`).join(", ") || "(none: nothing has been built yet)";
@@ -810,7 +848,7 @@ export function resolvePicks(edit: Json, bodies: readonly KnownBody[], features:
  * batch, or the problems.
  */
 export async function planStaged(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOptions, build: (doc: ItemDoc) => Promise<{ bodies: KnownBody[]; failed: { name: string; message: string }[] }>): Promise<Plan> {
-  if (!Array.isArray(list) || !list.length || !list.some(needsModel)) return planEdits(doc, defs, list, o);
+  if (!Array.isArray(list) || !list.length || !list.some((e) => needsModel(e) || namesUnbuilt(e, defs, doc, o.bodies || [], o.refs || new Map()))) return planEdits(doc, defs, list, o);
   const refs = o.refs || new Map<string, string>();
   const total: Plan = { changes: [], inverse: [], done: [], problems: [], after: doc, sketches: {}, touched: [] };
   const fail = (problems: string[]): Plan => ({ changes: [], inverse: [], done: [], problems, after: doc, sketches: {}, touched: [] });
@@ -826,11 +864,15 @@ export async function planStaged(doc: ItemDoc, defs: Defs, list: unknown, o: Pla
     return null;
   };
   let pending: unknown[] = [];
+  let known: readonly KnownBody[] = o.bodies || [];
   for (const e of list) {
-    if (!needsModel(e)) { pending.push(e); continue; }
+    // a body named by its part name that an earlier edit of this call makes (the Front of a Box generator) is
+    // only known once that edit is built: build first, as for a pick, so that the name is stored as its id
+    if (!needsModel(e) && !namesUnbuilt(e, defs, work, known, refs)) { pending.push(e); continue; }
     const bad = run(pending); pending = [];
     if (bad) return fail(bad);
     const built = await build(work);
+    known = built.bodies;
     let resolved: Json;
     try { resolved = resolvePicks(e as Json, built.bodies, featuresOf(work), refs, partNamesOf(work)); }
     catch (err) {

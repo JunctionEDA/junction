@@ -177,17 +177,63 @@ export function defineShapes(data: SketchData, shapes: readonly ShapeIds[]): { [
       place(s.points[0]);
     } else if (s.type === "point" || s.type === "text") pin(s.points.slice(0, s.type === "text" ? 2 : 1));
     else {
-      // every other shape: axis-parallel sides say so, and its points stay where they were drawn
+      // every other shape: axis-parallel sides say so, and its points stay where they were drawn.  What that says
+      // twice (a side square to the axes between two pinned ends, an arc's three pinned points) is taken out
+      // again by settleDefine once the solver can say which constraints repeat each other.
       for (const l of lines) {
         const e = data.entities[l] as { a: string; b: string };
         const a = pt(e.a), b = pt(e.b);
         if (Math.abs(a.y - b.y) < 1e-9 && Math.abs(a.x - b.x) > 1e-9) add({ type: "horizontal", refs: [E(l)] });
         else if (Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) > 1e-9) add({ type: "vertical", refs: [E(l)] });
       }
-      pin(s.points);
+      // a circle's size is not in its points, nor an ellipse's minor radius: a fix on the ellipse holds both
+      const held = new Set<string>();
+      for (const c of s.curves) {
+        const e = data.entities[c];
+        if (e?.type === "circle") add({ type: "diameter", refs: [E(c)] });
+        else if (e?.type === "ellipse") { add({ type: "fix", refs: [E(c)] }); for (const p of pointsOf(e)) held.add(p); }
+      }
+      pin(s.points.filter((p) => !held.has(p)));
     }
   }
   return out;
+}
+
+/**
+ * The constraints define: true added, less those that say again what others say.  The solver names the
+ * repeated ones; a side square to the axes or a dimension that repeats is dropped, and a pinned point that
+ * repeats (an arc's end, already held by its centre and start) is held by its two distances from the origin
+ * instead, so that the one of them that repeats can go and the point is still held where the other one says.
+ * The sketch stays as defined as before, without the redundant constraints a person would see flagged.
+ */
+export function settleDefine(data: SketchData, added: ReadonlySet<string>, solver: SketchSolver): SketchData {
+  let at: SketchData = { ...data, constraints: { ...data.constraints } };
+  const mine = new Set(added);
+  let n = 0;
+  const fresh = (prefix: string): string => { for (;;) { const id = prefix + ++n; if (!(id in at.constraints)) return id; } };
+  for (let pass = 0, most = 2 * added.size + 10; pass < most; pass++) {
+    const r = solver.solve(at);
+    if (!r.ok && r.conflicting.length) return data;   // define never conflicts: leave it as it was
+    const repeat = r.redundant.filter((id) => mine.has(id));
+    if (!repeat.length) return at;
+    // one at a time: taking one out can make another needed
+    const id = repeat[0], c = at.constraints[id];
+    const next = { ...at.constraints };
+    delete next[id]; mine.delete(id);
+    const p = c.type === "fix" && c.refs.length === 1 ? data.entities[c.refs[0].entity] : null;
+    if (p && p.type === "point") {
+      const ref = c.refs[0];
+      for (const axis of ["x", "y"] as const) {
+        const d: SketchConstraint = { type: "distance", refs: [{ entity: ORIGIN }, ref], axis };
+        const v = measure({ ...at, constraints: next }, d);
+        if (v === null || !Number.isFinite(v)) continue;
+        d.value = round(v);
+        const nid = fresh("d"); next[nid] = d; mine.add(nid);
+      }
+    }
+    at = { ...at, constraints: next };
+  }
+  return at;
 }
 
 /**

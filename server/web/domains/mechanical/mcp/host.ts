@@ -1002,7 +1002,16 @@ async function editFeatures(req: McpRequest): Promise<McpReply> {
       would = await report(s, plan.after, { compact: true, brief: true, before });
       const newly = sayNew(would);
       if (a.atomic === true && newly.length) throw new McpToolError(`Nothing was changed (atomic): the edits are valid but ${newly.length === 1 ? "a feature" : `${newly.length} features`} would fail to build. ${newly.join("; ")}`);
-      if (dry) return { result: { document: s.entry.path, dry_run: true, would: plan.done, ...shape(would), would_fail: newly.length ? newly : undefined, note: "Nothing was changed. This is the part studio as it would be." } };
+      if (dry) {
+        // a feature that would newly fail is said once, under would_fail, not again under problems
+        const shaped = shape(would);
+        if (newly.length && Array.isArray(shaped.problems)) {
+          const fresh = new Set((would.features || []).filter((f: any) => f.status === "error" && !failedBefore.has(f.id)).map((f: any) => f.name));
+          const rest = shaped.problems.filter((t: string) => !Array.from(fresh).some((n) => t.startsWith(`${n}: `)));
+          shaped.problems = rest.length ? rest : undefined;
+        }
+        return { result: { document: s.entry.path, dry_run: true, would: plan.done, ...shaped, would_fail: newly.length ? newly : undefined, note: "Nothing was changed. This is the part studio as it would be." } };
+      }
     }
   } catch (e) {
     // out of time before anything was applied: what was built is kept, so the same call gets further next time
