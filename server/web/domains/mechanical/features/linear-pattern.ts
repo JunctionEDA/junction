@@ -27,7 +27,7 @@ export default defineFeature<LinearPatternParams>({
   toolbarOrder: 70, toolbarSection: "pattern", toolbarMenu: "Pattern", toolbarKeep: 76,
   defaults: () => ({ ...copyDefaults(), direction: null, spacing: 10, count: 3, flip: false, second: false, direction2: null, spacing2: 10, count2: 2, flip2: false, skip: "" }),
   schema: [
-    ...copyFields("Copy"),
+    ...copyFields("Copy", { reapply: true }),
     { key: "direction", label: "Direction", ...DIRECTION },
     { key: "spacing", label: "Spacing", kind: "number", unit: "mm", step: 1 },
     { key: "count", label: "Count", kind: "number", unit: "none", min: 1, step: 1 },
@@ -60,6 +60,6 @@ export default defineFeature<LinearPatternParams>({
       instances.push({ key, trsf: translation(ctx, add(scale(d1, i), scale(d2, j))) });
     }
     if (n1 * n2 === 1) ctx.warn("A count of one makes no copies.");
-    copyInstances(ctx, p, instances, "pattern");
+    return copyInstances(ctx, p, instances, "pattern");
   },
 });

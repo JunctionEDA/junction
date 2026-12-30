@@ -3,6 +3,7 @@
 import { createRoot } from "react-dom/client";
 import { registerDocumentEditor } from "../../platform/documents/host";
 import "./compare/index";
+import "./ui/in-context";
 import { disposeHistory, followHistoryRequests } from "./history/index";
 import { attachThumbnail } from "./thumbnail";
 import { PartStudioView } from "./ui/PartStudioView";

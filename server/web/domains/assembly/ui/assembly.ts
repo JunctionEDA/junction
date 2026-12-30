@@ -16,6 +16,7 @@ import { ItemDocSession, type SessionStatus } from "../../../shared/itemdoc/sync
 import type { DocumentHostContext } from "../../../platform/documents/host";
 import { Viewport3D } from "../../../shared/viewport3d/viewport3d";
 import type { BodyMesh, GeomRef, Vec3 } from "../../mechanical/api";
+import { requestInContext } from "../../mechanical/api";
 import { viewKey } from "../../mechanical/api-ui";
 import { connectorOf } from "../connectors/infer";
 import { multiply } from "../core/transform";
@@ -39,6 +40,7 @@ import { solve } from "../solver/solver";
 import { moveToOrigin as toOrigin, triadOf } from "../model/triad";
 import type { DragGoal, MateFrame } from "../solver/types";
 import { SourceManager } from "../sources/manager";
+import { contextItems } from "../document/context";
 import { BoardPictures } from "../viewport/boards";
 import { PreviewPictures } from "../viewport/preview";
 import type { SourceOffer, SourcePiece } from "../sources/types";
@@ -924,6 +926,40 @@ export class AssemblyEditor {
   }
   /** Open the document an instance comes from (its part studio, its board, its sub-assembly). */
   openSource(id: string): void { const i = this.instance(id); if (i) this.host.openDoc(i.source.docId); }
+  /**
+   * Edit a part in the context of this assembly (Onshape's Edit in context): its part studio opens with the
+   * other parts shown where they stand around it, to model against (document/context.ts; the part studio's
+   * Assembly context feature).  Again on the same instance updates where they stand.
+   */
+  editInContext(id: string): void {
+    const doc = this.session.doc, i = this.instance(id);
+    if (!doc || !i) return;
+    if (i.source.kind !== "part") { this.host.toast("Only a part can be edited in context. Select a part.", 3000); return; }
+    // a sub-assembly's document as the sources have it open (one inside another is reached through its parent)
+    const read = (docId: string): ItemDoc | null => {
+      const seen = new Set<unknown>();
+      const look = (h: any): ItemDoc | null => {
+        if (!h || seen.has(h)) return null; seen.add(h);
+        const d = typeof h.doc === "function" ? h.doc() : null;
+        if (!d) return null;
+        for (const inner of instancesOf(d)) if (inner.source.kind === "assembly") {
+          const c = typeof h.child === "function" ? h.child("assembly", inner.source.docId) : null;
+          if (inner.source.docId === docId && c && typeof c.doc === "function" && c.doc()) return c.doc();
+          const deeper = look(c); if (deeper) return deeper;
+        }
+        return null;
+      };
+      const top: any = this.sources.handle("assembly", docId);
+      if (top && typeof top.doc === "function" && top.doc()) return top.doc();
+      for (const x of instancesOf(doc)) if (x.source.kind === "assembly") { const hit = look(this.sources.handle("assembly", x.source.docId)); if (hit) return hit; }
+      return null;
+    };
+    let r;
+    try { r = contextItems(doc, id, read); } catch (e) { this.host.toast(e instanceof Error ? e.message : String(e), 4000); return; }
+    const name = (this.host.doc.path.split("/").pop() || "the assembly").replace(/\.jasm$/i, "");
+    requestInContext(i.source.docId, { assembly: this.host.doc.docId, assemblyName: name, instance: i.id, instanceName: i.name, items: r.items, notes: r.notes });
+    this.host.openDoc(i.source.docId);
+  }
 
   // ---------------------------------------------------------------- overlays, picking for tools, the section
   setUi(patch: AssemblyUi): void { this.set({ ui: { ...this.state.ui, ...patch } }); }

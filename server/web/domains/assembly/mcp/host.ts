@@ -20,6 +20,9 @@ import {
   type Scene, type ScenePart,
 } from "../../mechanical/mcp/api";
 import { multiply } from "../core/transform";
+import { contextItems } from "../document/context";
+import { FEATURES } from "../../mechanical/kernel/index";
+import { ASSEMBLY_CONTEXT_FEATURE, inContextEdits } from "../../mechanical/api";
 import { ASSEMBLY_KIND, buildKey, configurationKey, configurationOf, configuredDocument, instancesOf, matesOf, newAssemblyText, pinOf, transformOf as storedTransform, type InstanceItem, type InstanceSource, type Transform } from "../document/format";
 import { MATES } from "../generated/mates";
 import { bomCsv, bomRowJson, combinedBom, partCount } from "../services/bom";
@@ -474,6 +477,18 @@ async function editAssembly(req: McpRequest): Promise<McpReply> {
       if (e.version === "current") { if (!seq) throw new McpToolError(`Nothing was changed. edit ${n + 1} (pin): version "current" needs an instance that is already in the assembly, of a part studio's part.`); list[n] = { ...e, version: seq }; }
     }
   }
+  // an "edit_in_context" edit writes the part's own part studio (the Assembly context feature), not the assembly
+  const inContext: { docId: string; inverse: ItemChange[] }[] = [], contextDone: string[] = [];
+  if (list.some((e: any) => e && e.op === "edit_in_context")) {
+    const r = await editInContextEdits(req, p, a.entry, doc, list.filter((e: any) => e && e.op === "edit_in_context"), dry);
+    inContext.push(...r.also); contextDone.push(...r.done);
+    list = list.filter((e: any) => !(e && e.op === "edit_in_context"));
+    if (!list.length) {
+      const reply: McpReply = { result: { document: a.entry.path, ...(dry ? { dry_run: true, would: contextDone } : { applied: contextDone }), notes: r.notes.length ? r.notes : undefined, note: dry ? "Nothing was changed." : "The part studios now show the assembly's other parts around the edited part as reference geometry (an Assembly context feature): model against them with cad_edit_features, picking their faces like any other (cad_find_geometry lists them). edit_in_context again updates where they stand." } };
+      if (!dry && inContext.length) reply.record = { docId: a.entry.docId, title: contextDone.join("; ").slice(0, 200), edits: contextDone, undo: { domain: "assembly", inverse: [], also: inContext } };
+      return reply;
+    }
+  }
   const g = await gather(req, p, doc, more);
   // a "subassembly" edit fills a new assembly document: it is planned first without one, then made, then planned for real
   const ctx = { defs: MATES, geo: g.geo, inserts, standing: standingOf };
@@ -493,7 +508,7 @@ async function editAssembly(req: McpRequest): Promise<McpReply> {
     for (const c of plan.created || []) { const entry = entries.get(c.docId); if (entry) await assemblyOf(req, entry).commit(c.items.map((item) => ({ id: item.id, kind: "ADDED" as const, typeName: item.type, item }))); }
   }
   // parts' properties are their part studios': written there, and what takes them back kept with this call's record
-  const also: { docId: string; inverse: ItemChange[] }[] = [];
+  const also: { docId: string; inverse: ItemChange[] }[] = [...inContext];
   if (!dry && plan.studioChanges) for (const [docId, cs] of plan.studioChanges) {
     const entry = p.docs.find((d) => d.docId === docId);
     if (!entry || !cs.length) continue;
@@ -506,6 +521,7 @@ async function editAssembly(req: McpRequest): Promise<McpReply> {
   const geo2 = after || (await gather(req, p, await a.doc())).geo;
   const say = (d: ItemDoc) => assemblyJson(d, MATES, geo2, { compact: true, docName: (id) => p.docs.find((x) => x.docId === id)?.path || id });
   if (dry) return { result: { document: a.entry.path, dry_run: true, would: plan.done, ...(fastened ? { fastened } : {}), ...say(plan.after), notes: plan.notes.length ? plan.notes : undefined, note: "Nothing was changed in the assembly. This is how it would stand." } };
+  plan.done.push(...contextDone);
   const title = plan.done.length === 1 ? plan.done[0] : `${plan.done.length} edits to ${baseName(a.entry.path)}`;
   const reply: McpReply = { result: { document: a.entry.path, applied: plan.done, ...(fastened ? { fastened } : {}), ...say(await a.doc()), notes: plan.notes.length ? plan.notes : undefined, problems: g.problems.length ? g.problems : undefined, ...(made.length ? { created: made } : {}), ...(also.length ? { note: "Part properties were written to the part studios; undo_changes of this change takes them back too." } : {}) } };
   if (plan.changes.length || also.length) reply.record = { docId: a.entry.docId, title: title.slice(0, 200), edits: plan.done, undo: { domain: "assembly", inverse: plan.inverse, ...(also.length ? { also } : {}) } };
@@ -513,6 +529,43 @@ async function editAssembly(req: McpRequest): Promise<McpReply> {
   if (plan.changes.length) await pushPicture(req, p, a.entry);
   for (const path of made) { const entry = p.docs.find((d) => d.path === path); if (entry) await pushPicture(req, p, entry); }
   return reply;
+}
+
+/**
+ * `edit_in_context` edits ({ op, instance }): the instance's part studio gets (or updates) its Assembly context
+ * feature, the other parts placed as they stand now (document/context.ts).  Sub-assemblies are read first.
+ */
+async function editInContextEdits(req: McpRequest, p: McpProject, self: McpDocEntry, doc: ItemDoc, edits: any[], dry: boolean): Promise<{ also: { docId: string; inverse: ItemChange[] }[]; done: string[]; notes: string[] }> {
+  const subs = new Map<string, ItemDoc>();
+  const load = async (d: ItemDoc, depth: number): Promise<void> => {
+    for (const i of instancesOf(d)) if (i.source.kind === "assembly" && !subs.has(i.source.docId) && depth < 4) {
+      const entry = p.docs.find((x) => x.docId === i.source.docId);
+      if (!entry) continue;
+      const sub = await assemblyOf(req, entry).doc();
+      subs.set(i.source.docId, sub);
+      await load(sub, depth + 1);
+    }
+  };
+  await load(doc, 0);
+  const def = FEATURES.find((f) => f.type === ASSEMBLY_CONTEXT_FEATURE);
+  if (!def) throw new McpToolError("This Junction has no Assembly context feature.");
+  const also: { docId: string; inverse: ItemChange[] }[] = [], done: string[] = [], notes: string[] = [];
+  for (const e of edits) {
+    const i = instancesOf(doc).find((x) => x.id === e.instance) || instancesOf(doc).find((x) => x.name === e.instance);
+    if (!i) throw new McpToolError(`Nothing was changed. edit_in_context: there is no instance "${e.instance}". The instances: ${instancesOf(doc).map((x) => x.name).join(", ")}.`);
+    let r;
+    try { r = contextItems(doc, i.id, (id) => subs.get(id) || null); } catch (x) { throw new McpToolError(`Nothing was changed. edit_in_context: ${x instanceof Error ? x.message : String(x)}`); }
+    const entry = p.docs.find((d) => d.docId === i.source.docId);
+    if (!entry) throw new McpToolError(`Nothing was changed. edit_in_context: the part studio of ${i.name} is not in the project.`);
+    const st = studioOf(req, entry), sdoc = await st.doc();
+    const made = inContextEdits(sdoc, def, { assembly: self.docId, assemblyName: stemOf(self.path), instance: i.id, instanceName: i.name, items: r.items, notes: r.notes });
+    done.push(`${made.added ? "edit in context" : "update the context of"} ${i.name} (${r.items.length} part${r.items.length === 1 ? "" : "s"} around it, in ${entry.path})`);
+    notes.push(...r.notes);
+    if (dry || !made.changes.length) continue;
+    const rec = applyRecorded(sdoc, made.changes);
+    if (rec.applied.length) { await st.commit(rec.applied); also.push({ docId: entry.docId, inverse: rec.inverse }); }
+  }
+  return { also, done, notes };
 }
 
 /** The assembly as the edits before a fasten edit leave it, with the threads of its parts' tapped holes (mcp/fasten.ts). */
@@ -638,6 +691,9 @@ its designation as part_number); cad_search_models finds standard hardware and s
 - { op: "pin", instance | instances, version: "current" | <point> }: a part instance stays as its part studio is now
   (or was at that point of its history: a number), whatever is changed there later; cad_get_assembly shows it as
   pinned. version: "latest" lets it follow the part studio again. Parts only.
+- { op: "edit_in_context", instance }: the part's own part studio gets an Assembly context feature: the other parts
+  stand around it as reference geometry (pick their faces to sketch on, extrude up to, project), placed as they
+  stand now; again updates them. The edit goes to the part studio; undo_changes takes it back.
 - cad_get_assembly, cad_get_bom, cad_check, cad_export and cad_render_view take configuration: one of the assembly's
   own ("Variant=Pro"); cad_edit_assembly takes atomic: true to refuse a call that leaves a mate in conflict.
 - explode also takes steps: [{ instances, move?: [dx, dy, dz], turn?: { axis, angle, about? }, name? }], in order, and

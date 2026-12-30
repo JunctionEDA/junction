@@ -93,6 +93,7 @@ export function ContextMenu({ assembly }: { assembly: AssemblyEditor }) {
   else if (inst) {
     const info = s.instanceInfo[inst.id];
     add(inst.source.kind === "part" ? "Edit the part" : inst.source.kind === "board" ? "Open the board" : "Open the sub-assembly", () => assembly.openSource(inst.id));
+    if (inst.source.kind === "part") add("Edit in context", () => assembly.editInContext(inst.id), undefined, ro ? "View-only access" : null);
     items.push(null);
     add(inst.fixed ? "Unfix" : "Fix", () => assembly.setFixed(ids, !inst.fixed), shortcutOf("fix"), ro ? "View-only access" : null);
     add(inst.hidden ? "Show" : "Hide", () => assembly.setHidden(ids, !inst.hidden), shortcutOf("hide"), ro ? "View-only access" : null);

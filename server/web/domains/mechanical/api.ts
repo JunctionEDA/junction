@@ -45,3 +45,6 @@ export { zip } from "./kernel/ops/exchange-zip";
 // (history/state.ts, history/frozen-board.ts), for the assembly's earlier view.
 export { boardsText, projectStateAt, seqAt, timeOf, type ProjectState } from "./history/state";
 export { frozenSocket, type FrozenSocket, type SeqOf } from "./history/frozen-board";
+// Edit in context (document/in-context.ts, features/assembly-context.ts): the assembly page hands a request over
+export { requestInContext, inContextEdits, type InContextRequest } from "./document/in-context";
+export { ASSEMBLY_CONTEXT_FEATURE } from "./features/assembly-context";

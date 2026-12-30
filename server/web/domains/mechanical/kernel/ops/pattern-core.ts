@@ -15,7 +15,8 @@
 // third hole when the count changes.
 import type { Vec3 } from "../../core/geometry";
 import { ShapeIndex, type NamedResult } from "../occ";
-import type { Body, EvalContext, FaceNamer, NamedShape, Shape } from "../types";
+import type { Body, EvalContext, FaceNamer, GeomRef, NamedShape, Resolved, Shape } from "../types";
+import { resolveRef } from "../regen";
 import { THREAD_EXTRA, type ThreadAttribute, type ThreadStore } from "../../features/_hole-standards";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -242,4 +243,138 @@ export function skipKeys(text: unknown): Set<string> {
     if (m) out.add(`i${Number(m[1])}.${m[2] ? Number(m[2]) : 1}`);
   }
   return out;
+}
+
+// ---------------------------------------------------------------- rebuild each copy
+
+/**
+ * "Rebuild each copy" (Onshape's Apply per instance): instead of copying what the seeds did, each seed feature is
+ * built again for every copy, so each copy fits where it lands (an extrusion "up to next" stops at what is under
+ * that copy, a fillet rounds the edge that copy meets).  The model is moved by the copy's transform inverted, the
+ * seed runs where it ran first (its sketch and planes stay put), and what it made is moved back.  A pick of the
+ * seed (an edge to round, a face to end at) is found again by where it lies: the edge in the same place relative
+ * to the copy; a pick with nothing in that place stays the one picked.  The copies are built one after another,
+ * each on the model the copy before it left.  A copy that cannot be built is left out with a note.
+ *
+ * Names: a face a copy makes is `<pattern>:<key>:<seed id>:<the name the seed gives it>`, as when copying.
+ */
+export async function reapplyFeatures(ctx: EvalContext, featureIds: readonly string[], instances: readonly Instance[], o: { noun: string }): Promise<void> {
+  if (!featureIds.length) throw ctx.fail(`Pick the features to ${o.noun}.`);
+  const seeds: { id: string; before: import("../types").ModelState }[] = [];
+  for (const fid of featureIds) {
+    const h = ctx.history(fid);
+    if (!h) throw ctx.fail(`A feature to ${o.noun} is not above this one in the list. Move it up, or pick another.`);
+    if (h.status === "error") throw ctx.fail(`A feature to ${o.noun} failed, so there is nothing to copy. Fix it first.`);
+    if (h.status === "suppressed") continue;
+    seeds.push({ id: fid, before: h.before });
+  }
+  if (!seeds.length) throw ctx.fail(`The features to ${o.noun} are all suppressed.`);
+  if (!instances.length) { ctx.warn("Nothing was copied: every copy is skipped."); return; }
+  if (instances.length > 250) throw ctx.fail("Rebuilding each copy takes at most 250 copies. Turn it off, or make fewer copies.");
+  const failed: string[] = [];
+  for (const inst of instances) {
+    const inv = ctx.tmp(inst.trsf.Inverted());
+    let bodies = ctx.allBodies().map((b) => moveBody(ctx, b, inv));
+    const start = new Map(bodies.map((b) => [b.id, b]));
+    let fault: string | null = null;
+    for (const seed of seeds) {
+      try {
+        const r = await ctx.rerun(seed.id, { id: `${ctx.feature.id}:${inst.key}:${seed.id}`, bodies, resolve: (state, ref) => refound(ctx, state, seed.before, ref) });
+        bodies = r.state.bodies;
+      } catch (e) { fault = e instanceof Error ? e.message : String(e); break; }
+    }
+    if (fault !== null) { failed.push(`${inst.key.replace(/^i/, "").replace(/\.1$/, "")} (${fault.replace(/\.$/, "")})`); continue; }
+    // what the seeds changed, moved back into place
+    const kept = new Set(bodies.map((b) => b.id));
+    for (const b of bodies) {
+      if (start.get(b.id) === b) continue;
+      const back = placeTool(ctx, { shape: b.shape, faces: b.topo.faces }, { key: "", trsf: inst.trsf });
+      const namer = namerOf(ctx, back.faces.map((f, i) => ({ shape: f.shape, name: b.topo.faces[i].name })));
+      const real = ctx.body(b.id);
+      if (real) ctx.replaceBody(real, back.shape, namer);
+      else ctx.addBody(back.shape, namer, { suffix: `${inst.key}.${b.id.replace(/[^A-Za-z0-9.]+/g, "_")}`, name: `${b.name}` });
+    }
+    for (const id of start.keys()) if (!kept.has(id)) { const real = ctx.body(id); if (real) ctx.removeBody(real); }
+    // a rebuilt hole's faces are named as a copied one's, so its thread data is carried the same way
+    const ids = new Set(seeds.map((x) => x.id));
+    copyThreads(ctx, [inst], false, (t) => ids.has(t.feature));
+  }
+  if (failed.length) ctx.warn(`${failed.length === 1 ? "A copy" : `${failed.length} copies`} could not be built where ${failed.length === 1 ? "it lands" : "they land"}, so ${failed.length === 1 ? "it was" : "they were"} left out: ${failed.slice(0, 4).join("; ")}${failed.length > 4 ? "; …" : ""}.`);
+}
+
+/** A body moved by `trsf`, its faces, edges and vertices keeping their names. */
+function moveBody(ctx: EvalContext, b: Body, trsf: any): Body {
+  const oc = ctx.oc as any;
+  const mk = ctx.tmp(new oc.BRepBuilderAPI_Transform(b.shape, trsf, false, false));
+  const shape = ctx.own(mk.Shape());
+  const move = (list: readonly NamedShape[]) => list.map((n) => ({ name: n.name, shape: ctx.own(mk.ModifiedShape(n.shape)) }));
+  return { ...b, shape, topo: { faces: move(b.topo.faces), edges: move(b.topo.edges), vertices: move(b.topo.vertices) } };
+}
+
+const FIT_TOL = 1e-4;
+
+/** The distance from a point to a shape. */
+function distanceTo(ctx: EvalContext, p: Vec3, s: Shape): number {
+  const oc = ctx.oc as any;
+  const v = ctx.tmp(ctx.tmp(new oc.BRepBuilderAPI_MakeVertex(ctx.tmp(ctx.k.pnt(p)))).Vertex());
+  const d = ctx.tmp(new oc.BRepExtrema_DistShapeShape());
+  d.LoadS1(v); d.LoadS2(s);
+  d.Perform(ctx.tmp(new oc.Message_ProgressRange()));
+  return d.IsDone() ? d.Value() : Infinity;
+}
+
+/** A few points that lie on a face or an edge (inside its bounds, not on its rim when that can be helped). */
+function samplesOf(ctx: EvalContext, kind: "face" | "edge" | "vertex", s: Shape): Vec3[] {
+  const oc = ctx.oc as any, k = ctx.k;
+  if (kind === "vertex") return [k.vertexPoint(s)];
+  if (kind === "edge") {
+    const ad = ctx.tmp(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(s)));
+    const a = ad.FirstParameter(), b = ad.LastParameter();
+    return [0.25, 0.5, 0.75].map((t) => { const p = ad.Value(a + (b - a) * t); const out = k.xyz(p); p.delete(); return out; });
+  }
+  const ad = ctx.tmp(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(s), true));
+  const uv = oc.BRepTools.UVBounds(oc.TopoDS.Face(s), 0, 0, 0, 0);
+  const out: Vec3[] = [];
+  for (const fu of [0.5, 0.3, 0.7, 0.15, 0.85]) for (const fv of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+    const p = ad.Value(uv.UMin + (uv.UMax - uv.UMin) * fu, uv.VMin + (uv.VMax - uv.VMin) * fv);
+    const q = k.xyz(p); p.delete();
+    if (distanceTo(ctx, q, s) < 1e-7) out.push(q);
+    if (out.length >= 3) return out;
+  }
+  return out.length ? out : [k.centre(s, "face")];
+}
+
+/**
+ * A seed's pick found again in the moved model: the face, edge or vertex of the same kind that lies where the
+ * pick lay when the seed first ran (each sample point of it on the candidate; of several, the one closest in
+ * size).  A pick with nothing in that place is looked up by its name, so it stays what was picked.
+ */
+function refound(ctx: EvalContext, state: import("../types").ModelState, seedBefore: import("../types").ModelState, ref: GeomRef): Resolved {
+  let orig: Resolved | null = null;
+  try { orig = resolveRef(seedBefore, ref); } catch (e) { orig = null; }
+  if (orig) {
+    const kind = orig.kind as "face" | "edge" | "vertex";
+    const pts = samplesOf(ctx, kind, orig.shape);
+    const size = kind === "vertex" ? 0 : sizeOf(ctx, kind, orig.shape);
+    const home = state.bodies.find((b) => b.id === ref.body);
+    let best: { r: Resolved; d: number } | null = null;
+    for (const b of home ? [home, ...state.bodies.filter((x) => x !== home)] : state.bodies) {
+      const list = kind === "face" ? b.topo.faces : kind === "edge" ? b.topo.edges : b.topo.vertices;
+      for (const n of list) {
+        if (!pts.every((p) => distanceTo(ctx, p, n.shape) < FIT_TOL)) continue;
+        const d = kind === "vertex" ? 0 : Math.abs(sizeOf(ctx, kind, n.shape) - size);
+        if (!best || d < best.d) best = { r: { kind: ref.kind, body: b, shape: n.shape, name: n.name }, d };
+      }
+      if (best) break;
+    }
+    if (best) return best.r;
+  }
+  return resolveRef(state, ref);
+}
+
+function sizeOf(ctx: EvalContext, kind: "face" | "edge", s: Shape): number {
+  const oc = ctx.oc as any;
+  const g = ctx.tmp(new oc.GProp_GProps());
+  if (kind === "face") oc.BRepGProp.SurfaceProperties(s, g, false, false); else oc.BRepGProp.LinearProperties(s, g, false, false);
+  return g.Mass();
 }

@@ -26,6 +26,7 @@ import type { ConfigChoice } from "./configurations";
 import { PART_STUDIO_KIND } from "./format";
 import { studioInputs, type InputFilter } from "./inputs";
 import { partNamesOf } from "./part-items";
+import { ASSEMBLY_CONTEXT_FEATURE, sourceKey } from "../features/assembly-context";
 
 export const DERIVED_FEATURE_TYPE = "derived";
 /** What `$source` holds: a part studio as worker input. */
@@ -131,6 +132,7 @@ export class DerivedFeed {
     if (this.closed) return inputs;
     const wanted = new Set<string>();
     const out = inputs.map((f) => {
+      if (f.type === ASSEMBLY_CONTEXT_FEATURE && !f.suppressed) return this.contextInput(f, wanted);
       const docId = f.type === DERIVED_FEATURE_TYPE ? f.params.source : null;
       if (typeof docId !== "string" || !docId || f.suppressed) return f;
       const chain = this.chain;
@@ -151,6 +153,30 @@ export class DerivedFeed {
     for (const [key, e] of Array.from(this.open)) if (!wanted.has(key)) { e.source.close(); e.inner.close(); e.more.close(); this.open.delete(key); }
     return out;
   };
+
+  /**
+   * An Assembly context feature (features/assembly-context.ts) gets every part studio its parts come from, as a
+   * Derived feature gets its source: `$sources` by `sourceKey` (document and configuration), `$sourceErrors` for
+   * one that cannot be read or would lead back to this studio.
+   */
+  private contextInput(f: FeatureInput, wanted: Set<string>): FeatureInput {
+    const items = Array.isArray(f.params.items) ? (f.params.items as { docId?: unknown; configuration?: unknown }[]) : [];
+    const sources: { [key: string]: { features: FeatureInput[]; rollback: number } } = {}, errors: { [key: string]: string } = {};
+    const chain = this.chain;
+    for (const it of items) {
+      if (!it || typeof it.docId !== "string" || !it.docId) continue;
+      const cfg = it.configuration && typeof it.configuration === "object" && !Array.isArray(it.configuration) ? (it.configuration as ConfigChoice) : {};
+      const key = sourceKey(it.docId, cfg);
+      if (key in sources || key in errors) continue;
+      if (chain.includes(it.docId)) { errors[key] = it.docId === this.opts.self ? "it is a part of this part studio" : `it would go round in a circle through ${this.name(it.docId)}`; continue; }
+      wanted.add(this.key(it.docId, 0));
+      const e = this.entry(it.docId, 0), doc = e.source.doc();
+      if (!doc) { const why = e.source.failed(); if (why) errors[key] = `${this.name(it.docId)} cannot be read: ${why}.`; continue; }
+      const input = studioInputs(doc, { configuration: cfg, filters: [e.inner.filter, ...e.more.filters] });
+      sources[key] = { features: input.features, rollback: input.rollback };
+    }
+    return { ...f, params: { ...f.params, $sources: sources as never, $sourceErrors: errors as never } };
+  }
 
   private sourceChanged(): void {
     if (this.closed) return;

@@ -128,6 +128,12 @@ export interface EvalContext {
    */
   history(featureId: string): { before: ModelState; after: ModelState; status: string } | null;
 
+  /**
+   * Run an earlier feature again on other bodies (a pattern's "Rebuild each copy"): `bodies` instead of the model
+   * as it is, its picks found by `resolve`, and the faces it makes named under `id` instead of its own id.  Gives
+   * the model it made; throws a FeatureError with the feature's own message when it fails there.
+   */
+  rerun(featureId: string, o: { id: string; bodies: Body[]; resolve: (state: ModelState, ref: GeomRef) => Resolved }): Promise<{ state: ModelState; warning?: string }>;
   /** Find the geometry a stored reference names, or throw a FeatureError that says the reference was lost. */
   resolve(ref: GeomRef): Resolved;
   /** The coordinate system of a sketch plane: a default plane or a planar face. */
@@ -147,10 +153,10 @@ export interface EvalContext {
   handle(h: import("./protocol").DragHandle): void;
   /**
    * Build another feature list (a part studio this feature derives from, as `studioInputs` made it) with this
-   * engine's feature types, and get its model.  It is kept for this feature, so the next call builds only what
+   * engine's feature types, and get its model.  It is kept for this feature (and `key`, for a feature that builds several lists), so the next call builds only what
    * changed.  The model is the nested engine's: copy what you take (a moved copy is one), never add its shapes.
    */
-  build(features: readonly import("./protocol").FeatureInput[], rollback: number): Promise<{ state: ModelState; reports: import("./protocol").FeatureReport[] }>;
+  build(features: readonly import("./protocol").FeatureInput[], rollback: number, key?: string): Promise<{ state: ModelState; reports: import("./protocol").FeatureReport[] }>;
 }
 
 export type { Frame, GeomRef, PlaneRef, Vec3 };

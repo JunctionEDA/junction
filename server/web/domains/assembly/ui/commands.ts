@@ -88,7 +88,8 @@ export function allCommands(a: AssemblyEditor): Entry[] {
   out.push(
     own("folder", "New folder", "A folder in the instance list, for the selected instances.", "folder organise organize tree", ro, () => a.newFolder(sel.map((i) => i.id))),
     own("suppress", sel.length && sel.every((i) => i.suppressed) ? "Unsuppress" : "Suppress", "Take the selected instances out of the assembly without deleting them; their mates are not applied.", "disable turn off exclude", ro || (sel.length ? null : "Select an instance first"), () => a.setSuppressed(sel.map((i) => i.id), !sel.every((i) => i.suppressed))),
-    own("open-source", "Edit the part", "Open the part studio, board or sub-assembly the selected instance comes from. Also a double click on it.", "edit in context open part studio source", sel.length === 1 ? null : "Select one instance first", () => a.openSource(sel[0].id)),
+    own("edit-in-context", "Edit in context", "Open the selected part's part studio with the assembly's other parts shown where they stand around it, to sketch on, extrude up to and project from. Again updates where they stand.", "in context top-down reference around assembly context", ro || (sel.length === 1 && sel[0].source.kind === "part" ? null : "Select one part first"), () => a.editInContext(sel[0].id)),
+    own("open-source", "Edit the part", "Open the part studio, board or sub-assembly the selected instance comes from. Also a double click on it.", "open part studio source", sel.length === 1 ? null : "Select one instance first", () => a.openSource(sel[0].id)),
     own("delete", "Delete", "Remove what is selected.", "remove erase", ro || (s.selection.length ? null : "Nothing is selected"), () => a.remove()),
     own("keys", "Change keys…", "Give any tool the key you like.", "rebind keymap hotkeys customise customize", null, () => a.setUi({ keys: true })),
   );

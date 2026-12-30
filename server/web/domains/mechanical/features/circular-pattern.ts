@@ -22,7 +22,7 @@ export default defineFeature<CircularPatternParams>({
   toolbarOrder: 71, toolbarSection: "pattern", toolbarMenu: "Pattern", toolbarKeep: 76,
   defaults: () => ({ ...copyDefaults(), axis: null, count: 4, angle: 360, equal: true, flip: false, skip: "" }),
   schema: [
-    ...copyFields("Copy"),
+    ...copyFields("Copy", { reapply: true }),
     { key: "axis", label: "Axis", kind: "refs", of: ["edge", "face"], single: true, planes: true, datums: ["axis", "plane"], sketch: true, hint: "An axis, a round or straight edge, a cylindrical face, or a plane (about its normal)." },
     { key: "count", label: "Count", kind: "number", unit: "none", min: 1, step: 1 },
     { key: "angle", label: "Angle", kind: "number", unit: "deg", step: 15 },
@@ -46,6 +46,6 @@ export default defineFeature<CircularPatternParams>({
       instances.push({ key, trsf: rotation(ctx, axis.origin, axis.dir, step * i) });
     }
     if (n === 1) ctx.warn("A count of one makes no copies.");
-    copyInstances(ctx, p, instances, "pattern");
+    return copyInstances(ctx, p, instances, "pattern");
   },
 });

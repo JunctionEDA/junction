@@ -24,7 +24,7 @@ export default defineFeature<CurvePatternParams>({
   toolbarOrder: 71.5, toolbarSection: "pattern", toolbarMenu: "Pattern", toolbarKeep: 76,
   defaults: () => ({ ...copyDefaults(), path: [], count: 4, keepOrientation: false, reverse: false, skip: "" }),
   schema: [
-    ...copyFields("Copy"),
+    ...copyFields("Copy", { reapply: true }),
     { key: "path", label: "Path", kind: "refs", of: ["edge"], datums: ["curve"], sketch: true, hint: "A sketch curve (the curves joined to it come too), edges, or a curve. The original is at its start." },
     { key: "count", label: "Count", kind: "number", unit: "none", min: 1, step: 1, hint: "Copies spread evenly from one end of the path to the other, the original included." },
     { key: "keepOrientation", label: "Keep orientation", kind: "boolean", hint: "Do not turn the copies with the path." },
@@ -53,7 +53,7 @@ export default defineFeature<CurvePatternParams>({
       } else instances.push({ key, trsf: rotation(ctx, start.at, normalize(axis), Math.atan2(s, c), move) });
     }
     if (n === 1) ctx.warn("A count of one makes no copies.");
-    copyInstances(ctx, p, instances, "pattern");
+    return copyInstances(ctx, p, instances, "pattern");
   },
 });
 

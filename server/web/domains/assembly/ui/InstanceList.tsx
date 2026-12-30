@@ -115,6 +115,7 @@ export function InstanceList({ assembly }: { assembly: AssemblyEditor }) {
       { label: all((i) => !!i.hidden) ? "Show" : "Hide", run: () => assembly.setHidden(ids, !all((i) => !!i.hidden)), disabled: ro },
       { label: all((i) => !!i.suppressed) ? "Unsuppress" : "Suppress", run: () => assembly.setSuppressed(ids, !all((i) => !!i.suppressed)), disabled: ro },
       { label: one && one.source.kind !== "part" ? "Open its source" : "Edit the part", run: () => assembly.openSource(one!.id), disabled: !one },
+      { label: "Edit in context", run: () => assembly.editInContext(one!.id), disabled: ro || !one || one.source.kind !== "part" },
       { label: "Replace…", run: () => assembly.openInsert(one!.id), disabled: ro || !one || copy, rule: true },
       { label: "Move to origin", run: () => assembly.moveToOrigin(one!.id), disabled: ro || !one || !!s.instanceInfo[one.id]?.grounded },
       { label: "Move to origin and align", run: () => assembly.moveToOrigin(one!.id, true), disabled: ro || !one || !!s.instanceInfo[one.id]?.grounded },

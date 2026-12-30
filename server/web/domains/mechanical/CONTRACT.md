@@ -1687,7 +1687,14 @@ cut and one fuse per body. A seed that made a body has the body copied. A copy's
 `<pattern id>:<key>:<seed face name>`, the key naming the copy by its place: `i<n>.<m>` (n-th along the first
 direction, m-th along the second, the seed is `i1.1`; a circular pattern uses `i<n>.1`), `m` for a mirror.
 Exact for features whose effect does not depend on where they are; a copy of, say, a fillet keeps the seed's
-shape. **Sweep** and **Loft** name faces `<id>:start…`, `<id>:end…`, `<id>:side:<sketch entity>`.
+shape, unless **Rebuild each copy** (`reapply: true`, Onshape's "Apply per instance"; linear, circular, curve,
+fill and surface patterns) is on: then every seed feature is built again for each copy (`reapplyFeatures`, through
+`ctx.rerun` in `kernel/regen.ts`). The model is moved by the copy's transform inverted, the seed runs where it ran
+first, and what it changed is moved back, so an extrusion "up to next" stops at what is under that copy and a
+fillet rounds the edge that copy meets. A seed's pick is found again by where it lay (every sample point of the
+pick on a face, edge or vertex of the same kind; of several, the one closest in size), and a pick with nothing
+in that place stays the one picked. Copies are built one after the other, each on the model the one before left;
+one that fails is left out with a note naming it. At most 250 copies; Mirror does not rebuild. **Sweep** and **Loft** name faces `<id>:start…`, `<id>:end…`, `<id>:side:<sketch entity>`.
 
 **Units** (`document/units.ts`; `studio.getState().units`; the control at the right of the status bar). The
 studio item's `units`, `angleUnits` and `precision` say how the document is read and written, for everybody
@@ -2483,16 +2490,16 @@ that means it answers with `// hook-order-ok: <why>` on the line of the call. Ru
   count and step are changed by the assistant (`edit_pattern`), not on screen. Sketch text is set in one font.
 - **Regions** come from the curves as drawn: a region id may change when the curves around it are redrawn, and a
   feature that listed it then says its regions are gone.
-- **Solid features.** Not done: offset face; a draft given by parting-line edges; a pattern whose instances are
-  each rebuilt (see **Patterns**); a shell with more than one group of faces of another thickness (one
+- **Solid features.** Not done: offset face; a draft given by parting-line edges; a shell with more than one group of faces of another thickness (one
   `otherThickness` per shell, flat faces, walls inside only). **Fillet:** a rounding does not overflow onto a
   neighbouring edge it is too big for, and the curvature (G2) cross section is exact only against flat faces.
   **Sweep:** twist and the scale at the end are not combined with Lock direction or Follow guide. Move
   face's offset and Replace face take flat and cylindrical faces only; Trim curve works on a curve of one edge and
   extends it straight; Isocline samples each face on a 48 × 48 grid of its parameters. "Up to face" on a curved face stops at that face's body. Revolve's axis is a loose line of its
   sketch, the sketch's X or Y, or anything picked: an edge, a line of any sketch, a reference axis.
-- **Patterns** copy what a feature did, moved; a copy of a feature whose shape depends on where it is (a fillet
-  meeting other geometry) keeps the seed's shape.
+- **Patterns** copy what a feature did, moved, unless Rebuild each copy is on (then each copy is built again,
+  one after the other: slow for hundreds of copies, at most 250). A mirror always copies. A rebuilt copy
+  carries thread data as a copied one does; other family data a seed writes (sheet metal's walls) is not carried.
 - **Feature list.** Of Onshape's "Features and Parts Lists" page, not done because Junction has no such thing:
   release marks, `:partnumber` and `:revision`. A folder cannot be
   empty (the last thing moved out removes it). Paste sketch makes a new sketch; it does not paste into the open
