@@ -102,11 +102,15 @@ The chart sets these for you; anything else goes in `core.extraEnv` / `core.extr
 | `KC_EM_JOBS`, `KC_EM_THREADS`, `KC_EM_TIMEOUT_S`, `KC_EM_PYTHON` | `core.config.em*` | openEMS simulation limits |
 | `KC_NODE`, `KC_PYODIDE_DIR`, `KICAD_CLI`, `KICAD_IMPORT_CLI`, `KC_PDFTOPPM` | image defaults | helper programs inside the image |
 | `KC_EXTRA_CA_FILE`, `SSL_CERT_FILE` | `core.extraEnv` + `extraVolumes` | extra CA roots for outbound TLS (an inspecting proxy) |
-| `ENGINE_SIGNING_KEY` | `core.extraEnv` (from a Secret) | signs the desktop engine bundle (`engine_bundle.rs`) |
+| `ENGINE_SIGNING_KEY` | `core.extraEnv` (from a Secret) | signs the desktop engine bundle (`engine_bundle.rs`) and the desktop app's updates (`downloads.rs`) |
+| `DESKTOP_UPDATES_PAUSED` | `core.extraEnv` | any value but empty or `0` pauses the desktop app's automatic updates (`downloads.rs`): a new version is still announced, with the download page, and copies that have it ready hold it back until this is removed |
 | `KC_BILLING`, `KC_STRIPE_*` | not used for Enterprise | hosted-site billing |
 | `KC_DEV_LOGIN` | never set in production | development-only login |
 | Part vendors and 3D models: `MOUSER_API_KEY`, `DIGIKEY_*`, `FARNELL_API_KEY`, `MCMASTER_*`, `TRACEPARTS_*`, `MODELS3D_*`; AI: `GEMINI_API_KEY`, `MODELGEN_AI_*` | `core.extraEnvFrom` | optional integrations (`server/README.md`) |
 | `RUST_LOG` | `core.config.logLevel` | log filter |
+
+Cloudflare, or whatever else stands in front of the server, must never put a bot check in front of `/api/desktop/*`: the
+desktop app asks there for updates, and no browser is there to answer the check.
 
 **junction-enterprise** (`src/main.rs`, `src/licence.rs` in that repository):
 

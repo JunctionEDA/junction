@@ -6,16 +6,26 @@ version it is based on.
 
 ## 2.4.5 (unreleased)
 
+Junction updates itself from this version on. 2.4.4 and older only say that a
+new version is out, so install this one by hand once more.
+
 ### Desktop
-- Automatic updates: when a newer release is out, Junction downloads it in the
-  background, checks it (a signature from junctioneda.com over the file's size
-  and SHA-256, checked against a key built into the app) and installs it when
-  you quit. **Restart Now** installs it straight away and opens Junction again.
-  macOS replaces Junction.app, Windows runs the installer silently (after the
-  administrator prompt), Linux replaces the tarball's `usr` folder. Turn it off
-  in Preferences > Packages and Updates. Installs that cannot replace
-  themselves (run from the disk image, a folder this account cannot change,
-  a self-built copy) keep the "new version" notice.
+- Automatic updates: when a newer release is out, Junction downloads it while
+  you work and installs it when you quit. A bar in the project manager says when
+  it is ready; **Restart Now** installs it straight away and opens Junction
+  again. **Help > Check for Updates...** looks right away.
+- A release is only used after it passes a check (a signature from
+  junctioneda.com over the file's size and SHA-256, checked against a key built
+  into the app) and has started once on your computer. If the install fails you
+  keep the version you have, the bar says why, and it tries again when you quit.
+- macOS replaces Junction.app and Linux the tarball's `usr` folder. Windows asks
+  for permission, then shows the installer's progress. An update waits while
+  another Junction window, a standalone editor or `kicad-cli` is running.
+- Files you added inside Junction's own folder are not kept by an update. Keep
+  your own libraries, models and plugins in your documents folder.
+- Turn it off in Preferences > Packages and Updates. Copies that cannot replace
+  themselves (run from the disk image, in a folder your account cannot change,
+  or built by yourself) say that a release is out and link to the download.
 
 ## 2.4.4 (2026-12-20)
 

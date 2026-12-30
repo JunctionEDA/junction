@@ -13,7 +13,7 @@ Open [junctioneda.com](https://junctioneda.com) in a current Chrome, Edge, Firef
 
 ## The desktop app
 
-The desktop app is KiCad 10 with Junction's collaboration built in. Download it from [junctioneda.com/download](https://junctioneda.com/download) for macOS, Windows or Linux.
+The desktop app is KiCad 10 with Junction's collaboration built in. Download it from [junctioneda.com/download](https://junctioneda.com/download) for macOS, Windows or Linux. From then on it [keeps itself up to date](/docs/reference/desktop-updates).
 
 - **Sign in** from the project manager; the app opens your browser once to confirm.
 - The **Online Projects** pane on the right of the project manager lists your projects, shared projects and Trash. Open one and it is downloaded to a local folder and stays linked.
