@@ -114,7 +114,7 @@ pub struct Family {
 }
 
 /// The headings of the catalogue, in order.
-pub const GROUPS: &[&str] = &["Fasteners", "Bearings", "Linear motion", "Power transmission", "Motors and actuators", "Extrusions and framing", "Electronics", "Hardware"];
+pub const GROUPS: &[&str] = &["Fasteners", "Bearings", "Linear motion", "Power transmission", "Motors and actuators", "Extrusions and framing", "Electronics", "Hardware", "Pneumatics and plumbing", "3D printers and CNC"];
 
 pub fn families() -> impl Iterator<Item = &'static Family> {
     // In this order a search lists what it is equally sure of, and the picker its families.
