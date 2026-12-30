@@ -24,7 +24,45 @@ import { transformEntities } from "../sketch/transform";
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-export const EXTRA_SHAPES = "{ type: \"center_rectangle\", cx, cy, width, height }, { type: \"rounded_rectangle\", x1, y1, x2, y2, radius }, { type: \"slot\", x1, y1, x2, y2, width } (the two end centres), { type: \"arc\", cx, cy, r, start, end } (degrees, counter-clockwise), { type: \"polyline\", points: [[x, y], ...], closed? } (an open path unless closed), { type: \"point\", x, y } (a hole position), { type: \"dxf\" | \"svg\", content, unit?, scale?, anchor?, x?, y? } (a drawing file's text as lines, arcs, circles and curves; unit mm, cm, m, in or px, the file's own when omitted; anchor \"corner\" or \"center\" puts that of the drawing on x, y), { type: \"arc\", through: [[x, y], [x, y], [x, y]] } (start, a point on it, end), { type: \"arc_slot\", cx, cy, r, start, end, width }, { type: \"conic\", x1, y1, ax, ay, x2, y2, rho? } (ax, ay: where the end tangents meet), { type: \"image\", x, y, width? | height?, content: <a PNG as base64 or a data: URL> } (a picture in the sketch, lower-left corner at x, y, a size left out follows it: what lithophane and halftone read)";
+/** The page of cad_reference topic "sketch-shapes": every shape, one to a line. */
+export const SKETCH_SHAPES_PAGE = `# Sketch shapes
+
+What shapes: [...] takes in a sketch edit (cad_edit_features op "add" or "set" on a sketch) and in the "add" sketch
+tool. Millimetres in the sketch plane, degrees counter-clockwise from x. Numbers only: a size that follows a
+variable is a dimension (constraints). Any shape takes construction: true (drawn, encloses nothing).
+
+Lines and rectangles
+- { type: "line", x1, y1, x2, y2 }
+- { type: "polyline", points: [[x, y], ...], closed? }: an open path unless closed.
+- { type: "polygon", points: [[x, y], ...] }: closed.
+- { type: "rectangle", x1, y1, x2, y2 }: two opposite corners.
+- { type: "center_rectangle", cx, cy, width, height }
+- { type: "rounded_rectangle", x1, y1, x2, y2, radius }
+- { type: "regular_polygon", cx, cy, r, sides, circumscribed? }: r to the corners, or to the sides when circumscribed.
+
+Circles and arcs
+- { type: "circle", cx, cy, r }
+- { type: "arc", cx, cy, r, start, end }: from angle start to end.
+- { type: "arc", through: [[x, y], [x, y], [x, y]] }: start, a point on it, end.
+- { type: "ellipse", cx, cy, rx, ry, angle? }
+
+Slots
+- { type: "slot", x1, y1, x2, y2, width }: the centres of its two ends.
+- { type: "arc_slot", cx, cy, r, start, end, width }: along an arc of radius r.
+
+Curves
+- { type: "spline", points, closed? }: through the points. { type: "bezier", points }: control points.
+- { type: "conic", x1, y1, ax, ay, x2, y2, rho? }: ax, ay is where the end tangents meet; rho 0 to 1, 0.5 a parabola.
+
+Points, text, files, pictures
+- { type: "point", x, y }: a hole position.
+- { type: "text", x, y, height, text, bold?, italic? }: x, y the start of the baseline, height a capital's.
+- { type: "dxf" | "svg", content, unit?, scale?, anchor?, x?, y? }: a drawing file's text as lines, arcs, circles and
+  curves; unit mm, cm, m, in or px, the file's own when left out; anchor "corner" or "center" puts that of the
+  drawing on x, y.
+- { type: "image", x, y, width? | height?, content }: content a PNG as base64 or a data: URL; its lower-left corner at
+  x, y; a size left out follows the picture. What lithophane and halftone read.
+`;
 export const SHAPE_TYPES = ["rectangle", "center_rectangle", "rounded_rectangle", "circle", "slot", "polygon", "polyline", "regular_polygon", "line", "arc", "ellipse", "spline", "bezier", "text", "point", "dxf", "svg", "arc_slot", "conic", "image"];
 
 /** The constraint types the sketcher knows (CONTRACT.md); a dimension has a value. */
@@ -337,7 +375,7 @@ Names come from cad_find_geometry. ids names the new entities (else u1, u2 … a
 Until the first rebuild a followed entity is stored as a point at 0,0; constraints may name its id at once.
 
 Changing what is drawn:
-- { tool: "add", shapes: [...] }: more shapes without replacing the sketch (shapes as in topic "sketch").
+- { tool: "add", shapes: [...] }: more shapes without replacing the sketch (topic "sketch-shapes").
 - { tool: "delete", ids } (entities or constraints); { tool: "construction", ids, value?: false }.
 - { tool: "fillet", corner: <point>, radius }, { tool: "chamfer", corner, distance, distance2? }: a corner where
   two lines meet. Each keeps its dimensions, so it can be resized (constraints: [{ id, value }]).

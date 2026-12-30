@@ -26,7 +26,7 @@ import type { SketchSolver } from "../sketch/solver/solve";
 import { NAMES_NOTE, UNITS_NOTE, fieldDoc, similarTypes, typeDoc } from "./catalog";
 import { planConfigure } from "./configure";
 import { PickError, pickGeometry, type GeoKind } from "./select";
-import { EXTRA_SHAPES, SHAPE_TYPES, defineShapes, extraShape, settleDefine, sketchReport, sketchTools, userConstraints, type ShapeIds, type SketchReport } from "./sketch";
+import { SHAPE_TYPES, defineShapes, extraShape, settleDefine, sketchReport, sketchTools, userConstraints, type ShapeIds, type SketchReport } from "./sketch";
 
 type Defs = readonly FeatureDefinition[];
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -987,4 +987,3 @@ export async function undoDocuments(undo: UndoDocuments | undefined, io: { trash
 }
 
 export { materialOf };
-export { EXTRA_SHAPES };

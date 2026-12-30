@@ -3,7 +3,7 @@
 // cad_reference tool and the MCP resources (junction://cad/guide, …) both answer from here, so there is one text.
 //
 // Another domain adds its own pages with `addReference` (the assembly domain's are mates and assemblies).
-import { CONSTRAINT_TYPES, EXTRA_SHAPES, SKETCH_TOOLS_PAGE } from "./sketch";
+import { CONSTRAINT_TYPES, SKETCH_SHAPES_PAGE, SKETCH_TOOLS_PAGE } from "./sketch";
 import { PICK_HELP } from "./select";
 import { STARTER_MATERIALS } from "../document/mass-materials";
 
@@ -70,10 +70,10 @@ In cad_edit_features a sketch is added or changed with these keys beside op/type
 - plane: "top" | "front" | "right", a face ({ kind: "face", body, name } or a pick), or a plane feature's name.
 - shapes: the geometry, replacing what the sketch held. Coordinates are millimetres in the plane.
   { type: "rectangle", x1, y1, x2, y2 }, { type: "circle", cx, cy, r }, { type: "polygon", points: [[x, y], ...] } (closed),
-  { type: "line", x1, y1, x2, y2 }, { type: "ellipse", cx, cy, rx, ry, angle? },
-  { type: "regular_polygon", cx, cy, r, sides, circumscribed? }, { type: "spline", points, closed? },
-  { type: "bezier", points }, { type: "text", x, y, height, text, bold?, italic? },
-  ${EXTRA_SHAPES}.
+  { type: "polyline", points, closed? }, { type: "line", x1, y1, x2, y2 }, { type: "slot", x1, y1, x2, y2, width } (its end
+  centres), { type: "arc", cx, cy, r, start, end } (degrees, counter-clockwise), { type: "point", x, y } (a hole position).
+  Every other shape (rounded and centre rectangles, regular polygons, ellipses, splines, conics, arc slots, text, DXF
+  and SVG text, pictures): topic "sketch-shapes".
   Any shape takes construction: true (drawn, encloses nothing).
 - define: true adds the constraints and dimensions that hold the shapes as drawn (sides square to the axes, sizes
   and positions as dimensions, the rest pinned), so the sketch is fully defined.
@@ -285,6 +285,7 @@ put there is the middle of the part's outline, unless by says another point.
 const PAGES = new Map<string, { title: string; text: () => string }>([
   ["guide", { title: "How to model in Junction", text: () => GUIDE }],
   ["sketch", { title: "Sketch shapes, entities and constraints", text: () => SKETCH }],
+  ["sketch-shapes", { title: "Every sketch shape and what it takes", text: () => SKETCH_SHAPES_PAGE }],
   ["sketch-tools", { title: "Sketch tools: project, pattern, fillet, offset, more dimensions", text: () => SKETCH_TOOLS_PAGE }],
   ["references", { title: "Naming and picking faces, edges and vertices", text: () => REFERENCES }],
   ["variables", { title: "Variables, expressions, parts and materials", text: () => VARIABLES }],
