@@ -13,13 +13,17 @@ is committed and synced, geometry names. This file covers what the assembly adds
 document/format.ts     the .jasm format: instances, mates                                   (shared)
 document/edits.ts      every edit as item changes; folders, explicit connectors, named positions
 document/extras.ts     relations, rigid groups, instance patterns, saved exploded views, the order of the list
+document/motion.ts     motion studies: tracks of keys through time ("Motion studies" below)
 core/mate.ts           the mate contract        core/tool.ts   the toolbar contract         (shared)
 core/transform.ts      3 × 4 placement matrices                                             (shared)
+core/track.ts          the motion track contract: what one kind of track is, and the frame a moment is written into
 mates/                 ONE FILE PER MATE TYPE   (_residuals.ts: what they are made of)
+tracks/                ONE FILE PER MOTION TRACK KIND
 tools/                 ONE FILE PER TOOLBAR TOOL
 solver/                math.ts (poses), frames.ts (connector frames), linear.ts, solver.ts, types.ts
 connectors/infer.ts    implicit mate connectors from a part's tessellation
 model/problem.ts       document + geometry → the solver's input → what to tell a person about each mate
+model/motion.ts        playing a motion study: a moment's frame, and where the mates put the parts in it
 model/relations.ts     ONE ENTRY PER RELATION (gear, rack and pinion, screw, linear)
 model/flexible.ts      flexible sub-assemblies opened into the parent's problem; Dissolve; Move to new sub-assembly
 model/snap.ts          snap on insert and click-to-place, as numbers        model/mirror.ts   assembly mirror
@@ -60,6 +64,7 @@ the tree and every new tool, driven in Chromium as a person would),
 `assembly-model.test.js` (connectors from the real kernel, edits, an assembly following a rebuilt part, and the
 assistant's edits on real geometry: Parallel, a ball-mated part turned, Width, relations, groups, patterns, Replicate,
 positions, folders, Replace, exploded views, conflicts and limits as they are worded, a circular sub-assembly),
+`assembly-motion.test.js` (motion studies: the item, the track kinds, the player),
 `assembly-doc.test.js` (the format), `cad-analysis.test.js` (interference, also inside sub-assemblies, and the bill of
 materials with what is inside them),
 `scripts/cad-suppliers-ui.mjs` (the Suppliers tab and the server's providers, against stand-ins),
@@ -254,6 +259,27 @@ seed's own space) whose copies are ordinary instances carrying `pattern`, `seed`
 and rigid groups become welds the solver makes for itself (never mates a person sees), relations become
 `SolverRelation`s. A relation ties the CHANGE of two values from where the bodies stand when a solve begins, so
 angles may go round any number of times; a value typed far away is reached in steps (`solveProblem`).
+
+## Motion studies
+
+A `motion` item (`document/motion.ts`) is a study kept under a name: `duration` in seconds, `repeat` ("loop", "back"
+or absent) and `tracks`, a map by id. A track is `{ kind, order, keys, …what it moves }`; `keys` is a map by id of
+`{ t, value, ease? }`, `ease` saying how the value gets there from the key before (steady when absent). Maps, so two
+people who add keys to one track both keep theirs. What a track moves is named by keys every kind shares (`mate` +
+`key`, `explode`, `instances`), so a delete, Dissolve and Move to sub-assembly follow the ids without knowing the
+kinds (`followInMotions`). A study moves nothing in the document.
+
+One KIND of track is one file under `tracks/` with a default export (`core/track.ts` `TrackDefinition`): what it can
+offer to move, how a value reads and is typed, `blend` between two values, and `at`, which writes the value into the
+FRAME, what the assembly is to look like at that moment: mate values held, an exploded view and how far it is
+apart, instances displaced and faded for show, the camera. The timeline, the player, the film and the assistant's
+edits know only this contract.
+
+`model/motion.ts` plays one: `frameAt` is the tracks at a moment, `MotionRun` the parts. Where the parts are depends
+on how they got there (a gear twice round, a linkage that closes two ways), so a run goes through the study from its
+start in steps of at most 10° or a tenth of the assembly's size, and a moment is solved from the step before it: the
+same however it is reached, in the editor and in the assistant's host. A value the other mates stop goes as far as it
+can, says what is in its way (`stopped`), stays there while the others go on, and moves again when it may.
 
 ## The document
 

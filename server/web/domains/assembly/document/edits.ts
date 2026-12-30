@@ -16,6 +16,10 @@
 import { addedChange, byOrder, modifiedChange, newId, orderBetween, removedChange, stableJson, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
 import type { GeomRef } from "../../mechanical/api";
 import { IDENTITY, instancesOf, isInstance, isMate, matesOf, type InstanceItem, type InstanceSource, type MateConnector, type MateItem, type Transform } from "./format";
+import { forgetInMotions } from "./motion";
+import { freeName, numberedName } from "./names";
+
+export { freeName, numberedName };
 
 export interface GroupItem extends Item { type: "group"; name: string; order: string; collapsed?: boolean }
 export interface ConnectorItem extends Item {
@@ -37,18 +41,6 @@ export const connectorsOf = (doc: ItemDoc): ConnectorItem[] => ofType(doc, isCon
 export const positionsOf = (doc: ItemDoc): PositionItem[] => ofType(doc, isPosition);
 
 const lastOrder = (items: { order?: string }[]): string | null => (items.length ? items[items.length - 1].order || null : null);
-
-/** "Lid 2": the first free name with that stem among `taken`.  A stem that is free is used as it is. */
-export function freeName(taken: Iterable<string>, stem: string): string {
-  const set = new Set(taken);
-  if (!set.has(stem)) return stem;
-  for (let n = 2; ; n++) if (!set.has(`${stem} ${n}`)) return `${stem} ${n}`;
-}
-/** "Revolute 3": numbered from 1, as features are. */
-export function numberedName(taken: Iterable<string>, stem: string): string {
-  const set = new Set(taken);
-  for (let n = 1; ; n++) if (!set.has(`${stem} ${n}`)) return `${stem} ${n}`;
-}
 
 function modify<T extends Item>(doc: ItemDoc, id: string, patch: (item: T) => T): ItemChange[] {
   const before = doc.items.get(id) as T | undefined;
@@ -202,7 +194,7 @@ export function deleteItems(doc: ItemDoc, ids: readonly string[]): ItemChange[] 
     if (!i || done.has(id)) continue;
     if (isGroup(i)) { out.push(...ungroup(doc, id)); done.add(id); }
     else if (isConnector(i)) { for (const m of matesOf(doc)) if (m.a.connector === id || m.b.connector === id) remove(m); remove(i); }
-    else if (isMate(i) || isPosition(i) || i.type === "relation" || i.type === "pattern" || i.type === "explode" || i.type === "rigid" || i.type === "display" || i.type === "view") remove(i);
+    else if (isMate(i) || isPosition(i) || i.type === "relation" || i.type === "pattern" || i.type === "explode" || i.type === "rigid" || i.type === "display" || i.type === "view" || i.type === "motion") remove(i);
   }
   for (const i of doc.items.values()) {
     if (done.has(i.id)) continue;
@@ -219,6 +211,7 @@ export function deleteItems(doc: ItemDoc, ids: readonly string[]): ItemChange[] 
       else { const c = modifiedChange(i, { ...i, instances }); if (c) out.push(c); }
     }
   }
+  out.push(...forgetInMotions(doc, done));
   return out;
 }
 
