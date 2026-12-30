@@ -812,7 +812,7 @@ export function leaveDoc() {
   stopPresenceKeepalive();
   E.joinedDocId = null; E.lastSeq = 0; E.resyncAt = 0; E.lastPresenceMm = null; E.applyFailed = false;
   clearInterval(E.renderTimer); E.renderTimer = 0;
-  E.items = []; E.sheets = []; E.selected = null; E.drag = null; E.boxSel = null; E.measure = null; E.selection = new Set(); E.highlightIds = null; E.peerState = {}; E.comments = []; E.followPeer = null; E.followCursor = false; E.followPresentation = false; E.presenting = false; E.layers = {};
+  E.items = []; E.sheets = []; E.selected = null; E.drag = null; E.boxSel = null; E.measure = null; E.selection = new Set(); E.highlightIds = null; E.peerState = {}; E.comments = []; E.projectComments = []; E.followPeer = null; E.followCursor = false; E.followPresentation = false; E.presenting = false; E.layers = {};
   cancelRemoteFlush(); remote.nextAt = 0;
   engineStop();
   // the view's turn (View > Rotate View) is about a point of this document: the next one opens unturned
@@ -823,7 +823,7 @@ export function leaveDoc() {
   peersG.replaceChildren(); clearPeerCursors(); selG.replaceChildren(); dragG.replaceChildren(); cmtG.replaceChildren();
   closeThread(); leaveCursorChat();
   store.slice("document", { layers: [], hiddenLayers: [], copperLayers: [], items: [], sheets: [], hasDoc: false, notice: null });
-  store.set({ comments: [], otherComments: [], openThread: null, peers: { list: [], follow: null } });
+  store.set({ comments: [], otherComments: [], projectComments: [], openThread: null, peers: { list: [], follow: null } });
   renderProps();
 }
 

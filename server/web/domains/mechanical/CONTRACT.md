@@ -1292,6 +1292,13 @@ is gone. A name over 300 characters falls back to the feature that made the body
 (`/api/projects/{id}/comments`) includes these threads; the electronics editor's Comments pane lists them under
 their document but cannot jump to the geometry.
 
+A thread can also be pinned to nothing. One about the project as a whole is on no document (`docId` null, `projectId`
+set), is posted to `/api/projects/{id}/comments`, and is kept beside the document's own (`CommentsState.project`);
+one about the part studio as a whole has the anchor `{ kind: "document" }` and is only in the document's list when it
+is asked for (`?all=true`). Neither has a pin: its card opens in the corner of the viewport. News of both comes as
+`project_comment`, to every open document of the project, never as `comment`: a released desktop app draws a pin at
+`x`, `y` for every thread that reaches it that way.
+
 Not done: a thread on a sketch entity or on an assembly instance; mentions; a pin hidden behind the model is
 still drawn; the presence of a person on a schematic or board tab is their tab only, not their pointer.
 

@@ -154,9 +154,9 @@ The server brokers GitHub OAuth so no client secret ships in KiCad.
 | PATCH/DELETE | `/api/projects/{id}/branches/{bid}` | rename · delete a branch |
 | POST | `/api/projects/{branchId}/merge` | merge `{direction: into_main\|from_main, mode, prefer, dryRun}` |
 | POST/GET | `/api/projects/{id}/checkpoints` | the older names for saving and listing versions (older desktop builds) |
-| GET/POST | `/api/docs/{id}/comments` | a document's comments · add one `{x, y, body, parentId?, anchor?}`; `anchor` is `{kind: item\|net, id, label, item?}` (roots only) |
+| GET/POST | `/api/docs/{id}/comments` | the comments pinned on a document, with `?all=true` also those about the document as a whole · add one `{x, y, body, parentId?, anchor?}`; `anchor` is `{kind: item\|net, id, label, item?}`, or `{kind: document}` for the document as a whole (roots only) |
 | PATCH/DELETE | `/api/comments/{id}` | `{resolved}`, `{body}` (the author), `{anchor, x, y}` or `{unpin: true}` to move a thread · delete (the author or the owner) |
-| GET | `/api/projects/{id}/comments` | every thread of the project with its document: `{comments, docs}` |
+| GET/POST | `/api/projects/{id}/comments` | every thread of the project with its document: `{comments, docs}`; one about the project as a whole has `docId` null and `projectId` · add one about the project as a whole `{body, task?}`, or reply to any thread of it `{body, parentId}` |
 | GET | `/api/projects/{id}/github/commits?path=` | the commits of the linked repository that touched a project file |
 | GET | `/api/projects/{id}/github/file?path=&sha=` | that file at a commit |
 | POST | `/api/docs/{id}/snapshots?seq=N` | upload a snapshot |
@@ -546,7 +546,7 @@ How it is built:
 | `run_python` | a Python script on the design with `kicad_harness`: the cheap way to do anything beyond a couple of edits (see above) |
 | `apply_changes` | every structured edit: symbols, wires, labels, fields, moves, `update_from_schematic`, `auto_place`, `set_rules`, `autoroute`, raw items |
 | `undo_changes`, `redo_changes`, `list_changes` | the record of what was changed through MCP |
-| `list_comments`, `add_comment`, `resolve_comment` | review comments pinned on the design |
+| `list_comments`, `add_comment`, `resolve_comment` | comments on the project as a whole, on a document, or pinned on the design |
 | `list_checkpoints`, `create_checkpoint` | named versions |
 | `get_geometry` | every part with its pins' positions and nets, and the wires or outline: what scripts plan from |
 | `get_design_guide` | the drawing, layout, routing and review standards and the Python API, for the model to read |

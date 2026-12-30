@@ -64,6 +64,7 @@ import { preloadHinter } from "../fab/freetype";
 import { renderPicture, svgTextToPaths, textPaths, turnSvg, type Emphasis } from "./picture";
 import { PCB_BG as PCB_PICTURE_BG } from "../canvas/colors";
 import { findPerson, highlight, people, resolveTargets, settle, traceNet } from "./teammate";
+import { unpackPoint3 } from "../../mechanical/api";
 import { topLevelSheetsOf } from "../editor/bootpick";
 import { sheetFiles } from "../ai/hierarchy";
 import { DocSession, editProjectFile, readRulesDocument, readTextDocument, writeRulesDocument, writeTextDocument, type Conn, type DocEntry, type UndoRecord } from "./session";
@@ -1753,27 +1754,66 @@ async function getSelection(req: Request): Promise<Reply> {
 
 // ---------------------------------------------------------------- comments, checkpoints, projects
 
+/** The document a comment is on: a sheet or the board, or any other document of the project (a part studio, an assembly). */
+function commentDocument(p: Project, name: unknown): DocEntry {
+  try { return findDocument(p, name); } catch (e) {
+    const q = String(name).trim().toLowerCase(); const stem = (s: string) => s.replace(/\.[^./]+$/, ""); const others = p.docs.filter((d) => !drawable(d));
+    const hit = others.find((d) => d.path.toLowerCase() === q || d.docId === q) || (() => { const m = others.filter((d) => [baseName(d.path).toLowerCase(), stem(baseName(d.path).toLowerCase())].includes(q)); return m.length === 1 ? m[0] : undefined; })();
+    if (hit) return hit;
+    throw new ToolError(`There is no document "${name}" in ${p.name}. Leave document out for the project as a whole, or name one of: ${p.docs.map((d) => d.path).join(", ") || "(none)"}.`);
+  }
+}
+const given = (v: unknown): boolean => v !== undefined && v !== null && !(typeof v === "string" && !v.trim());
+
 async function listComments(req: Request): Promise<Reply> {
-  const p = needProject(req); const entry = findDocument(p, req.args.document); const IU = entry.docType === "kicad_sch" ? 1e4 : 1e6;
-  const all: any[] = (await api(`/api/docs/${entry.docId}/comments`)).comments || [];
+  const p = needProject(req); const entry = given(req.args.document) ? commentDocument(p, req.args.document) : null;
+  const all: any[] = (await api(entry ? `/api/docs/${entry.docId}/comments?all=true` : `/api/projects/${p.projectId}/comments`)).comments || [];
   const row = (c: any) => ({ id: c.id, author: c.authorLogin, text: c.body, at: c.createdAt });
   const taskOf = (c: any) => (c.task ? { task: { state: c.task.state, assignee: c.task.assignee || null, due: c.task.due || null } } : {});
   const wantTask = (c: any) => (!req.args.tasks || (c.task && (req.args.include_resolved || c.task.state !== "done"))) && (!req.args.assignee || (c.task && String(c.task.assignee || "").toLowerCase() === String(req.args.assignee).replace(/^@/, "").toLowerCase()));
   // what the thread is pinned to: a component (or other item) or a net; absent for a thread pinned to a place
   const pinned = (c: any) => (c.anchor ? (c.anchor.kind === "net" ? { net: c.anchor.label || c.anchor.id } : { on: c.anchor.label || "item" }) : {});
-  const threads = all.filter((c) => !c.parentId).filter((c) => req.args.include_resolved || !c.resolved || (req.args.tasks && c.task)).filter(wantTask)
-    .map((c) => Object.assign(row(c), pinned(c), taskOf(c), { x: r3(c.x / IU), y: r3(c.y / IU), resolved: !!c.resolved, replies: all.filter((r) => r.parentId === c.id).map(row) }));
-  return { result: { document: entry.path, count: threads.length, comments: threads } };
+  // where it is: about all of the project or of its document, or a place on a sheet or the board in millimetres (a point of a 3D model in its own)
+  const place = (c: any, d: DocEntry | null) => {
+    if (!d) return { about: "the whole project" };
+    if (c.anchor && c.anchor.kind === "document") return { about: "the whole document" };
+    if (!drawable(d)) { const at = unpackPoint3(c.x, c.y); return Object.assign(pinned(c), at ? { point: at.map(r3) } : {}); }
+    const IU = d.docType === "kicad_sch" ? 1e4 : 1e6; return Object.assign(pinned(c), { x: r3(c.x / IU), y: r3(c.y / IU) });
+  };
+  const threads = (list: any[], d: DocEntry | null) => list.filter((c) => !c.parentId).filter((c) => req.args.include_resolved || !c.resolved || (req.args.tasks && c.task)).filter(wantTask)
+    .map((c) => Object.assign(row(c), entry || !d ? {} : { document: d.path }, place(c, d), taskOf(c), { resolved: !!c.resolved, replies: all.filter((r) => r.parentId === c.id).map(row) }));
+  if (entry) { const on = threads(all, entry); return { result: { document: entry.path, count: on.length, comments: on } }; }
+  // the project's own first, then document by document
+  const whole = threads(all.filter((c) => c.projectId), null); const on = p.docs.flatMap((d) => threads(all.filter((c) => c.docId === d.docId), d));
+  return { result: { project: p.name, count: whole.length + on.length, about_the_project: whole.length, comments: [...whole, ...on] } };
 }
 
 async function addComment(req: Request): Promise<Reply> {
   const p = needProject(req); const a = req.args || {};
   if (!req.canWrite) throw new ToolError("This connection was allowed to read only.");
   if (typeof a.text !== "string" || !a.text.trim()) throw new ToolError("text is required.");
-  if (a.reply_to !== undefined) {
-    const c = await post(`/api/docs/${findDocument(p, a.document).docId}/comments`, { body: a.text, parentId: Number(a.reply_to) });
-    return { result: { id: c.id, reply_to: c.parentId, document: findDocument(p, a.document).path } };
+  const entry = given(a.document) ? commentDocument(p, a.document) : null;
+  if (given(a.reply_to)) {
+    // a reply goes where its thread is, so the thread is enough; a document that is named has to be the thread's
+    const c = await post(entry ? `/api/docs/${entry.docId}/comments` : `/api/projects/${p.projectId}/comments`, { body: a.text, parentId: Number(a.reply_to) }).catch((e) => {
+      if (entry && /parentId must be/.test(String(e && e.message))) throw new ToolError(`Comment ${a.reply_to} does not start a thread on ${entry.path}. Leave document out: a reply goes where its thread is (list_comments without a document gives every thread).`);
+      throw e;
+    });
+    const on = p.docs.find((d) => d.docId === c.docId);
+    return { result: { id: c.id, reply_to: c.parentId, document: on ? on.path : undefined, about: c.projectId ? "the whole project" : undefined } };
   }
+  const task = a.task && typeof a.task === "object" ? { assignee: a.task.assignee ?? undefined, state: a.task.state ?? undefined, due: a.task.due ?? undefined } : a.assignee !== undefined ? { assignee: String(a.assignee) } : undefined;
+  const placed = ["ref", "net", "x", "y"].filter((k) => given(a[k]));
+  if (!entry) {
+    if (placed.length) throw new ToolError(`${placed.join(", ")} ${placed.length > 1 ? "are" : "is"} on a document: name it in document (${p.docs.filter(drawable).map((d) => d.path).join(", ") || "this project has no schematic or board"}), or leave ${placed.length > 1 ? "them" : "it"} out for a comment about the whole project.`);
+    const c = await post(`/api/projects/${p.projectId}/comments`, { body: a.text, task });
+    return { result: { id: c.id, about: "the whole project", task: c.task || undefined, note: "Pinned to nothing. Everyone in the project sees it under Project in the Comments panel, whichever document they have open." } };
+  }
+  if (!placed.length) {
+    const c = await post(`/api/docs/${entry.docId}/comments`, { body: a.text, anchor: { kind: "document" }, task });
+    return { result: { id: c.id, document: entry.path, about: "the whole document", task: c.task || undefined, note: `No place was given, so the comment is about ${entry.path} as a whole and has no pin.${drawable(entry) ? " ref, net, or x and y pin one to a place." : ""}` } };
+  }
+  if (!drawable(entry)) throw new ToolError(`${placed.join(", ")} ${placed.length > 1 ? "are" : "is"} a place on a schematic or a board, and ${entry.path} is neither. Leave ${placed.length > 1 ? "them" : "it"} out to comment on it as a whole.`);
   return withDocument(req, a.document, async (sess, doc) => {
     let x = a.x, y = a.y; let anchor: { kind: "item" | "net"; id: string; label: string; item?: string } | undefined;
     const mid = (it: any) => { const b = it.bbox; return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [it.x || 0, it.y || 0]; };
@@ -1785,8 +1825,7 @@ async function addComment(req: Request): Promise<Reply> {
       if (typeof x !== "number" || typeof y !== "number") [x, y] = mid(on.item);
       anchor = { kind: "net", id: on.name, label: on.name, item: on.item.kind === "footprint" || on.item.kind === "symbol" ? undefined : on.item.id };
     }
-    if (typeof x !== "number" || typeof y !== "number" || !isFinite(x) || !isFinite(y)) throw new ToolError("Say what the comment is about: ref, net, or x and y in millimetres.");
-    const task = a.task && typeof a.task === "object" ? { assignee: a.task.assignee ?? undefined, state: a.task.state ?? undefined, due: a.task.due ?? undefined } : a.assignee !== undefined ? { assignee: String(a.assignee) } : undefined;
+    if (typeof x !== "number" || typeof y !== "number" || !isFinite(x) || !isFinite(y)) throw new ToolError("A place is x and y together, both numbers in millimetres. ref or net pin a comment to a component or a net, and with none of them it is about the whole document.");
     const c = await post(`/api/docs/${sess.entry.docId}/comments`, { body: a.text, x: Math.round(x * sess.IU), y: Math.round(y * sess.IU), anchor, task });
     return { result: { id: c.id, document: sess.entry.path, task: c.task || undefined, x: r3(x), y: r3(y), on: anchor && anchor.kind === "item" ? anchor.label : undefined, net: anchor && anchor.kind === "net" ? anchor.label : undefined } };
   });

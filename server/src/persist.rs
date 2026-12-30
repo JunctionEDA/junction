@@ -721,7 +721,9 @@ pub async fn add_invite(
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Comment {
     pub id: i64,
-    pub doc_id: Uuid,
+    /// The document the thread is on; None for a thread about the project as a whole, which has `project_id` instead.
+    pub doc_id: Option<Uuid>,
+    pub project_id: Option<Uuid>,
     pub parent_id: Option<i64>,
     pub author_id: i64,
     pub author_login: String,
@@ -730,7 +732,8 @@ pub struct Comment {
     pub body: String,
     pub resolved: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
-    /// What the thread is pinned to (root comments only): 'item' or 'net'.
+    /// What the thread is pinned to (root comments only): 'item' or 'net'; 'document' for one about the document as
+    /// a whole, which is pinned to nothing.
     pub anchor_kind: Option<String>,
     /// The item's uuid, or the net's name.
     pub anchor_id: Option<String>,
@@ -759,6 +762,8 @@ impl Comment {
         serde_json::json!({
             "id": self.id,
             "docId": self.doc_id,
+            // only a thread about the project as a whole names it: the others are their document's
+            "projectId": self.project_id,
             "parentId": self.parent_id,
             "authorId": self.author_id,
             "authorLogin": self.author_login,
@@ -784,26 +789,49 @@ impl Comment {
     }
 }
 
-const COMMENT_COLS: &str = "c.id, c.doc_id, c.parent_id, c.author_id, u.login AS author_login,
+const COMMENT_COLS: &str = "c.id, c.doc_id, c.project_id, c.parent_id, c.author_id, u.login AS author_login,
                             c.x_nm, c.y_nm, c.body, c.resolved, c.created_at,
                             c.anchor_kind, c.anchor_id, c.anchor_label, c.anchor_item, c.edited_at,
                             c.assignee_id, asg.login AS assignee_login, c.task_state, c.due_on";
 /// The assignee's login, joined beside the author's.
 const ASSIGNEE_JOIN: &str = "LEFT JOIN users asg ON asg.id = c.assignee_id";
 
-pub async fn list_comments(pool: &PgPool, doc_id: Uuid) -> DbResult<Vec<Comment>> {
+/// A document's comments, oldest first.  `whole`: also the threads about the document as a whole, which have no
+/// place on it and so are not for a client that would draw a pin for each.
+pub async fn list_comments(pool: &PgPool, doc_id: Uuid, whole: bool) -> DbResult<Vec<Comment>> {
     sqlx::query_as::<_, Comment>(&format!(
         "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}
-         WHERE c.doc_id = $1 ORDER BY c.id"
+         LEFT JOIN comments root ON root.id = c.parent_id
+         WHERE c.doc_id = $1 AND ($2 OR COALESCE(root.anchor_kind, c.anchor_kind) IS DISTINCT FROM 'document')
+         ORDER BY c.id"
     ))
     .bind(doc_id)
+    .bind(whole)
     .fetch_all(pool)
     .await
 }
 
+/// Whether a comment is about its whole document or the whole project, rather than pinned to a place: a root by its
+/// own anchor, a reply by its root's.
+pub async fn comment_is_unpinned(pool: &PgPool, c: &Comment) -> DbResult<bool> {
+    if c.doc_id.is_none() {
+        return Ok(true);
+    }
+    match c.parent_id {
+        None => Ok(c.anchor_kind.as_deref() == Some("document")),
+        Some(root) => sqlx::query_scalar("SELECT COALESCE((SELECT anchor_kind = 'document' FROM comments WHERE id = $1), FALSE)")
+            .bind(root)
+            .fetch_one(pool)
+            .await,
+    }
+}
+
+/// Add a comment: on a document (`doc_id`), or (None) on the project as a whole.
+#[allow(clippy::too_many_arguments)]
 pub async fn insert_comment(
     pool: &PgPool,
-    doc_id: Uuid,
+    project_id: Uuid,
+    doc_id: Option<Uuid>,
     parent_id: Option<i64>,
     author_id: i64,
     x_nm: i64,
@@ -814,8 +842,8 @@ pub async fn insert_comment(
     sqlx::query_as::<_, Comment>(&format!(
         "WITH ins AS (
             INSERT INTO comments (doc_id, parent_id, author_id, x_nm, y_nm, body,
-                                  anchor_kind, anchor_id, anchor_label, anchor_item)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *
+                                  anchor_kind, anchor_id, anchor_label, anchor_item, project_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *
          )
          SELECT {COMMENT_COLS} FROM ins c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}"
     ))
@@ -829,16 +857,19 @@ pub async fn insert_comment(
     .bind(anchor.map(|a| a.id.as_str()))
     .bind(anchor.map(|a| a.label.as_str()))
     .bind(anchor.and_then(|a| a.item.as_deref()))
+    .bind(if doc_id.is_none() { Some(project_id) } else { None })
     .fetch_one(pool)
     .await
 }
 
-/// Every comment of every document in a project, oldest first.
+/// Every comment of a project, oldest first: those about the project as a whole and those of every document.
 pub async fn list_project_comments(pool: &PgPool, project_id: Uuid) -> DbResult<Vec<Comment>> {
     sqlx::query_as::<_, Comment>(&format!(
         "SELECT {COMMENT_COLS} FROM comments c JOIN users u ON u.id = c.author_id {ASSIGNEE_JOIN}
-         JOIN documents d ON d.id = c.doc_id
-         WHERE d.project_id = $1 ORDER BY c.id"
+         WHERE c.id IN (SELECT id FROM comments WHERE project_id = $1
+                        UNION ALL
+                        SELECT on_doc.id FROM comments on_doc JOIN documents d ON d.id = on_doc.doc_id WHERE d.project_id = $1)
+         ORDER BY c.id"
     ))
     .bind(project_id)
     .fetch_all(pool)

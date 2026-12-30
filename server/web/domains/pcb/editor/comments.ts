@@ -8,6 +8,10 @@ import { askConfirm } from "../../../shared/components/msgbox";
 // stays at the place it was started and says so.  The threads live on the server (REST) and reach
 // every client over the document's socket; the canvas pins are SVG in the overlay, the open thread is
 // the #cmtPanel card, and the Comments pane (components/panes/Comments.tsx) lists them from the store.
+//
+// A thread can also be pinned to nothing: about the project as a whole (it is on no document, and the
+// same list shows whichever document is open), or about this document as a whole.  Neither has a pin,
+// and its card opens in the corner of the canvas, where the view is.
 import { state, store } from "./appstore";
 import { keyName } from "../../../shared/keys";
 import { NS } from "./dom";
@@ -19,9 +23,10 @@ import { applyView, cmtG, cmtPanel, docToView, mmH, mmW, mmX0, mmY0, pxPerMm, re
 import { closeMark } from "../../../shared/components/kicon-dom";
 import { focusScreenPoint } from "../dialogs/erc-rules";
 
-export interface Anchor { kind: "item" | "net"; id: string; label: string; item?: string | null }
+export interface Anchor { kind: "item" | "net" | "document"; id: string; label: string; item?: string | null }
 export interface CommentRow {
-  id: number; docId: string; parentId: number | null; authorId: number; authorLogin: string;
+  /** projectId only on a thread about the project as a whole, whose docId is null */
+  id: number; docId: string | null; projectId?: string | null; parentId: number | null; authorId: number; authorLogin: string;
   x: number; y: number; body: string; resolved: boolean; createdAt: string; editedAt?: string | null; anchor?: Anchor | null;
   /** a task (Altium's Tasks): who it is assigned to, its state and due date */
   task?: Task | null;
@@ -110,6 +115,12 @@ interface Me { id: number; login: string }
 interface Draft { xNm: number; yNm: number; anchor: Anchor | null; body: string }
 
 const comments = (): CommentRow[] => E.comments as CommentRow[];
+/** the threads about the project as a whole */
+const projectComments = (): CommentRow[] => E.projectComments as CommentRow[];
+/** Every comment whose thread can open here: the document's and the project's. */
+const openable = (): CommentRow[] => [...comments(), ...projectComments()];
+/** Whether a thread is pinned to nothing: about the project, or about its document as a whole. */
+const unpinned = (c: CommentRow): boolean => !!c.projectId || c.anchor?.kind === "document";
 const kdoc = (): KDoc | null => E.kdoc as KDoc | null;
 const IU = (): number => E.IU as number;
 const me = (): Me | null => (state as unknown as { me: Me | null }).me;
@@ -202,7 +213,7 @@ export function renderThreads(): void { store.set({ comments: comments().slice()
 
 export async function loadComments(): Promise<void> {
   const id = docId(); if (!id) return;
-  try { E.comments = ((await request(`/api/docs/${id}/comments`)) as { comments?: CommentRow[] }).comments || []; } catch { E.comments = []; }
+  try { E.comments = ((await request(`/api/docs/${id}/comments?all=true`)) as { comments?: CommentRow[] }).comments || []; } catch { E.comments = []; }
   if (docId() !== id) return;
   drawComments(); renderThreads();
   void loadProjectComments();
@@ -212,7 +223,7 @@ export async function loadComments(): Promise<void> {
 }
 
 let projectLoad = 0;
-/** The open threads on the project's other documents, for the Comments pane. */
+/** The threads about the project as a whole and those on its other documents, for the Comments pane. */
 export async function loadProjectComments(): Promise<void> {
   const p = project(); if (!p) return;
   const n = ++projectLoad;
@@ -220,22 +231,45 @@ export async function loadProjectComments(): Promise<void> {
     const j = (await request(`/api/projects/${p.projectId}/comments`)) as { comments: CommentRow[]; docs: { docId: string; path: string }[] };
     if (n !== projectLoad) return;
     const others = j.docs.filter((d) => d.docId !== docId()).map((d) => ({ docId: d.docId, path: d.path, comments: j.comments.filter((c) => c.docId === d.docId) })).filter((d) => d.comments.length);
-    store.set({ otherComments: others });
-  } catch { store.set({ otherComments: [] }); }
+    E.projectComments = j.comments.filter((c) => c.projectId);
+    store.set({ otherComments: others, projectComments: projectComments().slice() });
+  } catch { E.projectComments = []; store.set({ otherComments: [], projectComments: [] }); }
+}
+
+/** A list of comments after one of them was added, changed or deleted (a deleted thread takes its replies with it). */
+function withNews(list: CommentRow[], action: string | undefined, c: CommentRow): CommentRow[] {
+  if (action === "deleted") return list.filter((x) => x.id !== c.id && x.parentId !== c.id);
+  if (action === "updated") return list.map((x) => (x.id === c.id ? c : x));
+  return action === "added" && !list.some((x) => x.id === c.id) ? [...list, c] : list;
+}
+/** The open thread's card after news: drawn again, or closed when the thread is gone. */
+function refreshThread(): void {
+  if (E.openThread === null) return;
+  if (!openable().some((x) => x.id === E.openThread)) closeThread();
+  else if (!panel.querySelector("textarea.editing")) showThread(E.openThread as number, true);   // an edit in progress is not thrown away
+}
+
+/** News of a thread that is pinned to nothing: about the project, about this document, or about another one of it. */
+export function noteProjectCommentMsg(msg: { comment?: { action?: string; comment?: CommentRow } }): void {
+  const c = msg.comment || {}, inner = c.comment; if (!inner) return;
+  if (inner.docId && inner.docId === docId()) { noteCommentMsg(msg); return; }
+  if (inner.projectId) {
+    E.projectComments = withNews(projectComments(), c.action, inner);
+    store.set({ projectComments: projectComments().slice() });
+    refreshThread();
+    return;
+  }
+  const others = (store.get().otherComments || []) as { docId: string; path: string; comments: CommentRow[] }[];
+  // the first thread of a document that had none: its name is in the list the server gives
+  if (!others.some((d) => d.docId === inner.docId)) { if (c.action === "added") void loadProjectComments(); return; }
+  store.set({ otherComments: others.map((d) => (d.docId === inner.docId ? { ...d, comments: withNews(d.comments, c.action, inner) } : d)).filter((d) => d.comments.length) });
 }
 
 export function noteCommentMsg(msg: { comment?: { action?: string; comment?: CommentRow } }): void {
   const c = msg.comment || {}, inner = c.comment; if (!inner) return;
-  let list = comments();
-  if (c.action === "deleted") list = list.filter((x) => x.id !== inner.id && x.parentId !== inner.id);
-  else if (c.action === "updated") list = list.map((x) => (x.id === inner.id ? inner : x));
-  else if (c.action === "added" && !list.some((x) => x.id === inner.id)) list = [...list, inner];
-  E.comments = list;
+  E.comments = withNews(comments(), c.action, inner);
   drawComments(); renderThreads();
-  if (E.openThread !== null) {
-    if (!list.some((x) => x.id === E.openThread)) closeThread();
-    else if (!panel.querySelector("textarea.editing")) showThread(E.openThread as number, true);   // an edit in progress is not thrown away
-  }
+  refreshThread();
 }
 
 // ---------------------------------------------------------------- canvas pins
@@ -251,7 +285,7 @@ export function drawComments(): void {
   const s = (pxPerMm as () => number)();
   const list = comments();
   for (const c of list) {
-    if (c.parentId || c.resolved) continue;   // resolved threads leave the canvas; the Comments pane still lists them
+    if (c.parentId || c.resolved || unpinned(c)) continue;   // resolved threads leave the canvas; the Comments pane still lists them
     const p = pinOf(c), r = 9 / s, open = E.openThread === c.id;
     const g = svg("g", { cursor: "pointer", "data-thread": c.id, "data-anchor": c.anchor ? c.anchor.kind : "spot" });
     const fill = p.found ? "#ffb43a" : "#8a939c";
@@ -301,12 +335,22 @@ function panelAt(xMm: number, yMm: number): void {
   const v = docToView(xMm, yMm);
   const px = wr.left - sr.left + ((v[0] - mmX0()) / mmW()) * wr.width;
   const py = wr.top - sr.top + ((v[1] - mmY0()) / mmH()) * wr.height;
-  panel.classList.add("open");
+  panel.classList.add("open"); panel.style.bottom = "";
   const pw = panel.offsetWidth || 320, ph = panel.offsetHeight || 200;
   // beside the pin, on whichever side has the room
   const left = px + 16 + pw <= sr.width ? px + 16 : Math.max(8, px - 16 - pw);
   panel.style.left = Math.max(8, Math.min(left, sr.width - pw - 8)) + "px";
   panel.style.top = Math.max(8, Math.min(py - 14, sr.height - ph - 8)) + "px";
+}
+
+/** The card of a thread that is pinned to nothing: in the bottom corner of the canvas on the Comments pane's side,
+ *  growing upwards, without moving the view.  (The top is where the infobar comes down.) */
+function panelInCorner(): void {
+  panel.classList.add("open");
+  const sr = stageEl.getBoundingClientRect(), pane = document.querySelector("[data-project-comments]")?.getBoundingClientRect();
+  const left = !!pane && pane.width > 0 && pane.left < sr.left;
+  panel.style.left = (left ? 16 : Math.max(8, sr.width - (panel.offsetWidth || 320) - 16)) + "px";
+  panel.style.top = "auto"; panel.style.bottom = "16px";
 }
 
 // ---------------------------------------------------------------- the thread card
@@ -322,9 +366,16 @@ function chip(a: Anchor | null | undefined, found: boolean, onClick?: () => void
   c.dataset.anchor = a ? a.kind : "spot";
   return c;
 }
-function head(a: Anchor | null | undefined, found: boolean, stateText: string, onChip?: () => void): HTMLElement {
+/** What an unpinned thread is about, where a pinned one names its part or net. */
+function wholeChip(c: CommentRow): HTMLElement {
+  const of = c.projectId ? "The whole project" : E.DOC_TYPE === "kicad_sch" ? "The whole sheet" : "The whole board";
+  const chip = el("span", "cmt-anchor whole"); chip.appendChild(el("i")); chip.appendChild(document.createTextNode(of));
+  chip.title = "Not pinned to a place"; chip.dataset.anchor = c.projectId ? "project" : "document";
+  return chip;
+}
+function head(of: HTMLElement, stateText: string): HTMLElement {
   const h = el("div", "cmt-head");
-  h.appendChild(chip(a, found, onChip));
+  h.appendChild(of);
   if (stateText) h.appendChild(el("span", "cmt-state", stateText));
   const x = el("button", "cmt-x"); x.appendChild(closeMark()); x.type = "button"; x.title = "Close"; x.id = "closeBtn"; x.addEventListener("click", closeThread);
   h.appendChild(x);
@@ -362,14 +413,15 @@ export function closeThread(): void {
 }
 
 export function showThread(rootId: number, keepPlace = false): void {
-  const list = comments(), root = list.find((c) => c.id === rootId);
+  const list = openable(), root = list.find((c) => c.id === rootId);
   if (!root) { closeThread(); return; }
+  const loose = unpinned(root);
   const was = E.openThread; E.openThread = rootId; draft = null;
-  const p = pinOf(root), user = me(), owner = project()?.ownerId, write = canComment();
+  const p = loose ? { x: 0, y: 0, found: true } : pinOf(root), user = me(), owner = project()?.ownerId, write = canComment();
   const thread = [root, ...list.filter((c) => c.parentId === rootId)];
   panel.replaceChildren();
   panel.dataset.thread = String(rootId);
-  panel.appendChild(head(root.anchor, p.found, root.resolved ? "resolved" : "", root.anchor && p.found ? () => { focusAnchor(root); centerOn(p.x, p.y); } : undefined));
+  panel.appendChild(head(loose ? wholeChip(root) : chip(root.anchor, p.found, root.anchor && p.found ? () => { focusAnchor(root); centerOn(p.x, p.y); } : undefined), root.resolved ? "resolved" : ""));
 
   if (root.anchor && !p.found) {
     const what = root.anchor.kind === "net" ? `Net ${root.anchor.label || root.anchor.id}` : root.anchor.label || "The item";
@@ -413,22 +465,23 @@ export function showThread(rootId: number, keepPlace = false): void {
     const form = el("div", "cmt-form"), ta = el("textarea"); ta.id = "replyText"; ta.rows = 2; ta.placeholder = "Reply…";
     const row = el("div", "row"), reply = el("button", "btn sm primary", "Reply"), resolve = el("button", "btn sm", root.resolved ? "Reopen" : "Resolve");
     reply.type = "button"; reply.id = "replyBtn"; resolve.type = "button"; resolve.id = "resolveBtn";
-    const send = async () => { const text = ta.value.trim(); if (!text) return; reply.disabled = true; if (await call(`/api/docs/${root.docId}/comments`, "POST", { body: text, parentId: rootId })) ta.value = ""; reply.disabled = false; };
+    const send = async () => { const text = ta.value.trim(); if (!text) return; reply.disabled = true; if (await call(root.projectId ? `/api/projects/${root.projectId}/comments` : `/api/docs/${root.docId}/comments`, "POST", { body: text, parentId: rootId })) ta.value = ""; reply.disabled = false; };
     reply.addEventListener("click", () => { void send(); }); submitOnCtrlEnter(ta, () => { void send(); });
     resolve.addEventListener("click", () => { void call(`/api/comments/${rootId}`, "PATCH", { resolved: !root.resolved }); });
     row.append(reply, resolve); form.append(ta, row); panel.appendChild(form);
   } else if (!user) {
     const form = el("div", "cmt-form"); form.appendChild(el("span", "hint", "Sign in to reply.")); panel.appendChild(form);
   }
-  if (!(keepPlace && was === rootId)) panelAt(p.x, p.y); else panel.classList.add("open");
+  if (keepPlace && was === rootId) panel.classList.add("open"); else if (loose) panelInCorner(); else panelAt(p.x, p.y);
   listEl.scrollTop = listEl.scrollHeight;
   if (was !== rootId) { dropHighlight(); if (root.anchor && root.anchor.kind === "net") focusAnchor(root); drawComments(); store.set({ openThread: rootId }); }
 }
 
 /** Open a thread from the Comments pane: bring its pin into view first. */
 export function openThreadAction(id: number): void {
-  const c = comments().find((x) => x.id === id);
+  const c = openable().find((x) => x.id === id);
   if (!c) return;
+  if (unpinned(c)) { showThread(c.id); return; }   // it is nowhere in particular: the view stays
   const p = pinOf(c);
   centerOn(p.x, p.y); showThread(c.id);
   if (c.anchor && c.anchor.kind === "item") focusAnchor(c);
@@ -442,6 +495,16 @@ export function openThreadOnDoc(targetDoc: string, id: number): void {
 }
 
 // ---------------------------------------------------------------- starting a thread
+/** Start a thread about the project as a whole (the Comments pane's Project part); whether it went through. */
+export async function commentOnProject(body: string): Promise<boolean> {
+  const p = project(), text = body.trim(); if (!p || !text) return false;
+  try {
+    const made = (await request(`/api/projects/${p.projectId}/comments`, { method: "POST", body: JSON.stringify({ body: text }) })) as CommentRow;
+    noteProjectCommentMsg({ comment: { action: "added", comment: made } });   // the socket says it too, unless it is down
+    return true;
+  } catch (e) { toast("Couldn't post: " + (e as Error).message.replace(/^\d+ /, "").slice(0, 120), 4000); return false; }
+}
+
 /** The card for a new thread at a place, pinned to `anchor` when there is one. */
 export function startThread(mm: Mm, anchor: Anchor | null, body = ""): void {
   if (!canComment()) { toast(me() ? "You can view this project but not comment on it" : "Sign in to comment"); return; }
@@ -449,7 +512,7 @@ export function startThread(mm: Mm, anchor: Anchor | null, body = ""): void {
   draft = { xNm: Math.round(mm[0] * IU()), yNm: Math.round(mm[1] * IU()), anchor, body };
   const d = draft;
   panel.replaceChildren(); delete panel.dataset.thread;
-  panel.appendChild(head(anchor, true, "new"));
+  panel.appendChild(head(chip(anchor, true), "new"));
   const form = el("div", "cmt-form"), ta = el("textarea"); ta.id = "newText"; ta.rows = 3; ta.value = body;
   ta.placeholder = anchor ? (anchor.kind === "net" ? `Say something about net ${anchor.label}…` : `Say something about ${anchor.label}…`) : "Say something about this spot…";
   const row = el("div", "row"), post = el("button", "btn sm primary", "Post"), cancel = el("button", "btn sm", "Cancel"), hint = el("span", "hint grow", `${keyName("Ctrl+Enter")} posts`);

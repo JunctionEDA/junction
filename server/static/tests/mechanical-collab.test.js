@@ -195,6 +195,43 @@ test("the comment store follows the socket's news of threads", async () => {
   } finally { global.fetch = realFetch; }
 });
 
+test("threads about the project as a whole are a list of their own, without a pin", async () => {
+  const taps = new Set(), asked = [], real = global.fetch;
+  const onDoc = [{ id: 1, docId: "d1", parentId: null, body: "a face", x: 0, y: 0, anchor: { kind: "item", id: "ext", label: "Extrude 1" } }, { id: 2, docId: "d1", parentId: null, body: "all of it", x: 0, y: 0, anchor: { kind: "document", id: "", label: "" } }];
+  const wide = { id: 3, docId: null, projectId: "p1", parentId: null, body: "ship it", resolved: false, x: 0, y: 0, anchor: null };
+  global.fetch = async (url, init) => {
+    asked.push(`${(init && init.method) || "GET"} ${url}`);
+    if (init && init.method === "POST") return { ok: true, json: async () => ({ ...wide, id: 9, parentId: JSON.parse(init.body).parentId || null, body: JSON.parse(init.body).body }) };
+    return { ok: true, json: async () => ({ comments: url.startsWith("/api/projects/") ? [...onDoc, { id: 4, docId: "other", parentId: null, body: "elsewhere" }, wide] : onDoc }) };
+  };
+  try {
+    const store = new C.CommentStore("d1", { taps }, "p1");
+    await new Promise((r) => setTimeout(r, 5));
+    const ids = (k) => store.getState()[k].map((c) => c.id);
+    assert.deepEqual([ids("comments"), ids("project")], [[1, 2], [3]], "each list has its own threads, and none of another document");
+    assert.ok(asked.includes("GET /api/docs/d1/comments?all=true"), "the threads about the whole document are asked for");
+    const src = { mesh: () => null, meshes: () => [], bodiesOf: () => [], hasFeature: () => true };
+    const of = (id) => [...store.getState().comments, ...store.getState().project].find((c) => c.id === id);
+    assert.deepEqual([C.isUnpinned(of(1)), C.isUnpinned(of(2)), C.isUnpinned(of(3))], [false, true, true]);
+    assert.deepEqual([C.pinPoint(of(2), src), C.pinPoint(of(3), src)], [null, null], "neither is a pin at the origin");
+    assert.deepEqual([C.threadLabel(of(1)), C.threadLabel(of(2)), C.threadLabel(of(3))], ["Extrude 1", "The whole part studio", "The whole project"]);
+
+    const say = (action, comment) => { for (const t of taps) t({ type: "project_comment", docId: "d1", projectId: "p1", comment: { action, comment } }); };
+    say("added", { ...wide, id: 5, parentId: 3, body: "when?" });
+    say("added", { id: 6, docId: "d1", parentId: null, anchor: { kind: "document" }, body: "about this one" });
+    say("added", { id: 7, docId: "other", parentId: null, anchor: { kind: "document" }, body: "about another" });
+    assert.deepEqual([ids("comments"), ids("project")], [[1, 2, 6], [3, 5]], "news goes to the list it belongs to, and another document's to none");
+    say("updated", { ...wide, resolved: true });
+    assert.equal(of(3).resolved, true);
+
+    assert.ok(await store.postOnProject("a note") && await store.reply(3, "a reply"));
+    assert.deepEqual(asked.filter((a) => a.startsWith("POST")), ["POST /api/projects/p1/comments", "POST /api/projects/p1/comments"], "a thread and its replies are written on the project");
+    say("deleted", { id: 3, docId: null, projectId: "p1" });
+    assert.ok(!ids("project").includes(3) && !ids("project").includes(5), "a deleted thread takes its replies with it");
+    store.dispose();
+  } finally { global.fetch = real; }
+});
+
 // ---------------------------------------------------------------- the project room
 test("the room's documents and tabs: the same few for everybody, a sheet counts as the schematic", () => {
   const docs = [{ docId: "s", docType: "kicad_sch" }, { docId: "s2", docType: "kicad_sch" }, { docId: "b", docType: "kicad_pcb" }, ...["e", "c", "a", "d", "f"].map((id) => ({ docId: id, docType: id === "f" ? "assembly" : "part_studio" }))];

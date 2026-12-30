@@ -9,7 +9,7 @@ import { clearLive, toggleLiveDrc } from "./live-drc";
 import { leaveSheet } from "./schnets";
 import { setGroupCurrent, setToggle, setToggles, state, store } from "./appstore";
 import { partMarksOn, setPartMarks } from "./part-marks";
-import { commentOnAction, openThreadAction, openThreadOnDoc } from "./comments";
+import { commentOnAction, commentOnProject, openThreadAction, openThreadOnDoc } from "./comments";
 import { chatAction, openChat, startCursorChat } from "./chat";
 import { loadVersions, saveVersionDialog, versionsCommand } from "./versions";
 import { showProposals } from "./proposals";
@@ -287,6 +287,7 @@ export function dispatchAction(a: AppAction) {
       case "present": togglePresenting(); return;
       case "openThread": if (a.docId) openThreadOnDoc(a.docId, a.id); else openThreadAction(a.id); return;
       case "commentOn": commentOnAction(a); return;
+      case "commentOnProject": void commentOnProject(a.body).then(a.done); return;
       case "chat": chatAction(a); return;
       case "compare": openCompare({ a: a.a, b: a.b, docId: a.docId }); return;
       case "selectItem": selectItemAction(a.id); return;

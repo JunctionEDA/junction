@@ -10,7 +10,7 @@ import { ago, cx } from "../../../shared/util";
 import { useStudio } from "../ui/hooks";
 import type { PartStudio } from "../ui/studio";
 import { targetOf } from "./anchor";
-import { pinPoint, type PlatformComment } from "./comments";
+import { isUnpinned, pinPoint, threadLabel, type PlatformComment } from "./comments";
 import { useStore } from "./hooks";
 import type { V3 } from "./presence";
 import type { StudioCollab } from "./studio-collab";
@@ -47,7 +47,7 @@ function Thread({ c, root, all, canComment, me }: { c: StudioCollab; root: Platf
   return (
     <div className="cad-thread flex flex-col w-[300px] max-h-[360px] overflow-hidden rounded-md border border-line bg-panel shadow-panel text-sm" data-thread-open={root.id} onPointerDown={(ev) => ev.stopPropagation()}>
       <div className="cmt-head">
-        <span className={cx("cmt-anchor", pin && pin.lost && "gone")}><i />{root.anchor?.label || "On the model"}</span>
+        <span className={cx("cmt-anchor", isUnpinned(root) && "whole", pin && pin.lost && "gone")}><i />{threadLabel(root)}</span>
         <span className="cmt-state">{root.resolved ? "resolved" : ""}</span>
         <button type="button" className="cmt-x" aria-label="Close" onClick={() => c.comments.openThread(null)}>×</button>
       </div>
@@ -102,6 +102,7 @@ function Composer({ c }: { c: StudioCollab }) {
 
 export function CommentPins({ c }: { c: StudioCollab }) {
   const comments = useStore(c.comments, (s) => s.comments, NONE);
+  const project = useStore(c.comments, (s) => s.project, NONE);
   const open = useStore(c.comments, (s) => s.open, null);
   const composing = useStore(c.comments, (s) => s.composing, null);
   const picking = useStore(c.comments, (s) => s.picking, false);
@@ -130,7 +131,9 @@ export function CommentPins({ c }: { c: StudioCollab }) {
     }
   };
   useFrame(c.studio, place);
-  const openRoot = open !== null ? roots.find((r) => r.id === open) : undefined;
+  // a thread about the project has no pin: its card opens in the corner of the viewport
+  const onProject = open !== null ? project.find((r) => r.id === open) : undefined;
+  const openRoot = open !== null ? onProject || roots.find((r) => r.id === open) : undefined;
   return (
     <>
       <div ref={layer} className="cad-pins absolute inset-0 z-[3] overflow-hidden pointer-events-none">
@@ -151,7 +154,7 @@ export function CommentPins({ c }: { c: StudioCollab }) {
         ) : null}
       </div>
       {openRoot && !points.has("pin:" + openRoot.id) ? (
-        <div className="absolute right-2 bottom-2 z-[4]"><Thread c={c} root={openRoot} all={comments} canComment={canComment} me={c.studio.host.userId} /></div>
+        <div className="absolute right-2 bottom-2 z-[4]"><Thread key={openRoot.id} c={c} root={openRoot} all={onProject ? project : comments} canComment={canComment} me={c.studio.host.userId} /></div>
       ) : null}
       {composing && !composing.point ? <div className="absolute right-2 bottom-2 z-[4]"><Composer c={c} /></div> : null}
       {picking ? <div className="absolute left-1/2 bottom-3 z-[3] -translate-x-1/2 px-2 py-0.5 rounded-sm border border-line bg-panel text-ink-2 text-xs pointer-events-none" role="status" data-comment-picking>Click a face, an edge or a vertex to comment on it. Esc cancels.</div> : null}

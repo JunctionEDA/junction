@@ -42,6 +42,8 @@ export type { Collab, CollabHost, CollabState, LocalPresence } from "./collab/co
 export type { CadPresence, Collaborator, SelRef } from "./collab/presence";
 // The view cube, for another 3D editor's React frame, is in api-ui.ts (kept apart so that importing this file pulls
 // in no React).
+// The point of the model a comment on a part studio was started at, out of the two integers the platform stores.
+export { unpackPoint3 } from "./collab/anchor";
 // A ZIP archive of files (pure), for an export of several files at once.
 export { zip } from "./kernel/ops/exchange-zip";
 

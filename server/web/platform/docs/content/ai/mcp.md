@@ -73,7 +73,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `teams`, `team_integrations`, `jira` | Teams and their members, team webhooks and API tokens, the project's Jira link |
 | `ideas` | Search and vote on the public ideas board |
 | `crash_reports`, `email_addresses` | For server administrators: desktop crash reports and the site's email addresses |
-| `list_comments`, `add_comment`, `resolve_comment` | Review threads |
+| `list_comments`, `add_comment`, `resolve_comment` | Comments on the whole project, a document, a part, a net or a place |
 | `list_checkpoints`, `create_checkpoint`, `compare_versions`, `branches` | History and branches |
 | `get_design_guide` | Junction's design rules and the Python API reference |
 | `run_python` | Run a design script, see [Python scripting](/docs/ai/python) |

@@ -177,7 +177,7 @@ async fn editor_with_plan(state: &AppState, user: &User, id: Uuid) -> AppResult<
 
 async fn comment_of(state: &AppState, project: Uuid, comment: Option<i64>) -> AppResult<Option<i64>> {
     let Some(c) = comment else { return Ok(None) };
-    let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM comments c JOIN documents d ON d.id = c.doc_id WHERE c.id = $1 AND d.project_id = $2)")
+    let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM comments c LEFT JOIN documents d ON d.id = c.doc_id WHERE c.id = $1 AND COALESCE(c.project_id, d.project_id) = $2)")
         .bind(c).bind(project).fetch_one(&state.pool).await?;
     if ok { Ok(Some(c)) } else { Err(bad("That comment is not in this project.")) }
 }

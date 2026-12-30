@@ -1,11 +1,11 @@
 ---
 title: Comments and design review
-summary: Pin comment threads to parts and nets, resolve them, and compare any two versions of a design.
+summary: Pin comment threads to parts and nets, comment on a project as a whole, resolve threads, and compare any two versions of a design.
 section: collab
 order: 3
 new: true
 where: Right-click → Add Comment, File → Compare Board with History...
-keywords: [comments, review, design review, threads, resolve, compare, diff, overlay, swipe, changes, pin comment]
+keywords: [comments, review, design review, threads, resolve, compare, diff, overlay, swipe, changes, pin comment, project comment, note, tasks]
 ---
 ## Comments on the design
 
@@ -17,6 +17,16 @@ Right-click a part and pick **Add Comment on R1...**, or right-click a track or 
 - **Resolve** a thread when it is dealt with; reopen it if it comes back.
 - A pin turns grey when the part it was on has been deleted.
 - Authors can edit their comments; authors and the owner can delete them.
+
+## Comments on the whole project
+
+Not everything is about one part. At the top of the **Comments** pane, under **Project**, press **+ Add** and write what concerns the project as a whole: a decision, an open question, who orders the parts.
+
+- It is pinned to nothing, so opening it does not move your view.
+- The same list shows in the schematic, the board and every part studio of the project, and stays when a document is deleted.
+- Replies, **Resolve** and tasks work as in any other thread.
+
+An assistant connected over [MCP](/docs/ai/mcp) does this with `add_comment` and only the project's name. With a document but no part, net or place, its comment is about that document as a whole. `list_comments` without a document gives every open thread of the project.
 
 ## Compare two versions
 
@@ -32,4 +42,4 @@ Right-click a part and pick **Add Comment on R1...**, or right-click a track or 
 View the two as an **overlay** (changes coloured), **side by side** or with a **swipe**. The change tree lists every added, removed and changed item with its properties before and after. From a change you can **Comment on Change...**, **Copy Summary** for a pull request, or **Save Image**.
 
 > [!tip]
-> Desktop users get the same comments in their editors, and **File → Compare Versions...** opens the Compare window in the browser.
+> Desktop users get the same pinned comments in their editors (those on the whole project or a whole document are in the browser), and **File → Compare Versions...** opens the Compare window in the browser.

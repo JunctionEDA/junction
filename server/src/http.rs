@@ -1149,9 +1149,10 @@ pub async fn board_items(
 /// What a thread is pinned to, as the clients send it.
 #[derive(Deserialize)]
 pub struct AnchorRequest {
-    /// "item" (a part, a track … by uuid) or "net".
+    /// "item" (a part, a track … by uuid), "net", or "document" for a thread about the document as a whole.
     pub kind: String,
-    /// The item's uuid, or the net's name.
+    /// The item's uuid, or the net's name; none for "document".
+    #[serde(default)]
     pub id: String,
     /// What a person calls it: "R1", "GND".
     #[serde(default)]
@@ -1165,8 +1166,11 @@ impl AnchorRequest {
         let id = self.id.trim().to_string();
         let label = self.label.trim().to_string();
         let item = self.item.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        if self.kind == "document" {
+            return Ok(persist::CommentAnchor { kind: self.kind, ..Default::default() });
+        }
         if self.kind != "item" && self.kind != "net" {
-            return Err(AppError::BadRequest("anchor kind must be item or net".into()));
+            return Err(AppError::BadRequest("anchor kind must be item, net or document".into()));
         }
         if id.is_empty() || id.len() > 300 || label.len() > 300 || item.as_ref().is_some_and(|s| s.len() > 100) {
             return Err(AppError::BadRequest("bad anchor".into()));
@@ -1252,17 +1256,61 @@ pub struct UpdateCommentRequest {
     pub clear_task: bool,
 }
 
+/// Where a thread is: on a document of a project, or (no document) about the project as a whole.
+struct CommentPlace {
+    project_id: Uuid,
+    doc: Option<persist::Document>,
+}
+
+impl CommentPlace {
+    async fn on_doc(state: &AppState, doc_id: Uuid) -> Result<Self, AppError> {
+        let doc = persist::get_document(&state.pool, doc_id).await?.ok_or(AppError::NotFound)?;
+        Ok(Self { project_id: doc.project_id, doc: Some(doc) })
+    }
+
+    async fn on_project(state: &AppState, project_id: Uuid) -> Result<Self, AppError> {
+        persist::get_project(&state.pool, project_id).await?.ok_or(AppError::NotFound)?;
+        Ok(Self { project_id, doc: None })
+    }
+
+    async fn of(state: &AppState, comment: &persist::Comment) -> Result<Self, AppError> {
+        match (comment.doc_id, comment.project_id) {
+            (Some(doc_id), _) => Self::on_doc(state, doc_id).await,
+            (None, Some(project_id)) => Self::on_project(state, project_id).await,
+            (None, None) => Err(AppError::NotFound), // the table's own check rules this out
+        }
+    }
+}
+
+/// Tell everyone who can see it that a comment changed.
+///
+/// A thread pinned to a place is news on its document (`comment`), as it always was.  One about the whole document
+/// or the whole project has no place: it goes to every open document of the project as `project_comment`, a message
+/// of its own, because a client that knows only `comment` would draw a pin for it at the corner of the page.
+async fn announce_comment(state: &AppState, project_id: Uuid, doc_id: Option<Uuid>, unpinned: bool, payload: serde_json::Value) {
+    use crate::doc_actor::DocMsg;
+    if let (Some(doc_id), false) = (doc_id, unpinned) {
+        state.doc_event(doc_id, DocMsg::Comment { payload }).await;
+        return;
+    }
+    // the comment is stored: news that cannot be sent is not a failed request
+    let Ok(docs) = persist::project_documents(&state.pool, project_id).await else { return };
+    for d in docs {
+        let payload = json!({ "type": "project_comment", "docId": d.id, "projectId": project_id, "comment": payload });
+        state.doc_event(d.id, DocMsg::Notice { payload }).await;
+    }
+}
+
 /// Comment access (access.rs): anyone who can see the project reads its comments;
 /// writing one (a new thread, a reply, resolving) takes the commenter role or more,
 /// and an account to write it as.
 async fn comment_access(
     state: &AppState,
     viewer: &Viewer,
-    doc_id: Uuid,
+    project_id: Uuid,
     write: bool,
-) -> Result<(persist::Document, Option<persist::User>), AppError> {
-    let doc = persist::get_document(&state.pool, doc_id).await?.ok_or(AppError::NotFound)?;
-    let access = access::resolve(&state.pool, viewer, doc.project_id).await?.ok_or(AppError::Forbidden)?;
+) -> Result<Option<persist::User>, AppError> {
+    let access = access::resolve(&state.pool, viewer, project_id).await?.ok_or(AppError::Forbidden)?;
 
     if write && !access.can_comment() {
         return Err(if viewer.user.is_none() {
@@ -1276,17 +1324,28 @@ async fn comment_access(
         });
     }
 
-    Ok((doc, viewer.user.clone()))
+    Ok(viewer.user.clone())
 }
 
+#[derive(Deserialize)]
+pub struct CommentsQuery {
+    /// Also the threads about the document as a whole (`anchor.kind` "document").  They have no place on it, and the
+    /// released desktop apps draw a pin for every thread they are given, so a client has to ask for them.
+    #[serde(default)]
+    pub all: bool,
+}
+
+/// GET /api/docs/{id}/comments: the threads pinned on the document; `?all=true` those about all of it as well.
 pub async fn list_comments(
     State(state): State<AppState>,
     viewer: Viewer,
     Path(doc_id): Path<Uuid>,
+    Query(q): Query<CommentsQuery>,
 ) -> AppResult<Response> {
-    let _ = comment_access(&state, &viewer, doc_id, false).await?;
+    let place = CommentPlace::on_doc(&state, doc_id).await?;
+    comment_access(&state, &viewer, place.project_id, false).await?;
 
-    let comments: Vec<_> = persist::list_comments(&state.pool, doc_id)
+    let comments: Vec<_> = persist::list_comments(&state.pool, doc_id, q.all)
         .await?
         .iter()
         .map(persist::Comment::to_json)
@@ -1295,7 +1354,7 @@ pub async fn list_comments(
     Ok(Json(json!({ "comments": comments })).into_response())
 }
 
-/// Every thread of a project, document by document: the review list.
+/// Every thread of a project: those about the project as a whole (`docId` null), and those of every document.
 pub async fn list_project_comments(
     State(state): State<AppState>,
     viewer: Viewer,
@@ -1319,14 +1378,64 @@ pub async fn list_project_comments(
     Ok(Json(json!({ "comments": comments, "docs": docs })).into_response())
 }
 
+/// POST /api/docs/{id}/comments: a new thread on a document, or a reply to one of its threads.
 pub async fn create_comment(
     State(state): State<AppState>,
     viewer: Viewer,
     Path(doc_id): Path<Uuid>,
     LenientJson(req): LenientJson<NewCommentRequest>,
 ) -> AppResult<Response> {
-    let (doc, user) = comment_access(&state, &viewer, doc_id, true).await?;
-    let user = user.ok_or(AppError::Forbidden)?;
+    let place = CommentPlace::on_doc(&state, doc_id).await?;
+    let user = comment_access(&state, &viewer, place.project_id, true).await?.ok_or(AppError::Forbidden)?;
+
+    // A reply inherits its thread; it must reference a root on the same doc.
+    if let Some(parent_id) = req.parent_id {
+        let parent =
+            persist::get_comment(&state.pool, parent_id).await?.ok_or(AppError::NotFound)?;
+
+        if parent.doc_id != Some(doc_id) || parent.parent_id.is_some() {
+            return Err(AppError::BadRequest("parentId must be a root comment here".into()));
+        }
+    }
+
+    add_comment(&state, place, user, req).await
+}
+
+/// POST /api/projects/{id}/comments: a new thread about the project as a whole, pinned to nothing; or a reply to any
+/// thread of the project, which goes where its thread is.
+pub async fn create_project_comment(
+    State(state): State<AppState>,
+    viewer: Viewer,
+    Path(project_id): Path<Uuid>,
+    LenientJson(req): LenientJson<NewCommentRequest>,
+) -> AppResult<Response> {
+    let mut place = CommentPlace::on_project(&state, project_id).await?;
+    let user = comment_access(&state, &viewer, project_id, true).await?.ok_or(AppError::Forbidden)?;
+
+    if let Some(parent_id) = req.parent_id {
+        let parent = persist::get_comment(&state.pool, parent_id).await?.ok_or(AppError::NotFound)?;
+        place = CommentPlace::of(&state, &parent).await?;
+        if place.project_id != project_id {
+            return Err(AppError::NotFound);
+        }
+        if parent.parent_id.is_some() {
+            return Err(AppError::BadRequest("parentId must be a thread's first comment".into()));
+        }
+    } else if req.anchor.is_some() || req.x != 0 || req.y != 0 {
+        return Err(AppError::BadRequest("a comment about the project is pinned to nothing; post it on the document it is about to pin it".into()));
+    }
+
+    add_comment(&state, place, user, req).await
+}
+
+/// Write a comment at a place the caller has checked, and tell everyone.
+async fn add_comment(
+    state: &AppState,
+    place: CommentPlace,
+    user: persist::User,
+    req: NewCommentRequest,
+) -> AppResult<Response> {
+    let CommentPlace { project_id, doc } = place;
 
     let body = req.body.trim();
 
@@ -1334,44 +1443,34 @@ pub async fn create_comment(
         return Err(AppError::BadRequest("comment must be 1-4000 characters".into()));
     }
 
-    // A reply inherits its thread; it must reference a root on the same doc.
-    if let Some(parent_id) = req.parent_id {
-        let parent =
-            persist::get_comment(&state.pool, parent_id).await?.ok_or(AppError::NotFound)?;
-
-        if parent.doc_id != doc_id || parent.parent_id.is_some() {
-            return Err(AppError::BadRequest("parentId must be a root comment here".into()));
-        }
-    }
-
     // Only a thread's root is pinned to something.
     let anchor = match (req.anchor, req.parent_id) {
         (Some(a), None) => Some(a.checked()?),
         _ => None,
     };
+    // about the whole document: no place on it
+    let (x, y) = if anchor.as_ref().is_some_and(|a| a.kind == "document") { (0, 0) } else { (req.x, req.y) };
 
     let task = match (&req.task, req.parent_id) {
-        (Some(t), None) => Some(checked_task(&state, doc.project_id, t, None).await?),
+        (Some(t), None) => Some(checked_task(state, project_id, t, None).await?),
         (Some(_), Some(_)) => return Err(AppError::BadRequest("only a thread's first comment can be a task".into())),
         _ => None,
     };
 
-    let mut comment = persist::insert_comment(&state.pool, doc_id, req.parent_id, user.id, req.x,
-                                          req.y, body, anchor.as_ref())
+    let doc_id = doc.as_ref().map(|d| d.id);
+    let mut comment = persist::insert_comment(&state.pool, project_id, doc_id, req.parent_id, user.id, x, y, body,
+                                              anchor.as_ref())
         .await?;
     if let Some((assignee, task_state, due)) = task {
         persist::set_comment_task(&state.pool, comment.id, assignee, Some(&task_state), due).await?;
         comment = persist::get_comment(&state.pool, comment.id).await?.ok_or(AppError::NotFound)?;
     }
 
-    state
-        .doc_event(doc_id, crate::doc_actor::DocMsg::Comment {
-                payload: json!({ "action": "added", "comment": comment.to_json() }),
-        })
-        .await;
-    if let Some(team) = crate::teams::team_of_project(&state.pool, doc.project_id).await? {
+    let unpinned = persist::comment_is_unpinned(&state.pool, &comment).await?;
+    announce_comment(state, project_id, doc_id, unpinned, json!({ "action": "added", "comment": comment.to_json() })).await;
+    if let Some(team) = crate::teams::team_of_project(&state.pool, project_id).await? {
         crate::teams::audit(&state.pool, team, Some(user.id), "comment.create", &comment.id.to_string(),
-            json!({ "project": doc.project_id, "doc": doc_id, "path": doc.path, "reply": req.parent_id.is_some(), "body": body.chars().take(500).collect::<String>() })).await;
+            json!({ "project": project_id, "doc": doc_id, "path": doc.as_ref().map(|d| &d.path), "reply": req.parent_id.is_some(), "body": body.chars().take(500).collect::<String>() })).await;
     }
 
     Ok(Json(comment.to_json()).into_response())
@@ -1384,8 +1483,9 @@ pub async fn update_comment(
     LenientJson(req): LenientJson<UpdateCommentRequest>,
 ) -> AppResult<Response> {
     let comment = persist::get_comment(&state.pool, id).await?.ok_or(AppError::NotFound)?;
-    let (doc, user) = comment_access(&state, &viewer, comment.doc_id, true).await?;
-    let user = user.ok_or(AppError::Forbidden)?;
+    let project_id = CommentPlace::of(&state, &comment).await?.project_id;
+    let user = comment_access(&state, &viewer, project_id, true).await?.ok_or(AppError::Forbidden)?;
+    let unpinned = persist::comment_is_unpinned(&state.pool, &comment).await?;
 
     let mut any = false;
 
@@ -1396,7 +1496,7 @@ pub async fn update_comment(
         }
         match &req.task {
             Some(t) if !req.clear_task => {
-                let (assignee, task_state, due) = checked_task(&state, doc.project_id, t, Some(&comment)).await?;
+                let (assignee, task_state, due) = checked_task(&state, project_id, t, Some(&comment)).await?;
                 persist::set_comment_task(&state.pool, id, assignee, Some(&task_state), due).await?;
             }
             _ => { persist::set_comment_task(&state.pool, id, None, None, None).await?; }
@@ -1428,6 +1528,12 @@ pub async fn update_comment(
         if comment.parent_id.is_some() {
             return Err(AppError::BadRequest("only a thread's first comment is pinned".into()));
         }
+        // a pinned thread stays pinned and an unpinned one unpinned: clients keep the two apart
+        if unpinned || req.anchor.as_ref().is_some_and(|a| a.kind == "document") {
+            return Err(AppError::BadRequest(
+                "a thread about the whole project or document has no pin to move; start a new one at the place".into(),
+            ));
+        }
         let anchor = match req.anchor {
             Some(a) => Some(a.checked()?),
             None if req.unpin => None,
@@ -1450,11 +1556,7 @@ pub async fn update_comment(
 
     let updated = persist::get_comment(&state.pool, id).await?.ok_or(AppError::NotFound)?;
 
-    state
-        .doc_event(updated.doc_id, crate::doc_actor::DocMsg::Comment {
-                payload: json!({ "action": "updated", "comment": updated.to_json() }),
-        })
-        .await;
+    announce_comment(&state, project_id, updated.doc_id, unpinned, json!({ "action": "updated", "comment": updated.to_json() })).await;
 
     Ok(Json(updated.to_json()).into_response())
 }
@@ -1467,25 +1569,21 @@ pub async fn delete_comment(
     let comment = persist::get_comment(&state.pool, id).await?.ok_or(AppError::NotFound)?;
     // Taking a comment back needs no right to write new ones: its author may, whatever
     // their role is now, and so may the owner.
-    let (_, user) = comment_access(&state, &viewer, comment.doc_id, false).await?;
-    let user = user.ok_or(AppError::Forbidden)?;
-
-    let doc =
-        persist::get_document(&state.pool, comment.doc_id).await?.ok_or(AppError::NotFound)?;
+    let project_id = CommentPlace::of(&state, &comment).await?.project_id;
+    let user = comment_access(&state, &viewer, project_id, false).await?.ok_or(AppError::Forbidden)?;
     let owner_id =
-        persist::get_project(&state.pool, doc.project_id).await?.map(|p| p.owner_id);
+        persist::get_project(&state.pool, project_id).await?.map(|p| p.owner_id);
 
     if comment.author_id != user.id && owner_id != Some(user.id) {
         return Err(AppError::Forbidden);
     }
 
+    // asked before it is gone: a reply is where its thread is
+    let unpinned = persist::comment_is_unpinned(&state.pool, &comment).await?;
     persist::delete_comment(&state.pool, id).await?;
 
-    state
-        .doc_event(comment.doc_id, crate::doc_actor::DocMsg::Comment {
-                payload: json!({ "action": "deleted",
-                                 "comment": { "id": id, "docId": comment.doc_id } }),
-        })
+    announce_comment(&state, project_id, comment.doc_id, unpinned,
+                     json!({ "action": "deleted", "comment": { "id": id, "docId": comment.doc_id, "projectId": comment.project_id } }))
         .await;
 
     Ok(Json(json!({ "ok": true })).into_response())

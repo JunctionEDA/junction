@@ -52,9 +52,11 @@ export interface Peer { cid: string; name: string; color: string; presenting?: b
 export interface ElsewherePeer { cid: string; name: string; color: string; docId: string; path: string }
 
 /** What a comment thread is pinned to: a part or other item (by uuid) or a net (by name). */
-export interface CommentAnchor { kind: "item" | "net"; id: string; label: string; item?: string | null }
+/** What a thread is pinned to.  "document": nothing, it is about the document as a whole (its x and y are no place). */
+export interface CommentAnchor { kind: "item" | "net" | "document"; id: string; label: string; item?: string | null }
 export interface Comment {
-  id: number; docId?: string; parentId?: number | null; body: string; authorId?: number; authorLogin: string; createdAt: string; editedAt?: string | null;
+  /** projectId only on a thread about the project as a whole, whose docId is null */
+  id: number; docId?: string | null; projectId?: string | null; parentId?: number | null; body: string; authorId?: number; authorLogin: string; createdAt: string; editedAt?: string | null;
   resolved?: boolean; x: number; y: number; anchor?: CommentAnchor | null;
   /** a task (Altium's Tasks): its state, assignee and due date */
   task?: { state: "todo" | "in_progress" | "done"; assigneeId?: number | null; assignee?: string | null; due?: string | null } | null;
@@ -277,6 +279,8 @@ export interface AppState {
   comments: Comment[];
   /** the comments on the project's other documents, and the thread whose card is open on the canvas */
   otherComments?: DocComments[];
+  /** the comments about the project as a whole: on no document, pinned to nothing */
+  projectComments?: Comment[];
   openThread?: number | null;
   /** the project chat (web/domains/pcb/editor/chat.ts) */
   chat?: ChatState;
@@ -337,6 +341,8 @@ export type AppAction =
   | { type: "goToPeer"; docId: string; cid: string }
   | { type: "present" }
   | { type: "openThread"; id: number; docId?: string }
+  /** start a thread about the project as a whole; `done` says whether it went through */
+  | { type: "commentOnProject"; body: string; done: (ok: boolean) => void }
   /** start a comment thread on an item of the open document, or at a place (mm) */
   | { type: "commentOn"; itemId?: string; at?: [number, number]; body?: string }
   /** the project chat: send a message (with the composer's link), edit or delete one, go to a link, mark read, attach a link */

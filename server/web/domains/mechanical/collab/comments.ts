@@ -8,13 +8,17 @@
 // The store keeps the threads of one document, the thread that is open, and the comment being written.  Where
 // a pin is in space is worked out by `pinPoint` from the meshes on screen, so a pin follows its face through
 // rebuilds; when the face is gone the pin stays where the thread was started.
+//
+// Beside them it keeps the threads about the project as a whole (`project`): they are on no document, the same
+// list in every editor of the project, and have no pin.
 import type { ItemDocSession } from "../../../shared/itemdoc/sync";
 import type { BodyMesh } from "../kernel/protocol";
 import { anchorFor, packPoint3, targetOf, unpackPoint3, type CommentTarget, type PlatformAnchor } from "./anchor";
 import type { V3 } from "./presence";
 
 export interface PlatformComment {
-  id: number; docId: string; parentId: number | null; authorId: number; authorLogin: string;
+  /** projectId only on a thread about the project as a whole, whose docId is null */
+  id: number; docId: string | null; projectId?: string | null; parentId: number | null; authorId: number; authorLogin: string;
   x: number; y: number; body: string; resolved: boolean; createdAt: string; editedAt?: string | null;
   anchor: PlatformAnchor | null;
 }
@@ -24,6 +28,8 @@ export interface Composing { target: CommentTarget; point: V3 | null; label: str
 export interface CommentsState {
   loaded: boolean;
   comments: PlatformComment[];
+  /** the threads about the project as a whole */
+  project: PlatformComment[];
   /** the thread that is open (a root comment's id) */
   open: number | null;
   composing: Composing | null;
@@ -44,13 +50,18 @@ async function call(path: string, method: string, body?: unknown): Promise<unkno
 }
 
 export class CommentStore {
-  private state: CommentsState = { loaded: false, comments: [], open: null, composing: null, picking: false, error: null, busy: false };
+  private state: CommentsState = { loaded: false, comments: [], project: [], open: null, composing: null, picking: false, error: null, busy: false };
   private listeners = new Set<() => void>();
   private off: () => void;
 
-  constructor(private readonly docId: string, session: ItemDocSession) {
+  constructor(private readonly docId: string, session: ItemDocSession, private readonly projectId?: string) {
     const tap = (msg: Record<string, unknown>) => {
       if (msg.type === "comment") this.onEvent(msg.comment as { action?: string; comment?: PlatformComment });
+      // one pinned to nothing, told to every open document of the project: the project's, or those about a whole document
+      else if (msg.type === "project_comment") {
+        const ev = msg.comment as { action?: string; comment?: PlatformComment } | undefined;
+        if (ev?.comment && (ev.comment.projectId || ev.comment.docId === this.docId)) this.onEvent(ev);
+      }
       // after a reconnect, anything that happened meanwhile was not announced
       else if (msg.type === "doc_info" && this.state.loaded) void this.load();
     };
@@ -66,22 +77,28 @@ export class CommentStore {
 
   async load(): Promise<void> {
     try {
-      const got = (await call(`/api/docs/${this.docId}/comments`, "GET")) as { comments: PlatformComment[] };
+      const got = (await call(`/api/docs/${this.docId}/comments?all=true`, "GET")) as { comments: PlatformComment[] };
       this.set({ loaded: true, comments: got.comments || [], error: null });
     } catch (e) { this.set({ loaded: true, error: (e as Error).message }); }
+    if (!this.projectId) return;
+    try {
+      const got = (await call(`/api/projects/${this.projectId}/comments`, "GET")) as { comments: PlatformComment[] };
+      this.set({ project: (got.comments || []).filter((c) => c.projectId) });
+    } catch (e) { this.set({ error: (e as Error).message }); }
   }
 
   private onEvent(ev: { action?: string; comment?: PlatformComment } | undefined): void {
     const c = ev && ev.comment; if (!c || typeof c.id !== "number") return;
     if (ev!.action === "deleted") {
-      this.set({ comments: this.state.comments.filter((x) => x.id !== c.id && x.parentId !== c.id), open: this.state.open === c.id ? null : this.state.open });
+      const kept = (list: PlatformComment[]) => list.filter((x) => x.id !== c.id && x.parentId !== c.id);
+      this.set({ comments: kept(this.state.comments), project: kept(this.state.project), open: this.state.open === c.id ? null : this.state.open });
       return;
     }
-    const at = this.state.comments.findIndex((x) => x.id === c.id);
-    const comments = this.state.comments.slice();
-    if (at >= 0) comments[at] = c; else comments.push(c);
-    comments.sort((a, b) => a.id - b.id);
-    this.set({ comments });
+    const list = (c.projectId ? this.state.project : this.state.comments).slice();
+    const at = list.findIndex((x) => x.id === c.id);
+    if (at >= 0) list[at] = c; else list.push(c);
+    list.sort((a, b) => a.id - b.id);
+    this.set(c.projectId ? { project: list } : { comments: list });
   }
 
   private async run(what: () => Promise<void>): Promise<boolean> {
@@ -107,8 +124,13 @@ export class CommentStore {
       this.set({ composing: null, open: made.id });
     });
   }
+  /** Start a thread about the project as a whole. */
+  postOnProject(body: string): Promise<boolean> {
+    return this.run(async () => { this.onEvent({ action: "added", comment: (await call(`/api/projects/${this.projectId}/comments`, "POST", { body })) as PlatformComment }); });
+  }
   reply(threadId: number, body: string): Promise<boolean> {
-    return this.run(async () => { this.onEvent({ action: "added", comment: (await call(`/api/docs/${this.docId}/comments`, "POST", { body, parentId: threadId })) as PlatformComment }); });
+    const at = this.state.project.some((c) => c.id === threadId) ? `/api/projects/${this.projectId}/comments` : `/api/docs/${this.docId}/comments`;
+    return this.run(async () => { this.onEvent({ action: "added", comment: (await call(at, "POST", { body, parentId: threadId })) as PlatformComment }); });
   }
   resolve(id: number, resolved: boolean): Promise<boolean> {
     return this.run(async () => { this.onEvent({ action: "updated", comment: (await call(`/api/comments/${id}`, "PATCH", { resolved })) as PlatformComment }); });
@@ -117,6 +139,13 @@ export class CommentStore {
     return this.run(async () => { await call(`/api/comments/${id}`, "DELETE"); this.onEvent({ action: "deleted", comment: { id } as PlatformComment }); });
   }
 }
+
+/** What a thread is about, in a few words: the thing it is pinned to, or all of something. */
+export function threadLabel(c: PlatformComment): string {
+  return c.projectId ? "The whole project" : c.anchor?.kind === "document" ? "The whole part studio" : c.anchor?.label || "On the model";
+}
+/** Pinned to nothing: about the project, or about its document as a whole. */
+export const isUnpinned = (c: PlatformComment): boolean => !!c.projectId || c.anchor?.kind === "document";
 
 // ---------------------------------------------------------------- where a pin is
 /** The middle of a face (area-weighted), an edge (by length) or a vertex of a mesh; null when the name is gone. */

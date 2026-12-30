@@ -52,6 +52,7 @@ export const E: any = {
   suppressBreakout: false,
   peerState: {},
   comments: [],
+  projectComments: [],   // the threads about the project as a whole, on no document (comments.ts)
   openThread: null,
   pendingThread: null,
   chatSay: null,   // what this person is saying at their cursor (chat.ts cursor chat), sent with presence as `say`   // a thread to open once its document has loaded (comments.ts)

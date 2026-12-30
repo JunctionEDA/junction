@@ -93,7 +93,7 @@ function make(studio: PartStudio): Entry {
   const names = new Map<string, string>();
   const offNames = collab.subscribe(() => { const s = collab.getState(); for (const p of s.people) names.set(p.login, p.name); for (const m of s.elsewhere) names.set(m.login, m.name); });
   guard.nameOf = (login) => names.get(login) || login;
-  const comments = new CommentStore(studio.host.doc.docId, studio.session);
+  const comments = new CommentStore(studio.host.doc.docId, studio.session, studio.host.project.projectId);
 
   const sync = () => {
     const s = studio.getState();
