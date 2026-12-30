@@ -35,6 +35,7 @@ PANEL_KICAD_LAUNCHER::PANEL_KICAD_LAUNCHER( wxWindow* aParent ) :
         PANEL_KICAD_LAUNCHER_BASE( aParent ),
         m_frame( static_cast<KICAD_MANAGER_FRAME*>( aParent->GetParent() ) )
 {
+    m_toolsSizer->AddGrowableCol( 1 );
     CreateLaunchers();
 
     Bind( wxEVT_SYS_COLOUR_CHANGED, wxSysColourChangedEventHandler( PANEL_KICAD_LAUNCHER::onThemeChanged ), this );
@@ -127,7 +128,10 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
                 label->SetToolTip( aAction.GetTooltip() );
 
                 m_scrolledWindow->SetFont( helpFont ); // Use font inheritance to avoid extra SetFont call.
-                wxStaticText* help = new wxStaticText( m_scrolledWindow, wxID_ANY, aHelpText );
+                wxStaticText* help = new wxStaticText( m_scrolledWindow, wxID_ANY, aHelpText,
+                                                       wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END );
+                help->SetMinSize( wxSize( 0, -1 ) );
+                help->SetToolTip( aHelpText );
 
                 btn->Bind( wxEVT_BUTTON, &PANEL_KICAD_LAUNCHER::onLauncherButtonClick, this );
                 m_actionForId[id] = &aAction;
@@ -141,7 +145,7 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
                 wxBoxSizer* textSizer = new wxBoxSizer( wxVERTICAL );
 
                 textSizer->Add( label );
-                textSizer->Add( help );
+                textSizer->Add( help, 0, wxEXPAND );
 
                 m_toolsSizer->Add( textSizer, 1, wxEXPAND | wxALIGN_CENTER_VERTICAL );
 

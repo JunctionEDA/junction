@@ -40,6 +40,7 @@
 #include <wx/timer.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
+#include <wx/display.h>
 #include <wx/gauge.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
@@ -316,12 +317,23 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
 
     m_auimgr.AddPane( m_tbLeft, EDA_PANE().VToolbar().Name( "TopMainToolbar" ).Left().Layer( 2 ) );
 
+    // Leave room for the toolbar, sashes and a readable launcher with its update bar. On first
+    // launch the frame will be fitted to its contents below, up to the width of the display.
+    const auto& state = config()->m_Window.state;
+    const bool  firstRun = state.size_x == 0 && state.size_y == 0;
+    const int   width = firstRun || state.maximized ? wxDisplay( this ).GetClientArea().GetWidth()
+                                                    : GetClientSize().x;
+    const int   dockSpace = width - FromDIP( 440 );
+    const int   onlineWidth = std::clamp( dockSpace / 2, FromDIP( 300 ), FromDIP( 380 ) );
+    const int   leftLimit = std::max( defaultLeftWinWidth, dockSpace - ( m_showOnlinePanel ? onlineWidth : 0 ) );
+
     // There is no wxAUIPaneInfo::SetSize(), but a trick is to use MinSize() to set the required pane width,
     // and after give a reasonable MinSize value.
     m_auimgr.AddPane( m_projectTreePane,
                       EDA_PANE().Palette().Name( "ProjectTree" ).Left().Layer( 1 )
                                 .Caption( PROJECT_FILES_CAPTION ).PaneBorder( false )
-                                .MinSize( m_leftWinWidth, -1 ).Floatable( false ).Movable( false ) );
+                                .MinSize( std::min( m_leftWinWidth, leftLimit ), -1 )
+                                .Floatable( false ).Movable( false ) );
 
     m_historyPane = new LOCAL_HISTORY_PANE( this );
     m_auimgr.AddPane( m_historyPane,
@@ -333,6 +345,14 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
         m_auimgr.GetPane( m_historyPane ).Show();
 
     m_gitCommitPane = new GIT_COMMIT_PANE( this );
+
+    // The commit form shares the tree's dock. Let long rows scroll on small screens instead
+    // of forcing the entire dock to the width of the widest row.
+    const int gitWidth = std::min( m_gitCommitPane->GetMinDockWidth(), leftLimit );
+
+    if( gitWidth < m_gitCommitPane->GetMinDockWidth() )
+        m_gitCommitPane->SetScrollRate( FromDIP( 10 ), FromDIP( 10 ) );
+
     m_gitCommitPane->SetStartVersionControlHandler(
             [this]()
             {
@@ -345,7 +365,8 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
                                                .Layer( 1 )
                                                .Position( 2 )
                                                .Caption( _( "Version Control" ) )
-                                               .MinSize( wxSize( m_gitCommitPane->GetMinDockWidth(), -1 ) )
+                                               .BestSize( std::min( m_gitCommitPane->GetSize().x, leftLimit ), -1 )
+                                               .MinSize( gitWidth, -1 )
                                                .PaneBorder( false )
                                                .Floatable( false )
                                                .Movable( false )
@@ -383,7 +404,7 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
                                             .Layer( 1 )
                                             .Caption( _( "Online Projects" ) )
                                             .PaneBorder( false )
-                                            .BestSize( FromDIP( wxSize( 380, -1 ) ) )
+                                            .BestSize( onlineWidth, -1 )
                                             .MinSize( FromDIP( wxSize( 300, 200 ) ) )
                                             .Floatable( false )
                                             .Movable( false )
@@ -437,7 +458,7 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
     wxSizer* mainSizer = GetSizer();
 
     // Only fit the initial window size the first time KiCad is run.
-    if( mainSizer && config()->m_Window.state.size_x == 0 && config()->m_Window.state.size_y == 0 )
+    if( mainSizer && firstRun )
     {
         Layout();
         mainSizer->Fit( this );

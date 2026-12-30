@@ -980,14 +980,21 @@ void ONLINE_PROJECTS_PANE::fitColumns()
                     || aColumn == COL_ROLE || aColumn == COL_VISIBILITY );
     };
 
-    const int minName = FromDIP( 150 );
+    // Cocoa adds space between the columns outside the width reported by wx.
+    // Without it the last visible header is cut off even when its width fits.
+#ifdef __WXOSX__
+    const int spacing = FromDIP( 16 );
+#else
+    const int spacing = 0;
+#endif
+    const int minName = FromDIP( 150 ) - spacing;
     int       room = m_list->GetClientSize().x - FromDIP( 4 );
 
     if( room <= 0 )
         return;
 
     if( !trashHides( COL_STAR ) )
-        room -= m_list->GetColumn( COL_STAR )->GetWidth();
+        room -= m_list->GetColumn( COL_STAR )->GetWidth() + spacing;
 
     for( const FIT& fit : fits )
     {
@@ -997,7 +1004,7 @@ void ONLINE_PROJECTS_PANE::fitColumns()
             continue;
 
         int  width = FromDIP( fit.width );
-        bool show = room - width >= minName;
+        bool show = room - width - spacing >= minName;
 
         if( column->IsHidden() == show )
             column->SetHidden( !show );
@@ -1007,7 +1014,7 @@ void ONLINE_PROJECTS_PANE::fitColumns()
             if( column->GetWidth() != width )
                 column->SetWidth( width );
 
-            room -= width;
+            room -= width + spacing;
         }
     }
 
