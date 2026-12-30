@@ -5,6 +5,8 @@
 //!   t8block  the aluminium block that a T8 flange nut is screwed into
 //!   tr       the other trapezoidal screws, Tr8x1.5 to Tr40x7 and with two or four starts, any length
 //!   trnut    their nuts: bronze with a flange, hexagonal and round steel
+//!   acme     inch ACME screws, 1/4-16 to 2-4, any length in inches
+//!   acmenut  their nuts: heavy hexagonal steel, and bronze with a flange
 //!
 //! A screw stands on Z = 0 with its axis on Z.  A flange nut is bolted against Z = 0: its flange lies on the plate
 //! and its body goes down through the plate's hole.  A block stands on Z = 0 and its screw runs along Y.  A nut's
@@ -13,9 +15,11 @@
 //! Dimensions: trapezoidal threads ISO 2904 / DIN 103.  T8 nut: https://www.zyltech.com (flange, holes) and
 //! https://abra-electronics.com; block: https://ifuturetech.org and https://flyrobo.in (outside, M4 and M3 holes).
 //! Trapezoidal nuts: Mädler (https://www.maedler.de, C35Pb hexagonal and round nuts; flange nuts EFM as listed at
-//! https://eshop.ameco.cz); the flange nut of a 10 mm screw is a typical one.
+//! https://eshop.ameco.cz); the flange nut of a 10 mm screw is a typical one.  ACME: threads ASME B1.5, hexagonal nuts
+//! the heavy pattern of ASME B18.2.2; there is no standard for their flange nuts, which are typical ones.
 
 use super::draw::*;
+use super::threads::{inch_text, inch_value};
 use super::{found, num, value, Family, Found, Opt, Part, Query, EXACT, NAMED, SIZED};
 
 // ------------------------------------------------------------------ a threaded rod
@@ -186,7 +190,7 @@ fn t8_find(q: &Query) -> Vec<Found> {
     if about_something_else(q) { return Vec::new(); }
     let a = ask(q);
     let t8 = a.named && a.dia == Some(8.0);
-    if !t8 && !(q.any(LEAD) && !a.named && a.dia.is_none_or(|d| d == 8.0) && q.inches().iter().all(|v| *v >= 2.0)) { return Vec::new(); }
+    if !t8 && !(q.any(LEAD) && !a.named && a.dia.is_none_or(|d| d == 8.0) && !inch_size(q)) { return Vec::new(); }
     let sure = t8 || a.dia.is_some();
     let lead = a.lead.filter(|l| T8.iter().any(|t| t.0 == *l)).or_else(|| starts(q).and_then(|n| T8.iter().find(|t| t.1 == n)).map(|t| t.0));
     let length = a.length.filter(|l| *l >= SHORTEST && *l <= LONGEST);
@@ -316,7 +320,7 @@ fn t8nut_find(q: &Query) -> Vec<Found> {
     if !q.any(NUT) || q.any(BLOCK) || q.any(NOT_THIS_NUT) { return Vec::new(); }
     let a = ask(q);
     let (t8, sprung) = (a.named && a.dia == Some(8.0), q.any(SPRUNG));
-    if !t8 && !((q.any(LEAD) || q.any(&["lead nut", "leadnut", "backlash", "antibacklash"])) && !a.named && a.dia.is_none_or(|d| d == 8.0) && q.inches().is_empty()) { return Vec::new(); }
+    if !t8 && !((q.any(LEAD) || q.any(&["lead nut", "leadnut", "backlash", "antibacklash"])) && !a.named && a.dia.is_none_or(|d| d == 8.0) && !inch_size(q)) { return Vec::new(); }
     let lead = a.lead.filter(|l| T8.iter().any(|t| t.0 == *l)).or_else(|| starts(q).and_then(|n| T8.iter().find(|t| t.1 == n)).map(|t| t.0));
     // a hexagonal or a round nut is one of another screw's
     let other = matches!(nut_kind(q), Some("hex" | "round"));
@@ -360,7 +364,7 @@ fn t8block_find(q: &Query) -> Vec<Found> {
     if !q.any(BLOCK) || q.any(&["bearing", "pillow", "ball screw", "ballscrew", "ball nut", "sfu", "sfk", "coupler", "coupling", "motor", "stepper", "lamp", "light", "led", "tube", "rail", "torx", "bit", "slot", "acme"]) { return Vec::new(); }
     let a = ask(q);
     let t8 = a.dia == Some(8.0) && (a.named || q.any(LEAD));
-    if (a.dia.is_some() && !t8) || q.inches().iter().any(|v| *v < 2.0) { return Vec::new(); }
+    if (a.dia.is_some() && !t8) || inch_size(q) { return Vec::new(); }
     let nut = q.any(NUT);
     let score = match (t8, nut) {
         (true, true) => EXACT,
@@ -408,7 +412,7 @@ fn tr_part(args: &[&str]) -> Option<Part> {
 fn tr_asked(q: &Query, a: &Ask) -> Option<(Vec<&'static Tr>, u8)> {
     let din = q.standard("din", "103") || q.standard("iso", "2904") || q.standard("iso", "2901");
     let said = q.any(LEAD) || din;
-    if q.inches().iter().any(|v| *v < 2.0) { return None; }
+    if inch_size(q) && !a.tr { return None; }
     let Some(dia) = a.dia else { return said.then(|| (["10x2", "12x3", "16x4", "20x4"].iter().filter_map(|n| TR.iter().find(|t| t.0 == *n)).collect(), if din { NAMED } else if q.has("acme") { NAMED - 12 } else { NAMED - 5 })) };
     // a T10 is a Torx until it has a lead or the word for a screw
     if !(a.tr || said || (a.named && a.lead.is_some())) { return None; }
@@ -541,6 +545,140 @@ fn trnut_options(so_far: &[&str]) -> Vec<Opt> {
     vec![Opt { label: "Screw", values: sized().map(|t| (t.0.to_string(), tr_label(t))).collect(), free: None }, Opt { label: "Type", values: tr_nut_kinds(t).iter().map(|(k, n)| (k.to_string(), n.to_string())).collect(), free: None }]
 }
 
+// ------------------------------------------------------------------ ACME
+
+/// Diameter and threads per inch as they are written and stand in an id; the diameter, inches; threads per inch; across
+/// the flats and height of its heavy hexagonal nut (ASME B18.2.2), inches
+type Acme = (&'static str, f64, f64, f64, f64);
+static ACME: &[Acme] = &[
+    ("1/2-10", 0.5, 10.0, 0.875, 31.0 / 64.0), ("1/4-16", 0.25, 16.0, 0.5, 15.0 / 64.0), ("5/16-14", 0.3125, 14.0, 0.5625, 19.0 / 64.0), ("3/8-12", 0.375, 12.0, 0.6875, 23.0 / 64.0),
+    ("7/16-12", 0.4375, 12.0, 0.75, 27.0 / 64.0), ("5/8-8", 0.625, 8.0, 1.0625, 39.0 / 64.0), ("3/4-6", 0.75, 6.0, 1.25, 47.0 / 64.0), ("7/8-6", 0.875, 6.0, 1.4375, 55.0 / 64.0),
+    ("1-5", 1.0, 5.0, 1.625, 63.0 / 64.0), ("1-1/8-5", 1.125, 5.0, 1.8125, 71.0 / 64.0), ("1-1/4-5", 1.25, 5.0, 2.0, 78.0 / 64.0), ("1-1/2-4", 1.5, 4.0, 2.375, 94.0 / 64.0),
+    ("1-3/4-4", 1.75, 4.0, 2.75, 110.0 / 64.0), ("2-4", 2.0, 4.0, 3.125, 126.0 / 64.0),
+];
+/// Flange nuts, inches: body, flange, bolt circle, hole, overall length, flange thickness, and the screws of its four holes.
+static ACME_FLANGES: &[(&str, [f64; 6], &str)] = &[
+    ("1/2-10", [1.0, 1.75, 1.375, 0.203, 1.25, 0.25], "#10"), ("1/4-16", [0.5, 1.0, 0.75, 0.144, 0.75, 0.1875], "#6"), ("3/8-12", [0.75, 1.5, 1.125, 0.203, 1.0, 0.25], "#10"),
+    ("5/8-8", [1.125, 2.0, 1.5625, 0.203, 1.5, 0.3125], "#10"), ("3/4-6", [1.375, 2.375, 1.875, 0.266, 1.75, 0.375], "1/4"), ("1-5", [1.75, 3.0, 2.375, 0.328, 2.25, 0.5], "5/16"),
+];
+/// Bars as they are sold, inches, the most usual first.
+static ACME_LENGTHS: &[f64] = &[36.0, 6.0, 12.0, 18.0, 24.0, 30.0, 48.0, 60.0, 72.0, 96.0, 120.0, 144.0];
+const IN: f64 = 25.4;
+
+/// Millimetres to two places, beside a size in inches.
+fn mm(inches: f64) -> String { format!("{} mm", num((inches * IN * 100.0).round() / 100.0)) }
+
+fn acme_part(args: &[&str]) -> Option<Part> {
+    let [size, length] = args else { return None };
+    let a = ACME.iter().find(|a| a.0 == *size)?;
+    let length = value(length, 1.0, 144.0)?;
+    let (mut d, how) = rod(a.1 * IN, IN / a.2, length * IN, false);
+    d.picture(screw_picture(a.1, 1.0 / a.2));
+    Some(Part {
+        title: format!("{} ACME lead screw, {} in", a.0, num(length)),
+        description: format!("ACME lead screw {}: {}\" ({}) outside diameter, {} threads per inch, {} of travel per turn, {}\" ({}) long, steel", a.0, inch_text(a.1), mm(a.1), num(a.2), mm(1.0 / a.2), inch_text(length), mm(length)),
+        note: format!("Drawn by Junction, single start. The outside diameter and the length are exact. {how}, so that the part stays light. The ends are plain: turn them down for your bearings with a feature of your own."),
+        draw: d,
+    })
+}
+
+/// The ACME screw a query names and which of its words does: "1/2-10", `1/2"-10`, "1-5 acme", "3/4 acme", "1 inch acme".
+fn acme_size(q: &Query) -> Option<(usize, &'static Acme)> {
+    let (w, said) = (&q.words, q.any(LEAD) || q.has("tpi"));
+    let whole = (0..w.len()).find_map(|i| { let bare = w[i].replace("in-", "-"); ACME.iter().find(|a| a.0 == bare).map(|a| (i, a)) });
+    // "1-5" alone may be anything; "1/2-10" is no other thread
+    if let Some(a) = whole.filter(|a| said || a.1.0.contains('/')) { return Some(a); }
+    if !said { return None; }
+    (0..w.len()).find_map(|i| {
+        let v = w[i].strip_suffix("in").or_else(|| w[i].contains('/').then_some(w[i].as_str())).and_then(inch_value)?;
+        ACME.iter().find(|a| (a.1 - v).abs() < 1e-6).map(|a| (i, a))
+    })
+}
+/// A size in inches is typed: the metric screws are not meant.
+fn inch_size(q: &Query) -> bool { acme_size(q).is_some() || q.has("tpi") || q.inches().iter().any(|v| *v < 2.0) || q.words.iter().any(|w| w.contains('/') && inch_value(w).is_some_and(|v| v < 2.0)) }
+
+/// The length a query gives a screw in inches: "36", "36in", "3 ft", "6ft"; what is too long for inches is millimetres.
+fn inches_long(q: &Query, but: Option<usize>) -> Option<f64> {
+    let w = &q.words;
+    for i in (0..w.len()).filter(|i| Some(*i) != but) {
+        let next = w.get(i + 1).map_or("", String::as_str);
+        if matches!(next, "tpi" | "start" | "starts" | "threads") { continue; }
+        if let Some(v) = ["-ft", "ft", "-foot", "foot", "feet"].iter().find_map(|u| w[i].strip_suffix(u)).and_then(inch_value) { return Some(v * 12.0); }
+        if let Some(v) = w[i].strip_suffix("in").and_then(inch_value) { return Some(v); }
+        if let Some(v) = w[i].strip_suffix('m').and_then(|n| n.parse::<f64>().ok()) { return Some(v * 1000.0 / IN); }
+        let Some(v) = inch_value(&w[i]) else { continue };
+        return Some(if matches!(next, "ft" | "foot" | "feet") { v * 12.0 } else if v > 144.0 { v / IN } else { v });
+    }
+    None
+}
+
+/// The screws a query names in inches, the likeliest first, and how surely.
+fn acme_asked(q: &Query) -> Option<(Vec<&'static Acme>, u8, Option<usize>)> {
+    if let Some((at, a)) = acme_size(q) { return Some((vec![a], if q.any(LEAD) { EXACT } else { SIZED }, Some(at))); }
+    let a = ask(q);
+    // "trapezoidal" is said of the metric ones
+    if !q.any(&["acme", "lead screw", "leadscrew", "lead rod", "power screw"]) || a.named || a.dia.is_some() || inch_size(q) { return None; }
+    let usual = ["1/2-10", "3/8-12", "3/4-6", "1/4-16", "5/8-8", "1-5"].iter().filter_map(|n| ACME.iter().find(|a| a.0 == *n)).collect();
+    Some((usual, if q.has("acme") { NAMED } else { NAMED - 12 }, None))
+}
+fn acme_find(q: &Query) -> Vec<Found> {
+    if about_something_else(q) { return Vec::new(); }
+    let Some((of, score, at)) = acme_asked(q) else { return Vec::new() };
+    let length = inches_long(q, at).filter(|l| *l >= 1.0 && *l <= 144.0);
+    let hit = |a: &Acme, len: f64| found(match length { Some(_) if score == NAMED => SIZED, None if score == EXACT => SIZED + 5, _ => score }, &[a.0, &num(len)]);
+    match length {
+        Some(l) => of.iter().map(|a| hit(a, l)).collect(),
+        None if of.len() == 1 => [36.0, 12.0, 24.0, 72.0, 6.0, 18.0, 48.0].iter().map(|l| hit(of[0], *l)).collect(),
+        None => of.iter().map(|a| hit(a, 36.0)).collect(),
+    }
+}
+fn acme_options(_: &[&str]) -> Vec<Opt> {
+    vec![Opt { label: "Size", values: ACME.iter().map(|a| (a.0.to_string(), format!("{} ACME", a.0))).collect(), free: None }, Opt::nums("Length", ACME_LENGTHS, "in").free(1.0, 144.0, "in")]
+}
+
+fn acme_nut_kinds(a: &Acme) -> &'static [(&'static str, &'static str)] {
+    if ACME_FLANGES.iter().any(|f| f.0 == a.0) { &[("hex", "Heavy hex nut, steel"), ("flange", "Flange nut, bronze")] } else { &[("hex", "Heavy hex nut, steel")] }
+}
+fn acmenut_part(args: &[&str]) -> Option<Part> {
+    let [size, kind] = args else { return None };
+    let a = ACME.iter().find(|a| a.0 == *size)?;
+    let &(kind, _) = acme_nut_kinds(a).iter().find(|k| k.0 == *kind)?;
+    let bored = "The bore is drawn at the screw's outside diameter and the thread is not cut.";
+    if kind == "hex" {
+        let mut d = Draw::new("steel");
+        hex_nut(&mut d, a.3 * IN, a.4 * IN, a.1 * IN, IN / a.2);
+        return Some(Part {
+            title: format!("{} ACME hex nut, steel", a.0),
+            description: format!("Steel hexagonal nut for an ACME screw {}, {} of travel per turn: {}\" ({}) across the flats, {}\" ({}) high", a.0, mm(1.0 / a.2), inch_text(a.3), mm(a.3), inch_text(a.4), mm(a.4)),
+            note: format!("Drawn by Junction to the heavy hexagonal pattern of ASME B18.2.2, which ACME nuts are usually made to; some makers' are a little higher, so check yours. {bored}"),
+            draw: d,
+        });
+    }
+    let &(_, [body, flange, bolts, hole, high, thick], screw) = ACME_FLANGES.iter().find(|f| f.0 == a.0)?;
+    let mut d = Draw::mixed("Bronze", 8.8, BRONZE);
+    d.colour(BRONZE);
+    Flanged { dia: a.1 * IN, pitch: IN / a.2, body: body * IN, below: (high - thick) * IN, flange: flange * IN, thick: thick * IN, above: 0.0, holes: 4, hole: hole * IN, circle: bolts * IN, facing: 45.0 }.draw(&mut d);
+    Some(Part {
+        title: format!("{} ACME flange nut, bronze", a.0),
+        description: format!("Bronze flange nut for an ACME screw {}, {} of travel per turn: {}\" body, {}\" flange with four holes for {screw} screws on a {}\" circle, {}\" long", a.0, mm(1.0 / a.2), inch_text(body), inch_text(flange), inch_text(bolts), inch_text(high)),
+        note: format!("Drawn by Junction. No standard says how large the flange of an ACME nut is: its body, flange, bolt circle, holes and length are typical here and not from a drawing, so check them against the nut you buy. The flange lies on the plate (Z = 0) and the body goes down through a hole of its own diameter. {bored}"),
+        draw: d,
+    })
+}
+fn acmenut_find(q: &Query) -> Vec<Found> {
+    if !q.any(NUT) || q.any(BLOCK) || q.any(NOT_THIS_NUT) || q.any(SPRUNG) || with_nut(q) { return Vec::new(); }
+    let Some((of, score, _)) = acme_asked(q) else { return Vec::new() };
+    let kind = nut_kind(q);
+    let mut out = Vec::new();
+    for a in of { for (n, k) in acme_nut_kinds(a).iter().enumerate() { if kind.is_none_or(|w| w == k.0) { out.push((n, found(score, &[a.0, k.0]))); } } }
+    if kind.is_none() { out.sort_by_key(|o| o.0); }
+    out.into_iter().map(|o| o.1).collect()
+}
+fn acmenut_options(so_far: &[&str]) -> Vec<Opt> {
+    let a = so_far.first().and_then(|s| ACME.iter().find(|a| a.0 == *s)).unwrap_or(&ACME[0]);
+    vec![Opt { label: "Screw", values: ACME.iter().map(|a| (a.0.to_string(), format!("{} ACME", a.0))).collect(), free: None }, Opt { label: "Type", values: acme_nut_kinds(a).iter().map(|(k, n)| (k.to_string(), n.to_string())).collect(), free: None }]
+}
+
 pub static FAMILIES: &[Family] = &[
     Family {
         key: "t8", name: "T8 lead screws (Tr8)", group: "Linear motion", kind: "Lead screws", standard: "", words: "t8 tr8 t8x8 t8x4 t8x2 tr8x8 tr8x2 8mm lead screw leadscrew trapezoidal acme threaded rod spindle z axis 3d printer",
@@ -561,6 +699,14 @@ pub static FAMILIES: &[Family] = &[
     Family {
         key: "trnut", name: "Trapezoidal nuts (Tr)", group: "Linear motion", kind: "Lead screws", standard: "DIN 103", words: "tr10x2 tr12x3 tr16x4 tr20x4 tr24x5 tr30x6 trapezoidal nut flange flanged hex hexagonal round cylindrical bronze steel lead screw nut leadscrew power screw din 103",
         options: trnut_options, find: trnut_find, part: trnut_part, samples: &[&["10x2", "flange"], &["40x7", "flange"], &["16x4", "hex"], &["20x8", "round"]],
+    },
+    Family {
+        key: "acme", name: "ACME lead screws (inch)", group: "Linear motion", kind: "Lead screws", standard: "ASME B1.5", words: "acme 1/4-16 3/8-12 1/2-10 5/8-8 3/4-6 1-5 inch lead screw leadscrew threaded rod bar power screw trapezoidal tpi",
+        options: acme_options, find: acme_find, part: acme_part, samples: &[&["1/4-16", "6"], &["1/2-10", "36"], &["2-4", "72"]],
+    },
+    Family {
+        key: "acmenut", name: "ACME nuts (inch)", group: "Linear motion", kind: "Lead screws", standard: "", words: "acme nut 1/4-16 3/8-12 1/2-10 5/8-8 3/4-6 1-5 inch hex hexagonal heavy flange flanged bronze steel lead screw nut leadscrew power screw",
+        options: acmenut_options, find: acmenut_find, part: acmenut_part, samples: &[&["1/4-16", "hex"], &["2-4", "hex"], &["1/4-16", "flange"], &["1-5", "flange"]],
     },
 ];
 
@@ -654,5 +800,37 @@ mod tests {
         first("sechskantmutter trapezgewinde tr 16x4", "trnut:16x4:hex");
         assert!(ids("trapezoidal hex nut").iter().all(|i| i.starts_with("trnut:") && i.ends_with(":hex")), "{:?}", ids("trapezoidal hex nut"));
         for q in ["M16 nut", "hex nut", "T20 nut slot", "T8 nut", "round nut"] { assert!(!ids(q).iter().any(|i| i.starts_with("trnut:")), "{q}: {:?}", ids(q)); }
+    }
+
+    #[test]
+    fn acme_screws_are_found() {
+        first("1/2-10 acme rod 36 inch", "acme:1/2-10:36");
+        first("1/2-10 ACME lead screw x 24\"", "acme:1/2-10:24");
+        first("acme rod", "acme:1/2-10:36");
+        first("ACME threaded rod 3/4-6 6 ft", "acme:3/4-6:72");
+        first("3/8-12 acme screw", "acme:3/8-12:36");
+        first("3/8\"-12 acme 12\"", "acme:3/8-12:12");
+        first("1-5 acme 3ft", "acme:1-5:36");
+        first("1 inch acme lead screw", "acme:1-5:36");
+        first("1/4 acme rod 18in", "acme:1/4-16:18");
+        first("5/8-8 x 40", "acme:5/8-8:40");
+        first("1-1/2-4 acme screw", "acme:1-1/2-4:36");
+        first("1/2-10 acme 300mm", "acme:1/2-10:11.811");
+        first("acme rod 8mm", "t8:8:300");
+        first("8mm lead screw 12 inch", "t8:8:304.8");
+        assert!(!ids("1/2-10 acme lead screw 36").iter().any(|i| i.starts_with("t")), "{:?}", ids("1/2-10 acme lead screw 36"));
+        for q in ["1/2-13 bolt", "1-5", "1/4-20 x 1", "1/2 inch rod", "acme anvil 1/2-13 nut"] { assert!(!ids(q).iter().any(|i| i.starts_with("acme:")), "{q}: {:?}", ids(q)); }
+    }
+
+    #[test]
+    fn acme_nuts_are_found() {
+        first("1/2-10 acme hex nut", "acmenut:1/2-10:hex");
+        first("acme nut", "acmenut:1/2-10:hex");
+        first("3/4-6 acme flange nut", "acmenut:3/4-6:flange");
+        first("bronze acme nut 1-5", "acmenut:1-5:flange");
+        first("1/2-10 nut", "acmenut:1/2-10:hex");
+        first("3/8 acme lead screw nut", "acmenut:3/8-12:hex");
+        first("acme flange nut", "acmenut:1/2-10:flange");
+        for q in ["1/2-13 nut", "1/4-20 hex nut", "T8 nut", "hex nut"] { assert!(!ids(q).iter().any(|i| i.starts_with("acmenut:")), "{q}: {:?}", ids(q)); }
     }
 }
