@@ -395,6 +395,9 @@ pub struct HostPool {
     max: usize,
     /// Processes of one person (`KC_MCP_HOSTS_PER_USER`, default 4).
     per_person: usize,
+    /// Processes that fit into this machine's memory when every one of them has grown to its full size: beyond that
+    /// nobody gets a second one.
+    fit: usize,
     /// A person's process is stopped after this long without a call (`KC_MCP_HOST_IDLE_S`, default 300 s).
     /// Each one holds a Node heap of a few hundred megabytes once it has loaded a board, and before this
     /// they were only stopped to make room for a 25th person, so every person who had used the tools
@@ -404,6 +407,18 @@ pub struct HostPool {
 
 /// A second and later process of one person is there for a busy moment: it goes sooner.
 const EXTRA_IDLE: Duration = Duration::from_secs(120);
+
+/// How many processes of a gigabyte (`--max-old-space-size` below) fit beside this server and what else it runs: into
+/// the limit of its container, else into the machine.
+fn fit_into_memory() -> usize {
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    let machine = read("/proc/meminfo").lines().find_map(|l| l.strip_prefix("MemTotal:")?.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok()).map(|kb| kb << 10);
+    let limit = ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"].iter().find_map(|p| read(p).trim().parse::<u64>().ok());
+    match limit.into_iter().chain(machine).min() {
+        Some(bytes) => ((bytes >> 30) as usize).saturating_sub(1).max(1),
+        None => usize::MAX,
+    }
+}
 
 fn node_binary() -> String {
     std::env::var("KC_NODE").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "node".into())
@@ -475,11 +490,12 @@ impl HostPool {
         // KC_MCP_HOST_JS: a mcp-host.js on disk (harness-sandbox.js beside it) instead of the embedded one, so that a
         // change of the tools can be tried without building the server again
         let script = std::env::var_os("KC_MCP_HOST_JS").map(PathBuf::from).filter(|p| p.is_file());
-        Self::with(Program { node: node_binary(), script }, env_number("MCP_MAX_HOSTS", 24) as usize, env_number("KC_MCP_HOSTS_PER_USER", 4) as usize, Duration::from_secs(env_number("KC_MCP_HOST_IDLE_S", 300)))
+        let pool = Self::with(Program { node: node_binary(), script }, env_number("MCP_MAX_HOSTS", 24) as usize, env_number("KC_MCP_HOSTS_PER_USER", 4) as usize, Duration::from_secs(env_number("KC_MCP_HOST_IDLE_S", 300)));
+        HostPool { fit: fit_into_memory(), ..pool }
     }
 
     fn with(program: Program, max: usize, per_person: usize, idle_limit: Duration) -> Self {
-        HostPool { people: Mutex::new(HashMap::new()), freed: Notify::new(), next_id: AtomicU64::new(1), program, max, per_person, idle_limit }
+        HostPool { people: Mutex::new(HashMap::new()), freed: Notify::new(), next_id: AtomicU64::new(1), program, max, per_person, fit: usize::MAX, idle_limit }
     }
 
     /// The server's own work (a journal folded into a file) runs as a person with a negative id: one process, as
@@ -509,6 +525,10 @@ impl HostPool {
         }
         // what a person worked on last is kept for as long as they have a process
         people.retain(|_, p| !p.lanes.is_empty() || !p.waiting.is_empty());
+        drop(people);
+        if stopped > 0 {
+            self.freed.notify_waiters();   // there may be memory for a second process of somebody now
+        }
         stopped
     }
 
@@ -599,14 +619,17 @@ impl HostPool {
             Place::Free(at) => at,
             Place::Start => {
                 let all = people.values().map(|p| p.lanes.len()).sum::<usize>();
-                let first = people[&person].lanes.is_empty();
-                // the last quarter of the places is kept for people who have no process yet
-                if !first && all + self.max / 4 >= self.max {
+                if people[&person].lanes.is_empty() {
+                    // their first: a second one of somebody who does not need it now goes for it when memory is
+                    // short, and any that is quiet when no more are allowed
+                    let room = if all >= self.fit { make_room(&mut people, true) } else { false };
+                    if all >= self.max && !room && !make_room(&mut people, false) {
+                        return Err(HostError::Busy);
+                    }
+                } else if all >= self.fit.min(self.max - self.max / 4) && !make_room(&mut people, true) {
+                    // no second one when they may not all fit into the memory, or when the last quarter of the
+                    // places is left, which is for people who have none: they wait for one of their own
                     return Ok(None);
-                }
-                if all >= self.max && !make_room(&mut people) {
-                    // every process of the server is at work: wait for one of their own, if they have any
-                    return if first { Err(HostError::Busy) } else { Ok(None) };
                 }
                 let host = self.spawn()?;
                 let lanes = &mut people.get_mut(&person).expect("entered above").lanes;
@@ -686,11 +709,11 @@ impl HostPool {
 }
 
 /// Stop a process nobody uses now: the one quiet the longest, a second or third one of somebody before the only one
-/// of anybody.  Not of a person who has calls in line: they are about to take it.
-fn make_room(people: &mut HashMap<i64, Person>) -> bool {
+/// of anybody (`extra`: none but those).  Not of a person who has calls in line: they are about to take it.
+fn make_room(people: &mut HashMap<i64, Person>, extra: bool) -> bool {
     let quiet = people
         .iter()
-        .filter(|(_, p)| p.waiting.is_empty())
+        .filter(|(_, p)| p.waiting.is_empty() && (p.lanes.len() > 1 || !extra))
         .flat_map(|(id, p)| p.lanes.iter().filter(|l| l.now.is_none()).map(move |l| (p.lanes.len() == 1, l.last_used, *id, l.id)))
         .min();
     let Some((_, _, person, lane)) = quiet else { return false };
@@ -713,6 +736,10 @@ mod tests {
     /// A stand-in for the headless editor: it answers `sleep` after `ms` with its process id, blocking like a real
     /// computation does, and says what it was told besides.
     fn pool(per_person: usize, max: usize) -> Option<&'static HostPool> {
+        pool_in(per_person, max, usize::MAX)
+    }
+
+    fn pool_in(per_person: usize, max: usize, fit: usize) -> Option<&'static HostPool> {
         if !std::process::Command::new(node_binary()).arg("--version").output().is_ok_and(|o| o.status.success()) {
             eprintln!("skipped: no node on this machine");
             return None;
@@ -729,7 +756,8 @@ mod tests {
               process.stdout.write(JSON.stringify({ id: r.id, ok: true, lastPcb: a.pcb, result: { pid: process.pid, n: a.n, lastPcb: r.lastPcb, othersWorked: !!r.othersWorked, at: Date.now() } }) + "\n");
             });
         "#).unwrap();
-        Some(Box::leak(Box::new(HostPool::with(Program { node: node_binary(), script: Some(script) }, max, per_person, Duration::from_secs(300)))))
+        let pool = HostPool::with(Program { node: node_binary(), script: Some(script) }, max, per_person, Duration::from_secs(300));
+        Some(Box::leak(Box::new(HostPool { fit, ..pool })))
     }
 
     fn sleep(ms: u64) -> Value {
@@ -792,7 +820,7 @@ mod tests {
         let Some(pool) = pool(4, 24) else { return };
         let done = Arc::new(Mutex::new(Vec::new()));
         let mut all = Vec::new();
-        for (n, key, ms, work) in [(0, "design/p/a/*", 600, Work::Long), (1, "design/p/a/board", 200, Work::Quick), (2, "design/p/a/board", 0, Work::Quick), (3, "design/p/b/board", 0, Work::Quick)] {
+        for (n, key, ms, work) in [(0, "design/p/a/*", 1500, Work::Long), (1, "design/p/a/board", 200, Work::Quick), (2, "design/p/a/board", 0, Work::Quick), (3, "design/p/b/board", 0, Work::Quick)] {
             let done = done.clone();
             all.push(tokio::spawn(async move {
                 pool.call(1, sleep(ms), LIMIT, call(work, Some(key))).await.unwrap();
@@ -993,6 +1021,31 @@ mod tests {
         first.await.unwrap().unwrap();
         second.await.unwrap().expect("it waited its turn");
         assert!(other.await.unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_more_second_processes_than_fit_into_the_memory() {
+        assert!(fit_into_memory() >= 1);
+        let Some(pool) = pool_in(4, 24, 3) else { return };
+        let at_work = |person: i64, n: usize| (0..n).map(|_| tokio::spawn(pool.call(person, sleep(700), LIMIT, Call::quick()))).collect::<Vec<_>>();
+        let nap = || tokio::time::sleep(Duration::from_millis(250));
+        let first = at_work(1, 4);
+        nap().await;
+        assert_eq!(pool.pids().len(), 3, "the fourth call waits for one of the three");
+        // everybody has one, whether or not there is memory for it: nobody is turned away before the server is full
+        let second = at_work(2, 2);
+        nap().await;
+        assert_eq!((pool.pids().len(), pool.running(2).len()), (4, 1));
+        for c in first.into_iter().chain(second) {
+            c.await.unwrap().unwrap();
+        }
+        // the first person's quiet ones go for somebody who has work
+        let third = at_work(3, 1);
+        nap().await;
+        assert_eq!(pool.pids().len(), 4);
+        for c in third {
+            c.await.unwrap().unwrap();
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

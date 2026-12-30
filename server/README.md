@@ -562,7 +562,7 @@ tool exported. The tools are described for contributors in `web/domains/mechanic
 |---|---|
 | `KC_NODE` | the `node` to run the headless editor with (default `node` on the PATH; Node 20 or newer). The Docker image includes it. Without Node the endpoint still answers, the project and change-list tools work, and the design tools say the editor is unavailable. `run_python` also needs the Python runtime (`static/dist/pyodide`, built by `npm run build`, in the image at `/usr/local/share/kicad-collab/pyodide`; `KC_PYODIDE_DIR` overrides) |
 | `MCP_MAX_HOSTS` | how many headless editors may run at once, for everyone together (default 24; the one quiet the longest makes room) |
-| `KC_MCP_HOSTS_PER_USER` | how many of them one person may have (default 4), so that a small edit does not wait behind a script or a route; long work takes half of them at most. A second one starts only when the first is busy, and goes after two quiet minutes |
+| `KC_MCP_HOSTS_PER_USER` | how many of them one person may have (default 4), so that a small edit does not wait behind a script or a route; long work takes half of them at most. A second one starts only when the first is busy, goes after two quiet minutes, and is not given at all once as many run as fit into the container's memory at a gigabyte each |
 | `KC_MCP_HOST_IDLE_S` | a person's last headless editor is stopped after this many seconds without a call (default 300) |
 | `KC_MCP_HOST_JS` | for development: run this `mcp-host.js` (with `harness-sandbox.js` beside it) instead of the embedded one, so a change of the tools needs `npm run build:mcp` and no server build |
 

@@ -5,6 +5,7 @@
 //   - edits of one part studio sent at the same moment are all in the model, and every process sees a new document
 //   - an edit of the board a script is working on waits for it, says so, and can be taken back
 //   - a result survives a get_run that was cut off
+//   - the title given to a sheet while a script draws on it does not wait, and is still there when the script is done
 //   - an edit without a known op is refused at once, script or not, and the right one is named
 //
 // Server as for mcp-e2e.mjs, with KC_MCP_RUN_WAIT=3 so that a call hands over after three seconds:
@@ -68,6 +69,14 @@ const alone = await tool('cad_edit_features', { project, document: 'Bracket.jpar
   const done = await script; check('the script ends as if it were alone', !done.error && done.data?.ok === true, took(done));
   const texts = await tool('get_items', { project, document: 'board', query: 'text' }); const said = JSON.stringify(texts.data || '');
   check('what was taken back was never drawn, what waited was', said.includes('goes ahead') && !said.includes('"waits"'), said);
+}
+{
+  const script = tool('run_python', { project, title: 'draws a sheet', timeout_s: 60, code: `sch = project.schematic()\nsch.page("A3")\nsch.text("drawn by the script", (100, 100))\n${busy(6)}` });
+  await sleep(4500);
+  const title = await once('apply_changes', { project, document: 'schematic', title: 'Name the sheet', edits: [{ op: 'set_page', title: 'Fpga bank 34' }] });
+  check('a sheet is named while a script draws on it', !title.error && title.data.applied === true && title.s < 3, took(title));
+  const done = await script, text = JSON.stringify((await tool('read_document', { project, document: 'schematic' })).data || '');
+  check('and keeps the name and what the script drew', !done.error && /paper \\*"A3/.test(text) && text.includes('Fpga bank 34') && text.includes('drawn by the script'), done.error || text);
 }
 {
   const cut = new AbortController(), gone = once('run_python', { project, code: busy(LONG), title: 'nobody waits for it', timeout_s: LONG + 60 }, cut.signal).catch(() => null); await sleep(1500); cut.abort(); await gone;
