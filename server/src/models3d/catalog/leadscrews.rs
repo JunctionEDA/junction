@@ -32,8 +32,8 @@ const FACES: f64 = 500.0;
 /// thread.  A thread is not cut (helical faces take the kernel a minute at 300 mm): it is shown as rings.  Up to 125
 /// of them are grooves, half a pitch deep and a little over half of it wide, so that the screw also weighs what it
 /// should; they stand at the thread's pitch, or up to twice as far apart when that is what it takes.  A longer screw
-/// has lines round its outside instead, at the pitch.  Every face is a cylinder on the axis or a flat square to it, so
-/// a mate takes the axis from wherever it is picked, and the outside is the full diameter.
+/// has lines round its outside instead, at the pitch.  Every face but the bevels of the ends is a cylinder on the axis
+/// or a flat square to it, so that a mate takes the axis from wherever it is picked, and the outside is the full diameter.
 fn rod(dia: f64, pitch: f64, length: f64, stainless: bool) -> (Draw, &'static str) {
     let r = dia / 2.0;
     let c = (dia / 8.0).min(length / 4.0);
@@ -63,7 +63,7 @@ fn rod(dia: f64, pitch: f64, length: f64, stainless: bool) -> (Draw, &'static st
     d.turn("body", "Screw", Op::New, Axis::Z, [0.0; 3], &outline);
     let how = match (grooved, gap > pitch * 1.01) {
         (true, false) => "The thread is shown as rings at its pitch, not as a helix",
-        (true, true) => "The thread is shown as rings, a little further apart than its pitch, not as a helix",
+        (true, true) => "The thread is shown as rings, further apart than its pitch, not as a helix",
         _ => "The thread is shown as lines round the outside, not cut",
     };
     (d, how)
@@ -140,10 +140,15 @@ fn ask(q: &Query) -> Ask {
         used[j] = true;
         if w[i] == "lead" { a.lead = plain(&w[j]); }
     }
+    // what is left: a diameter or a lead that was not said yet, else the length. "Tr16x4 16mm lead screw" says the diameter
+    // twice and no length; "Tr20x4 lead screw, 20 mm" ends in a length, as the titles do
     for (i, n) in w.iter().enumerate() {
         if used[i] { continue; }
         let Some(v) = plain(n) else { continue };
-        if a.dia.is_none() && METRIC.contains(&v) { a.dia = Some(v); } else if v > LEADS { a.length = a.length.or(Some(v)); } else { a.lead = a.lead.or(Some(v)); }
+        let at_the_end = i + 1 == w.len() && i > 0 && w[i - 1] == "screw";
+        if a.dia.is_none() && METRIC.contains(&v) { a.dia = Some(v); }
+        else if a.lead.is_none() && v <= LEADS { a.lead = Some(v); }
+        else if at_the_end || (a.dia != Some(v) && a.lead != Some(v)) { a.length = Some(a.length.map_or(v, |l| l.max(v))); }
     }
     a.length = a.length.or_else(|| q.inches().iter().find(|v| **v >= 2.0).map(|v| v * 25.4));
     a
@@ -817,6 +822,8 @@ mod tests {
         first("10mm lead screw", "tr:10x2:500");
         first("20mm trapezoidal rod 1m", "tr:20x4:1000");
         first("Tr 24 x 5 x 1200", "tr:24x5:1200");
+        first("Tr16x4 16mm lead screw 500mm", "tr:16x4:500");
+        first("Tr20x4 trapezoidal lead screw, 20 mm", "tr:20x4:20");
         first("T12x3 lead screw 300", "tr:12x3:300");
         first("T10 lead screw 8mm lead 400mm", "tr:10x8:400");
         first("Tr20 x 8 P4 1000", "tr:20x8:1000");
