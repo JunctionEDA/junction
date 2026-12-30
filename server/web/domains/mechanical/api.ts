@@ -7,7 +7,7 @@
 // BoardFeed supplies a Board feature's board), regenerate with a KernelClient, and draw each BodyResult's mesh.
 export { PART_STUDIO_EXT, PART_STUDIO_KIND, featureInputs, featuresOf, rollbackIndex, studioOf, type FeatureItem, type StudioItem } from "./document/format";
 export { studioInputs, type InputFilter, type StudioInput, type StudioInputOptions } from "./document/inputs";
-export { BoardFeed, BOARD_FEATURE_TYPE, type BoardFeedOptions } from "./board/feed";
+export { BoardFeed, BOARD_FEATURE_TYPE, loneBoard, type BoardFeedOptions } from "./board/feed";
 // reuse: a Derived feature's source part studios (a filter, like the boards'), the project's variables, and
 // configurations (a choice goes to studioInputs as `configuration`); document/derived-sources.ts,
 // project-variables.ts, configurations.ts
@@ -20,6 +20,8 @@ export { startedSolver as startedSketchSolver } from "./sketch/solver/solve";
 // a board as it looks, for another 3D editor that places one (an assembly): board/README.md
 export { BoardDisplay } from "./board/display";
 export type { BoardDelta, BoardReader } from "./board/model";
+// a part of that board moved from the model (boardmove/): a board as something a part can be moved on
+export type { MovableBoard } from "./boardmove/board";
 export { KernelClient, type KernelOptions, type KernelState } from "./kernel/client";
 export type { BodyMesh, BodyResult, FeatureInput, FeatureReport, FeatureStatus, RegenResult, SketchView } from "./kernel/protocol";
 export { DEFAULT_PLANES, add, cross, dot, isGeomRef, length, normalize, scale, sub, toPlane, toWorld, type DefaultPlaneId, type Frame, type GeomKind, type GeomRef, type PlaneRef, type Vec2, type Vec3 } from "./core/geometry";

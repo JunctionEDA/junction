@@ -390,5 +390,33 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "cad_move_board_part",
+    "title": "Move a board part from the model",
+    "write": true,
+    "description": "Move, turn or flip a part of a circuit board from the 3D model it stands in (a part studio with a Board feature, an assembly with a board): line a connector up with a hole in the wall, or give a place. The board changes at once, like an edit in the board editor; tracks stay. With part alone it says where the part is. Answers where it was and is, on the board (millimetres, y down) and in the model, what it overlaps, what to route again, and a change_id for undo_changes. Examples: cad_reference topic \"boards\".",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id or exact name." },
+        "document": { "type": "string", "description": "The part studio or assembly." },
+        "part": { "type": "string", "description": "Its reference: \"J1\"." },
+        "board": { "type": "string", "description": "Which board, when several stand there." },
+        "to": { "description": "What it lines up with: { kind: \"face\" | \"edge\" | \"vertex\", body or instance, name or pick }, a plane, reference geometry or a sketch curve." },
+        "mode": { "type": "string", "enum": ["line", "on"], "description": "line: in line with to, as far from it as now (a hole in a side wall, an edge); on: right on it. Default: what fits." },
+        "distance": { "type": "number", "description": "line: how far from to instead." },
+        "square": { "type": "boolean", "description": "Turn it square to to." },
+        "by": { "type": "string", "description": "The point that goes there: middle (with to), anchor (with x, y), \"pad 1\"." },
+        "x": { "type": "number", "description": "Or a place on the board, as the board tools give it." },
+        "y": { "type": "number", "description": "See x." },
+        "angle": { "type": "number", "description": "Degrees, as on the board." },
+        "side": { "type": "string", "enum": ["front", "back"] },
+        "anyway": { "type": "boolean", "description": "Move it although it is locked: ask first." },
+        "dry_run": { "type": "boolean", "description": "Only say where it would go." }
+      },
+      "required": ["project", "part"],
+      "additionalProperties": false
+    }
   }
 ]

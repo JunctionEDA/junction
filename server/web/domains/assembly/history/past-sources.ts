@@ -12,7 +12,7 @@
 //
 // A model file source and anything unknown is left out, with a line in `notes`.
 import { applyChanges, parseItemDoc, stableJson, type ItemChange, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
-import { BOARD_FEATURE_TYPE, BoardFeed, DerivedFeed, KernelClient, PART_STUDIO_KIND, choiceKey, frozenSocket, namedBodies, partNamesOf, studioInputs, type BodyMesh, type ConfigChoice, type FeatureInput, type SeqOf } from "../../mechanical/api";
+import { BoardFeed, DerivedFeed, KernelClient, PART_STUDIO_KIND, choiceKey, frozenSocket, loneBoard, namedBodies, partNamesOf, studioInputs, type BodyMesh, type ConfigChoice, type FeatureInput, type SeqOf } from "../../mechanical/api";
 import { multiply } from "../core/transform";
 import { ASSEMBLY_KIND, configurationOf, instancesOf, transformOf, type InstanceItem, type InstanceSource, type Transform } from "../document/format";
 import { fingerprint, readCached } from "../sources/cache";
@@ -121,8 +121,7 @@ export class Reader {
         const feed = new BoardFeed({ signedIn: this.env.signedIn, changed: () => {}, socket: this.socket() });
         try {
           // as sources/board.ts builds a board: a part studio of one Board feature on the Top plane
-          const bare: FeatureInput = { id: "board", type: BOARD_FEATURE_TYPE, name: "Board", suppressed: false, params: { board: docId, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0, angle: 0, flip: false, origin: [0, 0], minHole: 1.5, minHeight: 1.5, marks: false } };
-          const features = await settled([feed], () => feed.filter([bare]));
+          const features = await settled([feed], () => feed.filter([loneBoard(docId)]));
           if (!features[0].params.$board) { this.note("A board could not be read as it was then."); return []; }
           const result = this.env.alive() ? await this.env.regenerate(features, 1) : null;
           return result ? result.bodies.filter((b) => b.mesh).map((b) => ({ id: b.id, name: b.name, mesh: b.mesh as BodyMesh, transform: null })) : [];

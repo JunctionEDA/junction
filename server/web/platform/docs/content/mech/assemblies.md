@@ -14,7 +14,7 @@ An **assembly** (`.jasm`) places parts from the project's part studios, other as
 - **Patterns**, rigid groups, folders and named positions; **Replicate** puts a screw into every hole like the one you mated.
 - **Exploded views** you can save and step through, and **animate** joints.
 - **Interference** check, **mass properties**, **measure**, and a **bill of materials**.
-- A board of the project is placed like a part and follows the board editor.
+- A board of the project is placed like a part and follows the board editor. A connector that does not meet its hole can be [moved from here](/docs/mech/move-board-parts).
 - Insert [standard parts](/docs/mech/standard-parts) by name: screws, bearings, pulleys, lead screws, stepper motors. The same search finds suppliers' 3D models.
 - **Edit in context** opens a part with the [other parts around it](/docs/mech/edit-in-context), to model against them.
 - **Flexible sub-assembly** lets the parts inside a sub-assembly move here, and **Configurations** makes variants of an assembly.

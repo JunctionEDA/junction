@@ -1,9 +1,9 @@
 // board.ts — the "board" source: a circuit board of the project as an instance (`{ kind: "board", docId }`).
 //
-// The board is read live (the mechanical domain's BoardFeed joins the board document, read-only) and built in a
+// The board is read live (the mechanical domain's BoardFeed joins the board document) and built in a
 // pooled modelling worker by the same code that builds a Board feature in a part studio: the input is a part
 // studio of one Board feature, id "board", on the Top plane, with the board document's own sheet origin as its
-// origin.  So the pieces and their names are exactly those of mechanical/board/README.md with `board` as the
+// origin (`loneBoard`, mechanical/board/feed.ts).  So the pieces and their names are exactly those of mechanical/board/README.md with `board` as the
 // feature id, and they never change when the board is edited:
 //
 //   piece "board:board"   the laminate         faces "board:front", "board:back", "board:edge:<uuid>…", "board:hole:H1"
@@ -16,12 +16,10 @@
 // The geometry is in millimetres, x to the right and y up as the board editor shows the board's front, z from the
 // back face (0) to the front; the origin is the sheet's, so Insert places a new instance with the board's middle
 // at the assembly's origin (`placeAtOrigin`).
-import { BOARD_FEATURE_TYPE, BoardFeed, type BoardDelta, type FeatureInput } from "../../mechanical/api";
+import { BoardFeed, loneBoard, type BoardDelta, type FeatureInput } from "../../mechanical/api";
 import type { Transform } from "../document/format";
 import type { KernelPool } from "./kernels";
-import type { SourceEnv, SourceHandle, SourcePiece, SourceProvider, SourceSnapshot } from "./types";
-
-const FEATURE_ID = "board";
+import type { BoardAccess, SourceEnv, SourceHandle, SourcePiece, SourceProvider, SourceSnapshot } from "./types";
 
 class BoardHandle implements SourceHandle {
   private snap: SourceSnapshot = { status: "loading", message: "Reading the board…", pieces: [], version: 0 };
@@ -53,11 +51,13 @@ class BoardHandle implements SourceHandle {
     await this.pool.regenerate(this.key, this.input.features, this.input.rollback);
     return this.pool.clientFor(this.key);
   }
-  board() {
+  board(): BoardAccess {
     return {
       reader: () => this.feed.reader(this.docId),
       subscribe: (fn: (delta: BoardDelta | null) => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; },
       measured: () => this.feed.poke(this.docId),
+      readOnly: () => this.feed.readOnly(this.docId),
+      write: (changes: Parameters<BoardAccess["write"]>[0]) => this.feed.write(this.docId, changes),
     };
   }
   close(): void { this.closed = true; this.feed.close(); this.listeners.clear(); this.pool.forget(this.key); }
@@ -70,8 +70,7 @@ class BoardHandle implements SourceHandle {
 
   private async build(): Promise<void> {
     if (this.closed) return;
-    const bare: FeatureInput = { id: FEATURE_ID, type: BOARD_FEATURE_TYPE, name: "Board", suppressed: false, params: { board: this.docId, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0, angle: 0, flip: false, origin: [0, 0], minHole: 1.5, minHeight: 1.5, marks: false } };
-    const features = this.feed.filter([bare]);
+    const features = this.feed.filter([loneBoard(this.docId)]);
     const board = features[0].params.$board;
     if (!board) return;                       // not read yet: the feed calls again
     if (board === this.built || board === this.wanted) return;

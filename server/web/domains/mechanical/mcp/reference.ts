@@ -54,6 +54,7 @@ resolved against the model as it stands at that edit and stored as a stable name
   pile new features on a broken tree.
 - One part studio may hold several bodies; give each a name and a material with { op: "set_part" }. Mass needs a material.
 - For an assembly: one part per body, the first instance fixed, then one mate per joint (cad_reference topic "mates").
+- A circuit board of the project can stand in a model, and its parts be moved from there (cad_reference topic "boards").
 - Ask for little: cad_describe before cad_get_features, compact: true and fields where offered, one feature at a time.
 - Use a body's id or a name you gave it (set_part), not "Part 3": the kernel's default names count the bodies
   there are when a feature runs, so they renumber when a feature above gains or loses a body. Ids do not change.
@@ -233,6 +234,44 @@ const READING = `# Reading the model back
 - Units are millimetres and degrees, in the part studio's space.
 `;
 
+const BOARDS = `# Circuit boards in a model
+
+A board of the project stands in a part studio as a Board feature and in an assembly as an instance. It is read
+live: an edit of the board is in the model at the next call. The other way round, cad_move_board_part moves a part
+of the board from the model, and the board follows.
+
+## Putting a board in
+- Part studio: { op: "add", type: "board-reference", name: "Main board", params: { board: "main.kicad_pcb", plane: "top", z: 6 } }.
+  Its back lies on the plane, lifted by z; x, y and angle place it there, flip puts its parts side down.
+- Assembly: { op: "insert", board: "main.kicad_pcb", at: [0, 0, 6] } (at: where the middle of its back goes).
+- Its faces keep their names while the board is edited, so features and mates can use them: "<f>:front", "<f>:back",
+  "<f>:hole:H1" (a mounting hole), "<f>:edge:<id>", and the box round each part that is tall enough,
+  "<f>:part:J1:top", ":base", ":x+", ":x-", ":y+", ":y-". <f> is the Board feature's id; in an assembly it is "board".
+
+## Moving a part of it: cad_move_board_part
+Its numbers are the board editor's: millimetres on the sheet, x to the right, y DOWN, angles in degrees
+counter-clockwise seen from the front. middle_in_model says the same place in the model.
+- Where is it? { document, part: "J1" }
+- A connector in line with the hole in the wall it plugs in through, square to it, as far from the wall as it is now:
+  { document, part: "J1", to: { kind: "face", body: "Wall", pick: { hole: true, diameter: 9 } }, square: true }
+  distance: 4 puts it 4 mm from the middle of the hole's axis instead.
+- An LED right under its light hole in the lid: { document, part: "D1", to: { kind: "face", body: "Lid", pick: { hole: true, diameter: 3 } } }
+- Pad 1 on a sketch point: { document, part: "J1", by: "pad 1", to: { kind: "sketch", feature: "Layout", entity: "p1" } }
+- A place on the board: { document, part: "J1", x: 131.5, y: 90, angle: 90 }. The other side: { document, part: "J1", side: "back" }.
+
+What to line up with says a place, and some of it a direction: a hole, a pin or a round edge its axis; a flat face
+the line square to it through its middle; a straight edge the line square to it through its middle; a corner, a
+point or a hole that goes through the board's plane only the place. With a direction along the board the part goes
+in line with it and keeps its distance (mode "line"); otherwise, or with mode "on", it goes right there. What is
+put there is the middle of the part's outline, unless by says another point.
+
+- A locked part is refused: somebody fixed it. Ask before anyway: true.
+- Its tracks are not dragged along. The answer says how many ends on its pads have to be routed again: do that with
+  the board tools (apply_changes), and check with run_checks.
+- warnings name the parts it overlaps and pads that are off the board. dry_run: true says them before.
+- undo_changes puts it back, unless somebody has changed the part since.
+`;
+
 const PAGES = new Map<string, { title: string; text: () => string }>([
   ["guide", { title: "How to model in Junction", text: () => GUIDE }],
   ["sketch", { title: "Sketch shapes, entities and constraints", text: () => SKETCH }],
@@ -241,6 +280,7 @@ const PAGES = new Map<string, { title: string; text: () => string }>([
   ["variables", { title: "Variables, expressions, parts and materials", text: () => VARIABLES }],
   ["reuse", { title: "Project variables, derived parts and configurations", text: () => REUSE }],
   ["reading", { title: "Reading planes, axes, curves, sketches and tables back", text: () => READING }],
+  ["boards", { title: "Circuit boards in a model, and moving a part of one", text: () => BOARDS }],
 ]);
 
 /** Add a page (another domain's subject).  The same topic again replaces it. */

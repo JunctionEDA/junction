@@ -35,7 +35,7 @@ part studio (.jpart)                                   board (.kicad_pcb)
 - **Placement.** One of two, never both:
   - *By a Board feature* (`feature: <id>` on the link): the board is shown in the model by that feature and
     lies where it puts it. The worker takes the frame the feature was built with (`board/placement.ts
-    builtFrames`) and the feature's `origin` as the sheet point at the frame's origin, with no further turn; the
+    builtBoards`) and the feature's `origin` as the sheet point at the frame's origin, with no further turn; the
     answer carries them as `solved.frame`, `solved.anchor` and `solved.rotation` (`placementOf` reads those).
     The link's own `plane`, `lift`, `anchor` and `rotation` are not used. This is what **Link this board** makes
     when the studio already shows the board, and what **Show the board in the model** turns a link into (it adds

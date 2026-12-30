@@ -4,7 +4,7 @@
 //
 // A Board feature does not store its board: the worker is handed the board as it is now in the transient
 // parameter `$board`.  `feed.filter` is an input filter (document/inputs.ts) that adds it; the feed opens every
-// board it meets on the collaboration socket (source.ts), read-only, and calls `changed` when a board arrives
+// board it meets on the collaboration socket (source.ts) and calls `changed` when a board arrives
 // or an edit of it changes what a feature is built from, so the caller builds again.
 //
 // An Enclosure from board feature that follows its board gets its plan here too (enclosure-follow.ts): the feed
@@ -22,7 +22,8 @@ import type { JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { stableJson } from "../../../shared/itemdoc/itemdoc";
 import type { FeatureInput } from "../kernel/protocol";
 import type { BoardDelta, BoardReader, BoardSnapshotJson, Pt } from "./model";
-import { BoardSource, type BoardSourceOptions } from "./source";
+import type { BoardChange } from "../../pcb/exports/board-geometry";
+import { BoardSource, type BoardSourceOptions, type BoardWrite } from "./source";
 import { EnclosureFollower } from "./enclosure-follow";
 
 export const BOARD_FEATURE_TYPE = "board-reference";
@@ -40,6 +41,19 @@ export interface BoardFeedOptions {
 }
 
 const num = (v: unknown, d: number): number => (typeof v === "number" && isFinite(v) ? v : d);
+
+/**
+ * A board by itself, as an assembly places one: the input of a part studio of one Board feature with the id
+ * "board", on the Top plane, with the sheet's own origin as its origin.  Its faces are therefore called
+ * "board:front", "board:hole:H1", "board:part:J1:top" whoever builds it (the assembly's page, its history, the
+ * assistant's host), which is what mates to a board are stored with.
+ */
+export function loneBoard(docId: string): FeatureInput {
+  return {
+    id: "board", type: BOARD_FEATURE_TYPE, name: "Board", suppressed: false,
+    params: { board: docId, plane: { kind: "plane", plane: "top" }, x: 0, y: 0, z: 0, angle: 0, flip: false, origin: [0, 0], minHole: 1.5, minHeight: 1.5, marks: false },
+  };
+}
 
 export class BoardFeed {
   private readonly sources = new Map<string, BoardSource>();
@@ -66,6 +80,10 @@ export class BoardFeed {
 
   /** The reader of a board that is open, or null. */
   reader(docId: string): BoardReader | null { return this.sources.get(docId)?.reader || null; }
+  /** "" when this person may change that board now; otherwise why not, in a sentence. */
+  readOnly(docId: string): string { return this.sources.get(docId)?.readOnly() ?? "The board is no longer shown here."; }
+  /** Change the board (a part of it moved from the model: boardmove/): source.ts `write`. */
+  write(docId: string, changes: BoardChange[]): Promise<BoardWrite> { return this.sources.get(docId)?.write(changes) ?? Promise.resolve({ ok: false, why: "The board is no longer shown here." }); }
   /** The boards the last input named. */
   boards(): string[] { return Array.from(new Set([...Array.from(this.wanted.values()).map((f) => f.params.board as string), ...this.followed])); }
   /** True while a board the last input named has neither been read nor failed. */

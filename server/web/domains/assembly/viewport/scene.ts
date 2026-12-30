@@ -78,13 +78,16 @@ export class AssemblyScene {
    */
   setClip(planes: THREE.Plane[]): void {
     this.viewport.renderer.localClippingEnabled = true;
-    const cut = planes.length ? planes : null;
+    const cut = this.cut = planes.length ? planes : null;
     for (const m of [...this.materials, this.markedMaterial, this.edgeMaterial]) { if ((m.clippingPlanes || null) !== cut) { m.clippingPlanes = cut; m.needsUpdate = true; } }
     this.clipped = planes.length;
     this.viewport.invalidate();
   }
   /** how many planes cut the parts now (tests) */
   clipped = 0;
+  private cut: THREE.Plane[] | null = null;
+  /** While set, geometry it takes is not picked: a click goes through it (the box of a board part that is drawn somewhere else while it is being moved). */
+  pickThrough: ((instance: string, name: string) => boolean) | null = null;
 
   private onFrame = (): void => {
     for (const m of this.fat) m.resolution.set(this.viewport.width, this.viewport.height);
@@ -365,7 +368,17 @@ export class AssemblyScene {
     }
     let best: { pick: AssemblyPick; d: number } | null = null;
     const offer = (pick: AssemblyPick, d: number) => { if (!best || d < best.d) best = { pick, d }; };
-    const face = rc.intersectObjects(meshes, false)[0];
+    // what the section cut away is not there to be clicked, nor what is let through (pickThrough)
+    const cut = this.cut, through = this.pickThrough;
+    const there = (h: THREE.Intersection): boolean => {
+      if (cut && cut.some((p) => p.distanceToPoint(h.point) < 0)) return false;
+      if (!through) return true;
+      const w = owner.get(h.object)!, m = w.piece.piece.mesh;
+      const [list, at] = h.object === w.piece.mesh ? [m.faces, h.faceIndex == null ? -1 : h.faceIndex * 3] : h.object === w.piece.edges ? [m.edges, h.index ?? -1] : [null, h.index ?? -1];
+      const i = at < 0 ? -1 : list ? rangeOf(list.start, list.count, at) : at;
+      return i < 0 || !through(w.inst.id, (list ? list.names : m.vertices.names)[i]);
+    };
+    const face = rc.intersectObjects(meshes, false).find(there);
     let faceD = Infinity;
     if (face && face.faceIndex != null) {
       const w = owner.get(face.object)!, mesh = w.piece.piece.mesh;
@@ -376,7 +389,7 @@ export class AssemblyScene {
     const slack = 6 * px;
     if (want.edge) {
       rc.params.Line = { threshold: 5 * px };
-      const edge = rc.intersectObjects(edges, false).filter((h) => h.distance <= faceD + slack).sort((p, q) => (p.distanceToRay ?? 0) - (q.distanceToRay ?? 0))[0];
+      const edge = rc.intersectObjects(edges, false).filter((h) => h.distance <= faceD + slack && there(h)).sort((p, q) => (p.distanceToRay ?? 0) - (q.distanceToRay ?? 0))[0];
       if (edge && edge.index != null) {
         const w = owner.get(edge.object)!, mesh = w.piece.piece.mesh;
         const i = rangeOf(mesh.edges.start, mesh.edges.count, edge.index);
@@ -385,7 +398,7 @@ export class AssemblyScene {
     }
     if (want.vertex) {
       rc.params.Points = { threshold: 6 * px };
-      const vertex = rc.intersectObjects(points, false).filter((h) => h.distance <= faceD + slack).sort((p, q) => (p.distanceToRay ?? 0) - (q.distanceToRay ?? 0))[0];
+      const vertex = rc.intersectObjects(points, false).filter((h) => h.distance <= faceD + slack && there(h)).sort((p, q) => (p.distanceToRay ?? 0) - (q.distanceToRay ?? 0))[0];
       if (vertex && vertex.index != null) {
         const w = owner.get(vertex.object)!;
         offer({ instance: w.inst.id, piece: w.piece.piece.id, kind: "vertex", name: w.piece.piece.mesh.vertices.names[vertex.index], point: at(vertex.point) }, vertex.distance - 2e4);

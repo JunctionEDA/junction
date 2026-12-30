@@ -133,6 +133,9 @@ exploded views. Right edge: a rail of buttons for the panels.
   model, the clashing instances marked; clearance between two) and the **bill of materials** (parts with quantities
   and part numbers, under each sub-assembly the parts inside it, and under each board its electronic parts; CSV), as
   docked panels.
+- **Move board part** (`tools/move-board-part.ts`, the dialog of
+  [`../mechanical/boardmove/`](../mechanical/boardmove/README.md)): a part of a board that stands in the assembly is
+  dragged, turned, flipped or lined up with another instance's hole, edge, face or corner, and the board changes.
 - Two people can edit one assembly at once; an assembly open in one window follows a part studio or a board
   edited in another, live.
 
@@ -155,7 +158,8 @@ document, as the editor does. A conflict names the mates it is with; a drive out
 limits. See "The MCP tools" in the mechanical CONTRACT.md for the rules, and `scripts/cad-mcp-e2e.mjs` for a
 mechanism built with them. Flexible sub-assemblies, connectors, snap, mirror, display states, views, part properties and the rest of
 "Structure, reuse and display" are edits too (`mcp/more.ts`). Not there yet: a saved exploded view in
-`cad_render_view` (its `explode` is a number); board and model-file instances are listed but not built.
+`cad_render_view` (its `explode` is a number); model-file instances are listed but not built. A board instance is
+built from the board, and a part of it is moved with `cad_move_board_part`.
 
 ## Structure, reuse and display
 

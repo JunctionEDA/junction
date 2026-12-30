@@ -4,7 +4,7 @@
 // geometry by description), which is pure and is imported as it is by code that must stay pure itself
 // (assembly/mcp/model.ts).
 export {
-  OpenDoc, OpenStudio, addSceneKind, api, createDocument, findDocument, freePath, kernel, needProject, needWrite, pickFields, renderScene, standingMesh, studioOf, studioParts,
+  OpenDoc, OpenStudio, addSceneKind, api, boardOf, createDocument, deadlineOf, findDocument, freePath, kernel, needProject, needWrite, pickFields, renderScene, standingMesh, studioOf, studioParts,
   undoRecorded, type Built, type Scene, type SceneKind, type ScenePart,
 } from "./host";
 export { featureModelFile, setFeatureParamsByType } from "./host";

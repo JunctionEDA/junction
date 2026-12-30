@@ -10,12 +10,12 @@ this folder's: the link names the Board feature and takes its frame (CONTRACT.md
 | File | Where it runs | What |
 |---|---|---|
 | `../../pcb/exports/board-geometry.ts`, `board3d.ts` | page, worker, node | The electronics domain's documented exports: the board document, its outline, holes, parts, and the 3D viewer's meshes. Nothing else of `pcb/` is imported. |
-| `source.ts` `BoardSource` | page | Joins the board on the collaboration socket, read-only: the stored file, then every op as it is made. |
+| `source.ts` `BoardSource` | page, node | Joins the board on the collaboration socket: the stored file, then every op as it is made. `write` sends a change of the board (a part moved from the model, `../boardmove/`); `readOnly()` says why it may not. |
 | `model.ts` `BoardReader` | page, node | The board read item by item into outline pieces, holes and parts, with stable names. `update(ids)` costs the changed items. `snapshot()` is the board as plain JSON. |
 | `snapshot.ts` | everywhere | The snapshot's types. No imports from the page or from `pcb/`. |
 | `display.ts` `BoardDisplay` | page | The board as it looks, in the viewport: laminate, face images, a mesh per part. |
 | `brep.ts` `buildBoard` | worker | The snapshot as named solids. |
-| `placement.ts` | page, worker | The board's frame on a plane. |
+| `placement.ts` | page, worker | The board's frame on a plane; `builtBoards(state)`, where the Board features of a built model put theirs. |
 | `link.ts` `BoardLink` | page | One per open part studio: sources, displays, the worker's input, the debounce. |
 | `feed.ts` `BoardFeed` | page, node | The same input for everything that builds a part studio outside its own page (an assembly, Compare, the assistant, the board editor's enclosure): an input filter that supplies `$board`. |
 | `ShownBoards.tsx` | page | The first part of the Board panel: the boards this studio shows. |

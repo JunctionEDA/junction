@@ -364,6 +364,7 @@ const CAD_RESOURCES: &[(&str, &str, &str, &str)] = &[
     ("junction://cad/references", "references", "Naming and picking geometry", "How faces, edges and vertices are named, and picking them by description."),
     ("junction://cad/variables", "variables", "Variables, parts and materials", "Variables and expressions, part names, materials and their densities."),
     ("junction://cad/reading", "reading", "Reading the model back", "Where a plane, axis, point, curve or sketch is, as numbers; cut lists and bend tables."),
+    ("junction://cad/boards", "boards", "Circuit boards in a model", "Placing a board in a part studio or an assembly, and moving a part of it from there."),
     ("junction://cad/mates", "mates", "Assemblies and mates", "Inserting parts, connectors, every mate type with its parameters, and a hinge in one call."),
     ("junction://cad/features", "features", "The feature catalogue", "Every feature type of a part studio, one line each, by family."),
 ];
@@ -1063,7 +1064,8 @@ fn writes_of(name: &str, args: &Value, project: Option<&ProjectCtx>, undone: Opt
         "apply_changes" => design(said, said),
         "run_python" => design(args["pcb"].as_str().unwrap_or(said), "*"),
         "set_constraints" | "layout_reuse" | "layout_candidates" | "hdi" | "mcad_exchange" => design(said, "board"),
-        "cad_edit_features" | "cad_edit_assembly" => cad(said),
+        // (a board part moved from a model is one small edit of the board; it waits for edits of the model it is lined up with)
+        "cad_edit_features" | "cad_edit_assembly" | "cad_move_board_part" => cad(said),
         // a name that is taken is refused: two of these at once must not both find it free
         "cad_create_part_studio" | "cad_create_assembly" | "cad_import" | "create_pcb" | "cad_remove_documents" | "cad_trash" => Some(format!("documents/{}", p.id)),
         "undo_changes" | "redo_changes" => {
@@ -1487,6 +1489,8 @@ mod tests {
         assert_eq!(w("run_python", json!({ "pcb": "Module Driver" })), "design/module driver/*");
         assert_eq!(w("run_python", json!({})), "design//*");
         assert_eq!(w("cad_edit_features", json!({ "document": "plate" })), w("cad_edit_features", json!({ "document": "Plate.jpart" })));
+        assert_eq!(w("cad_move_board_part", json!({ "document": "plate", "part": "J1", "to": { "x": 5 } })), w("cad_edit_features", json!({ "document": "Plate.jpart" })));
+        assert_eq!(w("cad_move_board_part", json!({ "document": "plate", "part": "J1", "dry_run": true })), "");
         let board = p.docs[6].id;
         assert_eq!(writes_of("undo_changes", &json!({}), Some(&p), Some(board)).unwrap(), format!("design/{}/module driver/module driver.kicad_pcb", Uuid::nil()));
         // nothing is changed, or nothing another edit could get in the way of

@@ -34,7 +34,7 @@ A feature you make or edit opens in a dialog over the model, and the model previ
 
 ## Your board in the model
 
-Insert a board of the project and it appears in the model with its parts, following the board editor live. Model openings and standoffs off it. A case made by Enclosure from Board follows the board too, and **Board fit** checks that the parts have room: see [An enclosure that follows the board](/docs/mech/board-enclosure). The other way round, the model can **drive the board**: its outline, mounting holes and keep-outs follow the enclosure.
+Insert a board of the project and it appears in the model with its parts, following the board editor live. Model openings and standoffs off it. A case made by Enclosure from Board follows the board too, and **Board fit** checks that the parts have room: see [An enclosure that follows the board](/docs/mech/board-enclosure). The other way round, you can [move a part of the board](/docs/mech/move-board-parts) from the model, and the model can **drive the board**: its outline, mounting holes and keep-outs follow the enclosure.
 
 ## Check and share
 

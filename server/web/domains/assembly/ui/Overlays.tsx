@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cx } from "../../../shared/util";
 import { DIRECTIONS, Glyph, KeymapSheet, VIEW_KEYS, markingPlace, searchCommands, wedgeAt, wedgePlace, type Entry } from "../../mechanical/api-ui";
+import { boardPartAt, startBoardMove } from "../tools/move-board-part";
 import type { AssemblyEditor, PaletteAt } from "./assembly";
 import { allCommands, markingEntries } from "./commands";
 import { assemblyKeys, setPrefs, shortcutOf, usePref } from "./keys";
@@ -83,6 +84,7 @@ export function ContextMenu({ assembly }: { assembly: AssemblyEditor }) {
     document.addEventListener("keydown", key, true); document.addEventListener("pointerdown", away); window.addEventListener("blur", away); document.addEventListener("pointermove", move);
     return () => { document.removeEventListener("keydown", key, true); document.removeEventListener("pointerdown", away); window.removeEventListener("blur", away); document.removeEventListener("pointermove", move); };
   }, [at, marking]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const onBoard = useMemo(() => (at && at.instance ? boardPartAt(assembly, at.x, at.y) : null), [assembly, at]);
   if (!at) return null;
   const s = assembly.getState(), ro = !s.canEdit;
   const inst = at.instance ? s.instances.find((i) => i.id === at.instance) : undefined;
@@ -94,6 +96,7 @@ export function ContextMenu({ assembly }: { assembly: AssemblyEditor }) {
     const info = s.instanceInfo[inst.id];
     add(inst.source.kind === "part" ? "Edit the part" : inst.source.kind === "board" ? "Open the board" : "Open the sub-assembly", () => assembly.openSource(inst.id));
     if (inst.source.kind === "part") add("Edit in context", () => assembly.editInContext(inst.id), undefined, ro ? "View-only access" : null);
+    if (onBoard && inst.source.kind === "board") add(`Move ${onBoard.name} on the board…`, () => { startBoardMove(assembly, onBoard); });
     items.push(null);
     add(inst.fixed ? "Unfix" : "Fix", () => assembly.setFixed(ids, !inst.fixed), shortcutOf("fix"), ro ? "View-only access" : null);
     add(inst.hidden ? "Show" : "Hide", () => assembly.setHidden(ids, !inst.hidden), shortcutOf("hide"), ro ? "View-only access" : null);

@@ -10,7 +10,7 @@
 // that is committed when its dialog is accepted), the sketch that is open and the tool in hand.
 import type { ItemChange, ItemDoc, JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { clone } from "../../../shared/itemdoc/itemdoc";
-import { ItemDocSession, type SessionPeer, type SessionStatus } from "../../../shared/itemdoc/sync";
+import { ItemDocSession, type OutsideStep, type SessionPeer, type SessionStatus } from "../../../shared/itemdoc/sync";
 import type { DocumentHostContext } from "../../../platform/documents/host";
 import { Viewport3D } from "../../../shared/viewport3d/viewport3d";
 import * as THREE from "three";
@@ -242,8 +242,11 @@ export class PartStudio {
   }
 
   // ---------------------------------------------------------------- the document
-  /** Make an edit.  The changes come from document/edits.ts (or are built the same way). */
-  commit(changes: ItemChange[], o: { undoable?: boolean } = {}): boolean {
+  /**
+   * Make an edit.  The changes come from document/edits.ts (or are built the same way).  `outside` is what the same
+   * step did elsewhere (a part moved on a board): undone and done again with it, also when it is all there was.
+   */
+  commit(changes: ItemChange[], o: { undoable?: boolean; outside?: OutsideStep } = {}): boolean {
     if (this.pastDoc) { this.host.toast("This is an earlier version. Go back to the current one to edit.", 3000); return false; }
     const ok = this.session.commit(changes, o);
     if (ok && o.undoable !== false) this.countEdit(1, true);

@@ -28,10 +28,17 @@ export function boardFrame(plane: Frame, p: Placement, thickness: number): Frame
   };
 }
 
+/** Where a Board feature put its board, as the model keeps it. */
+export interface BuiltBoard { frame: Frame; thickness: number }
+const FRAMES = "board-frames";
+interface Kept { extras?: { [key: string]: unknown } }
+
 /**
- * The frames the Board features of the worker's model were last built with, by feature id.  A frame is a pure
- * function of the feature's parameters and of the model before it, and a feature is evaluated again whenever
- * either changes, so an entry is current for as long as its feature's result is.  Read by
- * services/board-placement.ts.
+ * The boards of a model as built, by the id of the Board feature that placed each.  Part of the model's state
+ * (ModelState.extras), so a model built in another configuration, or tried in a dry run, has its own.
  */
-export const builtFrames = new Map<string, { frame: Frame; thickness: number }>();
+export const builtBoards = (state: Kept): { [featureId: string]: BuiltBoard } => (state.extras?.[FRAMES] as { [featureId: string]: BuiltBoard } | undefined) || {};
+/** A Board feature says where it put its board (features/board-reference.ts). */
+export function keepBoard(ctx: { extra<T>(key: string): T | undefined; setExtra(key: string, value: unknown): void }, featureId: string, b: BuiltBoard): void {
+  ctx.setExtra(FRAMES, { ...(ctx.extra<{ [featureId: string]: BuiltBoard }>(FRAMES) || {}), [featureId]: b });
+}

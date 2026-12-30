@@ -26,3 +26,12 @@ export { download, formatBytes, openDialog, type DialogHandle } from "./tools/_d
 // configurations (panels/configurations.tsx ConfigTables with the editor's ConfigHost).
 export { ConfigTables, type ConfigHost } from "./panels/configurations";
 export { FilterPopup, type ListOption } from "./ui/FilterList";
+// Move board part (boardmove/): the session, its dialog with the arrows over the part, the pointer and the keys, for an
+// editor that shows boards itself (the assembly's tools/move-board-part.ts writes its `MoveHost`).
+export { MOVE_ICON, MovePane } from "./boardmove/MovePane";
+export { MoveSession, type MoveHost } from "./boardmove/session";
+export { MovePointer, partUnder } from "./boardmove/pointer";
+export { moveKey } from "./boardmove/keys";
+export { describeAim } from "./boardmove/words";
+export { meant, type Aimed } from "./boardmove/place";
+export { DEFAULT_UNITS } from "./document/units";

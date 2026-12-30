@@ -12,7 +12,7 @@ import { defineFeature } from "../core/feature";
 import type { PlaneRef } from "../core/geometry";
 import type { EvalContext } from "../kernel/types";
 import { buildBoard } from "../board/brep";
-import { boardFrame, builtFrames } from "../board/placement";
+import { boardFrame, keepBoard } from "../board/placement";
 import type { BoardSnapshotJson } from "../board/snapshot";
 
 export interface BoardReferenceParams {
@@ -69,7 +69,7 @@ export default defineFeature<BoardReferenceParams>({
     if (!built.board) throw ctx.fail("The board has no outline to build.");
     ctx.addBody(built.board.shape, built.board.names, { suffix: "board", name: ctx.feature.name, reference: true });
     if (built.parts) ctx.addBody(built.parts.shape, built.parts.names, { suffix: "parts", name: `${ctx.feature.name} parts`, reference: true });
-    builtFrames.set(ctx.feature.id, { frame, thickness: snap.thickness });
+    keepBoard(ctx, ctx.feature.id, { frame, thickness: snap.thickness });
     // the Board features of the model so far, for features that work on "every board" (board-fit.ts)
     ctx.setExtra("board-features", [...(ctx.extra<string[]>("board-features") || []).filter((x) => x !== ctx.feature.id), ctx.feature.id]);
     const notes: string[] = [];

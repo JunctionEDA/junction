@@ -58,7 +58,7 @@ export function DialogShell(p: ShellProps) {
   const [shut, setShut] = useState(!!p.keepFold && !!folded[p.className]);
   // inside the stage, whatever its size is now
   const clamp = (x: number, y: number) => {
-    const el = form.current, host = el?.parentElement;
+    const el = form.current, host = el?.offsetParent;   // the stage, also through a wrapper that has no box of its own
     if (!el || !host) return { x, y };
     return { x: Math.max(4, Math.min(x, host.clientWidth - el.offsetWidth - 4)), y: Math.max(4, Math.min(y, host.clientHeight - 40)) };
   };

@@ -587,6 +587,22 @@ test("assembly edits are refused together, each with what to do", async () => {
   assert.match(A.assemblyJson(loose, MATES, geo).instances[1].problem, /failed to build/);
 });
 
+test("a circuit board is put into an assembly by the middle of its back, turned about it, and refused in words", async () => {
+  // a board's own origin is the corner of its sheet: what is offered brings the middle of it to the origin (mcp/host.ts resolveInsert)
+  const { box } = await hingeParts(), sources = { brd: { status: "ready", pieces: [{ id: "board", name: "Board", mesh: box.bodies[0].mesh, local: null }] } };
+  const geo = { pieces: (s) => sources[s.docId] || { status: "error", message: "gone", pieces: [] } }, middle = [1, 0, 0, -130, 0, 1, 0, 70, 0, 0, 1, 0];
+  const offer = { offers: [{ source: { kind: "board", docId: "brd" }, name: "main", transform: middle }] };
+  const put = (e) => { const doc = I.parseItemDoc(AF.newAssemblyText(), "assembly"), p = A.planAssemblyEdits(doc, [{ op: "insert", board: "main.kicad_pcb", ...e }], { defs: MATES, geo, inserts: new Map([[0, offer]]) }); assert.deepEqual(p.problems, []); I.applyChanges(doc, p.changes); const i = AF.instancesOf(doc)[0], t = AF.transformOf(i); return { i, at: [0, 1, 2].map((r) => { const v = t[r * 4] * 130 + t[r * 4 + 1] * -70 + t[r * 4 + 3]; return Math.round(v * 1e6) / 1e6 + 0; }) }; };
+  assert.deepEqual(put({}).at, [0, 0, 0], "the middle of its back at the origin");
+  const lifted = put({ at: [5, 6, 7], name: "Main board", fixed: true });
+  assert.deepEqual(lifted.at, [5, 6, 7]); assert.equal(lifted.i.name, "Main board"); assert.equal(lifted.i.source.kind, "board"); assert.equal(lifted.i.fixed, true);
+  assert.deepEqual(put({ at: [5, 6, 7], rotate: { axis: [0, 0, 1], angle: 90 } }).at, [5, 6, 7], "turned about its middle");
+  // the call that names nothing, or no board of the project
+  const doc = I.parseItemDoc(AF.newAssemblyText(), "assembly");
+  const no = A.planAssemblyEdits(doc, [{ op: "insert" }, { op: "insert", board: "x" }], { defs: MATES, geo, inserts: new Map([[1, { offers: [], problem: 'There is no circuit board "x" in the project' }]]) });
+  assert.match(no.problems[0], /board/); assert.match(no.problems[1], /no circuit board "x"/);
+});
+
 test("the mate types are described from the registry, with what can be driven", () => {
   const text = A.mateTypesText(MATES, C.fieldDoc);
   for (const d of MATES) assert.ok(text.includes(`- ${d.type}: ${d.title}.`), d.type);

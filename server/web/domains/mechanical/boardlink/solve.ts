@@ -8,7 +8,7 @@ import type { ServiceContext } from "../kernel/service";
 import type { Body, Shape } from "../kernel/types";
 import { pointOf } from "../sketch/format";
 import { readLink, type BoardLinkItem, type Curve, type Drive, type DriveSource, type Solved, type SolvedDrive } from "./format";
-import { builtFrames } from "../board/placement";
+import { builtBoards } from "../board/placement";
 import { liftFrame, mmToNm, modelToBoard, type Placement } from "./transform";
 import type { Item } from "../../../shared/itemdoc/itemdoc";
 
@@ -236,7 +236,7 @@ export function solveLink(ctx: ServiceContext, link: BoardLinkItem, origins: { [
     // One placement: the board lies where its Board feature put it.  That feature's frame is the board's own
     // (x right and y up on the sheet, the normal from back to front), with the feature's `origin` at its origin,
     // so the sheet position of a model point needs no further turn.
-    const built = builtFrames.get(link.feature), o = origins[link.feature];
+    const built = builtBoards(ctx.state)[link.feature], o = origins[link.feature];
     const alive = ctx.state.bodies.some((b) => b.createdBy === link.feature);
     if (!built || !alive || !Array.isArray(o) || typeof o[0] !== "number" || typeof o[1] !== "number") out.errors.plane = "The Board feature that places this board is missing, suppressed or has not been built.";
     else { frame = built.frame; anchor = [o[0], o[1]]; rotation = 0; out.anchor = anchor; out.rotation = 0; }

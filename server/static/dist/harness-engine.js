@@ -299276,32 +299276,49 @@ var ItemDocSession = class {
   /**
    * Make an edit: applied here at once, sent to the server, and (unless `undoable` is false) put on the undo
    * stack as one step.  Returns false when nothing changed or the session may not edit.
+   *
+   * `outside` is what the same step did elsewhere (already done by the caller): it is undone and done again with
+   * the step.  With no changes of its own the step is that alone, and the document is not touched.
    */
   commit(changes, o = {}) {
-    if (!this.doc || !changes.length) return false;
+    if (!this.doc) return false;
+    if (!changes.length) {
+      if (!o.outside || o.undoable === false) return false;
+      this.undoStack.push({ undo: [], redo: [], at: Date.now(), outside: o.outside });
+      this.redoStack.length = 0;
+      this.opts.onChange(/* @__PURE__ */ new Set(), "local");
+      return true;
+    }
     if (!this.status.canEdit) {
       this.opts.onNotice?.(this.status.role === "commenter" ? "You can comment here, but not edit." : "You have view-only access.");
       return false;
     }
-    return this.applyLocal(changes, o.undoable === false ? "none" : "push", "local");
+    return this.applyLocal(changes, o.undoable === false ? "none" : "push", "local", o.outside);
   }
   undo() {
     const e = this.undoStack.pop();
     if (!e) return false;
     this.redoStack.push(e);
-    return this.applyLocal(e.undo, "none", "undo");
+    return this.replay(e, "undo");
   }
   redo() {
     const e = this.redoStack.pop();
     if (!e) return false;
     this.undoStack.push(e);
-    return this.applyLocal(e.redo, "none", "undo");
+    return this.replay(e, "redo");
+  }
+  replay(e, way) {
+    const did = this.applyLocal(e[way], "none", "undo");
+    if (!e.outside) return did;
+    if (!did) this.opts.onChange(/* @__PURE__ */ new Set(), "undo");
+    e.outside[way]();
+    return true;
   }
   /** Tell the others where this person is (a selection, a camera, a feature being edited).  Not stored. */
   setPresence(state2) {
     if (this.ws && this.ws.readyState === 1 && this.joined) this.ws.send(JSON.stringify({ type: "presence", docId: this.opts.docId, state: state2 }));
   }
-  applyLocal(changes, undo, origin) {
+  applyLocal(changes, undo, origin, outside) {
     const doc2 = this.doc;
     const inverse = [];
     const touched = /* @__PURE__ */ new Set();
@@ -299316,7 +299333,7 @@ var ItemDocSession = class {
     }
     if (!done2.length) return false;
     if (undo === "push") {
-      this.undoStack.push({ undo: inverse, redo: done2, at: Date.now() });
+      this.undoStack.push({ undo: inverse, redo: done2, at: Date.now(), ...outside ? { outside } : {} });
       this.redoStack.length = 0;
     }
     const op = { clientOpId: `web:${Date.now().toString(36)}:${++this.opN}`, changes: done2 };

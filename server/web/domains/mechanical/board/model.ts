@@ -173,6 +173,8 @@ export class BoardReader {
   get thickness(): number { return Math.max(0.1, Number(this.doc.thickness) || 1.6); }
   components(): BoardComponent[] { const out: BoardComponent[] = []; for (const c of this.cache.values()) if (c.component) out.push(c.component); return out; }
   component(id: string): BoardComponent | null { return this.cache.get(id)?.component || null; }
+  /** A footprint read as a part without being on the board: one that is being tried somewhere else (boardmove/). */
+  tried(item: BoardItem): BoardComponent | null { return readItem(item, this.doc).component; }
   edges(): EdgeSegment[] { const out: EdgeSegment[] = []; for (const c of this.cache.values()) if (c.edges.length) out.push(...c.edges); return out; }
   ruleAreas(): RuleArea[] { return ruleAreas(this.doc); }
 

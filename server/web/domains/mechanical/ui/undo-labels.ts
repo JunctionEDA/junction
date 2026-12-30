@@ -1,10 +1,11 @@
 // undo-labels.ts — what a step of the undo history did, in a few words ("Add Extrude 1", "Edit Sketch 2", "Delete
 // Fillet 1").  A step is the item changes it made and the ones that take it back (shared/itemdoc/sync.ts
 // UndoEntry); the words are worked out from those alone, with the document as it is now for the names of things
-// that are still there.  Pure.
+// that are still there.  A step that did something outside the document (a part moved on a board) says itself what
+// that was.  Pure.
 import type { Item, ItemChange, ItemDoc } from "../../../shared/itemdoc/itemdoc";
 
-export interface StepLike { undo: readonly ItemChange[]; redo: readonly ItemChange[]; at?: number }
+export interface StepLike { undo: readonly ItemChange[]; redo: readonly ItemChange[]; at?: number; outside?: { label: string } }
 
 const KINDS: { [type: string]: string } = { variable: "variable", folder: "folder", "named-view": "view", "selection-set": "selection set", "section-view": "section view", "board-link": "board link" };
 const nameOf = (item: Item | undefined): string => (item && typeof item.name === "string" && item.name ? item.name : "");
@@ -52,6 +53,7 @@ function describeChange(c: ItemChange, doc: ItemDoc | null, before: Item | undef
 /** A step in a few words.  The first change that says most leads; the rest are counted. */
 export function describeStep(step: StepLike, doc: ItemDoc | null = null): string {
   const changes = step.redo;
+  if (step.outside) return step.outside.label;
   if (!changes.length) return "Nothing";
   const removed = new Map<string, Item>();
   for (const u of step.undo) if (u.kind === "ADDED") removed.set(u.id, u.item);

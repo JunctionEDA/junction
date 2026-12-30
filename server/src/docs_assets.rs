@@ -18,6 +18,8 @@ pub fn image(name: &str) -> Option<(&'static [u8], &'static str)> {
         "an-thermal-3d.webp" => (include_bytes!("../web/platform/docs/content/img/an-thermal-3d.webp"), "image/webp"),
         "an-thermal-map.webp" => (include_bytes!("../web/platform/docs/content/img/an-thermal-map.webp"), "image/webp"),
         "basics-board.webp" => (include_bytes!("../web/platform/docs/content/img/basics-board.webp"), "image/webp"),
+        "cad-move-board-part-pcb.webp" => (include_bytes!("../web/platform/docs/content/img/cad-move-board-part-pcb.webp"), "image/webp"),
+        "cad-move-board-part.webp" => (include_bytes!("../web/platform/docs/content/img/cad-move-board-part.webp"), "image/webp"),
         "collab-chat.webp" => (include_bytes!("../web/platform/docs/content/img/collab-chat.webp"), "image/webp"),
         "collab-comments.webp" => (include_bytes!("../web/platform/docs/content/img/collab-comments.webp"), "image/webp"),
         "collab-compare.webp" => (include_bytes!("../web/platform/docs/content/img/collab-compare.webp"), "image/webp"),

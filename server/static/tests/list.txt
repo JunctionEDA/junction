@@ -158,6 +158,8 @@ cad-pattern-reapply
 cad-in-context
 mechanical-collab
 mechanical-board
+board-part-move
+board-part-aim
 cad-units
 cad-fields
 cad-plane-sizes

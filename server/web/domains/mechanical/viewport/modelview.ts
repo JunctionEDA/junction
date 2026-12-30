@@ -86,6 +86,8 @@ export class ModelView {
   onBodies: (() => void)[] = [];
   /** While set, a face, edge or vertex hit at a point it rejects is not picked (the part a section view cuts away). */
   pickClip: ((point: Vec3) => boolean) | null = null;
+  /** While set, faces, edges and vertices whose name it takes are not picked: a click goes through them (the box of a board part that is drawn somewhere else while it is being moved). */
+  pickThrough: ((name: string) => boolean) | null = null;
   private downAt: { x: number; y: number; boxing: boolean } | null = null;
   /** the corner of a default plane under the pointer, and the one being dragged */
   private corner: PlaneCorner | null = null;
@@ -498,6 +500,23 @@ export class ModelView {
     for (const h of hits) add(h.pick);
     return out;
   }
+  /**
+   * How far away the nearest face under the pointer is that hides what is behind it, of the bodies `of` takes
+   * (Infinity: none).  What is hidden, seen through, drawn as a wireframe or cut away hides nothing, and the filter
+   * does not matter.
+   */
+  depthAt(ev: { clientX: number; clientY: number }, of: (body: BodyResult) => boolean): number {
+    const rc = this.raycaster; rc.ray.copy(this.viewport.ray(ev)); rc.near = 0; rc.far = Infinity;
+    let best = Infinity;
+    for (const b of this.bodies.values()) {
+      if (!b.result.mesh || !b.group.visible || !b.mesh.visible || !of(b.result)) continue;
+      const m = Array.isArray(b.mesh.material) ? b.mesh.material[0] : b.mesh.material;
+      if (m && m.transparent && m.opacity < 0.98) continue;
+      const hit = rc.intersectObject(b.mesh, false).find((h) => !this.pickClip || this.pickClip([h.point.x, h.point.y, h.point.z]));
+      if (hit && hit.distance < best) best = hit.distance;
+    }
+    return best;
+  }
   /** What is under the pointer: a vertex before an edge before a face, a body before a sketch before a plane. */
   pick(ev: { clientX: number; clientY: number }): Pick | null {
     const ray = this.viewport.ray(ev), px = this.viewport.pixelSize();
@@ -516,7 +535,8 @@ export class ModelView {
     let faceD = Infinity;
     for (const [id, b] of this.bodies) {
       const mesh = b.result.mesh; if (!mesh) continue;
-      const hit = rc.intersectObject(b.mesh, false).find(kept);
+      const through = this.pickThrough, faceOf = (h: THREE.Intersection): string => { const i = h.faceIndex == null ? -1 : rangeOf(mesh.faces.start, mesh.faces.count, h.faceIndex * 3); return i < 0 ? "" : mesh.faces.names[i]; };
+      const hit = rc.intersectObject(b.mesh, false).find((h) => kept(h) && !(through && through(faceOf(h))));
       if (hit && hit.faceIndex != null) {
         faceD = Math.min(faceD, hit.distance);
         const i = rangeOf(mesh.faces.start, mesh.faces.count, hit.faceIndex * 3);
@@ -529,7 +549,8 @@ export class ModelView {
       const mesh = b.result.mesh; if (!mesh) continue;
       if (want("edge")) {
         rc.params.Line = { threshold: 5 * px };
-        const hit = rc.intersectObject(b.edges, false).filter(kept).sort((p, q) => (p.distanceToRay ?? 0) - (q.distanceToRay ?? 0))[0];
+        const through = this.pickThrough, open = (h: THREE.Intersection): boolean => { const i = through && h.index != null ? rangeOf(mesh.edges.start, mesh.edges.count, h.index) : -1; return i < 0 || !through!(mesh.edges.names[i]); };
+        const hit = rc.intersectObject(b.edges, false).filter((h) => kept(h) && open(h)).sort((p, q) => (p.distanceToRay ?? 0) - (q.distanceToRay ?? 0))[0];
         if (hit && hit.index != null && hit.distance <= faceD + slack) {
           const i = rangeOf(mesh.edges.start, mesh.edges.count, hit.index);
           if (i >= 0) offer({ kind: "edge", body: id, name: mesh.edges.names[i], point: at(hit.point) }, hit.distance, 1e4);
@@ -537,7 +558,8 @@ export class ModelView {
       }
       if (want("vertex")) {
         rc.params.Points = { threshold: 6 * px };
-        const hit = rc.intersectObject(b.points, false).filter(kept).sort((p, q) => (p.distanceToRay ?? 0) - (q.distanceToRay ?? 0))[0];
+        const through = this.pickThrough;
+        const hit = rc.intersectObject(b.points, false).filter((h) => kept(h) && !(through && h.index != null && through(mesh.vertices.names[h.index]))).sort((p, q) => (p.distanceToRay ?? 0) - (q.distanceToRay ?? 0))[0];
         if (hit && hit.index != null && hit.distance <= faceD + slack) offer({ kind: "vertex", body: id, name: mesh.vertices.names[hit.index], point: at(hit.point) }, hit.distance, 2e4);
       }
     }

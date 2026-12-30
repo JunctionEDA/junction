@@ -18,7 +18,12 @@
 import { McpToolError, type McpDocEntry, type McpDomainTools, type McpProject, type McpReply, type McpRequest } from "../../../platform/mcp/host";
 import { applyChanges, newId, newItemDoc, parseItemDoc, serializeItemDoc, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
 import { ItemDocSession } from "../../../shared/itemdoc/sync";
-import { BOARD_FEATURE_TYPE, BoardFeed } from "../board/feed";
+import { undoOfMove } from "../../pcb/exports/board-move";
+import { BOARD_FEATURE_TYPE, BoardFeed, loneBoard } from "../board/feed";
+import { builtBoards } from "../board/placement";
+import type { BoardReader } from "../board/model";
+import { meant, type Aimed } from "../boardmove/place";
+import { describeAim } from "../boardmove/words";
 import { looksOf } from "../document/appearance-items";
 import { PART_STUDIO_KIND, featuresOf, newPartStudioText } from "../document/format";
 import { setParams } from "../document/edits";
@@ -40,12 +45,13 @@ import { MAX_FACETS } from "../kernel/ops/exchange-meshsolid";
 import { UNIT_MM, writeBrep, writeStep, type ExportPart, type LengthUnit } from "../kernel/ops/exchange-step";
 import type { BodyMesh, DatumView, FeatureInput, SketchView } from "../kernel/protocol";
 import { measuredChanges, type MeasuredValue } from "../features/_cf-geo-measured";
-import type { Shape } from "../kernel/types";
+import type { BodyTopo, ModelState, Shape } from "../kernel/types";
 import { brepOf, placed } from "../services/_measure-kernel";
 import type { SketchData } from "../sketch/format";
 import { loadSolver } from "../sketch/solver/load";
 import type { SketchSolver } from "../sketch/solver/solve";
 import { catalogText, featureCatalog } from "./catalog";
+import { MoveError, planBoardMove, type StandingBoard, type Target } from "./board-move";
 import { bodyChanges, bodyStamp, datumJson, describeFeature, describePart, minThickness, placedBox, sketchPlacement } from "./describe";
 import { ANALYSIS_CHECKS, analysisChecks } from "./analysis-checks";
 import { SIMULATION_CHECKS, simulationChecks } from "./simulation-check";
@@ -405,10 +411,67 @@ export class OpenStudio extends OpenDoc {
     return this.input(doc, o);
   }
 
+  /** The boards that stand in the model as built, each with its place: what a part can be moved on (board-move.ts). */
+  standing(doc: ItemDoc, b: Built): StandingBoard[] {
+    const placed = builtBoards(b.engine.state);
+    return featuresOf(doc).flatMap((f): StandingBoard[] => {
+      const at = f.featureType === BOARD_FEATURE_TYPE && b.engine.state.bodies.some((x) => x.createdBy === f.id) ? placed[f.id] : undefined;
+      const [input] = at ? this.ownBoards([{ id: f.id, type: f.featureType, name: f.name, suppressed: false, params: f.params }]) : [];
+      const entry = input && this.projectDocs.find((d) => d.docId === input.params.board), reader = entry && this.boards.reader(entry.docId);
+      if (!at || !entry || !reader) return [];
+      const o = f.params.origin as unknown, origin: [number, number] = Array.isArray(o) && typeof o[0] === "number" && typeof o[1] === "number" ? [o[0], o[1]] : reader.centre();
+      return [standingBoard(this.boards, reader, entry, { key: f.id, name: f.name, pose: { frame: at.frame, origin, thickness: at.thickness } })];
+    });
+  }
+
   override close(): void { super.close(); this.boards.close(); this.derived.close(); if (this.engine) this.engine.dispose(); this.engine = null; for (const e of this.variants.values()) e.dispose(); this.variants.clear(); }
 }
 
+const standingBoard = (feed: BoardFeed, reader: BoardReader, entry: McpDocEntry, at: Pick<StandingBoard, "key" | "name" | "pose">): StandingBoard => ({
+  ...at, docId: entry.docId, path: entry.path, doc: () => reader.doc, readOnly: () => feed.readOnly(entry.docId), write: (changes) => feed.write(entry.docId, changes),
+});
+
 const open = new Map<string, OpenStudio>();
+
+/**
+ * A board of the project by itself, as an assembly places one: read live, and built into the solids a Board feature
+ * makes (board/feed.ts `loneBoard`), so its faces have the names the editor's mates are stored with.
+ */
+export class OpenBoard {
+  lastUsed = Date.now();
+  conn: Conn;
+  private readonly feed: BoardFeed;
+  private engine: RegenEngine | null = null;
+  constructor(readonly entry: McpDocEntry, req: McpRequest) {
+    this.conn = { base: req.base, token: req.token, agent: req.agent };
+    this.feed = new BoardFeed({ signedIn: true, changed: () => {}, socket: { socketUrl: req.base.replace(/^http/, "ws") + "/ws", fetchTicket: async () => this.conn.token, WebSocketImpl: agentSocket(() => this.conn.agent || "AI assistant") } });
+  }
+  async build(deadline: number): Promise<Built> {
+    const lone = loneBoard(this.entry.docId);
+    this.feed.filter([lone]);   // opens it
+    await this.feed.settled(15000);
+    if (!this.feed.reader(this.entry.docId)) throw new McpToolError(`${this.entry.path} could not be read. Try again.`);
+    const k = await kernel();
+    if (!this.engine) this.engine = new RegenEngine(k, FEATURES);
+    const result = await regenerateUntil(this.engine, this.feed.filter([lone]), 1, deadline, this.entry.path), r = result.features[0];
+    if (r && r.status === "error") throw new McpToolError(`${this.entry.path}: ${r.message || "the board could not be built"}`);
+    return { k, engine: this.engine, result };
+  }
+  /** The board where an instance of it stands (`frame`: the instance's own axes). */
+  standing(at: Pick<StandingBoard, "key" | "name"> & { frame: StandingBoard["pose"]["frame"] }): StandingBoard | null {
+    const reader = this.feed.reader(this.entry.docId);
+    return reader && standingBoard(this.feed, reader, this.entry, { key: at.key, name: at.name, pose: { frame: at.frame, origin: [0, 0], thickness: reader.thickness } });
+  }
+  close(): void { this.feed.close(); if (this.engine) this.engine.dispose(); this.engine = null; }
+}
+const openBoards = new Map<string, OpenBoard>();
+/** The open board of a document entry (opened on first use, kept while it is used). */
+export function boardOf(req: McpRequest, entry: McpDocEntry): OpenBoard {
+  let b = openBoards.get(entry.docId);
+  if (!b) { b = new OpenBoard(entry, req); openBoards.set(entry.docId, b); }
+  b.conn = { base: req.base, token: req.token, agent: req.agent }; b.lastUsed = Date.now();
+  return b;
+}
 
 export function needProject(req: McpRequest): McpProject { if (!req.project) throw new McpToolError("This tool needs a project."); return req.project; }
 export function needWrite(req: McpRequest, p: McpProject): void {
@@ -425,7 +488,7 @@ export function findDocument(p: McpProject, name: unknown, types: readonly strin
     if (docs.length === 1) return docs[0];
     throw new McpToolError(`Say which ${what} (document): ${listed()}.`);
   }
-  const q = name.trim().toLowerCase(), stem = (s: string) => s.replace(/\.(jpart|jasm)$/, "");
+  const q = name.trim().toLowerCase(), stem = (s: string) => s.replace(/\.(jpart|jasm|kicad_pcb)$/, "");
   const exact = docs.find((d) => d.path.toLowerCase() === q) || docs.find((d) => d.docId === q) || docs.find((d) => baseName(d.path).toLowerCase() === q);
   if (exact) return exact;
   const loose = docs.filter((d) => stem(baseName(d.path).toLowerCase()) === stem(q));
@@ -629,6 +692,8 @@ export interface ScenePart {
   mesh: BodyMesh;
   /** the kernel's shape, in its own space; null when this host cannot build it */
   shape: Shape | null;
+  /** its faces, edges and vertices as the kernel has them, by name; absent when this host did not build it */
+  topo?: BodyTopo;
   /** where it stands: the rows of a 3 x 4 matrix, or null for "as it is" */
   transform: number[] | null;
   /** parts that move as one (the pieces of one instance) share an owner: they are not checked against each other */
@@ -665,6 +730,10 @@ export interface Scene {
   drawn?: { sketches: SketchView[]; datums: (DatumView & { shape?: unknown })[] };
   /** a part studio's stored structural studies ("study" items), for cad_check to run one by name */
   studies?: { id: string; name: string }[];
+  /** the circuit boards that stand in it, for moving a part of one (cad_move_board_part) */
+  boards?(): StandingBoard[];
+  /** where a plane, reference geometry or a sketch curve of it is and which way it points (services/aim.ts) */
+  aim?(target: JsonObject): Promise<Aimed>;
 }
 export interface SceneKind {
   docType: string;
@@ -685,7 +754,7 @@ export function studioParts(doc: ItemDoc, b: Built): ScenePart[] {
     const mesh = b.result.bodies.find((x) => x.id === body.id)?.mesh;
     if (!mesh) continue;
     const mat = materialOf(doc, body.id);
-    out.push({ id: body.id, name: names[body.id] || body.name, body: body.id, mesh, shape: body.shape, transform: null, owner: body.id, color: hex(looks[body.id]?.color), density: dens[body.id] ?? null, material: mat?.name, createdBy: body.createdBy, mech: mat ? mechanicalOf(doc, body.id) : null });
+    out.push({ id: body.id, name: names[body.id] || body.name, body: body.id, mesh, shape: body.shape, topo: body.topo, transform: null, owner: body.id, color: hex(looks[body.id]?.color), density: dens[body.id] ?? null, material: mat?.name, createdBy: body.createdBy, mech: mat ? mechanicalOf(doc, body.id) : null });
   }
   return out;
 }
@@ -709,6 +778,8 @@ addSceneKind({
       features: features.map((f) => ({ id: f.id, name: f.name })),
       drawn: { sketches: built.result.sketches, datums },
       studies: studiesOf(doc),
+      boards: () => s.standing(doc, built),
+      aim: (target) => service(built, "aim", { target }) as Promise<Aimed>,
     };
   },
 });
@@ -790,12 +861,12 @@ function placedShape(k: Kernel, part: ScenePart): { key: string; brep: string; t
   return { key: t.key, brep: t.brep, transform: part.transform };
 }
 
-/** An engine-less kernel call: the services that take their shapes as arguments (interference, clearance). */
-async function kernelCall(k: Kernel, name: string, args: any): Promise<any> {
+/** An engine-less kernel call: the services that take their shapes as arguments (interference, clearance), or work on the bodies in `state` alone. */
+async function kernelCall(k: Kernel, name: string, args: any, state: ModelState = { bodies: [], sketches: {} }): Promise<any> {
   const svc = SERVICES.find((s) => s.name === name);
   if (!svc) throw new McpToolError(`This server's kernel has no "${name}" service.`);
   const mine: { delete(): void }[] = []; k.scope = mine;
-  try { return await svc.run({ oc: k.oc, k, state: { bodies: [], sketches: {} }, fail: (t) => new McpToolError(t) }, args); }
+  try { return await svc.run({ oc: k.oc, k, state, fail: (t) => new McpToolError(t) }, args); }
   catch (e) { if (e instanceof McpToolError) throw e; throw new McpToolError(e instanceof Error && e.message ? e.message : k.describe(e)); }
   finally { k.scope = null; for (const o of mine.reverse()) { try { o.delete(); } catch (x) { /* gone */ } } }
 }
@@ -1418,6 +1489,54 @@ async function renderView(req: McpRequest): Promise<McpReply> {
   };
 }
 
+// ---------------------------------------------------------------- a part of a board, moved from the model
+
+/** What a board part is to be lined up with, found in the scene and measured, where it stands. */
+async function targetOf(scene: Scene, v: any): Promise<Target> {
+  if (typeof v === "string" && v.trim()) {
+    // one word: a default plane, or a feature that makes reference geometry
+    const low = v.trim().toLowerCase(), f = (scene.features || []).find((x) => x.id === v || x.name.toLowerCase() === low);
+    v = ["top", "front", "right"].includes(low) ? { kind: "plane", plane: low } : f ? { kind: "datum", feature: f.id } : v;
+  }
+  if (v && typeof v === "object" && !v.kind) for (const kind of ["face", "edge", "vertex"]) if (v[kind] !== undefined) v = { ...v, kind, ...(typeof v[kind] === "string" ? { name: v[kind] } : { pick: v[kind] }) };
+  if (scene.aim && v && (v.kind === "plane" || v.kind === "datum" || v.kind === "sketch")) {
+    const f = (scene.features || []).find((x) => x.id === v.feature) || (scene.features || []).find((x) => x.name.toLowerCase() === String(v.feature || "").toLowerCase());
+    if (v.kind !== "plane" && !f) throw new McpToolError(`to: there is no feature "${v.feature}".`);
+    const geometry = await scene.aim(v.kind === "plane" ? { kind: "plane", plane: String(v.plane || "").toLowerCase() } : { kind: v.kind, feature: f!.id, ...(v.kind === "sketch" ? { entity: v.entity ?? null } : {}) });
+    return { geometry, label: describeAim(v.kind, geometry, v.kind === "plane" ? `${String(v.plane)[0].toUpperCase()}${String(v.plane).slice(1).toLowerCase()} plane` : f!.name) };
+  }
+  if (!v || typeof v !== "object" || !["face", "edge", "vertex"].includes(v.kind)) throw new McpToolError(`to is what the part lines up with: { kind: "face" | "edge" | "vertex", ${scene.partWord}, name or pick } (cad_find_geometry lists them)${scene.aim ? ', { kind: "plane", plane: "right" }, { kind: "datum", feature: "Axis 1" } or { kind: "sketch", feature, entity }' : ""}.`);
+  const found = geometryNamed(scene, v, "to");
+  if (found.length > 1) throw new McpToolError(`to finds ${found.length} ${v.kind}s, and the part lines up with one. Leave "all" out, or narrow the pick (nearest: [x, y, z]).`);
+  const { part, name } = found[0];
+  if (!part.topo || !scene.k) throw new McpToolError(`${part.name} is not built here, so nothing can be lined up with it.`);
+  // the seam of a round edge or wall is the edge or the wall (boardmove/place.ts)
+  const m = meant(part.mesh, v.kind, name);
+  const here: Aimed = await kernelCall(scene.k, "aim", { target: { ...m, body: part.body } }, { bodies: [{ id: part.body, name: part.name, rev: 0, createdBy: "", shape: part.shape as Shape, topo: part.topo }], sketches: {} });
+  const t = part.transform, turn = (d: number[]): [number, number, number] => (t ? [t[0] * d[0] + t[1] * d[1] + t[2] * d[2], t[4] * d[0] + t[5] * d[1] + t[6] * d[2], t[8] * d[0] + t[9] * d[1] + t[10] * d[2]] : [d[0], d[1], d[2]]);
+  const at = turn(here.at), geometry: Aimed = { kind: here.kind, at: t ? [at[0] + t[3], at[1] + t[7], at[2] + t[11]] : at, way: here.way && turn(here.way) };
+  return { geometry, label: describeAim(m.kind, geometry, part.name) };
+}
+
+async function moveBoardPart(req: McpRequest): Promise<McpReply> {
+  const p = needProject(req), a = req.args || {}, dry = a.dry_run === true;
+  const scene = await sceneOf(req), boards = scene.boards ? scene.boards() : [];
+  let plan: ReturnType<typeof planBoardMove>;
+  try { plan = planBoardMove(boards, a, a.to === undefined || a.to === null ? null : await targetOf(scene, a.to), { space: scene.kind === "assembly" ? "assembly space" : "the part studio" }); }
+  catch (e) { if (e instanceof MoveError) throw new McpToolError(e.message); throw e; }
+  const { board, change, after } = plan, said = { document: scene.document, ...plan.said, ...(scene.problems.length ? { problems: scene.problems } : {}) };
+  if (!change || !after) return { result: said };
+  if (dry) return { result: { ...said, dry_run: true, note: "Nothing was changed: this is where the part would be." } };
+  needWrite(req, p);
+  const no = board.readOnly();
+  if (no) throw new McpToolError(`${plan.name} was not moved. ${no}`);
+  const stored = await board.write([change]);
+  if (!stored.ok) throw new McpToolError(`${plan.name} was not moved. ${stored.why}`);
+  // the board is another domain's document: the change is recorded as one of the board's own, and undone like one
+  const undo = undoOfMove(board.doc(), plan.id, plan.before, after);
+  return { result: said, ...(undo ? { record: { docId: board.docId, title: plan.title, edits: plan.edits, undo: { domain: "pcb", ...undo } } } : {}) };
+}
+
 async function describe(req: McpRequest): Promise<McpReply> {
   const scene = await sceneOf(req);
   const m = massOfScene(scene);
@@ -1682,10 +1801,12 @@ export const MECHANICAL_TOOLS: McpDomainTools = {
     cad_create_part_studio: createStudio,
     cad_remove_documents: removeDocuments,
     cad_trash: trashTool,
+    cad_move_board_part: moveBoardPart,
   },
   undo,
   sweep(idleMs: number): void {
     const now = Date.now();
     for (const [id, s] of open) if (now - s.lastUsed > idleMs) { s.close(); open.delete(id); }
+    for (const [id, b] of openBoards) if (now - b.lastUsed > idleMs) { b.close(); openBoards.delete(id); }
   },
 };

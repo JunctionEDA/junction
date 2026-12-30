@@ -9,14 +9,17 @@
 // the mates put them), so cad_render_view, cad_describe, cad_check, cad_measure, cad_find_geometry and
 // cad_export work on a .jasm as they do on a .jpart.
 //
-// What this host does not build: board instances and model-file instances (they need the electronics reader and
-// a file source of their own).  They are kept, listed, and left out of pictures and checks with a note.
+// A board instance is built from the board as it is now, into the solids the editor picks and mates on (its laminate
+// and its parts' envelopes: assembly/sources/board.ts), and a part of it can be moved (cad_move_board_part).
+//
+// What this host does not build: model-file instances (they need a file source of their own).  They are kept,
+// listed, and left out of pictures and checks with a note.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { McpToolError, type McpDocEntry, type McpDomainTools, type McpProject, type McpReply, type McpRequest } from "../../../platform/mcp/host";
 import { newId, newItemDoc, serializeItemDoc, type Item, type ItemChange, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
 import { choiceKey, choiceLabel, configurationsJson, densities, featuresOf, hasConfigurations, materialOf, minimalChoice, namedBodies, parseChoice, partNamesOf, type BodyMesh, type ConfigChoice, type ConfigColumn } from "../../mechanical/api";
 import {
-  OpenDoc, addReference, addSceneKind, api, applyRecorded, createDocument, fieldDoc, findDocument, freePath, kernel, looksOf, needProject, needWrite, pickFields, placedBox, standingMesh, studioOf, undoRecorded,
+  OpenDoc, addReference, addSceneKind, api, applyRecorded, boardOf, createDocument, deadlineOf, fieldDoc, findDocument, freePath, kernel, looksOf, needProject, needWrite, pickFields, placedBox, standingMesh, studioOf, undoRecorded,
   type Scene, type ScenePart,
 } from "../../mechanical/mcp/api";
 import { multiply } from "../core/transform";
@@ -29,6 +32,7 @@ import { bomCsv, bomRowJson, combinedBom, partCount } from "../services/bom";
 import { LIBRARY_FOLDER, existingStudio, fileStem, supplierOf, type ModelHit, type ModelSearch } from "../suppliers/model";
 import { assemblyJson, assemblyPath, brokenBy, mateTypesText, planAssemblyEdits, solveAssembly, type AssemblyGeometry, type Piece, type ResolvedInsert, type SourcePieces } from "./model";
 import { overlayGeo } from "./more";
+import { placeAtOrigin } from "../sources/board";
 import { pushThumbnail } from "../thumbnail-host";
 import type { ThumbnailPart } from "../../mechanical/thumbnail";
 import { expandFasten, fastenPage, isFasten, type FastenStanding } from "./fasten";
@@ -79,8 +83,10 @@ function configurationsOf(doc: ItemDoc): unknown[] {
 
 // ---------------------------------------------------------------- the geometry of the instances
 
-/** What a piece is beyond its mesh: the kernel's shape and what it is made of. */
-interface PieceExtra { shape: any; color?: number; density: number | null; material?: string }
+/** What a piece is beyond its mesh: the kernel's shape with its named faces, and what it is made of. */
+interface PieceExtra { shape: any; topo?: ScenePart["topo"]; color?: number; density: number | null; material?: string }
+/** the green of a circuit board, and a paler one for the boxes round its parts, in a picture made here */
+const BOARD_COLOR = 0x2f7d4f, BOARD_PARTS_COLOR = 0x8fb89d;
 interface Gathered {
   geo: AssemblyGeometry;
   extras: Map<string, PieceExtra>;   // by `${kind}:${docId}:${piece id}`
@@ -122,7 +128,7 @@ async function gather(req: McpRequest, p: McpProject, doc: ItemDoc, more: readon
           const body = built.engine.state.bodies.find((x) => x.id === b.id);
           const mat = materialOf(sdoc, b.id);
           pieces.push({ id: b.id, name: names[b.id] || b.name, mesh: b.mesh, local: null });
-          extras.set(`${key}:${b.id}`, { shape: body ? body.shape : null, color: hex(looks[b.id]?.color), density: dens[b.id] ?? null, material: mat?.name });
+          extras.set(`${key}:${b.id}`, { shape: body ? body.shape : null, topo: body?.topo, color: hex(looks[b.id]?.color), density: dens[b.id] ?? null, material: mat?.name });
           parts[s.docId][b.id] = { name: names[b.id] || b.name, ...(mat ? { material: mat.name } : {}), ...(props[b.id] ? { props: props[b.id] } : {}) };
         }
         const failed = built.result.features.filter((f) => f.status === "error").length;
@@ -157,7 +163,18 @@ async function gather(req: McpRequest, p: McpProject, doc: ItemDoc, more: readon
         for (const [id, bodies] of Object.entries(inner.parts)) if (!parts[id]) parts[id] = bodies;
         all.set(key, { status: "ready", pieces });
       } catch (e) { fail(`${entry.path} could not be opened: ${e instanceof Error ? e.message : String(e)}`); }
-    } else fail(`${entry.path} is a ${s.kind === "board" ? "circuit board" : "model file"}: the tool host does not build those, so it is left out of pictures, checks and exports here (it is still in the assembly).`);
+    } else if (s.kind === "board") {
+      try {
+        const built = await boardOf(req, entry).build(deadlineOf(req)), pieces: Piece[] = [];
+        for (const b of built.result.bodies) {
+          if (!b.mesh) continue;
+          const body = built.engine.state.bodies.find((x) => x.id === b.id), parts = b.id.endsWith(":parts");
+          pieces.push({ id: b.id, name: parts ? "parts" : "board", mesh: b.mesh, local: null });
+          extras.set(`${key}:${b.id}`, { shape: body ? body.shape : null, topo: body?.topo, color: parts ? BOARD_PARTS_COLOR : BOARD_COLOR, density: null });
+        }
+        all.set(key, { status: "ready", pieces });
+      } catch (e) { fail(e instanceof Error ? e.message : `${entry.path} could not be built.`); }
+    } else fail(`${entry.path} is a model file: the tool host does not build those, so it is left out of pictures, checks and exports here (it is still in the assembly).`);
   }
   const geo: AssemblyGeometry = {
     pieces(source): SourcePieces {
@@ -189,7 +206,7 @@ function partsOf(doc: ItemDoc, g: Gathered, transforms: ReadonlyMap<string, Tran
       const piece = flex ? { ...piece0, local: flexibleLocal(flex, piece0.id, piece0.local, (id) => g.subs.get(id)?.doc || null) } : piece0;
       const x = g.extras.get(`${i.source.kind}:${i.source.docId}${buildKey(i.source)}:${piece.id}`);
       parts.push({
-        id: i.id, name: src.pieces.length > 1 ? `${i.name} / ${piece.name}` : i.name, body: piece.id, mesh: piece.mesh, shape: x ? x.shape : null,
+        id: i.id, name: src.pieces.length > 1 ? `${i.name} / ${piece.name}` : i.name, body: piece.id, mesh: piece.mesh, shape: x ? x.shape : null, topo: x?.topo,
         transform: piece.local ? multiply(place, piece.local) : place, owner: i.id, color: x?.color, density: x ? x.density : null, material: x?.material, createdBy: i.name,
       });
       owners.push(i);
@@ -257,6 +274,11 @@ addSceneKind({
       document: entry.path, kind: "assembly", k: parts.some((x) => x.shape) ? await kernel() : null, parts, problems, partWord: "instance", configuration: label,
       notes: [`Mates (${mates.length}): ${mates.join("; ") || "none yet"}`, `Freedoms left: ${solve.freedoms === null ? "not counted" : solve.freedoms}.` + (solve.hints ? " " + solve.hints.join(" ") : "")],
       refOf: (part, kind, name) => ({ instance: owners[parts.indexOf(part)]?.name || part.name, [kind]: name }),
+      boards: () => instancesOf(doc).flatMap((i) => {
+        const board = i.source.kind === "board" && !i.suppressed ? p.docs.find((d) => d.docId === i.source.docId) : undefined, t = solved.transforms.get(i.id) || storedTransform(i);
+        const stands = board && boardOf(req, board).standing({ key: i.id, name: i.name, frame: { origin: [t[3], t[7], t[11]], x: [t[0], t[4], t[8]], y: [t[1], t[5], t[9]], normal: [t[2], t[6], t[10]] } });
+        return stands ? [stands] : [];
+      }),
     };
     if (req.tool === "cad_render_view") {
       // an exploded view: every instance moved away from the middle of the assembly, as the editor's Explode does
@@ -405,6 +427,11 @@ async function resolveInsert(req: McpRequest, p: McpProject, self: McpDocEntry, 
       const through = await assemblyPath(entry.docId, self.docId, async (id) => { const e2 = p.docs.find((d) => d.docId === id); try { return e2 ? instancesOf(await assemblyOf(req, e2).doc()) : null; } catch { return null; } });
       if (through) return { offers: [], problem: `${entry.path} cannot be placed in ${self.path}: it already contains ${self.path} (${through.map((id) => p.docs.find((d) => d.docId === id)?.path || id).join(" > ")}), so the assembly would contain itself` };
       return { offers: [{ source: { kind: "assembly", docId: entry.docId }, name: stemOf(entry.path) }] };
+    }
+    if (e.board !== undefined) {
+      entry = findDocument(p, e.board, ["kicad_pcb"], "circuit board", "(none in this project)");
+      const built = await boardOf(req, entry).build(deadlineOf(req));
+      return { offers: [{ source: { kind: "board", docId: entry.docId }, name: stemOf(entry.path), transform: placeAtOrigin(built.result.bodies.flatMap((b) => (b.mesh ? [{ id: b.id, name: b.name, mesh: b.mesh, transform: null }] : []))) }] };
     }
     if (e.standard !== undefined || e.model !== undefined) {
       let hit: ModelHit | undefined;
@@ -659,13 +686,15 @@ its designation as part_number); cad_search_models finds standard hardware and s
   inserted. Also assembly: "Sub.jasm" (a sub-assembly, rigid until { op: "flexible" }), standard: "M5x20 socket head" (a standard part the
   server draws: socket head, button head and countersunk screws, hex nuts, washers, bearings, …), or
   model: { provider, id, title } from cad_search_models. The model is added to the project as a part studio.
+  board: "main.kicad_pcb" places a circuit board as it is now (at: where the middle of its back face goes); mate it by
+  "board:back" or a mounting hole, "board:hole:H1" (cad_reference topic "boards").
 - { op: "fix", instance, fixed? }: pin an instance. Fix the base part first, or everything floats.
 - { op: "move", instance, to?: [x, y, z], by?: [dx, dy, dz], rotate?: { axis, angle, about? } }: mates still hold.
 - { op: "mate", type, a, b, name?, params?, ref? }: b is moved to a. { op: "set_mate", mate, a?, b?, params?, type?, name? }.
   A move that turns a part turns it exactly as asked where its mates allow (a ball-mated part swings about its point).
 - { op: "drive", mate, value, key? }: set a mate's angle (degrees) or distance (mm), the other mates holding; stored.
   A value outside the mate's limits is refused with the limits; one the other mates stop says which.
-- { op: "replace", instance, part | assembly | standard | model, body? }: the same instance shows another part. Its
+- { op: "replace", instance, part | assembly | board | standard | model, body? }: the same instance shows another part. Its
   mates keep their geometry names; one whose face the new part lacks is reported and must be given again (set_mate).
 - { op: "copy", instance, count?, step: [dx, dy, dz] }: plain copies in a row (count of them).
 - { op: "relation", type, a, b?, params?, name?, ref? }: tie the values of two mates so they move together. a and b are

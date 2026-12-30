@@ -12,6 +12,7 @@ It is the one entry point. The parts with a README of their own are linked from 
 | A board shown in a part studio (PCB → CAD) | [`board/README.md`](board/README.md) |
 | A part studio driving a board (CAD → PCB), the part studio's half | [`boardlink/README.md`](boardlink/README.md) |
 | … and the board editor's half | [`../pcb/mech/README.md`](../pcb/mech/README.md) |
+| Moving a part of a board from the model | [`boardmove/README.md`](boardmove/README.md) |
 
 Everything here is implemented and tested unless a line says otherwise. The limits are listed at the end; read
 them before promising something to a user.
@@ -44,6 +45,7 @@ Three things cross between documents, and each has one place:
 ```
 board (.kicad_pcb) ──read live──▶ Board feature in a part studio      board/        (BoardLink on the page, BoardFeed elsewhere)
 part studio ──link item, solved──▶ the board's outline, holes, keep-outs   boardlink/ + pcb/mech/
+part studio, assembly ──Move board part──▶ a footprint's place on the board   boardmove/ + pcb/exports/board-move.ts
 part studio, board, assembly ──read live──▶ instances of an assembly   assembly/sources/
 ```
 
@@ -125,13 +127,14 @@ off.
 | `domains/mechanical/ui/` | The part studio controller (`studio.ts`) and its React frame: the toolbar and everything that can be started (`commands.ts`), the dialogs (`DialogShell`, `FeatureDialog`, `SketchDialog`; `fields.ts` is what a click means to a field), the feature list, the view cube, the status bar, the tool search and menus (`Overlays.tsx`; `search.ts` is how a tool is found), the docks (`panels.ts`), a person's preferences (`prefs.ts`), how an icon is drawn (`Glyph.tsx`). |
 | `domains/mechanical/collab/` | Presence, Follow, two people in one feature, comments pinned to geometry. |
 | `domains/mechanical/inspect/` | Measure, section view, mass properties, appearance and display modes. |
-| `domains/mechanical/board/` | A board in a part studio: reading it live, its picture, its solids, `BoardFeed`. |
+| `domains/mechanical/board/` | A board in a part studio: reading it live and writing to it, its picture, its solids, `BoardFeed`. |
 | `domains/mechanical/boardlink/` | The link item with which a part studio drives a board. |
+| `domains/mechanical/boardmove/` | Move board part: a footprint dragged, turned, flipped or lined up from the model it stands in, in a part studio and in an assembly. |
 | `domains/mechanical/history/`, `compare/`, `mcp/`, `thumbnail.ts` | The part studio's side of the platform's history, Compare, assistant tools and thumbnails. |
 | `domains/mechanical/api.ts`, `api-ui.ts` | What other domains may import from this one (`api-ui.ts`: React pieces, the view cube, and the pieces of the chrome the assembly's toolbar is made of: `Glyph`, the tooltip, the tool search's matching, the marking menu's geometry, the rules of rebinding keys and `KeymapSheet`). |
 | `domains/assembly/` | The assembly editor: see its README. |
 | `domains/pcb/mech/` | The board editor's side of the board link. |
-| `domains/pcb/exports/` | What the electronics domain offers the others (the board as geometry, as 3D pieces). |
+| `domains/pcb/exports/` | What the electronics domain offers the others (the board as geometry, as 3D pieces, a part of it moved). |
 
 Server: `server/src/itemdoc.rs` (the document types and the fold), `dockind.rs` (how each document type behaves
 for history, merging, folding and thumbnails), `itemmerge.rs` (the three-way merge), `http.rs` (`doc_type_for`,
@@ -697,8 +700,9 @@ document's variables (`document/variables.ts resolveInputs`), then runs the inpu
 what a feature needs that is not in the document. There is one today: a Board feature's board (`$board`),
 which is read live from the board document and never stored. On the studio's own page the filter is
 `board/link.ts` (which also draws the board); everywhere else it is `board/feed.ts` `BoardFeed`, which opens the
-boards it meets on the collaboration socket, read-only, and calls `changed` when a board arrives or an edit of
-it changes what a feature is built from. A caller that builds once awaits `feed.settled()` first.
+boards it meets on the collaboration socket and calls `changed` when a board arrives or an edit of it changes what
+a feature is built from. Both can also write to a board they hold (`write`, `readOnly`): that is how a part is moved
+from the model. A caller that builds once awaits `feed.settled()` first.
 
 | Who builds a part studio | Where | How |
 |---|---|---|
@@ -831,7 +835,8 @@ in the page's own worker).
 
 Services today: `mass-properties`, `measure-entities`, `measure-clearance`, `interference` and `clearance`
 (shapes sent as BRep text, for the assembly), `body-brep`, `export-step`, `export-mesh`, `export-outline`,
-`export-convert`, `sketch-project`, `compare-versions`, `board-placement`, `boardlink-solve`, `ref-geometry`
+`export-convert`, `sketch-project`, `compare-versions`, `board-placement`, `boardlink-solve`, `aim` (what a picked
+thing says about where: a point and a direction, `kernel/ops/aimed.ts`), `ref-geometry`
 (what named faces, edges and vertices looked like before a feature consumed them), `sketch-follow`,
 `thread-attributes`, `drawing-view`, `drawing-holes`, and the analysis services `analysis-draft`,
 `analysis-curvature`, `analysis-comb`, `analysis-dihedral` and `analysis-thickness` ("Analysis services").
@@ -1436,6 +1441,11 @@ Two directions, each with its README; what joins them is here.
   placed by the feature; **Show the board in the model** on a link without one adds a Board feature exactly
   where the link has the board (the link's plane and lift, its sheet anchor as the feature's origin, the
   opposite turn) and hands the placement to it. A link with no Board feature keeps its own four values.
+- **A part of the board, by hand.** Move board part (`boardmove/`) puts a footprint somewhere else from the model:
+  one edit of the board, written over the socket the model reads it on (`BoardSource.write`). It is no drive: nothing
+  is kept, and the part is free afterwards. [`boardmove/README.md`](boardmove/README.md).
+- **Where a Board feature put its board** is part of the model: `builtBoards(state)` (`board/placement.ts`, the model
+  extra `board-frames`), for the link's solver, the page's display and the assistant alike.
 - **One panel.** "Board" in the right dock lists the boards the studio shows and the board it drives.
 - The loop is closed and stable: the tray drives the outline, the outline changes the board, the Board feature
   is rebuilt from the board, the link is solved again and gives the same answer.
@@ -1483,12 +1493,14 @@ Nothing has to be open in a browser. A document is joined over the collaboration
 a person's; the model is built by the same `RegenEngine` on the same OpenCascade build as the page's worker
 (`OpenStudio.regen`), one kernel for every document the process has open; sketches are solved by the same
 PlaneGCS build. What the host needs: `node` on the server's PATH (`KC_NODE`) and the kernel's
-`occ-kernel.wasm` (beside the Python runtime, or `KC_OCC_WASM`). Board instances and model-file instances of an
-assembly are not built by the host (they are listed, and left out of pictures and checks with a note).
+`occ-kernel.wasm` (beside the Python runtime, or `KC_OCC_WASM`). A board instance is built from the board as an
+assembly's page builds one (`OpenBoard`, `board/feed.ts` `loneBoard`), so its faces have the names mates are stored
+with; it is left out of nothing. Model-file instances are not built by the host (they are listed, and left out of
+pictures and checks with a note).
 
 | Tool | |
 |---|---|
-| `cad_reference` | short pages: `guide` (the workflow, a part in one call), `sketch`, `references` (names and picks), `variables` (also parts and materials), `mates`, `features` (every type, a line each) |
+| `cad_reference` | short pages: `guide` (the workflow, a part in one call), `sketch`, `references` (names and picks), `variables` (also parts and materials), `mates`, `boards` (placing a board in a model, moving a part of it), `features` (every type, a line each) |
 | `cad_feature_types` | the feature catalogue in steps: families and the everyday types; `query` / `family` to search; `type` for one type's parameters and an example edit |
 | `cad_describe` | a part studio or an assembly in a few lines of text: sizes, positions, holes by diameter, features, mates, freedoms |
 | `cad_get_features` | the tree with each feature's state (and a hint when it failed), the variables, the bodies; `feature` for one in full (a sketch's entities, regions, definedness); `compact`, `fields`, `offset`, `limit` |
@@ -1503,6 +1515,7 @@ assembly are not built by the host (they are listed, and left out of pictures an
 | `cad_create_part_studio`, `cad_create_assembly` | new documents |
 | `cad_get_assembly` | instances with placements and freedoms, mates with state and values, relations, groups, patterns, folders, positions and exploded views, the solve report |
 | `cad_edit_assembly` | insert (a part studio's bodies, another assembly, `standard` hardware, a supplier's `model`), move, fix, copy, rename, suppress, hide, delete, `mate` (Width by `faces: [a, b]`), `set_mate`, `drive`, `relation`, `group`, `pattern`, `replicate`, `position`, `folder`, `replace`, `explode`, `fasten`, `flexible`, `dissolve`, `subassembly`, `connector`, `mirror`, `snap`, `display`, `view`, `properties`, `pin`; solved after each edit; `dry_run`, `atomic` (refuse a call that leaves a mate in conflict) |
+| `cad_move_board_part` | a part of a board moved from the model it stands in: where it is; lined up with a face, an edge, a corner, a plane, reference geometry or a sketch curve; to a place, turned, on the other side; `dry_run`; locks and what it overlaps are said. The change is one of the board (`undo.domain` `pcb`) |
 | `cad_search_models` | the server's supplier search (`server/src/models3d`): standard parts and suppliers' models |
 | `cad_get_bom` | the assembly's bill of materials, the parts inside sub-assemblies under their row, part numbers of hardware (also CSV) |
 
@@ -1563,10 +1576,10 @@ become `resource_link` content.
 Tests: `static/tests/cad-mcp.test.js` and `cad-mcp-tools.test.js` (the pure parts against the real kernel and
 solver: catalogue, shapes and constraints, picks, staged batches, variables, parts, describing, the picture, an
 assembly planned, mated, driven and refused), the server's `mcp::tests`, and against a running server
-`scripts/cad-history-mcp.mjs` and `scripts/cad-mcp-e2e.mjs`.
+`scripts/cad-history-mcp.mjs`, `scripts/cad-mcp-e2e.mjs` and `scripts/cad-board-move-mcp.mjs`.
 
-Not done: explicit mate connectors, named positions and groups have no edit op; board and model-file instances
-are not built headless; `thickness` is an estimate; a supplier's model fetched for an insert stays in the
+Not done: explicit mate connectors, named positions and groups have no edit op; model-file instances are not
+built headless; `thickness` is an estimate; a supplier's model fetched for an insert stays in the
 project as a part studio when the rest of that call is refused.
 
 ## Running and testing
@@ -1593,14 +1606,15 @@ Tests, each runnable alone with `node static/tests/<name>.test.js`:
 | `mechanical-features`, `mechanical-patterns` | every solid feature; reference geometry, patterns, sweep, loft, variables |
 | `mechanical-collab` | presence, the draft's rebase, comment anchors, the project room, the `docs` notice, sessions under concurrent edits |
 | `mechanical-board`, `cad-boardlink`, `pcb-mech` | the board reader and its solids; the link, its transform and solver; the board editor's reconciler and check |
+| `board-part-move`, `board-part-aim` | a board part moved from the model: what is written, locks, undo, the live board that is written to against a scripted server, the dialog's session, the assistant's planning; what a pick means, measured by the real kernel, and a connector put in line with a hole and built again |
 | `mechanical-exchange`, `cad-analysis` | import (with its cache) and every export; measure, section, mass, interference, the bill of materials |
 | `assembly-doc`, `assembly-solver`, `assembly-model` | the `.jasm` format; every mate and the solver; connectors, an assembly following a rebuilt part |
 | `cad-history`, `cad-mcp` | the feature diff and the 3D diff; the assistant's planning and a plan built in the real kernel |
 | `cargo test itemdoc`, `itemmerge`, `dockind` | the server's fold, merge rules, and what each document kind answers |
 
 `static/tests/cad-load.js` bundles a module for a node test: `const { load } = require("./cad-load"); const F =
-load("domains/mechanical/document/format.ts");`. New test files must be added to the `for t in …` list of the
-`test` script in `package.json` to run in CI.
+load("domains/mechanical/document/format.ts");`. New test files must be added to `static/tests/list.txt` to run
+in CI.
 
 To run the app: Postgres, then
 
@@ -1630,6 +1644,7 @@ E2E_PG_URL=postgres://user:pass@127.0.0.1:5432/db E2E_JWT_SECRET=dev E2E_BASE=ht
 | `cad-features-ui`, `cad-patterns-ui` | the solid features; reference geometry, patterns, sweep, variables |
 | `cad-collab-ui` | presence, Follow, two people in one dialog, the live tab list, comments (`ONLY=tabs,comments`) |
 | `cad-board-ui`, `cad-boardlink-ui` | a board in a part studio following the board editor; a part studio driving a board |
+| `cad-board-move-ui`, `cad-board-move-mcp` | a board part moved from a part studio and from an assembly while somebody else has the board open (dragged, turned, typed, lined up, undone, locked, a viewer); the same by an assistant over `/mcp` |
 | `cad-assembly-ui`, `cad-analysis-ui`, `cad-exchange-ui` | assemblies and mates; inspection, interference, the bill of materials; import and export |
 | `cad-history-ui`, `cad-history-mcp`, `cad-history-github` | history, compare, branches; the assistant's tools over `/mcp`; GitHub sync against `scripts/fake-github.mjs` |
 | `cad-setting-ui` | the setting: a person with CAD off sees no CAD entries, tabs or requests, a note on a CAD link and on Home's rows, a driven board left as it is; on and off again from the account menu and the app menu without a reload; the MCP list following it |

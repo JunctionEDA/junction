@@ -359,7 +359,7 @@ export interface AssemblyPlan {
 }
 
 /** What an insert places, worked out before planning (the host builds the source and asks the suppliers). */
-export interface ResolvedInsert { offers: { source: InstanceSource; name: string }[]; supplier?: JsonObject; problem?: string }
+export interface ResolvedInsert { offers: { source: InstanceSource; name: string; /** where it goes with no place given, and what at and rotate start from (a board: its middle at the origin); absent: its own origin */ transform?: Transform }[]; supplier?: JsonObject; problem?: string }
 
 export interface PlanContext {
   defs: readonly MateDefinition[];
@@ -400,7 +400,7 @@ const AXES: { [k: string]: Vec3 } = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }
 /**
  * Turn a list of edits into item changes.  Each edit sees the assembly as the ones before it left it, with the
  * mates solved; if any is wrong nothing is planned and every problem is listed.  The edits:
- *   { op: "insert", part | assembly | standard | model, body?, name?, at?, rotate?, fixed?, ref? }
+ *   { op: "insert", part | assembly | board | standard | model, body?, name?, at?, rotate?, fixed?, ref? }
  *   { op: "move", instance, to? | by?, rotate?: { axis, angle, about? } }
  *   { op: "fix", instance, fixed? } · { op: "rename", instance | mate, name } · { op: "suppress", instance | mate, suppressed? }
  *   { op: "hide", instance, hidden? } · { op: "delete", instance | mate } · { op: "copy", instance, count?, step }
@@ -564,7 +564,7 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
     switch (e.op) {
       case "insert": {
         const got = ctx.inserts.get(n);
-        if (!got || got.problem || !got.offers.length) { bad(got && got.problem ? got.problem : "say what to insert: part (a part studio's path), assembly (an assembly's path), standard (\"M5x20 socket head\") or model ({ provider, id } from cad_search_models)"); return; }
+        if (!got || got.problem || !got.offers.length) { bad(got && got.problem ? got.problem : "say what to insert: part (a part studio's path), assembly (an assembly's path), board (a circuit board's path), standard (\"M5x20 socket head\") or model ({ provider, id } from cad_search_models)"); return; }
         if (e.at !== undefined && !vec(e.at)) { bad("at is where the instance's origin goes: [x, y, z] in millimetres"); return; }
         let turn: Transform | null = null;
         if (e.rotate !== undefined) {
@@ -582,6 +582,7 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
             const before = instances.filter((i) => same(i.source, o.source)).length + got.offers.slice(0, k).filter((x) => same(x.source, o.source)).length;
             if (before) { let width = 0; for (const p of ctx.geo.pieces(o.source).pieces) if (o.source.kind !== "part" || p.id === (o.source as { body: string }).body) width = Math.max(width, p.mesh.bbox[3] - p.mesh.bbox[0]); t = t.slice() as Transform; t[3] += before * (width * 1.15 + 5); }
           }
+          if (o.transform) t = multiply(t, o.transform);
           const name = typeof e.name === "string" && e.name.trim() ? (got.offers.length > 1 ? `${e.name.trim()} ${o.name}` : e.name.trim()) : o.name;
           return { source: o.source, name, transform: t, fixed: e.fixed === true };
         });
@@ -886,7 +887,7 @@ export function planAssemblyEdits(doc: ItemDoc, list: unknown, ctx: PlanContext)
       case "replace": {
         const i = instance(e.instance); if (!i) return;
         const got = ctx.inserts.get(n);
-        if (!got || got.problem || !got.offers.length) { bad(got && got.problem ? got.problem : "say what to put in its place: part (a part studio's path), assembly, standard or model, as for insert"); return; }
+        if (!got || got.problem || !got.offers.length) { bad(got && got.problem ? got.problem : "say what to put in its place: part (a part studio's path), assembly, board, standard or model, as for insert"); return; }
         if (got.offers.length > 1) { bad(`say which body takes its place with body: ${got.offers.map((o) => o.name).join(", ")}`); return; }
         const next = { ...i, source: { ...got.offers[0].source } } as InstanceItem & JsonObject;
         if (got.supplier) next.supplier = got.supplier; else delete next.supplier;

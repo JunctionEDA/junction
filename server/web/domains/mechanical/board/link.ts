@@ -4,6 +4,8 @@
 //   • for every board a Board feature names, a `BoardSource` (source.ts) reads the board document live;
 //   • for every Board feature, a `BoardDisplay` (display.ts) draws the board in the viewport, and follows each
 //     edit of the board at once: a moved footprint costs one small mesh;
+//   • a part of the board can be moved from here (boardmove/): `movable()` hands out each board that is drawn, with
+//     where it stands and a way to write to it;
 //   • the board as data (`BoardReader.snapshot`) is added to the feature's input for the worker as the transient
 //     parameter `$board`, and when an edit of the board changes that data the part studio is regenerated, a
 //     moment after the edits stop, so the features built on the board follow without a rebuild per drag step.
@@ -27,6 +29,7 @@ import type { BoardDelta, BoardReader, BoardSnapshotJson, Pt } from "./model";
 import { boardFrame } from "./placement";
 import { BoardSource, type BoardSourceOptions, type BoardSourceStatus, type BoardTiming } from "./source";
 import { EnclosureFollower, followsBoard } from "./enclosure-follow";
+import type { MovableBoard } from "../boardmove/board";
 
 export const BOARD_FEATURE = "board-reference";
 /**
@@ -52,7 +55,7 @@ export interface LinkStats {
 }
 
 interface Entry { source: BoardSource; docId: string }
-interface Shown { display: BoardDisplay; docId: string; origin: Pt | null; json: string; snapshot: BoardSnapshotJson | null; key: string }
+interface Shown { display: BoardDisplay; docId: string; origin: Pt | null; json: string; snapshot: BoardSnapshotJson | null; key: string; /** where it is drawn; null while it is not */ frame: Frame | null }
 
 const isBoard = (f: { featureType?: string; type?: string }): boolean => (f.featureType || f.type) === BOARD_FEATURE;
 const num = (v: unknown, d: number): number => (typeof v === "number" && isFinite(v) ? v : d);
@@ -184,6 +187,22 @@ export class BoardLink {
   async modelsSettled(): Promise<void> { for (const sh of Array.from(this.shown.values())) await sh.display.modelsSettled(); }
   /** The reader of a board that is being followed, or null (for the other direction, and for tests). */
   reader(docId: string): BoardReader | null { return this.sources.get(docId)?.source.reader || null; }
+  /** The boards that are drawn now, each as something a part can be moved on (boardmove/). */
+  movable(): MovableBoard[] {
+    return this.features().flatMap((f): MovableBoard[] => {
+      const sh = this.shown.get(f.id), docId = f.params.board as string;
+      if (!sh || !sh.frame || sh.docId !== docId || !this.reader(docId)) return [];
+      return [{
+        key: f.id, docId, name: f.name, display: sh.display,
+        reader: () => this.reader(docId),
+        pose: () => { const r = this.reader(docId); return r && sh.frame && sh.origin ? { frame: sh.frame, origin: sh.origin, thickness: r.thickness } : null; },
+        readOnly: () => (this.frozen ? "This is an earlier version. Go back to the current one to move parts of the board." : this.sources.get(docId)?.source.readOnly() ?? "The board is no longer shown here."),
+        write: (changes) => this.sources.get(docId)?.source.write(changes) ?? Promise.resolve({ ok: false, why: "The board is no longer shown here." }),
+      }];
+    });
+  }
+  /** What tells the boards of the studio apart from outside: is this body a Board feature's? */
+  owns(createdBy: string): boolean { return this.shown.has(createdBy); }
 
   // ---------------------------------------------------------------- following the studio
   private sync(): void {
@@ -216,7 +235,7 @@ export class BoardLink {
       if (!sh) {
         const display = new BoardDisplay(this.studio.viewport);
         display.onMeasured = () => this.schedule();
-        sh = { display, docId: f.params.board as string, origin: null, json: "", snapshot: null, key: "" };
+        sh = { display, docId: f.params.board as string, origin: null, json: "", snapshot: null, key: "", frame: null };
         this.shown.set(f.id, sh);
         display.setVisible(false);
       }
@@ -250,7 +269,7 @@ export class BoardLink {
     const editing = !!s.editing && s.editing.draft.id === f.id;
     const report = s.reports[f.id];
     const built = editing || (index >= 0 && index < s.rollback && !f.suppressed);
-    if (!reader || !built || (report && report.status === "error")) { sh.display.setVisible(false); return; }
+    if (!reader || !built || (report && report.status === "error")) { sh.display.setVisible(false); sh.frame = null; return; }
     const origin = this.originOf(f, reader);
     const fresh = !sh.origin || sh.origin[0] !== origin[0] || sh.origin[1] !== origin[1];
     if (fresh || delta) { sh.display.update(reader, origin, fresh ? null : delta); sh.origin = origin; }
@@ -260,6 +279,7 @@ export class BoardLink {
       const p = DEFAULT_PLANES[(plane && plane.plane) || "top"];
       if (p) frame = boardFrame(p.frame, { x: num(f.params.x, 0), y: num(f.params.y, 0), z: num(f.params.z, 0), angle: num(f.params.angle, 0), flip: !!f.params.flip }, reader.thickness);
     } else frame = this.workerFrames[f.id]?.frame || null;   // on a face of the model: only the worker knows where that is
+    sh.frame = frame;
     if (!frame) { sh.display.setVisible(false); return; }
     sh.display.setFrame(frame);
     sh.display.setVisible(true);

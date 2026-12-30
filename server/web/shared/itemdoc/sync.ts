@@ -52,8 +52,13 @@ export interface SessionOptions {
 }
 
 interface Pending { clientOpId: string; changes: ItemChange[] }
+/**
+ * What a step did outside this document (a part moved on a board of the project), so that undo takes it back with
+ * the rest.  `undo` and `redo` start it and return; what they could not do they tell the person themselves.
+ */
+export interface OutsideStep { /** "Move J1 on the board" */ label: string; undo(): void; redo(): void }
 /** One step of the undo history: what it did (`redo`), how to take it back (`undo`), and when it was made. */
-export interface UndoEntry { undo: ItemChange[]; redo: ItemChange[]; at?: number }
+export interface UndoEntry { undo: ItemChange[]; redo: ItemChange[]; at?: number; outside?: OutsideStep }
 
 export class ItemDocSession {
   doc: ItemDoc | null = null;
@@ -120,22 +125,38 @@ export class ItemDocSession {
   /**
    * Make an edit: applied here at once, sent to the server, and (unless `undoable` is false) put on the undo
    * stack as one step.  Returns false when nothing changed or the session may not edit.
+   *
+   * `outside` is what the same step did elsewhere (already done by the caller): it is undone and done again with
+   * the step.  With no changes of its own the step is that alone, and the document is not touched.
    */
-  commit(changes: ItemChange[], o: { undoable?: boolean } = {}): boolean {
-    if (!this.doc || !changes.length) return false;
+  commit(changes: ItemChange[], o: { undoable?: boolean; outside?: OutsideStep } = {}): boolean {
+    if (!this.doc) return false;
+    if (!changes.length) {
+      if (!o.outside || o.undoable === false) return false;
+      this.undoStack.push({ undo: [], redo: [], at: Date.now(), outside: o.outside }); this.redoStack.length = 0;
+      this.opts.onChange(new Set(), "local");
+      return true;
+    }
     if (!this.status.canEdit) { this.opts.onNotice?.(this.status.role === "commenter" ? "You can comment here, but not edit." : "You have view-only access."); return false; }
-    return this.applyLocal(changes, o.undoable === false ? "none" : "push", "local");
+    return this.applyLocal(changes, o.undoable === false ? "none" : "push", "local", o.outside);
   }
 
-  undo(): boolean { const e = this.undoStack.pop(); if (!e) return false; this.redoStack.push(e); return this.applyLocal(e.undo, "none", "undo"); }
-  redo(): boolean { const e = this.redoStack.pop(); if (!e) return false; this.undoStack.push(e); return this.applyLocal(e.redo, "none", "undo"); }
+  undo(): boolean { const e = this.undoStack.pop(); if (!e) return false; this.redoStack.push(e); return this.replay(e, "undo"); }
+  redo(): boolean { const e = this.redoStack.pop(); if (!e) return false; this.undoStack.push(e); return this.replay(e, "redo"); }
+  private replay(e: UndoEntry, way: "undo" | "redo"): boolean {
+    const did = this.applyLocal(e[way], "none", "undo");
+    if (!e.outside) return did;
+    if (!did) this.opts.onChange(new Set(), "undo");   // the document is as it was, the history is not
+    e.outside[way]();
+    return true;
+  }
 
   /** Tell the others where this person is (a selection, a camera, a feature being edited).  Not stored. */
   setPresence(state: Json): void {
     if (this.ws && this.ws.readyState === 1 && this.joined) this.ws.send(JSON.stringify({ type: "presence", docId: this.opts.docId, state }));
   }
 
-  private applyLocal(changes: ItemChange[], undo: "push" | "none", origin: ChangeOrigin): boolean {
+  private applyLocal(changes: ItemChange[], undo: "push" | "none", origin: ChangeOrigin, outside?: OutsideStep): boolean {
     const doc = this.doc!;
     const inverse: ItemChange[] = [];
     const touched = new Set<string>();
@@ -145,7 +166,7 @@ export class ItemDocSession {
       if (applyChanges(doc, [c]).size) { touched.add(c.id); done.push(c); if (inv) inverse.unshift(inv); }
     }
     if (!done.length) return false;
-    if (undo === "push") { this.undoStack.push({ undo: inverse, redo: done, at: Date.now() }); this.redoStack.length = 0; }
+    if (undo === "push") { this.undoStack.push({ undo: inverse, redo: done, at: Date.now(), ...(outside ? { outside } : {}) }); this.redoStack.length = 0; }
     const op: Pending = { clientOpId: `web:${Date.now().toString(36)}:${++this.opN}`, changes: done };
     this.pending.push(op);       // journal first, send second: a dropped socket replays it
     this.keep();

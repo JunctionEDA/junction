@@ -150,6 +150,27 @@ test("a local edit is applied at once, sent, kept until acknowledged, and stays 
   s.close();
 });
 
+test("a step that did something in another document is undone and done again with this one's changes, or alone", async () => {
+  const { s, sock, events } = await session();
+  sock.say({ type: "hello_ok", clientId: "c" }); sock.say({ type: "doc_info", docId: "d1", role: "editor", peers: [] });
+  sock.say({ type: "snapshot", docId: "d1", seq: 4, file: FILE, thenOps: [] });
+  const log = [], outside = (label) => ({ label, undo: () => log.push(`undo ${label}`), redo: () => log.push(`redo ${label}`) });
+  const ops = () => sock.sent.filter((m) => m.type === "op").length, depth = () => s.doc.items.get("b").params.depth;
+  assert.equal(s.commit([]), false, "nothing done anywhere is no step"); assert.equal(s.commit([], { outside: outside("x"), undoable: false }), false); assert.equal(s.canUndo, false);
+  // alone: this document is not touched and nothing is sent, but it is a step
+  const n = events.length;
+  assert.equal(s.commit([], { outside: outside("A") }), true); assert.equal(s.canUndo, true); assert.equal(ops(), 0); assert.deepEqual(events.slice(n), [["local", ""]], "whoever shows the undo button is told");
+  // with changes of its own
+  s.commit([{ id: "b", kind: "MODIFIED", props: [{ path: ["params", "depth"], value: 20 }] }], { outside: outside("B") });
+  assert.equal(ops(), 1); assert.deepEqual(log, [], "the caller has done it already");
+  assert.equal(s.undo(), true); assert.equal(depth(), 5); assert.deepEqual(log, ["undo B"]);
+  assert.equal(s.undo(), true); assert.deepEqual(log, ["undo B", "undo A"]); assert.equal(ops(), 2, "a step elsewhere sends nothing for this document"); assert.equal(s.canUndo, false);
+  s.redo(); s.redo(); assert.equal(depth(), 20); assert.deepEqual(log.slice(2), ["redo A", "redo B"]); assert.equal(s.canRedo, false);
+  // a new step clears what could be done again, whichever kind it is
+  s.undo(); s.commit([], { outside: outside("C") }); assert.equal(s.canRedo, false); s.undo(); assert.equal(log.at(-1), "undo C");
+  s.close();
+});
+
 test("an edit made while the socket is down is sent again after the reconnect; a viewer cannot edit", async () => {
   const { s, sock } = await session();
   sock.say({ type: "hello_ok", clientId: "c" }); sock.say({ type: "doc_info", docId: "d1", role: "editor", peers: [] });

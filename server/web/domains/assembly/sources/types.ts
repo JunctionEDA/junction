@@ -7,7 +7,7 @@
 // To add a kind (a board, a STEP file): write `sources/<kind>.ts`, add it to the list in manager.ts, and give
 // every piece a mesh in the mechanical domain's BodyMesh form with stable names for its faces, edges and
 // vertices.  Those names are what mates store, so they must survive a rebuild of the source.
-import type { BoardDelta, BoardReader, BodyMesh, KernelClient } from "../../mechanical/api";
+import type { BoardDelta, BodyMesh, KernelClient, MovableBoard } from "../../mechanical/api";
 import type { ItemDoc } from "../../../shared/itemdoc/itemdoc";
 import type { InstanceSource, Transform } from "../document/format";
 import type { StudioConnector } from "../connectors/studio";
@@ -41,6 +41,9 @@ export interface SourceSnapshot {
   version: number;
 }
 
+/** What a board source has besides its pieces. */
+export interface BoardAccess extends Pick<MovableBoard, "reader" | "readOnly" | "write"> { subscribe(fn: (delta: BoardDelta | null) => void): () => void; measured(): void }
+
 /** One open source document. */
 export interface SourceHandle {
   snapshot(): SourceSnapshot;
@@ -65,8 +68,11 @@ export interface SourceHandle {
   child?(kind: string, docId: string): SourceHandle | null;
   /** the document as worker input, for a tool that wants to rebuild it in a worker of its own */
   features?(): { features: unknown[]; rollback: number } | null;
-  /** a board source: the board as read, and its changes as they arrive (`null`: everything), for its picture */
-  board?(): { reader(): BoardReader | null; subscribe(fn: (delta: BoardDelta | null) => void): () => void; measured(): void } | null;
+  /**
+   * a board source: the board as read, and its changes as they arrive (`null`: everything), for its picture; and
+   * a way to write to it, for a part of it moved from the assembly (tools/move-board-part.ts)
+   */
+  board?(): BoardAccess | null;
   close(): void;
 }
 

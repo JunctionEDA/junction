@@ -79,13 +79,14 @@ try {
   const cad = listed.filter((t) => t.name.startsWith('cad_'));
   const names = cad.map((t) => t.name);
   const want = ['cad_reference', 'cad_feature_types', 'cad_describe', 'cad_get_features', 'cad_get_bodies', 'cad_find_geometry', 'cad_edit_features', 'cad_measure', 'cad_check', 'cad_render_view', 'cad_export', 'cad_import',
-    'cad_create_part_studio', 'cad_create_assembly', 'cad_get_assembly', 'cad_edit_assembly', 'cad_search_models', 'cad_get_bom'];
+    'cad_create_part_studio', 'cad_create_assembly', 'cad_get_assembly', 'cad_edit_assembly', 'cad_search_models', 'cad_get_bom', 'cad_move_board_part'];
   check('the catalog lists every cad tool', want.every((n) => names.includes(n)), want.filter((n) => !names.includes(n)).join(' ') || names.join(' '));
   check('…with their annotations: reads are read-only, edits destructive', cad.every((t) => t.annotations && typeof t.annotations.readOnlyHint === 'boolean' && t.title)
     && cad.find((t) => t.name === 'cad_get_assembly').annotations.readOnlyHint === true && cad.find((t) => t.name === 'cad_edit_assembly').annotations.destructiveHint === true
     && cad.find((t) => t.name === 'cad_search_models').annotations.openWorldHint === true);
   const catalogChars = JSON.stringify(cad).length;
-  check('…and the whole cad catalog is under 50 000 characters', catalogChars < 50000, `${catalogChars} characters for ${cad.length} tools`);
+  // the definitions themselves are held under 44 000 by static/tests/cad-mcp-tools.test.js; the script tools and what the server adds to each come on top
+  check('…and the whole cad catalog is under 54 000 characters', catalogChars < 54000, `${catalogChars} characters for ${cad.length} tools`);
   const off = (await rpc('tools/list', {}, offToken)).tools;
   check('a person with Mechanical CAD off is shown none of it', !off.some((t) => t.name.startsWith('cad_')) && off.some((t) => t.name === 'apply_changes'));
   const refused = await tool('cad_describe', { project: 'x' }, offToken);

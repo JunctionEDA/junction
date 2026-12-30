@@ -27,6 +27,10 @@ const FACE_BUDGET = 4e6;
 
 const now = (): number => performance.now();
 
+/** Where a part stands on the board, in the board's coordinates. */
+export interface Standing { x: number; y: number; rot: number; side: "front" | "back" }
+const standing = (c: BoardComponent): Standing => ({ x: c.x, y: c.y, rot: c.rot, side: c.side });
+
 export interface DisplayStats {
   /** meshes rebuilt by the last update, and how long that took */
   parts: number; partsMs: number;
@@ -46,7 +50,9 @@ export class BoardDisplay {
   private readonly inner = new THREE.Group();
   private readonly partsGroup = new THREE.Group();
   private readonly partMaterial = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 40, specular: new THREE.Color(0x333333) });
-  private readonly parts = new Map<string, { mesh: THREE.Mesh; modelKey: string; real: boolean }>();
+  private readonly parts = new Map<string, { mesh: THREE.Mesh; modelKey: string; real: boolean; at: Standing }>();
+  /** the part being moved (boardmove/): where it is shown instead of where the board has it */
+  private trying: { id: string; to: Standing; turned: (() => BoardComponent | null) | null } | null = null;
   private slab: THREE.Mesh[] = [];
   private faces: Record<Side, { mesh: THREE.Mesh; canvas: HTMLCanvasElement; texture: THREE.CanvasTexture } | null> = { F: null, B: null };
   private extent: TextureExtent | null = null;
@@ -130,9 +136,10 @@ export class BoardDisplay {
     if (p.real) this.stats.realModels--;
     if (this.reader && this.reader.setMeasured(id, null)) this.onMeasured();
   }
-  private drawPart(c: BoardComponent): void {
+  private drawPart(c: BoardComponent, tried = false): void {
     const old = this.parts.get(c.id);
     if (old) { this.partsGroup.remove(old.mesh); old.mesh.geometry.dispose(); this.parts.delete(c.id); if (old.real) this.stats.realModels--; }
+    if (!tried && this.trying && this.trying.id === c.id) { const t = this.trying; this.trying = null; this.drawPart(c); this.tryPart(t.id, t.to, t.turned); return; }   // the board changed under a part being moved
     if (!c.body) return;
     if (this.store) this.store.want(c.body.models);
     const t = partTriangles(c.body, this.thickness, this.store, this.toModel);
@@ -146,10 +153,62 @@ export class BoardDisplay {
     mesh.name = `part:${c.ref}`;
     this.partsGroup.add(mesh);
     const modelKey = this.modelKey(c);
-    this.parts.set(c.id, { mesh, modelKey, real: t.real });
+    this.parts.set(c.id, { mesh, modelKey, real: t.real, at: standing(c) });
     if (t.real) this.stats.realModels++;
+    if (tried) return;   // not a part of the board: its size there is not the board's
     if (this.reader && this.reader.setMeasured(c.id, t.real ? this.measure(c, t.positions, modelKey) : null)) this.onMeasured();
   }
+  /**
+   * Show one part somewhere else than the board has it, while it is being moved; null: every part where it is.  On
+   * its own side it is the same mesh put elsewhere, so this can follow a pointer.  On the other side it is another
+   * mesh, drawn once from `turned` (the part as it is over there, wherever it stands).
+   */
+  tryPart(id: string | null, to: Standing | null = null, turned: (() => BoardComponent | null) | null = null): void {
+    const was = this.trying;
+    if (was && (was.id !== id || !to)) {
+      this.trying = null;
+      const c = this.reader?.component(was.id), p = this.parts.get(was.id);
+      if (c && p && p.at.side === c.side) this.standAt(p, standing(c));
+      else if (c) this.drawPart(c);
+    }
+    if (id && to) {
+      this.trying = { id, to, turned };
+      let p = this.parts.get(id);
+      if (p && p.at.side !== to.side) {
+        const own = this.reader?.component(id), c = own && own.side === to.side ? own : turned ? turned() : null;
+        if (c) { this.drawPart(c, true); p = this.parts.get(id); }
+      }
+      if (p) this.standAt(p, to);
+    }
+    this.viewport.invalidate();
+  }
+  /** Put a part's mesh, drawn for where `p.at` says, at another place on the same side: turned and slid along the board. */
+  private standAt(p: { mesh: THREE.Mesh; at: Standing }, to: Standing): void {
+    const m = p.mesh, [x0, y0] = this.toModel([p.at.x, p.at.y]), [x1, y1] = this.toModel([to.x, to.y]);
+    const a = ((to.rot - p.at.rot) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    // the file's angles run counter-clockwise seen from the front, as they do in the model's y-up frame
+    m.position.set(x1 - (x0 * c - y0 * s), y1 - (x0 * s + y0 * c), 0);
+    m.rotation.set(0, 0, a);
+    m.updateMatrix();
+  }
+
+  /** The part under a line of sight (the nearest one drawn), by footprint id, with where it was hit; null: none.  Low parts count too. */
+  partAt(ray: THREE.Ray, only?: string): { id: string; point: THREE.Vector3; distance: number } | null {
+    if (!this.group.visible) return null;
+    const caster = new THREE.Raycaster(ray.origin, ray.direction);
+    this.group.updateMatrixWorld();
+    let best: { id: string; point: THREE.Vector3; distance: number } | null = null;
+    for (const [id, p] of this.parts) {
+      if (only && id !== only) continue;
+      const hit = caster.intersectObject(p.mesh, false)[0];
+      if (hit && (!best || hit.distance < best.distance)) best = { id, point: hit.point, distance: hit.distance };
+    }
+    return best;
+  }
+
+  /** Is there anything drawn of a part (a mounting hole has only its hole)? */
+  hasBody(id: string): boolean { return this.parts.has(id); }
+
   /** The extent of a part's model in its footprint's frame, and how far it stands off the board. */
   private measure(c: BoardComponent, pos: Float32Array, modelKey: string): Measured {
     const box: PartBox = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -168,6 +227,7 @@ export class BoardDisplay {
   private modelsArrived(): void {
     if (this.disposed || !this.reader) return;
     let any = false;
+    // (a part being tried on its other side is drawn again from the board, then tried again: drawPart)
     for (const c of this.reader.components()) { const p = this.parts.get(c.id); if (p && p.modelKey !== this.modelKey(c)) { this.drawPart(c); any = true; } }
     if (any) this.viewport.invalidate();
   }
