@@ -1,6 +1,8 @@
 //! Stepper motors and what they are mounted with.
 //!
-//!   nema    NEMA 8, 11, 14, 16, 17, 23, 24 and 34 hybrid stepper motors, by body length and shaft
+//!   nema            NEMA 8, 11, 14, 16, 17, 23, 24 and 34 hybrid stepper motors, by body length and shaft
+//!   byj48           28BYJ-48, the small geared 5 V or 12 V stepper with a blue wire cover
+//!   nemaplanetary   NEMA 17 and 23 motors with a planetary gearbox, by ratio and motor length
 //!
 //! A motor's mounting face is on Z = 0, its body below and its shaft up; the connector or the leads are at the back, on −Y.
 //!
@@ -8,7 +10,10 @@
 //! motors sold as such; lengths, shafts and masses from the makers' lists: https://www.omc-stepperonline.com
 //! (17HS…, 23HS45-4204S: 113 mm, Ø10 × 24, 1.6 kg; 34HS31-5504S: 80 mm, Ø14 × 35, key 25 long, 2.3 kg) and
 //! https://cdn.shopify.com/s/files/1/0058/3145/8904/files/nema-34-stepper-motor-specs.pdf (NEMA 34 masses).
-//! The end caps, the depth of the tapped holes and the length of a shaft's flat are typical.
+//! The end caps, the depth of the tapped holes and the length of a shaft's flat are typical.  Gearboxes (length by
+//! stages, shaft, mass): …/nema-17-stepper-motor-bipolar-l-48mm-w-gear-ratio-5-1-planetary-gearbox-17hs19-1684s-pg5
+//! and …/nema-23-stepper-motor-bipolar-l-56mm-w-gear-ratio-4-1-planetary-gearbox-23hs22-2804s-pg4; their front holes
+//! and pilot are the usual ones of 36 and 56 mm gearboxes.  28BYJ-48: its data sheet's drawing.
 
 use super::draw::*;
 use super::{found, num, value, Family, Found, Opt, Part, Query, EXACT, NAMED, SIZED};
@@ -28,7 +33,7 @@ const BLACK: &str = "#1c1d20";
 enum Fix {
     /// four tapped holes in the face: the thread, its nominal diameter, how deep
     Tapped(&'static str, f64, f64),
-    /// four holes through a flange, the corners behind it cut away for the screws: hole, flange thickness, cut-away radius, the screw it takes
+    /// four holes through a flange, the corners behind it cut away for the screws: hole, flange thickness, how far round the hole's axis, the screw it takes
     Flange(f64, f64, f64, &'static str),
 }
 #[derive(Clone, Copy)]
@@ -73,12 +78,12 @@ static FRAMES: &[Frame] = &[
         lengths: &[(34.0, 180.0), (20.0, 120.0), (25.0, 150.0), (38.0, 200.0), (44.0, 250.0)], shafts: &[(5.0, 22.0, Cut::Flat(4.5, 15.0))] },
     Frame { nema: "17", metric: 42.0, side: 42.3, holes: 31.0, fix: Fix::Tapped("M3", 3.0, 4.5), pilot: (22.0, 2.0), corner: 4.4, caps: (11.0, 9.5), range: (18.0, 80.0),
         lengths: &[(48.0, 400.0), (20.0, 130.0), (23.0, 150.0), (25.0, 170.0), (28.0, 200.0), (34.0, 220.0), (38.0, 270.0), (40.0, 280.0), (60.0, 500.0)], shafts: &[(5.0, 24.0, Cut::Flat(4.5, 15.0))] },
-    Frame { nema: "23", metric: 57.0, side: 56.4, holes: 47.14, fix: Fix::Flange(5.0, 4.8, 5.6, "M4 or M5"), pilot: (38.1, 1.6), corner: 4.6, caps: (13.8, 11.0), range: (38.0, 160.0),
+    Frame { nema: "23", metric: 57.0, side: 56.4, holes: 47.14, fix: Fix::Flange(5.0, 4.8, 5.0, "M4 or M5"), pilot: (38.1, 1.6), corner: 4.6, caps: (13.8, 11.0), range: (38.0, 160.0),
         lengths: &[(56.0, 700.0), (41.0, 450.0), (51.0, 600.0), (76.0, 1000.0), (82.0, 1100.0), (100.0, 1350.0), (112.0, 1600.0)],
         shafts: &[(6.35, 21.0, Cut::Flat(5.8, 15.0)), (8.0, 21.0, Cut::Flat(7.5, 15.0)), (10.0, 24.0, Cut::Flat(9.5, 20.0))] },
-    Frame { nema: "24", metric: 60.0, side: 60.0, holes: 47.14, fix: Fix::Flange(5.0, 6.5, 7.6, "M4 or M5"), pilot: (38.1, 1.6), corner: 5.5, caps: (15.5, 12.0), range: (40.0, 130.0),
+    Frame { nema: "24", metric: 60.0, side: 60.0, holes: 47.14, fix: Fix::Flange(5.0, 6.5, 5.2, "M4 or M5"), pilot: (38.1, 1.6), corner: 5.5, caps: (15.5, 12.0), range: (40.0, 130.0),
         lengths: &[(88.0, 1400.0), (56.0, 770.0), (65.0, 950.0), (100.0, 1600.0)], shafts: &[(8.0, 21.0, Cut::Flat(7.5, 15.0)), (10.0, 24.0, Cut::Flat(9.5, 20.0))] },
-    Frame { nema: "34", metric: 86.0, side: 86.0, holes: 69.6, fix: Fix::Flange(6.5, 10.0, 9.6, "M6"), pilot: (73.025, 1.6), corner: 8.0, caps: (19.0, 17.0), range: (60.0, 200.0),
+    Frame { nema: "34", metric: 86.0, side: 86.0, holes: 69.6, fix: Fix::Flange(6.5, 10.0, 7.5, "M6"), pilot: (73.025, 1.6), corner: 8.0, caps: (19.0, 17.0), range: (60.0, 200.0),
         lengths: &[(80.0, 2300.0), (66.0, 1700.0), (98.0, 2900.0), (118.0, 3900.0), (150.0, 5300.0), (156.0, 5500.0)],
         shafts: &[(14.0, 35.0, Cut::Key(5.0, 5.0, 3.0, 25.0)), (12.7, 32.0, Cut::Flat(11.7, 25.0))] },
 ];
@@ -118,11 +123,15 @@ impl Frame {
     }
     fn flange(&self) -> Loop { let a = self.half(); rounded(-a, -a, a, a, self.corner) }
 }
-/// A square of half side `a` with its corners cut away round the points (±h, ±h) by `r`.
+/// A square of half side `a` with its corners cut away for the mounting screws: `r` clear about the points (±h, ±h), open to both sides.
 fn notched(a: f64, h: f64, r: f64) -> Loop {
-    let y = h - (r * r - (a - h) * (a - h)).sqrt();
-    pen([a, -y]).line([a, y]).arc([h, h], [y, a], false).line([-y, a]).arc([-h, h], [-a, y], false)
-        .line([-a, -y]).arc([-h, -h], [-y, -a], false).line([y, -a]).arc([h, -h], [a, -y], false).close()
+    let mut p = pen([a, r - h]);
+    for i in 0..4 {
+        // the corner at the upper right, turned a quarter each time
+        let t = |[x, y]: P| match i { 0 => [x, y], 1 => [-y, x], 2 => [-x, -y], _ => [y, -x] };
+        p = p.line(t([a, h - r])).line(t([h, h - r])).arc(t([h, h]), t([h - r, h]), false).line(t([h - r, a]));
+    }
+    p.close()
 }
 fn area(l: &Loop) -> f64 {
     let p = l.points();
@@ -176,7 +185,8 @@ fn shaft(d: &mut Draw, &(dia, long, cut): &Shaft) {
     }
 }
 /// The back of a motor whose rear cap ends at `z`: the screws that hold it together, the bearing's end, and the connector or the leads on −Y.
-fn back(d: &mut Draw, f: &Frame, l: f64, z: f64) {
+/// `leads`: the four coloured leads of a bare motor, else one short cable.
+fn back(d: &mut Draw, f: &Frame, l: f64, z: f64, leads: bool) {
     let (k, (_, rear)) = (f.side / 42.3, f.caps_at(l));
     // the screws run in the mounting holes' line where those are tapped, inside the cut-away corners of a flange
     let (at, head) = match f.fix {
@@ -205,6 +215,7 @@ fn back(d: &mut Draw, f: &Frame, l: f64, z: f64) {
         let (w, h) = (pitch * 4.0 + 1.5, (r * 2.0 + 3.0).min(rear - 1.5));
         d.prism("exit", "Lead exit", Op::Add, Axis::Y, side - 1.6, side + 1.0, &[rounded(-w / 2.0, mid - h / 2.0, w / 2.0, mid + h / 2.0, h * 0.3)]);
         d.paint("exit", BLACK);
+        if !leads { d.prism("cable", "Cable", Op::Add, Axis::Y, side - 1.6 - 9.0 * k.max(0.6), side - 1.0, &[circle([0.0, mid], h * 0.4)]); d.paint("cable", "#33363b"); return; }
         for (i, (id, name, colour)) in [("black", "Black lead", "#2b2d31"), ("green", "Green lead", "#2f8f4e"), ("red", "Red lead", "#c8322b"), ("blue", "Blue lead", "#2c5fb3")].into_iter().enumerate() {
             d.prism(id, name, Op::Add, Axis::Y, side - 1.6 - 9.0 * k.max(0.6), side - 1.0, &[circle([(i as f64 - 1.5) * pitch, mid], r)]);
             d.paint(id, colour);
@@ -234,7 +245,7 @@ fn nema_part(args: &[&str]) -> Option<Part> {
     stack(&mut d, &body, true);
     face(&mut d, f, s.0);
     shaft(&mut d, s);
-    back(&mut d, f, l, -l);
+    back(&mut d, f, l, -l, true);
     d.picture(front_view(f, s));
     let several = f.shafts.len() > 1;
     Some(Part {
@@ -260,6 +271,107 @@ fn fixing(f: &Frame) -> String {
 }
 fn shaft_text(&(d, l, cut): &Shaft) -> String { match cut { Cut::Flat(..) => format!("{} mm D-cut shaft {} mm long", num(d), num(l)), Cut::Key(w, h, _, k) => format!("{} mm shaft {} mm long with a {} × {} × {} key", num(d), num(l), num(w), num(h), num(k)) } }
 fn mass(g: f64) -> String { if g < 1000.0 { format!("{} g", (g / 10.0).round() as i64 * 10) } else { format!("{} kg", num((g / 100.0).round() / 10.0)) } }
+
+// ------------------------------------------------------------------ 28BYJ-48
+
+/// The geared 28 mm stepper: `5` or `12` volts.  Its shaft is on the Z axis, so the can's middle is 8 mm to −Y and the wires leave at −Y.
+fn byj_part(args: &[&str]) -> Option<Part> {
+    let [volts @ ("5" | "12")] = args else { return None };
+    const OFF: f64 = -8.0;
+    let (r, h) = (14.0, 19.0);
+    let mut d = Draw::mixed("28BYJ-48 stepper motor", 2.95, "#c3c7cb");
+    d.colour("#c3c7cb");
+    d.turn("can", "Can", Op::New, Axis::Z, [0.0, OFF, 0.0], &[[0.0, -h], [r - 0.7, -h], [r, -h + 0.7], [r, -0.6], [r - 0.6, 0.0], [0.0, 0.0]]);
+    d.prism("ears", "Mounting ears", Op::Add, Axis::Z, -0.8, 0.0, &[slot([-17.5, OFF], [17.5, OFF], 3.5)]);
+    d.prism("holes", "Mounting holes", Op::Cut, Axis::Z, -0.8, 0.0, &[-17.5, 17.5].map(|x| circle([x, OFF], 2.1)));
+    d.turn("boss", "Shaft boss", Op::Add, Axis::Z, [0.0; 3], &[[0.0, -0.5], [4.5, -0.5], [4.5, 1.2], [4.2, 1.5], [0.0, 1.5]]);
+    d.turn("shaft", "Shaft", Op::Add, Axis::Z, [0.0; 3], &[[0.0, 0.0], [2.5, 0.0], [2.5, 9.6], [2.1, 10.0], [0.0, 10.0]]);
+    d.prism("flats", "Shaft flats", Op::Cut, Axis::Z, 4.0, 10.0, &[rect(1.5, -3.0, 3.5, 3.0), rect(-3.5, -3.0, -1.5, 3.0)]);
+    d.prism("cover", "Wire cover", Op::Add, Axis::Z, -h + 0.3, -2.1, &[rounded(-7.3, OFF - 17.0, 7.3, OFF - 9.0, 1.2)]);
+    for f in ["shaft", "flats"] { d.paint(f, "#c8a14a"); }
+    d.paint("cover", "#2f6fc4");
+    for (i, (id, name, colour)) in [("blue", "Blue wire", "#2a58b8"), ("pink", "Pink wire", "#e58aa6"), ("yellow", "Yellow wire", "#e8c532"), ("orange", "Orange wire", "#e27a24"), ("red", "Red wire", "#c8322b")].into_iter().enumerate() {
+        d.prism(id, name, Op::Add, Axis::Y, OFF - 25.0, OFF - 16.0, &[circle([(i as f64 - 2.0) * 2.2, -h + 3.2], 0.75)]);
+        d.paint(id, colour);
+    }
+    d.picture(vec![circle([0.0, OFF], r).points(), slot([-17.5, OFF], [17.5, OFF], 3.5).points(), rounded(-7.3, OFF - 17.0, 7.3, OFF - 13.0, 1.2).points(), circle([0.0, 0.0], 4.5).points(), pen([1.5, -2.0]).line([1.5, 2.0]).arc([0.0, 0.0], [-1.5, 2.0], true).line([-1.5, -2.0]).arc([0.0, 0.0], [1.5, -2.0], true).close().points()].into_iter().chain([-17.5, 17.5].map(|x| circle([x, OFF], 2.1).points())).collect());
+    Some(Part {
+        title: format!("28BYJ-48 stepper motor, {volts} V"),
+        description: format!("28BYJ-48 geared stepper motor, {volts} V DC, 64 to 1 reduction: 28 mm can 19 mm deep, two 4.2 mm holes 35 mm apart, 5 mm shaft 10 mm long with two flats 3 mm apart, 8 mm off the can's centre, about 37 g"),
+        note: "Drawn by Junction from the data sheet's dimensions. The shaft is on the Z axis, so the can's centre is 8 mm beside it. The shape of the wire cover is typical, and the five wires are cut short.".into(),
+        draw: d,
+    })
+}
+
+// ------------------------------------------------------------------ with a planetary gearbox
+
+struct Gearbox {
+    nema: &'static str,
+    dia: f64,
+    /// how long it is with one, two and three stages, and how much it adds to the motor's grams
+    stages: [(f64, f64); 3],
+    /// the ratios it is made in, and in how many stages
+    ratios: &'static [(&'static str, usize)],
+    /// the motors it is sold on
+    motors: &'static [f64],
+    shaft: Shaft,
+    pilot: (f64, f64),
+    /// the tapped holes in its face: thread, diameter, depth, the circle they lie on
+    bolts: (&'static str, f64, f64, f64),
+    /// the square plate between it and the motor, and the socket screws through it: thickness, head diameter, head height
+    plate: (f64, f64, f64),
+}
+static GEARBOXES: &[Gearbox] = &[
+    Gearbox { nema: "17", dia: 36.0, stages: [(27.3, 120.0), (35.0, 170.0), (42.7, 220.0)], ratios: &[("5.18", 1), ("13.73", 2), ("19.2", 2), ("26.85", 2), ("50.9", 3), ("99.5", 3)], motors: &[48.0, 34.0, 39.0],
+        shaft: (8.0, 20.0, Cut::Flat(7.0, 15.0)), pilot: (22.0, 2.0), bolts: ("M3", 3.0, 7.0, 28.0), plate: (4.0, 5.5, 3.0) },
+    Gearbox { nema: "23", dia: 56.0, stages: [(48.0, 600.0), (60.0, 750.0), (72.0, 900.0)], ratios: &[("4.25", 1), ("15.3", 2), ("46.656", 3)], motors: &[56.0, 76.0],
+        shaft: (12.0, 30.0, Cut::Key(4.0, 4.0, 2.5, 20.0)), pilot: (32.0, 3.0), bolts: ("M5", 5.0, 10.0, 44.0), plate: (7.0, 8.5, 5.0) },
+];
+
+/// `17:5.18:48`: the frame, the ratio, the motor's own length.
+fn geared_part(args: &[&str]) -> Option<Part> {
+    let [nema, ratio, long] = args else { return None };
+    let g = GEARBOXES.iter().find(|g| g.nema == *nema)?;
+    let f = frame(nema)?;
+    let &(ratio, stage) = g.ratios.iter().find(|r| r.0 == *ratio)?;
+    let l = value(long, 20.0, f.range.1)?;
+    let (box_long, box_grams) = g.stages[stage - 1];
+    let grams = f.grams(l) + box_grams;
+    let (thick, head, tall) = g.plate;
+    let (top, r) = (-box_long + thick, g.dia / 2.0);
+    let cover = 6.0;
+    let body = slabs(f, l, -box_long);
+    let plate = if matches!(f.fix, Fix::Tapped(..)) { f.outline(0.0) } else { f.flange() };
+    let solid = volume(&body) + area(&plate) * thick + area(&circle([0.0, 0.0], r)) * (box_long - thick) + area(&circle([0.0, 0.0], g.shaft.0 / 2.0)) * g.shaft.1;
+    let mut d = Draw::mixed("Geared stepper motor", grams / solid * 1000.0, CAP);
+    d.colour(CAP);
+    stack(&mut d, &body, true);
+    back(&mut d, f, l, -box_long - l, false);
+    d.prism("plate", "Gearbox flange", Op::Add, Axis::Z, -box_long, top, &[plate.clone()]);
+    d.prism("heads", "Flange screws", Op::Add, Axis::Z, top - 0.5, top + tall, &f.at_holes().map(|p| circle(p, head / 2.0)));
+    d.prism("sockets", "Screw sockets", Op::Cut, Axis::Z, top + tall * 0.45, top + tall, &f.at_holes().map(|p| hexagon(p, head * 0.46, true)));
+    d.turn("gearbox", "Ring gear", Op::Add, Axis::Z, [0.0; 3], &[[0.0, top - 0.5], [r - 0.4, top - 0.5], [r - 0.4, -cover], [0.0, -cover]]);
+    d.turn("cover", "Gearbox cover", Op::Add, Axis::Z, [0.0; 3], &[[0.0, -cover - 0.5], [r - 0.4, -cover - 0.5], [r, -cover], [r, -0.5], [r - 0.5, 0.0], [0.0, 0.0]]);
+    d.paint("plate", MACHINED);
+    d.paint("heads", BLACK);
+    d.paint("sockets", BLACK);
+    d.paint("gearbox", "#8f959d");
+    d.paint("cover", MACHINED);
+    let (pr, ph) = (g.pilot.0 / 2.0, g.pilot.1);
+    d.turn("pilot", "Pilot boss", Op::Add, Axis::Z, [0.0; 3], &[[0.0, -0.5], [pr, -0.5], [pr, ph - 0.3], [pr - 0.3, ph], [g.shaft.0 / 2.0 + 2.5, ph], [g.shaft.0 / 2.0 + 2.5, 0.4], [0.0, 0.4]]);
+    d.paint("pilot", MACHINED);
+    let (thread, dia, deep, pcd) = g.bolts;
+    let at = [45.0, 135.0, 225.0, 315.0].map(|a| polar([0.0, 0.0], pcd / 2.0, a));
+    d.prism("holes", "Mounting holes", Op::Cut, Axis::Z, -deep, 0.0, &at.map(|p| circle(p, dia / 2.0)));
+    shaft(&mut d, &g.shaft);
+    d.picture([plate.points(), circle([0.0, 0.0], r).points(), circle([0.0, 0.0], pr).points(), circle([0.0, 0.0], g.shaft.0 / 2.0).points()].into_iter().chain(at.map(|p| circle(p, dia / 2.0).points())).collect());
+    Some(Part {
+        title: format!("NEMA {nema} planetary gear stepper motor, {ratio} to 1, {} mm motor", num(l)),
+        description: format!("NEMA {nema} stepper motor {} mm long with a {ratio} to 1 planetary gearbox: gearbox {} mm round and {} mm long, {} mm in all, four {thread} holes on a {} mm circle, {} mm deep, {} mm pilot, {}, about {}", num(l), num(g.dia), num(box_long), num(box_long + l), num(pcd), num(deep), num(g.pilot.0), shaft_text(&g.shaft), mass(grams)),
+        note: "Drawn by Junction. The gearbox's length, its ratio and the shaft are those of the usual PG gearboxes; the holes and the pilot of its face are the usual ones for this diameter, and the flange between gearbox and motor differs from maker to maker: check them against your motor's drawing. The mounting face is the gearbox's; the gears are not modelled.".into(),
+        draw: d,
+    })
+}
 
 // ------------------------------------------------------------------ finding them
 
@@ -306,7 +418,7 @@ fn model(word: &str) -> Option<(&'static Frame, f64)> {
 const STEPPER: &[&str] = &["stepper", "stepper motor", "stepping motor", "step motor", "steppermotor", "stepmotor", "schrittmotor"];
 /// Things that go with a stepper and are not one, or are other motors.
 const NOT_A_MOTOR: &[&str] = &["driver", "mount", "mounting", "bracket", "plate", "damper", "dampener", "pulley", "coupler", "coupling", "hub", "servo", "servo motor", "dc motor", "brushless", "bldc", "cable", "heatsink", "controller", "cnc shield", "28byj-48", "28byj", "byj48", "uln2003", "belt", "sprocket", "adapter", "adaptor", "gasket", "spacer", "holder", "clamp"];
-const GEARED: &[&str] = &["planetary", "gearbox", "geared", "gear", "reducer", "gear ratio"];
+const GEARED: &[&str] = &["planetary", "gearbox", "geared", "gear", "reducer", "gear reduction", "gear ratio"];
 const LINEAR: &[&str] = &["linear", "lead screw", "leadscrew", "t8", "tr8", "captive", "non captive", "linear actuator"];
 const CLOSED: &[&str] = &["closed loop", "encoder", "closedloop"];
 
@@ -338,7 +450,7 @@ fn asked(q: &Query) -> (Option<&'static Frame>, Vec<f64>) {
 fn shaft_asked(q: &Query) -> Option<f64> { q.number_with(&[], &["shaft", "bore"]).or_else(|| q.has("shaft").then(|| q.inches().first().map(|v| v * 25.4)).flatten()) }
 
 fn nema_find(q: &Query) -> Vec<Found> {
-    if q.any(NOT_A_MOTOR) || q.any(GEARED) || q.any(LINEAR) || q.any(CLOSED) { return Vec::new(); }
+    if q.any(NOT_A_MOTOR) || q.any(GEARED) || q.any(LINEAR) || q.any(CLOSED) || q.words.iter().any(|w| ["-pg", "-hg", "-mg", "-eg", "28byj"].iter().any(|g| w.contains(g))) { return Vec::new(); }
     let mut out: Vec<Found> = Vec::new();
     let id = |f: &Frame, l: f64, s: Option<f64>, score: u8, out: &mut Vec<Found>| {
         if value(&num(l), f.range.0, f.range.1).is_none() { return; }
@@ -360,7 +472,7 @@ fn nema_find(q: &Query) -> Vec<Found> {
         // a stepper of no size, or a flat one: the ones most used
         if !stepper { return out; }
         if short { return [("17", 20.0), ("17", 23.0), ("17", 25.0), ("14", 20.0), ("16", 20.0)].iter().map(|(n, l)| found(SIZED, &[n, &num(*l)])).collect(); }
-        for (n, l) in [("17", 48.0), ("17", 40.0), ("23", 56.0), ("17", 34.0), ("23", 76.0), ("14", 34.0), ("11", 45.0), ("8", 28.0), ("34", 80.0), ("17", 20.0), ("17", 60.0), ("23", 112.0)] { let f = frame(n).unwrap(); let s = f.shafts(l)[0].0; id(f, l, Some(s), NAMED, &mut out); }
+        for (n, l) in [("17", 48.0), ("17", 40.0), ("23", 56.0), ("17", 34.0), ("23", 76.0), ("17", 20.0), ("14", 34.0), ("11", 45.0), ("8", 28.0), ("34", 80.0), ("23", 112.0)] { let f = frame(n).unwrap(); let s = f.shafts(l)[0].0; id(f, l, Some(s), NAMED, &mut out); }
         return out;
     };
     // a NEMA size means the motor, unless something else is asked for that fits one
@@ -386,7 +498,54 @@ fn nema_find(q: &Query) -> Vec<Found> {
     out
 }
 
+fn byj_find(q: &Query) -> Vec<Found> {
+    let named = q.words.iter().any(|w| w.starts_with("28byj") || w.starts_with("byj48") || w.starts_with("byj-48")) || q.has("28 byj");
+    let twelve = q.words.iter().enumerate().any(|(i, w)| w == "12v" || (w == "12" && q.words.get(i + 1).is_some_and(|v| v.starts_with('v'))));
+    let both = |score: u8, other: u8| if twelve { vec![found(score, &["12"]), found(other, &["5"])] } else { vec![found(score, &["5"]), found(other, &["12"])] };
+    if named { return both(EXACT, SIZED); }
+    if !q.any(STEPPER) || q.after("nema").is_some() || q.any(LINEAR) || q.any(CLOSED) || q.any(&["mount", "bracket", "plate", "damper", "servo"]) { return Vec::new(); }
+    if q.has("5v") || q.has("uln2003") || (q.any(GEARED) && q.numbers().contains(&28.0)) { return both(SIZED, NAMED); }
+    if q.any(NOT_A_MOTOR) || !q.numbers().is_empty() || !only(q, &["stepper", "motor", "stepping", "step", "small", "mini", "geared", "tiny", "arduino", "cheap"]) { return Vec::new(); }
+    vec![found(NAMED, &["5"])]
+}
+
+/// The ratio of a gearbox nearest to the one asked for ("5:1" is 5.18 to 1).
+fn ratio(g: &Gearbox, asked: f64) -> Option<&'static str> {
+    let off = |r: &str| (r.parse::<f64>().unwrap_or(1.0) / asked).ln().abs();
+    g.ratios.iter().map(|r| r.0).min_by(|a, b| off(a).total_cmp(&off(b))).filter(|r| off(r) < 0.08)
+}
+fn geared_find(q: &Query) -> Vec<Found> {
+    let number = q.words.iter().find_map(|w| { let (m, r) = w.split_once("-pg")?; Some((model(m)?, r.trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<f64>().ok()?)) });
+    if let Some(((f, l), r)) = number {
+        let Some((g, r)) = GEARBOXES.iter().find(|g| g.nema == f.nema).and_then(|g| Some((g, ratio(g, r)?))) else { return Vec::new() };
+        return vec![found(EXACT, &[g.nema, r, &num(l)])];
+    }
+    if !q.any(GEARED) || q.any(&["servo", "dc motor", "dc", "brushless", "bldc", "mount", "bracket", "plate", "driver", "worm", "28byj-48", "28byj48"]) || q.any(LINEAR) { return Vec::new(); }
+    let (f, left) = asked(q);
+    let named = q.any(STEPPER) || f.is_some();
+    // "planetary gearbox" is these too, though others have them
+    if !named && !(q.has("planetary") && only(q, &["planetary", "gear", "gearbox", "motor", "geared", "to", "ratio"])) { return Vec::new(); }
+    if f.is_none() && q.after("nema").is_some() { return Vec::new(); }
+    // "5:1", "5 to 1", "PG5", "ratio 5"
+    let plain = |i: usize| q.words.get(i).and_then(|w| w.parse::<f64>().ok());
+    let one = |i: usize| q.words.get(i).is_some_and(|w| w == "1");
+    let r = (0..q.words.len()).find_map(|i| plain(i).filter(|_| one(i + 1) || (q.words.get(i + 1).is_some_and(|w| w == "to") && one(i + 2)))).or_else(|| q.after("pg").and_then(|r| r.parse().ok())).or_else(|| q.number_with(&[], &["ratio"]));
+    let mut out = Vec::new();
+    for g in GEARBOXES.iter().filter(|g| f.is_none_or(|f| f.nema == g.nema)) {
+        let rest: Vec<f64> = left.iter().copied().filter(|v| Some(*v) != r && *v != 1.0).collect();
+        // a number that is no motor's length may be the ratio ("nema 17 planetary 27")
+        let r = r.or_else(|| rest.iter().copied().find(|v| !g.motors.contains(v) && ratio(g, *v).is_some()));
+        let l = rest.iter().copied().find(|v| Some(*v) != r && *v >= 20.0 && *v <= frame(g.nema).map(|f| f.range.1).unwrap_or(0.0));
+        match r {
+            Some(r) => { let Some(r) = ratio(g, r) else { continue }; match l { Some(l) => out.push(found(EXACT, &[g.nema, r, &num(l)])), None => for l in g.motors { out.push(found(SIZED, &[g.nema, r, &num(*l)])); } } }
+            None => for r in g.ratios { out.push(found(if f.is_some() { SIZED } else { NAMED }, &[g.nema, r.0, &num(l.unwrap_or(g.motors[0]))])); },
+        }
+    }
+    out
+}
+
 fn mm(values: impl Iterator<Item = f64>) -> Vec<f64> { values.collect() }
+fn sizes(nemas: &[&str]) -> Opt { Opt { label: "Size", values: nemas.iter().map(|n| (n.to_string(), format!("NEMA {n}"))).collect(), free: None } }
 
 pub static FAMILIES: &[Family] = &[
     Family {
@@ -395,13 +554,32 @@ pub static FAMILIES: &[Family] = &[
         options: |so_far| {
             let f = so_far.first().and_then(|n| frame(n)).unwrap_or(&FRAMES[4]);
             let mut o = vec![
-                Opt { label: "Size", values: ["17", "23", "34", "14", "11", "8", "16", "24"].iter().map(|n| (n.to_string(), format!("NEMA {n}"))).collect(), free: None },
+                sizes(&["17", "23", "34", "14", "11", "8", "16", "24"]),
                 Opt::nums("Length", &mm(f.lengths.iter().map(|l| l.0)), "mm").free(f.range.0, f.range.1, "mm"),
             ];
             if f.shafts.len() > 1 { let l = so_far.get(1).and_then(|l| l.parse().ok()).unwrap_or(f.lengths[0].0); o.push(Opt::nums("Shaft", &mm(f.shafts(l).iter().map(|s| s.0)), "mm")); }
             o
         },
         find: nema_find, part: nema_part, samples: &[&["8", "28"], &["17", "48"], &["23", "56", "6.35"], &["34", "80", "14"]],
+    },
+    Family {
+        key: "byj48", name: "28BYJ-48 geared stepper", group: "Motors and actuators", kind: "Stepper motors", standard: "",
+        words: "28byj-48 28byj48 byj48 geared stepper motor stepping small 5v 12v uln2003 arduino blue",
+        options: |_| vec![Opt { label: "Voltage", values: vec![("5".into(), "5 V".into()), ("12".into(), "12 V".into())], free: None }],
+        find: byj_find, part: byj_part, samples: &[&["5"], &["12"]],
+    },
+    Family {
+        key: "nemaplanetary", name: "Planetary geared steppers", group: "Motors and actuators", kind: "Stepper motors", standard: "",
+        words: "nema 17 23 planetary gearbox geared gear stepper motor reducer reduction ratio pg5 pg14 pg27 pg51 pg100 5:1 14:1 19:1 27:1 51:1 100:1 17hs19-1684s-pg5",
+        options: |so_far| {
+            let g = so_far.first().and_then(|n| GEARBOXES.iter().find(|g| g.nema == *n)).unwrap_or(&GEARBOXES[0]);
+            vec![
+                sizes(&["17", "23"]),
+                Opt { label: "Ratio", values: g.ratios.iter().map(|r| (r.0.to_string(), format!("{} to 1", r.0))).collect(), free: None },
+                Opt::nums("Motor length", g.motors, "mm").free(20.0, frame(g.nema).map(|f| f.range.1).unwrap_or(80.0), "mm"),
+            ]
+        },
+        find: geared_find, part: geared_part, samples: &[&["17", "5.18", "48"], &["17", "50.9", "34"], &["23", "15.3", "56"]],
     },
 ];
 
@@ -424,6 +602,17 @@ mod tests {
         for q in ["servo motor", "dc motor", "nema 23 servo motor", "stepper driver", "42", "nema", "nema 99", "motor", "17hs99", "stepper motor driver tmc2209", "GT2 pulley for NEMA 17", "nema 17 bracket", "NEMA 23 fan"] { assert!(!ids(q).iter().any(|i| i.starts_with("nema:")), "{q}: {:?}", ids(q)); }
         assert!(ids("stepper motor").len() >= 10);
         assert!(ids("NEMA 17").iter().all(|i| i.starts_with("nema:17:")));
+    }
+
+    #[test]
+    fn geared_steppers_are_found() {
+        for (q, id) in [
+            ("28BYJ-48", "byj48:5"), ("28byj48 stepper motor", "byj48:5"), ("28BYJ-48 12V", "byj48:12"), ("28BYJ-48 5V stepper motor with ULN2003 driver", "byj48:5"), ("5v stepper motor", "byj48:5"),
+            ("nema 17 planetary", "nemaplanetary:17:5.18:48"), ("geared stepper motor nema17", "nemaplanetary:17:5.18:48"), ("NEMA 17 5:1 planetary gearbox stepper", "nemaplanetary:17:5.18:48"), ("nema17 stepper 27:1 gearbox", "nemaplanetary:17:26.85:48"),
+            ("17HS19-1684S-PG5", "nemaplanetary:17:5.18:48"), ("17HS19-1684S-PG51", "nemaplanetary:17:50.9:48"), ("nema 23 planetary gearbox 15:1", "nemaplanetary:23:15.3:56"), ("23HS22-2804S-PG4", "nemaplanetary:23:4.25:56"), ("nema 17 geared stepper 100:1 34mm", "nemaplanetary:17:99.5:34"),
+        ] { assert_eq!(first(q), id, "{q}: {:?}", ids(q)); }
+        assert!(ids("stepper motor").contains(&"byj48:5".to_string()), "{:?}", ids("stepper motor"));
+        for q in ["spur gear", "dc gear motor", "geared dc motor", "planetary gear servo", "nema 34 planetary", "gearbox"] { assert!(ids(q).iter().all(|i| !i.starts_with("nema") && !i.starts_with("byj")), "{q}: {:?}", ids(q)); }
     }
 
     #[test]
