@@ -1,11 +1,11 @@
 ---
 title: Sketch projections and new sketch tools
-summary: Edges used in a sketch now follow the model, and the sketcher gains chamfer, slot from a curve, patterns that stay patterns, and more dimensions and constraints.
+summary: Edges used in a sketch now follow the model, and the sketcher gains more circles, slots and chamfers, patterns that stay patterns, and more dimensions and constraints.
 section: mech
 order: 4
 new: true
 where: In a part studio, open a sketch
-keywords: [sketch, axes, direction, face, mirrored, use edge, project, projection, intersection, silhouette, pierce, chamfer, slot, pattern, linear pattern, circular pattern, arc length, dimension, quadrant, constraint]
+keywords: [sketch, axes, direction, face, mirrored, use edge, project, projection, intersection, silhouette, pierce, chamfer, slot, arc slot, overall slot, tangent circle, 2-point circle, pattern, linear pattern, circular pattern, arc length, dimension, quadrant, constraint]
 ---
 ## Geometry that follows the model
 
@@ -26,11 +26,22 @@ A sketch can only use geometry from features above it in the feature list.
 
 | Tool | What it does |
 |---|---|
-| **Sketch chamfer** | Click a corner where two lines meet to cut it straight. Type a distance and press [[Enter]] to change it. A dimension each way holds it. |
+| **2-point circle** | Click the two ends of a diameter, or press at one end and let go at the other. |
+| **2-tangent circle** | Click two lines, circles or arcs. The circle touches both; move the pointer or type a radius to size it. |
+| **3-tangent circle** | Click three lines, circles or arcs. The circle that touches all three appears near where you clicked. **X** shows the next one that fits. |
+| **Slot** | Click the centre of each round end, then set the width. |
+| **Overall slot** | Click the two far ends. The length is measured over the round ends. |
+| **Centre arc slot** | Click the centre the slot bends about, its start, its end, then set the width. |
+| **3-point arc slot** | Click the start, the end and a point it bends through, then set the width. |
+| **Sketch chamfer** | Click a corner to cut it straight, as far back on both sides. Type a distance and press [[Enter]] to change it. |
+| **Two-distance chamfer** | The same, with a distance of its own along each side. [[Tab]] goes to the other distance and **X** swaps the sides. |
+| **Distance and angle chamfer** | Cut a distance back along one side, at an angle to it. **X** swaps the sides. |
 | **Slot from curve** | Click a line or an arc to make a slot round it. Type a width and press [[Enter]]. The curve becomes the slot's centre line. |
 | **Sketch linear pattern** | Select what to pattern, take the tool, click a point, then where its first copy goes. **N** sets how many. |
 | **Sketch circular pattern** | Select, take the tool, click the centre, then move round (or type 360). **N** sets how many. |
 | **Quadrant** | Click a point and a circle or arc: the point goes to the nearest quadrant, level with the centre or straight above or below it. |
+
+A chamfer also works where a line meets an arc. To cut several corners at once, select them before you take the tool. The circles stay tangent to the curves you picked, and what you type becomes a dimension you can change later. A typed value can be a formula, such as `#width/2`.
 
 Patterns stay patterns: the copies follow the original, so a change to the original reaches every copy. Changing the number of copies or the spacing after the pattern is made is available through the assistant for now, not yet on screen.
 

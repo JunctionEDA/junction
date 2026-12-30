@@ -491,8 +491,10 @@ undoable step (`studio.cancelSketch`).
   a sketch: the feature takes that sketch (`studio.startFeature` finishes the sketch and uses it as the profile).
 
 - Drawing tools (`sketch/shapes.ts` and `sketch/curve-shapes.ts`, engine `sketch/draw.ts`): line, rectangle,
-  centre rectangle, aligned rectangle, circle, 3-point circle, three kinds of arc, inscribed and circumscribed
-  polygon, ellipse, partial ellipse, conic, spline, control point spline, Bézier curve, slot, point; text and
+  centre rectangle, aligned rectangle, circle (centre, 2-point, 3-point, tangent to two or to three curves:
+  `sketch/tangent-circles.ts`), three kinds of arc, inscribed and circumscribed
+  polygon, ellipse, partial ellipse, conic, spline, control point spline, Bézier curve, slot (between
+  centres, overall, about a centre, through three points, round a curve), point; text and
   image (`sketch/insert.ts`); inference while drawing (`sketch/infer.ts`); a measure typed while drawing becomes
   a dimension.
 - Arrange (`sketch/arrange.ts`): linear pattern, circular pattern and transform (translate, rotate, copy) of a
