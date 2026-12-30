@@ -24,8 +24,8 @@ import { transformEntities } from "../sketch/transform";
 const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-export const EXTRA_SHAPES = "{ type: \"center_rectangle\", cx, cy, width, height }, { type: \"rounded_rectangle\", x1, y1, x2, y2, radius }, { type: \"slot\", x1, y1, x2, y2, width } (the two end centres), { type: \"arc\", cx, cy, r, start, end } (degrees, counter-clockwise), { type: \"polyline\", points: [[x, y], ...], closed? } (an open path unless closed), { type: \"point\", x, y } (a hole position), { type: \"dxf\" | \"svg\", content, unit?, scale?, anchor?, x?, y? } (a drawing file's text as lines, arcs, circles and curves; unit mm, cm, m, in or px, the file's own when omitted; anchor \"corner\" or \"center\" puts that of the drawing on x, y), { type: \"arc\", through: [[x, y], [x, y], [x, y]] } (start, a point on it, end), { type: \"arc_slot\", cx, cy, r, start, end, width }, { type: \"conic\", x1, y1, ax, ay, x2, y2, rho? } (ax, ay: where the end tangents meet)";
-export const SHAPE_TYPES = ["rectangle", "center_rectangle", "rounded_rectangle", "circle", "slot", "polygon", "polyline", "regular_polygon", "line", "arc", "ellipse", "spline", "bezier", "text", "point", "dxf", "svg", "arc_slot", "conic"];
+export const EXTRA_SHAPES = "{ type: \"center_rectangle\", cx, cy, width, height }, { type: \"rounded_rectangle\", x1, y1, x2, y2, radius }, { type: \"slot\", x1, y1, x2, y2, width } (the two end centres), { type: \"arc\", cx, cy, r, start, end } (degrees, counter-clockwise), { type: \"polyline\", points: [[x, y], ...], closed? } (an open path unless closed), { type: \"point\", x, y } (a hole position), { type: \"dxf\" | \"svg\", content, unit?, scale?, anchor?, x?, y? } (a drawing file's text as lines, arcs, circles and curves; unit mm, cm, m, in or px, the file's own when omitted; anchor \"corner\" or \"center\" puts that of the drawing on x, y), { type: \"arc\", through: [[x, y], [x, y], [x, y]] } (start, a point on it, end), { type: \"arc_slot\", cx, cy, r, start, end, width }, { type: \"conic\", x1, y1, ax, ay, x2, y2, rho? } (ax, ay: where the end tangents meet), { type: \"image\", x, y, width? | height?, content: <a PNG as base64 or a data: URL> } (a picture in the sketch, lower-left corner at x, y, a size left out follows it: what lithophane and halftone read)";
+export const SHAPE_TYPES = ["rectangle", "center_rectangle", "rounded_rectangle", "circle", "slot", "polygon", "polyline", "regular_polygon", "line", "arc", "ellipse", "spline", "bezier", "text", "point", "dxf", "svg", "arc_slot", "conic", "image"];
 
 /** The constraint types the sketcher knows (CONTRACT.md); a dimension has a value. */
 export const CONSTRAINT_TYPES = ["coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal", "midpoint", "concentric", "collinear", "symmetric", "fix", "normal", "curvature", "quadrant", "pierce", "distance", "radius", "diameter", "angle", "arclength"];
@@ -129,6 +129,30 @@ export function extraShape(s: JsonObject, where: string, id: (prefix: string) =>
       if (!made.curves.length && !made.points.length) { problems.push(`${where}: the ${type} has nothing with a size in it`); return true; }
       Object.assign(out, made.entities);
     } catch (e) { problems.push(`${where}: ${e instanceof Error ? e.message : String(e)}`); }
+    return true;
+  }
+  if (type === "image") {
+    // a picture in the sketch, as the sketcher's Image tool stores it: what the lithophane and halftone read.
+    // Only PNG: the MCP host rebuilds the model in node, which has no decoder for other formats, and a PNG's
+    // pixel size is in its header, so the aspect is known without unpacking it.
+    const given = typeof s.content === "string" ? s.content.trim() : "";
+    if (!given || ![s.x, s.y].every(num)) { problems.push(`${where}: an image needs x, y (its lower-left corner) and content (a PNG as base64, or a data:image/png;base64 URL); width or height in mm, the other follows the picture`); return true; }
+    const src = given.startsWith("data:") ? given : `data:image/png;base64,${given.replace(/\s+/g, "")}`;
+    if (src.length > 8 * 1024 * 1024) { problems.push(`${where}: the picture is too large (over 8 MB as base64)`); return true; }
+    const m = /^data:[^;,]*;base64,([A-Za-z0-9+/=\s]+)$/s.exec(src);
+    let px: { w: number; h: number } | null = null;
+    try {
+      const head = m ? atob(m[1].replace(/\s+/g, "").slice(0, 48)) : "";
+      if (head.length >= 24 && [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => head.charCodeAt(i) === v)) {
+        const u32 = (o: number) => ((head.charCodeAt(o) << 24) | (head.charCodeAt(o + 1) << 16) | (head.charCodeAt(o + 2) << 8) | head.charCodeAt(o + 3)) >>> 0;
+        px = { w: u32(16), h: u32(20) };
+      }
+    } catch (e) { /* not base64: refused below */ }
+    if (!px || !(px.w > 0) || !(px.h > 0)) { problems.push(`${where}: content must be a PNG (base64, or a data:image/png;base64 URL). Another format can be placed with the sketch's Image tool in the editor.`); return true; }
+    const w0 = num(s.width) && (s.width as number) > 0 ? (s.width as number) : null, h0 = num(s.height) && (s.height as number) > 0 ? (s.height as number) : null;
+    const w = w0 !== null ? w0 : h0 !== null ? (h0 * px.w) / px.h : 60;
+    const h = h0 !== null ? h0 : (w * px.h) / px.w;
+    out[id("i")] = { type: "image", a: point(s.x as number, s.y as number), b: point((s.x as number) + w, (s.y as number) + h), src, construction: true };
     return true;
   }
   if (type === "point") {

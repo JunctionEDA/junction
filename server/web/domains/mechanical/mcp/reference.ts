@@ -75,8 +75,8 @@ In cad_edit_features a sketch is added or changed with these keys beside op/type
   { type: "bezier", points }, { type: "text", x, y, height, text, bold?, italic? },
   ${EXTRA_SHAPES}.
   Any shape takes construction: true (drawn, encloses nothing).
-- define: true adds the constraints and dimensions that hold the shapes as drawn (sides square to the axes, sizes
-  and positions as dimensions, the rest pinned), so the sketch is fully defined for a person who opens it.
+- define: true adds the constraints and dimensions that hold the shapes as drawn, so the sketch is fully
+  defined for a person who opens it.
 - tools: [{ tool, ... }] projects model edges into the sketch (they follow the model) and runs fillet, chamfer,
   offset, mirror, patterns, transform, trim: cad_reference topic "sketch-tools".
 - constraints: [{ type, refs, value?, axis? }] by hand. Types: ${CONSTRAINT_TYPES.join(", ")}.

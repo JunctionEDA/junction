@@ -257,6 +257,72 @@ test("define: true holds every shape fully, with no constraint that repeats anot
   await check(ALL_SHAPES, "all the shapes in one sketch");
 });
 
+// a 16 x 16 grayscale PNG, black on the left running to white on the right, built here so the test owns it
+function tinyPng() {
+  const zlib = require("node:zlib");
+  const table = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; table[n] = c >>> 0; }
+  const crc = (b) => { let c = 0xffffffff; for (const v of b) c = table[(c ^ v) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (kind, data) => { const k = Buffer.from(kind), len = Buffer.alloc(4), end = Buffer.alloc(4); len.writeUInt32BE(data.length); end.writeUInt32BE(crc(Buffer.concat([k, data]))); return Buffer.concat([len, k, data, end]); };
+  const w = 16, h = 16, rows = Buffer.alloc(h * (w + 1));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rows[y * (w + 1) + 1 + x] = Math.min(255, Math.round((255 * x) / (w - 1)));
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+}
+const PNG = tinyPng();
+const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} is not ${b}`);
+const service = (b, name, args) => K.SERVICES.find((x) => x.name === name).run({ oc: b.k.oc, k: b.k, state: b.engine.state, fail: (m) => new K.FeatureError(m) }, args);
+test("a picture placed as an image shape drives the lithophane and the halftone", { timeout: 10 * 60 * 1000 }, async () => {
+  const doc = I.parseItemDoc(F.newPartStudioText(), "part-studio");
+  const plan = await staged(doc, [
+    { op: "add", type: "sketch", name: "Pic", plane: "top", shapes: [{ type: "image", x: 0, y: 0, width: 20, content: PNG }], define: true },
+    { op: "add", type: "cf-geo-lithophane", name: "Litho", params: { source: "picture", picture: ["Pic"], samples: 12, min: 1, max: 3 } },
+  ]);
+  assert.deepEqual(plan.problems, []);
+  const r = plan.sketches.Pic;
+  assert.equal(r.fully_defined, true, "the image's corners are held");
+  assert.match(JSON.stringify(r.shapes), /image: p1 p2 \| i1/);
+  I.applyChanges(doc, plan.changes);
+  const b = await build(doc);
+  assert.deepEqual(b.failed, [], "the lithophane builds from the picture");
+  const plate = b.bodies.find((x) => x.createdBy === b.features.find((f) => f.name === "Litho").id);
+  assert.ok(plate, "the lithophane made a body");
+  // a 20 x 20 plate, 1 mm where white, 3 mm where black, a gradient between: the volume sits between the extremes
+  const box = plate.mesh.bbox;
+  near(box[3] - box[0], 20, 0.01); near(box[4] - box[1], 20, 0.01);
+  assert.ok(box[5] - box[2] > 2.4 && box[5] - box[2] <= 3.01, `thickest about 3 mm (${box[5] - box[2]})`);
+  // the thick side is where the picture is dark (the left): the centre of mass leans to -x of the middle
+  const parts = await service(b, "mass-properties", { bodies: [plate.id], density: {} });
+  assert.ok(parts.parts[0].centre[0] < 9.8, `thick side on the left (centre x ${parts.parts[0].centre[0]})`);
+
+  // the halftone perforates a plate from the same picture
+  const doc2 = I.parseItemDoc(F.newPartStudioText(), "part-studio");
+  const plan2 = await staged(doc2, [
+    { op: "add", type: "sketch", ref: "ps", plane: "top", shapes: [{ type: "rectangle", x1: 0, y1: 0, x2: 30, y2: 30 }] },
+    { op: "add", type: "extrude", ref: "plate", params: { profile: "$ps", depth: 3 } },
+    { op: "add", type: "sketch", name: "Pic2", plane: { kind: "face", body: "$plate", pick: "top" }, shapes: [{ type: "image", x: 5, y: 5, width: 20, content: "data:image/png;base64," + PNG }] },
+    { op: "add", type: "cf-geo-halftone", name: "Dots", params: { face: { kind: "face", body: "$plate", pick: "top" }, source: "picture", picture: ["Pic2"], pitch: 4, min: 0.6, max: 2.4, margin: 2 } },
+  ]);
+  assert.deepEqual(plan2.problems, []);
+  I.applyChanges(doc2, plan2.changes);
+  const b2 = await build(doc2);
+  assert.deepEqual(b2.failed, [], "the halftone builds from the picture");
+  const body2 = b2.bodies[0];
+  assert.ok(body2.mesh, "the plate is there");
+  // the plate lost material to the holes
+  const m2 = await service(b2, "mass-properties", { bodies: [body2.id], density: {} });
+  assert.ok(m2.parts[0].volume < 30 * 30 * 3 - 10, `the holes took material (${m2.parts[0].volume})`);
+
+  // a feature listing does not carry the picture's data, only a note with its size
+  const tree = M.treeOf(doc, null, { only: b.features.find((f) => f.name === "Pic").id });
+  const listed = JSON.stringify(tree);
+  assert.ok(!listed.includes(PNG.slice(40, 80)), "the base64 is not in the listing");
+  assert.match(listed, /characters: the picture's data is kept but not listed/);
+
+  // what is refused: a picture that is not a PNG
+  const bad = await staged(I.parseItemDoc(F.newPartStudioText(), "part-studio"), [{ op: "add", type: "sketch", shapes: [{ type: "image", x: 0, y: 0, width: 10, content: "data:image/jpeg;base64,/9j/4AAQSkZJRg==" }] }]);
+  assert.match(bad.problems.join(" "), /must be a PNG/);
+});
+
 // ---------------------------------------------------------------- the sweep
 async function baseDoc() {
   const doc = I.parseItemDoc(F.newPartStudioText(), "part-studio");

@@ -88,7 +88,7 @@ export function treeOf(doc: ItemDoc, reports: readonly FeatureReport[] | null, o
     if (f.featureType === "sketch" && !o.entities && o.only !== f.id) {
       const { sketch, ...rest } = f.params as { sketch?: SketchData };
       out.params = { ...rest, sketch: sketchSummary(sketch) };
-    } else out.params = f.params;
+    } else out.params = f.featureType === "sketch" ? slimImages(f.params) : f.params;
     // a custom feature carries its whole script: named here, read with cad_script_read
     const script = (out.params as JsonObject)[SCRIPT_KEY];
     if (isObject(script)) out.params = { ...(out.params as JsonObject), [SCRIPT_KEY]: { id: script.id as Json, name: script.name as Json, version: script.hash as Json } };
@@ -107,6 +107,21 @@ export function treeOf(doc: ItemDoc, reports: readonly FeatureReport[] | null, o
   const vars = variablesJson(doc);
   if (vars.length) out.variables = vars;
   return out;
+}
+
+/** A sketch's params with every image's data shortened to a note: a picture can be megabytes of base64. */
+function slimImages(params: JsonObject): JsonObject {
+  const sk = params.sketch as SketchData | undefined;
+  if (!isObject(sk) || !isObject(sk.entities)) return params;
+  let changed = false;
+  const entities: { [id: string]: SketchEntity } = {};
+  for (const [k, e] of Object.entries(sk.entities)) {
+    if (isObject(e) && e.type === "image" && typeof e.src === "string" && e.src.length > 120) {
+      entities[k] = { ...e, src: `${e.src.slice(0, Math.max(5, e.src.indexOf(",") + 1))}… (${e.src.length} characters: the picture's data is kept but not listed)` } as unknown as SketchEntity;
+      changed = true;
+    } else entities[k] = e as SketchEntity;
+  }
+  return changed ? { ...params, sketch: { ...sk, entities } } : params;
 }
 
 // ---------------------------------------------------------------- sketch shapes
@@ -187,6 +202,7 @@ function checkEntities(entities: unknown): string[] {
     else if (e.type === "bspline") { if (!Array.isArray(e.poles) || e.poles.length < 2 || !e.poles.every(isPoint)) problems.push(`bspline ${id}: poles must be a list of two or more point ids`); }
     else if (e.type === "conic") { if (!isPoint(e.start) || !isPoint(e.apex) || !isPoint(e.end) || !num(e.rho) || !(e.rho > 0 && e.rho < 1)) problems.push(`conic ${id}: start, apex and end must be point ids and rho between 0 and 1`); }
     else if (e.type === "text") { if (!isPoint(e.a) || !isPoint(e.b) || typeof e.text !== "string") problems.push(`text ${id}: a and b must be point ids (the baseline start, and a capital's height above it) and text a string`); }
+    else if (e.type === "image") { if (!isPoint(e.a) || !isPoint(e.b) || typeof e.src !== "string" || !e.src.startsWith("data:")) problems.push(`image ${id}: a and b must be point ids (two opposite corners) and src a data: URL`); }
   }
   return problems;
 }
@@ -522,7 +538,7 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
           if (r.solved) data = r.solved;
           // each shape's entity ids, in a line: "rectangle: p1 p2 p3 p4 | l1 l2 l3 l4"
           sketches[name] = ids.length ? { ...r.report, shapes: ids.map((s) => `${s.type}: ${s.points.join(" ")}${s.curves.length ? " | " + s.curves.join(" ") : ""}`) } : r.report;
-          if (r.report.regions === 0 && Object.values(data.entities).some((x) => x.type !== "point")) sketches[name].note = "The sketch encloses no region: an extrude of it will fail. Close the outline (lines that share end points, or a rectangle, circle or polygon).";
+          if (r.report.regions === 0 && Object.values(data.entities).some((x) => x.type !== "point" && x.construction !== true)) sketches[name].note = "The sketch encloses no region: an extrude of it will fail. Close the outline (lines that share end points, or a rectangle, circle or polygon).";
           if (toolsDone) sketches[name].tools = toolsDone;
         }
         params.sketch = data;
