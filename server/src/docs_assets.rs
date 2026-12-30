@@ -32,6 +32,7 @@ pub fn image(name: &str) -> Option<(&'static [u8], &'static str)> {
         "collab-requirements.webp" => (include_bytes!("../web/platform/docs/content/img/collab-requirements.webp"), "image/webp"),
         "collab-time.webp" => (include_bytes!("../web/platform/docs/content/img/collab-time.webp"), "image/webp"),
         "command-palette.webp" => (include_bytes!("../web/platform/docs/content/img/command-palette.webp"), "image/webp"),
+        "copy-to-project.webp" => (include_bytes!("../web/platform/docs/content/img/copy-to-project.webp"), "image/webp"),
         "design-autoplace.webp" => (include_bytes!("../web/platform/docs/content/img/design-autoplace.webp"), "image/webp"),
         "design-autoroute.webp" => (include_bytes!("../web/platform/docs/content/img/design-autoroute.webp"), "image/webp"),
         "design-blocks.webp" => (include_bytes!("../web/platform/docs/content/img/design-blocks.webp"), "image/webp"),

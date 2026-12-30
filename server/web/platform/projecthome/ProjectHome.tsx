@@ -37,6 +37,8 @@ import { boardLinks, boardsUsedBy, builtOf, relationsOf, staleBoards, usesText }
 import { FOLDER_ICON, elementOfTab, fileKind, foldersOf, nameProblem, pcbViewOf, treeRows, type ProjectElement, type TreeRow } from "../doctabs/elements";
 import { baseOf, dirOf, inDir, pcbOfDoc, pcbsOf } from "../doctabs/pcbs";
 import { initialOf, namesOf, type RoomMember } from "../doctabs/roomapi";
+import { TransferDialog } from "../doctabs/TransferDialog";
+import { elementSubject, fileSubject, folderSubject, type TransferSubject } from "../doctabs/transfer";
 import { useProjectShell } from "../doctabs/useshell";
 import { TrashDialog } from "./TrashDialog";
 
@@ -64,7 +66,7 @@ function whereabouts(m: RoomMember, elements: readonly El[]): string {
 
 export function ProjectHome() {
   const shell = useProjectShell();
-  const { projectId, name, docs, elements, room, canEdit, ctx, tick } = shell;
+  const { projectId, name, docs, elements, room, canEdit, canCopy, ctx, tick } = shell;
   const me = useApp((s) => s.me);
   const cad = useApp(cadEnabled);
   const [q, setQ] = useState("");
@@ -76,6 +78,7 @@ export function ProjectHome() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ at: MenuAt; items: MenuEntry[]; title?: string } | null>(null);
   const [trash, setTrash] = useState(false);
+  const [transfer, setTransfer] = useState<TransferSubject | null>(null);   // what the "to another project" dialog is open for
   const [files, setFiles] = useState<Map<string, ProjectFile>>(new Map());
   const [note, setNote] = useState<string | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);     // a row id, or "" for the whole page
@@ -207,6 +210,8 @@ export function ProjectHome() {
       { id: "duplicate", label: "Duplicate", icon: "copy", disabled: r.kind === "folder" || !can, run: () => void duplicate(r) },
       { id: "move", label: "Move to folder…", icon: "file", disabled: !can, run: () => setMenu({ at, title: `Move ${r.name} to`, items: folderMenu(folders.filter((f) => r.kind !== "folder" || (f !== r.path && !inDir(f, r.path))), here, (f) => void moveTo(r, f), () => void makeFolder("", (p) => void moveTo(r, p))) }) },
     );
+    const subject = !canCopy ? null : r.kind === "folder" ? folderSubject(r.path, docs) : r.element ? elementSubject(r.element) : fileSubject(r.doc!);
+    if (subject) items.push({ id: "transfer", label: canEdit ? "Copy or move to another project…" : "Copy to another project…", icon: "projects", run: () => setTransfer(subject) });
     if (r.doc) items.push({ id: "download", label: "Download", icon: "download", run: () => download(r.doc!) });
     if (r.element && r.element.pcb) items.push({ id: "zip", label: "Download the project (.zip)", icon: "download", run: () => { location.href = `/api/projects/${ctx.projectId}/archive`; } });
     if (r.kind !== "folder") items.push({ id: "link", label: "Copy link", icon: "link", disabled: !canOpen(r), run: () => { const id = r.element ? (r.element.pcb ? (r.element.pcb.schematic || r.element.pcb.boards[0] || { docId: r.element.key }).docId : r.element.key) : r.doc!.docId; void navigator.clipboard?.writeText(`${location.origin}/p/${ctx.projectId}/edit?doc=${id}`).then(() => toast("Link copied")); } });
@@ -459,6 +464,7 @@ export function ProjectHome() {
       }}>
       {toolbar}
       {trash ? <TrashDialog projectId={ctx.projectId} onChanged={() => void ctx.refresh()} onClose={() => setTrash(false)} /> : null}
+      {transfer ? <TransferDialog projectId={ctx.projectId} subject={transfer} canMove={canEdit} onMoved={() => void ctx.refresh()} onClose={() => setTransfer(null)} /> : null}
       {note ? <div className="flex-none px-3 py-1.5 border-b border-line bg-bench text-ink-2" role="status" data-home-upload>{note}</div> : null}
       <div ref={body} className="hp-main flex-1 min-h-0" data-home-root>
         <div className="hp-page">

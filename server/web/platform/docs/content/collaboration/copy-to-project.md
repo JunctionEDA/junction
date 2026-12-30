@@ -4,12 +4,20 @@ summary: Put parts, assemblies, boards or whole folders of one project in anothe
 section: collab
 order: 6
 new: true
-where: An AI connected through the MCP
+where: Right-click a tab, or a row on the Home tab → Copy or move to another project…
 keywords: [copy, move, project, duplicate, transfer, reuse, another project, folder, part studio, assembly, board, export, import]
 ---
-A design can go from one project to another as a **copy**, or the documents themselves can **move**, with their links, comments and history. Ask an AI that is [connected to Junction](/docs/ai/mcp): "copy the Motor mount assembly into my Drill press project, in the folder Jigs". Its tool for this is `copy_to_project`, and it can list everything that would go, and why, before it changes anything.
+A design can go from one project to another as a **copy**, or the documents themselves can **move**, with their links, comments and history.
 
-You need to be able to edit the project the documents go to. To move them, you need to be able to edit the one they come from as well.
+1. Right-click a tab, or a PCB, part, assembly, folder or file on the **Home** tab, and choose **Copy or move to another project…**
+2. Choose **Copy** or **Move**, and the project: type to find it, or take **New project**. Pick a folder there if you want one.
+3. **What goes** lists everything that will arrive, and why. Press **Copy** or **Move**, then **Open** in the note to go there.
+
+![Copy or move to another project](copy-to-project.webp)
+
+An AI that is [connected to Junction](/docs/ai/mcp) can do it too: "copy the Motor mount assembly into my Drill press project, in the folder Jigs".
+
+You need to be able to edit the project the documents go to. To move them, you need to be able to edit the one they come from as well. Someone who may only view a project can copy from it, unless its owner turned that off.
 
 ## What comes along
 
@@ -29,7 +37,7 @@ Something both projects have already, such as the same standard screw, is used w
 
 A moved document keeps its link, its comments and its history, and people who have it open stay in it. What another document in the old project still uses stays there, and the new project gets a copy of that.
 
-A move is refused when something that stays would lose the very document you asked for: an assembly without its part, a release without its board. The answer names what uses it. Copy it instead, or go ahead anyway and those documents show the part as missing.
+A move is refused when something that stays would lose the very document you asked for: an assembly without its part, a release without its board. The dialog names what uses it. Copy it instead, or press **Move anyway** and those documents show the part as missing.
 
 ## Copying a whole project
 

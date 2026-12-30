@@ -33,6 +33,8 @@ import { createElement, createStudioWithBoard, creatables, deleteElement, duplic
 import { askName } from "./askname";
 import { boardLinks, boardsUsedBy, builtOf, relationsOf, staleBoards, type BoardLinksApi } from "./boardlinks";
 import { ensureShellDoc } from "./api";
+import { TransferDialog } from "./TransferDialog";
+import { elementSubject, type TransferSubject } from "./transfer";
 import { FOLDER_ICON, HOME_ICON, elementOfTab, foldersOf, moveTabChanges, nameProblem, pcbViewOf, type ProjectElement } from "./elements";
 import { HOME_TAB, baseOf, bomTabId, relativePath } from "./pcbs";
 import { ProjectRoom } from "./room";
@@ -104,12 +106,13 @@ export function DocTabs() {
   const openDocType = useApp((s) => s.document.doc?.docType || null);
   const hasDoc = useApp((s) => s.document.hasDoc);
   const shell = useProjectShell();
-  const { projectId, docs, elements: allElements, current, canEdit, room, ctx } = shell;
+  const { projectId, docs, elements: allElements, current, canEdit, canCopy, room, ctx } = shell;
   // The bar is there only for somebody who has Mechanical CAD on (web/shared/cad.ts), and so is a part studio's
   // or an assembly's tab; the project keeps them all the same (their places in the tab order too).
   const cad = useApp(cadEnabled);
   const elements = useMemo(() => (cad ? allElements : allElements.filter((e) => !isCadDocType(e.type))), [allElements, cad]);
   const [menu, setMenu] = useState<{ at: MenuAt; items: MenuEntry[]; title?: string } | null>(null);
+  const [transfer, setTransfer] = useState<TransferSubject | null>(null);   // what the "to another project" dialog is open for
   const [adding, setAdding] = useState<{ x: number; y: number } | null>(null);
   const [manager, setManager] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -318,6 +321,8 @@ export function DocTabs() {
       { id: "duplicate", label: "Duplicate", icon: "copy", disabled: !e.managed, run: () => void run(() => duplicateElement(ctx, e)) },
       { id: "move", label: "Move to folder…", icon: "file", disabled: !e.managed, run: () => setMenu({ at, title: `Move ${e.name} to`, items: folderMenu(folders.filter((f) => !e.pcb || (f !== e.pcb.dir && !f.startsWith(e.pcb.dir + "/"))), e.folder, (f) => void run(() => moveElement(ctx, e, f)), () => void makeFolder((p) => void run(() => moveElement(ctx, e, p)))) }) },
     );
+    const subject = canCopy ? elementSubject(e) : null;
+    if (subject) items.push({ id: "transfer", label: canEdit ? "Copy or move to another project…" : "Copy to another project…", icon: "projects", run: () => setTransfer(subject) });
     items.push({ id: "link", label: "Copy link", icon: "link", run: () => { void navigator.clipboard?.writeText(`${location.origin}/p/${ctx.projectId}/edit?doc=${e.pcb ? (e.pcb.schematic || e.pcb.boards[0] || { docId: e.key }).docId : e.key}`).then(() => toast("Link copied")); } });
     if (canEdit) items.push("-", { id: "delete", label: "Delete…", icon: "trash", danger: true, disabled: !e.managed, run: () => void remove(e) });
     setMenu({ at, items, title: e.name });
@@ -560,6 +565,7 @@ export function DocTabs() {
         </div>
       ) : null}
       {menu ? <Menu items={menu.items} at={menu.at} title={menu.title} onClose={() => setMenu(null)} /> : null}
+      {transfer ? <TransferDialog projectId={ctx.projectId} subject={transfer} canMove={canEdit} onMoved={() => void ctx.refresh()} onClose={() => setTransfer(null)} /> : null}
       {adding ? (
         <AddMenu at={adding} onClose={() => setAdding(null)}
           kinds={kinds.map((k) => ({ key: k.type, label: k.type === PCB_ELEMENT.type ? "New PCB" : `New ${k.title.toLowerCase()}`, icon: k.icon, tint: k.tint as ElementTint | undefined, hint: k.summary, run: () => void run(() => createElement(ctx, k.type)) }))}

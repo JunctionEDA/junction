@@ -916,6 +916,12 @@ pub(crate) async fn transfer_core(state: &AppState, user: &User, links: Vec<Stri
         if let Some(b) = because(&p.doc) {
             o["because"] = json!(b);
         }
+        if let Some(dir) = along.pcb_of(&from, d) {
+            o["pcb"] = json!(if dir.is_empty() { from.root_name() } else { base_of(dir).to_string() });
+        }
+        if let Why::UsedBy(by) | Why::FoundBy(by) = &along.why[&p.doc] {
+            o["usedBy"] = json!(from.by_id[by].path);
+        }
         if let Some(id) = done {
             o["docId"] = json!(id);
         }
@@ -1064,8 +1070,10 @@ pub(crate) async fn run(state: &AppState, user: &User, from: Uuid, to: Uuid, arg
         let more = list.len().saturating_sub(SHOWN);
         list.truncate(SHOWN);
         for d in list.iter_mut().filter_map(Value::as_object_mut) {
-            d.remove("docId");
-            d.remove("docType");
+            // `because` says it in words
+            for k in ["docId", "docType", "pcb", "usedBy"] {
+                d.remove(k);
+            }
         }
         if more > 0 {
             out["more_documents"] = json!(more);

@@ -45,12 +45,24 @@ export function renamedPath(doc: { path: string }, name: string, docs: readonly 
   return { path };
 }
 
-async function call(path: string, init: RequestInit): Promise<unknown> {
+/** What a refused request says: the server's own words (src/error.rs: `{ error, message }`), with its code and status. */
+export type ApiError = Error & { status?: number; code?: string };
+export function apiError(status: number, statusText: string, body: string): ApiError {
+  let said: { error?: unknown; message?: unknown } | null = null;
+  try { const j: unknown = JSON.parse(body); if (j && typeof j === "object") said = j as { error?: unknown; message?: unknown }; } catch (e) { /* plain text, or a proxy's page */ }
+  const words = said ? said.message : /^\s*</.test(body) ? "" : body;
+  const err: ApiError = new Error(typeof words === "string" && words ? words : `${status} ${statusText}`);
+  err.status = status;
+  if (said && typeof said.error === "string") err.code = said.error;
+  return err;
+}
+
+export async function call(path: string, init: RequestInit): Promise<unknown> {
   const r = await rawFetch()(path, init);
-  if (!r.ok) { const t = await r.text().catch(() => ""); throw new Error(t || `${r.status} ${r.statusText}`); }
+  if (!r.ok) throw apiError(r.status, r.statusText, await r.text().catch(() => ""));
   return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
 }
-const json = (body: unknown): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+export const json = (body: unknown): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 /** The project's documents as the server has them now. */
 export async function fetchDocs(projectId: string): Promise<DocEntry[]> {
@@ -106,7 +118,7 @@ export async function uploadFile(projectId: string, folder: string, name: string
     x.open("POST", `/api/docs/${made!.docId}/snapshots?seq=0`);
     x.setRequestHeader("content-type", "application/octet-stream");
     x.upload.onprogress = (ev) => { if (ev.lengthComputable && onProgress) onProgress(ev.loaded / ev.total); };
-    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve() : reject(new Error(x.responseText || `${x.status} ${x.statusText}`)));
+    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve() : reject(apiError(x.status, x.statusText, x.responseText || "")));
     x.onerror = () => reject(new Error(`“${name}” could not be uploaded.`));
     x.send(data);
   });

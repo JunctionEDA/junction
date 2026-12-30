@@ -3,6 +3,7 @@
     "id": "2026-12-30",
     "date": "2026-12-30",
     "items": [
+      { "title": "Copy or move to another project, from the menu", "summary": "Right-click a tab, or anything on the Home tab, and choose Copy or move to another project. Pick a project or make a new one; the dialog lists everything that goes along, and says so when a move would take a part from something that still uses it.", "doc": "collaboration/copy-to-project" },
       { "title": "Copy and move designs between projects", "summary": "An AI connected through the MCP can now put parts, assemblies, boards or whole folders of one project in another, as copies or moved with their links, comments and history. What they need comes along: an assembly brings its parts, a board its whole PCB with the 3D models and libraries. It can list what would go, and why, before it changes anything.", "doc": "collaboration/copy-to-project" },
       { "title": "A copied project uses its own parts", "summary": "Make a copy of a project, or Duplicate a folder, and the assemblies and drawings of the copy use the parts of the copy. Before, they still read the parts of the project they were copied from.", "doc": "collaboration/copy-to-project" },
       { "title": "Pinned versions are kept", "summary": "When an assembly instance or a Derived feature is pinned to an earlier version of a part, that version is kept for as long as it is pinned. Before, it could be cleared away after 30 days.", "doc": "mech/import-export" },

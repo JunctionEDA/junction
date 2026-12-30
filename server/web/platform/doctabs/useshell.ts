@@ -50,6 +50,8 @@ export interface ProjectShellView {
   /** the tab that is open */
   current: string | null;
   canEdit: boolean;
+  /** what is here may be copied elsewhere (an owner can keep viewers from it) */
+  canCopy: boolean;
   /** bumped whenever the list was read again */
   tick: number;
   ctx: ShellContext | null;
@@ -59,6 +61,7 @@ export function useProjectShell(): ProjectShellView {
   const project = useApp((s) => s.project);
   const current = useApp((s) => s.document.docId);
   const canEdit = useApp((s) => !!s.me && !s.viewOnly);
+  const canCopy = useApp((s) => !!s.me && (!s.viewOnly || !!s.can?.copy));
   const h = useSyncExternalStore(subscribe, getHandles);
   const shellState = useSyncExternalStore(h.shell ? h.shell.subscribe : never, () => (h.shell ? h.shell.getState() : NO_SHELL));
   const room = useSyncExternalStore(h.room ? h.room.subscribe : never, () => (h.room ? h.room.getState() : NO_ROOM));
@@ -85,7 +88,7 @@ export function useProjectShell(): ProjectShellView {
     openTab: (id: string) => dispatch({ type: "openDoc", docId: id }),
   } : null), [projectId, all, view, h.shell, current]);
 
-  return { projectId, name, docs: view.docs, elements: view.elements, items: shellState.items, emptyFolders: view.emptyFolders, room, current, canEdit, tick: h.tick, ctx };
+  return { projectId, name, docs: view.docs, elements: view.elements, items: shellState.items, emptyFolders: view.emptyFolders, room, current, canEdit, canCopy, tick: h.tick, ctx };
 }
 
 /** The project's own document in a list of documents, if it has one. */

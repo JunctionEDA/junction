@@ -136,3 +136,32 @@ test("cross-probe names: the part a face, an edge or a hole wall of a Board feat
   assert.equal(P.partOfName("f1:front"), null);
   assert.equal(P.partOfName("55e5:side:l1"), null);
 });
+
+test("copy to another project: what a row stands for, which projects it can go to, and what goes in words", () => {
+  const T = load("platform/doctabs/transfer.ts"), E = load("platform/doctabs/elements.ts");
+  const els = E.elementsOf(docs, "Amplifier");
+  assert.deepEqual(T.elementSubject(els[0]), { name: "amp", documents: ["pro"], folders: [] }, "a PCB is named by its project file");
+  assert.deepEqual(T.fileSubject(docs[8]), { name: "case.step", documents: ["step"], folders: [] });
+  assert.equal(T.fileSubject(docs[4]), null, "a sheet goes only with its PCB");
+  assert.equal(T.folderSubject("Empty", docs), null);
+  assert.deepEqual(T.folderSubject("lib.pretty", docs), { name: "lib.pretty", documents: [], folders: ["lib.pretty"] });
+  const ps = [{ projectId: "a", name: "Here", role: "editor", updatedAt: "9" }, { projectId: "b", name: "Old", role: "editor", updatedAt: "1" }, { projectId: "c", name: "New", role: "owner", updatedAt: "2" }, { projectId: "d", name: "Seen", role: "viewer", updatedAt: "3" }];
+  assert.deepEqual(T.targets(ps, "a", "").map((p) => p.projectId), ["c", "b"]);
+  assert.deepEqual(T.targets(ps, "a", "OL").map((p) => p.projectId), ["b"]);
+  const answer = { to: { project: "b", name: "Old", folder: "" }, warnings: [], documents: [
+    { from: "Case.jasm", path: "Case 2.jasm", docType: "assembly", action: "move", docId: "x" },
+    { from: "Lid.jpart", path: "Lid.jpart", docType: "part_studio", action: "copy", usedBy: "Case.jasm" },
+    { from: "M3.step", path: "M3.step", docType: "model3d", action: "reuse", usedBy: "Lid.jpart" },
+    { from: "Main/Main.kicad_pro", path: "Main/Main.kicad_pro", docType: "kicad_pro", action: "move", pcb: "Main", usedBy: "Case.jasm" },
+    { from: "Main/Main.kicad_sch", path: "Main/Main.kicad_sch", docType: "kicad_sch", action: "move", pcb: "Main" }] };
+  assert.deepEqual(T.planLines(answer, true).map((l) => `${l.name}: ${l.note}`), ["Case: as Case 2", "Lid: used by Case, copied, it is still used here", "M3.step: used by Lid, already there", "Main: PCB, 2 files, used by Case"]);
+  assert.equal(T.opensAt(answer), "x");
+  assert.equal(T.doneText(answer, "Case", true, "Old"), "Moved Case and 2 files it needs to Old");
+});
+
+test("a refused request says the server's own words", () => {
+  const e = A.apiError(409, "Conflict", '{"error":"in_use","message":"Nothing was moved."}');
+  assert.deepEqual([e.message, e.code, e.status], ["Nothing was moved.", "in_use", 409]);
+  assert.equal(A.apiError(502, "Bad Gateway", "<html>").message, "502 Bad Gateway");
+  assert.equal(A.apiError(400, "Bad Request", "too big").message, "too big");
+});
