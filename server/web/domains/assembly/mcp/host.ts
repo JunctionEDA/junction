@@ -20,7 +20,7 @@ import { newId, newItemDoc, serializeItemDoc, type Item, type ItemChange, type I
 import { choiceKey, choiceLabel, configurationsJson, densities, featuresOf, hasConfigurations, materialOf, minimalChoice, namedBodies, parseChoice, partNamesOf, type BodyMesh, type ConfigChoice, type ConfigColumn } from "../../mechanical/api";
 import {
   OpenDoc, addReference, addSceneKind, api, applyRecorded, boardOf, createDocument, deadlineOf, fieldDoc, findDocument, freePath, kernel, looksOf, needProject, needWrite, pickFields, placedBox, standingMesh, studioOf, undoRecorded,
-  type Scene, type ScenePart,
+  mechanicalOf, type Mechanical, type Scene, type ScenePart,
 } from "../../mechanical/mcp/api";
 import { multiply } from "../core/transform";
 import { contextItems } from "../document/context";
@@ -84,7 +84,7 @@ function configurationsOf(doc: ItemDoc): unknown[] {
 // ---------------------------------------------------------------- the geometry of the instances
 
 /** What a piece is beyond its mesh: the kernel's shape with its named faces, and what it is made of. */
-interface PieceExtra { shape: any; topo?: ScenePart["topo"]; color?: number; density: number | null; material?: string }
+interface PieceExtra { shape: any; topo?: ScenePart["topo"]; color?: number; density: number | null; material?: string; mech?: Mechanical | null }
 /** the green of a circuit board, and a paler one for the boxes round its parts, in a picture made here */
 const BOARD_COLOR = 0x2f7d4f, BOARD_PARTS_COLOR = 0x8fb89d;
 interface Gathered {
@@ -128,7 +128,7 @@ async function gather(req: McpRequest, p: McpProject, doc: ItemDoc, more: readon
           const body = built.engine.state.bodies.find((x) => x.id === b.id);
           const mat = materialOf(sdoc, b.id);
           pieces.push({ id: b.id, name: names[b.id] || b.name, mesh: b.mesh, local: null });
-          extras.set(`${key}:${b.id}`, { shape: body ? body.shape : null, topo: body?.topo, color: hex(looks[b.id]?.color), density: dens[b.id] ?? null, material: mat?.name });
+          extras.set(`${key}:${b.id}`, { shape: body ? body.shape : null, topo: body?.topo, color: hex(looks[b.id]?.color), density: dens[b.id] ?? null, material: mat?.name, mech: mat ? mechanicalOf(sdoc, b.id) : null });
           parts[s.docId][b.id] = { name: names[b.id] || b.name, ...(mat ? { material: mat.name } : {}), ...(props[b.id] ? { props: props[b.id] } : {}) };
         }
         const failed = built.result.features.filter((f) => f.status === "error").length;
@@ -207,7 +207,7 @@ function partsOf(doc: ItemDoc, g: Gathered, transforms: ReadonlyMap<string, Tran
       const x = g.extras.get(`${i.source.kind}:${i.source.docId}${buildKey(i.source)}:${piece.id}`);
       parts.push({
         id: i.id, name: src.pieces.length > 1 ? `${i.name} / ${piece.name}` : i.name, body: piece.id, mesh: piece.mesh, shape: x ? x.shape : null, topo: x?.topo,
-        transform: piece.local ? multiply(place, piece.local) : place, owner: i.id, color: x?.color, density: x ? x.density : null, material: x?.material, createdBy: i.name,
+        transform: piece.local ? multiply(place, piece.local) : place, owner: i.id, color: x?.color, density: x ? x.density : null, material: x?.material, mech: x?.mech, createdBy: i.name,
       });
       owners.push(i);
     }

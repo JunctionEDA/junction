@@ -7,7 +7,7 @@
 //              lightly, the pointer over a row lights the part up; the features that made the selection are
 //              marked in the feature list; a dialog's field that listens takes a click on a row
 //   hiding     the eye of a row, of a section; a hidden entry shows its outline while the pointer is on its row
-//   the menu   Rename (also F2 and a double click), Properties, Assign material (and a new material), Edit
+//   the menu   Rename (also F2 and a double click), Properties, Assign material (a new one, a changed one), Edit
 //              appearance, Move or copy, Export, Hide, Show, Hide others, Hide all, Show all, Isolate, Make
 //              transparent, the centre of mass, Add comment, Zoom to selection, Delete; what applies to a
 //              surface, a curve and several rows at once; a heading's own menu with "Show parts list properties"
@@ -356,16 +356,41 @@ try {
   await alice.waitForSelector('[data-part-material]');
   await pickOption(alice, '[data-part-material] [data-param=material]', '+new');
   check('a new material needs a name and a density before it can be assigned', await alice.$eval('.kd-dialog .kd-foot button.primary', (b) => b.disabled));
-  await alice.fill('[data-part-material] [data-param=material-name]', 'PETG');
-  await alice.fill('[data-part-material] [data-param=material-density]', '1.27');
+  const M = '[data-part-material]', field = (k) => `${M} [data-param=material-${k}]`, note = () => alice.textContent(`${M} [data-material-note]`), okOff = () => alice.$eval('.kd-dialog .kd-foot button.primary', (b) => b.disabled);
+  await alice.fill(field('name'), 'Steel');
+  await alice.fill(field('density'), '7');
+  check('a name that is taken is said to stay as it is, and what the new one will be called', /"Steel" is there already with other values and stays as it is\. This one will be called "Steel \(7 g\/cm3\)"/.test(await note()) && !(await okOff()), await note());
+  await alice.fill(field('name'), 'Polypropylene');
+  await alice.fill(field('density'), '910');
+  check('a density in kg/m³ is caught, and said', (await okOff()) && /g\/cm3/.test(await note()), await note());
+  await alice.fill(field('density'), '0,91');
+  await alice.fill(field('youngs'), '1.5');
+  await alice.fill(field('poisson'), '0.42');
+  await alice.fill(field('yield'), '33');
+  await shot(alice, 'material-new');
   await dialogOk(alice);
-  await alice.waitForFunction((id) => window.JunctionPartStudio.doc.items.get('materials')?.assign?.[id] === 'petg', F.ex3, { timeout: 15000 });
+  await alice.waitForFunction((id) => window.JunctionPartStudio.doc.items.get('materials')?.assign?.[id] === 'polypropylene', F.ex3, { timeout: 15000 });
   s = await st(alice);
-  check('a new material joins the document\'s library and is given to both selected parts', s.materials.library.petg.density === 1.27 && s.materials.assign[F.ex2] === 'petg' && s.materials.assign[F.ex3] === 'petg', JSON.stringify(s.materials.library.petg));
+  const pp = s.materials.library.polypropylene;
+  check('a new material joins the document\'s library with what a simulation needs, and is given to both selected parts', pp.density === 0.91 && pp.youngs === 1.5 && pp.poisson === 0.42 && pp.yield === 33 && s.materials.assign[F.ex2] === 'polypropylene' && s.materials.assign[F.ex3] === 'polypropylene' && s.materials.library.steel.density === 7.85, JSON.stringify(pp));
   await undo(alice);
   s = await st(alice);
-  check('… as one step', !s.materials.library.petg && !s.materials.assign[F.ex2] && s.materials.assign[F.ex1] === 'aluminium', JSON.stringify(s.materials.assign));
+  check('… as one step', !s.materials.library.polypropylene && !s.materials.assign[F.ex2] && s.materials.assign[F.ex1] === 'aluminium', JSON.stringify(s.materials.assign));
   await redo(alice);
+  // one of the document's own can be changed, for every part made of it
+  await alice.click(row(F.ex2));
+  await menu(alice, F.ex2);
+  await choose(alice, 'material');
+  await alice.waitForSelector(M);
+  await alice.click(`${M} [data-act=change-material]`);
+  await alice.fill(field('density'), '0.9');
+  await alice.fill(field('yield'), '');
+  check('changing it says how many other parts are made of it', /1 other part is made of it and changes too/.test(await note()), await note());
+  await shot(alice, 'material-change');
+  await dialogOk(alice);
+  await alice.waitForFunction(() => window.JunctionPartStudio.doc.items.get('materials')?.library?.polypropylene?.density === 0.9, null, { timeout: 15000 });
+  s = await st(alice);
+  check('its values change where it is, and an emptied one goes', s.materials.library.polypropylene.yield === undefined && s.materials.library.polypropylene.youngs === 1.5 && s.materials.assign[F.ex2] === 'polypropylene' && s.materials.assign[F.ex3] === 'polypropylene', JSON.stringify(s.materials.library.polypropylene));
 
   // the properties beside the names
   await alice.click(`${PANEL} [data-section=part] [data-section-toggle]`, { button: 'right' });
@@ -374,7 +399,7 @@ try {
   check('a heading\'s menu hides, shows and selects its section and shows the properties', ['Hide all parts', 'Select all parts', 'Show parts list properties', 'Fold parts'].every((l) => items.some((i) => i.label === l)), items.map((i) => i.label).join(' | '));
   await choose(alice, 'props');
   const about = await alice.$$eval(`${PANEL} [data-entry] [data-row-props]`, (els) => els.map((e) => e.textContent));
-  check('"Show parts list properties" writes each part\'s material and description beside its name', about[0] === 'Aluminium 6061 · Holds the motor' && about[1] === 'PETG', about.join(' | '));
+  check('"Show parts list properties" writes each part\'s material and description beside its name', about[0] === 'Aluminium 6061 · Holds the motor' && about[1] === 'Polypropylene', about.join(' | '));
   await shot(alice, 'properties-shown');
   await alice.click(`${PANEL} [data-section=part] [data-section-toggle]`, { button: 'right' });
   check('… and offers to hide them again', (await menuItems(alice)).some((i) => i.label === 'Hide parts list properties'));
@@ -489,7 +514,7 @@ try {
   check('accepted, the part is gone from the model and the list, as a feature of its own', heads[0].text === 'Parts (2)' && !(await rows(alice)).some((r) => r.id === F.ex3) && (await st(alice)).features[9].type === 'delete-body');
   await undo(alice);
   await built(alice, 9, 4);
-  check('undo brings it back, with its name and material', (await rows(alice))[2].name === 'Post' && (await st(alice)).materials.assign[F.ex3] === 'petg');
+  check('undo brings it back, with its name and material', (await rows(alice))[2].name === 'Post' && (await st(alice)).materials.assign[F.ex3] === 'polypropylene');
   await alice.click(row(F.ex3));
   await alice.keyboard.press('Delete');
   await alice.waitForSelector('.cad-dialog[data-feature=delete-body]');

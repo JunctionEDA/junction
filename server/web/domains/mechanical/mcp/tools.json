@@ -143,7 +143,7 @@
               "value": { "description": "set_variable: a number (millimetres or degrees) or an expression string (\"40 mm + 2 * wall\")." },
               "rename": { "type": "string", "description": "set_variable: a new name for the variable, carried into every expression that uses it." },
               "body": { "type": "string", "description": "set_part: the body (its id, part name, or the feature that made it)." },
-              "material": { "description": "set_part: a material by id or name (steel, aluminium, abs, pla, …; cad_reference topic \"variables\" lists them), or null for none." },
+              "material": { "description": "set_part: a material by id or name (\"steel\", \"6061\"; cad_reference topic \"variables\" lists them), one of your own { name, density (g/cm3), color?, youngs? (GPa), poisson?, yield? (MPa) } (with id: new values for that one), or null for none." },
               "color": { "description": "set_part: \"#rrggbb\", or null for the default." },
               "description": { "type": "string", "description": "set_part: a line about the part, for the parts list and the bill of materials." }
             },

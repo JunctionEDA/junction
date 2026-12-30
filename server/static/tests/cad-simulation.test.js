@@ -280,7 +280,8 @@ test("a study is an item of the part studio: added, edited, read back, removed; 
 });
 
 test("materials carry stiffness and strength; an older library reads them from the starter one; no material is steel, and says so", () => {
-  for (const [id, m] of Object.entries(MAT.STARTER_MATERIALS)) { assert.ok(m.youngs > 0 && m.poisson > 0 && m.poisson < 0.5, id); if (id !== "rubber") assert.ok(m.yield > 0, id); }
+  // what bends without a yield point has none to compare a stress with; a battery cell has no stiffness of its own either
+  for (const [id, m] of Object.entries(MAT.STARTER_MATERIALS)) { if (id === "lifepo4-cell") continue; assert.ok(m.youngs > 0 && m.poisson > 0 && m.poisson < 0.5, id); if (!["rubber", "tpu", "silicone"].includes(id)) assert.ok(m.yield > 0, id); }
   const doc = I.parseItemDoc(F.newPartStudioText(), "part-studio");
   assert.deepEqual(S.mechanicalOf(doc, "b1"), { name: "Steel", E: 200000, nu: 0.29, density: 7.85, yield: 250, assumed: true });
   I.applyChanges(doc, MAT.assignMaterial(doc, ["b1"], "aluminium"));

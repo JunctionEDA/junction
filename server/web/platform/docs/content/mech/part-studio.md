@@ -38,6 +38,6 @@ Insert a board of the project and it appears in the model with its parts, follow
 
 ## Check and share
 
-Measure, section views, mass properties with materials, appearances. Import STEP and BREP, and STL, OBJ and 3MF meshes (see [Importing meshes and drawings](/docs/mech/import-export)); export STEP, STL, 3MF, OBJ, GLB, DXF and SVG. **Create drawing** makes a [mechanical drawing](/docs/mech/drawings). The assistant can run [draft, curvature and continuity checks](/docs/mech/analysis). Collaborators get live co-editing, follow mode and comments pinned to geometry or [on the whole project](/docs/collaboration/comments-review), plus version history, compare, branches and merging.
+Measure, section views, mass properties with [materials](/docs/mech/materials), appearances. Import STEP and BREP, and STL, OBJ and 3MF meshes (see [Importing meshes and drawings](/docs/mech/import-export)); export STEP, STL, 3MF, OBJ, GLB, DXF and SVG. **Create drawing** makes a [mechanical drawing](/docs/mech/drawings). The assistant can run [draft, curvature and continuity checks](/docs/mech/analysis). Collaborators get live co-editing, follow mode and comments pinned to geometry or [on the whole project](/docs/collaboration/comments-review), plus version history, compare, branches and merging.
 
 A deleted part studio goes to the project's [trash](/docs/mech/trash).

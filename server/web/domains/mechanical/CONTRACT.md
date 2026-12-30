@@ -1067,7 +1067,7 @@ A panel is a React component that reads the studio with `useStudio(studio, (s) =
     feature list (`[data-part-cross]`, a feature row slot from `panels/parts.tsx`; `crossFeatures(studio)`).
   - F2 or a double click renames in place; Del starts Delete part.
   - The menu of a row, for every selected row at once (`.cad-parts-menu`, items `[data-command]`): Rename,
-    Properties…, Assign material… (the document's library, or a new material), Edit appearance… (colour,
+    Properties…, Assign material… (the document's library, a new material, or other values for one of its own), Edit appearance… (colour,
     opacity), Move or copy… (the Transform feature), Export… (the Export dialog on those parts), Hide / Show,
     Hide other items, Hide all, Show all, Isolate / Exit isolate, Make transparent / Make opaque, Show / Hide
     centre of mass (parts with a material), Add comment… (pinned to the part), Zoom to selection, Delete…

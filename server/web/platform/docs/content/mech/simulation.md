@@ -38,7 +38,7 @@ When the model, a material or the study changes, the panel says so and the butto
 | **Moment** | N·m | About the centre of the faces. |
 | **Gravity** | m/s² | The parts' own weight. 9.80665 down −Z at first. |
 
-Lengths are millimetres. Materials come from the parts (**Mass properties**). A part with no material is taken as steel, and the answer says so.
+Lengths are millimetres. [Materials](/docs/mech/materials) come from the parts (**Mass properties**), your own ones with the stiffness and strength you gave them. A part with no material, or one without a stiffness, is taken as steel, and the answer says so.
 
 A frequency study has constraints only. With none, the part rings free and its rigid motions are left out.
 

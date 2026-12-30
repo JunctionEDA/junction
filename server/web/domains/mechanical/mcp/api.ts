@@ -10,6 +10,7 @@ export {
 export { featureModelFile, setFeatureParamsByType } from "./host";
 export { fieldDoc } from "./catalog";
 export { looksOf } from "../document/appearance-items";
+export { mechanicalOf, type Mechanical } from "../simulation/study";
 export { placedBox } from "./describe";
 export { applyRecorded } from "./model";
 export { addReference } from "./reference";

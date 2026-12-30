@@ -1,13 +1,13 @@
 // PartDialogs.tsx — the dialogs the parts list's menu opens: Properties (name, description and fields of a
-// person's own, with what the model says about the entry), Assign material (the document's library, or a new
-// material) and Edit appearance (colour and opacity).  Each is one undoable edit of the document, made when the
+// person's own, with what the model says about the entry), Assign material (the document's library, a new
+// material, or other values for one of its own) and Edit appearance (colour and opacity).  Each is one undoable edit of the document, made when the
 // dialog is accepted; everything they write is described in document/part-items.ts, mass-materials.ts and
 // appearance-items.ts.
 import { useEffect, useState } from "react";
 import { applyChanges, type ItemChange, type ItemDoc } from "../../../shared/itemdoc/itemdoc";
 import { Select } from "../../../shared/components/Select";
 import { resetLook, setBodyLook } from "../document/appearance-items";
-import { assignMaterial, defineMaterial, materialOf, materialsOf } from "../document/mass-materials";
+import { assignMaterial, customMaterial, isStarterMaterial, materialOf, materialsOf, type Material, type MaterialOutcome } from "../document/mass-materials";
 import { MAX_PART_FIELDS, MAX_PART_NAME, partPropsOf, updatePart } from "../document/part-items";
 import { displayOf } from "../inspect/appearance-display";
 import { kg, mm2, mm3 } from "../inspect/measure-format";
@@ -112,45 +112,69 @@ function inOrder(doc: ItemDoc, steps: ((doc: ItemDoc) => ItemChange[])[]): ItemC
   return out;
 }
 
-const slug = (name: string, taken: (id: string) => boolean): string => {
-  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "material";
-  let id = base;
-  for (let n = 2; taken(id); n++) id = `${base}-${n}`;
-  return id;
-};
+const typed = (t: string): number | undefined => (t.trim() ? Number(t.trim().replace(",", ".")) : undefined);
 
+/**
+ * Assign material: one of the document's library, a new one, or other values for one of the document's own.  What
+ * a new one becomes when its name is taken is document/mass-materials.ts customMaterial's to say, as it is for
+ * the assistant's set_part; the note under the form tells it before OK does.
+ */
 export function openPartMaterial(studio: PartStudio, entries: readonly PartEntry[]): void {
   const doc = studio.doc; if (!doc || !entries.length) return;
   const ids = entries.map((e) => e.body!).filter(Boolean);
   const { library, assign } = materialsOf(doc);
   const first = assign[ids[0]] || "";
   let choice = ids.every((id) => (assign[id] || "") === first) ? first : "";
-  let fresh = { name: "", density: "", color: "#9aa3ad" };
-  const names = Object.entries(library).sort((a, b) => a[1].name.localeCompare(b[1].name));
-  const density = () => Number(fresh.density.replace(",", "."));
-  const valid = () => choice !== NEW || (!!fresh.name.trim() && density() > 0 && Number.isFinite(density()));
+  let form = { name: "", density: "", color: "#9aa3ad", youngs: "", poisson: "", yield: "" };
+  /** true while the form holds the values of `choice`, one of the document's own, instead of a new one's */
+  let changing = false;
+  const names = Object.entries(library).sort((a, b) => a[1].name.localeCompare(b[1].name) || a[1].density - b[1].density);
+  const label = (m: Material): string => (names.filter(([, x]) => x.name === m.name).length > 1 ? `${m.name} (${m.density} g/cm³)` : m.name);
+  const asked = (d: ItemDoc): MaterialOutcome => {
+    // an emptied field takes the value away from the material that is changed; a new one just does not have it
+    const v = (t: string) => typed(t) ?? (changing ? null : undefined);
+    return customMaterial(d, { ...(changing ? { id: choice } : {}), name: form.name, density: typed(form.density), color: form.color, youngs: v(form.youngs), poisson: v(form.poisson), yield: v(form.yield) });
+  };
+  const writing = () => choice === NEW || changing;
+  const note = (): string => {
+    const got = asked(doc);
+    if (!form.name.trim() || !form.density.trim()) return changing ? "A material needs a name and a density." : "The material is added to this document's library, for every part and everyone working in it.";
+    if ("error" in got) return `${got.error[0].toUpperCase()}${got.error.slice(1)}.`;
+    if (changing) { const n = Object.entries(materialsOf(doc).assign).filter(([b, m]) => m === choice && !ids.includes(b)).length; return n ? `${n} other part${n === 1 ? " is" : "s are"} made of it and change${n === 1 ? "s" : ""} too.` : "No other part is made of it."; }
+    if (got.what === "found") return `The document already has "${got.material.name}" with these values: that one is used, in its own colour.`;
+    return got.material.name !== form.name.trim() ? `"${form.name.trim()}" is there already with other values and stays as it is. This one will be called "${got.material.name}".`
+      : "The material is added to this document's library, for every part and everyone working in it.";
+  };
   formDialog({
-    title: entries.length === 1 ? `Material of ${entries[0].name}` : `Material of ${entries.length} parts`, valid, okLabel: "Assign",
+    title: entries.length === 1 ? `Material of ${entries[0].name}` : `Material of ${entries.length} parts`, valid: () => !writing() || !("error" in asked(doc)), okLabel: "Assign",
     body: (redraw) => {
       const m = choice && choice !== NEW ? library[choice] : null;
+      const field = (title: string, key: "density" | "youngs" | "poisson" | "yield", unit: string, example: string) => (
+        <label className={row}><span className="text-ink-2">{title}</span><span className="flex items-center gap-1.5"><input className="input mono w-full" inputMode="decimal" value={form[key]} data-param={`material-${key}`} placeholder={example} onChange={(ev) => { form = { ...form, [key]: ev.target.value }; redraw(); }} /><span className="text-ink-3 font-mono text-xs w-10 shrink-0">{unit}</span></span></label>
+      );
       return (
         <div className="flex flex-col gap-1.5 text-sm" data-part-material>
           <label className={row}><span className="text-ink-2">Material</span>
-            <Select className="input w-full" value={choice} label="Material" data={{ param: "material" }} onChange={(v) => { choice = v; redraw(); }}
-              options={[{ value: "", label: "No material" }, ...names.map(([id, x]) => ({ value: id, label: x.name })), { value: "sep", label: "", sep: true }, { value: NEW, label: "A new material…" }]} />
+            <Select className="input w-full" value={choice} label="Material" data={{ param: "material" }} onChange={(v) => { choice = v; changing = false; redraw(); }}
+              options={[{ value: "", label: "No material" }, ...names.map(([id, x]) => ({ value: id, label: label(x) })), { value: "sep", label: "", sep: true }, { value: NEW, label: "A new material…" }]} />
           </label>
-          {m ? (
+          {m && !changing ? (
             <>
               <div className={row}><span className="text-ink-2">Density</span><span className="mono" data-material-density>{m.density} g/cm³</span></div>
               <div className={row}><span className="text-ink-2">Colour</span><span className="flex items-center gap-1.5"><i className="inline-block w-4 h-4 rounded-sm border border-line" style={{ background: m.color }} /><span className="text-ink-3 text-xs">unless the part has a colour of its own</span></span></div>
+              {isStarterMaterial(library, choice) ? null : <button type="button" className="btn sm self-start" data-act="change-material" onClick={() => { const t = (v?: number) => (v === undefined ? "" : String(v)); changing = true; form = { name: m.name, density: t(m.density), color: m.color, youngs: t(m.youngs), poisson: t(m.poisson), yield: t(m.yield) }; redraw(); }}>Change its values…</button>}
             </>
           ) : null}
-          {choice === NEW ? (
+          {writing() ? (
             <>
-              <label className={row}><span className="text-ink-2">Name</span><input className="input w-full" value={fresh.name} data-param="material-name" placeholder="PETG" autoFocus onChange={(ev) => { fresh = { ...fresh, name: ev.target.value }; redraw(); }} /></label>
-              <label className={row}><span className="text-ink-2">Density</span><span className="flex items-center gap-1.5"><input className="input mono w-full" inputMode="decimal" value={fresh.density} data-param="material-density" placeholder="1.27" onChange={(ev) => { fresh = { ...fresh, density: ev.target.value }; redraw(); }} /><span className="text-ink-3 font-mono text-xs">g/cm³</span></span></label>
-              <label className={row}><span className="text-ink-2">Colour</span><input type="color" className="w-7 h-6 p-0 border border-line rounded-sm bg-panel cursor-pointer" value={fresh.color} data-param="material-color" aria-label="Colour of the material" onChange={(ev) => { fresh = { ...fresh, color: ev.target.value }; redraw(); }} /></label>
-              <p className="note m-0 text-xs text-ink-3">The material is added to this document's library, for every part and everyone working in it.</p>
+              <label className={row}><span className="text-ink-2">Name</span><input className="input w-full" value={form.name} data-param="material-name" placeholder="Polypropylene" autoFocus onChange={(ev) => { form = { ...form, name: ev.target.value }; redraw(); }} /></label>
+              {field("Density", "density", "g/cm³", "0.91")}
+              <label className={row}><span className="text-ink-2">Colour</span><input type="color" className="w-7 h-6 p-0 border border-line rounded-sm bg-panel cursor-pointer" value={form.color} data-param="material-color" aria-label="Colour of the material" onChange={(ev) => { form = { ...form, color: ev.target.value }; redraw(); }} /></label>
+              <p className="note m-0 mt-1 text-xs text-ink-3">For a simulation, if you know them. Without a stiffness it takes steel's, and says so.</p>
+              {field("Young's modulus", "youngs", "GPa", "1.5")}
+              {field("Poisson's ratio", "poisson", "", "0.42")}
+              {field("Yield strength", "yield", "MPa", "33")}
+              <p className="note m-0 text-xs text-ink-3" data-material-note>{note()}</p>
             </>
           ) : null}
           {!choice ? <p className="note m-0 text-xs text-ink-3">Without a material a part has a volume but no mass.</p> : null}
@@ -160,9 +184,9 @@ export function openPartMaterial(studio: PartStudio, entries: readonly PartEntry
     ok() {
       const d = studio.doc; if (!d) return;
       let changes: ItemChange[];
-      if (choice === NEW) {
-        const id = slug(fresh.name, (x) => !!materialsOf(d).library[x]);
-        changes = inOrder(d, [(x) => defineMaterial(x, id, { name: fresh.name.trim(), density: density(), color: fresh.color }), (x) => assignMaterial(x, ids, id)]);
+      if (writing()) {
+        const got = asked(d); if ("error" in got) return;
+        changes = inOrder(d, [() => got.changes, (x) => assignMaterial(x, ids, got.id)]);
       } else changes = assignMaterial(d, ids, choice || null);
       if (changes.length) studio.commit(changes);
     },

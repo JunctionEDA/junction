@@ -15,7 +15,7 @@ import { profileFaces } from "../features/_profile";
 import { isColor, setBodyLook } from "../document/appearance-items";
 import * as edits from "../document/edits";
 import { featuresOf, nextName, orderAt, rollbackIndex, studioOf, type FeatureItem } from "../document/format";
-import { assignMaterial, materialOf, materialsOf } from "../document/mass-materials";
+import { assignMaterial, customMaterial, findMaterial, isStarterMaterial, materialOf, materialsOf, type Material, type MaterialWish } from "../document/mass-materials";
 import { partNamesOf, updatePart } from "../document/part-items";
 import { EXPR_KEY, addVariable, bindProjectVariables, deleteVariable, evaluate, followVariables, inheritScope, isPlainNumber, localVariablesOf, lookupOf, nameProblem, setVariable, usersOf, variableValues, variablesOf } from "../document/variables";
 import type { BodyMesh, FeatureReport } from "../kernel/protocol";
@@ -711,11 +711,30 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
           if (typeof e.description === "string") said.push("described");
         }
         if (e.material !== undefined) {
-          const lib = materialsOf(work).library;
-          const key = e.material === null ? null : String(e.material).trim().toLowerCase();
-          const id = key === null ? null : Object.keys(lib).find((k) => k === key || lib[k].name.toLowerCase() === key);
-          if (id === undefined) { bad(`there is no material "${String(e.material)}". The materials are: ${Object.keys(lib).map((k) => `${k} (${lib[k].density} g/cm3)`).join(", ")}; null takes the material away`); return; }
-          take(assignMaterial(work, ids, id)); said.push(id ? `made of ${lib[id].name}` : "given no material");
+          const lib = materialsOf(work).library, at = (m: Material): string => `${m.density} g/cm3`;
+          let id: string | null = null, how = "given no material";
+          // { name } alone says no more than the name does
+          const want = isObject(e.material) && typeof e.material.name === "string" && Object.keys(e.material).length === 1 ? e.material.name : e.material;
+          if (isObject(want)) {
+            // one of the person's own: what is there already is only changed when its id is given (document/mass-materials.ts)
+            const got = customMaterial(work, want as MaterialWish);
+            if ("error" in got) { bad(got.error); return; }
+            take(got.changes); id = got.id;
+            const { assign } = materialsOf(work), others = Object.keys(assign).filter((b) => assign[b] === got.id && !ids.includes(b) && (!known.length || known.some((k) => k.id === b))).length;
+            const m = got.material, called = `"${m.name}" (${got.id}, ${at(m)})`;
+            how = got.what === "found" ? `made of ${called}, which was there already${typeof want.color === "string" && want.color.toLowerCase() !== m.color.toLowerCase() ? ` and keeps its colour ${m.color} (color beside material colours the part)` : ""}`
+              : got.what === "changed" ? `made of ${called}, changed from ${(["name", "density", "youngs", "poisson", "yield", "color"] as const).filter((k) => got.was![k] !== m[k]).map((k) => `${k} ${got.was![k] ?? "none"}`).join(", ")}${others ? ` for ${others} other part${others === 1 ? "" : "s"} too` : ""}`
+                : `made of ${called}, new in this document${got.beside ? `: "${lib[got.beside].name}" (${got.beside}) stays ${at(lib[got.beside])}${isStarterMaterial(lib, got.beside) ? "" : `, and giving material that id changes it instead`}` : ""}`;
+            if (got.what !== "found" && m.youngs === undefined) how += " (no youngs: a simulation would take steel's stiffness)";
+          } else if (want !== null) {
+            const said1 = String(want), got = findMaterial(lib, said1), list = (l: readonly string[]): string => l.map((k, i) => `${k} (${lib[k].density}${i ? "" : " g/cm3"})`).join(", ");
+            if (got.id === null) {
+              bad(`${got.between.length ? `"${said1}" can be ${list(got.between)}: give the id` : `there is no material "${said1}". ${got.near.length ? `Nearest: ${list(got.near)}. ` : ""}The materials are: ${list(Object.keys(lib))}`}. Your own: material: { name, density (g/cm3), color?, youngs? (GPa), poisson?, yield? (MPa) }; null takes the material away`);
+              return;
+            }
+            id = got.id; how = `made of ${lib[id].name} (${at(lib[id])})${got.exact ? "" : `, which is what "${said1}" was read as`}`;
+          }
+          take(assignMaterial(work, ids, id)); said.push(how);
         }
         if (e.color !== undefined) {
           if (e.color !== null && !isColor(e.color)) { bad("color is \"#rrggbb\", or null for the default"); return; }

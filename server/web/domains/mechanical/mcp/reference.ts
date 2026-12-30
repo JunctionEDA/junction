@@ -168,7 +168,14 @@ const VARIABLES = `# Variables, expressions, parts and materials
 - cad_get_features lists the variables with their values.
 - { op: "set_part", body, name?, material?, color?, description? } names a body as a part, says what it is made
   of and colours it. body is a body id, part name or the feature that made it. color is "#rrggbb".
-  Materials (density g/cm3): ${Object.keys(STARTER_MATERIALS).map((k) => `${k} ${STARTER_MATERIALS[k].density}`).join(", ")}.
+- material is an id or a name (typical values, density in g/cm3): ${Object.keys(STARTER_MATERIALS).map((k) => `${k} ${STARTER_MATERIALS[k].density}`).join(", ")}.
+  tpu is 95 Shore A, nylon-cf is dry PA6-CF along the print, lifepo4-cell is the average of a whole prismatic
+  cell with its can (a cylindrical one is nearer 2.4). Other names are read when they can mean only one of them
+  ("mild steel", "6061", "304 stainless"), and the result says which; anything else is refused with the nearest.
+- Your own: material: { name, density (g/cm3), color?, youngs? (GPa), poisson?, yield? (MPa) }, kept in the document
+  for its other parts too. It never changes a material that is there: a name taken by other values gets an id and
+  a name of its own, "steel-2", and the result says so. To change one of your own for every part made of it, give
+  its id: material: { id: "steel-2", density: 7.1 }. Without youngs a simulation takes steel's stiffness, and says so.
   With a material cad_get_bodies and cad_describe give the mass.
 `;
 
