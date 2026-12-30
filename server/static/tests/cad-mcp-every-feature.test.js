@@ -99,6 +99,7 @@ const R = {
   "composite-part": () => [add("composite-part", { bodies: ["Plate", "Shaft"] })],
   "delete-body": () => [add("delete-body", { bodies: ["Shaft"] })],
   derived: () => null,   // needs a second part studio: tested live
+  "assembly-context": () => null,   // made by an assembly's edit_in_context, never added by itself: cad-in-context.test.js
   "split-face": () => [add("split-face", { faces: [TOP], splitWith: "plane", plane: { kind: "plane", plane: "front" } })],
   split: () => [add("split", { splitWith: "plane", plane: { kind: "plane", plane: "front" }, bodies: ["Plate"] })],
   transform: () => [add("transform", { bodies: ["Shaft"], dz: 15, copy: true })],
