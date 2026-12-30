@@ -496,6 +496,10 @@ static BRACKETS: &[Bracket] = &[
     Bracket { nema: "34", wide: 100.0, foot: 100.0, high: 100.0, thick: 5.0, centre: 52.0, bore: 73.5, hole: 6.6, slots: (37.0, 8.5, 24.0, 40.0) },
     Bracket { nema: "14", wide: 42.0, foot: 42.0, high: 43.0, thick: 2.5, centre: 22.0, bore: 22.5, hole: 3.4, slots: (14.0, 4.5, 9.0, 16.0) },
 ];
+impl Bracket {
+    /// The outer radius of the bend: twice the steel's thickness, or as much as leaves a motor over the foot flat on the upright.
+    fn bend(&self, f: &Frame) -> f64 { (self.thick * 2.0).min(self.centre - f.half() - 0.2) }
+}
 /// What a corner at `c` with sides towards −x·`sx` and −y·`sy` loses to be round.
 fn corner(c: P, r: f64, sx: f64, sy: f64) -> Loop { pen(c).line([c[0], c[1] - sy * r]).arc([c[0] - sx * r, c[1] - sy * r], [c[0] - sx * r, c[1]], sx * sy > 0.0).close() }
 
@@ -505,8 +509,8 @@ fn bracket_part(args: &[&str]) -> Option<Part> {
     let b = BRACKETS.iter().find(|b| b.nema == *nema)?;
     let f = frame(nema)?;
     let (t, w) = (b.thick, b.wide / 2.0);
-    let bend = 2.0 * t;   // the outside of the bend; its inside is as round as the steel is thick
-    let front = bend + (b.foot - bend) / 2.0;
+    let bend = b.bend(f);
+    let front = (bend + b.foot).round() / 2.0;   // the slots lie in the middle of what is flat
     let end = front - b.foot;
     let mut d = Draw::new("steel");
     d.colour(PAINTED);
@@ -850,7 +854,7 @@ const DAMPER: &[&str] = &["damper", "dampener", "vibration isolator", "anti-vibr
 /// The rails a plate is for.
 const RAIL: &[&str] = &["v-slot", "vslot", "openbuilds", "2020", "2040", "2060", "2080", "extrusion", "aluminium profile", "aluminum profile"];
 /// Things whose mounts these are not.
-const NOT_HELD: &[&str] = &["servo", "dc", "brushless", "bldc", "driver", "fan", "pulley", "coupler", "coupling", "bearing", "spindle", "router", "heatsink", "shaft", "28byj-48", "28byj48", "camera", "vesa", "gantry", "wheel", "nut", "cable"];
+const NOT_HELD: &[&str] = &["servo", "dc", "brushless", "bldc", "driver", "fan", "pulley", "coupler", "coupling", "bearing", "spindle", "router", "heatsink", "hub", "collar", "28byj-48", "28byj48", "camera", "vesa", "gantry", "wheel", "cable"];
 
 /// The sizes of something a motor is held by that a query names, all of them when it only says it is for a stepper or a motor.
 fn held(q: &Query, nemas: impl Iterator<Item = &'static str>, named: u8, sized: u8) -> Vec<Found> {
@@ -984,11 +988,11 @@ mod tests {
     #[test]
     fn mounts_are_found() {
         for (q, id) in [
-            ("NEMA 17 mount", "nemamount:17"), ("nema17 bracket", "nemamount:17"), ("NEMA 23 L bracket", "nemamount:23"), ("nema 34 mounting bracket", "nemamount:34"), ("nema 14 stepper motor bracket", "nemamount:14"), ("stepper motor bracket", "nemamount:17"), ("stepper mount", "nemamount:17"), ("motor mount", "nemamount:17"), ("57 stepper motor bracket", "nemamount:23"),
+            ("NEMA 17 mount", "nemamount:17"), ("nema17 bracket", "nemamount:17"), ("NEMA 23 L bracket", "nemamount:23"), ("nema 34 mounting bracket", "nemamount:34"), ("nema 14 stepper motor bracket", "nemamount:14"), ("stepper motor bracket", "nemamount:17"), ("stepper mount", "nemamount:17"), ("motor mount", "nemamount:17"), ("57 stepper motor bracket", "nemamount:23"), ("NEMA 17 mounting bracket with screws and nuts", "nemamount:17"), ("nema 23 bracket 8mm shaft", "nemamount:23"),
             ("NEMA 17 mounting plate", "nemaplate:17"), ("nema 23 plate v-slot", "nemaplate:23"), ("openbuilds motor mount plate", "nemaplate:17"), ("nema17 mount for 2020 extrusion", "nemaplate:17"), ("nema 23 motor plate", "nemaplate:23"), ("vslot nema 17 mount", "nemaplate:17"),
             ("NEMA 17 damper", "nemadamper:17"), ("stepper damper", "nemadamper:17"), ("vibration damper nema 23", "nemadamper:23"), ("stepper motor vibration dampener", "nemadamper:17"), ("nema 17 vibration damper", "nemadamper:17"),
         ] { assert_eq!(first(q), id, "{q}: {:?}", ids(q)); }
-        for q in ["servo bracket", "dc motor mount", "fan mount", "corner bracket", "mounting plate", "plate", "bracket", "NEMA 17", "stepper motor", "stepper driver mount", "nema 8 bracket", "bearing mount", "damper cylinder", "gas damper"] { assert!(ids(q).iter().all(|i| !["nemamount", "nemaplate", "nemadamper"].iter().any(|k| i.starts_with(k))), "{q}: {:?}", ids(q)); }
+        for q in ["servo bracket", "dc motor mount", "fan mount", "corner bracket", "mounting plate", "plate", "bracket", "NEMA 17", "stepper motor", "stepper driver mount", "nema 8 bracket", "motor shaft hub", "shaft support bracket", "nut bracket", "bearing mount", "damper cylinder", "gas damper"] { assert!(ids(q).iter().all(|i| !["nemamount", "nemaplate", "nemadamper"].iter().any(|k| i.starts_with(k))), "{q}: {:?}", ids(q)); }
     }
 
     #[test]
@@ -999,6 +1003,19 @@ mod tests {
             ("nema 17 external linear tr6.35x1.27", "nemalinear:17:48:Tr6.35x1.27:300"), ("nema 17 linear stepper lead 2mm", "nemalinear:17:48:T8x2:300"), ("17E19S1684MB4-300RS", "nemalinear:17:48:T8x8:300"), ("11E18S1004FD5-150RS", "nemalinear:11:45:Tr6.35x1.27:150"), ("42 linear stepper 40mm", "nemalinear:17:40:T8x8:300"),
         ] { assert_eq!(first(q), id, "{q}: {:?}", ids(q)); }
         for q in ["NEMA 17 non-captive linear stepper", "linear rail", "linear bearing", "linear actuator", "T8 lead screw", "lead screw 300mm", "nema 17 coupler 5mm to 8mm lead screw", "NEMA 17", "stepper motor", "nema 34 linear stepper", "nema 17 linear rail"] { assert!(ids(q).iter().all(|i| !i.starts_with("nemalinear")), "{q}: {:?}", ids(q)); }
+    }
+
+    /// A motor goes in every bracket from either side: its pilot in the hole, its body clear of the foot and of the bend, its screws clear of the edges.
+    #[test]
+    fn motors_fit_their_brackets_and_plates() {
+        for b in super::BRACKETS {
+            let f = super::frame(b.nema).unwrap();
+            let (low, side) = (b.centre - f.half(), (b.wide - f.holes - b.hole) / 2.0);
+            assert!(b.bend(f) < low && b.bend(f) >= b.thick * 1.5, "NEMA {}: the bend is {} round under a motor {low} up", b.nema, b.bend(f));
+            assert!(b.bore > f.pilot.0 && b.bore < f.pilot.0 + 1.0 && side > 2.0 && b.high - b.centre - (f.holes + b.hole) / 2.0 > 2.0 && b.wide >= f.side, "NEMA {}", b.nema);
+            assert!((b.centre - (f.holes + b.hole) / 2.0) > b.bend(f), "NEMA {}: a hole in the bend", b.nema);
+        }
+        for (nema, bore) in super::PLATES.iter().map(|p| (p.nema, p.bore)).chain(super::DAMPERS.iter().map(|d| (d.nema, d.bore))) { let f = super::frame(nema).unwrap(); assert!(bore > f.pilot.0 && bore < f.pilot.0 + 1.0, "NEMA {nema}"); }
     }
 
     #[test]
