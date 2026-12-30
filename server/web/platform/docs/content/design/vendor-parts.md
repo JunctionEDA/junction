@@ -28,7 +28,9 @@ Each row in the chooser carries a colored tag that says where the part comes fro
 
 ## Choose which vendors and libraries show
 
-On desktop, sign in and open **Choose Symbol** or **Choose Footprint**. Under the search bar, use **Filters** to show or hide **KiCad**, **LCSC**, **DigiKey**, **Mouser** and **Farnell**. The **LCSC** row lets you narrow results to **Basic**, **Preferred** or **Extended** parts for this chooser. Leave all three checked to include parts without an assembly class.
+In the browser or desktop app, sign in and open **Choose Symbol** or **Choose Footprint**. Just below the search bar, above **Item** and **Description**, use **Filters** to show or hide **KiCad**, **LCSC**, **DigiKey**, **Mouser** and **Farnell**. The **LCSC** row lets you narrow results to **Basic**, **Preferred** or **Extended** parts for this chooser. Leave all three checked to include parts without an assembly class.
+
+Click **Filters** to collapse the checkboxes into a one-line summary. The filters stay active. Click again to expand them. Each app remembers whether you left the rows open or closed.
 
 You can also right-click the **Vendors** group or a library and open **Show in Search**. In **Vendor Parts**, open **Show in Search…** beside **Filters** to change your saved choices.
 

@@ -121,7 +121,14 @@ async function chooserChecks(page) {
   ].map(p => ({ ...p, prices: [], stock: 100, manufacturer: 'Fixture', package: '0603', description: 'Fixture part' }));
   const partUrl = '**/api/parts/part?*', searchUrl = '**/api/parts/search?*', vendorsUrl = '**/api/parts/vendors';
   const settingsUrl = '**/api/parts/sources';
-  await page.route(settingsUrl, route => route.fulfill({ json: route.request().method() === 'PUT' ? route.request().postDataJSON() : { hidden: [] } }));
+  let hidden = [], writes = 0;
+  await page.route(settingsUrl, route => {
+    if (route.request().method() === 'PUT') {
+      hidden = route.request().postDataJSON().hidden;
+      writes++;
+    }
+    return route.fulfill({ json: { hidden } });
+  });
   const vendors = ['lcsc', 'digikey', 'mouser', 'farnell'].map(id => ({ id, configured: true }));
   await page.route(vendorsUrl, route => route.fulfill({ json: { vendors } }));
   await page.route(partUrl, route => {
@@ -145,6 +152,29 @@ async function chooserChecks(page) {
   });
   const dialog = page.locator('.klib-dialog[data-kind="symbol"]'), input = dialog.locator('.klib-filter input');
   const row = vendor => dialog.locator(`.klib-row:has([data-origin="${vendor}"])`);
+  const filters = dialog.locator('.klib-source-filters');
+  const disclosure = filters.locator('button[aria-expanded]');
+  const visibleFilters = async expanded => await disclosure.getAttribute('aria-expanded') === String(expanded) &&
+    await filters.locator('input[type=checkbox]:visible').count() === (expanded ? 8 : 0);
+  const inline = id => filters.locator(`input[value="${id}"]`);
+  async function setShown(id, shown) {
+    if (await inline(id).isChecked() === shown) return;
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/parts/sources') && r.request().method() === 'PUT'),
+      inline(id).setChecked(shown),
+    ]);
+    check('inline filter saves ' + id + ' ' + (shown ? 'on' : 'off'), hidden.includes(id) !== shown);
+  }
+  const fits = () => filters.evaluate(el => {
+    const rect = el.getBoundingClientRect(), left = el.closest('.klib-left');
+    return left.querySelector('.klib-search').getBoundingClientRect().bottom <= rect.top + 1 &&
+      left.querySelector('.klib-head').getBoundingClientRect().top >= rect.bottom - 1 &&
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1 &&
+      [...el.querySelectorAll('label')].every(label => {
+        const box = label.getBoundingClientRect();
+        return box.width > 0 && box.left >= rect.left - 1 && box.right <= rect.right + 1;
+      });
+  });
   const position = async locator => locator.evaluate(el => [el.dataset.i, el.getBoundingClientRect().y].join('/'));
   try {
     await page.keyboard.press('Escape');
@@ -155,19 +185,35 @@ async function chooserChecks(page) {
     await row('official').waitFor();
     await row('digikey').waitFor();
     const local = await position(row('official')), dk = await position(row('digikey'));
-    const panel = page.locator('dialog.part-filters[open]');
-    for (const shown of [false, true]) {
-      await dialog.locator('.part-filter-button').click();
-      await panel.locator('input[value="lcsc"]').setChecked(shown);
-      await panel.locator('.primary').click();
-    }
+    check('all source and assembly filters are visible between search and the column headings',
+      await visibleFilters(true) && await fits());
+    for (const shown of [false, true]) await setShown('lcsc', shown);
     release();
     await row('lcsc').nth(1).waitFor();
     check('toggling a pending supplier reuses the in-flight search and cached empty replies',
       requests.sort().join() === 'digikey,farnell,lcsc,mouser', requests.join());
     check('late LCSC hits leave the selected library item and earlier DigiKey hit in place',
       await position(row('official')) === local && await position(row('digikey')) === dk && await row('official').evaluate(el => el.classList.contains('sel')));
+    await page.waitForFunction(() => {
+      const c = document.querySelector('.klib-pane-main canvas');
+      const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      return new Uint32Array(data.buffer).some((p, _, colors) => p !== colors[0]);
+    });
     await shot(page, '00-chooser-arrivals');
+
+    const split = dialog.locator('.klib-split');
+    const start = await split.boundingBox(), pane = await dialog.locator('.klib-main').boundingBox();
+    for (const x of [pane.x + 300, start.x]) {
+      const r = await split.boundingBox();
+      await page.mouse.move(r.x + 2, r.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(x, r.y + 20);
+      await page.mouse.up();
+      if (x !== start.x) {
+        check('all filters fit at the minimum tree width', (await filters.boundingBox()).width <= 321 && await fits());
+        await shot(page, '00-chooser-narrow');
+      }
+    }
 
     requests.length = 0;
     for (const shown of [false, true]) {
@@ -175,20 +221,22 @@ async function chooserChecks(page) {
       await page.getByRole('menuitem', { name: 'Show in Search' }).hover();
       await page.getByRole('menuitem', { name: 'LCSC', exact: true }).click();
       await row('lcsc').first().waitFor({ state: shown ? 'visible' : 'hidden' });
+      check('Show in Search updates the inline LCSC checkbox', await inline('lcsc').isChecked() === shown);
     }
     check('Show in Search updates the vendor source without fetching again', !requests.length, requests.join());
 
     async function sources(ids, assembly) {
-      await dialog.locator('.part-filter-button').click();
-      const box = id => panel.locator(`input[value="${id}"]`);
-      await box('kicad').uncheck();
-      for (const id of ['lcsc', 'digikey', 'mouser', 'farnell']) await box(id).setChecked(ids.includes(id));
-      if (ids.includes('lcsc')) {
-        for (const id of ['basic', 'preferred', 'extended']) await box(id).setChecked(id === assembly);
-        await shot(page, '00-chooser-' + ids.join('-') + '-' + assembly);
-      } else check('DigiKey alone disables the LCSC assembly filters', await box('basic').isDisabled());
       requests.length = 0;
-      await panel.getByRole('button', { name: 'Apply' }).click();
+      // Enable replacements before hiding the last vendor or assembly class.
+      for (const id of ids) await setShown(id, true);
+      for (const id of ['kicad', 'lcsc', 'digikey', 'mouser', 'farnell']) if (!ids.includes(id)) await setShown(id, false);
+      if (ids.length === 1) check('the last selected supplier cannot be unchecked', await inline(ids[0]).isDisabled() && await inline(ids[0]).isChecked());
+      if (ids.includes('lcsc')) {
+        const before = writes;
+        await inline(assembly).check();
+        for (const id of ['basic', 'preferred', 'extended']) if (id !== assembly) await inline(id).uncheck();
+        check('assembly class changes stay local and keep at least one class', writes === before && await inline(assembly).isDisabled());
+      } else check('DigiKey alone disables the LCSC assembly filters', await inline('basic').isDisabled());
       const wanted = offers.filter(p => ids.includes(p.vendor) && (p.vendor !== 'lcsc' || p.assembly === assembly)).map(p => p.mpn).sort();
       await page.waitForFunction(names => {
         const rows = document.querySelectorAll('.klib-rows .klib-row:not(.lib)');
@@ -196,21 +244,53 @@ async function chooserChecks(page) {
       }, wanted);
       check('chooser filters existing results locally for ' + ids.join(', ') + (assembly ? ' / ' + assembly : ''),
         !requests.length && await input.inputValue() === query, requests.join());
+      if (assembly) await shot(page, '00-chooser-' + ids.join('-') + '-' + assembly);
     }
     await sources(['digikey']);
     await sources(['lcsc'], 'basic');
     await sources(['lcsc', 'digikey'], 'extended');
     await sources(['lcsc', 'digikey'], 'basic');
+    const before = writes, top = (await dialog.locator('.klib-head').boundingBox()).y;
+    await disclosure.click();
+    check('collapsing filters gives space back to the tree', await visibleFilters(false) &&
+      (await dialog.locator('.klib-head').boundingBox()).y < top);
+    check('collapsed summary shows the active suppliers and LCSC class',
+      await filters.locator('.klib-source-summary').innerText() === 'LCSC, DigiKey · Basic');
+    await shot(page, '00-chooser-collapsed');
+    await disclosure.press('Space');
+    check('Space reopens filters with the same choices', await visibleFilters(true) &&
+      await inline('lcsc').isChecked() && await inline('digikey').isChecked() && !await inline('mouser').isChecked() &&
+      await inline('basic').isChecked() && !await inline('extended').isChecked());
+    check('toggling the section preserves the query and matches without saving or searching again',
+      await input.inputValue() === query && await row('digikey').count() === 1 && await row('lcsc').count() === 1 &&
+      (await row('lcsc').innerText()).includes('TESTPART-B') && writes === before && !requests.length, requests.join());
     await sources(['digikey']);
     await input.fill('otherpart');
     await page.waitForRequest(req => req.url().includes('/api/parts/search?') && new URL(req.url()).searchParams.get('q') === 'otherpart');
     await row('digikey').waitFor({ state: 'hidden' });
     check('a new chooser query searches only enabled suppliers', requests.join() === 'digikey', requests.join());
+    await input.fill('');
+    for (const id of ['kicad', 'lcsc', 'mouser', 'farnell']) await setShown(id, true);
+    await disclosure.press('Enter');
+    check('Enter collapses filters without accepting the dialog', await visibleFilters(false));
+    await dialog.locator('.klib-cancel').click();
+    const farnell = vendors.find(v => v.id === 'farnell');
+    farnell.configured = false;
+    await page.keyboard.press('a');
+    check('filters stay collapsed when reopening Choose Symbol', await visibleFilters(false));
+    await disclosure.click();
+    await filters.locator('input[value="farnell"]:disabled').waitFor();
+    check('an unconfigured supplier is disabled and unchecked', !await inline('farnell').isChecked());
+    await dialog.locator('.klib-cancel').click();
+    farnell.configured = true;
+    await page.keyboard.press('a');
+    check('filters stay expanded after reopening again', await visibleFilters(true));
     await dialog.locator('.klib-cancel').click();
     await page.keyboard.press('Escape');
     await openDialog(page);
     await page.fill('#kp-q', query);
     await page.click('#kp-vendor');
+    const panel = page.locator('dialog.part-filters[open]');
     const box = id => panel.locator(`input[value="${id}"]`);
     await box('all').uncheck();
     check('Vendor Parts requires at least one source', await panel.locator('.primary').isDisabled());

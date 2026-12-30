@@ -1,7 +1,9 @@
 // This file is part of Junction, a KiCad fork. SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <collab/vendor_search_filters.h>
+#include <wx/button.h>
 #include <wx/checkbox.h>
+#include <wx/config.h>
 #include <wx/stattext.h>
 #include <wx/wrapsizer.h>
 
@@ -15,16 +17,18 @@ VENDOR_SEARCH_FILTERS::VENDOR_SEARCH_FILTERS( wxWindow* aParent, const wxString&
     auto* layout = new wxBoxSizer( wxVERTICAL );
     auto* sources = new wxWrapSizer( wxHORIZONTAL );
     auto* assembly = new wxWrapSizer( wxHORIZONTAL );
-    auto* filtersLabel = new wxStaticText( this, wxID_ANY, _( "Filters" ) );
-    auto* lcscLabel = new wxStaticText( this, wxID_ANY, wxS( "LCSC" ) );
+    auto* toggle = new wxButton( this, wxID_ANY, wxS( "\u25be " ) + _( "Filters" ),
+                                 wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT | wxBORDER_NONE );
+    auto* lcscLabel = new wxStaticText( this, wxID_ANY, wxS( "LCSC" ), wxDefaultPosition,
+                                        wxDefaultSize, wxALIGN_RIGHT );
     const int gap = FromDIP( 8 );
 
-    filtersLabel->SetWindowVariant( wxWINDOW_VARIANT_SMALL );
+    toggle->SetWindowVariant( wxWINDOW_VARIANT_SMALL );
     lcscLabel->SetWindowVariant( wxWINDOW_VARIANT_SMALL );
-    const int labelWidth = std::max( filtersLabel->GetBestSize().x, lcscLabel->GetBestSize().x );
-    filtersLabel->SetMinSize( wxSize( labelWidth, -1 ) );
+    const int labelWidth = std::max( toggle->GetBestSize().x, lcscLabel->GetBestSize().x );
+    toggle->SetMinSize( wxSize( labelWidth, -1 ) );
     lcscLabel->SetMinSize( wxSize( labelWidth, -1 ) );
-    sources->Add( filtersLabel, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap );
+    sources->Add( toggle, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap );
     assembly->Add( lcscLabel, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap );
 
     auto addSource = [&]( const std::string& aId, const wxString& aLabel )
@@ -61,26 +65,65 @@ VENDOR_SEARCH_FILTERS::VENDOR_SEARCH_FILTERS( wxWindow* aParent, const wxString&
     addClass( "preferred", _( "Preferred" ) );
     addClass( "extended", _( "Extended" ) );
 
+    m_summary = new wxStaticText( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+                                  wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END );
+    m_summary->SetWindowVariant( wxWINDOW_VARIANT_SMALL );
+    m_summary->SetMinSize( wxSize( 1, -1 ) );
+    sources->Add( m_summary, 0, wxALIGN_CENTER_VERTICAL );
+
     layout->Add( sources, 0, wxEXPAND | wxBOTTOM, FromDIP( 3 ) );
     layout->Add( assembly, 0, wxEXPAND );
     SetSizer( layout );
     Sync();
 
-    // A splitter may give the filters less than one full row. Ask the tree for
-    // extra height when a row wraps, and give it back when the pane widens.
+    // Only the layout changes. Keep the current search, checks and preview intact.
+    auto showRows = [this, toggle, layout, assembly]( bool aExpanded )
+    {
+        toggle->SetLabel( wxString( aExpanded ? wxS( "\u25be " ) : wxS( "\u25b8 " ) ) + _( "Filters" ) );
+        toggle->SetToolTip( aExpanded ? _( "Hide filters" ) : _( "Show filters" ) );
+        toggle->SetName( toggle->GetToolTipText() );
+
+        for( const auto& [id, box] : m_sources )
+            box->Show( aExpanded );
+
+        layout->Show( assembly, aExpanded );
+        m_summary->Show( !aExpanded );
+    };
+
+    bool expanded = true;
+
+    if( wxConfigBase* config = wxConfigBase::Get() )
+        config->Read( wxS( "JunctionChooserFiltersExpanded" ), &expanded, true );
+
+    showRows( expanded );
+    toggle->Bind( wxEVT_BUTTON, [this, showRows]( wxCommandEvent& )
+    {
+        bool expand = m_summary->IsShown();
+        showRows( expand );
+        fitRows();
+
+        if( wxConfigBase* config = wxConfigBase::Get() )
+            config->Write( wxS( "JunctionChooserFiltersExpanded" ), expand );
+    } );
     Bind( wxEVT_SIZE, [this]( wxSizeEvent& aEvent )
     {
-        Layout();
-        const int height = GetSizer()->GetMinSize().y;
-
-        if( height != GetMinSize().y )
-        {
-            SetMinSize( wxSize( -1, height ) );
-            CallAfter( [this]() { GetParent()->Layout(); } );
-        }
-
+        fitRows();
         aEvent.Skip();
     } );
+}
+
+
+void VENDOR_SEARCH_FILTERS::fitRows()
+{
+    // A narrow splitter can wrap the controls. Return unused height to the tree.
+    Layout();
+    const int height = GetSizer()->GetMinSize().y;
+
+    if( height != GetMinSize().y )
+    {
+        SetMinSize( wxSize( -1, height ) );
+        CallAfter( [this]() { GetParent()->Layout(); } );
+    }
 }
 
 
@@ -110,6 +153,31 @@ void VENDOR_SEARCH_FILTERS::Sync()
 
     for( const auto& [id, box] : m_assembly )
         box->Enable( !hidden.contains( "lcsc" ) && ( classes > 1 || !box->IsChecked() ) );
+
+    wxArrayString sources, assembly;
+
+    for( const char* id : { "kicad", "lcsc", "digikey", "mouser", "farnell" } )
+    {
+        if( m_sources.at( id )->IsChecked() )
+            sources.Add( m_sources.at( id )->GetLabel() );
+    }
+
+    wxString summary = wxJoin( sources, ',' );
+
+    if( !hidden.contains( "lcsc" ) && classes < (int) m_assembly.size() )
+    {
+        for( const char* id : { "basic", "preferred", "extended" } )
+        {
+            if( m_assembly.at( id )->IsChecked() )
+                assembly.Add( m_assembly.at( id )->GetLabel() );
+        }
+
+        summary << wxS( " \u00b7 " ) << wxJoin( assembly, ',' );
+    }
+
+    summary.Replace( wxS( "," ), wxS( ", " ) );
+    m_summary->SetLabel( summary );
+    m_summary->SetToolTip( summary );
 }
 
 

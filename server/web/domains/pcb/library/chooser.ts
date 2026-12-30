@@ -21,7 +21,8 @@ import { modelPreview, type PreviewApi } from "../editor/pcbdialogs/model3d";
 import { close3DViewer, show3DViewerOn } from "../editor/viewer3d-loader";
 import { bitmapButton, bitmapToggle, ensureIconCss, kicadIcon, CLOSE_MARK_SVG } from "../../../shared/components/kicon-dom";
 import { loadPinnedLibs, savePinnedLibs } from "./pinned";
-import { defaultPartFilters, matchesPart, partFilterControl, selectedVendors } from "./part-filters";
+import { defaultPartFilters, matchesPart, selectedVendors } from "./part-filters";
+import { chooserFilters } from "./chooser-filters";
 import { hiddenSources, hiddenSourcesNow, onShownSourcesChanged, PART_SOURCES, showInSearchItems } from "./shown-sources";
 
 export interface ChooserOptions {
@@ -104,6 +105,17 @@ const CSS = `
 .klib-search { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
 .klib-search .klib-filter { flex: 1; min-width: 0; margin-bottom: 0; }
 .klib-search .klib-vsep { width: 1px; align-self: stretch; margin: 3px 0; background: var(--line); }
+.klib-source-filters { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; padding: 0 4px 7px; font: 12px/18px var(--font); }
+.klib-source-filters > span { color: var(--ink-2); font-weight: 600; text-align: right; }
+.klib-source-filters > button { align-self: start; padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.klib-source-filters > button::before { display: inline-block; content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; margin: 0 6px 3px 1px; transform: rotate(45deg); }
+.klib-source-filters.collapsed > button::before { transform: rotate(-45deg); margin-bottom: 2px; }
+.klib-source-filters > .klib-source-summary { font-weight: 400; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.klib-source-filters:not(.collapsed) > .klib-source-summary, .klib-source-filters.collapsed > :not(button):not(.klib-source-summary) { display: none; }
+.klib-source-filters > div { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.klib-source-filters label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
+.klib-source-filters input[type=checkbox] { flex: none; width: 13px; height: 13px; margin: 0; }
+.klib-source-filters label:has(:disabled) { color: var(--ink-3); cursor: default; }
 .klib-filter .klib-recent { cursor: pointer; }
 .klib-bodysel { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
 .klib-bodysel k-select { flex: 1; min-width: 0; }
@@ -114,7 +126,7 @@ const CSS = `
 .klib-filter .klib-clear { cursor: pointer; color: var(--ink-2); padding: 0 2px; visibility: hidden; }
 .klib-filter.has-text .klib-clear { visibility: visible; }
 .klib-head { display: grid; grid-template-columns: var(--klib-cols, var(--klib-col, 46%) 1fr); border: 1px solid var(--line); border-bottom: 0; background: var(--panel-2); font-weight: 600; color: var(--ink-2); }
-.klib-head span { padding: 3px 8px; border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+.klib-head span { padding: 3px 2px 3px 8px; border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
 .klib-head span:last-child { border-right: 0; }
 .klib-head span:first-child { position: relative; overflow: visible; }
 .klib-colgrip { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; cursor: col-resize; z-index: 1; }
@@ -378,7 +390,11 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     let columns = shownColumns(kind, loadJson<unknown>(colsKey, null));
     const leftEl = $<HTMLElement>(".klib-left");
     function layoutColumns(): void {
-      leftEl.style.setProperty("--klib-cols", ["var(--klib-col, " + (columns.length > 2 ? "34%" : "46%") + ")"].concat(columns.slice(1).map(() => "minmax(60px, 1fr)")).join(" "));
+      // Reserve space for a name after the tree indent and supplier badge, even
+      // at the minimum 320px split. Keep an explicitly resized column as-is.
+      const itemWidth = columns.length > 2 ? "max(172px, 40%)" : "max(180px, 46%)";
+      const rest = columns.slice(1).map(c => c === "Description" ? "minmax(82px, 1fr)" : "minmax(48px, 1fr)");
+      leftEl.style.setProperty("--klib-cols", ["var(--klib-col, " + itemWidth + ")", ...rest].join(" "));
       head.innerHTML = columns.map((c) => `<span>${esc(c)}</span>`).join("");
       const grip = document.createElement("i"); grip.className = "klib-colgrip"; grip.title = "Drag to resize the column; double-click to fit";
       (head.firstElementChild as HTMLElement).appendChild(grip);
@@ -395,17 +411,12 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     const sourceGroups = new Map<string, Group>();
     const filters = defaultPartFilters();
     const canFilter = !opts.noSources && !power;
-    const filterButton = canFilter ? partFilterControl(filters, {
-      kicad: true,
-      get hidden() { return hiddenSourcesNow() || undefined; },
-      loadConfigured: () => sourceGroups.get("vendors")?.src?.configuredVendors?.(),
-      onChange() {
-        if (inputTimer) onInput(true);
-        else { searchSources(); refresh(); }
-        input.focus();
-      },
-    }) : null;
-    if (filterButton) configBtn.before(filterButton);
+    const collapsedKey = "kui.chooser.filtersCollapsed";
+    const filterRows = canFilter ? chooserFilters(filters, () => {
+      if (inputTimer) onInput(true);
+      else { searchSources(); refresh(); }
+    }, message => { status.textContent = message; }, loadJson(collapsedKey, false), value => saveJson(collapsedKey, value)) : null;
+    if (filterRows) $<HTMLElement>(".klib-search").after(filterRows.el);
     const vendorJump = document.createElement("button");
     vendorJump.type = "button"; vendorJump.className = "btn sm ghost"; vendorJump.hidden = true;
     vendorJump.onclick = () => {
@@ -430,12 +441,15 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         groups.push(g);
       }
       groups.push(...libs);
+      filterRows?.sync();
+      filterRows?.configure(sourceGroups.get("vendors")?.src?.configuredVendors);
     };
     rebuildGroups();
     const offSources = onSourcesChanged(() => { rebuildGroups(); if (!inputTimer) { searchSources(); refresh(); } });
     // the sources kept in part search: known before the first draw if the server has answered already
-    const offShown = onShownSourcesChanged(() => { if (!closed) refresh(); });
-    if (!hiddenSourcesNow()) void hiddenSources().then((h) => { if (!closed && h.size) refresh(); });
+    const syncShown = () => { if (!closed) { filterRows?.sync(); refresh(); } };
+    const offShown = onShownSourcesChanged(syncShown);
+    if (!hiddenSourcesNow()) void hiddenSources().then(syncShown);
 
     const byPinsBox = dlg.querySelector<HTMLInputElement>(".klib-by-pins"), byFiltersBox = dlg.querySelector<HTMLInputElement>(".klib-by-filters");
     const fpFiltering = (): { pins: boolean; filters: boolean } => ({ pins: !!(byPinsBox && byPinsBox.checked), filters: !!(byFiltersBox && byFiltersBox.checked) });
@@ -459,9 +473,8 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       const { searching, byScore } = ranking;
       const ranked: (RankedItems & { g: Group })[] = [];
       // KiCad's own libraries can be turned off (right-click > Show in Search); project libraries stay
-      const hide = hiddenSourcesNow(), kicadOff = !!hide && hide.has("kicad") && !power;
+      const hide = hiddenSourcesNow(), kicadOff = (!filters.kicad || hide?.has("kicad")) && !power;
       for (const g of groups) {
-        if (!filters.kicad && g.src?.id !== "vendors") continue;
         if (g.src?.id === "vendors") {
           const vendors = selectedVendors(filters, hide || new Set(), query);
           if (!vendors.length) continue;
