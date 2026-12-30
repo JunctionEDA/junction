@@ -654,10 +654,8 @@ pub async fn gallery(State(state): State<AppState>) -> AppResult<Response> {
     Ok(Json(json!({ "projects": projects })).into_response())
 }
 
-/// Copy a visible project into the caller's account: a private copy of every
-/// document at its latest checkpointed snapshot.  Live ops past the newest
-/// snapshot are not included — the server has no document model to apply
-/// them; the actor's snapshot-freshness requests keep that gap small.
+/// Copy a visible project into the caller's account ("Make a copy"): every document as it is now, with the parts,
+/// boards and drawings naming each other's copies (transfer.rs).
 pub async fn clone_project(
     State(state): State<AppState>,
     // AuthUser takes the web's cookie and the desktop's bearer token alike.
@@ -690,14 +688,12 @@ pub async fn clone_project(
             .await?;
     }
 
-    for doc in persist::project_documents(&state.pool, id).await? {
-        let new_doc =
-            persist::create_document(&state.pool, clone.id, &doc.path, &doc.doc_type).await?;
-        if let Some((_, content)) = persist::latest_snapshot(&state.pool, doc.id).await? {
-            persist::insert_snapshot(&state.pool, new_doc.id, 0, &content, Some("cloned"),
-                                     Some(user.id))
-                .await?;
-        }
+    let docs = persist::project_documents(&state.pool, id).await?;
+    let plan: Vec<(&persist::Document, String)> = docs.iter().map(|d| (d, d.path.clone())).collect();
+    if let Err(e) = crate::transfer::copy_now(&state, user.id, clone.id, &plan, "cloned").await {
+        // no half of a project is left behind
+        let _ = sqlx::query("DELETE FROM projects WHERE id = $1").bind(clone.id).execute(&state.pool).await;
+        return Err(e);
     }
 
     Ok(Json(json!({ "projectId": clone.id, "name": name })).into_response())

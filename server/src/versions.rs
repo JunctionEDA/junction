@@ -314,7 +314,7 @@ async fn versions_json(pool: &PgPool, project_id: Uuid) -> AppResult<Vec<Value>>
     .await?;
     let docs = sqlx::query(
         "SELECT vd.version_id, vd.doc_id, vd.path, vd.snap_seq, vd.seq
-         FROM version_docs vd JOIN versions v ON v.id = vd.version_id
+         FROM version_docs vd JOIN versions v ON v.id = vd.version_id JOIN documents d ON d.id = vd.doc_id AND d.project_id = v.project_id
          WHERE v.project_id = $1 ORDER BY vd.path",
     )
     .bind(project_id)
@@ -654,8 +654,9 @@ async fn restore_points(state: &AppState, user: &User, project_id: Uuid, points:
 
 async fn version_points(pool: &PgPool, vid: Uuid) -> AppResult<Vec<Point>> {
     let rows = sqlx::query(
-        "SELECT vd.doc_id, d.path, vd.snap_seq, vd.seq FROM version_docs vd
-         JOIN documents d ON d.id = vd.doc_id WHERE vd.version_id = $1 ORDER BY d.path",
+        // one that was moved to another project since (transfer.rs) is that project's
+        "SELECT vd.doc_id, d.path, vd.snap_seq, vd.seq FROM version_docs vd JOIN versions v ON v.id = vd.version_id
+         JOIN documents d ON d.id = vd.doc_id AND d.project_id = v.project_id WHERE vd.version_id = $1 ORDER BY d.path",
     )
     .bind(vid)
     .fetch_all(pool)

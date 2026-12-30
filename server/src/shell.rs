@@ -402,26 +402,9 @@ pub struct DuplicateRequest {
     pub stems: bool,
 }
 
-/// A copy of a document as it is now: its newest stored file and the edits made since, so the copy opens
-/// reading the same as the original.  The copy has no earlier history.
-async fn copy_document(state: &AppState, user: &persist::User, src: &Document, path: &str) -> AppResult<Document> {
-    let doc = persist::create_document(&state.pool, src.project_id, path, &src.doc_type).await?;
-    if let Some((seq, content)) = persist::latest_snapshot(&state.pool, src.id).await? {
-        persist::insert_snapshot(&state.pool, doc.id, seq, &content, Some("copied"), Some(user.id)).await?;
-        sqlx::query(
-            "INSERT INTO ops (doc_id, seq, author_id, client_id, client_op_id, base_seq, changes, created_at)
-             SELECT $2, seq, author_id, client_id, client_op_id, base_seq, changes, created_at FROM ops WHERE doc_id = $1 AND seq > $3",
-        )
-        .bind(src.id)
-        .bind(doc.id)
-        .bind(seq)
-        .execute(&state.pool)
-        .await?;
-    }
-    Ok(doc)
-}
-
-/// POST /api/projects/{id}/duplicate: a copy of one document ({docId, path}) or of a folder ({folder, to}).
+/// POST /api/projects/{id}/duplicate: a copy of one document ({docId, path}) or of a folder ({folder, to}), as it is
+/// now and with no earlier history.  What is copied together belongs together: an assembly in a copied folder
+/// places the copied parts, and one that is copied alone the parts it had.
 pub async fn duplicate(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -466,11 +449,8 @@ pub async fn duplicate(
     if let Some((_, p)) = plan.iter().find(|(_, p)| lower.contains(&p.to_lowercase())) {
         return Err(AppError::BadRequest(format!("this project already has “{p}”")));
     }
-    let mut made = Vec::new();
-    for (src, path) in &plan {
-        let doc = copy_document(&state, &user, src, path).await?;
-        made.push(json!({ "docId": doc.id, "path": doc.path, "docType": doc.doc_type, "from": src.id }));
-    }
+    let copies = crate::transfer::copy_now(&state, user.id, id, &plan, "copied").await?;
+    let made: Vec<serde_json::Value> = plan.iter().zip(&copies).map(|((src, _), doc)| json!({ "docId": doc.id, "path": doc.path, "docType": doc.doc_type, "from": src.id })).collect();
     if let Some(first) = made.first().and_then(|m| m.get("docId")).and_then(|v| v.as_str()).and_then(|s| Uuid::parse_str(s).ok()) {
         let kind = if req.doc_id.is_some() { plan[0].0.doc_type.as_str() } else { "folder" };
         notify_docs(&state, id, &user, "added", first, &said, kind, None).await;

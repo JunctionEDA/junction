@@ -241,7 +241,7 @@ fn build_catalog() -> Vec<Tool> {
         let title = t["title"].as_str().unwrap_or(&name).to_string();
         let write = t["write"].as_bool().unwrap_or(false);
         let project = t["input_schema"]["properties"].get("project").is_some();
-        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "cancel_run" | "view_datasheet" | "folders");
+        let host = !matches!(name.as_str(), "list_projects" | "get_project" | "list_changes" | "get_design_guide" | "get_run" | "cancel_run" | "view_datasheet" | "folders" | "copy_to_project");
         out.push(Tool {
             def: json!({ "name": name, "title": title, "description": t["description"], "inputSchema": t["input_schema"],
                          "annotations": annotations(&title, write, name == "undo_changes" || name == "redo_changes") }),
@@ -275,7 +275,7 @@ fn build_catalog() -> Vec<Tool> {
         "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets",
         "get_items", "run_checks", "review_design", "check_layout", "hand_route", "layout_reuse", "layout_candidates", "design_assertions", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "plan_routes", "main_paths", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "cancel_run", "apply_changes", "propose_fixes", "list_proposals",
         "undo_changes", "redo_changes", "list_changes", "read_document", "list_comments", "add_comment", "resolve_comment", "list_checkpoints",
-        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "split_symbol_units", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "create_pcb", "folders", "get_geometry",
+        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "split_symbol_units", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "create_pcb", "folders", "copy_to_project", "get_geometry",
     ];
     out.sort_by_key(|t| order.iter().position(|n| t.def["name"] == *n).unwrap_or(order.len()));
     out
@@ -1087,7 +1087,9 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     // The person's role on the project decides, whatever the connection was allowed: a
     // commenter's assistant may comment, a viewer's may only read.  The endpoints the tools
     // go through refuse as well (http.rs, ws.rs); this is the answer a model can act on.
-    if let (true, Some(p)) = (writes, &project) {
+    // A copy into another project changes nothing here: transfer.rs asks who may make one.
+    let changes = writes && !(name == "copy_to_project" && args["move"] != true);
+    if let (true, Some(p)) = (changes, &project) {
         let commenting = matches!(name, "add_comment" | "resolve_comment");
         let allowed = match p.role.as_str() {
             "editor" => true,
@@ -1122,6 +1124,16 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         "folders" => {
             let p = project.as_ref().expect("project");
             return Ok(json!([text_content(&crate::mcp_folders::run(state, &caller.user, p.id, &p.name, &p.docs, &args).await?)]));
+        }
+        "copy_to_project" => {
+            let p = project.as_ref().expect("project");
+            if args["to_project"].as_str().is_none_or(|k| k.trim().is_empty()) {
+                return Err("to_project is required: the id or exact name of the project it goes into, from list_projects (create_project makes a new one).".into());
+            }
+            let to = resolve_project(state, caller, &args["to_project"]).await?;
+            let mut done = crate::transfer::run(state, &caller.user, p.id, to.id, &args).await?;
+            done["to"]["url"] = json!(format!("{site}/p/{}/edit", to.id));
+            return Ok(json!([text_content(&done)]));
         }
         "get_design_guide" => return Ok(json!([{ "type": "text", "text": guide(args["topic"].as_str().unwrap_or(""))? }])),
         "view_datasheet" => {
@@ -1508,7 +1520,7 @@ mod tests {
     fn catalog_is_complete_and_well_formed() {
         let tools = catalog();
         let names: Vec<&str> = tools.iter().map(|t| t.def["name"].as_str().unwrap()).collect();
-        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "split_symbol_units", "enclosure_from_board", "layout_reuse", "layout_candidates", "design_assertions", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "plan_routes", "main_paths", "folders"] {
+        for want in ["list_projects", "get_design_overview", "list_components", "run_checks", "render_view", "apply_changes", "undo_changes", "add_comment", "highlight", "get_selection", "trace_net", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "branches", "mcad_exchange", "design_blocks", "footprint_wizard", "part_from_datasheet", "split_symbol_units", "enclosure_from_board", "layout_reuse", "layout_candidates", "design_assertions", "releases", "requirements", "part_revisions", "database_libraries", "hdi", "bom_export", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "plan_routes", "main_paths", "folders", "copy_to_project"] {
             assert!(names.contains(&want), "{want} is missing");
         }
         // What only makes sense inside the editor is not offered.

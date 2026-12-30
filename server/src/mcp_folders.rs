@@ -29,15 +29,15 @@ fn internal<E: std::fmt::Display>(e: E) -> String {
     "The server could not finish the folder change.".to_string()
 }
 
-fn dir_of(path: &str) -> &str {
+pub(crate) fn dir_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
-fn base_of(path: &str) -> &str {
+pub(crate) fn base_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-fn join(folder: &str, name: &str) -> String {
+pub(crate) fn join(folder: &str, name: &str) -> String {
     if folder.is_empty() { name.to_string() } else { format!("{folder}/{name}") }
 }
 
@@ -152,7 +152,7 @@ fn forgotten(items: &[(String, String)], gone: impl Fn(&str) -> bool) -> Vec<Val
 
 /// The words other documents find this one by: its file name; for a footprint its library's folder; None when it
 /// is found by id or by no document at all.
-fn path_key(d: &Document) -> Option<String> {
+pub(crate) fn path_key(d: &Document) -> Option<String> {
     if crate::itemdoc::is_item_doc(&d.doc_type) || matches!(d.doc_type.as_str(), "lib_table" | "kicad_pro" | "kicad_pcb") {
         return None;
     }
@@ -208,9 +208,13 @@ async fn commit(state: &AppState, user: i64, doc: Uuid, changes: Vec<Value>) -> 
     if changes.is_empty() {
         return Ok(());
     }
-    let op = format!("folders:{}", Uuid::new_v4());
-    let done = persist::insert_ops_atomic(&state.pool, user, "server:folders", &op, &[(doc, Value::Array(changes))]).await.map_err(internal)?;
-    if let persist::MultiCommit::Done(seqs) = done {
+    commit_ops(state, user, "server:folders", &[(doc, Value::Array(changes))]).await.map_err(internal)
+}
+
+/// Journal an edit the server makes itself, one op on each document, and hand each to everybody who has it open.
+pub(crate) async fn commit_ops(state: &AppState, user: i64, client: &str, edits: &[(Uuid, Value)]) -> persist::DbResult<()> {
+    let op = format!("{client}:{}", Uuid::new_v4());
+    if let persist::MultiCommit::Done(seqs) = persist::insert_ops_atomic(&state.pool, user, client, &op, edits).await? {
         for (d, seq) in seqs {
             let msg = json!({ "t": "op", "d": d, "seq": seq });
             if let Some(tx) = state.registry.existing(d) {

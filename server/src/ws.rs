@@ -66,6 +66,7 @@ struct JoinedDoc {
     /// The document's presence fast lane (presence_lane.rs).
     lane: std::sync::Arc<crate::presence_lane::PresenceLane>,
     role: String,
+    doc_id: uuid::Uuid,
     project_id: uuid::Uuid,
     /// AppState::access_epoch when `role` was looked up.
     epoch: u64,
@@ -82,6 +83,15 @@ struct JoinedDoc {
 async fn current_role(state: &AppState, who: &Who, d: &mut JoinedDoc, writing: bool) -> Option<String> {
     let now = state.access_epoch.load(std::sync::atomic::Ordering::Relaxed);
     if now != d.epoch || (writing && state.relay.others_alive()) {
+        // moved to another project since (transfer.rs): who may see it is up to that one now
+        match sqlx::query_scalar("SELECT project_id FROM documents WHERE id = $1").bind(d.doc_id).fetch_optional(&state.pool).await {
+            Ok(Some(project)) => d.project_id = project,
+            Ok(None) => {}
+            Err(e) => {
+                tracing::error!("role recheck failed: {e}");
+                return Some(d.role.clone());
+            }
+        }
         match who.role(state, d.project_id).await {
             Ok(Some(role)) => {
                 d.role = role;
@@ -482,7 +492,7 @@ async fn handle_socket(
                     }
                 };
 
-                joined.insert(doc_id, JoinedDoc { tx, lane, role, project_id: doc.project_id, epoch });
+                joined.insert(doc_id, JoinedDoc { tx, lane, role, doc_id, project_id: doc.project_id, epoch });
                 crate::project_peers::changed(&state, doc.project_id, doc_id);
             }
             ClientMsg::leave_doc { doc_id } => {

@@ -5,8 +5,8 @@
 //
 // `planMore` is called for every edit before the first set's switch and says whether it took the edit.  It is
 // handed what that switch has (the lookups, `take`, `settle`), so nothing here imports model.ts at run time.
-import { applyChanges, newItemDoc, type Item, type ItemChange, type ItemDoc, type JsonObject } from "../../../shared/itemdoc/itemdoc";
-import type { BodyMesh, GeomRef, Vec3 } from "../../mechanical/api";
+import { applyChanges, newItemDoc, type Item, type ItemChange, type ItemDoc, type Json, type JsonObject } from "../../../shared/itemdoc/itemdoc";
+import { configInputsOf, parseChoice, planConfigure, type BodyMesh, type ConfigTarget, type GeomRef, type Vec3 } from "../../mechanical/api";
 import { connectorOf } from "../connectors/infer";
 import { studioConnectorFrame, studioRef } from "../connectors/studio";
 import { multiply } from "../core/transform";
@@ -26,7 +26,7 @@ import { poseOf } from "../solver/math";
 import type { MateFrame } from "../solver/types";
 import type { AssemblyGeometry, PlanContext, Solved, SolveOptions, SourcePieces } from "./model";
 
-export const MORE_OPS = ["flexible", "dissolve", "subassembly", "connector", "mirror", "snap", "display", "view", "properties", "pin", "edit_in_context"];
+export const MORE_OPS = ["flexible", "dissolve", "subassembly", "connector", "mirror", "snap", "display", "view", "properties", "pin", "configure", "edit_in_context"];
 
 /** A sub-assembly document a plan makes: the host creates it (or has, when `docId` is real) and writes `items` into it. */
 export interface PlanCreated { edit: number; docId: string; name: string; items: Item[] }
@@ -124,6 +124,37 @@ function snapConnectors(env: MoreEnv, i: InstanceItem): SnapConnector[] {
   for (const c of src.connectors || []) { if (i.source.kind === "part" && c.owner !== i.source.body) continue; const f = studioConnectorFrame(c, meshOf); if (f) out.push({ instance: i.id, ref: studioRef(c), frame: frameInWorld(pose, f), authored: true }); }
   for (const p of src.pieces) for (const name of p.mesh.faces.names.slice(0, 400)) { const f = connectorOf(p.mesh, { kind: "face", name }); if (f && (f.surface === "plane" || f.surface === "cylinder")) out.push({ instance: i.id, ref: { kind: "face", body: p.id, name } as GeomRef, frame: world(f, p.local) }); }
   return out;
+}
+
+/** What a key of a configure edit's `set` drives in an assembly, or why it drives nothing. */
+function configTarget(env: MoreEnv, key: string): ConfigTarget | string {
+  const at = key.trim().lastIndexOf("."), what = 'a target is "<instance>.suppressed", "<instance>.configuration" or "<mate>.<number>" (offset, rotation, a limit)';
+  if (at <= 0) return what;
+  const name = env.key(key.trim().slice(0, at)), low = name.toLowerCase(), param = key.trim().slice(at + 1);
+  const find = <T extends { id: string; name: string }>(all: readonly T[]): T | undefined => all.find((x) => x.id === name) || all.find((x) => x.name === name) || all.find((x) => x.name.toLowerCase() === low);
+  const instances = instancesOf(env.work), mates = matesOf(env.work);
+  if (param === "suppressed" || param === "configuration") {
+    const i = find(instances);
+    if (!i) return `there is no instance "${name}". The instances are: ${instances.map((x) => x.name).join(", ") || "(none)"}`;
+    if (param === "suppressed") return { target: "suppress", instance: i.id };
+    return i.source.kind === "part" || i.source.kind === "assembly" ? { target: "configuration", instance: i.id } : `"${i.name}" is not a part or a sub-assembly, so it has no configurations`;
+  }
+  const m = find(mates);
+  if (!m) return find(instances) ? what : `there is no mate "${name}". The mates are: ${mates.map((x) => x.name).join(", ") || "(none)"}`;
+  const numbers = (env.ctx.defs.find((d) => d.type === m.mateType)?.schema || []).filter((f) => f.kind === "number").map((f) => f.key);
+  return numbers.includes(param) ? { target: "mate", mate: m.id, key: param } : `"${m.name}" has no number "${param}". It has: ${numbers.join(", ") || "(none)"}`;
+}
+/** A cell of an assembly's configuration table as it is stored: a configuration is given in words ("Size=Large"). */
+function configCell(env: MoreEnv, target: ConfigTarget, value: Json): { value: Json } | string {
+  if (target.target === "suppress") return typeof value === "boolean" ? { value } : "true (left out) or false";
+  if (target.target === "mate") return num(value) ? { value } : "a number (millimetres or degrees)";
+  if (target.target !== "configuration") return "an assembly cannot set that";
+  const i = instancesOf(env.work).find((x) => x.id === target.instance)!, geo = env.ctx.geo;
+  const src = i.source.kind === "part" ? geo.studio?.(i.source.docId) : geo.assembly?.(i.source.docId)?.doc;
+  if (!src) return `the ${i.source.kind === "part" ? "part studio" : "assembly"} of "${i.name}" could not be read`;
+  if (!configInputsOf(src).length) return `what "${i.name}" shows has no configurations`;
+  const said = parseChoice(src, value);
+  return said.errors.length ? said.errors.join(" ") : { value: said.choice as Json };
 }
 
 /** Take the edit if it is one of this file's (true), having said what is wrong with it when something is. */
@@ -264,6 +295,14 @@ export function planMore(env: MoreEnv): boolean {
       applyChanges(studio, cs);
       env.studioChanges.set(docId, [...(env.studioChanges.get(docId) || []), ...cs]);
       done.push(`set ${Object.keys(patch).join(", ")} of the part "${i.name}" shows, in its part studio: every assembly that places it sees them`);
+      return true;
+    }
+    case "configure": {
+      const plan = planConfigure(work, e, { numbers: false, target: (k) => configTarget(env, k), cell: (t, v) => configCell(env, t, v) });
+      if (!plan.ok) { bad(plan.error); return true; }
+      take(plan.changes);
+      // nothing moves: the assembly as it is stored is one of its configurations, and each other is solved when it is asked for
+      done.push(plan.done);
       return true;
     }
     case "edit_in_context":

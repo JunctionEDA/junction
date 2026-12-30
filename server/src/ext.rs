@@ -478,8 +478,8 @@ async fn files(_: ExtCaller, State(state): State<AppState>, Path(id): Path<Uuid>
         let vid: Option<Uuid> = sqlx::query_scalar("SELECT version_id FROM project_releases WHERE project_id = $1 AND revision = $2")
             .bind(id).bind(rev.trim()).fetch_optional(&state.pool).await?.flatten();
         let Some(vid) = vid else { return Err(AppError::NotFound) };
-        let rows = sqlx::query("SELECT vd.doc_id, vd.path, vd.snap_seq, vd.seq, d.doc_type FROM version_docs vd JOIN documents d ON d.id = vd.doc_id WHERE vd.version_id = $1 ORDER BY vd.path")
-            .bind(vid).fetch_all(&state.pool).await?;
+        let rows = sqlx::query("SELECT vd.doc_id, vd.path, vd.snap_seq, vd.seq, d.doc_type FROM version_docs vd JOIN documents d ON d.id = vd.doc_id WHERE vd.version_id = $1 AND d.project_id = $2 ORDER BY vd.path")
+            .bind(vid).bind(id).fetch_all(&state.pool).await?;
         let mut out = Vec::new();
         for r in rows {
             let doc: Uuid = r.get("doc_id");

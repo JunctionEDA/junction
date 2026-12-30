@@ -61,4 +61,6 @@ A part in an assembly normally follows its part studio live. It can be **pinned*
 - **An assembly instance** is pinned through the assistant only: there is no button in the assembly page. Ask it to pin an instance to the part studio as it is now, or to an earlier point of its history, and to let it follow again. The assistant's reading of the assembly shows which instances are pinned.
 - **Derived** has **Pinned at edit** in its dialog: 0 follows the source live, a number pins the feature to the source as it was after that many edits.
 
+The version something is pinned to is kept for as long as it is pinned, however old it gets.
+
 Limits: only parts of a part studio can be pinned, not sub-assemblies, boards or model files. A pinned part is built with today's project variables and today's Derived sources, so those can still change it.

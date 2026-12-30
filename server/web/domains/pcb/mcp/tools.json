@@ -116,6 +116,28 @@
     }
   },
   {
+    "name": "copy_to_project",
+    "title": "Copy or move to another project",
+    "write": true,
+    "description": "Put documents or whole folders of one project in another: as copies, or with move the documents themselves, whose links, comments and history stay. What they need comes along, so nothing in the other project reads from this one: an assembly brings its part studios and the parts those derive from, an enclosure brings its board, and a board, schematic or project file brings its whole PCB with the 3D models and libraries it finds by path. Something both projects have already, such as a standard screw, is used and not copied again. A name the other project has gets a number (\"Lid 2.jpart\"). A copy brings the whole history unless history is false. A move leaves behind what another document still uses (the other project gets a copy of that), and is refused, with the names, when a document that stays would lose what was asked for. dry_run lists everything that would go, where, and why: use it first when more than one document is meant. The other project can be a new one from create_project.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "The project they are in: its id or exact name, from list_projects." },
+        "to_project": { "type": "string", "description": "The project they go to: its id or exact name." },
+        "documents": { "type": "array", "items": { "type": "string" }, "maxItems": 200, "description": "The documents' exact paths, from get_project." },
+        "folders": { "type": "array", "items": { "type": "string" }, "maxItems": 50, "description": "Folders, each with everything in it." },
+        "folder": { "type": "string", "description": "The folder of the other project they go into, made if it is not there; the root when omitted." },
+        "move": { "type": "boolean", "description": "Take them out of this project instead of copying (default false)." },
+        "history": { "type": "boolean", "description": "false: copy them only as they are now." },
+        "force": { "type": "boolean", "description": "move: go ahead although a document that stays loses what it uses, or a release holds one that goes. Only once the person agreed." },
+        "dry_run": { "type": "boolean", "description": "Say what would go where and change nothing." }
+      },
+      "required": ["project", "to_project"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "get_design_guide",
     "title": "Design guide",
     "write": false,

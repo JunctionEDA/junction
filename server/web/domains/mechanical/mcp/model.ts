@@ -7,7 +7,7 @@
 // directly.  The catalogue is catalog.ts, the sketch shapes and constraints sketch.ts, picking geometry by
 // description select.ts.
 import { applyChanges, invertChange, newId, newItemDoc, type Item, type ItemChange, type ItemDoc, type Json, type JsonObject } from "../../../shared/itemdoc/itemdoc";
-import * as cfg from "../document/configurations";
+import type { ConfigTarget } from "../document/configurations";
 import { deleteProjectVariable, projectVariablesOf, setProjectVariable } from "../document/project-variables";
 import type { FeatureDefinition } from "../core/feature";
 import { isGeomRef } from "../core/geometry";
@@ -24,6 +24,7 @@ import { emptySketch, type SketchConstraint, type SketchData, type SketchEntity 
 import { constraintText } from "../sketch/refs";
 import type { SketchSolver } from "../sketch/solver/solve";
 import { NAMES_NOTE, UNITS_NOTE, fieldDoc, similarTypes, typeDoc } from "./catalog";
+import { planConfigure } from "./configure";
 import { PickError, pickGeometry, type GeoKind } from "./select";
 import { EXTRA_SHAPES, SHAPE_TYPES, defineShapes, extraShape, settleDefine, sketchReport, sketchTools, userConstraints, type ShapeIds, type SketchReport } from "./sketch";
 
@@ -707,57 +708,17 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
         return;
       }
       case "configure": {
-        if (typeof e.input !== "string" || !e.input.trim()) { bad("input is required: the configuration input's name"); return; }
-        const q = e.input.trim().toLowerCase();
-        const inputOf = () => cfg.configInputsOf(work).find((i) => i.id === e.input || i.name.toLowerCase() === q);
-        const run = (r: cfg.ConfigEdit): boolean => { if (!r.ok) { bad(r.error); return false; } take(r.changes); return true; };
-        let input = inputOf();
-        if (e.delete === true) {
-          if (!input) { bad(`there is no configuration input "${e.input}"`); return; }
-          take(cfg.deleteConfigInput(work, input.id)); done.push(`deleted configuration input "${input.name}"`);
-          return;
-        }
-        const said: string[] = [];
-        if (!input) {
-          const kind = e.kind === "checkbox" || e.kind === "number" || e.kind === "list" ? e.kind : Array.isArray(e.options) || e.kind === undefined ? "list" : null;
-          if (!kind) { bad("kind is list, checkbox or number"); return; }
-          if (!run(cfg.addConfigInput(work, { name: e.input.trim(), kind, options: Array.isArray(e.options) ? e.options.map(String) : undefined, min: num(e.min) ? e.min : undefined, max: num(e.max) ? e.max : undefined, unit: typeof e.unit === "string" ? e.unit : undefined, default: e.default as never, variable: typeof e.variable === "string" ? e.variable : undefined }))) return;
-          input = inputOf()!; said.push(`added (${kind})`);
-        } else {
-          if (e.kind !== undefined && e.kind !== input.kind) { bad(`"${input.name}" is a ${input.kind}; an input's kind cannot be changed. Delete it and add another`); return; }
-          for (const o2 of Array.isArray(e.options) ? e.options.map(String) : []) if (!cfg.optionsOf(input).some((x) => x.name.toLowerCase() === o2.trim().toLowerCase())) { if (!run(cfg.setConfigOption(work, input.id, { name: o2 }))) return; input = inputOf()!; said.push(`option "${o2}"`); }
-          const patch: Parameters<typeof cfg.setConfigInput>[2] = {};
-          if (typeof e.rename === "string") patch.name = e.rename;
-          if (e.default !== undefined) patch.default = e.default as never;
-          if (e.min !== undefined) patch.min = num(e.min) ? e.min : null;
-          if (e.max !== undefined) patch.max = num(e.max) ? e.max : null;
-          if (typeof e.unit === "string") patch.unit = e.unit;
-          if (typeof e.variable === "string") patch.variable = e.variable;
-          if (Object.keys(patch).length) { const r = cfg.setConfigInput(work, input.id, patch); if (!run(r)) return; if (r.ok && r.changes.length) said.push("changed"); input = cfg.configInputsOf(work).find((i) => i.id === input!.id)!; }
-        }
-        if (typeof e.remove_option === "string") { if (!run(cfg.deleteConfigOption(work, input.id, e.remove_option))) return; said.push(`removed option "${e.remove_option}"`); input = cfg.configInputsOf(work).find((i) => i.id === input!.id)!; }
-        if (e.set !== undefined) {
-          if (!isObject(e.set)) { bad("set is { <option>: { <target>: <value> } }"); return; }
-          let cells = 0;
-          for (const [optName, row] of Object.entries(e.set)) {
-            const t = optName.trim().toLowerCase();
-            const option = cfg.optionsOf(input).find((x) => x.id === optName || x.name.toLowerCase() === t || (input!.kind === "checkbox" && ((x.id === "true" && (t === "on" || t === "yes")) || (x.id === "false" && (t === "off" || t === "no")))));
-            if (!option) { bad(`"${input.name}" has no ${input.kind === "checkbox" ? "state" : "option"} "${optName}". It has: ${cfg.optionsOf(input).map((x) => (input!.kind === "checkbox" ? x.id : x.name)).join(", ") || "(none: it is a number, use its variable)"}`); return; }
-            if (!isObject(row)) { bad(`set.${optName} is { <target>: <value> }`); return; }
-            for (const [key, value] of Object.entries(row)) {
-              const target = configTarget(key, byKey, defs, localVariablesOf(work));
-              if (typeof target === "string") { bad(`${key}: ${target}`); return; }
-              if (value !== null && target.target === "suppress" && typeof value !== "boolean") { bad(`${key}: true (not built) or false`); return; }
-              if (value !== null && (target.target === "dimension" || target.target === "variable") && typeof value !== "number" && typeof value !== "string") { bad(`${key}: a number or an expression`); return; }
-              const col = cfg.configColumn(work, input.id, target);
-              if (!run(col) || !col.ok) return;
-              take(cfg.setConfigCell(work, input.id, option.id, col.id, subst(value as Json) as Json)); cells++;
-              if ("feature" in target && target.feature) touched.add(target.feature);
-            }
-          }
-          said.push(`${cells} cell${cells === 1 ? "" : "s"} set`);
-        }
-        done.push(`configuration input "${input.name}": ${said.join(", ") || "nothing to change"}`);
+        const plan = planConfigure(work, e, {
+          numbers: true,
+          target: (key) => configTarget(key, byKey, defs, localVariablesOf(work)),
+          cell: (target, value) => (target.target === "suppress" && typeof value !== "boolean" ? "true (not built) or false"
+            : (target.target === "dimension" || target.target === "variable") && typeof value !== "number" && typeof value !== "string" ? "a number or an expression"
+            : { value: subst(value as Json) as Json }),
+        });
+        if (!plan.ok) { bad(plan.error); return; }
+        take(plan.changes);
+        for (const t of plan.drives) if ("feature" in t && t.feature) touched.add(t.feature);
+        done.push(plan.done);
         return;
       }
       default: bad(`unknown op "${e.op}" (${EDIT_OPS.join(", ")})`);
@@ -768,7 +729,7 @@ export function planEdits(doc: ItemDoc, defs: Defs, list: unknown, o: PlanOption
 }
 
 /** What a key of a configure edit's `set` drives, or why it drives nothing. */
-function configTarget(key: string, byKey: (key: string) => FeatureItem | undefined, defs: Defs, vars: readonly { id: string; name: string }[]): cfg.ConfigTarget | string {
+function configTarget(key: string, byKey: (key: string) => FeatureItem | undefined, defs: Defs, vars: readonly { id: string; name: string }[]): ConfigTarget | string {
   const k = key.trim();
   if (k.startsWith("#")) { const v = vars.find((x) => x.name === k.slice(1)); return v ? { target: "variable", variable: v.id } : `there is no variable "${k.slice(1)}" in this part studio. The variables are: ${vars.map((x) => x.name).join(", ") || "(none)"}`; }
   const at = k.lastIndexOf(".");

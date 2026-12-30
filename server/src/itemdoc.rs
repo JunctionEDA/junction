@@ -19,8 +19,10 @@
 use serde_json::{Map, Value};
 
 /// The document types stored as JSON item documents.
+pub const ITEM_DOCS: [&str; 7] = ["part_studio", "assembly", "project_shell", "drawing", "model_drawing", "system", "harness"];
+
 pub fn is_item_doc(doc_type: &str) -> bool {
-    matches!(doc_type, "part_studio" | "assembly" | "project_shell" | "drawing" | "model_drawing" | "system" | "harness")
+    ITEM_DOCS.contains(&doc_type)
 }
 
 /// Apply one change to the items (keyed by id).

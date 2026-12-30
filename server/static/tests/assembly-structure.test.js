@@ -546,6 +546,59 @@ test("an assembly's own configuration is what its readers see: a part left out, 
   assert.deepEqual(rows.filter((r) => r.item.startsWith("2.")).map((r) => r.name), ["Base", "Cover"]);
 });
 
+test("the assistant makes an assembly's configurations: variants, a part left out, a mate's offset, a part's own configuration in words; what is wrong is said", async () => {
+  const C = load("domains/mechanical/document/configurations.ts"), P = load("domains/mechanical/document/format.ts");
+  const m = await parts(), doc = newDoc();
+  // the bracket's part studio has sizes of its own
+  const bracket = D.parseItemDoc(P.newPartStudioText(), "part-studio");
+  const size = C.addConfigInput(bracket, { name: "Size", kind: "list", options: ["Small", "Large"] });
+  assert.ok(size.ok, size.error); D.applyChanges(bracket, size.changes);
+  const geo = world(m, {}, { dEll: bracket });
+  edit(doc, geo, [
+    { op: "insert", part: "Box", name: "Base", fixed: true }, { op: "insert", part: "Lid", name: "Cover", at: [0, 0, 40] }, { op: "insert", part: "Bracket", name: "Foot", at: [200, 0, 0] }, { op: "insert", part: "Bracket", name: "Foot 2.5", at: [300, 0, 0] },
+    { op: "mate", type: "fastened", name: "Seat", a: { instance: "Base", face: "top" }, b: { instance: "Cover", face: "bottom" } },
+  ]);
+  const before = JSON.stringify(Array.from(doc.items).filter(([, x]) => x.type !== C.CONFIG_INPUT_TYPE));
+  const plan = edit(doc, geo, [{ op: "configure", input: "Variant", options: ["Basic", "Pro"], set: { Pro: { "Foot.suppressed": true, "seat.offset": 12, "Foot 2.5.configuration": "Size=Large" } } }]);
+  assert.match(plan.done.join(" "), /configuration input "Variant": added \(list\), 3 cells set/);
+  assert.equal(JSON.stringify(Array.from(doc.items).filter(([, x]) => x.type !== C.CONFIG_INPUT_TYPE)), before, "only the input was added");
+  const view = F.configuredDocument(doc, C.parseChoice(doc, "Variant=Pro").choice);
+  const read = A.assemblyJson(view, MATES, geo);
+  assert.deepEqual(read.instances.map((i) => [i.name, !!i.suppressed]), [["Base", false], ["Cover", false], ["Foot", true], ["Foot 2.5", false]]);
+  const large = C.optionsOf(C.configInputsOf(bracket)[0])[1].id;
+  assert.deepEqual(byName(view, "Foot 2.5").source.configuration, { [size.id]: large }, "said in words, kept as the part studio's own ids");
+  assert.equal(byName(view, "Foot").source.configuration, undefined);
+  const z = (d) => A.solveAssembly(d, MATES, geo).transforms.get(byName(d, "Cover").id)[11];
+  near(Math.abs(z(view) - z(doc)), 12, 1e-4, "the seat's offset");
+  // changed: a third variant, the default, a cell emptied, a checkbox beside it
+  edit(doc, geo, [
+    { op: "configure", input: "variant", options: ["Max"], default: "Pro", set: { Max: { "Cover.suppressed": true }, Pro: { "Seat.offset": null } } },
+    { op: "configure", input: "Feet", kind: "checkbox", default: true, set: { off: { "Foot.suppressed": true, "Foot 2.5.suppressed": true } } },
+  ]);
+  const inputs = C.configInputsOf(doc);
+  assert.deepEqual(inputs.map((i) => [i.name, i.kind]), [["Variant", "list"], ["Feet", "checkbox"]]);
+  assert.deepEqual(C.optionsOf(inputs[0]).map((o) => o.name), ["Basic", "Pro", "Max"]);
+  near(z(F.configuredDocument(doc, C.parseChoice(doc, "Variant=Pro").choice)), z(F.configuredDocument(doc, C.parseChoice(doc, "Variant=Basic").choice)), 1e-6, "an emptied cell leaves the offset as it is");
+  const out = (spec) => F.instancesOf(F.configuredDocument(doc, C.parseChoice(doc, spec).choice)).filter((i) => i.suppressed).map((i) => i.name);
+  assert.deepEqual(out("Variant=Max, Feet=false"), ["Cover", "Foot", "Foot 2.5"]);
+  assert.deepEqual(out(""), ["Foot"], "the default is Pro now");
+  // what is wrong is said, and nothing is changed
+  const problem = (e) => { const p = A.planAssemblyEdits(doc, [{ op: "configure", ...e }], { defs: MATES, geo, inserts: new Map() }); assert.equal(p.problems.length, 1, JSON.stringify(p.problems)); return p.problems[0]; };
+  assert.match(problem({}), /input is required/);
+  assert.match(problem({ input: "Length", kind: "number" }), /kind is list or checkbox/);
+  assert.match(problem({ input: "Variant", set: { Ultra: {} } }), /no option "Ultra"\. It has: Basic, Pro, Max/);
+  assert.match(problem({ input: "Variant", set: { Pro: { "Wheel.suppressed": true } } }), /no instance "Wheel"\. The instances are: Base, Cover, Foot, Foot 2\.5/);
+  assert.match(problem({ input: "Variant", set: { Pro: { "Axle.offset": 1 } } }), /no mate "Axle"\. The mates are: Seat/);
+  assert.match(problem({ input: "Variant", set: { Pro: { "Seat.wobble": 1 } } }), /"Seat" has no number "wobble"\. It has: .*offset/);
+  assert.match(problem({ input: "Variant", set: { Pro: { "Base.configuration": "Size=Large" } } }), /part studio of "Base" could not be read/);
+  assert.match(problem({ input: "Variant", set: { Pro: { "Foot.configuration": "Size=Huge" } } }), /Huge/);
+  assert.match(problem({ input: "Variant", set: { Pro: { "Foot.suppressed": "yes" } } }), /true \(left out\) or false/);
+  assert.match(problem({ input: "Variant", set: { Pro: { Foot: true } } }), /a target is/);
+  assert.match(problem({ input: "Colour", delete: true }), /no configuration input "Colour"/);
+  edit(doc, geo, [{ op: "configure", input: "Feet", delete: true }]);
+  assert.deepEqual(C.configInputsOf(doc).map((i) => i.name), ["Variant"]);
+});
+
 test("interference and mass read a part in the configuration its instance uses, and a flexible sub-assembly's parts where the parent keeps them", async () => {
   const PS = load("domains/assembly/services/interference-sources.ts");
   const MS = load("domains/assembly/services/mass.ts");

@@ -1522,12 +1522,15 @@ pub async fn snapshot_at(pool: &PgPool, doc_id: Uuid, seq: i64) -> DbResult<Opti
 /// Prune ops and unnamed snapshots that are safely behind snapshot coverage.
 ///
 /// The full history (every op) is kept for 30 days so the timeline can be scrubbed
-/// edit by edit; after that only what a kept version or a branch still needs stays.
+/// edit by edit; after that only what a kept version, a branch or a document held to a point of it still needs stays.
 pub async fn prune(pool: &PgPool) -> DbResult<()> {
     // Projects that sat in the Trash for 30 days are gone for good.
     sqlx::query("DELETE FROM projects WHERE deleted_at < now() - interval '30 days'")
         .execute(pool)
         .await?;
+    // what is held to a point of another document's history, before anything of a history goes
+    crate::doc_refs::refresh(pool).await?;
+    crate::doc_refs::refresh_points(pool).await?;
     sqlx::query(
         "DELETE FROM ops o
          WHERE o.created_at < now() - interval '30 days'
@@ -1539,7 +1542,11 @@ pub async fn prune(pool: &PgPool) -> DbResult<()> {
            -- a branch is merged by replaying what either side did since they last met
            AND NOT EXISTS (SELECT 1 FROM branch_docs b
                            WHERE (b.doc_id = o.doc_id AND o.seq > LEAST(b.merged_seq, b.fork_seq))
-                              OR (b.parent_doc_id = o.doc_id AND o.seq > LEAST(b.synced_seq, b.fork_seq)))",
+                              OR (b.parent_doc_id = o.doc_id AND o.seq > LEAST(b.synced_seq, b.fork_seq)))
+           -- a point of its history another document is held to is the snapshot before it plus these ops
+           AND NOT EXISTS (SELECT 1 FROM doc_refs r
+                           WHERE r.to_doc = o.doc_id AND o.seq <= r.seq
+                             AND o.seq > COALESCE((SELECT MAX(x.seq) FROM snapshots x WHERE x.doc_id = o.doc_id AND x.seq <= r.seq), -1))",
     )
     .execute(pool)
     .await?;
@@ -1555,7 +1562,10 @@ pub async fn prune(pool: &PgPool) -> DbResult<()> {
            AND NOT EXISTS (SELECT 1 FROM ops o WHERE o.doc_id = s.doc_id AND o.seq = s.seq + 1)
            -- a branch remembers where it started
            AND NOT EXISTS (SELECT 1 FROM branch_docs b
-                           WHERE b.doc_id = s.doc_id AND s.seq <= b.fork_seq)",
+                           WHERE b.doc_id = s.doc_id AND s.seq <= b.fork_seq)
+           AND NOT EXISTS (SELECT 1 FROM doc_refs r
+                           WHERE r.to_doc = s.doc_id AND r.seq >= s.seq
+                             AND s.seq = (SELECT MAX(x.seq) FROM snapshots x WHERE x.doc_id = s.doc_id AND x.seq <= r.seq))",
     )
     .execute(pool)
     .await?;

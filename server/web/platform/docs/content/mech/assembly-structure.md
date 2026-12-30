@@ -38,6 +38,8 @@ The chooser beside each input shows you that variant. It is your own view: the d
 
 To use one part in another size without making variants of the assembly, right-click the instance and choose **Configuration…**. Only that instance changes.
 
+The assistant makes them too, with `configure` in [`cad_edit_assembly`](/docs/ai/mcp): name the variants and say what each one changes. It reads, measures, draws and exports the assembly in any of them, and places a part or a sub-assembly in the configuration you ask for.
+
 ## Through the assistant only, for now
 
 These are in the document and work when the assistant makes them. The editor has no controls for them yet.

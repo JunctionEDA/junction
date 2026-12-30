@@ -3,6 +3,7 @@ mod admin;
 mod ai;
 mod datasheet;
 mod demo;
+mod doc_refs;
 mod doc_trash;
 mod docs_assets;
 mod downloads;
@@ -81,6 +82,7 @@ mod library;
 mod layout_reuse;
 mod cad_presets;
 mod traffic;
+mod transfer;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
@@ -489,6 +491,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/projects/{id}/doc-trash/restore", post(doc_trash::restore))
         .route("/api/projects/{id}/doc-trash/purge", post(doc_trash::purge))
         .route("/api/projects/{id}/duplicate", post(shell::duplicate))
+        .route("/api/projects/{id}/docs/transfer", post(transfer::transfer))
         .route("/api/projects/{id}/files", get(shell::files))
         .route("/api/projects/{id}/renamed", post(http::renamed_files))
         .route("/api/docs/{id}/content", get(http::doc_content))

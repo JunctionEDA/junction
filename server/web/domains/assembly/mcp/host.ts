@@ -416,6 +416,14 @@ async function modelStudio(req: McpRequest, p: McpProject, hit: ModelHit): Promi
   return createDocument(req, p, `${LIBRARY_FOLDER}/${stem}.jpart`, serializeItemDoc(newItemDoc("part-studio", items)), "part_studio");
 }
 
+/** The configuration of a source an instance is to use, from what the call says ("Size=Large"): stored with the defaults left out, and in words. */
+function inConfiguration(source: ItemDoc, spec: unknown, path: string): { configuration?: ConfigChoice; configurationName?: string } {
+  const c = parseChoice(source, spec);
+  if (c.errors.length) throw new McpToolError(`${path}: ${c.errors.join(" ")}`);
+  const least = minimalChoice(source, c.choice);
+  return least ? { configuration: least, configurationName: choiceLabel(source, least) } : {};
+}
+
 /** What an insert edit places: the documents are found (a supplier's model is brought into the project) and built. */
 async function resolveInsert(req: McpRequest, p: McpProject, self: McpDocEntry, e: any): Promise<ResolvedInsert> {
   try {
@@ -426,7 +434,8 @@ async function resolveInsert(req: McpRequest, p: McpProject, self: McpDocEntry, 
       // an assembly that already places this one (directly, or through its own sub-assemblies) would make it contain itself
       const through = await assemblyPath(entry.docId, self.docId, async (id) => { const e2 = p.docs.find((d) => d.docId === id); try { return e2 ? instancesOf(await assemblyOf(req, e2).doc()) : null; } catch { return null; } });
       if (through) return { offers: [], problem: `${entry.path} cannot be placed in ${self.path}: it already contains ${self.path} (${through.map((id) => p.docs.find((d) => d.docId === id)?.path || id).join(" > ")}), so the assembly would contain itself` };
-      return { offers: [{ source: { kind: "assembly", docId: entry.docId }, name: stemOf(entry.path) }] };
+      const said = e.configuration === undefined || e.configuration === null || e.configuration === "" ? {} : inConfiguration(await assemblyOf(req, entry).doc(), e.configuration, entry.path);
+      return { offers: [{ source: { kind: "assembly", docId: entry.docId, ...said }, name: stemOf(entry.path) + (said.configurationName ? ` (${said.configurationName})` : "") }] };
     }
     if (e.board !== undefined) {
       entry = findDocument(p, e.board, ["kicad_pcb"], "circuit board", "(none in this project)");
@@ -454,13 +463,7 @@ async function resolveInsert(req: McpRequest, p: McpProject, self: McpDocEntry, 
     else return { offers: [] };
     const studio = studioOf(req, entry), sdoc = await studio.doc();
     // the configuration of the part studio the instance uses: stored with the defaults left out, and in words
-    let configured: { configuration?: ConfigChoice; configurationName?: string } = {};
-    if (e.configuration !== undefined && e.configuration !== null && e.configuration !== "") {
-      const c = parseChoice(sdoc, e.configuration);
-      if (c.errors.length) return { offers: [], problem: `${entry.path}: ${c.errors.join(" ").replace(/\.$/, "")}` };
-      const least = minimalChoice(sdoc, c.choice);
-      if (least) configured = { configuration: least, configurationName: choiceLabel(sdoc, least) };
-    }
+    const configured = e.configuration === undefined || e.configuration === null || e.configuration === "" ? {} : inConfiguration(sdoc, e.configuration, entry.path);
     const built = await studio.regen(sdoc, { configuration: configured.configuration });
     const names = partNamesOf(sdoc);
     const bodies = built.engine.state.bodies.filter((b) => !b.reference && !b.sheet).map((b) => ({ id: b.id, name: names[b.id] || b.name, createdBy: b.createdBy }));
@@ -752,8 +755,13 @@ its designation as part_number); cad_search_models finds standard hardware and s
 - { op: "edit_in_context", instance }: the part's own part studio gets an Assembly context feature: the other parts
   stand around it as reference geometry (pick their faces to sketch on, extrude up to, project), placed as they
   stand now; again updates them. The edit goes to the part studio; undo_changes takes it back.
+- { op: "configure", input: "Variant", options: ["Basic", "Pro"], set?: { "Pro": { "Lid.suppressed": true, "Bracket.configuration":
+  "Size=Large", "Hinge.offset": 2 } } }: configurations of the assembly itself: a list of options (kind: "checkbox" for
+  an on/off one), and what each sets: an instance left out, the configuration of its part, a number of a mate. A cell
+  set to null shows the assembly's own value again. default, rename, remove_option and delete: true change the input.
 - cad_get_assembly, cad_get_bom, cad_check, cad_export and cad_render_view take configuration: one of the assembly's
-  own ("Variant=Pro"); cad_edit_assembly takes atomic: true to refuse a call that leaves a mate in conflict.
+  own ("Variant=Pro"); insert takes one for the part or sub-assembly it places. cad_edit_assembly takes atomic: true to
+  refuse a call that leaves a mate in conflict.
 - explode also takes steps: [{ instances, move?: [dx, dy, dz], turn?: { axis, angle, about? }, name? }], in order, and
   lines (explode lines; true). { op: "explode", exploded_view: <name>, steps } changes one.
 - A position keeps the mate values with the placements and is reached by driving the mates to them.
