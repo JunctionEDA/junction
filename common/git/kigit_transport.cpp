@@ -529,7 +529,11 @@ namespace
     }
 
 
+#if LIBGIT2_VER_MAJOR >= 2
+    extern "C" int checkoutCb( const char* aPath, size_t aDone, size_t aTotal, void* aPayload )
+#else
     extern "C" void checkoutCb( const char* aPath, size_t aDone, size_t aTotal, void* aPayload )
+#endif
     {
         STATE& state = *static_cast<STATE*>( aPayload );
 
@@ -543,6 +547,10 @@ namespace
             state.session->UpdateStep( TRANSFER_STEP::CHECKOUT, aDone, aTotal );
             state.session->UpdateProgress( aDone, aTotal, wxString( aPath ) );
         }
+
+#if LIBGIT2_VER_MAJOR >= 2
+        return state.session->IsThisOperationCancelled() ? GIT_EUSER : GIT_OK;
+#endif
     }
 
 

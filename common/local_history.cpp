@@ -1772,7 +1772,11 @@ static void pruneLooseObjects( const wxString& aObjectsPath, const wxString& aPa
     if( git_odb_new( &packOdb ) != 0 )
         return;
 
+#if LIBGIT2_VER_MAJOR >= 2
+    if( git_odb_backend_one_pack( &backend, aPackIndex.utf8_string().c_str(), nullptr ) != 0 )
+#else
     if( git_odb_backend_one_pack( &backend, aPackIndex.utf8_string().c_str() ) != 0 )
+#endif
     {
         git_odb_free( packOdb );
         return;

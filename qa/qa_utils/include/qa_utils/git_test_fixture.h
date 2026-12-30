@@ -43,8 +43,14 @@ class SCOPED_GIT_CONFIG_SEARCH_PATH
 public:
     explicit SCOPED_GIT_CONFIG_SEARCH_PATH( const std::string& aPath )
     {
-        for( git_config_level_t level :
-             { GIT_CONFIG_LEVEL_PROGRAMDATA, GIT_CONFIG_LEVEL_SYSTEM, GIT_CONFIG_LEVEL_XDG, GIT_CONFIG_LEVEL_GLOBAL } )
+        constexpr git_config_level_t levels[] = {
+#if LIBGIT2_VER_MAJOR < 2
+            GIT_CONFIG_LEVEL_PROGRAMDATA,
+#endif
+            GIT_CONFIG_LEVEL_SYSTEM, GIT_CONFIG_LEVEL_XDG, GIT_CONFIG_LEVEL_GLOBAL
+        };
+
+        for( git_config_level_t level : levels )
         {
             git_buf previous = GIT_BUF_INIT;
             BOOST_REQUIRE_EQUAL( git_libgit2_opts( GIT_OPT_GET_SEARCH_PATH, level, &previous ), GIT_OK );
