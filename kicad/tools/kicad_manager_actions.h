@@ -61,6 +61,10 @@ public:
     static TOOL_ACTION openProjectDirectory;
     static TOOL_ACTION restoreLocalHistory;
     static TOOL_ACTION showLocalHistory;
+
+#ifdef KICAD_UPDATE_CHECK
+    static TOOL_ACTION checkForUpdates;
+#endif
 };
 
 

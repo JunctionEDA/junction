@@ -142,6 +142,9 @@ public:
     void OnClearFileHistory( wxCommandEvent& aEvent );
     void OnExit( wxCommandEvent& event );
 
+    /// Help > Check for Updates...
+    void CheckForUpdates();
+
     /** Create the status line (like a wxStatusBar). This is actually a KISTATUSBAR status bar.
      * the specified number of fields is the extra number of fields, not the full field count.
      * @return a KISTATUSBAR (derived from wxStatusBar)
@@ -341,6 +344,9 @@ private:
     /// Reread the project and local settings files after a history restore rewrote them.
     void reloadProjectSettings();
 
+    /// Start looking for a newer Junction and a newer engine, once this window is on screen.
+    void startUpdateChecks();
+
     /// Report other users' changes to the open project as notifications
     void onBackendEvent( const MDW_EVENT& aEvent );
 
@@ -354,6 +360,7 @@ private:
     wxString              m_collabLogin;
     std::shared_ptr<bool> m_collabAlive = std::make_shared<bool>( true );
     bool                  m_openSavedWindows;
+    bool                  m_updateChecksStarted;
     bool                  m_restoredFromHistory;  ///< Set after restore to mark editors dirty
     int                   m_leftWinWidth;
     bool                  m_active_project;

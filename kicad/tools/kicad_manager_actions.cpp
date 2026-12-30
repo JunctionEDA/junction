@@ -268,3 +268,11 @@ TOOL_ACTION KICAD_MANAGER_ACTIONS::showLocalHistory( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Local History" ) )
         .Tooltip( _( "Show or hide local history panel" ) )
         .Icon( BITMAPS::recent ) );
+
+#ifdef KICAD_UPDATE_CHECK
+TOOL_ACTION KICAD_MANAGER_ACTIONS::checkForUpdates( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.checkForUpdates" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Check for Updates..." ) )
+        .Tooltip( _( "Ask junctioneda.com whether there is a newer Junction" ) ) );
+#endif

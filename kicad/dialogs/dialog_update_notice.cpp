@@ -19,25 +19,45 @@
  */
 
 #include <dialogs/dialog_update_notice.h>
-#include <build_version.h>
-#include <settings/settings_manager.h>
-#include <settings/kicad_settings.h>
-#include <pgm_base.h>
-#include <collab/collab_product.h>
 
-DIALOG_UPDATE_NOTICE::DIALOG_UPDATE_NOTICE( wxWindow* aWindow, const wxString& aNewVersion,
-                                            const wxString& aDetailsUrl,
-                                            const wxString& aDownloadsUrl ) :
+#include <bitmaps.h>
+
+#include "desktop_update.h"
+
+DIALOG_UPDATE_NOTICE::DIALOG_UPDATE_NOTICE( wxWindow* aWindow, const wxString& aNewVersion, const wxString& aMore,
+                                            bool aCanInstall, std::function<void()> aShowDetails ) :
         DIALOG_UPDATE_NOTICE_BASE( aWindow ),
-        m_detailsUrl( aDetailsUrl ),
-        m_downloadsUrl( aDownloadsUrl )
+        m_showDetails( std::move( aShowDetails ) )
 {
-    wxString msg = wxString::Format( _( "Junction %s is out (you have %s). Download it now?" ), aNewVersion,
-                                     KICAD_COLLAB_PRODUCT_VERSION );
-    m_messageLine2->SetLabelText( msg );
+    m_icon->SetBitmap( KiBitmapBundleDef( BITMAPS::icon_kicad, 48 ) );
+    m_messageLine1->SetLabelText( wxString::Format( _( "Junction %s is out" ), aNewVersion ) );
 
-    Fit();
+    wxString text = wxString::Format( _( "You have %s." ), DESKTOP_UPDATE::CurrentVersion() );
+
+    if( !aMore.IsEmpty() )
+        text += wxS( "\n" ) + aMore;
+
+    m_messageLine2->SetLabelText( text );
+    m_messageLine2->Wrap( FromDIP( 480 ) );
+
+    m_skipBtn->SetToolTip( _( "Say nothing about this version again. Later versions are still announced." ) );
+    m_btnRemind->SetLabel( _( "&Later" ) );
+    m_btnRemind->SetToolTip( _( "Close this message and change nothing." ) );
+    m_btnDetailsPage->SetLabel( _( "&What's New" ) );
+    m_btnDetailsPage->SetToolTip( _( "Open this release's page in your browser." ) );
+
+    if( aCanInstall )
+    {
+        m_btnDownloadPage->SetLabel( _( "&Install" ) );
+        m_btnDownloadPage->SetToolTip( _( "Download it in the background and install it when you quit Junction." ) );
+    }
+
+    m_btnDownloadPage->SetDefault();
+    SetEscapeId( m_btnRemind->GetId() );        // none of the buttons has an id that Escape would find by itself
+
     Layout();
+    Fit();
+    Centre();
 }
 
 
@@ -49,18 +69,17 @@ void DIALOG_UPDATE_NOTICE::OnSkipThisVersionClicked( wxCommandEvent& aEvent )
 
 void DIALOG_UPDATE_NOTICE::OnBtnRemindMeClicked( wxCommandEvent& aEvent )
 {
-    EndModal( wxID_RETRY );
+    EndModal( wxID_CANCEL );
 }
 
 
 void DIALOG_UPDATE_NOTICE::OnBtnDetailsPageClicked( wxCommandEvent& aEvent )
 {
-    wxLaunchDefaultBrowser( m_detailsUrl, wxBROWSER_NEW_WINDOW );
+    m_showDetails();
 }
 
 
 void DIALOG_UPDATE_NOTICE::OnBtnDownloadsPageClicked( wxCommandEvent& aEvent )
 {
-    wxLaunchDefaultBrowser( m_downloadsUrl, wxBROWSER_NEW_WINDOW );
     EndModal( wxID_YES );
 }

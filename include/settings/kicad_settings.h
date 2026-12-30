@@ -73,10 +73,11 @@ public:
     // Last used repository (for pre-selection in dialog)
     wxString m_PcmLastSelectedRepoId;
 
-    bool     m_KiCadUpdateCheck;
+    bool     m_KiCadUpdateCheck;      ///< look for a newer release at the start and once a day
     bool     m_KiCadInstallUpdates;   ///< download newer releases and install them when Junction quits
     wxString m_lastUpdateCheckTime;
-    wxString m_lastReceivedUpdate;
+    wxString m_lastReceivedUpdate;    ///< the release the person chose Skip This Version for
+    wxString m_lastFailedUpdate;      ///< the release that could not be downloaded or unpacked the last time
 
     // Last position of the template window
     wxPoint m_TemplateWindowPos;

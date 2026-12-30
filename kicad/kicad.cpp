@@ -188,6 +188,29 @@ bool PGM_KICAD::OnPgmInit()
         }
     }
 
+#ifdef KICAD_UPDATE_CHECK
+    // While a new version is being put in place this one must not start, or its files are replaced under it.  The
+    // install opens Junction with these arguments as soon as it is done.  This comes before anything that takes time or
+    // shows a window.  Only for the project manager: whoever started the merge tool, or an editor on its own, waits for
+    // this very process.
+    if( appType == KICAD_MAIN_FRAME_T )
+    {
+        std::vector<wxString> args;
+
+        for( int i = 1; i < App().argc; ++i )
+        {
+            const wxString arg = App().argv[i];
+
+            // The process number the Finder used to add
+            if( !arg.StartsWith( wxS( "-psn_" ) ) )
+                args.push_back( arg );
+        }
+
+        if( DESKTOP_UPDATE::HandOverToInstall( args ) )
+            return false;
+    }
+#endif
+
     if( appType == KICAD_MAIN_FRAME_T )
     {
         Kiway.SetCtlBits( KFCTL_CPP_PROJECT_SUITE );
@@ -535,24 +558,11 @@ void PGM_KICAD::OnPgmExit()
     DestroyMdwFramework();
     m_api_server.reset();
 
-    bool installUpdates = false;
-
     if( m_settings_manager && m_settings_manager->IsOK() )
     {
         SaveCommonSettings();
         m_settings_manager->Save();
-
-        if( KICAD_SETTINGS* cfg = m_settings_manager->GetAppSettings<KICAD_SETTINGS>( "kicad" ) )
-            installUpdates = cfg->m_KiCadUpdateCheck && cfg->m_KiCadInstallUpdates;
     }
-
-#ifdef KICAD_UPDATE_CHECK
-    // A release downloaded by the update check goes in place once this process has ended
-    // (kicad/desktop_update.cpp)
-    DESKTOP_UPDATE::InstallOnExit( installUpdates );
-#else
-    wxUnusedVar( installUpdates );
-#endif
 
     // Destroy PGM_KICAD earlier than wxApp and static destruction would
     Destroy();

@@ -23,13 +23,23 @@
 
 #include <dialogs/dialog_update_notice_base.h>
 
+#include <functional>
+
+/**
+ * Says that a newer Junction is out, to a person who asked with Help > Check for Updates...
+ *
+ * ShowModal() returns wxID_YES for Install or Download, wxID_NO for Skip This Version, anything else for Later.
+ */
 class DIALOG_UPDATE_NOTICE : public DIALOG_UPDATE_NOTICE_BASE
 {
 public:
-    DIALOG_UPDATE_NOTICE( wxWindow* aWindow,
-                          const wxString& aNewVersion,
-                          const wxString& aDetailsUrl,
-                          const wxString& aDownloadsUrl );
+    /**
+     * @param aMore is a further sentence, such as why this copy cannot update itself.  It may be empty.
+     * @param aCanInstall offers Install instead of Download.
+     * @param aShowDetails opens the release's page.  The dialog stays open.
+     */
+    DIALOG_UPDATE_NOTICE( wxWindow* aWindow, const wxString& aNewVersion, const wxString& aMore, bool aCanInstall,
+                          std::function<void()> aShowDetails );
 
 private:
     virtual void OnSkipThisVersionClicked( wxCommandEvent& aEvent ) override;
@@ -37,8 +47,7 @@ private:
     virtual void OnBtnDetailsPageClicked( wxCommandEvent& aEvent ) override;
     virtual void OnBtnDownloadsPageClicked( wxCommandEvent& aEvent ) override;
 
-    wxString m_detailsUrl;
-    wxString m_downloadsUrl;
+    std::function<void()> m_showDetails;
 };
 
 #endif

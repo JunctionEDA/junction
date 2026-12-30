@@ -141,12 +141,6 @@ static long runAndWait( const std::vector<wxString>& aArgv, const wxString& aLog
 
 // ------------------------------------------------------------------------------------------- ENGINE_BUNDLES
 
-long ENGINE_BUNDLES::RunAndWait( const std::vector<wxString>& aArgv, const wxString& aLog )
-{
-    return runAndWait( aArgv, aLog );
-}
-
-
 wxString ENGINE_BUNDLES::BuiltInEngineDate()
 {
     return wxString::FromUTF8( JUNCTION_ENGINE_BUILT );

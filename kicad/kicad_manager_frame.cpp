@@ -114,7 +114,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <update_manager.h>
+#include "desktop_update.h"
+#include "update_manager.h"
 #include <jobs/jobset.h>
 #include <widgets/wx_aui_art_providers.h>
 
@@ -204,6 +205,7 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
         EDA_BASE_FRAME( parent, KICAD_MAIN_FRAME_T, title, pos, size, KICAD_DEFAULT_DRAWFRAME_STYLE,
                         KICAD_MANAGER_FRAME_NAME, &::Kiway, unityScale ),
         m_openSavedWindows( false ),
+        m_updateChecksStarted( false ),
         m_restoredFromHistory( false ),
         m_active_project( false ),
         m_showHistoryPanel( false ),
@@ -466,7 +468,8 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
     // the window is up.
     if( ( COLLAB_STDLIBS::Interrupted()
           || ( COLLAB_STDLIBS::Needed() && !COLLAB_STDLIBS::Declined() ) )
-        && !wxGetEnv( wxS( "JUNCTION_NO_LIBRARY_OFFER" ), nullptr ) )
+        && !wxGetEnv( wxS( "JUNCTION_NO_LIBRARY_OFFER" ), nullptr )
+        && !wxGetEnv( wxS( "JX_UPDATE_TEST" ), nullptr ) )
     {
         CallAfter(
                 [this]()
@@ -550,8 +553,8 @@ KICAD_MANAGER_FRAME::~KICAD_MANAGER_FRAME()
     if( m_pcm )
         m_pcm->StopBackgroundUpdate();
 
-    // Stop update manager before tearing down the AUI framework.  Its task can call CallAfter
-    // on this frame, so it must complete before we uninitialize AUI or destroy child windows
+    // Stop the update manager before tearing down the AUI framework: it uses the infobar, and its
+    // thread the status bar's jobs
     m_updateManager.reset();
 
     delete m_actions;
@@ -1049,6 +1052,12 @@ bool KICAD_MANAGER_FRAME::canCloseWindow( wxCloseEvent& aEvent )
     // If any of them cancel then we need to cancel closing the KICAD_MANAGER_FRAME.
     if( CloseProject( true ) )
     {
+        // The base class takes the infobar off next, and an update's message is often on it at this point.  On macOS
+        // that rolls it away in an event loop which does not end while this window is covered by another one, as when
+        // Junction is quit from the Dock.
+        if( m_infoBar )
+            m_infoBar->SetShowHideEffects( wxSHOW_EFFECT_NONE, wxSHOW_EFFECT_NONE );
+
         // Don't propagate event to frames which have already been closed
         aEvent.StopPropagation();
 
@@ -1079,6 +1088,17 @@ void KICAD_MANAGER_FRAME::doCloseWindow()
     if( ++lock_close_event > 1 )    // Skip extra calls
     {
         return;
+    }
+#endif
+
+#ifdef KICAD_UPDATE_CHECK
+    // Nothing can cancel the quit any more, every editor is closed and the settings are up to date.  A release that is
+    // ready goes in place once this process has ended, which is also after OnPgmExit() has written the settings.  A
+    // download that is still running continues at the next start.
+    if( m_updateManager )
+    {
+        m_updateManager->Stop();
+        DESKTOP_UPDATE::InstallOnExit( m_updateManager->InstallsByItself(), this );
     }
 #endif
 
@@ -2030,12 +2050,18 @@ void KICAD_MANAGER_FRAME::ShowChangedLanguage()
     m_projectTreePane->FileWatcherReset();
 
     PrintPrjInfo();
+
+    if( m_updateManager )
+        m_updateManager->RefreshBar();
 }
 
 
 void KICAD_MANAGER_FRAME::CommonSettingsChanged( int aFlags )
 {
     EDA_BASE_FRAME::CommonSettingsChanged( aFlags );
+
+    if( m_updateManager )
+        m_updateManager->SettingsChanged();
 
     if( m_pcm && ( aFlags & ENVVARS_CHANGED ) )
         m_pcm->ReadEnvVar();
@@ -2168,8 +2194,39 @@ bool KICAD_MANAGER_FRAME::IsProjectActive()
 }
 
 
+void KICAD_MANAGER_FRAME::startUpdateChecks()
+{
+    // The launch tests' smoke test must neither download a release nor change the copy it tests
+    if( wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) )
+        return;
+
+#ifdef KICAD_UPDATE_CHECK
+    m_updateManager = std::make_unique<UPDATE_MANAGER>( this, m_infoBar );
+    m_updateManager->Start();
+#endif
+
+    // a newer engine bundle (checks, fills) when junctioneda.com has one; see common/engine_host
+    ENGINE_UPDATER::CheckInBackground();
+}
+
+
+void KICAD_MANAGER_FRAME::CheckForUpdates()
+{
+    if( m_updateManager )
+        m_updateManager->CheckByHand();
+}
+
+
 void KICAD_MANAGER_FRAME::OnIdle( wxIdleEvent& aEvent )
 {
+    // The window is on screen, so the start wizard has asked about updates and there is an infobar to answer on.  This
+    // does not wait for a project: many people never open one here.
+    if( !m_updateChecksStarted && !m_isClosing && IsShown() )
+    {
+        m_updateChecksStarted = true;
+        startUpdateChecks();
+    }
+
     /**
      * We start loading the saved previously open windows on idle to avoid locking up the GUI
      * earlier in project loading. This gives us the visual effect of a opened KiCad project but
@@ -2251,17 +2308,6 @@ void KICAD_MANAGER_FRAME::OnIdle( wxIdleEvent& aEvent )
 
         m_pcm->RunBackgroundUpdate();
     }
-
-#ifdef KICAD_UPDATE_CHECK
-    if( !m_updateManager && settings->m_KiCadUpdateCheck )
-    {
-        m_updateManager = std::make_unique<UPDATE_MANAGER>();
-        m_updateManager->CheckForUpdate( this );
-    }
-#endif
-
-    // a newer engine bundle (checks, fills) when junctioneda.com has one; see common/engine_host
-    ENGINE_UPDATER::CheckInBackground();
 
     // This little diddy is needed to get the window put into the Mac dock icon's context menu.
     Raise();

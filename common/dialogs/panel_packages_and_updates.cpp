@@ -50,6 +50,10 @@ PANEL_PACKAGES_AND_UPDATES::PANEL_PACKAGES_AND_UPDATES( wxWindow* parent ) :
             break;
     }
 
+    m_cbKicadUpdate->SetLabel( _( "Check for Junction updates automatically" ) );
+    m_cbKicadUpdate->SetToolTip( _( "When Junction starts, and once a day while it is open. Help > Check for "
+                                    "Updates... works either way." ) );
+
     m_cbInstallUpdates = new wxCheckBox( m_cbKicadUpdate->GetParent(), wxID_ANY,
                                          _( "Download updates in the background and install them when Junction "
                                             "quits" ) );

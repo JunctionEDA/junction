@@ -1188,6 +1188,13 @@ int KICAD_MANAGER_CONTROL::ShowPluginManager( const TOOL_EVENT& aEvent )
 }
 
 
+int KICAD_MANAGER_CONTROL::CheckForUpdates( const TOOL_EVENT& aEvent )
+{
+    m_frame->CheckForUpdates();
+    return 0;
+}
+
+
 void KICAD_MANAGER_CONTROL::setTransitions()
 {
     Go( &KICAD_MANAGER_CONTROL::NewProject,         KICAD_MANAGER_ACTIONS::newProject.MakeEvent() );
@@ -1230,4 +1237,8 @@ void KICAD_MANAGER_CONTROL::setTransitions()
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::editOtherPCB.MakeEvent() );
 
     Go( &KICAD_MANAGER_CONTROL::ShowPluginManager,  KICAD_MANAGER_ACTIONS::showPluginManager.MakeEvent() );
+
+#ifdef KICAD_UPDATE_CHECK
+    Go( &KICAD_MANAGER_CONTROL::CheckForUpdates,    KICAD_MANAGER_ACTIONS::checkForUpdates.MakeEvent() );
+#endif
 }

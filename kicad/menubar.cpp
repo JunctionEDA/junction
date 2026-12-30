@@ -339,6 +339,17 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
     menuBar->Append( prefsMenu, _( "&Preferences" ) );
     AddStandardHelpMenu( menuBar );
 
+#ifdef KICAD_UPDATE_CHECK
+    // The standard menu ends with About, and this goes right before it.  An ACTION_MENU only knows how to append.
+    if( ACTION_MENU* helpMenu = dynamic_cast<ACTION_MENU*>( menuBar->GetMenu( menuBar->GetMenuCount() - 1 ) ) )
+    {
+        wxMenuItem* item = helpMenu->Add( KICAD_MANAGER_ACTIONS::checkForUpdates );
+
+        helpMenu->Remove( item );
+        helpMenu->Insert( helpMenu->GetMenuItemCount() - 1, item );
+    }
+#endif
+
     SetMenuBar( menuBar );
     delete oldMenuBar;
 }

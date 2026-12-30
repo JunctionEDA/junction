@@ -190,8 +190,9 @@ void STARTWIZARD::CheckAndRun( wxWindow* aParent )
     if( !wizardRequired )
         return;
 
-    // The unattended smoke test (launch tests, pcbnew/smoke_test.cpp) takes the defaults, as Cancel would.
-    if( wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) )
+    // The unattended tests (launch tests, pcbnew/smoke_test.cpp; the update test, kicad/update_manager.cpp) take the
+    // defaults, as Cancel would.
+    if( wxGetEnv( wxS( "JX_SMOKE_TEST" ), nullptr ) || wxGetEnv( wxS( "JX_UPDATE_TEST" ), nullptr ) )
     {
         for( std::unique_ptr<STARTWIZARD_PROVIDER>& provider : m_providers )
             provider->ApplyDefaults();

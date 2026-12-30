@@ -15,133 +15,474 @@
  * with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+// Before anything of wx: on Windows curl needs winsock2.h, which has to come before windows.h.
+#include <kicad_curl/kicad_curl.h>
+#include <kicad_curl/kicad_curl_easy.h>
+
 #include "desktop_update.h"
 #include "update_manager.h"
 
 #include <collab/collab_product.h>
 #include <engine_host/engine_host.h>
 #include <json_common.h>
-#include <kicad_curl/kicad_curl.h>
-#include <kicad_curl/kicad_curl_easy.h>
+#include <kiplatform/io.h>
 #include <paths.h>
 #include <progress_reporter.h>
 
-#include <wx/dir.h>
-#include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/log.h>
 #include <wx/stdpaths.h>
 #include <wx/translation.h>
 #include <wx/utils.h>
+#include <wx/window.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
-#include <mutex>
+#include <functional>
 #include <sstream>
+#include <thread>
 
-#ifdef _WIN32
+#ifdef __WXMSW__
+#include <pgm_base.h>
+#include <wx/evtloop.h>
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
+#endif
+
+#ifdef __WXOSX__
+#include <CoreFoundation/CoreFoundation.h>
+#include <crt_externs.h>
+#include <sys/mount.h>
+#include <sys/param.h>
+#elif !defined( __WXMSW__ )
 extern char** environ;
 #endif
 
+using FILE_LOCK = KIPLATFORM::IO::FILE_LOCK;
+
 static const wxChar* traceUpdate = wxT( "JUNCTION_UPDATE" );
 
-#define UPDATE_ENDPOINT "https://junctioneda.com/api/desktop/update"
+// What is in Dir(), beside a folder for each version.  The locks count only while a process holds them: the files stay.
+static const wxChar* STATE_JSON = wxT( "state.json" );     ///< what is staged and how its installs went
+static const wxChar* STATE_LOCK = wxT( "state.lock" );     ///< held while state.json is changed
+static const wxChar* STAGE_LOCK = wxT( "stage.lock" );     ///< held by the Junction that downloads
+static const wxChar* INSTALL_LOCK = wxT( "install.lock" ); ///< held by the helper while it installs
+static const wxChar* INSTALL_LOG = wxT( "install.log" );   ///< what the helper did
+static const wxChar* RESULT_JSON = wxT( "result.json" );   ///< how that ended
+static const wxChar* RELAUNCH = wxT( "relaunch" );         ///< asks the helper to open Junction when it is done
+static const wxChar* HOST_COPY = wxT( "junction-engine-host.exe" ); ///< Windows: the helper that installs
 
 /// A release file bigger than this is not downloaded, whatever the manifest says.
 static const uint64_t MAX_RELEASE_SIZE = 2ull << 30;
 
-/// An install that failed this many times is not tried again.
-static const int MAX_ATTEMPTS = 2;
+/// An install that failed or was cut short (the computer went off) this often is not tried again by itself.
+static const int MAX_FAILED = 2;
+static const int MAX_INTERRUPTED = 4;
 
-static std::mutex        s_mutex;
+/// Nor is a release that could not be got ready this often: every try may be a whole download.
+static const int MAX_TROUBLE = 2;
+
+/// How often everything that waits looks whether it should stop.  Quitting waits for it.
+static const int POLL_MS = 100;
+
 static std::atomic<bool> s_relaunch( false );
+static std::atomic<int>  s_staging( 0 );        ///< how many in this process have stage.lock or wait for it
+static std::atomic<bool> s_installing( false ); ///< this process is quitting and has handed the release to the helper
 
 
-// ------------------------------------------------------------------------------------------------- state
-
-static wxString statePath()
+namespace
 {
-    return wxFileName( DESKTOP_UPDATE::Dir(), wxS( "state.json" ) ).GetFullPath();
+
+/// Around stage.lock, so that the quit can tell this process's hold on it from another Junction's.
+struct STAGING
+{
+    STAGING() { s_staging++; }
+    ~STAGING() { s_staging--; }
+};
+
+
+/// Why Stage() did not get there, a sentence for the person.  Thrown by its steps.
+struct NOT_STAGED
+{
+    wxString why;
+};
+
+
+/**
+ * The environment this program was started with.  Junction puts its own folders into it as it starts (PATH, the KICAD*
+ * variables); the helper hands its environment on to the version it opens, which must not find the old one's in it.
+ */
+struct ENVIRONMENT
+{
+    ENVIRONMENT()
+    {
+#ifdef __WXMSW__
+        if( wchar_t* strings = GetEnvironmentStringsW() )
+        {
+            const wchar_t* end = strings;
+
+            while( *end )
+                end += wcslen( end ) + 1;
+
+            m_block.assign( static_cast<const wchar_t*>( strings ), end );
+            FreeEnvironmentStringsW( strings );
+        }
+
+        m_block.push_back( L'\0' );
+        m_block.push_back( L'\0' );
+#else
+#ifdef __WXOSX__
+        char** strings = *_NSGetEnviron();
+#else
+        char** strings = environ;
+#endif
+        for( ; strings && *strings; strings++ )
+            m_strings.emplace_back( *strings );
+#endif
+    }
+
+#ifdef __WXMSW__
+    std::vector<wchar_t> m_block; ///< "A=1\0B=2\0\0", as CreateProcessW() takes it
+#else
+    std::vector<std::string> m_strings;
+#endif
+};
+
+} // namespace
+
+// At static initialisation, before main() can change any of it
+static const ENVIRONMENT s_environment;
+
+
+// ------------------------------------------------------------------------------------------------- files
+
+static void sleepMs( int aMs )
+{
+    std::this_thread::sleep_for( std::chrono::milliseconds( aMs ) );
 }
 
 
-static nlohmann::json readState()
+static std::filesystem::path fsPath( const wxString& aPath )
 {
-    try
+#ifdef __WXMSW__
+    return std::filesystem::path( aPath.ToStdWstring() );
+#else
+    return std::filesystem::path( std::string( aPath.fn_str() ) );
+#endif
+}
+
+
+static std::string utf8( const wxString& aText )
+{
+    return std::string( aText.utf8_str() );
+}
+
+
+static wxString inDir( const wxString& aName )
+{
+    return wxFileName( DESKTOP_UPDATE::Dir(), aName ).GetFullPath();
+}
+
+
+/// A file of a version's own folder.
+static wxString inVersion( const wxString& aVersion, const wxString& aName )
+{
+    return wxFileName( inDir( aVersion ), aName ).GetFullPath();
+}
+
+
+// These and the ones below are std::filesystem's rather than wx's, because wx shows a message for every failure, and
+// these are files the person knows nothing of.
+static bool pathExists( const wxString& aPath )
+{
+    std::error_code ec;
+    return !aPath.IsEmpty() && std::filesystem::exists( fsPath( aPath ), ec );
+}
+
+
+static uint64_t fileSize( const wxString& aPath )
+{
+    std::error_code ec;
+    uint64_t        size = std::filesystem::file_size( fsPath( aPath ), ec );
+    return ec ? 0 : size;
+}
+
+
+static bool removeFile( const wxString& aPath )
+{
+    std::error_code ec;
+    return std::filesystem::remove( fsPath( aPath ), ec );
+}
+
+
+static void removeTree( const wxString& aPath )
+{
+    std::error_code ec;
+    std::filesystem::remove_all( fsPath( aPath ), ec );
+}
+
+
+static bool makeDir( const wxString& aPath )
+{
+    std::error_code ec;
+    std::filesystem::create_directories( fsPath( aPath ), ec );
+    return std::filesystem::is_directory( fsPath( aPath ), ec );
+}
+
+
+/// Puts aFrom in the place of aTo, which may exist.
+static bool replaceFile( const wxString& aFrom, const wxString& aTo )
+{
+    std::error_code ec;
+
+    // On Windows a virus scanner or the search index may have either of them open for a moment.
+    for( int i = 0; i < 10; i++ )
     {
-        std::ifstream in( statePath().fn_str() );
+        std::filesystem::rename( fsPath( aFrom ), fsPath( aTo ), ec );
 
-        if( in.good() )
+        if( !ec )
+            return true;
+
+        sleepMs( 50 );
+    }
+
+    return false;
+}
+
+
+static bool readFile( const wxString& aPath, std::string& aText )
+{
+    std::ifstream in( fsPath( aPath ), std::ios::binary );
+
+    if( !in )
+        return false;
+
+    std::stringstream text;
+    text << in.rdbuf();
+    aText = text.str();
+    return true;
+}
+
+
+/// Writes a small file so that whoever reads it finds the old text or the new one, never half of it.
+static bool writeFile( const wxString& aPath, const std::string& aText )
+{
+    wxString tmp = aPath + wxString::Format( wxS( ".%lu.tmp" ), wxGetProcessId() );
+
+    {
+        std::ofstream out( fsPath( tmp ), std::ios::binary | std::ios::trunc );
+        out << aText;
+        out.close();
+
+        if( !out )
         {
-            nlohmann::json j = nlohmann::json::parse( in );
-
-            if( j.is_object() )
-                return j;
+            removeFile( tmp );
+            return false;
         }
     }
-    catch( ... )
+
+    if( replaceFile( tmp, aPath ) )
+        return true;
+
+    removeFile( tmp );
+    return false;
+}
+
+
+/// The object in a JSON file, or an empty one when there is none that can be read.
+static nlohmann::json readJson( const wxString& aPath )
+{
+    std::string text;
+
+    if( readFile( aPath, text ) )
     {
+        nlohmann::json json = nlohmann::json::parse( text, nullptr, false );
+
+        if( json.is_object() )
+            return json;
     }
 
     return nlohmann::json::object();
 }
 
 
-static void writeState( const nlohmann::json& aState )
+// nlohmann's value() throws when what is there has another type
+static std::string bytesOf( const nlohmann::json& aJson, const char* aKey )
 {
-    if( !wxFileName::DirExists( DESKTOP_UPDATE::Dir() ) )
-        wxFileName::Mkdir( DESKTOP_UPDATE::Dir(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+    auto it = aJson.find( aKey );
+    return it != aJson.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
 
-    wxString tmp = statePath() + wxS( ".tmp" );
 
+static wxString textOf( const nlohmann::json& aJson, const char* aKey )
+{
+    return wxString::FromUTF8( bytesOf( aJson, aKey ) );
+}
+
+
+static int64_t numberOf( const nlohmann::json& aJson, const char* aKey )
+{
+    auto it = aJson.find( aKey );
+    return it != aJson.end() && it->is_number_integer() ? it->get<int64_t>() : 0;
+}
+
+
+static bool flagOf( const nlohmann::json& aJson, const char* aKey )
+{
+    auto it = aJson.find( aKey );
+    return it != aJson.end() && it->is_boolean() && it->get<bool>();
+}
+
+
+/// Whether another process holds a lock now.
+static bool isHeld( const wxString& aLockName )
+{
+    FILE_LOCK lock;
+    bool      held = false;
+
+    lock.OpenForInspect( inDir( aLockName ), held );
+    return held;
+}
+
+
+/// Whether two paths are the same place: links and, on Windows, capitals may differ.
+static bool samePath( const wxString& aFirst, const wxString& aSecond )
+{
+    if( aFirst.IsEmpty() || aSecond.IsEmpty() )
+        return false;
+
+    std::error_code ec;
+    return aFirst == aSecond || std::filesystem::equivalent( fsPath( aFirst ), fsPath( aSecond ), ec );
+}
+
+
+// ------------------------------------------------------------------------------------------------- state
+
+namespace
+{
+
+/**
+ * state.json: { version, target, ready, by_hand, attempts, interrupted, started, last_error }, and when they apply
+ * trouble { version, count, why } and answer { outcome, message }.
+ *
+ * Its lock is held as long as this object lives, so that two Junctions, or the check's thread and the quit, do not lose
+ * each other's changes.  That has to be moments: the quit waits for it.
+ */
+class STATE
+{
+public:
+    STATE()
     {
-        std::ofstream out( tmp.fn_str(), std::ios::trunc );
-        out << aState.dump( 2 );
+        makeDir( DESKTOP_UPDATE::Dir() );
+
+        // Whoever has it is about to let go.  When not (a stopped process), going on is better than doing nothing.
+        for( int i = 0; i < 20; i++ )
+        {
+            bool created = false;
+
+            if( m_lock.Acquire( inDir( STATE_LOCK ), created ) != FILE_LOCK::STATE::BUSY )
+                break;
+
+            sleepMs( POLL_MS );
+        }
+
+        json = readJson( inDir( STATE_JSON ) );
     }
 
-    wxRenameFile( tmp, statePath(), true );
+    bool Write() const
+    {
+        return writeFile( inDir( STATE_JSON ),
+                          json.dump( 2, ' ', false, nlohmann::json::error_handler_t::replace ) + "\n" );
+    }
+
+    nlohmann::json json;
+
+private:
+    FILE_LOCK m_lock;
+};
+
+} // namespace
+
+
+/// Whether a version can name a folder in Dir(): it comes from the server.
+static bool isVersionName( const wxString& aName )
+{
+    if( aName.IsEmpty() || aName.length() > 40 || !wxIsdigit( aName[0] ) || aName.Last() == '.' )
+        return false;
+
+    return aName.find_first_not_of( wxS( "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.+-_" ) )
+           == wxString::npos;
 }
 
 
-static wxString str( const nlohmann::json& aJson, const char* aKey )
+static bool isNewer( const wxString& aVersion )
 {
-    return wxString::FromUTF8( aJson.value( aKey, std::string() ) );
+    return UPDATE_MANAGER::IsNewerVersion( aVersion, DESKTOP_UPDATE::CurrentVersion() );
 }
 
 
-/// Removes everything in Dir() except what aKeep names.
-static void clearDir( const std::vector<wxString>& aKeep = {} )
+static bool gaveUp( const nlohmann::json& aState )
 {
-    wxDir dir( DESKTOP_UPDATE::Dir() );
+    return numberOf( aState, "attempts" ) >= MAX_FAILED || numberOf( aState, "interrupted" ) >= MAX_INTERRUPTED;
+}
 
-    if( !dir.IsOpened() )
-        return;
 
+/// Removes a version's folder and its unpacked copy, which is elsewhere when the cache is not on Junction's disk.
+static void removeVersion( const wxString& aVersion, const wxString& aKeepCopy = wxEmptyString )
+{
+    wxString copy = textOf( readJson( inVersion( aVersion, wxS( "prepared.json" ) ) ), "new" );
+    bool     hidden = false;
+
+    for( const std::filesystem::path& part : fsPath( copy ) )
+        hidden = part != ".." && ( hidden || part == ".junction-update" );
+
+    if( hidden && copy != aKeepCopy )
+    {
+        removeTree( copy );
+
+        // ... and the hidden folder, when nothing is left in it: remove() does not take a folder that is not empty
+        std::error_code ec;
+
+        for( std::filesystem::path path = fsPath( copy ); path.filename() != ".junction-update"; )
+        {
+            path = path.parent_path();
+
+            if( !std::filesystem::remove( path, ec ) )
+                break;
+        }
+    }
+
+    removeTree( inDir( aVersion ) );
+}
+
+
+/// The names in Dir() that are versions' folders.
+static std::vector<wxString> versionFolders()
+{
     std::vector<wxString> names;
-    wxString              name;
+    std::error_code       ec;
 
-    for( bool more = dir.GetFirst( &name ); more; more = dir.GetNext( &name ) )
-        names.push_back( name );
-
-    dir.Close();
-
-    for( const wxString& n : names )
+    for( std::filesystem::directory_iterator it( fsPath( DESKTOP_UPDATE::Dir() ), ec ), end; !ec && it != end;
+         it.increment( ec ) )
     {
-        if( std::find( aKeep.begin(), aKeep.end(), n ) != aKeep.end() )
-            continue;
+        wxString        name( it->path().filename().c_str() );
+        std::error_code unknown;
 
-        wxFileName fn( DESKTOP_UPDATE::Dir(), n );
-
-        if( wxFileName::DirExists( fn.GetFullPath() ) )
-            wxFileName::Rmdir( fn.GetFullPath(), wxPATH_RMDIR_RECURSIVE );
-        else
-            wxRemoveFile( fn.GetFullPath() );
+        if( isVersionName( name ) && it->is_directory( unknown ) )
+            names.push_back( name );
     }
+
+    return names;
 }
 
 
@@ -159,6 +500,17 @@ wxString DESKTOP_UPDATE::Platform()
 }
 
 
+/// As the server names it.  A release is for one of them, so this program has to be of the same kind.
+static const char* architecture()
+{
+#if defined( __aarch64__ ) || defined( _M_ARM64 )
+    return "arm64";
+#else
+    return "x86_64";
+#endif
+}
+
+
 wxString DESKTOP_UPDATE::CurrentVersion()
 {
     wxString v;
@@ -167,6 +519,32 @@ wxString DESKTOP_UPDATE::CurrentVersion()
         return v;
 
     return KICAD_COLLAB_PRODUCT_VERSION;
+}
+
+
+wxString DESKTOP_UPDATE::ServerUrl( const wxString& aPath )
+{
+    wxString server;
+
+    if( !wxGetEnv( wxS( "JX_UPDATE_SERVER" ), &server ) || server.IsEmpty() )
+        server = KICAD_COLLAB_PRODUCT_SITE;
+
+    if( server.EndsWith( wxS( "/" ) ) )
+        server.RemoveLast();
+
+    KICAD_CURL_EASY curl;
+
+    return server + aPath + wxS( "?platform=" ) + Platform() + wxS( "&arch=" ) + architecture() + wxS( "&from=" )
+           + wxString::FromUTF8( curl.Escape( utf8( CurrentVersion() ) ) );
+}
+
+
+wxString DESKTOP_UPDATE::ServerError( const std::string& aAnswer )
+{
+    wxString text = textOf( nlohmann::json::parse( aAnswer, nullptr, false ), "error" );
+
+    text.Replace( wxS( "\n" ), wxS( " " ) );
+    return text.Left( 200 );
 }
 
 
@@ -180,7 +558,7 @@ wxString DESKTOP_UPDATE::Dir()
 
 /// What the install replaces: the app bundle (macOS), the folder holding usr/ (Linux), the installed junction.exe
 /// (Windows).  Empty when this copy is not one an update can replace.
-static wxString installTarget( wxString* aWhy )
+static wxString installTarget( wxString* aWhy = nullptr )
 {
     wxString exe = wxStandardPaths::Get().GetExecutablePath();
 
@@ -200,27 +578,41 @@ static wxString installTarget( wxString* aWhy )
 
     wxString app = exe.Left( at + 4 );
 
-    if( !app.EndsWith( wxS( "/Junction.app" ) ) )
-        return why( _( "This is a development build, not an installed Junction.app." ) );
+    // People may give the app another name.  A build from the source tree has KiCad's identifier: it is no release.
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    CFStringRef id = bundle ? CFBundleGetIdentifier( bundle ) : nullptr;
 
-    if( app.StartsWith( wxS( "/Volumes/" ) ) || app.Contains( wxS( "/AppTranslocation/" ) ) )
-        return why( _( "Junction is running from its disk image.  Move it to Applications first." ) );
+    if( !id || CFStringCompare( id, CFSTR( "dev.notaroomba.junction" ), 0 ) != kCFCompareEqualTo )
+        return why( _( "This is a development build, not an installed Junction." ) );
+
+    // macOS runs an app that was downloaded and never moved from a read-only copy at a random place
+    if( app.Contains( wxS( "/AppTranslocation/" ) ) )
+        return why( _( "Junction has to be moved to the Applications folder first." ) );
+
+    struct statfs volume = {};
+
+    if( statfs( app.fn_str(), &volume ) == 0 && ( volume.f_flags & MNT_RDONLY ) )
+        return why( _( "Junction is running from its disk image.  Move it to the Applications folder first." ) );
 
     wxString parent = wxFileName( app ).GetPath();
 
     if( access( parent.fn_str(), W_OK ) != 0 || access( app.fn_str(), W_OK ) != 0 )
-        return why( wxString::Format( _( "%s cannot be changed by this account." ), app ) );
+        return why( wxString::Format( _( "This account is not allowed to change %s." ), app ) );
 
     return app;
 #elif defined( __WXMSW__ )
     // <install folder>\bin\junction.exe, with the installer's uninstall.exe in <install folder>
     wxFileName fn( exe );
     wxFileName installDir( fn.GetPath(), wxEmptyString );
-    installDir.RemoveLastDir();
 
     bool installed = fn.GetName().IsSameAs( wxS( "junction" ), false ) && fn.GetDirCount() > 0
-                     && fn.GetDirs().Last().IsSameAs( wxS( "bin" ), false )
-                     && wxFileName::FileExists( wxFileName( installDir.GetPath(), wxS( "uninstall.exe" ) ).GetFullPath() );
+                     && fn.GetDirs().Last().IsSameAs( wxS( "bin" ), false );
+
+    if( installed )
+    {
+        installDir.RemoveLastDir();
+        installed = wxFileName::FileExists( wxFileName( installDir.GetPath(), wxS( "uninstall.exe" ) ).GetFullPath() );
+    }
 
     if( !installed )
         return why( _( "This copy of Junction was not installed with the Junction installer." ) );
@@ -228,7 +620,7 @@ static wxString installTarget( wxString* aWhy )
     return exe;
 #else
     // <root>/usr/bin/Junction from the release tarball, which also has <root>/usr/lib/kicad-collab
-    wxFileName fn( exe );
+    wxFileName           fn( exe );
     const wxArrayString& dirs = fn.GetDirs();
 
     if( dirs.size() < 2 || dirs[dirs.size() - 1] != wxS( "bin" ) || dirs[dirs.size() - 2] != wxS( "usr" ) )
@@ -246,7 +638,7 @@ static wxString installTarget( wxString* aWhy )
         return why( _( "Junction is installed in the system's own folders." ) );
 
     if( access( root.GetPath().fn_str(), W_OK ) != 0 || access( usr.GetPath().fn_str(), W_OK ) != 0 )
-        return why( wxString::Format( _( "%s cannot be changed by this account." ), root.GetPath() ) );
+        return why( wxString::Format( _( "This account is not allowed to change %s." ), root.GetPath() ) );
 
     return root.GetPath();
 #endif
@@ -267,255 +659,93 @@ bool DESKTOP_UPDATE::CanInstallHere( wxString* aWhy )
 }
 
 
-// ------------------------------------------------------------------------------------------------- download
-
-/// GET aUrl into aOut.  Stops past aLimit bytes.  Returns the HTTP status, 0 when the transfer failed.
-static int fetch( const std::string& aUrl, std::ostream* aOut, PROGRESS_REPORTER* aReporter, uint64_t aLimit,
-                  const char* aAccept, std::string* aError )
+/// Whether the release in the state is this copy of Junction's to install.  Two copies (the installed one and one in
+/// Downloads, or a build) have the same Dir(): each leaves the other's release alone, unless that copy is gone.
+static bool isOurs( const nlohmann::json& aState )
 {
-    bool tooBig = false;
-
-    TRANSFER_CALLBACK callback = [&]( size_t dltotal, size_t dlnow, size_t, size_t )
-    {
-        if( ( dltotal > aLimit || dlnow > aLimit ) )
-        {
-            tooBig = true;
-            return true;
-        }
-
-        if( aReporter )
-        {
-            if( dltotal > 1000 )
-            {
-                aReporter->SetCurrentProgress( dlnow / (double) dltotal );
-                aReporter->Report( wxString::Format( _( "Downloading %lld/%lld MB" ), (long long) ( dlnow >> 20 ),
-                                                     (long long) ( dltotal >> 20 ) ) );
-            }
-
-            return !aReporter->KeepRefreshing();
-        }
-
-        return false;
-    };
-
-    KICAD_CURL_EASY curl;
-    curl.SetHeader( "Accept", aAccept );
-    curl.SetOutputStream( aOut );
-    curl.SetURL( aUrl );
-    curl.SetFollowRedirects( true );
-    curl.SetTransferCallback( callback, 250000L );
-    curl.SetConnectTimeout( 30L );
-    curl.SetStallTimeout( 1024L, 60L );   // a big file may take long, but not stall
-
-    int code = curl.Perform();
-
-    if( code != CURLE_OK )
-    {
-        if( aError )
-            *aError = tooBig ? "too large" : curl.GetErrorText( code );
-
-        return 0;
-    }
-
-    return curl.GetResponseStatusCode();
+    wxString target = textOf( aState, "target" );
+    return target.IsEmpty() || samePath( target, installTarget() ) || !pathExists( target );
 }
 
 
-bool DESKTOP_UPDATE::Stage( const wxString& aVersion, PROGRESS_REPORTER* aReporter, wxString* aError )
+/// Whether a version is all there and ready for aTarget: prepare-update writes prepared.json at its very end.
+static bool isPrepared( const wxString& aVersion, const wxString& aTarget )
 {
-    std::lock_guard<std::mutex> lock( s_mutex );
+    nlohmann::json prepared = readJson( inVersion( aVersion, wxS( "prepared.json" ) ) );
 
-    auto fail = [&]( const wxString& aWhy )
-    {
-        if( aError )
-            *aError = aWhy;
-
-        wxLogTrace( traceUpdate, wxS( "update not staged: %s" ), aWhy );
+    if( textOf( prepared, "version" ) != aVersion || !samePath( textOf( prepared, "target" ), aTarget ) )
         return false;
-    };
 
-    wxString why;
+    // The unpacked copy, or on Windows the installer itself
+    wxString what = textOf( prepared, "new" );
 
-    if( !CanInstallHere( &why ) )
-        return fail( why );
-
-    nlohmann::json state = readState();
-
-    if( str( state, "version" ) == aVersion && state.value( "attempts", 0 ) >= MAX_ATTEMPTS )
-        return fail( wxString::Format( wxS( "installing %s failed %d times" ), aVersion, MAX_ATTEMPTS ) );
-
-    if( str( state, "version" ) == aVersion && state.value( "ready", false )
-        && wxFileName::FileExists( wxFileName( Dir(), str( state, "file" ) ).GetFullPath() ) )
+    if( what.IsEmpty() )
     {
-        return true;
+        wxString file = textOf( readJson( inVersion( aVersion, wxS( "update.json" ) ) ), "file" );
+        what = file.IsEmpty() ? file : inVersion( aVersion, file );
     }
 
-    // ---- what the server offers
-    std::string query = "?platform=" + std::string( Platform().ToUTF8() );
-    std::string url = UPDATE_ENDPOINT + query;
-    wxString    base;
+    return pathExists( what );
+}
 
-    if( wxGetEnv( wxS( "JX_UPDATE_SERVER" ), &base ) && !base.IsEmpty() )
-        url = std::string( base.ToUTF8() ) + "/api/desktop/update" + query;
 
-    std::stringstream body;
-    std::string       err;
-    int               status = fetch( url, &body, nullptr, 64 << 10, "application/json", &err );
+/// Whether the release in the state can be installed now, in the place of this copy of Junction.
+static bool isReady( const nlohmann::json& aState )
+{
+    const wxString version = textOf( aState, "version" );
+    const wxString target = installTarget();
 
-    if( status != 200 )
-        return fail( wxString::Format( wxS( "no update offered (%d %s)" ), status, err ) );
-
-    std::string    manifestText, signature;
-    nlohmann::json manifest;
-
-    try
-    {
-        nlohmann::json offer = nlohmann::json::parse( body.str() );
-        manifestText = offer.value( "manifest", std::string() );
-        signature = offer.value( "signature", std::string() );
-        manifest = nlohmann::json::parse( manifestText );
-    }
-    catch( ... )
-    {
-        return fail( wxS( "the update offer is not JSON" ) );
-    }
-
-    wxString version = str( manifest, "version" );
-    wxString file = str( manifest, "file" );
-    std::string fileUrl = manifest.value( "url", std::string() );
-    uint64_t size = manifest.value( "size", (uint64_t) 0 );
-
-    // The offer is the newest release; the check asked about the same one moments ago.
-    if( version != aVersion )
-        return fail( wxString::Format( wxS( "the server offers %s, not %s" ), version, aVersion ) );
-
-    if( !UPDATE_MANAGER::IsNewerVersion( version, CurrentVersion() ) )
-        return fail( wxS( "the offered version is not newer" ) );
-
-    if( str( manifest, "platform" ) != Platform() )
-        return fail( wxS( "the offer is for another platform" ) );
-
-    if( file.IsEmpty() || file.find_first_of( wxS( "/\\:" ) ) != wxString::npos || file.StartsWith( wxS( "." ) )
-        || file == wxS( "state.json" ) || file.StartsWith( wxS( "update." ) ) )
-        return fail( wxS( "the offer names an unexpected file" ) );
-
-    if( fileUrl.rfind( "https://", 0 ) != 0 && base.IsEmpty() )
-        return fail( wxS( "the offered file is not on https" ) );
-
-    if( size == 0 || size > MAX_RELEASE_SIZE )
-        return fail( wxS( "the offered file has an unexpected size" ) );
-
-    // ---- download into a clean folder
-    clearDir();
-
-    if( !wxFileName::DirExists( Dir() ) && !wxFileName::Mkdir( Dir(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) )
-        return fail( wxS( "could not make " ) + Dir() );
-
-    auto writeText = [&]( const wxString& aName, const std::string& aText )
-    {
-        std::ofstream f( wxFileName( Dir(), aName ).GetFullPath().fn_str(), std::ios::binary | std::ios::trunc );
-        f << aText;
-        return f.good();
-    };
-
-    if( !writeText( wxS( "update.json" ), manifestText ) || !writeText( wxS( "update.sig" ), signature + "\n" ) )
-        return fail( wxS( "could not write the update manifest" ) );
-
-    wxString target = wxFileName( Dir(), file ).GetFullPath();
-
-    {
-        std::ofstream out( target.fn_str(), std::ios::binary | std::ios::trunc );
-        status = fetch( fileUrl, &out, aReporter, size, "application/octet-stream", &err );
-        out.close();
-    }
-
-    if( status != 200 )
-    {
-        clearDir();
-        return fail( wxString::Format( wxS( "download of %s failed (%d %s)" ), file, status, err ) );
-    }
-
-    // ---- the check: signature, size and SHA-256, by the host (tools/engine-host/src/update.rs)
-    if( aReporter )
-        aReporter->Report( _( "Checking the download" ) );
-
-    wxString log = wxFileName( Dir(), wxS( "verify.log" ) ).GetFullPath();
-    long     rc = ENGINE_BUNDLES::RunAndWait( { ENGINE_BUNDLES::HostExecutable(), wxS( "verify-update" ), Dir(),
-                                                wxS( "--platform" ), Platform() },
-                                              log );
-
-    if( rc != 0 )
-    {
-        wxString text;
-        std::ifstream in( log.fn_str() );
-        std::string   line;
-
-        if( std::getline( in, line ) )
-            text = wxString::FromUTF8( line );
-
-        wxRemoveFile( target );
-        return fail( wxString::Format( wxS( "the download did not pass the check (%ld): %s" ), rc, text ) );
-    }
-
-    nlohmann::json ready = { { "version", std::string( version.ToUTF8() ) },
-                             { "file", std::string( file.ToUTF8() ) },
-                             { "ready", true },
-                             { "attempts", str( state, "version" ) == version ? state.value( "attempts", 0 ) : 0 } };
-    writeState( ready );
-    wxLogTrace( traceUpdate, wxS( "Junction %s staged in %s" ), version, Dir() );
-    return true;
+    return flagOf( aState, "ready" ) && !flagOf( aState, "held" ) && !gaveUp( aState ) && samePath( textOf( aState, "target" ), target )
+           && isVersionName( version ) && isNewer( version ) && isPrepared( version, target );
 }
 
 
 std::optional<wxString> DESKTOP_UPDATE::StagedVersion()
 {
-    std::lock_guard<std::mutex> lock( s_mutex );
-    nlohmann::json              state = readState();
-    wxString                    version = str( state, "version" );
+    nlohmann::json state = readJson( inDir( STATE_JSON ) );
 
-    if( !state.value( "ready", false ) || state.value( "attempts", 0 ) >= MAX_ATTEMPTS
-        || !UPDATE_MANAGER::IsNewerVersion( version, CurrentVersion() )
-        || !wxFileName::FileExists( wxFileName( Dir(), str( state, "file" ) ).GetFullPath() ) )
-    {
+    if( !isReady( state ) )
         return std::nullopt;
-    }
 
-    return version;
+    return textOf( state, "version" );
 }
 
 
-void DESKTOP_UPDATE::Tidy()
+bool DESKTOP_UPDATE::StagedByHand()
 {
-    std::lock_guard<std::mutex> lock( s_mutex );
-    nlohmann::json              state = readState();
-    wxString                    version = str( state, "version" );
+    nlohmann::json state = readJson( inDir( STATE_JSON ) );
 
-    if( version.IsEmpty() )
-        return;
+    return isReady( state ) && flagOf( state, "by_hand" );
+}
 
-    wxString result;
+
+void DESKTOP_UPDATE::Offered( const wxString& aVersion, bool aAutomatic )
+{
+    try
     {
-        std::ifstream in( wxFileName( Dir(), wxS( "result.txt" ) ).GetFullPath().fn_str() );
-        std::string   line;
+        if( !pathExists( inDir( STATE_JSON ) ) )
+            return;
 
-        if( std::getline( in, line ) )
-            result = wxString::FromUTF8( line ).Trim();
+        STATE          state;
+        const wxString staged = textOf( state.json, "version" );
+        const bool     before = flagOf( state.json, "held" );
+        bool           held = before;
+
+        if( staged == aVersion )
+            held = !aAutomatic;
+        else if( UPDATE_MANAGER::IsNewerVersion( staged, aVersion ) )
+            held = true;
+
+        if( held == before )
+            return;
+
+        wxLogTrace( traceUpdate, wxS( "Junction %s is %s" ), staged, held ? wxS( "held back" ) : wxS( "free again" ) );
+        state.json["held"] = held;
+        state.Write();
     }
-
-    if( !UPDATE_MANAGER::IsNewerVersion( version, CurrentVersion() ) )
+    catch( const std::exception& e )
     {
-        // installed (or overtaken): nothing staged is needed any more
-        wxLogTrace( traceUpdate, wxS( "update to %s done (%s); clearing %s" ), version, result, Dir() );
-        clearDir();
-        return;
-    }
-
-    if( !result.IsEmpty() && result != wxS( "ok" ) )
-    {
-        state["last_error"] = std::string( result.ToUTF8() );
-        writeState( state );
-        wxRemoveFile( wxFileName( Dir(), wxS( "result.txt" ) ).GetFullPath() );
-        wxLogTrace( traceUpdate, wxS( "the install of %s failed: %s" ), version, result );
+        wxLogTrace( traceUpdate, wxS( "what the server offers: %s" ), wxString::FromUTF8( e.what() ) );
     }
 }
 
@@ -526,227 +756,1767 @@ void DESKTOP_UPDATE::SetRelaunch( bool aRelaunch )
 }
 
 
-// ------------------------------------------------------------------------------------------------- install
+// ------------------------------------------------------------------------------------------------- the helper
 
-static const char* MAC_SCRIPT = R"SH(#!/bin/sh
-# Junction's update: waits for Junction to quit, then puts the app from the disk image in its place.
-pid="$1"; dmg="$2"; app="$3"; relaunch="$4"; result="$5"
-mnt=""; new="$app.update-new"; old="$app.update-old"
-fail() {
-  echo "$1" > "$result"
-  [ -n "$mnt" ] && { hdiutil detach "$mnt" -quiet -force; rmdir "$mnt" 2>/dev/null; }
-  rm -rf "$new"
-  [ "$relaunch" = 1 ] && [ -d "$app" ] && open "$app"
-  exit 1
-}
-i=0
-while kill -0 "$pid" 2>/dev/null; do
-  sleep 0.5; i=$((i + 1)); [ $i -gt 1200 ] && fail "Junction did not quit"
-done
-mnt=$(mktemp -d "${TMPDIR:-/tmp}/junction-update.XXXXXX") || fail "no temporary folder"
-hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" >/dev/null || { rmdir "$mnt"; mnt=""; fail "could not open the disk image"; }
-src=$(ls -d "$mnt"/*.app 2>/dev/null | head -n 1)
-[ -n "$src" ] && [ -d "$src" ] || fail "the disk image has no app"
-rm -rf "$new" "$old"
-ditto "$src" "$new" || fail "could not copy the new app"
-hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -quiet -force; rmdir "$mnt" 2>/dev/null; mnt=""
-xattr -dr com.apple.quarantine "$new" 2>/dev/null
-codesign --verify --deep --strict "$new" 2>/dev/null || fail "the new app's code signature does not check"
-mv "$app" "$old" || fail "could not move the old app aside"
-mv "$new" "$app" || { mv "$old" "$app"; fail "could not put the new app in place"; }
-rm -rf "$old"
-touch "$app"
-echo ok > "$result"
-[ "$relaunch" = 1 ] && open "$app"
-exit 0
-)SH";
-
-
-static const char* LINUX_SCRIPT = R"SH(#!/bin/sh
-# Junction's update: waits for Junction to quit, then puts the tarball's usr folder in place of the running one.
-pid="$1"; tgz="$2"; root="$3"; relaunch="$4"; result="$5"
-tmp="$root/.junction-update"
-fail() {
-  echo "$1" > "$result"
-  rm -rf "$tmp"
-  [ "$relaunch" = 1 ] && [ -x "$root/usr/bin/junction" ] && { nohup "$root/usr/bin/junction" >/dev/null 2>&1 </dev/null & }
-  exit 1
-}
-i=0
-while kill -0 "$pid" 2>/dev/null; do
-  sleep 0.5; i=$((i + 1)); [ $i -gt 1200 ] && fail "Junction did not quit"
-done
-rm -rf "$tmp" "$root/usr.update-old"
-mkdir -p "$tmp" || fail "could not make $tmp"
-tar -xzf "$tgz" -C "$tmp" || fail "could not unpack the release"
-[ -x "$tmp/usr/bin/junction" ] || fail "the release has no usr/bin/junction"
-mv "$root/usr" "$root/usr.update-old" || fail "could not move the old version aside"
-mv "$tmp/usr" "$root/usr" || { mv "$root/usr.update-old" "$root/usr"; fail "could not put the new version in place"; }
-rm -rf "$root/usr.update-old" "$tmp"
-echo ok > "$result"
-[ "$relaunch" = 1 ] && { nohup "$root/usr/bin/junction" >/dev/null 2>&1 </dev/null & }
-exit 0
-)SH";
-
-
-static const char* WINDOWS_SCRIPT = R"PS(# Junction's update: waits for Junction to quit, then runs the new installer silently into the same folder.
-param([int]$WaitPid, [string]$Installer, [string]$Exe, [int]$Relaunch, [string]$Result)
-try { Wait-Process -Id $WaitPid -Timeout 600 -ErrorAction Stop } catch {}
-$code = -1
-try {
-  $p = Start-Process -FilePath $Installer -ArgumentList '/S' -Verb RunAs -Wait -PassThru
-  $code = $p.ExitCode
-} catch {
-  Set-Content -Path $Result -Value "the installer did not run: $($_.Exception.Message)"
-  if ($Relaunch -eq 1) { Start-Process -FilePath $Exe }
-  exit 1
-}
-if ($code -eq 0) { Set-Content -Path $Result -Value 'ok' } else { Set-Content -Path $Result -Value "the installer stopped with $code" }
-if ($Relaunch -eq 1) { Start-Process -FilePath $Exe }
-)PS";
-
-
-/// Starts aArgv without waiting, in its own process group, with its output in aLog; it outlives this process.
-static bool spawnDetached( const std::vector<wxString>& aArgv, const wxString& aLog )
+namespace
 {
-#ifdef _WIN32
-    wxString cmd;
 
-    for( const wxString& a : aArgv )
-        cmd << ( cmd.IsEmpty() ? wxS( "" ) : wxS( " " ) ) << wxS( "\"" ) << a << wxS( "\"" );
+/**
+ * A run of junction-engine-host.  It is a program of its own: it goes on when this object goes and when Junction quits,
+ * and holds nothing of Junction's open (its files, its sockets), so that the next Junction finds them free.
+ */
+class HELPER
+{
+public:
+    HELPER() = default;
+    ~HELPER();
 
-    SECURITY_ATTRIBUTES sa = { sizeof( sa ), nullptr, TRUE };
-    HANDLE log = CreateFileW( aLog.wc_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr );
-    STARTUPINFOW si = {};
-    si.cb = sizeof( si );
+    HELPER( const HELPER& ) = delete;
+    HELPER& operator=( const HELPER& ) = delete;
 
-    if( log != INVALID_HANDLE_VALUE )
+    /// What it prints goes to aLog, a new file.  False when it could not be started.
+    bool Start( const std::vector<wxString>& aArgs, const wxString& aLog )
     {
-        si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdOutput = log;
-        si.hStdError = log;
+        return start( ENGINE_BUNDLES::HostExecutable(), aArgs, aLog, false );
     }
 
-    PROCESS_INFORMATION pi = {};
-    std::wstring        line = cmd.ToStdWstring();
-    BOOL ok = CreateProcessW( nullptr, line.data(), nullptr, nullptr, log != INVALID_HANDLE_VALUE,
-                              CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB, nullptr,
-                              nullptr, &si, &pi );
+    /// What it prints is for Read(); only its complaints go to the end of aLog.  aProgram: the host, or a copy of it.
+    bool StartTalking( const wxString& aProgram, const std::vector<wxString>& aArgs, const wxString& aLog )
+    {
+        return start( aProgram, aArgs, aLog, true );
+    }
 
-    if( !ok )   // a job that does not allow breaking away
-        ok = CreateProcessW( nullptr, line.data(), nullptr, nullptr, log != INVALID_HANDLE_VALUE,
-                             CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &si, &pi );
+    /// Adds what it has printed to aText, waiting up to aMs for more.  False once there will be no more.
+    bool Read( std::string& aText, int aMs );
 
-    if( log != INVALID_HANDLE_VALUE )
-        CloseHandle( log );
+    /// Whether it has ended, waiting up to aMs for that.
+    bool Ended( int aMs );
 
-    if( !ok )
+    long          ExitCode() const { return m_exitCode; }
+    unsigned long Pid() const { return m_pid; }
+
+    void Kill();
+
+private:
+    bool start( const wxString& aProgram, const std::vector<wxString>& aArgs, const wxString& aLog, bool aTalk );
+
+    unsigned long m_pid = 0;
+    long          m_exitCode = -1;
+
+#ifdef __WXMSW__
+    HANDLE m_process = nullptr;
+    HANDLE m_output = nullptr;
+#else
+    int  m_output = -1;
+    bool m_ended = false;
+#endif
+};
+
+
+#ifdef __WXMSW__
+
+/// One argument of a command line, so that the program finds the same text in its argv: a quote needs a backslash, and
+/// backslashes count double when a quote follows them.
+static std::wstring quoted( const wxString& aArg )
+{
+    std::wstring text = L"\"";
+    size_t       backslashes = 0;
+
+    for( wchar_t c : aArg.ToStdWstring() )
+    {
+        if( c == L'\\' )
+        {
+            backslashes++;
+            continue;
+        }
+
+        text.append( c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\' );
+        text += c;
+        backslashes = 0;
+    }
+
+    text.append( backslashes * 2, L'\\' );
+    return text + L"\"";
+}
+
+
+HELPER::~HELPER()
+{
+    if( m_process )
+        CloseHandle( m_process );
+
+    if( m_output )
+        CloseHandle( m_output );
+}
+
+
+bool HELPER::start( const wxString& aProgram, const std::vector<wxString>& aArgs, const wxString& aLog, bool aTalk )
+{
+    if( aProgram.IsEmpty() )
         return false;
 
-    CloseHandle( pi.hProcess );
-    CloseHandle( pi.hThread );
-    return true;
-#else
-    std::vector<std::string> args;
+    std::wstring line = quoted( aProgram );
 
-    for( const wxString& a : aArgv )
-        args.emplace_back( a.fn_str() );
+    for( const wxString& arg : aArgs )
+        line += L" " + quoted( arg );
+
+    // The helper opens these files itself as well, so they are shared.
+    const DWORD         share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    SECURITY_ATTRIBUTES inherit = { sizeof( inherit ), nullptr, TRUE };
+    HANDLE              input = CreateFileW( L"NUL", GENERIC_READ, share, &inherit, OPEN_EXISTING, 0, nullptr );
+    HANDLE              errors = CreateFileW( aLog.wc_str(),
+                                              aTalk ? FILE_APPEND_DATA | SYNCHRONIZE : GENERIC_WRITE, share, &inherit,
+                                              aTalk ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr );
+    HANDLE              output = nullptr;
+
+    if( errors == INVALID_HANDLE_VALUE )
+        errors = CreateFileW( L"NUL", GENERIC_WRITE, share, &inherit, OPEN_EXISTING, 0, nullptr );
+
+    bool ok = input != INVALID_HANDLE_VALUE && errors != INVALID_HANDLE_VALUE;
+
+    if( ok && aTalk )
+        ok = CreatePipe( &m_output, &output, &inherit, 0 ) && SetHandleInformation( m_output, HANDLE_FLAG_INHERIT, 0 );
+
+    // Only these are inherited, not everything of Junction's that happens to be inheritable.
+    std::vector<HANDLE> handles = { input, errors };
+
+    if( output )
+        handles.push_back( output );
+
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList( nullptr, 1, 0, &size );
+
+    std::vector<char>            buffer( size );
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>( buffer.data() );
+    bool                         listed = ok && InitializeProcThreadAttributeList( attributes, 1, 0, &size );
+
+    ok = listed
+         && UpdateProcThreadAttribute( attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(),
+                                       handles.size() * sizeof( HANDLE ), nullptr, nullptr );
+
+    if( ok )
+    {
+        STARTUPINFOEXW si = {};
+        si.StartupInfo.cb = sizeof( si );
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = input;
+        si.StartupInfo.hStdOutput = output ? output : errors;
+        si.StartupInfo.hStdError = errors;
+        si.lpAttributeList = attributes;
+
+        PROCESS_INFORMATION pi = {};
+        const std::wstring  program = aProgram.ToStdWstring();
+        const wxString      dir = DESKTOP_UPDATE::Dir();
+        const DWORD         flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT
+                                    | EXTENDED_STARTUPINFO_PRESENT;
+
+        // Whoever started Junction may have put it in a job whose programs all end with it: out of that one.  A job
+        // that does not allow it makes the call fail.
+        for( DWORD breakaway : { (DWORD) CREATE_BREAKAWAY_FROM_JOB, (DWORD) 0 } )
+        {
+            // Its folder is not Junction's current one: that may be in the installation, and a folder that is some
+            // program's current one cannot be moved.
+            std::wstring command = line;
+            ok = CreateProcessW( program.c_str(), command.data(), nullptr, nullptr, TRUE, flags | breakaway,
+                                 const_cast<wchar_t*>( s_environment.m_block.data() ),
+                                 pathExists( dir ) ? dir.wc_str() : nullptr, &si.StartupInfo, &pi );
+
+            if( ok )
+                break;
+        }
+
+        if( ok )
+        {
+            CloseHandle( pi.hThread );
+            m_process = pi.hProcess;
+            m_pid = pi.dwProcessId;
+        }
+    }
+
+    if( listed )
+        DeleteProcThreadAttributeList( attributes );
+
+    for( HANDLE handle : { input, errors, output } )
+    {
+        if( handle && handle != INVALID_HANDLE_VALUE )
+            CloseHandle( handle );
+    }
+
+    return ok;
+}
+
+
+bool HELPER::Read( std::string& aText, int aMs )
+{
+    // Anonymous pipes cannot be waited for, only asked.
+    for( int waited = 0;; waited += 20 )
+    {
+        DWORD available = 0;
+
+        if( !m_output || !PeekNamedPipe( m_output, nullptr, 0, nullptr, &available, nullptr ) )
+            return false;
+
+        if( available > 0 )
+        {
+            char  buffer[4096];
+            DWORD count = 0;
+
+            if( !ReadFile( m_output, buffer, std::min<DWORD>( available, sizeof( buffer ) ), &count, nullptr ) )
+                return false;
+
+            aText.append( buffer, count );
+            return true;
+        }
+
+        if( waited >= aMs )
+            return true;
+
+        Sleep( 20 );
+    }
+}
+
+
+bool HELPER::Ended( int aMs )
+{
+    if( !m_process || WaitForSingleObject( m_process, aMs ) != WAIT_OBJECT_0 )
+        return !m_process;
+
+    DWORD code = 0;
+
+    if( GetExitCodeProcess( m_process, &code ) )
+        m_exitCode = static_cast<long>( code );
+
+    return true;
+}
+
+
+void HELPER::Kill()
+{
+    if( m_process )
+        TerminateProcess( m_process, 1 );
+}
+
+#else
+
+HELPER::~HELPER()
+{
+    if( m_output >= 0 )
+        close( m_output );
+
+    Ended( 0 );
+}
+
+
+bool HELPER::start( const wxString& aProgram, const std::vector<wxString>& aArgs, const wxString& aLog, bool aTalk )
+{
+    if( aProgram.IsEmpty() )
+        return false;
+
+    std::vector<std::string> args = { std::string( aProgram.fn_str() ) };
+
+    for( const wxString& arg : aArgs )
+        args.emplace_back( arg.fn_str() );
 
     std::vector<char*> argv;
+    std::vector<char*> env;
 
-    for( std::string& a : args )
-        argv.push_back( a.data() );
+    for( std::string& arg : args )
+        argv.push_back( arg.data() );
+
+    for( const std::string& variable : s_environment.m_strings )
+        env.push_back( const_cast<char*>( variable.c_str() ) );
 
     argv.push_back( nullptr );
+    env.push_back( nullptr );
 
+    int output = -1;
+
+    if( aTalk )
+    {
+        int ends[2];
+
+#ifdef __linux__
+        if( pipe2( ends, O_CLOEXEC ) != 0 )
+#else
+        if( pipe( ends ) != 0 )
+#endif
+            return false;
+
+        // Above the three that every program has, which may be free when Junction was started without them; and not
+        // handed on to what other threads start meanwhile, or the end of this pipe would never come.
+        m_output = fcntl( ends[0], F_DUPFD_CLOEXEC, 3 );
+        output = fcntl( ends[1], F_DUPFD_CLOEXEC, 3 );
+        close( ends[0] );
+        close( ends[1] );
+    }
+
+    const std::string          log( aLog.fn_str() );
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init( &actions );
-    std::string logPath( aLog.fn_str() );
     posix_spawn_file_actions_addopen( &actions, 0, "/dev/null", O_RDONLY, 0 );
-    posix_spawn_file_actions_addopen( &actions, 1, logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644 );
-    posix_spawn_file_actions_adddup2( &actions, 1, 2 );
+    posix_spawn_file_actions_addopen( &actions, 2, log.c_str(), O_WRONLY | O_CREAT | O_APPEND | ( aTalk ? 0 : O_TRUNC ),
+                                      0644 );
+    posix_spawn_file_actions_adddup2( &actions, aTalk ? output : 2, 1 );
 
     posix_spawnattr_t attr;
     posix_spawnattr_init( &attr );
-    posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETPGROUP );
+    short flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+
+    // Signals as in a program that was just started, whatever this thread has blocked or Junction ignores
+    sigset_t none, usual;
+    sigemptyset( &none );
+    sigemptyset( &usual );
+
+    for( int s : { SIGCHLD, SIGHUP, SIGINT, SIGPIPE, SIGQUIT, SIGTERM } )
+        sigaddset( &usual, s );
+
+    posix_spawnattr_setsigmask( &attr, &none );
+    posix_spawnattr_setsigdefault( &attr, &usual );
+
+    // Away from Junction's terminal, so that closing that one or Ctrl+C in it does not stop an install half way
+#ifdef POSIX_SPAWN_SETSID
+    flags |= POSIX_SPAWN_SETSID;
+#else
+    flags |= POSIX_SPAWN_SETPGROUP;
     posix_spawnattr_setpgroup( &attr, 0 );
+#endif
+
+    // Nothing else of Junction's stays open in it
+#if defined( POSIX_SPAWN_CLOEXEC_DEFAULT )
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#elif defined( __GLIBC_PREREQ )
+#if __GLIBC_PREREQ( 2, 34 )
+    posix_spawn_file_actions_addclosefrom_np( &actions, 3 );
+#endif
+#endif
+
+#if defined( __GLIBC_PREREQ )
+#if __GLIBC_PREREQ( 2, 29 )
+    // Nor is its current folder one that the install replaces: Junction, which it opens at the end, starts in the same
+    std::string home( wxGetHomeDir().fn_str() );
+    posix_spawn_file_actions_addchdir_np( &actions, access( home.c_str(), X_OK ) == 0 ? home.c_str() : "/" );
+#endif
+#endif
+
+    posix_spawnattr_setflags( &attr, flags );
 
     pid_t pid = 0;
-    int   err = posix_spawn( &pid, argv[0], &actions, &attr, argv.data(), environ );
+    int   err = EBADF;
+
+    if( !aTalk || ( m_output >= 0 && output >= 0 ) )
+        err = posix_spawn( &pid, argv[0], &actions, &attr, argv.data(), env.data() );
+
     posix_spawn_file_actions_destroy( &actions );
     posix_spawnattr_destroy( &attr );
 
-    return err == 0;
+    if( output >= 0 )
+        close( output );
+
+    if( err != 0 )
+    {
+        wxLogTrace( traceUpdate, wxS( "%s did not start: %s" ), aProgram, wxString( strerror( err ) ) );
+        return false;
+    }
+
+    m_pid = pid;
+    return true;
+}
+
+
+bool HELPER::Read( std::string& aText, int aMs )
+{
+    struct pollfd wait = { m_output, POLLIN, 0 };
+
+    if( m_output < 0 )
+        return false;
+
+    int ready = poll( &wait, 1, aMs );
+
+    if( ready == 0 || ( ready < 0 && errno == EINTR ) )
+        return true;
+
+    char    buffer[4096];
+    ssize_t count = ready < 0 ? -1 : read( m_output, buffer, sizeof( buffer ) );
+
+    if( count > 0 )
+        aText.append( buffer, count );
+
+    return count > 0 || ( count < 0 && errno == EINTR );
+}
+
+
+bool HELPER::Ended( int aMs )
+{
+    for( int waited = 0; m_pid && !m_ended; waited += 20 )
+    {
+        int   status = 0;
+        pid_t pid = waitpid( static_cast<pid_t>( m_pid ), &status, WNOHANG );
+
+        if( pid > 0 )
+            m_exitCode = WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
+
+        if( pid > 0 || ( pid < 0 && errno != EINTR ) )
+            m_ended = true;
+        else if( waited >= aMs )
+            return false;
+        else
+            sleepMs( 20 );
+    }
+
+    return true;
+}
+
+
+void HELPER::Kill()
+{
+    if( m_pid && !m_ended )
+        kill( static_cast<pid_t>( m_pid ), SIGKILL );
+
+    Ended( 1000 );
+}
+
+#endif
+
+} // namespace
+
+
+std::vector<wxString> DESKTOP_UPDATE::OtherProgramsOpen()
+{
+    std::vector<wxString> names;
+    wxString              target = installTarget();
+
+    if( target.IsEmpty() )
+        return names;
+
+#ifdef __WXMSW__
+    const wxString nowhere = wxS( "NUL" );
+#else
+    const wxString nowhere = wxS( "/dev/null" );
+#endif
+
+    HELPER helper;
+
+    if( !helper.StartTalking( ENGINE_BUNDLES::HostExecutable(),
+                              { wxS( "update-busy" ), wxS( "--platform" ), Platform(), wxS( "--target" ), target,
+                                wxS( "--except-pid" ), wxString::Format( wxS( "%lu" ), wxGetProcessId() ) },
+                              nowhere ) )
+    {
+        return names;
+    }
+
+    // It takes a fraction of a second.  Without an answer nothing is lost: the install looks again by itself.
+    const auto  end = std::chrono::steady_clock::now() + std::chrono::seconds( 5 );
+    std::string said;
+
+    while( helper.Read( said, POLL_MS ) )
+    {
+        if( std::chrono::steady_clock::now() > end )
+        {
+            helper.Kill();
+            return names;
+        }
+    }
+
+    helper.Ended( 1000 );
+
+    std::istringstream lines( said );
+    std::string        line;
+
+    while( std::getline( lines, line ) )
+    {
+        wxString name = wxString::FromUTF8( line ).AfterFirst( '\t' ).Trim();
+
+        if( !name.IsEmpty() && std::find( names.begin(), names.end(), name ) == names.end() )
+            names.push_back( name );
+    }
+
+    return names;
+}
+
+
+// ------------------------------------------------------------------------------------------------- download
+
+/// Throws when the person cancelled or Junction is quitting.  Everything that waits calls it several times a second.
+static void checkCancelled( PROGRESS_REPORTER* aReporter )
+{
+    if( ( aReporter && !aReporter->KeepRefreshing() ) || KICAD_CURL::IsShuttingDown() )
+        throw NOT_STAGED{ _( "The update was cancelled." ) };
+}
+
+
+static void pauseFor( int aMs, PROGRESS_REPORTER* aReporter )
+{
+    for( int left = aMs; left > 0; left -= POLL_MS )
+    {
+        checkCancelled( aReporter );
+        sleepMs( std::min( left, POLL_MS ) );
+    }
+
+    checkCancelled( aReporter );
+}
+
+
+static void report( const wxString& aText, PROGRESS_REPORTER* aReporter )
+{
+    if( aReporter )
+        aReporter->Report( aText );
+}
+
+
+/**
+ * Runs the GET that is set up on aCurl.  Returns curl's result; aStatus is the HTTP status, 0 without an answer.
+ *
+ * Not with KICAD_CURL_EASY::Perform(): curl_easy_perform() asks whether to go on only about once a second while nothing
+ * arrives, and not at all while it looks up a name, and Junction has to be able to quit at any time.
+ */
+static CURLcode transfer( KICAD_CURL_EASY& aCurl, const std::vector<std::string>& aHeaders, long* aStatus,
+                          PROGRESS_REPORTER* aReporter, const std::function<void()>& aTick = nullptr )
+{
+    CURL*       easy = aCurl.GetCurl();
+    CURLM*      multi = curl_multi_init();
+    curl_slist* headers = nullptr;
+    CURLcode    result = CURLE_FAILED_INIT;
+
+    for( const std::string& header : aHeaders )
+        headers = curl_slist_append( headers, header.c_str() );
+
+    curl_easy_setopt( easy, CURLOPT_HTTPHEADER, headers );
+    curl_easy_setopt( easy, CURLOPT_FOLLOWLOCATION, 1L );
+    curl_easy_setopt( easy, CURLOPT_NOSIGNAL, 1L );   // this is not the main thread
+    curl_easy_setopt( easy, CURLOPT_CONNECTTIMEOUT, 30L );
+
+#if LIBCURL_VERSION_NUM >= 0x075700
+    // Leave a name that is still being looked up behind instead of waiting for it, which can take a minute
+    curl_easy_setopt( easy, CURLOPT_QUICK_EXIT, 1L );
+#endif
+
+    curl_multi_add_handle( multi, easy );
+
+    auto finish = [&]()
+    {
+        curl_multi_remove_handle( multi, easy );
+        curl_multi_cleanup( multi );
+        curl_easy_setopt( easy, CURLOPT_HTTPHEADER, nullptr );
+        curl_slist_free_all( headers );
+    };
+
+    try
+    {
+        for( int running = 1; running; )
+        {
+            checkCancelled( aReporter );
+
+            if( curl_multi_perform( multi, &running ) != CURLM_OK )
+                break;
+
+            if( aTick )
+                aTick();
+
+            if( running && curl_multi_poll( multi, nullptr, 0, POLL_MS, nullptr ) != CURLM_OK )
+                break;
+        }
+    }
+    catch( ... )
+    {
+        finish();
+        throw;
+    }
+
+    int left = 0;
+
+    while( CURLMsg* message = curl_multi_info_read( multi, &left ) )
+    {
+        if( message->msg == CURLMSG_DONE )
+            result = message->data.result;
+    }
+
+    *aStatus = 0;
+    curl_easy_getinfo( easy, CURLINFO_RESPONSE_CODE, aStatus );
+    finish();
+    return result;
+}
+
+
+namespace
+{
+
+/// What the server has for this computer.  manifest is kept as it came: the signature is over those bytes.
+struct OFFER
+{
+    std::string manifest;
+    std::string signature;
+    std::string url;
+    std::string sha256;
+    wxString    file;
+    uint64_t    size = 0;
+};
+
+} // namespace
+
+
+/// Keeps up to 64 KB, which is far more than an offer has.
+static size_t keepText( char* aData, size_t aSize, size_t aCount, void* aText )
+{
+    std::string* text = static_cast<std::string*>( aText );
+
+    if( text->size() + aSize * aCount > ( 64 << 10 ) )
+        return 0;
+
+    text->append( aData, aSize * aCount );
+    return aSize * aCount;
+}
+
+
+static OFFER fetchOffer( const wxString& aVersion, PROGRESS_REPORTER* aReporter )
+{
+    wxString testServer;
+    wxGetEnv( wxS( "JX_UPDATE_SERVER" ), &testServer );
+
+    std::string body;
+    long        status = 0;
+    CURLcode    result = CURLE_OK;
+
+    // The version check has just reached the same server, so one more try gets past a hiccup.
+    for( int attempt = 0; attempt < 2; attempt++ )
+    {
+        if( attempt > 0 )
+            pauseFor( 3000, aReporter );
+
+        KICAD_CURL_EASY curl;
+        body.clear();
+        curl.SetURL( utf8( DESKTOP_UPDATE::ServerUrl( wxS( "/api/desktop/update" ) ) ) );
+        curl.SetTimeout( 60 );
+        curl_easy_setopt( curl.GetCurl(), CURLOPT_WRITEFUNCTION, keepText );
+        curl_easy_setopt( curl.GetCurl(), CURLOPT_WRITEDATA, &body );
+
+        result = transfer( curl, { "Accept: application/json" }, &status, aReporter );
+
+        if( result == CURLE_OK ? status < 500 : result == CURLE_WRITE_ERROR )
+            break;
+    }
+
+    auto unusable = [&]( const wxString& aWhy )
+    {
+        wxLogTrace( traceUpdate, wxS( "the offer cannot be used: %s" ), aWhy );
+        return NOT_STAGED{ _( "The update server gave an answer that Junction does not understand." ) };
+    };
+
+    if( result == CURLE_WRITE_ERROR )
+        throw unusable( wxS( "it is too long" ) );
+
+    if( result != CURLE_OK )
+        throw NOT_STAGED{ wxString::Format( _( "The update server could not be reached: %s." ),
+                                            wxString::FromUTF8( curl_easy_strerror( result ) ) ) };
+
+    const wxString notThere = wxString::Format( _( "There is no download of Junction %s for this computer yet." ),
+                                                aVersion );
+
+    if( status != 200 )
+    {
+        // Such as that updates are paused, or that there is none for this processor
+        if( const wxString why = DESKTOP_UPDATE::ServerError( body ); !why.IsEmpty() )
+            throw NOT_STAGED{ why };
+    }
+
+    if( status == 404 )
+        throw NOT_STAGED{ notThere };
+
+    if( status != 200 )
+        throw NOT_STAGED{ wxString::Format( _( "The update server answered with error %ld." ), status ) };
+
+    OFFER          offer;
+    nlohmann::json answer = nlohmann::json::parse( body, nullptr, false );
+    offer.manifest = bytesOf( answer, "manifest" );
+    offer.signature = bytesOf( answer, "signature" );
+
+    nlohmann::json manifest = nlohmann::json::parse( offer.manifest, nullptr, false );
+
+    if( !manifest.is_object() || offer.signature.empty() )
+        throw unusable( wxS( "it is not what an offer looks like" ) );
+
+    offer.url = bytesOf( manifest, "url" );
+    offer.sha256 = bytesOf( manifest, "sha256" );
+    offer.file = textOf( manifest, "file" );
+    offer.size = static_cast<uint64_t>( std::max<int64_t>( numberOf( manifest, "size" ), 0 ) );
+
+    // The offer is always the newest release, and so is the version the check found: when they differ, the newest one's
+    // file for this computer is still being made.
+    if( textOf( manifest, "version" ) != aVersion )
+        throw NOT_STAGED{ notThere };
+
+    if( !isNewer( aVersion ) )
+        throw NOT_STAGED{ wxString::Format( _( "Junction %s is not newer than this one." ), aVersion ) };
+
+    if( textOf( manifest, "platform" ) != DESKTOP_UPDATE::Platform() )
+        throw unusable( wxS( "it is for another platform" ) );
+
+    // It becomes a file in the version's folder, beside update.json and what the helper and this write there
+    const wxString lower = offer.file.Lower();
+
+    if( lower.IsEmpty() || lower.StartsWith( wxS( "." ) ) || lower.EndsWith( wxS( "." ) )
+        || lower.find_first_of( wxS( "/\\:*?\"<>|" ) ) != wxString::npos || lower.StartsWith( wxS( "update." ) )
+        || lower.StartsWith( wxS( "prepare" ) ) || lower.StartsWith( wxS( "verify." ) ) || lower == wxS( "new" ) )
+    {
+        throw unusable( wxS( "it names an unexpected file" ) );
+    }
+
+    if( offer.url.rfind( "https://", 0 ) != 0 && testServer.IsEmpty() )
+        throw unusable( wxS( "the file is not on https" ) );
+
+    if( offer.size == 0 || offer.size > MAX_RELEASE_SIZE )
+        throw unusable( wxS( "the file has an unexpected size" ) );
+
+    return offer;
+}
+
+
+namespace
+{
+
+/**
+ * Where a download goes: <file>.part, opened when the first bytes arrive, because only then it is known whether the
+ * server goes on from where the file ends (206) or starts over (200).
+ */
+struct PART_FILE
+{
+    CURL*         curl = nullptr;
+    wxString      path;
+    uint64_t      whole = 0;        ///< bytes of the complete file
+    uint64_t      have = 0;         ///< bytes in the file now
+    uint64_t      asked = 0;        ///< where the server was asked to start
+    std::string   range;            ///< the answer's Content-Range
+    std::ofstream out;
+    bool          startedOver = false; ///< it sent all of the file again
+    bool          misfit = false;   ///< the server goes on from somewhere else
+    bool          tooLong = false;  ///< there is more of it than the manifest says
+    bool          diskError = false;
+
+    static size_t Header( char* aData, size_t aSize, size_t aCount, void* aPart );
+    static size_t Body( char* aData, size_t aSize, size_t aCount, void* aPart );
+};
+
+
+size_t PART_FILE::Header( char* aData, size_t aSize, size_t aCount, void* aPart )
+{
+    PART_FILE* part = static_cast<PART_FILE*>( aPart );
+    wxString   line = wxString::From8BitData( aData, aSize * aCount ).Lower();
+    wxString   rest;
+
+    if( line.StartsWith( wxS( "http/" ) ) )   // the next answer, after a redirect
+        part->range.clear();
+    else if( line.StartsWith( wxS( "content-range:" ), &rest ) )
+        part->range = utf8( rest.Trim( false ).Trim() );
+
+    return aSize * aCount;
+}
+
+
+size_t PART_FILE::Body( char* aData, size_t aSize, size_t aCount, void* aPart )
+{
+    PART_FILE* part = static_cast<PART_FILE*>( aPart );
+    uint64_t   bytes = aSize * aCount;
+    long       status = 0;
+
+    curl_easy_getinfo( part->curl, CURLINFO_RESPONSE_CODE, &status );
+
+    if( status != 200 && status != 206 )
+        return bytes;   // the text of an error, not the file
+
+    if( !part->out.is_open() )
+    {
+        const bool goesOn = status == 206 && part->asked > 0;
+        curl_off_t length = -1;
+
+        if( goesOn && part->range.rfind( "bytes " + std::to_string( part->asked ) + "-", 0 ) != 0 )
+        {
+            part->misfit = true;
+            return 0;
+        }
+
+        if( !goesOn )
+        {
+            part->have = 0;
+            part->startedOver = true;
+        }
+
+        curl_easy_getinfo( part->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &length );
+
+        if( length > 0 && part->have + length > part->whole )
+        {
+            part->tooLong = true;
+            return 0;
+        }
+
+        part->out.open( fsPath( part->path ), std::ios::binary | ( goesOn ? std::ios::app : std::ios::trunc ) );
+    }
+
+    if( part->have + bytes > part->whole )
+    {
+        part->tooLong = true;
+        return 0;
+    }
+
+    part->out.write( aData, static_cast<std::streamsize>( bytes ) );
+
+    if( !part->out )
+    {
+        part->diskError = true;
+        return 0;
+    }
+
+    part->have += bytes;
+    return bytes;
+}
+
+} // namespace
+
+
+/// Downloads the release to aFile, going on from where an earlier try stopped.  True when all of it came just now.
+/// Whether it is the right file is for the helper to say: its size alone proves nothing.
+static bool download( const OFFER& aOffer, const wxString& aFile, const wxString& aVersion,
+                      PROGRESS_REPORTER* aReporter )
+{
+    if( pathExists( aFile ) )
+    {
+        if( fileSize( aFile ) == aOffer.size )
+            return false;
+
+        removeFile( aFile );
+    }
+
+    const wxString partPath = aFile + wxS( ".part" );
+
+    if( fileSize( partPath ) > aOffer.size )
+        removeFile( partPath );
+
+    uint64_t have = fileSize( partPath );
+    uint64_t best = have;        // the most there has been of it: only more than that is progress
+    bool     fresh = have == 0;
+    int      idle = 0;           // tries in a row that brought nothing new
+    bool     began = false;
+    wxString shown;
+
+    for( int round = 0; have < aOffer.size; round++ )
+    {
+        PART_FILE part;
+        part.path = partPath;
+        part.whole = aOffer.size;
+        part.have = have;
+        part.asked = have;
+
+        KICAD_CURL_EASY curl;
+        part.curl = curl.GetCurl();
+        curl.SetURL( aOffer.url );
+        curl.SetStallTimeout( 1024, 60 );   // a big file may take long, but it has to move
+
+        curl_easy_setopt( part.curl, CURLOPT_WRITEFUNCTION, PART_FILE::Body );
+        curl_easy_setopt( part.curl, CURLOPT_WRITEDATA, &part );
+        curl_easy_setopt( part.curl, CURLOPT_HEADERFUNCTION, PART_FILE::Header );
+        curl_easy_setopt( part.curl, CURLOPT_HEADERDATA, &part );
+        curl_easy_setopt( part.curl, CURLOPT_ACCEPT_ENCODING, nullptr );   // the file's own bytes, not a packed form
+
+        const std::string from = std::to_string( have ) + "-";
+
+        if( have > 0 )
+            curl_easy_setopt( part.curl, CURLOPT_RANGE, from.c_str() );
+
+        auto showProgress = [&]()
+        {
+            wxString text = wxString::Format( _( "Downloading Junction %s: %d of %d MB" ), aVersion,
+                                              static_cast<int>( part.have >> 20 ),
+                                              static_cast<int>( aOffer.size >> 20 ) );
+
+            if( aReporter && text != shown )
+            {
+                shown = text;
+                aReporter->Report( text );
+                aReporter->SetCurrentProgress( static_cast<double>( part.have ) / aOffer.size );
+            }
+        };
+
+        long     status = 0;
+        CURLcode result = transfer( curl, { "Accept: application/octet-stream" }, &status, aReporter, showProgress );
+
+        part.out.close();
+        have = part.have;
+        fresh |= part.startedOver;
+
+        if( part.diskError || ( have > 0 && fileSize( partPath ) != have ) )
+        {
+            throw NOT_STAGED{ wxString::Format( _( "The download of Junction %s could not be saved: the disk may be "
+                                                   "full." ), aVersion ) };
+        }
+
+        if( part.tooLong )
+        {
+            removeFile( partPath );
+            throw NOT_STAGED{ wxString::Format( _( "The download of Junction %s is not the file it should be." ),
+                                                aVersion ) };
+        }
+
+        if( have == aOffer.size )
+            break;
+
+        wxLogTrace( traceUpdate, wxS( "download try %d: %s, status %ld, %llu of %llu bytes" ), round,
+                    wxString::FromUTF8( curl_easy_strerror( result ) ), status, (unsigned long long) have,
+                    (unsigned long long) aOffer.size );
+
+        if( part.misfit || status == 416 )
+        {
+            // Nothing that can be gone on from
+            removeFile( partPath );
+            have = 0;
+            fresh = true;
+        }
+        else if( result == CURLE_OK && status >= 400 && status < 500 && status != 408 && status != 429 )
+        {
+            throw NOT_STAGED{ wxString::Format( _( "The download of Junction %s is not there (error %ld)." ), aVersion,
+                                                status ) };
+        }
+
+        if( have > best )
+        {
+            best = have;
+            idle = 0;
+            began = true;
+        }
+
+        // A connection that is lost on the way (a laptop that is carried elsewhere) may take minutes to come back; one
+        // that does not even begin is not worth waiting for that long.
+        static const int pauses[] = { 1, 5, 15, 30, 60 };
+
+        if( idle >= ( began ? 5 : 2 ) || round >= 40 )
+        {
+            if( result != CURLE_OK )
+                throw NOT_STAGED{ wxString::Format( _( "The download of Junction %s stopped: %s." ), aVersion,
+                                                    wxString::FromUTF8( curl_easy_strerror( result ) ) ) };
+
+            throw NOT_STAGED{ wxString::Format( _( "The download of Junction %s stopped before its end (status %ld)." ),
+                                                aVersion, status ) };
+        }
+
+        pauseFor( pauses[idle++] * 1000, aReporter );
+    }
+
+    // A virus scanner may hold on to a file this big for longer than to a small one.
+    for( int i = 0; !replaceFile( partPath, aFile ); i++ )
+    {
+        if( i == 10 )
+            throw NOT_STAGED{ wxString::Format( _( "The download of Junction %s could not be saved." ), aVersion ) };
+
+        pauseFor( 1000, aReporter );
+    }
+
+    return fresh;
+}
+
+
+// ------------------------------------------------------------------------------------------------- staging
+
+/// Stops when there is no room for the update, before anything is downloaded: aDownload bytes in Dir(), and aUnpacked
+/// where Junction is.
+static void checkSpace( const wxString& aVersion, const wxString& aTarget, uint64_t aDownload, uint64_t aUnpacked )
+{
+#ifdef __WXMSW__
+    const wxString place = wxFileName( aTarget ).GetPath();
+#else
+    const wxString place = aTarget;
+#endif
+
+    std::error_code                   noCache, noApp;
+    const std::filesystem::space_info cache = std::filesystem::space( fsPath( DESKTOP_UPDATE::Dir() ), noCache );
+    const std::filesystem::space_info app = std::filesystem::space( fsPath( place ), noApp );
+
+    auto need = [&]( uint64_t aBytes, uint64_t aAvailable )
+    {
+        if( aAvailable < aBytes )
+        {
+            throw NOT_STAGED{ wxString::Format( _( "Junction %s needs %d MB of free disk space for its update, and "
+                                                   "there are %d MB." ),
+                                                aVersion, static_cast<int>( aBytes >> 20 ),
+                                                static_cast<int>( aAvailable >> 20 ) ) };
+        }
+    };
+
+    // One disk, or two volumes that share their free space, as macOS has them: their sizes are the same, and so is what
+    // is free but for what was written in between.
+    if( !noCache && !noApp && cache.capacity == app.capacity
+        && std::max( cache.available, app.available ) - std::min( cache.available, app.available ) < ( 16 << 20 ) )
+    {
+        need( aDownload + aUnpacked, app.available );
+        return;
+    }
+
+    if( !noCache )
+        need( aDownload, cache.available );
+
+    if( !noApp )
+        need( aUnpacked, app.available );
+}
+
+
+/// What prepare-update said: the last line of its output that is a JSON object with "ok" in it.
+static nlohmann::json lastAnswer( const wxString& aLog )
+{
+    nlohmann::json answer = nlohmann::json::object();
+    std::string    text, line;
+
+    readFile( aLog, text );
+    std::istringstream lines( text );
+
+    while( std::getline( lines, line ) )
+    {
+        nlohmann::json json = nlohmann::json::parse( line, nullptr, false );
+
+        if( json.is_object() && json.contains( "ok" ) )
+            answer = json;
+    }
+
+    return answer;
+}
+
+
+/// Runs the helper until it ends, or until this should stop: then it is left to finish by itself.
+static long runHelper( const std::vector<wxString>& aArgs, const wxString& aLog, PROGRESS_REPORTER* aReporter )
+{
+    HELPER     helper;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::minutes( 30 );
+
+    if( !helper.Start( aArgs, aLog ) )
+        return -1;
+
+    while( !helper.Ended( POLL_MS ) )
+    {
+        checkCancelled( aReporter );
+
+        if( std::chrono::steady_clock::now() > end )
+            return -1;
+    }
+
+    return helper.ExitCode();
+}
+
+
+/// Has the helper check the release file and get it ready for aTarget.  Returns why it could not, or an empty string.
+/// aRefused: because it is not the file the server signed for.
+static wxString prepare( const wxString& aVersion, const wxString& aTarget, bool* aRefused,
+                         PROGRESS_REPORTER* aReporter )
+{
+    const wxString dir = inDir( aVersion );
+    const wxString log = inVersion( aVersion, wxS( "prepare.log" ) );
+
+    *aRefused = false;
+    report( wxString::Format( _( "Checking Junction %s" ), aVersion ), aReporter );
+
+    long code = runHelper( { wxS( "prepare-update" ), dir, wxS( "--platform" ), DESKTOP_UPDATE::Platform(),
+                             wxS( "--target" ), aTarget },
+                           log, aReporter );
+
+    nlohmann::json answer = lastAnswer( log );
+
+    // Either will do: something else in this process may have taken the exit code.
+    if( ( code == 0 || flagOf( answer, "ok" ) ) && isPrepared( aVersion, aTarget ) )
+        return wxEmptyString;
+
+    wxString why = textOf( answer, "error" );
+
+    if( why.IsEmpty() )
+    {
+        why = wxString::Format( _( "Junction %s could not be checked (junction-engine-host ended with %ld)." ),
+                                aVersion, code );
+    }
+
+    // It may be the file, or something about this computer.  This looks at the file alone, and ends with 1 when that is
+    // the trouble.
+    *aRefused = runHelper( { wxS( "verify-update" ), dir, wxS( "--platform" ), DESKTOP_UPDATE::Platform() },
+                           inVersion( aVersion, wxS( "verify.log" ) ), aReporter )
+                == 1;
+
+    return why;
+}
+
+
+/// Downloads the release and has it checked and unpacked.
+static void makeReady( const wxString& aVersion, const OFFER& aOffer, const wxString& aFile, const wxString& aTarget,
+                       PROGRESS_REPORTER* aReporter )
+{
+    const uint64_t there = std::min( std::max( fileSize( aFile ), fileSize( aFile + wxS( ".part" ) ) ), aOffer.size );
+    const uint64_t spare = 32 << 20;
+
+    // Unpacked, a release is 2.6 (Linux) to 4.1 times (Windows, where the installer does it) the size of its download,
+    // and the old version stays until the new one is in its place.
+#ifdef __WXMSW__
+    const uint64_t unpacked = aOffer.size * 9 / 2;
+#else
+    const uint64_t unpacked = aOffer.size * 7 / 2;   // what prepare-update asks for as well
+#endif
+
+    checkSpace( aVersion, aTarget, aOffer.size - there + spare, unpacked + spare );
+
+    for( int round = 0;; round++ )
+    {
+        bool     fresh = download( aOffer, aFile, aVersion, aReporter );
+        bool     refused = false;
+        wxString why = prepare( aVersion, aTarget, &refused, aReporter );
+
+        if( why.IsEmpty() )
+            return;
+
+        wxLogTrace( traceUpdate, wxS( "Junction %s is not ready: %s" ), aVersion, why );
+
+        if( refused )
+        {
+            removeFile( aFile );
+
+            // What an earlier try had left may be to blame: once more, all of it
+            if( !fresh && round == 0 )
+                continue;
+        }
+
+        STATE   state;
+        auto    trouble = state.json.find( "trouble" );
+        int64_t count = 0;
+
+        if( trouble != state.json.end() && textOf( *trouble, "version" ) == aVersion )
+            count = numberOf( *trouble, "count" );
+
+        state.json["trouble"] = { { "version", utf8( aVersion ) }, { "count", count + 1 }, { "why", utf8( why ) } };
+        state.Write();
+        throw NOT_STAGED{ why };
+    }
+}
+
+
+/// The steps of DESKTOP_UPDATE::Stage().  Returns when aVersion is staged, else throws NOT_STAGED.
+static void stage( const wxString& aVersion, PROGRESS_REPORTER* aReporter, bool aByHand )
+{
+    const wxString target = installTarget();
+    wxString       why;
+
+    if( !DESKTOP_UPDATE::CanInstallHere( &why ) )
+        throw NOT_STAGED{ why };
+
+    if( !isVersionName( aVersion ) )
+        throw NOT_STAGED{ wxString::Format( _( "\"%s\" is not a version of Junction." ), aVersion ) };
+
+    if( !makeDir( DESKTOP_UPDATE::Dir() ) )
+        throw NOT_STAGED{ wxString::Format( _( "The folder %s could not be made." ), DESKTOP_UPDATE::Dir() ) };
+
+    // ---- one Junction at a time: the others find it staged when this one is done
+    STAGING   staging;
+    FILE_LOCK lock;
+
+    while( true )
+    {
+        bool             created = false;
+        FILE_LOCK::STATE got = lock.Acquire( inDir( STAGE_LOCK ), created );
+
+        if( got == FILE_LOCK::STATE::NONE )
+            throw NOT_STAGED{ wxString::Format( _( "Junction cannot write to %s." ), DESKTOP_UPDATE::Dir() ) };
+
+        if( got != FILE_LOCK::STATE::BUSY )   // a disk without locks is no reason not to update
+            break;
+
+        report( _( "Another Junction window is downloading the update" ), aReporter );
+        pauseFor( 500, aReporter );
+    }
+
+    // A helper that is installing now is using these files.
+    for( int waited = 0; isHeld( INSTALL_LOCK ); waited += 500 )
+    {
+        if( waited >= 60000 )
+            throw NOT_STAGED{ _( "Another update is being installed." ) };
+
+        pauseFor( 500, aReporter );
+    }
+
+    // ---- what is known about this version
+    {
+        STATE      state;
+        const bool same = textOf( state.json, "version" ) == aVersion;
+
+        if( aByHand )
+        {
+            state.json.erase( "trouble" );
+
+            if( same )
+            {
+                state.json["by_hand"] = true;
+                state.json["attempts"] = 0;
+                state.json["interrupted"] = 0;
+            }
+
+            state.Write();
+        }
+
+        if( same && gaveUp( state.json ) )
+        {
+            wxString last = textOf( state.json, "last_error" );
+            throw NOT_STAGED{ last.IsEmpty() ? wxString::Format( _( "Junction %s could not be installed." ), aVersion )
+                                             : last };
+        }
+
+        if( same && isReady( state.json ) )
+            return;
+
+        auto trouble = state.json.find( "trouble" );
+
+        if( trouble != state.json.end() && textOf( *trouble, "version" ) == aVersion
+            && numberOf( *trouble, "count" ) >= MAX_TROUBLE )
+        {
+            throw NOT_STAGED{ textOf( *trouble, "why" ) };
+        }
+    }
+
+    // ---- what the server offers
+    const OFFER    offer = fetchOffer( aVersion, aReporter );
+    const wxString release = inVersion( aVersion, offer.file );
+    const wxString manifestPath = inVersion( aVersion, wxS( "update.json" ) );
+    const wxString signaturePath = inVersion( aVersion, wxS( "update.sig" ) );
+
+    // A release that was replaced under the same number is not the file an earlier try began with.
+    nlohmann::json earlier = readJson( manifestPath );
+
+    if( !earlier.empty()
+        && ( bytesOf( earlier, "sha256" ) != offer.sha256 || textOf( earlier, "file" ) != offer.file ) )
+    {
+        removeVersion( aVersion );
+    }
+
+    if( !makeDir( inDir( aVersion ) ) )
+        throw NOT_STAGED{ wxString::Format( _( "The folder %s could not be made." ), inDir( aVersion ) ) };
+
+    auto writeWhenDifferent = [&]( const wxString& aPath, const std::string& aText )
+    {
+        std::string there;
+
+        if( ( !readFile( aPath, there ) || there != aText ) && !writeFile( aPath, aText ) )
+            throw NOT_STAGED{ wxString::Format( _( "Junction cannot write to %s." ), aPath ) };
+    };
+
+    writeWhenDifferent( manifestPath, offer.manifest );
+    writeWhenDifferent( signaturePath, offer.signature + "\n" );
+
+    // ---- download, check and unpack, unless a run of the helper that an earlier quit left behind has done it since
+    if( !isPrepared( aVersion, target ) )
+        makeReady( aVersion, offer, release, target, aReporter );
+
+    // ---- it is ready
+    {
+        STATE      state;
+        const bool same = textOf( state.json, "version" ) == aVersion;
+
+        // Junction is quitting and an older release, staged before, is being installed: this one's turn is next time.
+        if( s_installing )
+            throw NOT_STAGED{ _( "The update was cancelled." ) };
+
+        nlohmann::json ready = { { "version", utf8( aVersion ) },
+                                 { "target", utf8( target ) },
+                                 { "ready", true },
+                                 { "by_hand", aByHand || ( same && flagOf( state.json, "by_hand" ) ) },
+                                 { "attempts", same ? numberOf( state.json, "attempts" ) : 0 },
+                                 { "interrupted", same ? numberOf( state.json, "interrupted" ) : 0 },
+                                 { "started", false },
+                                 { "last_error", same ? bytesOf( state.json, "last_error" ) : std::string() } };
+        state.json = ready;
+
+        if( !state.Write() )
+            throw NOT_STAGED{ wxString::Format( _( "Junction cannot write to %s." ), DESKTOP_UPDATE::Dir() ) };
+    }
+
+    // Only now the older ones go: until here the one that was staged before could still be installed.
+    const wxString copy = textOf( readJson( inVersion( aVersion, wxS( "prepared.json" ) ) ), "new" );
+
+    for( const wxString& other : versionFolders() )
+    {
+        if( other != aVersion )
+            removeVersion( other, copy );
+    }
+}
+
+
+bool DESKTOP_UPDATE::Stage( const wxString& aVersion, PROGRESS_REPORTER* aReporter, wxString* aError, bool aByHand )
+{
+    wxString why;
+
+    try
+    {
+        stage( aVersion, aReporter, aByHand );
+        wxLogTrace( traceUpdate, wxS( "Junction %s is staged in %s" ), aVersion, Dir() );
+        return true;
+    }
+    catch( const NOT_STAGED& e )
+    {
+        why = e.why;
+    }
+    catch( const std::exception& e )
+    {
+        why = wxString::Format( _( "The update could not be got ready: %s." ), wxString::FromUTF8( e.what() ) );
+    }
+
+    wxLogTrace( traceUpdate, wxS( "Junction %s is not staged: %s" ), aVersion, why );
+
+    if( aError )
+        *aError = why;
+
+    return false;
+}
+
+
+// ------------------------------------------------------------------------------------------------- the last install
+
+/// Removes what nobody needs any more: versions that are not newer than this program, files whose writing was cut
+/// short, and what the first version of this updater kept straight in Dir().  A newer version's download stays.
+static void tidy()
+{
+    static const std::vector<wxString> keep = { STATE_JSON,  STATE_LOCK,  STAGE_LOCK, INSTALL_LOCK,
+                                                INSTALL_LOG, RESULT_JSON, RELAUNCH,   HOST_COPY };
+
+    for( const wxString& version : versionFolders() )
+    {
+        if( !isNewer( version ) )
+            removeVersion( version );
+    }
+
+    std::vector<std::filesystem::path> folders;
+
+    {
+        STATE           state; // so that no other Junction is in the middle of writing it
+        std::error_code ec;
+
+        for( std::filesystem::directory_iterator it( fsPath( DESKTOP_UPDATE::Dir() ), ec ), end; !ec && it != end; )
+        {
+            const std::filesystem::path path = it->path();
+            const wxString              name( path.filename().c_str() );
+            std::error_code             unknown;
+            const bool                  folder = it->is_directory( unknown ) && !it->is_symlink( unknown );
+
+            it.increment( ec );
+
+            if( isVersionName( name ) || std::find( keep.begin(), keep.end(), name ) != keep.end() )
+                continue;
+
+            if( folder )
+                folders.push_back( path );
+            else
+                std::filesystem::remove( path, unknown );
+        }
+    }
+
+    // Such as the old version that the helper set aside: that takes a while, and the quit waits for the state's lock.
+    for( const std::filesystem::path& path : folders )
+    {
+        std::error_code ec;
+        std::filesystem::remove_all( path, ec );
+    }
+}
+
+
+/// Reads what the last install left into aResult and brings the state up to date with it.
+static void readResult( DESKTOP_UPDATE::RESULT& aResult )
+{
+    using OUTCOME = DESKTOP_UPDATE::RESULT::OUTCOME;
+
+    STATE          state;
+    const wxString current = DESKTOP_UPDATE::CurrentVersion();
+    const wxString version = textOf( state.json, "version" );
+    nlohmann::json left = readJson( inDir( RESULT_JSON ) );
+    bool           started = flagOf( state.json, "started" );
+
+    removeFile( inDir( RESULT_JSON ) );
+
+    if( textOf( left, "version" ) != version && textOf( left, "version" ) != current )
+        left = nlohmann::json::object();
+
+    if( !left.empty() )
+        started = true;
+    else if( started && state.json.contains( "answer" ) )   // it said so before Junction closed, and went no further
+        left = state.json["answer"];
+
+    const wxString outcome = textOf( left, "outcome" );
+    wxString       message = textOf( left, "message" );
+
+    wxLogTrace( traceUpdate, wxS( "this is %s; %s was %s: %s %s" ), current, version,
+                started ? wxS( "being installed" ) : wxS( "not being installed" ), outcome, message );
+
+    if( !isVersionName( version ) || state.json.contains( "file" ) || !isNewer( version ) )
+    {
+        // The release that was staged is this program, or something else took its place; or it was staged by the first
+        // version of this updater, which kept other things in other places.
+        if( textOf( left, "version" ) == current ? outcome == wxS( "installed" )
+                                                 : started && version == current && outcome.IsEmpty() )
+        {
+            aResult.outcome = OUTCOME::INSTALLED;
+            aResult.version = current;
+        }
+
+        state.json = nlohmann::json::object();
+        state.Write();
+        return;
+    }
+
+    if( !started )
+        return;
+
+    int64_t failed = numberOf( state.json, "attempts" );
+    int64_t interrupted = numberOf( state.json, "interrupted" );
+
+    if( outcome == wxS( "busy" ) )
+    {
+        // Another program of this installation was open.  It tries again the next time, as often as it takes.
+    }
+    else if( outcome.IsEmpty() )
+    {
+        // The computer went off, or the helper was stopped with everything else at the end of the session.
+        if( ++interrupted >= MAX_INTERRUPTED )
+        {
+            aResult.outcome = OUTCOME::FAILED;
+            message = _( "It was stopped every time before it was done." );
+        }
+    }
+    else
+    {
+        failed++;
+        aResult.outcome = outcome == wxS( "declined" ) ? OUTCOME::DECLINED : OUTCOME::FAILED;
+
+        if( outcome == wxS( "declined" ) )
+            message = _( "Windows was not given permission to install it." );
+        else if( outcome == wxS( "installed" ) )   // a release that is not the version it says it is
+            message = wxString::Format( _( "This is still Junction %s after installing it." ), current );
+        else if( message.IsEmpty() )
+            message = _( "The install stopped." );
+    }
+
+    state.json.erase( "answer" );
+    state.json["started"] = false;
+    state.json["attempts"] = failed;
+    state.json["interrupted"] = interrupted;
+
+    if( aResult.outcome != OUTCOME::NONE )
+    {
+        aResult.version = version;
+        aResult.message = message;
+        aResult.gaveUp = gaveUp( state.json );
+        state.json["last_error"] = utf8( message );
+    }
+
+    if( aResult.gaveUp )
+        state.json["ready"] = false;
+
+    state.Write();
+}
+
+
+DESKTOP_UPDATE::RESULT DESKTOP_UPDATE::TakeLastResult()
+{
+    RESULT result;
+
+    try
+    {
+        if( !pathExists( Dir() ) || !isOurs( readJson( inDir( STATE_JSON ) ) ) )
+            return result;
+
+        // An install that is still under way tells its result to the start after it.  One that has a result is only
+        // clearing up: it has just opened this Junction.
+        for( int waited = 0; isHeld( INSTALL_LOCK ); waited += POLL_MS )
+        {
+            if( !pathExists( inDir( RESULT_JSON ) ) || waited >= 5000 )
+                return result;
+
+            sleepMs( POLL_MS );
+        }
+
+        readResult( result );
+
+        // Then the files nobody needs any more; not while another Junction is downloading
+        STAGING   staging;
+        FILE_LOCK lock;
+        bool      created = false;
+
+        if( lock.Acquire( inDir( STAGE_LOCK ), created ) != FILE_LOCK::STATE::BUSY )
+        {
+            if( result.gaveUp )
+                removeVersion( result.version );
+
+            tidy();
+        }
+    }
+    catch( const std::exception& e )
+    {
+        wxLogTrace( traceUpdate, wxS( "reading what the last install left: %s" ), wxString::FromUTF8( e.what() ) );
+    }
+
+    return result;
+}
+
+
+// ------------------------------------------------------------------------------------------------- install
+
+/// Asks the helper that is installing to open Junction with aArgs when it is done.  False when it is too late for that,
+/// or when it was asked long ago and nothing has come of it.
+static bool askToRelaunch( const std::vector<wxString>& aArgs )
+{
+#ifdef __WXMSW__
+    const double patience = 300;   // seconds.  The installer shows a window, so the person sees what is going on.
+#else
+    const double patience = 30;    // a swap of two folders, once Junction has quit
+#endif
+
+    const wxString                  path = inDir( RELAUNCH );
+    std::error_code                 ec;
+    std::filesystem::file_time_type first = std::filesystem::last_write_time( fsPath( path ), ec );
+    const bool                      asked = !ec;
+
+    if( asked )
+    {
+        double age = std::chrono::duration<double>( std::filesystem::file_time_type::clock::now() - first ).count();
+
+        if( age < 0 || age > patience )
+        {
+            removeFile( path );
+            return false;
+        }
+    }
+
+    nlohmann::json args = nlohmann::json::array();
+
+    for( const wxString& arg : aArgs )
+    {
+        // The Junction that opens has another current folder than this one.
+        wxFileName file( arg );
+
+        if( !arg.StartsWith( wxS( "-" ) ) && file.IsRelative() && pathExists( arg ) && file.MakeAbsolute() )
+            args.push_back( utf8( file.GetFullPath() ) );
+        else
+            args.push_back( utf8( arg ) );
+    }
+
+    if( !writeFile( path, args.dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) ) )
+        return false;
+
+    if( asked )   // the patience counts from the first time
+        std::filesystem::last_write_time( fsPath( path ), first, ec );
+
+    // The helper looks for the file after it has written its result, and once more after it has let go of the lock.
+    // When it is past that, the file is still there, and can be taken back.
+    if( ( !isHeld( INSTALL_LOCK ) || pathExists( inDir( RESULT_JSON ) ) ) && removeFile( path ) )
+        return false;
+
+    return true;
+}
+
+
+bool DESKTOP_UPDATE::HandOverToInstall( const std::vector<wxString>& aArgs )
+{
+    try
+    {
+        // With a result it is only clearing up, and may just have opened this Junction.
+        if( !isHeld( INSTALL_LOCK ) || pathExists( inDir( RESULT_JSON ) )
+            || !isOurs( readJson( inDir( STATE_JSON ) ) ) )
+        {
+            return false;
+        }
+
+        return askToRelaunch( aArgs );
+    }
+    catch( const std::exception& )
+    {
+        return false;
+    }
+}
+
+
+/// The program that installs.  On Windows a copy: the installer replaces the one that is installed, which Windows does
+/// not allow while it runs.
+static wxString installingProgram()
+{
+    wxString host = ENGINE_BUNDLES::HostExecutable();
+
+#ifdef __WXMSW__
+    wxString copy = inDir( HOST_COPY );
+
+    for( int i = 0; !host.IsEmpty() && i < 10; i++ )
+    {
+        if( CopyFileW( host.wc_str(), copy.wc_str(), FALSE ) )
+            return copy;
+
+        Sleep( 100 );
+    }
+
+    return wxEmptyString;
+#else
+    return host;
 #endif
 }
 
 
-bool DESKTOP_UPDATE::InstallOnExit( bool aEnabled )
+/// The one line the helper says before it waits for Junction to end: "started", "busy", "declined" or "failed <why>".
+static wxString handshake( HELPER& aHelper )
 {
-    if( !aEnabled )
-        return false;
+    const auto  begin = std::chrono::steady_clock::now();
+    std::string said;
 
-    std::optional<wxString> version = StagedVersion();
-
-    if( !version )
-        return false;
-
-    wxString target = installTarget( nullptr );
-
-    if( target.IsEmpty() )
-        return false;
-
-    std::lock_guard<std::mutex> lock( s_mutex );
-    nlohmann::json              state = readState();
-    wxString                    file = wxFileName( Dir(), str( state, "file" ) ).GetFullPath();
-    wxString                    result = wxFileName( Dir(), wxS( "result.txt" ) ).GetFullPath();
-    wxString                    log = wxFileName( Dir(), wxS( "install.log" ) ).GetFullPath();
-    wxString                    pid = wxString::Format( wxS( "%lu" ), wxGetProcessId() );
-    wxString                    relaunch = s_relaunch ? wxS( "1" ) : wxS( "0" );
-
-    wxRemoveFile( result );
-
-#if defined( __WXMSW__ )
-    wxString script = wxFileName( Dir(), wxS( "install.ps1" ) ).GetFullPath();
-    const char* text = WINDOWS_SCRIPT;
-#elif defined( __WXOSX__ )
-    wxString script = wxFileName( Dir(), wxS( "install.sh" ) ).GetFullPath();
-    const char* text = MAC_SCRIPT;
-#else
-    wxString script = wxFileName( Dir(), wxS( "install.sh" ) ).GetFullPath();
-    const char* text = LINUX_SCRIPT;
+#ifdef __WXMSW__
+    // Its permission prompt, and then the installer's window, may come to the front.
+    AllowSetForegroundWindow( aHelper.Pid() );
 #endif
 
+    while( said.find( '\n' ) == std::string::npos && aHelper.Read( said, POLL_MS ) )
     {
-        std::ofstream out( script.fn_str(), std::ios::binary | std::ios::trunc );
-        out << text;
+#ifdef __WXMSW__
+        // The prompt is up as long as the person needs to answer it.  It belongs to our window, which has to go on
+        // answering Windows meanwhile; what the person does in it is not looked at any more.
+        if( wxEventLoopBase* loop = wxEventLoopBase::GetActive() )
+            loop->YieldFor( wxEVT_CATEGORY_UI );
+#else
+        // It has nothing to ask here, so this takes a moment.  A computer that is too busy for that is no reason to
+        // stay open: how it ends is in the result.
+        if( std::chrono::steady_clock::now() - begin > std::chrono::seconds( 15 ) )
+            return wxS( "started" );
+#endif
+    }
 
-        if( !out.good() )
+    wxUnusedVar( begin );
+    return wxString::FromUTF8( said ).BeforeFirst( '\n' ).Trim();
+}
+
+
+static bool installOnExit( bool aEnabled, wxWindow* aWindow )
+{
+    const bool relaunch = s_relaunch;
+
+    if( !DESKTOP_UPDATE::StagedVersion() )
+        return false;
+
+    if( !aEnabled && !relaunch && !flagOf( readJson( inDir( STATE_JSON ) ), "by_hand" ) )
+        return false;
+
+#ifdef __WXMSW__
+    const bool asksFirst = true;
+
+    // Windows is shutting down or signing out: it would not wait for an answer to the permission prompt
+    if( Pgm().IsSessionEnding() )
+        return false;
+#else
+    const bool asksFirst = false;
+#endif
+
+    // Another copy of Junction is getting its own release ready with these files.
+    if( isHeld( STAGE_LOCK ) && s_staging == 0 )
+        return false;
+
+    // Another Junction is installing already.  One that only looks whether somebody is has the lock for a moment.
+    if( isHeld( INSTALL_LOCK ) && ( sleepMs( 2 * POLL_MS ), isHeld( INSTALL_LOCK ) ) )
+    {
+        if( relaunch )
+            askToRelaunch( {} );
+
+        return false;
+    }
+
+    // After Restart Now the helper goes ahead where it does not have to ask for permission first: it sees for itself
+    // that something is open, leaves everything as it is, and opens Junction again as the person expects.
+    if( ( asksFirst || !relaunch ) && !DESKTOP_UPDATE::OtherProgramsOpen().empty() )
+        return false;
+
+    const wxString program = installingProgram();
+    wxString       version;
+    bool           wasStarted = false;
+
+    {
+        STATE state;
+        version = textOf( state.json, "version" );   // Stage() may have finished a newer one in between
+        wasStarted = flagOf( state.json, "started" );
+
+        if( !isReady( state.json ) )
+            return false;
+
+        // Before the helper starts: when nothing more is heard of it, that has to be counted, or it goes on for ever.
+        s_installing = true;
+        state.json["started"] = true;
+        state.json.erase( "answer" );
+
+        if( !state.Write() )
             return false;
     }
 
-    std::vector<wxString> argv;
+    removeFile( inDir( RESULT_JSON ) );
 
-#if defined( __WXMSW__ )
-    wxString ps;
-    wxGetEnv( wxS( "SystemRoot" ), &ps );
-    ps = ( ps.IsEmpty() ? wxString( wxS( "C:\\Windows" ) ) : ps )
-         + wxS( "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" );
-    argv = { ps, wxS( "-NoProfile" ), wxS( "-NonInteractive" ), wxS( "-ExecutionPolicy" ), wxS( "Bypass" ),
-             wxS( "-WindowStyle" ), wxS( "Hidden" ), wxS( "-File" ), script, wxS( "-WaitPid" ), pid,
-             wxS( "-Installer" ), file, wxS( "-Exe" ), target, wxS( "-Relaunch" ), relaunch, wxS( "-Result" ),
-             result };
+    std::vector<wxString> args = { wxS( "install-update" ),
+                                   DESKTOP_UPDATE::Dir(),
+                                   wxS( "--platform" ),
+                                   DESKTOP_UPDATE::Platform(),
+                                   wxS( "--target" ),
+                                   installTarget(),
+                                   wxS( "--version" ),
+                                   version,
+                                   wxS( "--wait-pid" ),
+                                   wxString::Format( wxS( "%lu" ), wxGetProcessId() ) };
+
+    if( relaunch )
+        args.push_back( wxS( "--relaunch" ) );
+
+#ifdef __WXMSW__
+    if( aWindow )
+    {
+        args.push_back( wxS( "--window" ) );
+        args.push_back( wxString::Format( wxS( "%llu" ), (unsigned long long) (uintptr_t) aWindow->GetHandle() ) );
+    }
 #else
-    argv = { wxS( "/bin/sh" ), script, pid, file, target, relaunch, result };
+    wxUnusedVar( aWindow );
 #endif
 
-    // counted before it runs: an install that kills the script still counts as a try
-    state["attempts"] = state.value( "attempts", 0 ) + 1;
-    writeState( state );
+    HELPER   helper;
+    wxString said;
 
-    bool started = spawnDetached( argv, log );
-    wxLogTrace( traceUpdate, wxS( "install of %s into %s %s" ), *version, target,
-                started ? wxS( "started" ) : wxS( "did not start" ) );
-    return started;
+    if( helper.StartTalking( program, args, inDir( INSTALL_LOG ) ) )
+        said = handshake( helper );
+    else
+        said = wxS( "failed " ) + _( "The program that installs it could not be started." );
+
+    wxLogTrace( traceUpdate, wxS( "installing Junction %s: %s" ), version, said );
+
+    if( said == wxS( "started" ) )
+        return true;
+
+    wxString why;
+    wxString outcome = said.BeforeFirst( ' ', &why );
+    STATE    state;
+
+    if( outcome == wxS( "busy" ) )
+    {
+        // Another one has begun since we looked: its result is the one that counts.
+        state.json["started"] = wasStarted;
+        state.Write();
+
+        if( relaunch )
+            askToRelaunch( {} );
+
+        return false;
+    }
+
+    if( outcome != wxS( "declined" ) && outcome != wxS( "failed" ) )
+    {
+        outcome = wxS( "failed" );
+        why = _( "The program that installs it stopped." );
+    }
+
+    // For the next start to tell, in case the helper itself has left nothing
+    state.json["answer"] = { { "outcome", utf8( outcome ) }, { "message", utf8( why ) } };
+    state.Write();
+    return false;
+}
+
+
+bool DESKTOP_UPDATE::InstallOnExit( bool aEnabled, wxWindow* aWindow )
+{
+    try
+    {
+        return installOnExit( aEnabled, aWindow );
+    }
+    catch( const std::exception& e )
+    {
+        wxLogTrace( traceUpdate, wxS( "installing on exit: %s" ), wxString::FromUTF8( e.what() ) );
+        return false;
+    }
 }
