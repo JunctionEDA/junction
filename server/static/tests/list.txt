@@ -180,6 +180,7 @@ cad-cf-drive
 cad-cf-hw
 cad-cf-geo
 models3d
+models3d-catalog
 sch-selection
 sch-draw-inspect
 sch-edit-clipboard
