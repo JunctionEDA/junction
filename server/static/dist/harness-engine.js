@@ -166858,6 +166858,7 @@ var init_appstore = __esm({
         peers: { list: [], follow: null },
         comments: [],
         otherComments: [],
+        projectComments: [],
         openThread: null,
         history: { groups: [], loading: false, error: null },
         versions: { loading: false, error: null, busy: false, list: [], runs: [], docs: [], branches: [], main: null, parentId: null, branchName: null, view: null, dialog: null },
@@ -166977,6 +166978,8 @@ var init_state = __esm({
       suppressBreakout: false,
       peerState: {},
       comments: [],
+      projectComments: [],
+      // the threads about the project as a whole, on no document (comments.ts)
       openThread: null,
       pendingThread: null,
       chatSay: null,
@@ -216230,7 +216233,7 @@ async function loadComments() {
   const id = docId2();
   if (!id) return;
   try {
-    E.comments = (await request3(`/api/docs/${id}/comments`)).comments || [];
+    E.comments = (await request3(`/api/docs/${id}/comments?all=true`)).comments || [];
   } catch {
     E.comments = [];
   }
@@ -216252,25 +216255,50 @@ async function loadProjectComments() {
     const j = await request3(`/api/projects/${p.projectId}/comments`);
     if (n3 !== projectLoad) return;
     const others = j.docs.filter((d) => d.docId !== docId2()).map((d) => ({ docId: d.docId, path: d.path, comments: j.comments.filter((c) => c.docId === d.docId) })).filter((d) => d.comments.length);
-    store.set({ otherComments: others });
+    E.projectComments = j.comments.filter((c) => c.projectId);
+    store.set({ otherComments: others, projectComments: projectComments().slice() });
   } catch {
-    store.set({ otherComments: [] });
+    E.projectComments = [];
+    store.set({ otherComments: [], projectComments: [] });
   }
+}
+function withNews(list, action, c) {
+  if (action === "deleted") return list.filter((x) => x.id !== c.id && x.parentId !== c.id);
+  if (action === "updated") return list.map((x) => x.id === c.id ? c : x);
+  return action === "added" && !list.some((x) => x.id === c.id) ? [...list, c] : list;
+}
+function refreshThread() {
+  if (E.openThread === null) return;
+  if (!openable().some((x) => x.id === E.openThread)) closeThread();
+  else if (!panel2.querySelector("textarea.editing")) showThread(E.openThread, true);
+}
+function noteProjectCommentMsg(msg) {
+  const c = msg.comment || {}, inner = c.comment;
+  if (!inner) return;
+  if (inner.docId && inner.docId === docId2()) {
+    noteCommentMsg(msg);
+    return;
+  }
+  if (inner.projectId) {
+    E.projectComments = withNews(projectComments(), c.action, inner);
+    store.set({ projectComments: projectComments().slice() });
+    refreshThread();
+    return;
+  }
+  const others = store.get().otherComments || [];
+  if (!others.some((d) => d.docId === inner.docId)) {
+    if (c.action === "added") void loadProjectComments();
+    return;
+  }
+  store.set({ otherComments: others.map((d) => d.docId === inner.docId ? { ...d, comments: withNews(d.comments, c.action, inner) } : d).filter((d) => d.comments.length) });
 }
 function noteCommentMsg(msg) {
   const c = msg.comment || {}, inner = c.comment;
   if (!inner) return;
-  let list = comments();
-  if (c.action === "deleted") list = list.filter((x) => x.id !== inner.id && x.parentId !== inner.id);
-  else if (c.action === "updated") list = list.map((x) => x.id === inner.id ? inner : x);
-  else if (c.action === "added" && !list.some((x) => x.id === inner.id)) list = [...list, inner];
-  E.comments = list;
+  E.comments = withNews(comments(), c.action, inner);
   drawComments();
   renderThreads();
-  if (E.openThread !== null) {
-    if (!list.some((x) => x.id === E.openThread)) closeThread();
-    else if (!panel2.querySelector("textarea.editing")) showThread(E.openThread, true);
-  }
+  refreshThread();
 }
 function svg2(tag, attrs) {
   const el5 = document.createElementNS(NS2, tag);
@@ -216283,7 +216311,7 @@ function drawComments() {
   const s2 = pxPerMm();
   const list = comments();
   for (const c of list) {
-    if (c.parentId || c.resolved) continue;
+    if (c.parentId || c.resolved || unpinned(c)) continue;
     const p = pinOf(c), r = 9 / s2, open6 = E.openThread === c.id;
     const g2 = svg2("g", { cursor: "pointer", "data-thread": c.id, "data-anchor": c.anchor ? c.anchor.kind : "spot" });
     const fill3 = p.found ? "#ffb43a" : "#8a939c";
@@ -216317,10 +216345,19 @@ function panelAt(xMm, yMm) {
   const px = wr.left - sr.left + (v[0] - mmX0()) / mmW() * wr.width;
   const py = wr.top - sr.top + (v[1] - mmY0()) / mmH() * wr.height;
   panel2.classList.add("open");
+  panel2.style.bottom = "";
   const pw = panel2.offsetWidth || 320, ph = panel2.offsetHeight || 200;
   const left = px + 16 + pw <= sr.width ? px + 16 : Math.max(8, px - 16 - pw);
   panel2.style.left = Math.max(8, Math.min(left, sr.width - pw - 8)) + "px";
   panel2.style.top = Math.max(8, Math.min(py - 14, sr.height - ph - 8)) + "px";
+}
+function panelInCorner() {
+  panel2.classList.add("open");
+  const sr = stageEl.getBoundingClientRect(), pane = document.querySelector("[data-project-comments]")?.getBoundingClientRect();
+  const left = !!pane && pane.width > 0 && pane.left < sr.left;
+  panel2.style.left = (left ? 16 : Math.max(8, sr.width - (panel2.offsetWidth || 320) - 16)) + "px";
+  panel2.style.top = "auto";
+  panel2.style.bottom = "16px";
 }
 function el4(tag, cls2, text7) {
   const e = document.createElement(tag);
@@ -216341,9 +216378,18 @@ function chip(a, found, onClick) {
   c.dataset.anchor = a ? a.kind : "spot";
   return c;
 }
-function head2(a, found, stateText, onChip) {
+function wholeChip(c) {
+  const of = c.projectId ? "The whole project" : E.DOC_TYPE === "kicad_sch" ? "The whole sheet" : "The whole board";
+  const chip2 = el4("span", "cmt-anchor whole");
+  chip2.appendChild(el4("i"));
+  chip2.appendChild(document.createTextNode(of));
+  chip2.title = "Not pinned to a place";
+  chip2.dataset.anchor = c.projectId ? "project" : "document";
+  return chip2;
+}
+function head2(of, stateText) {
   const h3 = el4("div", "cmt-head");
-  h3.appendChild(chip(a, found, onChip));
+  h3.appendChild(of);
   if (stateText) h3.appendChild(el4("span", "cmt-state", stateText));
   const x = el4("button", "cmt-x");
   x.appendChild(closeMark());
@@ -216409,22 +216455,23 @@ function closeThread() {
   }
 }
 function showThread(rootId, keepPlace = false) {
-  const list = comments(), root7 = list.find((c) => c.id === rootId);
+  const list = openable(), root7 = list.find((c) => c.id === rootId);
   if (!root7) {
     closeThread();
     return;
   }
+  const loose = unpinned(root7);
   const was = E.openThread;
   E.openThread = rootId;
   draft = null;
-  const p = pinOf(root7), user2 = me2(), owner = project3()?.ownerId, write = canComment();
+  const p = loose ? { x: 0, y: 0, found: true } : pinOf(root7), user2 = me2(), owner = project3()?.ownerId, write = canComment();
   const thread = [root7, ...list.filter((c) => c.parentId === rootId)];
   panel2.replaceChildren();
   panel2.dataset.thread = String(rootId);
-  panel2.appendChild(head2(root7.anchor, p.found, root7.resolved ? "resolved" : "", root7.anchor && p.found ? () => {
+  panel2.appendChild(head2(loose ? wholeChip(root7) : chip(root7.anchor, p.found, root7.anchor && p.found ? () => {
     focusAnchor(root7);
     centerOn(p.x, p.y);
-  } : void 0));
+  } : void 0), root7.resolved ? "resolved" : ""));
   if (root7.anchor && !p.found) {
     const what = root7.anchor.kind === "net" ? `Net ${root7.anchor.label || root7.anchor.id}` : root7.anchor.label || "The item";
     panel2.appendChild(el4("div", "cmt-gone", `${what} is no longer on this ${E.DOC_TYPE === "kicad_sch" ? "sheet" : "board"}. The thread stays where it was.`));
@@ -216502,7 +216549,7 @@ function showThread(rootId, keepPlace = false) {
       const text7 = ta.value.trim();
       if (!text7) return;
       reply.disabled = true;
-      if (await call4(`/api/docs/${root7.docId}/comments`, "POST", { body: text7, parentId: rootId })) ta.value = "";
+      if (await call4(root7.projectId ? `/api/projects/${root7.projectId}/comments` : `/api/docs/${root7.docId}/comments`, "POST", { body: text7, parentId: rootId })) ta.value = "";
       reply.disabled = false;
     };
     reply.addEventListener("click", () => {
@@ -216522,8 +216569,9 @@ function showThread(rootId, keepPlace = false) {
     form4.appendChild(el4("span", "hint", "Sign in to reply."));
     panel2.appendChild(form4);
   }
-  if (!(keepPlace && was === rootId)) panelAt(p.x, p.y);
-  else panel2.classList.add("open");
+  if (keepPlace && was === rootId) panel2.classList.add("open");
+  else if (loose) panelInCorner();
+  else panelAt(p.x, p.y);
   listEl.scrollTop = listEl.scrollHeight;
   if (was !== rootId) {
     dropHighlight();
@@ -216533,14 +216581,18 @@ function showThread(rootId, keepPlace = false) {
   }
 }
 function openThreadAction(id) {
-  const c = comments().find((x) => x.id === id);
+  const c = openable().find((x) => x.id === id);
   if (!c) return;
+  if (unpinned(c)) {
+    showThread(c.id);
+    return;
+  }
   const p = pinOf(c);
   centerOn(p.x, p.y);
   showThread(c.id);
   if (c.anchor && c.anchor.kind === "item") focusAnchor(c);
 }
-var TASK_STATES, jiraFor, peopleFor, comments, kdoc2, IU4, me2, docId2, project3, canComment, panel2, pins, stageEl, worldEl, request3, draft, ownHighlight, PARTS, projectLoad;
+var TASK_STATES, jiraFor, peopleFor, comments, projectComments, openable, unpinned, kdoc2, IU4, me2, docId2, project3, canComment, panel2, pins, stageEl, worldEl, request3, draft, ownHighlight, PARTS, projectLoad;
 var init_comments = __esm({
   "web/domains/pcb/editor/comments.ts"() {
     "use strict";
@@ -216560,6 +216612,9 @@ var init_comments = __esm({
     jiraFor = null;
     peopleFor = null;
     comments = () => E.comments;
+    projectComments = () => E.projectComments;
+    openable = () => [...comments(), ...projectComments()];
+    unpinned = (c) => !!c.projectId || c.anchor?.kind === "document";
     kdoc2 = () => E.kdoc;
     IU4 = () => E.IU;
     me2 = () => state.me;
@@ -220021,6 +220076,7 @@ async function connect() {
       if (was !== msg.role) toast(msg.role === "editor" ? "You can now edit this project" : msg.role === "commenter" ? "You can now comment on this project, but not change it" : "You now have view-only access to this project", 4500);
     }
     if (msg.type === "comment") noteCommentMsg(msg);
+    if (msg.type === "project_comment") noteProjectCommentMsg(msg);
     if (msg.type === "chat") noteChatMsg(msg);
     if (msg.type === "proposal") noteProposalMsg(msg);
     if (msg.type === "versions") onVersionsNotice(msg);
@@ -224840,6 +224896,7 @@ function leaveDoc() {
   E.highlightIds = null;
   E.peerState = {};
   E.comments = [];
+  E.projectComments = [];
   E.followPeer = null;
   E.followCursor = false;
   E.followPresentation = false;
@@ -224874,7 +224931,7 @@ function leaveDoc() {
   closeThread();
   leaveCursorChat();
   store.slice("document", { layers: [], hiddenLayers: [], copperLayers: [], items: [], sheets: [], hasDoc: false, notice: null });
-  store.set({ comments: [], otherComments: [], openThread: null, peers: { list: [], follow: null } });
+  store.set({ comments: [], otherComments: [], projectComments: [], openThread: null, peers: { list: [], follow: null } });
   renderProps();
 }
 async function prefetchDoc(doc2) {
@@ -232199,6 +232256,7 @@ function build3(input) {
           break;
         }
         default: {
+          if (typeof e.op !== "string" || !e.op) throw new ToolError(`it has no op. An edit names what it does: { op: "set_page", title: "Main" }, { op: "move", ref: "R1", x: 50, y: 40 }`);
           if (!BOARD_OPS.has(e.op) && !SHEET_OPS.has(e.op)) throw new ToolError(`unknown op "${e.op}"`);
           const both = SHEET_OPS.has(e.op) && BOARD_OPS.has(e.op);
           if (!both) {
