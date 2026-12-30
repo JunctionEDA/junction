@@ -32,7 +32,7 @@ The words can be loose. **GT2 pulley 20T 5mm bore**, **lazy susan 6 inch** and *
 
 - The sizes that other parts must fit, such as bores, bolt holes, shafts, flanges and outside sizes, come from the standard or the usual maker's tables.
 - Some small sizes differ from maker to maker, such as hub lengths, the flat on a shaft or the shape of a casting. There Junction uses a typical value, and the part's note says so. Check the drawing of the part you buy before you make something that must fit it closely.
-- Screw threads are not cut. The screw and its hole are both drawn at the thread's outside diameter.
+- Threads are not modelled. A screw and its hole are both drawn at the thread's outside diameter, and a lead screw shows its thread as rings.
 
 ## Through the assistant
 

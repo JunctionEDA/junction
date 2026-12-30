@@ -4472,7 +4472,7 @@ The words can be loose. **GT2 pulley 20T 5mm bore**, **lazy susan 6 inch** and *
 | **Pillow blocks and flange bearings** | UCP, UCFL and UCF units, and the small KP08 and KFL08 family | \`UCP205\`, \`KP08\` |
 | **Lazy Susans and turntables** | Square, 2 to 12 inch. Round aluminium, 120 to 1000 mm. Slewing rings and crossed roller bearings | \`lazy susan 6 inch\` |
 | **Timing pulleys and belts** | GT2 from 16 to 80 teeth, toothed and smooth idlers, closed and straight belts. HTD 3M, 5M and 8M, and T2.5, T5 and T10 pulleys | \`GT2 pulley 20T 5mm bore\` |
-| **Lead screws and nuts** | T8 with 2, 4 or 8 mm of travel per turn, metric trapezoidal from Tr10 up, and inch ACME, at any length. Brass, anti-backlash, hex and flanged nuts | \`T8 lead screw 300\`, \`T8 nut\` |
+| **Lead screws and nuts** | T8 with 2, 4 or 8 mm of travel per turn, metric trapezoidal from Tr8 to Tr40, and inch ACME, at any length. Brass, anti-backlash, hex and flanged nuts | \`T8 lead screw 300\`, \`T8 nut\` |
 | **Stepper motors** | NEMA 8, 11, 14, 16, 17, 23, 24 and 34 by body length, geared motors, motors with a lead screw, 28BYJ-48, brackets, plates and dampers | \`NEMA 17 48mm\` |
 | **Fasteners and basics** | Socket, button, flat and hex head screws, set screws, nuts, washers, dowel pins, standoffs, ball and linear bearings, T-slot extrusion | \`M5x20 socket head\`, \`608 bearing\` |
 
@@ -4480,7 +4480,7 @@ The words can be loose. **GT2 pulley 20T 5mm bore**, **lazy susan 6 inch** and *
 
 - The sizes that other parts must fit, such as bores, bolt holes, shafts, flanges and outside sizes, come from the standard or the usual maker's tables.
 - Some small sizes differ from maker to maker, such as hub lengths, the flat on a shaft or the shape of a casting. There Junction uses a typical value, and the part's note says so. Check the drawing of the part you buy before you make something that must fit it closely.
-- Screw threads are not cut. The screw and its hole are both drawn at the thread's outside diameter.
+- Threads are not modelled. A screw and its hole are both drawn at the thread's outside diameter, and a lead screw shows its thread as rings.
 
 ## Through the assistant
 
