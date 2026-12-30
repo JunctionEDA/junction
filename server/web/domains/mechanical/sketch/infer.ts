@@ -17,6 +17,8 @@ export interface Hint { kind: HintKind; at: Vec2 }
 
 export interface Snap {
   p: Vec2;
+  /** where the pointer was, when a typed measure puts the place somewhere else (sketch/draw.ts) */
+  asked?: Vec2;
   /** an existing point to share */
   point?: string;
   origin?: boolean;

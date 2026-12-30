@@ -5,9 +5,11 @@
 // a trimmed end stays on the curve that cut it, a mirror stays a mirror).  Pure: no pointer, no solver.
 import type { Vec2 } from "../core/geometry";
 import type { SketchData, SketchEntity } from "./format";
+import { endsOf } from "./curves";
 import { curvesAt, nearestOn } from "./infer";
 import type { Draft } from "./model";
-import { arcSweep, dist, lineMeet, mapPoints, pointAt, pointsOf, resolveEntity, type Resolved } from "./refs";
+import { isPattern } from "./pattern";
+import { ORIGIN, arcSweep, dist, lineMeet, mapPoints, pointAt, pointsOf, resolve, resolveEntity, type Resolved } from "./refs";
 
 const TOL = 1e-7;
 const TAU = Math.PI * 2;
@@ -96,7 +98,7 @@ function dropIfLoose(d: Draft, point: string): void {
 }
 
 /** Why a curve that follows the model cannot be cut about: it would be put back whole on the next rebuild. */
-const followsModel = (d: Draft, id: string): string | null => (d.data.entities[id]?.projected === true ? "That curve follows the model, so it cannot be cut or lengthened. Make it construction and draw over it, or delete it." : null);
+const followsModel = (d: Pick<Draft, "data">, id: string): string | null => (d.data.entities[id]?.projected === true ? "That curve follows the model, so it cannot be cut or lengthened. Make it construction and draw over it, or delete it." : null);
 
 // ---------------------------------------------------------------- trim
 /** Remove the stretch of a curve under `click`, up to the curves that cross it on either side. */
@@ -195,116 +197,236 @@ export function extend(d: Draft, id: string, click: Vec2): string | null {
   return null;
 }
 
+// ---------------------------------------------------------------- corners
+/** One of the two curves that make a corner: its far end, and the way it leaves the corner. */
+interface Side { id: string; k: Extract<Curve, { kind: "line" | "arc" }>; far: string; u: Vec2 }
+interface Corner { at: string; p: Vec2; sides: [Side, Side]; /** other points held on the corner by a coincident constraint, and those constraints */ twins: string[]; ties: string[] }
+
+/**
+ * The corner at a point: the two lines (or arcs) that end there, or why it is none.  Construction lines that end
+ * there too are left out when two drawn curves do (the diagonal of a centre rectangle), and two ends that are held
+ * together by a constraint are one corner.  Changes nothing: `oneCorner` makes the two ends one point.
+ */
+function cornerAt(d: Pick<Draft, "data">, at: string, arcs: boolean): Corner | string {
+  const data = d.data, none = `Click a corner where two ${arcs ? "lines or arcs" : "lines"} meet.`;
+  const p = at === ORIGIN ? null : pointAt(data, at); if (!p) return none;
+  const twins: string[] = [], ties: string[] = [];
+  for (const [id, c] of Object.entries(data.constraints)) {
+    if (c.type !== "coincident" || c.refs.length !== 2) continue;
+    const [q, r] = c.refs.map((x) => resolve(data, x)); if (!q || !r || q.kind !== "point" || r.kind !== "point") continue;
+    const other = q.id === at ? r.id : r.id === at ? q.id : null;
+    if (other && other !== ORIGIN && other !== at) { twins.push(other); ties.push(id); }
+  }
+  const ends = [at, ...twins], here = ends.flatMap((q) => curvesAt(data, q).map((id) => ({ id, q })));
+  const drawn = here.filter((x) => !data.entities[x.id].construction), two = here.length === 2 ? here : drawn;
+  if (two.length !== 2 || two[0].id === two[1].id) return none;
+  if (Object.values(data.entities).some((e) => !e.construction && e.type !== "line" && e.type !== "arc" && endsOf(e)?.some((q) => ends.includes(q)))) return none;
+  const sides: Side[] = [];
+  for (const { id, q } of two) {
+    const k = resolveEntity(data, id);
+    if (!k || (k.kind !== "line" && !(arcs && k.kind === "arc"))) return none;
+    const why = followsModel(d, id); if (why) return why;
+    if (k.kind === "line") { const far = k.e.a === q ? k.e.b : k.e.a; sides.push({ id, k, far, u: unit(sub(pointAt(data, far)!, p)) }); }
+    else if (k.kind === "arc") {
+      // leaving its start an arc runs counter-clockwise, leaving its end it runs back
+      const w = unit(sub(p, k.c)), s = k.e.start === q ? 1 : -1;
+      sides.push({ id, k, far: k.e.start === q ? k.e.end : k.e.start, u: [-w[1] * s, w[0] * s] });
+    }
+  }
+  const [u, v] = [sides[0].u, sides[1].u];
+  if (Math.abs(u[0] * v[1] - u[1] * v[0]) < (arcs && sides.some((x) => x.k.kind === "arc") ? 1e-4 : 1e-9)) return sides.every((x) => x.k.kind === "line") ? "Those lines do not make a corner." : "Those two run on smoothly into each other: there is no corner to cut.";
+  return { at, p, sides: sides as [Side, Side], twins, ties };
+}
+/** The two lines or arcs that a chamfer at this point would cut back, in the order they were drawn; null when it is no such corner. */
+export function cornerSides(data: SketchData, at: string): [string, string] | null {
+  const k = cornerAt({ data }, at, true);
+  return typeof k === "string" ? null : [k.sides[0].id, k.sides[1].id];
+}
+/** Make two ends that were only held together one point, so that there is one corner to speak about. */
+function oneCorner(d: Draft, c: Corner): void {
+  for (const id of c.ties) d.unconstrain(id);
+  for (const q of c.twins) if (d.data.entities[q]) d.merge(q, c.at);
+}
+
+/**
+ * What was said about a side up to the corner is still meant up to the corner, not up to where the cut now starts: a
+ * length becomes the distance from the far end to the sharp corner, a reference to the side's end at the corner
+ * becomes one to the corner itself, and what was said of the whole side (as long as another one, a point in the middle
+ * of it) is said of a construction line that still runs all the way.  Returns the arcs that got such a stand-in, which
+ * holds the corner on their circle by itself.
+ */
+function keepToCorner(d: Draft, c: Corner): Set<string> {
+  const arcs = new Set<string>();
+  for (const { id, k, far } of c.sides) {
+    const e = d.data.entities[id] as unknown as { a?: string; start?: string }, end = (e.a ?? e.start) === c.at ? "start" : "end";
+    let whole: string | null = null;
+    const stand = (): string => {
+      if (!whole) { if (k.kind === "arc") { whole = d.arc(k.e.center, end === "start" ? c.at : far, end === "start" ? far : c.at, true); arcs.add(id); } else whole = d.line(far, c.at, true); }
+      return whole;
+    };
+    for (const cid of d.constraintsOn(id)) {
+      const x = d.data.constraints[cid], bare = x.refs.some((r) => r.entity === id && !r.at);
+      if (x.type === "distance" && x.refs.length === 1 && bare) d.data.constraints[cid] = { ...x, refs: [{ entity: far }, { entity: c.at }] };
+      else if (bare && (x.type === "midpoint" || x.type === "arclength" || (x.type === "equal" && k.kind === "line"))) { const to = stand(); d.data.constraints[cid] = { ...x, refs: x.refs.map((r) => (r.entity === id && !r.at ? { ...r, entity: to } : r)) }; }
+      else if (x.refs.some((r) => r.entity === id && r.at === end)) d.data.constraints[cid] = { ...x, refs: x.refs.map((r) => (r.entity === id && r.at === end ? { entity: c.at } : r)) };
+    }
+  }
+  return arcs;
+}
+/** Let a side end at `to` instead of at the corner. */
+function endAt(d: Draft, side: Side, corner: string, to: string): void {
+  const e = d.data.entities[side.id], at = (p: string) => (p === corner ? to : p);
+  if (e.type === "line") d.set(side.id, { ...e, a: at(e.a), b: at(e.b) }); else if (e.type === "arc") d.set(side.id, { ...e, start: at(e.start), end: at(e.end) });
+}
+const lengthOf = (d: Draft, side: Side, corner: Vec2): number => dist(pointAt(d.data, side.far)!, corner);
+
 // ---------------------------------------------------------------- fillet
-/** Round the corner where two lines meet at `corner` with an arc of radius `r`, tangent to both. */
-export function fillet(d: Draft, corner: string, r: number): string | null {
+/** Round the corner where two lines meet at `corner` with an arc of radius `r`, tangent to both.  `text`: what was typed for `r`, when it was more than a number. */
+export function fillet(d: Draft, corner: string, r: number, text?: string): string | null {
   if (!(r > 0)) return "The fillet radius must be more than zero.";
-  const p = pointAt(d.data, corner);
-  const lines = curvesAt(d.data, corner).filter((id) => d.data.entities[id].type === "line");
-  if (!p || lines.length !== 2 || curvesAt(d.data, corner).length !== 2) return "Click a corner where two lines meet.";
-  const far = lines.map((id) => { const e = d.data.entities[id] as { a: string; b: string }; return e.a === corner ? e.b : e.a; });
-  const a = pointAt(d.data, far[0]), b = pointAt(d.data, far[1]);
-  if (!a || !b) return "Click a corner where two lines meet.";
-  const u = unit(sub(a, p)), v = unit(sub(b, p));
-  const cos = u[0] * v[0] + u[1] * v[1], angle = Math.acos(Math.max(-1, Math.min(1, cos)));
+  const k = cornerAt(d, corner, false); if (typeof k === "string") return k;
+  const { p, sides } = k, [u, v] = [sides[0].u, sides[1].u];
+  const angle = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
   if (angle < 1e-6 || Math.PI - angle < 1e-6) return "Those lines do not make a corner.";
   const back = r / Math.tan(angle / 2);
-  if (back > dist(a, p) - 1e-9 || back > dist(b, p) - 1e-9) return "That radius is too large for this corner.";
+  if (sides.some((s) => back > lengthOf(d, s, p) - 1e-9)) return "That radius is too large for this corner.";
   const t1: Vec2 = [p[0] + u[0] * back, p[1] + u[1] * back], t2: Vec2 = [p[0] + v[0] * back, p[1] + v[1] * back];
   const bis = unit([u[0] + v[0], u[1] + v[1]]), reach = r / Math.sin(angle / 2);
   const c: Vec2 = [p[0] + bis[0] * reach, p[1] + bis[1] * reach];
+  oneCorner(d, k);
   const q1 = d.point(t1), q2 = d.point(t2), centre = d.point(c);
-  // What was said about the lines up to the corner is still meant up to the corner, not up to where the arc
-  // now starts: a length becomes the distance from the far end to the sharp corner, and a reference to the
-  // line's end at the corner becomes a reference to the corner itself.
-  lines.forEach((id, i) => {
-    const e = d.data.entities[id] as { a: string; b: string };
-    const end = e.a === corner ? "start" : "end";
-    for (const cid of d.constraintsOn(id)) {
-      const k = d.data.constraints[cid];
-      if (k.type === "distance" && k.refs.length === 1 && !k.refs[0].at) d.data.constraints[cid] = { ...k, refs: [{ entity: far[i] }, { entity: corner }] };
-      else if (k.refs.some((r) => r.entity === id && r.at === end)) d.data.constraints[cid] = { ...k, refs: k.refs.map((r) => (r.entity === id && r.at === end ? { entity: corner } : r)) };
-    }
-  });
-  const swap = (id: string, to: string) => { const e = d.data.entities[id] as { type: "line"; a: string; b: string }; d.set(id, { ...e, a: e.a === corner ? to : e.a, b: e.b === corner ? to : e.b }); };
-  swap(lines[0], q1); swap(lines[1], q2);
+  keepToCorner(d, k);
+  endAt(d, sides[0], corner, q1); endAt(d, sides[1], corner, q2);
   // counter-clockwise the short way round
   const ccw = (t1[0] - c[0]) * (t2[1] - c[1]) - (t1[1] - c[1]) * (t2[0] - c[0]) > 0;
   const arc = d.arc(centre, ccw ? q1 : q2, ccw ? q2 : q1, false);
-  d.constrain("tangent", [lines[0], arc]); d.constrain("tangent", [lines[1], arc]);
-  d.constrain("radius", [arc], { value: r });
-  // dimensions that reached to the sharp corner still do: the corner stays as a point where the two lines would meet
-  if (d.constraintsOn(corner).length) { d.constrain("coincident", [corner, lines[0]]); d.constrain("coincident", [corner, lines[1]]); }
+  d.constrain("tangent", [sides[0].id, arc]); d.constrain("tangent", [sides[1].id, arc]);
+  d.constrain("radius", [arc], { value: r, ...(text ? { expr: text } : {}) });
+  // what reached to the sharp corner still does (a dimension, a diagonal, the copies of a pattern): the corner stays
+  // as a point where the two lines would meet
+  const repeated = Object.values(d.data.constraints).some((c) => isPattern(c) && (corner in c.map || Object.values(c.map).some((l) => l.includes(corner))));
+  if (repeated || d.constraintsOn(corner).length || Object.values(d.data.entities).some((e) => pointsOf(e).includes(corner))) { d.constrain("coincident", [corner, sides[0].id]); d.constrain("coincident", [corner, sides[1].id]); }
   else d.remove([corner]);
   return null;
 }
 
 // ---------------------------------------------------------------- chamfer
+export interface ChamferOptions {
+  /** the curve of the corner that `distance` runs along (otherwise the one that was drawn first) */
+  along?: string;
+  /** the angle of the cut to that side, in degrees, in place of a second distance */
+  angle?: number;
+  /** what was typed for a value that was more than a number: the dimension keeps it */
+  texts?: { [key: string]: string };
+}
 /**
- * Cut the corner where two lines meet at `corner` with a straight line, `distance` back along the first line
- * and `distance2` (the same when not given) along the second.  The corner stays as a point the two lines still
- * aim at, and each setback is a dimension from it, so the chamfer can be resized.
+ * Cut the corner at `corner` with a straight line, `distance` back along one side and `distance2` (the same when not
+ * given) along the other; or `distance` back and then at `angle` to that side.  The sides are lines or arcs, and a
+ * distance is measured straight from the corner.  The corner stays as a point the two sides still aim at, and what
+ * was given is dimensioned from it (an angle from a construction line that fills the cut corner's first side), so the
+ * chamfer can be resized.
  */
-export function chamfer(d: Draft, corner: string, distance: number, distance2: number = distance): string | null {
-  if (!(distance > 0) || !(distance2 > 0)) return "The chamfer distance must be more than zero.";
-  const p = pointAt(d.data, corner);
-  const lines = curvesAt(d.data, corner).filter((id) => d.data.entities[id].type === "line");
-  if (!p || lines.length !== 2 || curvesAt(d.data, corner).length !== 2) return "Click a corner where two lines meet.";
-  const far = lines.map((id) => { const e = d.data.entities[id] as { a: string; b: string }; return e.a === corner ? e.b : e.a; });
-  const a = pointAt(d.data, far[0]), b = pointAt(d.data, far[1]);
-  if (!a || !b) return "Click a corner where two lines meet.";
-  const u = unit(sub(a, p)), v = unit(sub(b, p));
-  if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-9) return "Those lines do not make a corner.";
-  if (distance > dist(a, p) - 1e-9 || distance2 > dist(b, p) - 1e-9) return "That chamfer is too large for this corner.";
-  const q1 = d.point([p[0] + u[0] * distance, p[1] + u[1] * distance]), q2 = d.point([p[0] + v[0] * distance2, p[1] + v[1] * distance2]);
-  // what was said about the lines up to the corner is still meant up to the corner (as for a fillet)
-  lines.forEach((id, i) => {
-    const e = d.data.entities[id] as { a: string; b: string };
-    const end = e.a === corner ? "start" : "end";
-    for (const cid of d.constraintsOn(id)) {
-      const k = d.data.constraints[cid];
-      if (k.type === "distance" && k.refs.length === 1 && !k.refs[0].at) d.data.constraints[cid] = { ...k, refs: [{ entity: far[i] }, { entity: corner }] };
-      else if (k.refs.some((r) => r.entity === id && r.at === end)) d.data.constraints[cid] = { ...k, refs: k.refs.map((r) => (r.entity === id && r.at === end ? { entity: corner } : r)) };
-    }
-  });
-  const swap = (id: string, to: string) => { const e = d.data.entities[id] as { type: "line"; a: string; b: string }; d.set(id, { ...e, a: e.a === corner ? to : e.a, b: e.b === corner ? to : e.b }); };
-  swap(lines[0], q1); swap(lines[1], q2);
-  d.line(q1, q2, false);
-  d.constrain("coincident", [corner, lines[0]]); d.constrain("coincident", [corner, lines[1]]);
-  d.constrain("distance", [corner, q1], { value: distance }); d.constrain("distance", [corner, q2], { value: distance2 });
+export function chamfer(d: Draft, corner: string, distance: number, distance2: number = distance, o: ChamferOptions = {}): string | null {
+  if (!(distance > 0) || (o.angle === undefined && !(distance2 > 0))) return "The chamfer distance must be more than zero.";
+  const k = cornerAt(d, corner, true); if (typeof k === "string") return k;
+  const second = o.along === undefined ? 1 : k.sides.findIndex((s) => s.id !== o.along);
+  if (o.along !== undefined && !k.sides.some((s) => s.id === o.along)) return "The first distance has to run along one of the two sides of that corner.";
+  const first = k.sides[1 - second], other = k.sides[second], { p } = k, big = "That chamfer is too large for this corner.";
+  const a = backAlong(d, first, p, distance); if (!a) return big;
+  let b: Vec2 | null;
+  if (o.angle === undefined) b = backAlong(d, other, p, distance2);
+  else {
+    if (first.k.kind !== "line") return "The angle is measured from a straight side: give the distance along the line of that corner.";
+    if (!(o.angle > 0 && o.angle < 180)) return "The angle of a chamfer is between 0 and 180 degrees.";
+    const { u } = first, v = other.u, side = u[0] * v[1] - u[1] * v[0] > 0 ? 1 : -1, t = (o.angle * Math.PI) / 180;
+    // away from the cut's first end, `angle` off the way to the corner, to the side the other curve is on
+    const w: Vec2 = [-u[0] * Math.cos(t) - u[1] * side * Math.sin(t), -u[1] * Math.cos(t) + u[0] * side * Math.sin(t)];
+    const met = firstMeet(d, other, p, a, w); if (typeof met === "string") return met === "short" ? big : met;
+    b = met;
+  }
+  if (!b) return big;
+  oneCorner(d, k);
+  const q1 = d.point(a), q2 = d.point(b), stood = keepToCorner(d, k);
+  endAt(d, first, corner, q1); endAt(d, other, corner, q2);
+  const thin = (s: Side) => !!d.data.entities[s.id].construction, cut = d.line(q1, q2, thin(first) && thin(other));
+  for (const s of k.sides) if (!stood.has(s.id)) d.constrain("coincident", [corner, s.id]);
+  const text = (key: string) => (o.texts?.[key] ? { expr: o.texts[key] } : {});
+  d.constrain("distance", [corner, q1], { value: distance, ...text("distance") });
+  if (o.angle === undefined) d.constrain("distance", [corner, q2], { value: distance2, ...text("distance2") });
+  else d.constrain("angle", [d.line(q1, corner, true), cut], { value: o.angle, ...text("angle") });
   return null;
+}
+/** The place on a side that is `back` from the corner, straight; null when the side ends before that. */
+function backAlong(d: Draft, s: Side, p: Vec2, back: number): Vec2 | null {
+  if (s.k.kind === "line") return back > lengthOf(d, s, p) - 1e-9 ? null : [p[0] + s.u[0] * back, p[1] + s.u[1] * back];
+  const { c, r } = s.k, { a0, a1 } = arcSweep(c, s.k.s, s.k.en);
+  if (back >= 2 * r) return null;
+  const turn = 2 * Math.asin(back / (2 * r)); if (turn > a1 - a0 - 1e-9) return null;
+  const t = Math.atan2(p[1] - c[1], p[0] - c[0]) + (s.u[1] * (p[0] - c[0]) - s.u[0] * (p[1] - c[1]) > 0 ? turn : -turn);
+  return [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)];
+}
+/** Where a ray meets a side, nearest the corner; "short": only past the side's end; otherwise a sentence. */
+function firstMeet(d: Draft, s: Side, p: Vec2, from: Vec2, w: Vec2): Vec2 | string {
+  const ray = { kind: "line", id: "", e: { type: "line", a: "", b: "" }, a: from, b: [from[0] + w[0], from[1] + w[1]] } as Curve;
+  const ahead = (q: Vec2) => (q[0] - from[0]) * w[0] + (q[1] - from[1]) * w[1] > 1e-9;
+  if (s.k.kind === "line") {
+    const q = carriersMeet(ray, s.k)[0], along = q ? (q[0] - p[0]) * s.u[0] + (q[1] - p[1]) * s.u[1] : 0;
+    if (!q || !ahead(q) || along < 1e-9) return "At that angle the cut never reaches the other side. Use a smaller angle.";
+    return along > lengthOf(d, s, p) - 1e-9 ? "short" : q;
+  }
+  // round the arc from the corner: the first place the ray crosses it
+  const { c } = s.k, { a0, a1 } = arcSweep(c, s.k.s, s.k.en), fwd = s.u[1] * (p[0] - c[0]) - s.u[0] * (p[1] - c[1]) > 0, t0 = Math.atan2(p[1] - c[1], p[0] - c[0]);
+  const hits = carriersMeet(ray, s.k).filter(ahead).map((q) => { let t = (Math.atan2(q[1] - c[1], q[0] - c[0]) - t0) * (fwd ? 1 : -1); while (t < 1e-9) t += TAU; while (t >= TAU) t -= TAU; return { q, t }; }).sort((x, y) => x.t - y.t);
+  if (!hits.length) return "At that angle the cut never reaches the other side. Use a smaller angle.";
+  return hits[0].t > a1 - a0 - 1e-9 ? "short" : hits[0].q;
 }
 
 // ---------------------------------------------------------------- slot round a curve
 /**
- * A slot of `width` round a line or an arc: the curve becomes the slot's centre line (construction), with a
- * side on either hand and a round end on each of its ends.  The sides stay parallel to (or on one centre with)
- * the curve, the ends tangent to the sides, and one dimension holds the width.
+ * The outline of a slot of `width` about a line or an arc: a side on either hand and a round end on each of its ends,
+ * tangent to the sides.  Returns its two sides (the ones a width is measured between), or why there can be none.
+ *
+ * About an arc, the end cap turns about a point of its own, held on a line from the arc's centre to its end.  With the
+ * cap on the arc's end itself the four arcs and the arc they follow say one thing twice (the ends of all five are at
+ * the same distances from the centre), and the solver reports that.  `construction`: see `Draft.line`.
  */
-export function slotAround(d: Draft, id: string, width: number): string | null {
+export function slotOutline(d: Draft, id: string, width: number, construction?: boolean): { sides: [string, string] } | string {
   if (!(width > 0)) return "The slot's width must be more than zero.";
   const k = resolveEntity(d.data, id);
   if (!k || (k.kind !== "line" && k.kind !== "arc")) return "Pick a line or an arc to make a slot round.";
-  const r = width / 2, e = d.data.entities[id];
+  const r = width / 2, join = (...ids: string[]) => ids.forEach((x, i) => d.constrain("tangent", [x, ids[(i + 1) % ids.length]]));
   if (k.kind === "line") {
     const l = dist(k.a, k.b); if (l < 1e-9) return "That line has no length.";
     const n: Vec2 = [-(k.b[1] - k.a[1]) / l, (k.b[0] - k.a[0]) / l];
     const at = (p: Vec2, s: number): string => d.point([p[0] + n[0] * r * s, p[1] + n[1] * r * s]);
     const a = at(k.a, -1), b = at(k.b, -1), c = at(k.b, 1), f = at(k.a, 1);
-    const bottom = d.line(a, b, false), right = d.arc(k.e.b, b, c, false), top = d.line(c, f, false), left = d.arc(k.e.a, f, a, false);
-    d.constrain("tangent", [bottom, right]); d.constrain("tangent", [right, top]); d.constrain("tangent", [top, left]); d.constrain("tangent", [left, bottom]);
+    const bottom = d.line(a, b, construction), right = d.arc(k.e.b, b, c, construction), top = d.line(c, f, construction), left = d.arc(k.e.a, f, a, construction);
+    join(bottom, right, top, left);
     d.constrain("parallel", [id, bottom]);
-    d.constrain("distance", [bottom, top], { value: width });
-  } else {
-    if (r >= k.r - 1e-9) return "That slot is too wide for the arc it follows.";
-    const on = (p: Vec2, rad: number): string => { const u = unit(sub(p, k.c)); return d.point([k.c[0] + u[0] * rad, k.c[1] + u[1] * rad]); };
-    const is = on(k.s, k.r - r), ie = on(k.en, k.r - r), os = on(k.s, k.r + r), oe = on(k.en, k.r + r);
-    // counter-clockwise: the outer side from start to end, the inner the same way; the caps the short way round each end
-    const outer = d.arc(k.e.center, os, oe, false), inner = d.arc(k.e.center, is, ie, false);
-    const capEnd = d.arc(k.e.end, oe, ie, false), capStart = d.arc(k.e.start, is, os, false);
-    d.constrain("tangent", [outer, capEnd]); d.constrain("tangent", [capEnd, inner]); d.constrain("tangent", [inner, capStart]); d.constrain("tangent", [capStart, outer]);
-    d.constrain("distance", [inner, outer], { value: width });
+    return { sides: [bottom, top] };
   }
+  const { a0, a1 } = arcSweep(k.c, k.s, k.en);
+  if (r >= k.r - 1e-9) return "That slot is too wide for the arc it follows.";
+  if (a1 - a0 > Math.PI && dist(k.s, k.en) < width + 1e-9) return "The two ends of that slot would run into each other: make it narrower.";
+  const on = (p: Vec2, rad: number): string => { const u = unit(sub(p, k.c)); return d.point([k.c[0] + u[0] * rad, k.c[1] + u[1] * rad]); };
+  const is = on(k.s, k.r - r), ie = on(k.en, k.r - r), os = on(k.s, k.r + r), oe = on(k.en, k.r + r), cap = on(k.en, k.r);
+  const spoke = Object.keys(d.data.entities).find((x) => { const e = d.data.entities[x]; return e.type === "line" && ((e.a === k.e.center && e.b === k.e.end) || (e.b === k.e.center && e.a === k.e.end)); }) || d.line(k.e.center, k.e.end, true);
+  // counter-clockwise: the outer side from start to end, the inner the same way; the caps the short way round each end
+  const outer = d.arc(k.e.center, os, oe, construction), inner = d.arc(k.e.center, is, ie, construction);
+  const capEnd = d.arc(cap, oe, ie, construction), capStart = d.arc(k.e.start, is, os, construction);
+  join(outer, capEnd, inner, capStart);
+  d.constrain("coincident", [cap, spoke]);
+  return { sides: [inner, outer] };
+}
+
+/**
+ * A slot of `width` round a line or an arc: the curve becomes the slot's centre line (construction), its outline is
+ * `slotOutline`, and one dimension holds the width.
+ */
+export function slotAround(d: Draft, id: string, width: number, text?: string): string | null {
+  const made = slotOutline(d, id, width, false); if (typeof made === "string") return made;
+  d.constrain("distance", made.sides, { value: width, ...(text ? { expr: text } : {}) });
+  const e = d.data.entities[id];
   if (!e.construction) d.set(id, { ...e, construction: true } as SketchEntity);
   return null;
 }
@@ -337,10 +459,11 @@ export function chainOf(data: SketchData, id: string, among?: ReadonlySet<string
 /**
  * Offset curves by `distance` towards the side `toward` lies on.  Curves that join are offset as one outline,
  * and the corners are remade where the offset curves meet.  Each new line is parallel to its original, each new
- * arc shares its original's centre, and one distance dimension drives the offset.
+ * arc shares its original's centre, and one distance dimension drives the offset (`text`: as for `fillet`).
  */
-export function offset(d: Draft, ids: readonly string[], distance: number, toward: Vec2): string | null {
+export function offset(d: Draft, ids: readonly string[], distance: number, toward: Vec2, text?: string): string | null {
   if (!(distance > 0)) return "The offset distance must be more than zero.";
+  const value = { value: distance, ...(text ? { expr: text } : {}) };
   const data = d.data, among = new Set(ids.filter((id) => { const e = data.entities[id]; return e && e.type !== "point"; }));
   if (!among.size) return "Select the curves to offset.";
   const done = new Set<string>();
@@ -354,7 +477,7 @@ export function offset(d: Draft, ids: readonly string[], distance: number, towar
       const r = dist(toward, k.c) < k.r ? k.r - distance : k.r + distance;
       if (!(r > 1e-9)) return "That offset would shrink a circle to nothing.";
       const copy = d.circle(e.center, r, !!e.construction); made++;
-      d.constrain("distance", [id, copy], { value: distance });   // the gap between the two rims: the offset stays an offset
+      d.constrain("distance", [id, copy], value);   // the gap between the two rims: the offset stays an offset
       continue;
     }
     const chain = chainOf(data, id, among);
@@ -403,7 +526,7 @@ export function offset(d: Draft, ids: readonly string[], distance: number, towar
       if (src.type === "line") {
         const made = d.line(a, b, !!src.construction);
         d.constrain("parallel", [c.id, made]);
-        if (i === chain.findIndex((x) => data.entities[x.id].type === "line")) d.constrain("distance", [c.id, made], { value: distance });
+        if (i === chain.findIndex((x) => data.entities[x.id].type === "line")) d.constrain("distance", [c.id, made], value);
       } else if (src.type === "arc") d.arc(src.center, a, b, !!src.construction);
       made++;
     });

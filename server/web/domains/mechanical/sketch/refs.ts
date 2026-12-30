@@ -212,7 +212,10 @@ export function rimDistance(a: Resolved, b: Resolved, max: boolean): { value: nu
   const ra = isRound(a), rb = isRound(b);
   if (!ra && !rb) return null;
   const c = (ra ? a : b) as Round, o = ra ? b : a;
-  const dir = (to: Vec2): Vec2 => { const l = dist(c.c, to); return l < 1e-12 ? [1, 0] : [(to[0] - c.c[0]) / l, (to[1] - c.c[1]) / l]; };
+  const dir = (to: Vec2): Vec2 => { const l = dist(c.c, to); return l < 1e-12 ? level() : [(to[0] - c.c[0]) / l, (to[1] - c.c[1]) / l]; };
+  // on one centre every direction measures the same: for an arc it is one of its ends (the width of an arc slot is shown
+  // at a round end), the one from which the dimension's text steps off away from it (dims.ts `defaultLabel` goes down)
+  const level = (): Vec2 => { const k = c.kind === "arc" ? c : o.kind === "arc" ? o : null; if (!k) return [1, 0]; const p = k.s[0] <= k.c[0] && k.en[0] < k.c[0] ? k.en : k.s; return [(p[0] - k.c[0]) / k.r, (p[1] - k.c[1]) / k.r]; };
   const on = (k: Round, u: Vec2, s: number): Vec2 => [k.c[0] + u[0] * k.r * s, k.c[1] + u[1] * k.r * s];
   if (isRound(o)) {
     const D = dist(c.c, o.c), u = dir(o.c), same = c.e.center === o.e.center;

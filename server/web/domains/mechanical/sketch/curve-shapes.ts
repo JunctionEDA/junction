@@ -1,16 +1,20 @@
-// curve-shapes.ts — the drawing tools added for the rest of a sketch toolbar: aligned rectangle, three-point
-// circle, polygons, ellipses, conics, splines and Bézier curves.  Each is a ShapeSpec for the engine in
-// sketch/draw.ts, like the ones in sketch/shapes.ts; the curves themselves are sketch/curves.ts.
+// curve-shapes.ts — the drawing tools added for the rest of a sketch toolbar: aligned rectangle, circles through two
+// or three points and circles that touch two or three curves, polygons, ellipses, conics, splines and Bézier curves.
+// Each is a ShapeSpec for the engine in sketch/draw.ts, like the ones in sketch/shapes.ts; the curves themselves are
+// sketch/curves.ts, and which circles touch what is sketch/tangent-circles.ts.
 //
 // As there, every shape is built constrained the way a person means it: a polygon is regular, an aligned
 // rectangle stays a rectangle, a control-point spline's control polygon is drawn as construction lines that
 // can be dimensioned and constrained.
 import type { Vec2 } from "../core/geometry";
 import { ellipseNurbs, interpolate, nurbsAt, samplePiece, type Nurbs } from "./curves";
-import type { ShapeSpec } from "./draw";
+import { lenText } from "./dims";
+import type { ShapeSpec, Typed } from "./draw";
+import type { SketchData } from "./format";
 import { pointFor, type Snap } from "./infer";
-import { circumcentre } from "./shapes";
-import { dist } from "./refs";
+import { circumcentre, dimensionTyped, pointUnder } from "./shapes";
+import { dist, mid, resolveEntity } from "./refs";
+import { fixedPair, isTouchable, nearestPicks, touchingThree, touchingTwo, touchingTwoOfRadius, type Touchable, type TouchingCircle } from "./tangent-circles";
 
 const TAU = Math.PI * 2;
 const sub = (a: Vec2, b: Vec2): Vec2 => [a[0] - b[0], a[1] - b[1]];
@@ -54,7 +58,7 @@ export const alignedRectangle: ShapeSpec = {
     const q = aligned(pts[0].p, pts[1].p, c.p);
     return q ? [[...q, q[0]]] : [[pts[0].p, pts[1].p]];
   },
-  build(d, pts, typed) {
+  build(d, pts, typed, _chain, texts) {
     const q = aligned(pts[0].p, pts[1].p, pts[2].p); if (!q) return false;
     const p0 = pointFor(d, pts[0]), p1 = pointFor(d, pts[1]);
     if (p0 === p1) return false;
@@ -62,17 +66,54 @@ export const alignedRectangle: ShapeSpec = {
     const l = [0, 1, 2, 3].map((i) => d.line(p[i], p[(i + 1) % 4]));
     d.constrain("perpendicular", [l[0], l[1]]); d.constrain("parallel", [l[0], l[2]]); d.constrain("parallel", [l[1], l[3]]);
     if (pts[1].horizontal) d.constrain("horizontal", [l[0]]); else if (pts[1].vertical) d.constrain("vertical", [l[0]]);
-    if (typed.length !== undefined) d.constrain("distance", [l[0]], { value: typed.length });
-    if (typed.width !== undefined) d.constrain("distance", [l[1]], { value: typed.width });
+    dimensionTyped(d, "distance", [l[0]], "length", typed, texts);
+    dimensionTyped(d, "distance", [l[1]], "width", typed, texts);
     return {};
   },
 };
 
-// ---------------------------------------------------------------- three-point circle
+// ---------------------------------------------------------------- circles through two and three points
+const SAME_PLACE = "That is the same place as before. Click another one.";
+
+/**
+ * The circle on a diameter.  An end clicked on an existing point (or the origin) keeps the circle on it, and with
+ * both ends tied the diameter between them stays the circle's: its centre is held midway.  An end that slides on a
+ * curve, or sits in the middle of a line, needs a point of its own, so the diameter is drawn then, as construction.
+ */
+export const circle2: ShapeSpec = {
+  id: "sketch-circle-2point", clicks: 2, drag: true,
+  hint: (n) => (n ? "Click the other end of the diameter, or type the diameter." : "Click one end of a diameter of the circle."),
+  // level or upright is only worth a constraint when the first end is held by something
+  context: (pts) => (pts.length && pointUnder(pts[0]) ? { from: pts[0].p } : { relations: false }),
+  fields: (pts, c) => [{ key: "diameter", label: "Ø", unit: "mm", value: dist(c, pts[0].p) }],
+  constrain: (pts, c, typed) => { const o = pts[0].p, v = sub(c, o), l = len(v); return typed.diameter === undefined ? c : l < 1e-12 ? [o[0] + typed.diameter, o[1]] : [o[0] + (v[0] / l) * typed.diameter, o[1] + (v[1] / l) * typed.diameter]; },
+  accept: (pts, next) => (pts.length && dist(pts[0].p, next.p) < 1e-7 ? "Both ends of the diameter are in the same place. Click the other end somewhere else." : true),
+  preview: (pts, c) => [ring(mid(pts[0].p, c.p), dist(pts[0].p, c.p) / 2), [pts[0].p, c.p]],
+  build(d, pts, typed, _chain, texts) {
+    const [a, b] = pts, l = dist(a.p, b.p); if (l < 1e-7) return false;
+    const held = [pointUnder(a), pointUnder(b)], slides = [a, b].some((s) => !pointUnder(s) && !!(s.midpoint || s.on));
+    const centre = d.point(mid(a.p, b.p));
+    if (slides) {
+      const [p, q] = [pointFor(d, a), pointFor(d, b)]; if (p === q) return false;
+      d.constrain("midpoint", [centre, d.line(p, q, true)]);
+      const id = d.circle(centre, round6(l / 2)); d.constrain("coincident", [p, id]);
+      dimensionTyped(d, "diameter", [id], "diameter", typed, texts);
+      return {};
+    }
+    const id = d.circle(centre, round6(l / 2)), on = held[0] || held[1];
+    if (on) d.constrain("coincident", [on, id]);
+    if (held[0] && held[1]) d.constrain("symmetric", [held[0], held[1], centre]);
+    else if (on && b.horizontal) d.constrain("horizontal", [on, centre]); else if (on && b.vertical) d.constrain("vertical", [on, centre]);
+    dimensionTyped(d, "diameter", [id], "diameter", typed, texts);
+    return {};
+  },
+};
+
 export const circle3: ShapeSpec = {
   id: "sketch-circle-3point", clicks: 3,
   hint: (n) => (n === 0 ? "Click a point on the circle." : n === 1 ? "Click a second point on it." : "Click a third point on it."),
   context: () => ({ relations: false }),
+  accept: (pts, next) => (pts.some((s) => dist(s.p, next.p) < 1e-7) ? SAME_PLACE : pts.length === 2 && !circumcentre(pts[0].p, pts[1].p, next.p) ? "Those three points are in one line, so no circle passes through them. Click to one side of the line." : true),
   preview(pts, c) {
     if (pts.length < 2) return [[pts[0].p, c.p]];
     const o = circumcentre(pts[0].p, pts[1].p, c.p);
@@ -86,6 +127,130 @@ export const circle3: ShapeSpec = {
     return {};
   },
 };
+
+// ---------------------------------------------------------------- circles that touch curves
+const curveAt = (data: SketchData, s: Snap | undefined): Touchable | null => { const r = s && s.on ? resolveEntity(data, s.on) : null; return isTouchable(r) ? r : null; };
+
+/** A circle a click makes, and what the click ties it to. */
+interface Meant {
+  k: TouchingCircle;
+  /** a third curve the click was on: the circle touches that one too */
+  third?: string;
+  /** the click was on a point: the circle passes through it; `at` is which picked curve that point is on, so where it touches it */
+  through?: boolean; at?: number;
+  /** the click was on a point that is the circle's centre */
+  centred?: boolean;
+}
+
+/**
+ * The circle that touches two curves and is as large as the pointer makes it (it passes through the pointer) or as
+ * typed; or the one that touches three.  The curves are picked near where the circle should touch them: of the
+ * circles that fit, that tells which one is meant, and with three curves X goes on to the next.
+ */
+export function tangentCircle(curves: 2 | 3): ShapeSpec {
+  let shown: TouchingCircle | null = null, why = "";
+  /** the circles that touch the three curves in play, and which curves those are; with X, the one that is wanted */
+  let fit: TouchingCircle[] = [], playing = "", wanted: { playing: string; fit: TouchingCircle[]; at: number } | null = null;
+
+  const three = (data: SketchData, picks: Snap[]): TouchingCircle | null => {
+    const c = picks.map((s) => curveAt(data, s)); fit = [];
+    if (c.length !== 3 || !c.every(isTouchable)) return null;
+    playing = JSON.stringify(c.map((k) => (k.kind === "line" ? [k.id, k.a, k.b] : [k.id, k.c, k.r])));
+    if (wanted && wanted.playing === playing) { fit = wanted.fit; return fit[wanted.at]; }
+    fit = nearestPicks(touchingThree(c[0], c[1], c[2]), c, picks.map((s) => s.p));
+    return fit[0] || null;
+  };
+
+  const two = (data: SketchData, pts: Snap[], s: Snap, typed: Typed): Meant | null => {
+    const a = curveAt(data, pts[0]), b = curveAt(data, pts[1]); if (!a || !b) return null;
+    const picks = [pts[0].p, pts[1].p], fixed = fixedPair(a, b), under = !s.asked && (pointUnder(s) || s.midpoint);
+    if (fixed) { const k = touchingTwo(a, b, picks, s.p); return k && { k, centred: !!under && dist(s.p, k.c) < 1e-6 * k.r }; }
+    if (typed.radius !== undefined) { const k = touchingTwo(a, b, picks, s.asked ?? s.p, typed.radius); return k && { k, through: !!under && Math.abs(dist(s.p, k.c) - k.r) < 1e-6 * k.r }; }
+    if (s.on && s.on !== a.id && s.on !== b.id) {
+      const c = curveAt(data, s), k = c && nearestPicks(touchingThree(a, b, c), [a, b, c], [...picks, s.p])[0];
+      if (k) return { k, third: s.on };
+    }
+    const k = touchingTwo(a, b, picks, s.p); if (!k) return null;
+    if (under) { const at = k.at.findIndex((p) => dist(p, s.p) < 1e-6 * k.r); return { k, through: true, ...(at >= 0 ? { at } : {}) }; }
+    return { k };
+  };
+
+  return {
+    id: curves === 2 ? "sketch-circle-tangent2" : "sketch-circle-tangent3", clicks: 3,
+    hint(n) {
+      if (n === 0) return "Click the first line, circle or arc the new circle touches, near where it should touch it.";
+      if (n === 1) return "Click the second one.";
+      if (why) return why;
+      if (curves === 2) return "Move to set the size and click, or type the radius.";
+      return fit.length > 1 ? `Click the third one. ${fit.length} circles touch all three: X shows the next.` : "Click the third one.";
+    },
+    picks: (n) => (n < curves ? (e) => e.type === "line" || e.type === "circle" || e.type === "arc" : null),
+    context: () => ({ relations: false }),
+    // the circle through the pointer, with its radius a round number: the click goes to where that one passes
+    tidy(pts, p, step, data) {
+      const a = curveAt(data, pts[0]), b = curveAt(data, pts[1]); if (pts.length !== 2 || !a || !b || fixedPair(a, b)) return null;
+      const k = touchingTwo(a, b, [pts[0].p, pts[1].p], p); if (!k) return null;
+      const t = touchingTwoOfRadius(a, b, Math.max(step, Math.round(k.r / step) * step)).filter((x) => x.side.every((v, i) => v === k.side[i])).sort((x, y) => dist(x.c, k.c) - dist(y.c, k.c))[0];
+      if (!t || dist(t.c, k.c) > 4 * step) return p;
+      const l = dist(p, t.c); return l < 1e-12 ? p : [t.c[0] + ((p[0] - t.c[0]) / l) * t.r, t.c[1] + ((p[1] - t.c[1]) / l) * t.r];
+    },
+    reset: () => { shown = null; fit = []; wanted = null; why = ""; },
+    key(ev, pts) {
+      if (curves !== 3 || (ev.key !== "x" && ev.key !== "X") || !pts.length) return false;
+      if (pts.length === 2 && fit.length > 1 && shown) wanted = { playing, fit, at: (fit.indexOf(shown) + 1) % fit.length };
+      return true;
+    },
+    accept(pts, next, data, typed) {
+      if (pts.length === 2 && curves === 2) return two(data, pts, next, typed) ? true : typed.radius !== undefined ? `No circle of radius ${lenText(typed.radius)} touches both of them.` : "No circle through that place touches both of them. Click somewhere else.";
+      const k = curveAt(data, next); if (!k) return "Click a line, a circle or an arc.";
+      if (pts.some((s) => s.on === next.on)) return "That one is picked already. Click another line, circle or arc.";
+      for (const s of pts) { const o = curveAt(data, s); if (o && fixedPair(o, k) === "same") return `${k.kind === "line" ? "Those two lines are in one line" : "Those two are parts of one circle"}, so they say the same. Click another one.`; }
+      return pts.length < 2 || three(data, [...pts, next]) ? true : "No circle touches all three of those. Click another one.";
+    },
+    fields(pts, _c, data) {
+      const a = curveAt(data, pts[0]), b = curveAt(data, pts[1]);
+      return curves === 2 && pts.length === 2 && a && b && !fixedPair(a, b) ? [{ key: "radius", label: "R", unit: "mm", value: shown ? shown.r : 0 }] : [];
+    },
+    constrain(pts, c, typed, data) {
+      const m = typed.radius !== undefined && pts.length === 2 ? two(data, pts, { p: c, hints: [], guides: [] }, typed) : null; if (!m) return c;
+      const { k } = m, l = dist(c, k.c), u = l < 1e-12 ? [1, 0] : [(c[0] - k.c[0]) / l, (c[1] - k.c[1]) / l];
+      return [k.c[0] + u[0] * k.r, k.c[1] + u[1] * k.r];
+    },
+    preview(pts, c, data, typed = {}) {
+      shown = null; fit = []; why = "";
+      if (pts.length < 2) return [];
+      if (curves === 3) {
+        if (!c.on || pts.some((s) => s.on === c.on)) return [];
+        shown = three(data, [...pts, c]);
+        if (!shown) why = "No circle touches all three of those. Click another one.";
+      } else {
+        const a = curveAt(data, pts[0]), b = curveAt(data, pts[1]), fixed = a && b && fixedPair(a, b);
+        shown = two(data, pts, c, typed)?.k || null;
+        if (fixed) why = `${fixed === "parallel" ? "The lines are parallel" : "Both have one centre"}, so they set the size. Click where the circle goes.`;
+        else if (!shown && typed.radius !== undefined) why = `No circle of radius ${lenText(typed.radius)} touches both of them.`;
+      }
+      return shown ? [ring(shown.c, shown.r)] : [];
+    },
+    dots: () => (shown ? [shown.c, ...shown.at] : []),
+    build(d, pts, typed, _chain, texts) {
+      const k3 = curves === 3 ? three(d.data, pts) : null, m: Meant | null = curves === 3 ? k3 && { k: k3 } : two(d.data, pts, pts[2], typed);
+      if (!m) return false;
+      const on = (curves === 3 ? pts : pts.slice(0, 2)).map((s) => s.on!), centre = m.centred ? pointFor(d, pts[2]) : d.point(m.k.c), id = d.circle(centre, round6(m.k.r));
+      // where it touches a curve at a given point, the line from there to the centre is square to the curve: through a
+      // point on the curve, "tangent" would say that with two circles that only just meet, which holds nothing firmly
+      on.forEach((c, i) => { if (i !== m.at) d.constrain("tangent", [c, id]); });
+      if (m.third) d.constrain("tangent", [m.third, id]);
+      if (m.through) {
+        const spoke = m.at !== undefined || !!pts[2].midpoint, p = spoke ? pointFor(d, pts[2]) : pointUnder(pts[2])!;
+        d.constrain("coincident", [p, id]);
+        if (spoke) { const l = d.line(p, centre, true); if (m.at !== undefined) d.constrain("normal", [l, on[m.at]]); }
+      }
+      if (!fixedOf(d.data, pts)) dimensionTyped(d, "radius", [id], "radius", typed, texts);
+      return {};
+    },
+  };
+}
+const fixedOf = (data: SketchData, pts: Snap[]): boolean => { const a = curveAt(data, pts[0]), b = curveAt(data, pts[1]); return !!a && !!b && !!fixedPair(a, b); };
 
 // ---------------------------------------------------------------- polygons
 let sides = 6;
@@ -113,7 +278,7 @@ export function polygon(circumscribed: boolean): ShapeSpec {
       const q = polygonCorners(pts[0].p, c.p, sides, circumscribed);
       return q ? [[...q, q[0]], ring(pts[0].p, dist(pts[0].p, c.p))] : [];
     },
-    build(d, pts, typed) {
+    build(d, pts, typed, _chain, texts) {
       if (typed.sides !== undefined) sides = Math.max(3, Math.min(64, Math.round(typed.sides)));
       const q = polygonCorners(pts[0].p, pts[1].p, sides, circumscribed); if (!q) return false;
       const centre = pointFor(d, pts[0]);
@@ -124,7 +289,7 @@ export function polygon(circumscribed: boolean): ShapeSpec {
       for (let i = 1; i < l.length; i++) d.constrain("equal", [l[0], l[i]]);
       let sized = outer;
       if (circumscribed) { sized = d.circle(centre, round6(dist(pts[0].p, pts[1].p)), true); d.constrain("tangent", [l[l.length - 1], sized]); }
-      if (typed.diameter !== undefined) d.constrain("diameter", [sized], { value: typed.diameter });
+      dimensionTyped(d, "diameter", [sized], "diameter", typed, texts);
       return {};
     },
     reset() { /* the number of sides is remembered for the next polygon */ },
@@ -171,7 +336,7 @@ export const ellipse: ShapeSpec = {
     if (pts.length < 2) return [[pts[0].p, c.p]];
     return [ellipsePoints(pts[0].p, pts[1].p, minorOf(pts[0].p, pts[1].p, c.p)), [pts[0].p, pts[1].p]];
   },
-  build(d, pts, typed) {
+  build(d, pts, typed, _chain, texts) {
     const b = minorOf(pts[0].p, pts[1].p, pts[2].p);
     if (b < 1e-7 || dist(pts[0].p, pts[1].p) < 1e-7) return false;
     const c = pointFor(d, pts[0]), m = pointFor(d, pts[1]);
@@ -179,7 +344,7 @@ export const ellipse: ShapeSpec = {
     const id = d.id("e");
     d.set(id, { type: "ellipse", center: c, major: m, minor: round6(Math.min(b, dist(pts[0].p, pts[1].p))), ...(d.construction ? { construction: true } : {}) });
     if (pts[1].horizontal) d.constrain("horizontal", [c, m]); else if (pts[1].vertical) d.constrain("vertical", [c, m]);
-    if (typed.major !== undefined) d.constrain("distance", [c, m], { value: typed.major });
+    dimensionTyped(d, "distance", [c, m], "major", typed, texts);
     return {};
   },
 };

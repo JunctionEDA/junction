@@ -215,7 +215,8 @@ test("the shapes the drawing tools make solve, with the freedoms a person expect
   assert.equal(S.tangentArc([0, 0], [1, 0], [10, 0]), null);
 
   d = make(S.slot, [snapAt([0, 0]), snapAt([30, 0], { horizontal: true }), snapAt([30, 5])], { width: 10 });
-  assert.deepEqual(types(d), { point: 6, line: 3, arc: 2 }); assert.deepEqual(types(d, "constraints"), { tangent: 4, equal: 1, horizontal: 1, radius: 1 });
+  assert.deepEqual(types(d), { point: 6, line: 3, arc: 2 }); assert.deepEqual(types(d, "constraints"), { tangent: 4, equal: 1, horizontal: 1, distance: 1 });
+  assert.equal(Object.values(d.constraints).find((c) => c.type === "distance").value, 10, "what was typed is what is dimensioned: the width across");
   assert.equal(dof(d), 3, "a level slot of a set width can still move and change length");
   assert.equal(P.findRegions(d).regions.length, 1);
 

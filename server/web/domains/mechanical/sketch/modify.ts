@@ -1,29 +1,41 @@
 // modify.ts — the pointer side of the tools that change what is drawn: trim, extend, fillet, offset, mirror,
 // and using the model's edges in the sketch.  The geometry is in sketch/ops.ts; this is when each is run.
+// The chamfer tools are in sketch/chamfer.ts.
 import type { GeomRef, Vec2 } from "../core/geometry";
 import type { PartStudio } from "../ui/studio";
 import type { Pick } from "../viewport/modelview";
-import { lenText, typedFactor } from "./dims";
+import { lenText } from "./dims";
 import { sketchEditor, type SketchEditor } from "./editor";
-import { tryEvaluate } from "./expr";
 import { curvePoints, type SketchData } from "./format";
+import { continuesValue, kept, startsValue, type Kept } from "./hud";
 import { gridStep, nearestOn } from "./infer";
 import { Draft } from "./model";
-import { chainOf, chamfer, extend, fillet, mirror, offset, slotAround, split, trim } from "./ops";
+import { chainOf, extend, fillet, mirror, offset, slotAround, split, trim } from "./ops";
 import { pointAt, resolveEntity } from "./refs";
 import type { Projected } from "../services/sketch-project";
 import { addFollowing, type Via } from "./follow";
 
 /** Run an operation as one edit; a sentence back from it is shown and nothing changes. */
-function apply(ed: SketchEditor, op: (d: Draft) => string | null): boolean {
+export function apply(ed: SketchEditor, op: (d: Draft) => string | null): boolean {
   let why: string | null = null;
   const ok = ed.edit((d) => { why = op(d); return why ? false : undefined; });
   if (why) ed.studio.host.toast(why, 3500);
   return ok;
 }
 
-/** Collects a typed number while a tool is in hand, and shows it in the hint line. */
-function numberEntry(ed: SketchEditor, hint: (typing: string) => string, done: (value: number) => void) {
+/** Run an operation on each of what was selected before the tool was taken, as one edit; what cannot be done is left, and the first reason said. */
+export function applyEach<T>(ed: SketchEditor, on: readonly T[], op: (d: Draft, x: T) => string | null): void {
+  if (!on.length) return;
+  let why: string | null = null;
+  ed.edit((d) => { let done = 0; for (const x of on) { const no = op(d, x); if (no) why = why || no; else done++; } return done ? undefined : false; });
+  if (why) ed.studio.host.toast(why, 3500);
+}
+
+/**
+ * Collects a typed length while a tool is in hand, and shows it in the hint line.  It is read as in a dimension: a
+ * unit or an expression with the part studio's variables is fine, and `text` is then what was typed.
+ */
+function numberEntry(ed: SketchEditor, hint: (typing: string) => string, done: (value: number, text?: string) => void) {
   let buffer = "";
   const show = () => ed.setHint(hint(buffer));
   show();
@@ -32,17 +44,22 @@ function numberEntry(ed: SketchEditor, hint: (typing: string) => string, done: (
     key(ev: KeyboardEvent): boolean {
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
       if (ev.key === "Enter" && buffer) {
-        const v = tryEvaluate(buffer, "length", typedFactor(false));
-        if (!v || !(v.value > 0)) { ed.studio.host.toast("Type a length, like 5 or 0.25 in.", 2500); return true; }
-        buffer = ""; done(v.value); show(); return true;
+        const say = (text: string) => { ed.studio.host.toast(text, 3000); return true; };
+        let v: { value: number; isExpression: boolean };
+        try { v = ed.typed(buffer, false); } catch (err) { return say(`${(err as Error).message} Type a length, like 5, 0.25 in or width/2.`); }
+        if (!(v.value > 0)) return say("Type a length above zero.");
+        const text = v.isExpression ? buffer.trim() : undefined;
+        buffer = ""; done(v.value, text); show(); return true;
       }
       if (ev.key === "Escape" && buffer) { buffer = ""; show(); return true; }
       if (ev.key === "Backspace" && buffer) { buffer = buffer.slice(0, -1); show(); return true; }
-      if (ev.key.length === 1 && (buffer ? /[0-9a-z.+\-*/^()"' ]/i.test(ev.key) : /[0-9.(]/.test(ev.key))) { buffer += ev.key; show(); return true; }
+      if (ev.key.length === 1 && (buffer ? continuesValue(ev.key) : startsValue(ev.key))) { buffer += ev.key; show(); return true; }
       return false;
     },
   };
 }
+/** Keep what was typed. */
+const keep = (k: Kept) => (value: number, text?: string): void => { k.value = value; k.text = text; };
 
 // ---------------------------------------------------------------- trim, extend
 export function runTrim(studio: PartStudio, toolId: string): void {
@@ -76,34 +93,18 @@ export function runSplit(studio: PartStudio, toolId: string): void {
 }
 
 // ---------------------------------------------------------------- fillet
-let filletRadius = 5;
+const filletRadius: Kept = { value: 5 };
 export function runFillet(studio: PartStudio, toolId: string): void {
   const ed = sketchEditor(studio);
-  const entry = numberEntry(ed, (typing) => `Click a corner to round it. Radius ${typing ? typing + "▏" : lenText(filletRadius)} (type a number and press Enter to change it).`, (v) => { filletRadius = v; });
-  // a corner that was selected before the tool was taken is rounded at once
+  const round = (d: Draft, id: string) => { const r = kept(ed, filletRadius); return fillet(d, id, r.value, r.text); };
+  // corners that were selected before the tool was taken are rounded at once
   const pre = ed.getState().selection.filter((id) => ed.getState().data.entities[id]?.type === "point");
   ed.select([]);
-  for (const id of pre) apply(ed, (d) => fillet(d, id, filletRadius));
+  applyEach(ed, pre, round);
+  const entry = numberEntry(ed, (typing) => `Click a corner to round it. Radius ${typing ? typing + "▏" : lenText(kept(ed, filletRadius).value)} (type a number and press Enter to change it).`, keep(filletRadius));
   ed.useTool(toolId, {
     move(ev) { const t = ed.hit(ev, { boxes: false, curves: false }); ed.setHover(t ? t.id : null); },
-    down(ev) { const t = ed.hit(ev, { boxes: false, curves: false }); if (t) { ed.setHover(null); apply(ed, (d) => fillet(d, t.id, filletRadius)); } },
-    key: entry.key,
-    stop() { ed.setHover(null); },
-  });
-  entry.show();
-}
-
-// ---------------------------------------------------------------- chamfer
-let chamferDistance = 2;
-export function runChamfer(studio: PartStudio, toolId: string): void {
-  const ed = sketchEditor(studio);
-  const entry = numberEntry(ed, (typing) => `Click a corner to cut it straight. Distance ${typing ? typing + "▏" : lenText(chamferDistance)} (type a number and press Enter to change it).`, (v) => { chamferDistance = v; });
-  const pre = ed.getState().selection.filter((id) => ed.getState().data.entities[id]?.type === "point");
-  ed.select([]);
-  for (const id of pre) apply(ed, (d) => chamfer(d, id, chamferDistance));
-  ed.useTool(toolId, {
-    move(ev) { const t = ed.hit(ev, { boxes: false, curves: false }); ed.setHover(t ? t.id : null); },
-    down(ev) { const t = ed.hit(ev, { boxes: false, curves: false }); if (t) { ed.setHover(null); apply(ed, (d) => chamfer(d, t.id, chamferDistance)); } },
+    down(ev) { const t = ed.hit(ev, { boxes: false, curves: false }); if (t) { ed.setHover(null); apply(ed, (d) => round(d, t.id)); } },
     key: entry.key,
     stop() { ed.setHover(null); },
   });
@@ -111,17 +112,18 @@ export function runChamfer(studio: PartStudio, toolId: string): void {
 }
 
 // ---------------------------------------------------------------- slot round a line or an arc
-let slotWidth = 6;
+const slotWidth: Kept = { value: 6 };
 export function runSlotAround(studio: PartStudio, toolId: string): void {
   const ed = sketchEditor(studio);
-  const entry = numberEntry(ed, (typing) => `Click a line or an arc to make a slot round it. Width ${typing ? typing + "▏" : lenText(slotWidth)} (type a number and press Enter to change it).`, (v) => { slotWidth = v; });
+  const make = (d: Draft, id: string) => { const w = kept(ed, slotWidth); return slotAround(d, id, w.value, w.text); };
   const fits = (id: string) => { const t = ed.getState().data.entities[id]?.type; return t === "line" || t === "arc"; };
   const pre = ed.getState().selection.filter(fits);
   ed.select([]);
-  for (const id of pre) apply(ed, (d) => slotAround(d, id, slotWidth));
+  applyEach(ed, pre, make);
+  const entry = numberEntry(ed, (typing) => `Click a line or an arc to make a slot round it. Width ${typing ? typing + "▏" : lenText(kept(ed, slotWidth).value)} (type a number and press Enter to change it).`, keep(slotWidth));
   ed.useTool(toolId, {
     move(ev) { const t = ed.hit(ev, { boxes: false, points: false }); ed.setHover(t && fits(t.id) ? t.id : null); },
-    down(ev) { const t = ed.hit(ev, { boxes: false, points: false }); if (t && fits(t.id)) { ed.setHover(null); apply(ed, (d) => slotAround(d, t.id, slotWidth)); } },
+    down(ev) { const t = ed.hit(ev, { boxes: false, points: false }); if (t && fits(t.id)) { ed.setHover(null); apply(ed, (d) => make(d, t.id)); } },
     key: entry.key,
     stop() { ed.setHover(null); },
   });
@@ -133,9 +135,9 @@ export function runOffset(studio: PartStudio, toolId: string): void {
   const ed = sketchEditor(studio);
   const curvesOf = (ids: readonly string[]) => ids.filter((id) => { const e = ed.getState().data.entities[id]; return e && e.type !== "point"; });
   let ids = curvesOf(ed.getState().selection);
-  let typed: number | null = null;
+  let typed: Kept | null = null;
   ed.select(ids);
-  const entry = numberEntry(ed, (typing) => (ids.length ? `Move to the side to offset to and click. Distance ${typing ? typing + "▏" : typed !== null ? lenText(typed) : "follows the pointer"} (or type it and press Enter).` : "Click a curve to offset; curves joined to it come along."), (v) => { typed = v; preview(ed.lastPointer); });
+  const entry = numberEntry(ed, (typing) => (ids.length ? `Move to the side to offset to and click. Distance ${typing ? typing + "▏" : typed ? lenText(typed.value) : "follows the pointer"} (or type it and press Enter).` : "Click a curve to offset; curves joined to it come along."), (value, text) => { typed = { value, text }; preview(ed.lastPointer); });
   /** The distance from the pointer to the nearest of the curves being offset, tidied. */
   const reach = (p: Vec2): number => {
     let best = Infinity;
@@ -143,7 +145,8 @@ export function runOffset(studio: PartStudio, toolId: string): void {
     const step = gridStep(ed.px);
     return Math.max(step, Math.round(best / step) * step);
   };
-  const made = (data: SketchData, p: Vec2): { draft: Draft; why: string | null } => { const d = new Draft(data); return { draft: d, why: offset(d, ids, typed ?? reach(p), p) }; };
+  const move = (d: Draft, p: Vec2) => offset(d, ids, typed ? typed.value : reach(p), p, typed?.text);
+  const made = (data: SketchData, p: Vec2): { draft: Draft; why: string | null } => { const d = new Draft(data); return { draft: d, why: move(d, p) }; };
   function preview(ev: PointerEvent | null): void {
     const p = ev ? ed.planePoint(ev) : null;
     if (!p || !ids.length) { ed.setPreview(null); return; }
@@ -166,7 +169,7 @@ export function runOffset(studio: PartStudio, toolId: string): void {
         ed.setHover(null); ed.select(ids); entry.show();
         return;
       }
-      if (apply(ed, (d) => offset(d, ids, typed ?? reach(p), p))) { ids = []; typed = null; ed.select([]); ed.setPreview(null); entry.show(); }
+      if (apply(ed, (d) => move(d, p))) { ids = []; typed = null; ed.select([]); ed.setPreview(null); entry.show(); }
     },
     key(ev) {
       if (ev.key === "Escape" && ids.length && !ev.ctrlKey) { ids = []; typed = null; ed.select([]); ed.setPreview(null); entry.show(); return true; }
