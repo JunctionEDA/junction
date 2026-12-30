@@ -550,11 +550,20 @@ async function editInContextEdits(req: McpRequest, p: McpProject, self: McpDocEn
   const def = FEATURES.find((f) => f.type === ASSEMBLY_CONTEXT_FEATURE);
   if (!def) throw new McpToolError("This Junction has no Assembly context feature.");
   const also: { docId: string; inverse: ItemChange[] }[] = [], done: string[] = [], notes: string[] = [];
+  const seqs = new Map<string, number>();
   for (const e of edits) {
     const i = instancesOf(doc).find((x) => x.id === e.instance) || instancesOf(doc).find((x) => x.name === e.instance);
     if (!i) throw new McpToolError(`Nothing was changed. edit_in_context: there is no instance "${e.instance}". The instances: ${instancesOf(doc).map((x) => x.name).join(", ")}.`);
     let r;
-    try { r = contextItems(doc, i.id, (id) => subs.get(id) || null); } catch (x) { throw new McpToolError(`Nothing was changed. edit_in_context: ${x instanceof Error ? x.message : String(x)}`); }
+    try {
+      r = contextItems(doc, i.id, (id) => subs.get(id) || null);
+      // where each part studio is in its history, for parts edited around each other (document/context.ts `seq`)
+      for (const id of new Set(r.items.filter((x) => !x.self && !seqs.has(x.docId)).map((x) => x.docId))) {
+        const source = p.docs.find((d) => d.docId === id);
+        if (source) seqs.set(id, (await studioOf(req, source).docAt("head")).seq);
+      }
+      r = contextItems(doc, i.id, (id) => subs.get(id) || null, (id) => seqs.get(id));
+    } catch (x) { throw new McpToolError(`Nothing was changed. edit_in_context: ${x instanceof Error ? x.message : String(x)}`); }
     const entry = p.docs.find((d) => d.docId === i.source.docId);
     if (!entry) throw new McpToolError(`Nothing was changed. edit_in_context: the part studio of ${i.name} is not in the project.`);
     const st = studioOf(req, entry), sdoc = await st.doc();

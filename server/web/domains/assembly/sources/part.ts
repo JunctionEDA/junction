@@ -91,6 +91,7 @@ class PartHandle implements SourceHandle {
   kernel() { return this.pool.clientFor(this.docId); }
   features() { return this.main.input; }
   doc() { return this.session.doc; }
+  seq() { return this.session.seq; }
   private slot(v: Variant): string { return v.key ? `${this.docId}#${v.key}` : this.docId; }
   /** Build in the pool if no worker holds this studio (the engine keeps what it built, so asking again is cheap). */
   async ensureKernel() { return this.ensure(this.main); }

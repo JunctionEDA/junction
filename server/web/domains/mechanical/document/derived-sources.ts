@@ -63,6 +63,9 @@ async function fetchDocAt(docId: string, seq: number): Promise<ItemDoc> {
   return doc;
 }
 
+/** How many part studios deep parts edited around each other are followed. */
+const MAX_CONTEXTS = 8;
+
 interface Entry { source: SourceDoc; inner: DerivedFeed; more: { filters: InputFilter[]; pending(): boolean; close(): void } }
 
 export class DerivedFeed {
@@ -157,20 +160,23 @@ export class DerivedFeed {
   /**
    * An Assembly context feature (features/assembly-context.ts) gets every part studio its parts come from, as a
    * Derived feature gets its source: `$sources` by `sourceKey` (document and configuration), `$sourceErrors` for
-   * one that cannot be read or would lead back to this studio.
+   * one that cannot be read.  A part that would lead back to a studio being built (the lid shaped round the box,
+   * the box round the lid) is read as it was when its context was taken (`seq`), which is older than what it is
+   * built for, so this ends; `MAX_CONTEXTS` bounds how many such steps are followed.
    */
   private contextInput(f: FeatureInput, wanted: Set<string>): FeatureInput {
-    const items = Array.isArray(f.params.items) ? (f.params.items as { docId?: unknown; configuration?: unknown }[]) : [];
+    const items = Array.isArray(f.params.items) ? (f.params.items as { docId?: unknown; configuration?: unknown; self?: unknown; seq?: unknown }[]) : [];
     const sources: { [key: string]: { features: FeatureInput[]; rollback: number } } = {}, errors: { [key: string]: string } = {};
     const chain = this.chain;
     for (const it of items) {
-      if (!it || typeof it.docId !== "string" || !it.docId) continue;
+      if (!it || typeof it.docId !== "string" || !it.docId || it.self) continue;
       const cfg = it.configuration && typeof it.configuration === "object" && !Array.isArray(it.configuration) ? (it.configuration as ConfigChoice) : {};
       const key = sourceKey(it.docId, cfg);
       if (key in sources || key in errors) continue;
-      if (chain.includes(it.docId)) { errors[key] = it.docId === this.opts.self ? "it is a part of this part studio" : `it would go round in a circle through ${this.name(it.docId)}`; continue; }
-      wanted.add(this.key(it.docId, 0));
-      const e = this.entry(it.docId, 0), doc = e.source.doc();
+      const round = chain.includes(it.docId), at = round && typeof it.seq === "number" && it.seq > 0 ? Math.floor(it.seq) : 0;
+      if (round && (!at || chain.length >= MAX_CONTEXTS)) { errors[key] = `it would go round in a circle through ${this.name(it.docId)}. Choose Edit in context again in the assembly.`; continue; }
+      wanted.add(this.key(it.docId, at));
+      const e = this.entry(it.docId, at), doc = e.source.doc();
       if (!doc) { const why = e.source.failed(); if (why) errors[key] = `${this.name(it.docId)} cannot be read: ${why}.`; continue; }
       const input = studioInputs(doc, { configuration: cfg, filters: [e.inner.filter, ...e.more.filters] });
       sources[key] = { features: input.features, rollback: input.rollback };

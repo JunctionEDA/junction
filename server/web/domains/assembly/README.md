@@ -157,7 +157,7 @@ mechanism built with them. Flexible sub-assemblies, connectors, snap, mirror, di
 "Structure, reuse and display" are edits too (`mcp/more.ts`). Not there yet: a saved exploded view in
 `cad_render_view` (its `explode` is a number); board and model-file instances are listed but not built.
 
-## Structure, reuse and display (the logic; what the editor still has to wire is listed at the end)
+## Structure, reuse and display
 
 - **Flexible sub-assemblies** (`model/flexible.ts`). An instance of another assembly with `flexible: true` is solved
   with its parent: `buildProblem(…, extras)` with `extras.flexible` (a `FlexProvider`: the sub-assembly's document
@@ -166,7 +166,10 @@ mechanism built with them. Flexible sub-assemblies, connectors, snap, mirror, di
   placement. Where its parts stand is kept IN THE PARENT, per instance (`inner`, `innerValues`; `setInner` writes
   them from a solve); the sub-assembly's document is never written. A parent mate whose `ref.body` is
   `<id inside>/<piece>` is on that part. `flexibleLocal` gives a piece's place for drawing and analysis. Nested
-  flexible sub-assemblies open the same way. `dissolveSubassembly` and `moveToSubassembly` restructure, keeping
+  flexible sub-assemblies open the same way. In the editor (`ui/assembly.ts`) every opened part is a body of the solve:
+  `innerWorld` says where a piece stands from the solve in progress, `scene.setPieceTransforms` draws it there (a drag
+  included), `pickBody` makes a press on an inner part drag that part, and `settled` stores `inner` with the
+  placements. `placed()` gives the pieces where they are drawn. `dissolveSubassembly` and `moveToSubassembly` restructure, keeping
   placements and re-pointing mates. Toolbar: **Flexible sub-assembly**, **Dissolve sub-assembly**.
 - **Part-studio mate connectors** (`connectors/studio.ts`). A Mate connector feature whose origin is on a body is
   offered on every instance of that body (its owner); a mate end stores `ref: { kind: "connector", body, name:
@@ -194,6 +197,17 @@ mechanism built with them. Flexible sub-assemblies, connectors, snap, mirror, di
 - **Mass properties** (`services/inertia.ts`): `massProperties` (volume, area, mass, centre, inertia tensor about the
   centre, principal moments and axes; boards' envelopes and sub-assemblies weigh too), `centreOfMassFrame`.
 - **Versions**: `source.version` was never applied; the assistant's next edit removes the field and says so.
+- **Configurations** (`panels/configurations.tsx`, on the part studio's tables): the assembly's own inputs, whose columns
+  suppress an instance, choose its source's configuration or set a mate's number (`document/format.ts`
+  `configuredDocument`). The one in view is a person's (`AssemblyEditor.setConfiguration`, kept in this browser):
+  `viewed(doc)` is what is solved and drawn, `doc` what is stored. **Configuration…** in an instance's menu
+  (`ui/forms.ts` `askInstanceConfiguration`) stores a choice on that instance. The assistant's edits solve the default
+  configuration; its reads, checks, exports and pictures take `configuration`.
+- **Edit in context** (`document/context.ts`, `editInContext`; the feature is `../mechanical/features/assembly-context.ts`):
+  the other parts' placements in the edited part's space, handed to its part studio
+  (`../mechanical/document/in-context.ts`). Each item has its part studio's place in history (`seq`): where following a
+  part live would lead back to the one being built, it is read as it was then, so two parts can be shaped round each
+  other. A second copy of the same part (`self`) comes from the features above. Boards and model files are not shown.
 
 Tests: `static/tests/assembly-structure.test.js` (all of the above, on real geometry, with numbers).
 

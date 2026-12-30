@@ -259,7 +259,9 @@ export class AssemblyEditor {
       const pose = this.display.get(item.id);
       const transform = pose ? transformOf(pose) : storedTransform(item);
       const src = this.sources.piecesOf(item);
-      out.push({ item, transform, status: src.status, pieces: src.pieces.map((p) => ({ id: p.id, name: p.name, mesh: p.mesh, transform: p.transform ? multiply(transform, p.transform) : transform })) });
+      // a part inside a flexible sub-assembly stands where the solve has it (innerWorld), not where its own document does
+      const at = (p: SourcePiece): Transform => { const w = this.innerWorld(item, p); return w ? transformOf(w) : p.transform ? multiply(transform, p.transform) : transform; };
+      out.push({ item, transform, status: src.status, pieces: src.pieces.map((p) => ({ id: p.id, name: p.name, mesh: p.mesh, transform: at(p) })) });
     }
     return out;
   }
@@ -1109,12 +1111,22 @@ export class AssemblyEditor {
    * other parts shown where they stand around it, to model against (document/context.ts; the part studio's
    * Assembly context feature).  Again on the same instance updates where they stand.
    */
-  editInContext(id: string): void {
+  async editInContext(id: string): Promise<void> {
     const doc = this.session.doc, i = this.instance(id);
     if (!doc || !i) return;
     if (i.source.kind !== "part") { this.host.toast("Only a part can be edited in context. Select a part.", 3000); return; }
+    const seqs = new Map<string, number>(), read = (docId: string) => this.subAssemblyDoc(docId), seqOf = (docId: string) => seqs.get(docId) || this.sources.handle("part", docId)?.seq?.() || 0;
     let r;
-    try { r = contextItems(doc, id, (docId) => this.subAssemblyDoc(docId)); } catch (e) { this.host.toast(e instanceof Error ? e.message : String(e), 4000); return; }
+    try {
+      r = contextItems(doc, id, read, seqOf);
+      // a part inside a sub-assembly is read by that assembly: the server says where its part studio's history is
+      const unknown = Array.from(new Set(r.items.filter((x) => !x.self && !x.seq).map((x) => x.docId)));
+      if (unknown.length) {
+        await Promise.all(unknown.map(async (d) => { try { const a = await fetch(`/api/docs/${encodeURIComponent(d)}/at/head`, { credentials: "same-origin" }); if (a.ok) seqs.set(d, Number((await a.json()).seq) || 0); } catch { /* followed live all the same */ } }));
+        if (this.closed) return;
+        r = contextItems(this.session.doc || doc, id, read, seqOf);
+      }
+    } catch (e) { this.host.toast(e instanceof Error ? e.message : String(e), 4000); return; }
     const name = (this.host.doc.path.split("/").pop() || "the assembly").replace(/\.jasm$/i, "");
     requestInContext(i.source.docId, { assembly: this.host.doc.docId, assemblyName: name, instance: i.id, instanceName: i.name, items: r.items, notes: r.notes });
     this.host.openDoc(i.source.docId);

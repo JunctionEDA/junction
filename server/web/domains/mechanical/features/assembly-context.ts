@@ -10,6 +10,10 @@
 // document/derived-sources.ts DerivedFeed; never stored).  So the context parts follow their own edits, but
 // moving them in the assembly changes nothing here until the context is updated (Edit in context again, or the
 // assistant's `edit_in_context`): what this part is built against does not shift under it while it is edited.
+// Two parts edited around each other each hold the other's place in history (`seq`): where following a part live
+// would lead back to the one being built, it is read as it was then.
+// Another part of this same part studio (`self`: the second of two brackets) is shown as it is at this place in
+// the list, from the features above, so it never depends on what is modelled against it.
 //
 // Names: a context body is `<feature id>:<instance path>`, its faces `<feature id>:<instance path>:d(<the
 // face's name in its studio>)`, so a sketch on one keeps its face while that part is edited.
@@ -22,7 +26,7 @@ import type { EvalContext } from "../kernel/types";
 
 export const ASSEMBLY_CONTEXT_FEATURE = "assembly-context";
 
-export interface ContextItemParam { instance: string; name: string; docId: string; body: string; configuration?: { [input: string]: string | boolean | number }; matrix: number[] }
+export interface ContextItemParam { instance: string; name: string; docId: string; body: string; configuration?: { [input: string]: string | boolean | number }; /** a part of this part studio, standing somewhere else in the assembly */ self?: boolean; /** its part studio's place in history when the snapshot was made */ seq?: number; matrix: number[] }
 export interface AssemblyContextParams {
   [key: string]: any;
   /** the assembly's document id, and its name when the snapshot was made */
@@ -67,17 +71,20 @@ export default defineFeature<AssemblyContextParams>({
     if (!items.length) { ctx.warn((p.notes && p.notes.length ? p.notes.join(" ") + " " : "") + "The assembly has no other parts to show."); return; }
     const oc = ctx.oc as any, k = ctx.k, id = ctx.feature.id;
     const sources = p.$sources || {}, errors = p.$sourceErrors || {};
-    const waiting = new Set<string>(), broken = new Map<string, string>(), lost: string[] = [];
+    const waiting = new Set<string>(), broken = new Map<string, string>(), lost: string[] = [], later: string[] = [];
     let shown = 0;
     for (const it of items) {
       if (!it || typeof it.docId !== "string" || !Array.isArray(it.matrix) || it.matrix.length !== 12) continue;
-      const key = sourceKey(it.docId, it.configuration);
-      if (errors[key]) { broken.set(it.name, errors[key]); continue; }
-      const src = sources[key];
-      if (!src) { waiting.add(it.name); continue; }
-      const built = await ctx.build(src.features, src.rollback, key);
-      const body = built.state.bodies.find((b) => b.id === it.body);
-      if (!body) { lost.push(it.name); continue; }
+      let body = it.self ? ctx.body(it.body) : undefined;
+      if (it.self && !body) { later.push(it.name); continue; }
+      if (!body) {
+        const key = sourceKey(it.docId, it.configuration);
+        if (errors[key]) { broken.set(it.name, errors[key]); continue; }
+        const src = sources[key];
+        if (!src) { waiting.add(it.name); continue; }
+        body = (await ctx.build(src.features, src.rollback, key)).state.bodies.find((b) => b.id === it.body);
+        if (!body) { lost.push(it.name); continue; }
+      }
       const m = it.matrix.map(Number);
       const trsf = ctx.tmp(new oc.gp_Trsf());
       trsf.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
@@ -92,6 +99,7 @@ export default defineFeature<AssemblyContextParams>({
     if (waiting.size) say.push(`Still reading ${waiting.size === 1 ? "the part studio of" : "the part studios of"} ${Array.from(waiting).slice(0, 4).join(", ")}${waiting.size > 4 ? ", …" : ""}.`);
     for (const [name, why] of broken) say.push(`${name}: ${why}`);
     if (lost.length) say.push(`No longer in their part studios: ${lost.slice(0, 4).join(", ")}${lost.length > 4 ? ", …" : ""}.`);
+    if (later.length) say.push(`${later.slice(0, 4).join(", ")}${later.length > 4 ? ", …" : ""}: made further down the list than this feature. Drag it below them to see ${later.length === 1 ? "it" : "them"}.`);
     if (p.notes && p.notes.length) say.push(...p.notes);
     if (say.length) ctx.warn(say.join(" "));
     ctx.info(`${shown} part${shown === 1 ? "" : "s"} of ${p.assemblyName || "the assembly"} around ${p.instanceName || "this part"}${p.updated ? `, placed as they stood ${p.updated.slice(0, 16).replace("T", " ")} UTC` : ""}.`);

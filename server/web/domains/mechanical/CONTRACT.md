@@ -2519,12 +2519,12 @@ that means it answers with `// hook-order-ok: <why>` on the line of the call. Ru
 - **Mesh bodies.** There is no mesh body in this kernel: an imported STL, OBJ or 3MF is a B-rep with a flat face
   per triangle, so a file of more than 60,000 triangles (`MAX_FACETS`) is brought in only reduced to that many
   (`reduce`; fine detail is lost) and is refused without it, and more than 60 separate pieces stay one body. Convert to solid merges coplanar triangles only; curved faces stay facets.
-- **Configurations.** The column picker is a `window.prompt` (`panels/configurations.tsx`); there is no chooser
-  in the toolbar, no mark on a configured field in the feature dialog, and the Insert dialog cannot choose an
-  instance's configuration (the assistant can). An assembly's own configurations (`suppress`, `configuration`
-  and `mate` columns) are applied by `../assembly/document/format.ts` (`configuredDocument`): the assistant's
-  reads, checks, exports and pictures take `configuration`, but `cad_edit_assembly` still solves the raw
-  document, and the assembly editor is not wired.
+- **Configurations.** The Insert dialog cannot choose an instance's configuration (the instance's menu can,
+  once it is placed). An assembly's own configurations (`suppress`, `configuration` and `mate` columns) are
+  applied by `../assembly/document/format.ts` (`configuredDocument`) in the editor and in the assistant's reads,
+  checks, exports and pictures, but `cad_edit_assembly` still solves the default configuration.
+- **Edit in context** (`features/assembly-context.ts`) shows parts of part studios: no boards, no model files. The
+  parts around follow their own edits live, and their places are as of the last Edit in context.
 - **Derived.** Parts, sketches and references are named by typing; there is no picker. An earlier version of an
   assembly reads a Derived source as it is now, unless the feature pins it (`at`).
 - **Pin to a version.** `source.version` on an instance is applied (the assistant's `pin` edit): parts of a part

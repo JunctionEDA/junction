@@ -1,11 +1,11 @@
 ---
 title: New feature options
-summary: More end conditions, start places and thin walls for Extrude and Revolve, new choices in Split, Boolean, Shell and Draft, new kinds of fillet, sweep and loft controls, and three new curves.
+summary: More end conditions, start places and thin walls for Extrude and Revolve, new choices in Split, Boolean, Shell and Draft, new kinds of fillet, sweep and loft controls, three new curves, and patterns that rebuild each copy.
 section: mech
 order: 6
 new: true
 where: In a part studio, the dialog of each feature
-keywords: [extrude, revolve, up to vertex, up to part, thin wall, start offset, direction, split, boolean, offset, shell, draft, parting plane, fillet, full round, asymmetric, conic, curvature, partial fillet, sweep, twist, scale, guide, loft, guides, path, closed loft, offset curve, isoparametric, edit curve]
+keywords: [extrude, revolve, up to vertex, up to part, thin wall, start offset, direction, split, boolean, offset, shell, draft, parting plane, fillet, full round, asymmetric, conic, curvature, partial fillet, sweep, twist, scale, guide, loft, guides, path, closed loft, offset curve, isoparametric, edit curve, pattern, rebuild each copy, apply per instance]
 ---
 ## Extrude
 
@@ -58,6 +58,15 @@ Limits: a rounding does not flow over a neighbouring edge it is too big for, and
 - **Path:** a centreline the profiles are carried along. A loft follows guides and end conditions, or a path, not both.
 - **Start** and **End:** None, Normal to profile or Tangent to faces, each with a magnitude.
 - **Connections:** Automatic or Corner to corner. **Closed** (three or more profiles), **Ruled**, **Thin**.
+
+## Patterns
+
+A pattern copies what its features did to the model, moved to each place. With **Rebuild each copy** on, the features are built again at every place instead, so each copy fits where it lands:
+
+- a peg that ends **Up to next** reaches down to a lower step, where a plain copy would hang in the air,
+- a fillet or a chamfer finds the edge that is there.
+
+It is in Linear, Circular, Curve, Fill and Surface pattern when they copy features. It takes longer to build than plain copies and goes up to 250 of them. Mirror always copies.
 
 ## Curves
 
