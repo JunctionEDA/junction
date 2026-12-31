@@ -23,6 +23,16 @@ BREW_PREFIXES = ("/opt/homebrew/", "/usr/local/opt/", "/usr/local/Cellar/")
 APP_NAME = "Junction"
 BUNDLE_ID = "dev.notaroomba.junction"
 
+# Programs the app starts as separate processes (FindKicadFile in common/gestfich.cpp looks
+# for them in Contents/Applications), and the build folder each one's bundle is made in.
+HELPER_APPS = {
+    "eeschema": "eeschema",
+    "gerbview": "gerbview",
+    "pcb_calculator": "pcb_calculator",
+    "pcbnew": "pcbnew",
+    "pl_editor": "pagelayout_editor",
+}
+
 
 def run(*cmd, **kw):
     return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
@@ -59,6 +69,36 @@ def resolve(dep, referrer):
     return dep
 
 
+def add_helper_apps(build_dir, contents, version):
+    """Put the helper apps in Contents/Applications, as KiCad's own install step does
+    (move_to_main_bundle in kicad/CMakeLists.txt).  They have no libraries of their own:
+    Frameworks links to the main bundle's, so @executable_path/../Frameworks works in
+    them and in the kifaces they load."""
+    for name, folder in HELPER_APPS.items():
+        src = os.path.join(build_dir, folder, f"{name}.app")
+        if not os.path.isfile(os.path.join(src, "Contents", "MacOS", name)):
+            sys.exit(f"no helper app at {src} — build the '{name}' target first")
+        helper = os.path.join(contents, "Applications", f"{name}.app", "Contents")
+        run("ditto", os.path.join(src, "Contents"), helper)
+
+        frameworks = os.path.join(helper, "Frameworks")
+        if os.path.isdir(frameworks) and not os.path.islink(frameworks):
+            shutil.rmtree(frameworks)
+        elif os.path.lexists(frameworks):
+            os.remove(frameworks)
+        os.symlink("../../../Frameworks", frameworks)
+
+        plist_path = os.path.join(helper, "Info.plist")
+        with open(plist_path, "rb") as f:
+            plist = plistlib.load(f)
+        plist["CFBundleIdentifier"] = f"{BUNDLE_ID}.{name}"
+        plist["CFBundleShortVersionString"] = version
+        # Files opened from the Finder keep going to the project manager (or a stock KiCad).
+        plist.pop("CFBundleDocumentTypes", None)
+        with open(plist_path, "wb") as f:
+            plistlib.dump(plist, f)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("build_dir")
@@ -89,6 +129,7 @@ def main():
     os.makedirs(staging)
     print(f"copying {src_app} …")
     run("ditto", src_app, app)
+    add_helper_apps(build_dir, os.path.join(app, "Contents"), args.version)
 
     # The dev bundle links some resources (e.g. SharedSupport/resources/
     # images.tar.gz, the toolbar icons) by an ABSOLUTE symlink into the build

@@ -351,6 +351,17 @@ jobs:
           if kill -0 $pid 2>/dev/null; then echo "Junction is running"; else echo "Junction EXITED"; cat shots/kicad.log; exit 1; fi
           kill $pid
           "$app/Contents/MacOS/kicad-cli" version | tee shots/kicad-cli-version.txt
+          # the programs Junction starts by itself (FindKicadFile in common/gestfich.cpp)
+          fail=0
+          for tool in pcb_calculator gerbview pl_editor eeschema pcbnew; do
+            "$app/Contents/Applications/$tool.app/Contents/MacOS/$tool" > shots/$tool.log 2>&1 &
+            pid=$!
+            sleep 20
+            screencapture -x shots/$tool.png || true
+            if kill -0 $pid 2>/dev/null; then echo "$tool is running"; else echo "$tool EXITED"; cat shots/$tool.log; fail=1; fi
+            kill $pid 2>/dev/null || true; sleep 3; kill -9 $pid 2>/dev/null || true
+          done
+          exit $fail
       - name: Update test (Junction finds, downloads, checks, installs and reopens a release by itself)
         if: inputs.tests != 'launch'
         timeout-minutes: 50
@@ -361,7 +372,7 @@ jobs:
         continue-on-error: true
         run: |
           # pcbnew/smoke_test.cpp; a failed step or any crash report fails the job
-          # the DMG has no pcbnew app of its own: the project manager opens the board (kicad/kicad.cpp)
+          # through the project manager, the way a person opens a board (kicad/kicad.cpp)
           app="$HOME/Applications/Junction.app"
           mkdir -p shots/smoke work cache
           export KICAD_CACHE_HOME=$PWD/cache   # where the crash reports land
