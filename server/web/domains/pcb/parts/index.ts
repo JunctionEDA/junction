@@ -7,12 +7,15 @@
 //   * and offers the vendors as a source to the editor's symbol and footprint choosers
 //     (window.KiCadLibrary) when that module is present.
 import { api, type Part, type PartInfo } from "./api";
+import { vendorReplies, vendorSearch } from "./vendor-search";
+import type { LibrarySource } from "../library/sources";
+import { defaultPartFilters, matchesPart, selectedVendors } from "../library/part-filters";
 import { placePart } from "./place";
 import { listingPrice } from "./price-chip";
 import { autoSplitSymbol } from "../engine/bridge";
 import { autoSplitPins } from "../dialogs/prefs";
-import { closeParts, isOpen, openParts, setCtxSource } from "./ui";
-import { hiddenSources, hiddenSourcesNow, onShownSourcesChanged, PART_SOURCES, VENDOR_IDS } from "../library/shown-sources";
+import { closeParts, isOpen, openParts, setEditor } from "./ui";
+import { hiddenSources, hiddenSourcesNow, onShownSourcesChanged, PART_SOURCES } from "../library/shown-sources";
 
 /** The chooser group's name: the vendors part search asks, as "Vendors (LCSC, DigiKey)". */
 function vendorsLabel(hide: Set<string> | null): string {
@@ -20,19 +23,13 @@ function vendorsLabel(hide: Set<string> | null): string {
   return `Vendors (${names.join(", ")})`;
 }
 
-interface LibrarySource {
-  id: string; label: string; kinds: ("symbol" | "footprint")[];
-  search(query: string, kind: "symbol" | "footprint", partial?: (results: { id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: unknown }[]) => void): Promise<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: unknown }[]>;
-  fetch(item: { id: string }, kind: "symbol" | "footprint"): Promise<Record<string, unknown>>;
-  accepted?(item: { id: string; name: string }, kind: "symbol" | "footprint"): void;
-}
 const W = window as unknown as {
   CollabTools?: CollabToolsApi; KiCadLibrary?: { registerSource?(s: LibrarySource): void };
   KiCadParts?: unknown;
 };
 
 let lastCtx: ToolCtx | null = null;
-setCtxSource(() => lastCtx);
+setEditor(() => lastCtx, placePart);
 
 function installActions(): void {
   const tools = W.CollabTools; if (!tools) return;
@@ -58,29 +55,32 @@ function registerSource(): boolean {
   lib.registerSource({
     // names the vendors this person keeps in part search (right-click > Show in Search registers it again)
     id: "vendors", label: vendorsLabel(hiddenSourcesNow()), kinds: ["symbol", "footprint"],
-    async search(query, _kind, partial) {
+    async configuredVendors() { return (await api.vendors()).filter((v) => v.configured).map((v) => v.id); },
+    async search(query, _kind, partial, filters = defaultPartFilters(), signal) {
       const q = query.trim();
       // the row leads with the unit price and stock (Description column); the details pane lists the price breaks
-      const row = (p: PartInfo) => ({ id: `${p.vendor}:${p.vendor_id}`, name: p.mpn || p.vendor_id, description: [listingPrice(p.prices, p.stock).text, p.manufacturer, p.description].filter(Boolean).join(" — "), keywords: `${p.vendor_id} ${p.package}`, library: p.vendor_name, origin: p.vendor,
-        listing: { vendor_name: p.vendor_name, vendor_id: p.vendor_id, prices: p.prices, stock: p.stock, url: p.url, lead_weeks: (p as PartInfo & { lead_weeks?: number | null }).lead_weeks ?? null } });
+      const row = (p: PartInfo) => ({ id: `${p.vendor}:${p.vendor_id}`, name: p.mpn || p.vendor_id, description: [listingPrice(p.prices, p.stock).text, p.assembly, p.manufacturer, p.description].filter(Boolean).join(" — "), keywords: `${p.vendor_id} ${p.package}`, library: p.vendor_name, origin: p.vendor,
+        listing: { vendor_name: p.vendor_name, vendor_id: p.vendor_id, assembly: p.assembly, prices: p.prices, stock: p.stock, url: p.url, lead_weeks: (p as PartInfo & { lead_weeks?: number | null }).lead_weeks ?? null } });
       // An empty search box lists the vendor parts this person placed lately (also in the desktop choosers)
-      if (!q) { try { const hide = await hiddenSources(); return (await api.recent()).filter((p) => !hide.has(p.vendor)).map(row); } catch { return []; } }
+      const vendors = selectedVendors(filters, await hiddenSources(), q);
+      if (!vendors.length || signal?.aborted) return [];
+      if (!q) {
+        const cache = vendorSearch(q, signal);
+        try { return (await (cache.recent ??= api.recent(20, signal))).filter((p) => vendors.includes(p.vendor) && matchesPart(filters, p)).map(row); }
+        catch { return []; }
+      }
       if (q.length < 2) return [];
-      // Each vendor is asked on its own and its parts show as soon as it answers (LCSC first); only parts
-      // with a symbol and footprint are listed, since only those can be placed from here.  An LCSC number
-      // names one LCSC part: the others' keyword search would only find noise.
-      const hide = await hiddenSources();
-      const vendors = (/^c\d+$/i.test(q) ? ["lcsc"] : VENDOR_IDS).filter((v) => !hide.has(v));
-      if (!vendors.length) return [];
-      const got: PartInfo[][] = vendors.map(() => []);
+      // Append in arrival order so a slower vendor can't move a row under the pointer.
+      const got: PartInfo[] = [];
       const failures: string[] = [];
-      const flat = () => got.flat().map(row);
-      await Promise.all(vendors.map((v, i) => api.search(q, v, { drawn: true, chooser: true }).then((r) => {
-        got[i] = r.results;
+      await Promise.all(vendorReplies(q, vendors, filters.assembly, signal).map(({ reply }) => reply.then((r) => {
+        if (signal?.aborted) return;
+        const hits = r.results.filter((p) => matchesPart(filters, p));
+        got.push(...hits);
         for (const e of r.errors || []) if (e.code !== "vendor_not_configured") failures.push(e.message);
-        if (partial) partial(flat());
+        if (hits.length) partial?.(got.map(row));
       }, (e: unknown) => { const err = e as { code?: string; message?: string }; if (err.code !== "vendor_not_configured") failures.push(err.message || String(e)); })));
-      const all = flat();
+      const all = got.map(row);
       if (!all.length && failures.length) throw new Error(failures[0]);
       return all;
     },

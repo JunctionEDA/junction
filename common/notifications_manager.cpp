@@ -24,6 +24,7 @@
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <wx/settings.h>
+#include <wx/statline.h>
 #include <wx/stattext.h>
 #include <wx/string.h>
 #include <wx/intl.h>
@@ -33,11 +34,8 @@
 #include <notifications_manager.h>
 #include <widgets/kistatusbar.h>
 #include <widgets/kistatusbar_popup.h>
-#include <widgets/ui_common.h>
 
-#include <algorithm>
 #include <json_common.h>
-#include <kiplatform/ui.h>
 
 #include <core/wx_stl_compat.h>
 #include <core/json_serializers.h>
@@ -46,9 +44,7 @@
 #include <algorithm>
 #include <fstream>
 #include <list>
-#include <map>
-#include <optional>
-#include <tuple>
+#include <unordered_map>
 #include <vector>
 
 
@@ -57,59 +53,58 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE( NOTIFICATION, title, description, href, key,
 class NOTIFICATION_PANEL : public wxPanel
 {
 public:
-    NOTIFICATION_PANEL( wxWindow* aParent, NOTIFICATIONS_MANAGER* aManager, NOTIFICATION* aNoti ) :
-            wxPanel( aParent, wxID_ANY, wxDefaultPosition, wxSize( -1, 75 ), wxBORDER_SIMPLE ),
-            m_hlDetails( nullptr ),
-            m_notification( aNoti ),
-            m_manager( aManager )
+    NOTIFICATION_PANEL( wxWindow* aParent, NOTIFICATIONS_MANAGER* aManager,
+                        const NOTIFICATION& aNotification, int aWidth ) :
+            wxPanel( aParent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE )
     {
-        SetSizeHints( wxDefaultSize, wxDefaultSize );
+        const int   pad = FromDIP( 14 );
+        const int   width = aWidth - 2 * pad;
+        wxBoxSizer* content = new wxBoxSizer( wxVERTICAL );
 
-        wxBoxSizer* mainSizer;
-        mainSizer = new wxBoxSizer( wxVERTICAL );
-
-        wxColour fg, bg;
-        KIPLATFORM::UI::GetInfoBarColours( fg, bg );
-        SetBackgroundColour( bg );
-        SetForegroundColour( fg );
-
-        m_stTitle = new wxStaticText( this, wxID_ANY, aNoti->title );
-        m_stTitle->Wrap( -1 );
-        m_stTitle->SetFont( KIUI::GetControlFont( this ).Bold() );
-        mainSizer->Add( m_stTitle, 0, wxALL | wxEXPAND, 1 );
-
-        m_stDescription = new wxStaticText( this, wxID_ANY, aNoti->description );
-
-        // Leave room for the borders and a scrollbar that may appear later
-        int margin = FromDIP( 8 ) + wxSystemSettings::GetMetric( wxSYS_VSCROLL_X, aParent );
-
-        m_stDescription->Wrap( std::max( FromDIP( 100 ), aParent->GetClientSize().x - margin ) );
-        mainSizer->Add( m_stDescription, 0, wxALL | wxEXPAND, 1 );
-
-        wxBoxSizer* tailSizer;
-        tailSizer = new wxBoxSizer( wxHORIZONTAL );
-
-        if( !aNoti->href.IsEmpty() )
+        auto addText = [&]( const wxString& aText, bool aTitle )
         {
-            m_hlDetails = new wxHyperlinkCtrl( this, wxID_ANY, _( "View Details" ), aNoti->href );
-            tailSizer->Add( m_hlDetails, 0, wxALL, 2 );
+            if( aText.IsEmpty() )
+                return;
+
+            auto* label = new wxStaticText( this, wxID_ANY, wxEmptyString );
+
+            if( aTitle )
+                label->SetFont( GetFont().Bold() );
+
+            label->SetLabelText( aText );
+            label->Wrap( width );
+            content->Add( label, 0, wxEXPAND | wxBOTTOM, FromDIP( aTitle ? 4 : 8 ) );
+        };
+
+        addText( aNotification.title, true );
+        addText( aNotification.description, false );
+
+        auto* actions = new wxBoxSizer( wxHORIZONTAL );
+
+        if( !aNotification.href.IsEmpty() )
+        {
+            auto* details = new wxHyperlinkCtrl( this, wxID_ANY, _( "View Details" ),
+                                                 aNotification.href );
+            details->Bind( wxEVT_HYPERLINK, &NOTIFICATION_PANEL::onDetails, this );
+            actions->Add( details, 0, wxALIGN_CENTER_VERTICAL );
         }
 
-        m_hlDismiss = new wxHyperlinkCtrl( this, wxID_ANY, _( "Dismiss" ), aNoti->href );
-        tailSizer->Add( m_hlDismiss, 0, wxALL, 2 );
+        actions->AddStretchSpacer();
 
-        mainSizer->Add( tailSizer, 1, wxEXPAND, 5 );
+        auto* dismiss = new wxHyperlinkCtrl( this, wxID_ANY, _( "Dismiss" ), wxEmptyString );
+        dismiss->Bind( wxEVT_HYPERLINK,
+                       [this, aManager, key = aNotification.key]( wxHyperlinkEvent& )
+                       {
+                           // Removing the notification also destroys this control.
+                           CallAfter( [aManager, key]() { aManager->Remove( key ); } );
+                       } );
+        actions->Add( dismiss, 0, wxALIGN_CENTER_VERTICAL );
+        content->Add( actions, 0, wxEXPAND );
 
-        if( m_hlDetails != nullptr )
-            m_hlDetails->Bind( wxEVT_HYPERLINK, &NOTIFICATION_PANEL::onDetails, this );
-
-        m_hlDismiss->Bind( wxEVT_HYPERLINK, &NOTIFICATION_PANEL::onDismiss, this );
-
-        SetSizer( mainSizer );
-
-        // Grow past the default height when the description wraps
-        SetMinSize( wxSize( -1, std::max( GetMinSize().y, mainSizer->GetMinSize().y ) ) );
-        Layout();
+        auto* row = new wxBoxSizer( wxVERTICAL );
+        row->Add( new wxStaticLine( this ), 0, wxEXPAND | wxLEFT | wxRIGHT, pad );
+        row->Add( content, 0, wxEXPAND | wxALL, pad );
+        SetSizer( row );
     }
 
 private:
@@ -131,114 +126,112 @@ private:
             wxLaunchDefaultBrowser( aEvent.GetURL(), wxBROWSER_NEW_WINDOW );
         }
     }
-
-    void onDismiss( wxHyperlinkEvent& aEvent )
-    {
-        CallAfter(
-                [this]()
-                {
-                    // This will cause this panel to get deleted
-                    m_manager->Remove( m_notification->key );
-                } );
-    }
-
-private:
-    wxStaticText*          m_stTitle;
-    wxStaticText*          m_stDescription;
-    wxHyperlinkCtrl*       m_hlDetails;
-    wxHyperlinkCtrl*       m_hlDismiss;
-    NOTIFICATION*          m_notification;
-    NOTIFICATIONS_MANAGER* m_manager;
 };
 
 
 class NOTIFICATIONS_LIST : public KISTATUSBAR_POPUP
 {
 public:
-    NOTIFICATIONS_LIST( NOTIFICATIONS_MANAGER* aManager, wxWindow* parent ) :
-            KISTATUSBAR_POPUP( parent ),
-            m_manager( aManager )
+    NOTIFICATIONS_LIST( NOTIFICATIONS_MANAGER* aManager, wxWindow* aParent, wxPoint aCorner ) :
+            KISTATUSBAR_POPUP( aParent ),
+            m_manager( aManager ),
+            m_corner( aCorner )
     {
-        wxBoxSizer* bSizer1;
-        bSizer1 = new wxBoxSizer( wxVERTICAL );
+        const int pad = FromDIP( 14 );
 
-        m_scrolledWindow = new wxScrolledWindow( this, wxID_ANY, wxDefaultPosition,
-                                                 wxSize( -1, -1 ), wxVSCROLL | wxBORDER_SIMPLE );
-        wxColour fg, bg;
-        KIPLATFORM::UI::GetInfoBarColours( fg, bg );
-        m_scrolledWindow->SetBackgroundColour( bg );
-        m_scrolledWindow->SetForegroundColour( fg );
+        SetBackgroundColour( wxSystemSettings::GetColour( wxSYS_COLOUR_3DFACE ) );
+        auto* layout = new wxBoxSizer( wxVERTICAL );
+        m_heading = new wxStaticText( this, wxID_ANY, wxEmptyString );
+        m_heading->SetFont( GetFont().Bold() );
+        layout->Add( m_heading, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, pad );
 
-        m_scrolledWindow->SetScrollRate( 5, 5 );
-        m_contentSizer = new wxBoxSizer( wxVERTICAL );
+        layout->AddSpacer( FromDIP( 5 ) );
+        m_empty = new wxStaticText( this, wxID_ANY,
+                                    _( "Library, package and workspace updates appear here." ) );
+        m_empty->SetFont( GetFont().Smaller() );
+        m_empty->Wrap( FromDIP( 248 ) );
+        layout->Add( m_empty, 0, wxEXPAND | wxLEFT | wxRIGHT, pad );
 
-        m_scrolledWindow->SetSizer( m_contentSizer );
-        m_scrolledWindow->Layout();
-        m_contentSizer->Fit( m_scrolledWindow );
-        bSizer1->Add( m_scrolledWindow, 1, wxEXPAND | wxALL, 0 );
+        m_scroll = new wxScrolledWindow( this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                         wxVSCROLL | wxBORDER_NONE );
+        m_scroll->SetScrollRate( 0, FromDIP( 8 ) );
+        m_cards = new wxBoxSizer( wxVERTICAL );
+        m_scroll->SetSizer( m_cards );
+        layout->Add( m_scroll, 1, wxEXPAND | wxTOP, FromDIP( 4 ) );
+        layout->AddSpacer( FromDIP( 8 ) );
 
-        m_noNotificationsText = new wxStaticText( m_scrolledWindow, wxID_ANY,
-                                                  _( "There are no notifications available" ),
-                                                  wxDefaultPosition, wxDefaultSize,
-                                                  wxALIGN_CENTER_HORIZONTAL );
-        m_noNotificationsText->Wrap( -1 );
-        m_contentSizer->Add( m_noNotificationsText, 1, wxALL | wxEXPAND, 5 );
-
-        SetSizer( bSizer1 );
-        Layout();
+        SetSizer( layout );
     }
-
 
     void Add( NOTIFICATION* aNoti )
     {
-        m_noNotificationsText->Hide();
+        // A progress update replaces its previous card in a single layout pass.
+        if( auto it = m_panels.find( aNoti ); it != m_panels.end() )
+        {
+            m_cards->Detach( it->second );
+            it->second->Destroy();
+        }
 
-        NOTIFICATION_PANEL* panel = new NOTIFICATION_PANEL( m_scrolledWindow, m_manager, aNoti );
-        m_contentSizer->Add( panel, 0, wxEXPAND | wxALL, 2 );
-        m_scrolledWindow->Layout();
-        m_contentSizer->Fit( m_scrolledWindow );
+        const int scrollbar = std::max( 0, wxSystemSettings::GetMetric( wxSYS_VSCROLL_X, this ) );
+        auto* panel = new NOTIFICATION_PANEL( m_scroll, m_manager, *aNoti,
+                                              FromDIP( 348 ) - scrollbar );
 
-        // call this at this window otherwise the child panels don't resize width properly
-        Layout();
+        m_panels[aNoti] = panel;
+        m_cards->Prepend( panel, 0, wxEXPAND );
 
-        m_panelMap[aNoti] = panel;
+        if( IsShown() )
+            resize();
     }
-
 
     void Remove( NOTIFICATION* aNoti )
     {
-        auto it = m_panelMap.find( aNoti );
+        auto it = m_panels.find( aNoti );
 
-        if( it != m_panelMap.end() )
-        {
-            NOTIFICATION_PANEL* panel = m_panelMap[aNoti];
-            m_contentSizer->Detach( panel );
-            panel->Destroy();
+        if( it == m_panels.end() )
+            return;
 
-            m_panelMap.erase( it );
+        m_cards->Detach( it->second );
+        it->second->Destroy();
+        m_panels.erase( it );
+        resize();
+    }
 
-            // ensure the window contents get shifted as needed
-            m_scrolledWindow->Layout();
-            Layout();
-        }
-
-        if( m_panelMap.size() == 0 )
-        {
-            m_noNotificationsText->Show();
-        }
+    void ShowList()
+    {
+        resize();
+        PopupAt( m_corner );
     }
 
 private:
-    wxScrolledWindow*                                      m_scrolledWindow;
+    void resize()
+    {
+        const bool empty = m_panels.empty();
 
-    /// Inner content of the scrolled window, add panels here.
-    wxBoxSizer*                                            m_contentSizer;
-    std::unordered_map<NOTIFICATION*, NOTIFICATION_PANEL*> m_panelMap;
+        m_heading->SetLabel( empty ? _( "No notifications" )
+                                   : wxString::Format( _( "Notifications (%zu)" ), m_panels.size() ) );
+        m_empty->Show( empty );
+        m_scroll->Show( !empty );
+
+        const int height = m_cards->GetMinSize().y;
+        m_scroll->SetMinSize( wxSize( -1, std::min( height, FromDIP( 340 ) ) ) );
+
+        // The bell is the anchor even as a long message arrives or the last one is dismissed.
+        SetClientSize( FromDIP( empty ? 276 : 348 ), GetSizer()->GetMinSize().y );
+        Layout();
+        m_scroll->SetVirtualSize( m_scroll->GetClientSize().x, height );
+        m_scroll->Layout();
+
+        if( IsShown() )
+            Move( m_corner - GetSize() );
+    }
+
     NOTIFICATIONS_MANAGER*                                 m_manager;
-
-    /// Text to be displayed when no notifications are present, this gets a Show/Hide call as
-    /// needed.
-    wxStaticText*                                          m_noNotificationsText;
+    wxPoint                                                m_corner;
+    wxStaticText*                                          m_heading;
+    wxStaticText*                                          m_empty;
+    wxScrolledWindow*                                      m_scroll;
+    wxBoxSizer*                                            m_cards;
+    std::unordered_map<NOTIFICATION*, NOTIFICATION_PANEL*> m_panels;
 };
 
 
@@ -301,6 +294,10 @@ void NOTIFICATIONS_MANAGER::CreateOrUpdate( const wxString& aKey,
 
     if( it != m_notifications.end() )
     {
+        if( it->title == aTitle && it->description == aDescription && it->href == aHref )
+            return;
+
+        m_notifications.splice( m_notifications.end(), m_notifications, it );
         noti = &*it;
         noti->title = aTitle;
         noti->description = aDescription;
@@ -312,12 +309,8 @@ void NOTIFICATIONS_MANAGER::CreateOrUpdate( const wxString& aKey,
                                                             aKey, wxEmptyString } );
     }
 
-    // Replace an updated notification's panel rather than add a second one
     for( NOTIFICATIONS_LIST* list : m_shownDialogs )
-    {
-        list->Remove( noti );
         list->Add( noti );
-    }
 
     for( KISTATUSBAR* statusBar : m_statusBars )
         statusBar->SetNotificationCount( m_notifications.size() );
@@ -397,7 +390,7 @@ void NOTIFICATIONS_MANAGER::ShowList( wxWindow* aParent, wxPoint aPos )
     if( KISTATUSBAR_POPUP::IsDismissingClick( typeid( NOTIFICATIONS_LIST ) ) )
         return;
 
-    NOTIFICATIONS_LIST* list = new NOTIFICATIONS_LIST( this, aParent );
+    NOTIFICATIONS_LIST* list = new NOTIFICATIONS_LIST( this, aParent, aPos );
 
     for( NOTIFICATION& job : m_notifications )
         list->Add( &job );
@@ -406,7 +399,7 @@ void NOTIFICATIONS_MANAGER::ShowList( wxWindow* aParent, wxPoint aPos )
 
     list->Bind( wxEVT_DESTROY, &NOTIFICATIONS_MANAGER::onListWindowDestroyed, this );
 
-    list->PopupAt( aPos );
+    list->ShowList();
 }
 
 

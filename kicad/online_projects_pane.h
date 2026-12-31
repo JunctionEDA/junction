@@ -247,6 +247,8 @@ private:
     ///< The line under the list: owner, role, visibility and age of the selected row.
     void updateDetails();
 
+    bool isCurrentBoard( const nlohmann::json& aRow ) const;
+
     ///< The listing row of the project open in the project manager, or nullptr.
     const nlohmann::json* currentProjectRow() const;
 
@@ -284,6 +286,7 @@ private:
     wxButton*             m_projectAction;   ///< Publish Online / Sync Settings
     wxString              m_cardProjectId;   ///< online id of the open project, or empty
     wxString              m_cardProjectFile; ///< the .kicad_pro m_cardProjectId was read for
+    wxString              m_cardBoard;       ///< online path of this copy, including folders
     wxTimer               m_liveTimer;       ///< keeps the session state on the card fresh
     wxLongLong            m_lastRefresh;     ///< wall clock of the last listing, ms
     wxStaticText*         m_listHeading;
@@ -301,7 +304,7 @@ private:
 
     std::vector<nlohmann::json> m_allProjects; ///< everything the server listed
     std::vector<nlohmann::json> m_projects;    ///< rows behind m_list, by model row
-    std::map<wxString, wxString> m_localCopies; ///< projectId -> local .kicad_pro
+    std::map<wxString, wxString> m_localCopies; ///< online row key -> local .kicad_pro
     long long                   m_myUserId;
     wxString                    m_myLogin;
 

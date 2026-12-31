@@ -37,15 +37,62 @@
 #include <wx/intl.h>
 #include <wx/menu.h>
 #include <wx/utils.h>
+#include <wx/weakref.h>
+#include <wx/window.h>
 #include <confirm.h>
+#include <algorithm>
 #include <set>
+#include <string_view>
 #include <thread>
+#include <utility>
 
 
 namespace
 {
-// Show in Search (below): the sources this person turned off
-std::set<std::string>& hiddenSources();
+struct PART_SOURCE
+{
+    const char* id;
+    const char* label;
+};
+
+// The order the menus list them (src/parts/sources.rs, web library/shown-sources.ts)
+const PART_SOURCE PART_SOURCES[] = { { "kicad", "KiCad Libraries" }, { "lcsc", "LCSC" }, { "mouser", "Mouser" },
+                                     { "digikey", "DigiKey" },       { "farnell", "Farnell" } };
+
+constexpr int SHOW_IN_SEARCH_ID = wxID_HIGHEST + 7100;
+
+
+// Shared by the symbol and footprint choosers. All mutations happen on the UI thread.
+struct SOURCE_SETTINGS
+{
+    std::set<std::string>                hidden;
+    std::set<std::string>                confirmed;
+    bool                                 fetching = false;
+    std::optional<std::set<std::string>> saving;
+    std::vector<std::function<void()>>   loaded;
+    std::vector<std::function<void()>>   waiting;
+    wxWeakRef<wxWindow>                  parent;
+    std::function<void()>                changed;
+};
+
+
+SOURCE_SETTINGS& sources()
+{
+    static SOURCE_SETTINGS settings;
+    return settings;
+}
+
+
+bool hasVendor( const std::set<std::string>& aHidden )
+{
+    for( const PART_SOURCE& source : PART_SOURCES )
+    {
+        if( std::string_view( source.id ) != "kicad" && !aHidden.contains( source.id ) )
+            return true;
+    }
+
+    return false;
+}
 
 
 /// A vendor search result as a chooser row (see BuildTreeRows)
@@ -311,10 +358,11 @@ void COLLAB_VENDOR_PARTS::BuildTreeRows( const nlohmann::json& aResults, const w
     aOut.origins.clear();
     aOut.rowOf.clear();
 
-    // The web chooser's "Searching Vendors..." row, above the parts that have come in so far.
+    // Hand off to the group spinner once there are matches. Removing a busy row
+    // above the first result as the last vendor finishes would shift every part.
     // Its search term is the search text itself, so the tree's filter keeps it; it names no part
     // (RowOf gives -1).
-    if( aSearching && !aQuery.IsEmpty() )
+    if( aSearching && !aQuery.IsEmpty() && aResults.empty() )
     {
         std::vector<SEARCH_TERM> terms;
         terms.emplace_back( aQuery, 8 );
@@ -388,139 +436,266 @@ void COLLAB_VENDOR_PARTS::BuildTreeRows( const nlohmann::json& aResults, const w
 }
 
 
-void COLLAB_VENDOR_PARTS::SearchAllVendors( const wxString& aServerUrl, const wxString& aToken, const wxString& aQuery,
-                                            std::function<void( const nlohmann::json&, bool )> aUpdate )
+// Only the main thread touches this state. Workers keep a weak reference so that a
+// closed chooser, a different query or an explicit refresh invalidates pending answers.
+struct COLLAB_VENDOR_PARTS::CHOOSER_SEARCH::STATE : std::enable_shared_from_this<STATE>
 {
-    wxString trimmed = aQuery;
-    trimmed.Trim().Trim( false );
-
-    // An LCSC number names one LCSC part: the others' keyword search would only find noise
-    bool lcscNumber = trimmed.length() >= 2 && ( trimmed[0] == 'C' || trimmed[0] == 'c' )
-                      && trimmed.Mid( 1 ).IsNumber();
-
-    std::vector<wxString> vendors = lcscNumber ? std::vector<wxString>{ wxS( "lcsc" ) }
-                                               : std::vector<wxString>{ wxS( "lcsc" ), wxS( "mouser" ),
-                                                                        wxS( "digikey" ), wxS( "farnell" ) };
-
-    // The vendors turned off in Show in Search are not asked (the server leaves them out too)
-    std::erase_if( vendors,
-                   []( const wxString& v )
-                   {
-                       return hiddenSources().contains( v.ToStdString() );
-                   } );
-
-    if( vendors.empty() )
+    struct REQUEST
     {
-        aUpdate( nlohmann::json( { { "results", nlohmann::json::array() },
-                                   { "errors", nlohmann::json::array() },
-                                   { "hidden", 0 } } ),
-                 true );
-        return;
-    }
-
-    struct STATE
-    {
-        std::vector<nlohmann::json> answers;
-        size_t                      left = 0;
+        std::set<std::string> classes;
+        nlohmann::json        answer;
+        bool                  pending = true;
+        bool                  hiddenWhilePending = false;
+        unsigned              arrival = 0;
     };
 
-    // Only touched on the main thread (CallAfter)
-    auto state = std::make_shared<STATE>();
-    state->answers.resize( vendors.size(), nlohmann::json::object() );
-    state->left = vendors.size();
+    wxString                                           server, token, query;
+    std::set<std::string>                              assembly;
+    std::map<std::string, REQUEST>                     requests;
+    unsigned                                           arrivals = 0;
+    std::function<void( const nlohmann::json&, bool )> update;
+    bool                                               waiting = false;
+    bool                                               lastDone = false;
+    nlohmann::json                                     lastResults = nlohmann::json::array();
 
-    for( size_t i = 0; i < vendors.size(); ++i )
+    void fetch( const std::string& aVendor, const std::set<std::string>& aClasses )
     {
-        wxString vendor = vendors[i];
-
         std::thread(
-                [=]()
+                [weak = weak_from_this(), url = server, auth = token, text = query, aVendor, aClasses]()
                 {
                     COLLAB_REST::ERROR_INFO       error;
-                    std::optional<nlohmann::json> answer =
-                            COLLAB_REST::SearchParts( aServerUrl, aToken, trimmed, 25, &error, vendor );
+                    std::optional<nlohmann::json> answer;
 
-                    nlohmann::json got = answer ? *answer : nlohmann::json::object();
+                    if( text.empty() )
+                    {
+                        answer = COLLAB_REST::CallJson( url, auth, wxS( "GET" ), wxS( "/api/parts/recent?limit=20" ),
+                                                       nullptr, &error );
+                    }
+                    else
+                    {
+                        wxString classes;
+
+                        for( const std::string& item : aClasses )
+                        {
+                            if( !classes.empty() )
+                                classes << wxS( "," );
+
+                            classes << wxString::FromUTF8( item );
+                        }
+
+                        answer = COLLAB_REST::SearchParts( url, auth, text, 25, &error, wxString::FromUTF8( aVendor ),
+                                                          classes );
+                    }
+
+                    if( !wxTheApp || weak.expired() )
+                        return;
 
                     if( !answer )
                     {
-                        got["results"] = nlohmann::json::array();
-                        got["errors"] = nlohmann::json::array(
-                                { { { "vendor", vendor.ToStdString( wxConvUTF8 ) },
-                                    { "message", COLLAB_REST::DescribeError( error ).ToStdString( wxConvUTF8 ) } } } );
+                        auto message = COLLAB_REST::DescribeError( error ).ToStdString( wxConvUTF8 );
+                        nlohmann::json failure = { { "vendor", aVendor }, { "message", message } };
+                        answer = nlohmann::json{ { "errors", nlohmann::json::array( { failure } ) } };
                     }
 
                     wxTheApp->CallAfter(
-                            [=]()
+                            [weak, aVendor, aClasses, answer = std::move( *answer )]() mutable
                             {
-                                state->answers[i] = got;
-                                state->left--;
+                                auto state = weak.lock();
 
-                                nlohmann::json merged = { { "results", nlohmann::json::array() },
-                                                          { "errors", nlohmann::json::array() },
-                                                          { "hidden", 0 } };
-                                int hidden = 0;
+                                if( !state )
+                                    return;
 
-                                for( const nlohmann::json& a : state->answers )
+                                auto it = state->requests.find( aVendor );
+
+                                if( it == state->requests.end() || it->second.classes != aClasses )
+                                    return; // Already widened the LCSC search.
+
+                                // A hide may have reached the server before the search. Its
+                                // "skipped" reply isn't a cached search with zero matches.
+                                if( answer.contains( "skipped" ) && !answer["skipped"].empty()
+                                    && ( HiddenSources().contains( aVendor ) || it->second.hiddenWhilePending ) )
                                 {
-                                    for( const nlohmann::json& hit : Results( a ) )
-                                        merged["results"].push_back( hit );
+                                    state->requests.erase( it );
+                                }
+                                else
+                                {
+                                    it->second.answer = std::move( answer );
+                                    it->second.pending = false;
 
-                                    if( a.contains( "errors" ) && a["errors"].is_array() )
-                                    {
-                                        // A vendor this server has no key for is simply not asked
-                                        for( const nlohmann::json& e : a["errors"] )
-                                        {
-                                            if( Text( e, "code" ) != wxS( "vendor_not_configured" ) )
-                                                merged["errors"].push_back( e );
-                                        }
-                                    }
-
-                                    if( a.contains( "hidden" ) && a["hidden"].is_number_integer() )
-                                        hidden += a["hidden"].get<int>();
+                                    if( !it->second.arrival )
+                                        it->second.arrival = ++state->arrivals;
                                 }
 
-                                merged["hidden"] = hidden;
-                                aUpdate( merged, state->left == 0 );
+                                if( !HiddenSources().contains( aVendor ) )
+                                    state->refresh();
                             } );
                 } )
                 .detach();
     }
-}
 
+    // Reuse in-flight and complete requests. If the server still considers this vendor
+    // hidden, defer just this request until the preference PUT has completed.
+    const REQUEST* requestFor( const std::string& aVendor, bool& aDone )
+    {
+        auto it = requests.find( aVendor );
+        bool missing = it == requests.end();
+        bool widen = !missing && !it->second.classes.empty()
+                     && ( assembly.empty() || !std::includes( it->second.classes.begin(), it->second.classes.end(),
+                                                              assembly.begin(), assembly.end() ) );
 
-void COLLAB_VENDOR_PARTS::FetchRecent( const wxString& aServerUrl, const wxString& aToken,
-                                       std::function<void( const std::optional<nlohmann::json>& )> aDone )
-{
-    std::thread(
-            [=]()
+        if( missing || widen )
+        {
+            aDone = false;
+            SOURCE_SETTINGS& prefs = sources();
+
+            if( !aVendor.empty() && ( prefs.fetching || prefs.confirmed.contains( aVendor )
+                                      || ( prefs.saving && prefs.saving->contains( aVendor ) ) ) )
             {
-                std::optional<nlohmann::json> answer =
-                        COLLAB_REST::CallJson( aServerUrl, aToken, wxS( "GET" ), wxS( "/api/parts/recent?limit=20" ) );
-
-                wxTheApp->CallAfter(
-                        [=]()
-                        {
-                            // Parts of a vendor turned off in Show in Search stay out of the list
-                            std::optional<nlohmann::json> shown = answer;
-
-                            if( shown && shown->contains( "results" ) && ( *shown )["results"].is_array() )
+                if( !waiting )
+                {
+                    waiting = true;
+                    prefs.waiting.push_back(
+                            [weak = weak_from_this()]()
                             {
-                                nlohmann::json kept = nlohmann::json::array();
-
-                                for( const nlohmann::json& hit : ( *shown )["results"] )
+                                if( auto state = weak.lock() )
                                 {
-                                    if( !hiddenSources().contains( Text( hit, "vendor" ).ToStdString() ) )
-                                        kept.push_back( hit );
+                                    state->waiting = false;
+                                    state->refresh();
                                 }
+                            } );
+                }
 
-                                ( *shown )["results"] = kept;
-                            }
+                return missing ? nullptr : &it->second;
+            }
 
-                            aDone( shown );
-                        } );
-            } )
-            .detach();
+            // A restricted initial search lets the server filter a larger LCSC page.
+            // On widening, fetch all classes once and filter locally.
+            it = requests.try_emplace( aVendor ).first;
+            REQUEST& request = it->second;
+            request.classes = aVendor == "lcsc" && !widen ? assembly : std::set<std::string>{};
+            request.pending = true;
+            request.hiddenWhilePending = false;
+            fetch( aVendor, request.classes );
+        }
+
+        aDone &= !it->second.pending;
+        return &it->second;
+    }
+
+    void refresh( bool aRefilter = false )
+    {
+        std::vector<std::string> vendors;
+
+        if( query.empty() )
+        {
+            // One request for the whole recent list, preserving placement order.
+            vendors.emplace_back();
+        }
+        else
+        {
+            // A bare C number names an LCSC part. Other vendors would only return noise.
+            bool lcscNumber = query.length() >= 2 && ( query[0] == 'C' || query[0] == 'c' )
+                              && query.Mid( 1 ).IsNumber();
+
+            for( const PART_SOURCE& source : PART_SOURCES )
+            {
+                std::string id = source.id;
+
+                if( id == "kicad" || ( lcscNumber && id != "lcsc" ) )
+                    continue;
+
+                if( !HiddenSources().contains( id ) )
+                    vendors.push_back( id );
+                else if( auto it = requests.find( id ); it != requests.end() && it->second.pending )
+                    it->second.hiddenWhilePending = true;
+            }
+        }
+
+        bool done = true;
+        int  hidden = 0;
+        nlohmann::json merged = { { "results", nlohmann::json::array() }, { "errors", nlohmann::json::array() } };
+
+        // Append late results below the ones already shown. Toggling a source
+        // restores its original position among the other suppliers.
+        std::vector<const REQUEST*> visible;
+
+        for( const std::string& vendor : vendors )
+        {
+            if( const REQUEST* request = requestFor( vendor, done ); request && request->arrival )
+                visible.push_back( request );
+        }
+
+        std::sort( visible.begin(), visible.end(),
+                   []( const REQUEST* a, const REQUEST* b ) { return a->arrival < b->arrival; } );
+
+        for( const REQUEST* request : visible )
+        {
+            const auto& answer = request->answer;
+
+            if( answer.contains( "results" ) && answer["results"].is_array() )
+            {
+                for( const auto& hit : answer["results"] )
+                {
+                    std::string id = Text( hit, "vendor" ).ToStdString();
+
+                    if( HiddenSources().contains( id ) )
+                        continue;
+
+                    if( id == "lcsc" && !assembly.empty() && !assembly.contains( Text( hit, "assembly" ).ToStdString() ) )
+                        continue;
+
+                    merged["results"].push_back( hit );
+                }
+            }
+
+            if( answer.contains( "errors" ) && answer["errors"].is_array() )
+            {
+                for( const auto& e : answer["errors"] )
+                {
+                    if( Text( e, "code" ) != wxS( "vendor_not_configured" ) )
+                        merged["errors"].push_back( e );
+                }
+            }
+
+            if( answer.contains( "hidden" ) && answer["hidden"].is_number_integer() )
+                hidden += answer["hidden"].get<int>();
+        }
+
+        merged["hidden"] = hidden;
+
+        // A vendor returning no matches partway through the search should not rebuild
+        // the tree. An explicit filter change also refreshes the chooser's group labels.
+        if( update && ( aRefilter || lastDone != done || lastResults != merged["results"] ) )
+        {
+            lastDone = done;
+            auto notify = update;
+            notify( merged, done );
+            lastResults = std::move( merged["results"] );
+        }
+    }
+};
+
+
+void COLLAB_VENDOR_PARTS::CHOOSER_SEARCH::Search( const wxString& aServerUrl, const wxString& aToken,
+                                                  const wxString& aQuery, const std::set<std::string>& aAssembly,
+                                                  std::function<void( const nlohmann::json&, bool )> aUpdate )
+{
+    wxString query = aQuery;
+    query.Trim().Trim( false );
+
+    if( !m_state || m_state->query != query || m_state->server != aServerUrl || m_state->token != aToken )
+    {
+        m_state = std::make_shared<STATE>();
+        m_state->server = aServerUrl;
+        m_state->token = aToken;
+        m_state->query = query;
+    }
+
+    auto state = m_state;
+    state->assembly = aAssembly.size() == 3 ? std::set<std::string>{} : aAssembly;
+    bool refilter = bool( state->update );
+    state->update = std::move( aUpdate );
+    state->refresh( refilter );
 }
 
 
@@ -764,25 +939,6 @@ wxString COLLAB_VENDOR_PARTS::QuotedPriceHtml( const std::vector<std::pair<std::
 
 namespace
 {
-struct PART_SOURCE
-{
-    const char* id;
-    const char* label;
-};
-
-// The order the menus list them (src/parts/sources.rs, web library/shown-sources.ts)
-const PART_SOURCE PART_SOURCES[] = { { "kicad", "KiCad Libraries" }, { "lcsc", "LCSC" }, { "mouser", "Mouser" },
-                                     { "digikey", "DigiKey" },       { "farnell", "Farnell" } };
-
-constexpr int SHOW_IN_SEARCH_ID = wxID_HIGHEST + 7100;
-
-std::set<std::string>& hiddenSources()
-{
-    static std::set<std::string> hidden;
-    return hidden;
-}
-
-
 std::set<std::string> hiddenOf( const std::optional<nlohmann::json>& aAnswer )
 {
     std::set<std::string> out;
@@ -798,45 +954,193 @@ std::set<std::string> hiddenOf( const std::optional<nlohmann::json>& aAnswer )
 
     return out;
 }
+
+
+// One PUT at a time. While one is running, keep accepting clicks and save only the
+// latest selection next. A new vendor search must not overtake the PUT enabling it.
+void saveSources( const wxString& aServerUrl, const wxString& aToken )
+{
+    SOURCE_SETTINGS& prefs = sources();
+
+    if( prefs.fetching || prefs.saving )
+        return;
+
+    if( prefs.hidden == prefs.confirmed )
+    {
+        prefs.changed = {};
+        prefs.parent = nullptr;
+
+        for( auto& retry : std::exchange( prefs.waiting, {} ) )
+            retry();
+
+        return;
+    }
+
+    prefs.saving = prefs.hidden;
+    std::thread(
+            [aServerUrl, aToken, sent = prefs.hidden]()
+            {
+                nlohmann::json          body = { { "hidden", sent } };
+                COLLAB_REST::ERROR_INFO error;
+                auto reply = COLLAB_REST::CallJson( aServerUrl, aToken, wxS( "PUT" ), wxS( "/api/parts/sources" ),
+                                                    &body, &error );
+
+                if( !wxTheApp )
+                    return;
+
+                wxTheApp->CallAfter(
+                        [aServerUrl, aToken, sent, saved = bool( reply ), error]()
+                        {
+                            SOURCE_SETTINGS& state = sources();
+                            state.saving.reset();
+
+                            if( saved )
+                                state.confirmed = sent;
+                            else if( state.hidden == sent )
+                            {
+                                // An earlier failed PUT must not roll back any newer edits.
+                                state.hidden = state.confirmed;
+                                auto parent = state.parent;
+                                auto changed = state.changed;
+
+                                if( parent && changed )
+                                    changed();
+
+                                if( parent )
+                                {
+                                    DisplayErrorMessage( parent, _( "Could not change which sources part search shows." ),
+                                                         COLLAB_REST::DescribeError( error ) );
+                                }
+                            }
+
+                            saveSources( aServerUrl, aToken );
+                        } );
+            } )
+            .detach();
+}
 } // namespace
 
 
 const std::set<std::string>& COLLAB_VENDOR_PARTS::HiddenSources()
 {
-    return hiddenSources();
+    return sources().hidden;
 }
 
 
 void COLLAB_VENDOR_PARTS::FetchHiddenSources( const wxString& aServerUrl, const wxString& aToken,
                                               std::function<void()> aChanged )
 {
-    if( aToken.IsEmpty() )
+    SOURCE_SETTINGS& prefs = sources();
+
+    if( aToken.IsEmpty() || prefs.saving )
         return;
 
-    std::thread(
-            [aServerUrl, aToken, aChanged]()
-            {
-                std::optional<nlohmann::json> r =
-                        COLLAB_REST::CallJson( aServerUrl, aToken, wxS( "GET" ), wxS( "/api/parts/sources" ), nullptr );
+    if( aChanged )
+        prefs.loaded.push_back( std::move( aChanged ) );
 
-                if( !r || !wxTheApp )
+    if( prefs.fetching )
+        return;
+
+    prefs.fetching = true;
+    std::thread(
+            [aServerUrl, aToken]()
+            {
+                auto reply = COLLAB_REST::CallJson( aServerUrl, aToken, wxS( "GET" ), wxS( "/api/parts/sources" ) );
+
+                if( !wxTheApp )
                     return;
 
-                std::set<std::string> hidden = hiddenOf( r );
-
                 wxTheApp->CallAfter(
-                        [hidden, aChanged]()
+                        [aServerUrl, aToken, reply]()
                         {
-                            if( hidden == hiddenSources() )
-                                return;
+                            SOURCE_SETTINGS& state = sources();
+                            state.fetching = false;
+                            auto loaded = std::exchange( state.loaded, {} );
 
-                            hiddenSources() = hidden;
+                            if( reply )
+                            {
+                                // Merge clicks made while the account settings were loading.
+                                auto previous = state.hidden;
+                                auto hidden = hiddenOf( reply );
+                                auto sourcesBeforeLoad = std::exchange( state.confirmed, hidden );
 
-                            if( aChanged )
-                                aChanged();
+                                for( const PART_SOURCE& source : PART_SOURCES )
+                                {
+                                    const char* id = source.id;
+
+                                    if( previous.contains( id ) == sourcesBeforeLoad.contains( id ) )
+                                        continue;
+
+                                    if( previous.contains( id ) )
+                                        hidden.insert( id );
+                                    else
+                                        hidden.erase( id );
+                                }
+
+                                if( !hasVendor( hidden ) )
+                                {
+                                    // A click could have hidden the last vendor before the
+                                    // saved settings arrived. Keep unrelated edits intact.
+                                    for( const PART_SOURCE& source : PART_SOURCES )
+                                    {
+                                        if( std::string_view( source.id ) != "kicad"
+                                            && !state.confirmed.contains( source.id ) )
+                                        {
+                                            hidden.erase( source.id );
+                                            break;
+                                        }
+                                    }
+                                }
+
+                                state.hidden = std::move( hidden );
+
+                                if( previous != state.hidden )
+                                {
+                                    for( auto& changed : loaded )
+                                        changed();
+                                }
+                            }
+
+                            saveSources( aServerUrl, aToken );
                         } );
             } )
             .detach();
+}
+
+
+void COLLAB_VENDOR_PARTS::SetSourceShown( const std::string& aSource, bool aShown, wxWindow* aParent,
+                                          const wxString& aServerUrl, const wxString& aToken,
+                                          std::function<void()> aChanged )
+{
+    SOURCE_SETTINGS& prefs = sources();
+
+    if( aToken.IsEmpty() || prefs.hidden.contains( aSource ) != aShown
+        || std::none_of( std::begin( PART_SOURCES ), std::end( PART_SOURCES ),
+                         [&]( const PART_SOURCE& s ) { return aSource == s.id; } ) )
+    {
+        return;
+    }
+
+    if( aShown )
+        prefs.hidden.erase( aSource );
+    else
+    {
+        prefs.hidden.insert( aSource );
+
+        if( !hasVendor( prefs.hidden ) )
+        {
+            prefs.hidden.erase( aSource );
+            DisplayErrorMessage( aParent, _( "Keep at least one vendor in part search." ) );
+            return;
+        }
+    }
+
+    prefs.parent = aParent;
+    prefs.changed = aChanged;
+    saveSources( aServerUrl, aToken );
+
+    if( aChanged )
+        aChanged();
 }
 
 
@@ -846,7 +1150,7 @@ wxString COLLAB_VENDOR_PARTS::VendorsGroupName()
 
     for( const PART_SOURCE& s : PART_SOURCES )
     {
-        if( std::string( s.id ) == "kicad" || hiddenSources().contains( s.id ) )
+        if( std::string( s.id ) == "kicad" || sources().hidden.contains( s.id ) )
             continue;
 
         if( !names.IsEmpty() )
@@ -868,7 +1172,7 @@ void COLLAB_VENDOR_PARTS::AppendShowInSearch( wxMenu& aMenu )
         wxString label = std::string( PART_SOURCES[i].id ) == "kicad" ? _( "KiCad Libraries" )
                                                                        : wxString::FromUTF8( PART_SOURCES[i].label );
         wxMenuItem* item = sub->AppendCheckItem( SHOW_IN_SEARCH_ID + (int) i, label );
-        item->Check( !hiddenSources().contains( PART_SOURCES[i].id ) );
+        item->Check( !sources().hidden.contains( PART_SOURCES[i].id ) );
     }
 
     aMenu.AppendSubMenu( sub, _( "Show in Search" ),
@@ -884,36 +1188,6 @@ void COLLAB_VENDOR_PARTS::PickShowInSearch( int aId, wxWindow* aParent, const wx
     if( i < 0 || i >= (int) std::size( PART_SOURCES ) || aToken.IsEmpty() )
         return;
 
-    std::set<std::string> next = hiddenSources();
-    std::string           id = PART_SOURCES[i].id;
-
-    if( next.contains( id ) )
-        next.erase( id );
-    else
-        next.insert( id );
-
-    nlohmann::json body = { { "hidden", nlohmann::json::array() } };
-
-    for( const std::string& s : next )
-        body["hidden"].push_back( s );
-
-    COLLAB_REST::ERROR_INFO       error;
-    std::optional<nlohmann::json> r;
-
-    {
-        wxBusyCursor busy;
-        r = COLLAB_REST::CallJson( aServerUrl, aToken, wxS( "PUT" ), wxS( "/api/parts/sources" ), &body, &error );
-    }
-
-    if( !r )
-    {
-        DisplayErrorMessage( aParent, _( "Could not change which sources part search shows." ),
-                             COLLAB_REST::DescribeError( error ) );
-        return;
-    }
-
-    hiddenSources() = hiddenOf( r );
-
-    if( aChanged )
-        aChanged();
+    const char* id = PART_SOURCES[i].id;
+    SetSourceShown( id, HiddenSources().contains( id ), aParent, aServerUrl, aToken, std::move( aChanged ) );
 }

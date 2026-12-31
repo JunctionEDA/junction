@@ -2,6 +2,7 @@
 // the server's /api/libs/* routes, the project's own *.kicad_sym / *.pretty documents, and the
 // sources other modules register (KiCadLibrary.registerSource).  Everything is fetched on
 // demand and kept for the page's lifetime; the pinned upstream ref never changes under it.
+import type { PartFilters } from "./part-filters";
 import type { Listing } from "./price-details";
 import { flattenSymbol, footprintInfo, parseLibId, symbolInfo, symbolNodeOf } from "./core";
 
@@ -58,8 +59,10 @@ export interface LibrarySource {
   id: string;
   label: string;
   kinds: LibKind[];
+  /** The suppliers available to this user, requested when opening the filters. */
+  configuredVendors?(): Promise<string[]>;
   /** `partial`, when given, may be called with the results so far while the search goes on. */
-  search(query: string, kind: LibKind, partial?: (results: Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: Listing }>) => void): Promise<Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: Listing }>>;
+  search(query: string, kind: LibKind, partial?: (results: Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: Listing }>) => void, filters?: PartFilters, signal?: AbortSignal): Promise<Array<{ id: string; name: string; description?: string; keywords?: string; library?: string; origin?: string; listing?: Listing }>>;
   fetch(item: { id: string; name: string; description?: string; keywords?: string; library?: string }, kind: LibKind): Promise<FetchedItem>;
   /** Optional: one of its items was picked in a chooser (OK / double-click), e.g. to list it as recently used. */
   accepted?(item: { id: string; name: string }, kind: LibKind): void;
@@ -283,6 +286,7 @@ export function registerSource(source: LibrarySource): void {
     throw new Error("registerSource needs { id, label, kinds, search(), fetch() }");
   if (["official", "project", "placed", "recent"].includes(source.id)) throw new Error(`"${source.id}" is a built-in source id`);
   registered.set(source.id, { id: source.id, label: String(source.label || source.id), kinds: Array.isArray(source.kinds) && source.kinds.length ? source.kinds : ["symbol", "footprint"],
+    configuredVendors: typeof source.configuredVendors === "function" ? source.configuredVendors.bind(source) : undefined,
     search: source.search.bind(source), fetch: source.fetch.bind(source), accepted: typeof source.accepted === "function" ? source.accepted.bind(source) : undefined });
   for (const fn of Array.from(sourceListeners)) fn();
 }

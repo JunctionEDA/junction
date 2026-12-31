@@ -317,6 +317,7 @@ private:
     std::map<long long, VECTOR2I>          m_pinByThread;
     int                                    m_pinFollowTick = 0;
     std::map<wxString, wxString> m_pathByDocId;
+    std::map<wxString, wxString> m_remoteByDocId; ///< project paths as seen by online peers
 
     nlohmann::json m_lastSentState;
     wxString       m_lastSentDocId;

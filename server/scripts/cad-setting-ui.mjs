@@ -100,7 +100,8 @@ async function boardNow(token, docId) {
 const editsBy = (docId, uid) => Number(sql(`SELECT count(*) FROM ops WHERE doc_id = '${docId}' AND author_id = ${uid}`));
 const lockedDriven = (text) => (text.match(/6a756e63-[0-9a-f-]+/g) || []).length > 0 && /locked yes/.test(text) && !/\(locked no\)/.test(text);
 
-const CAD_CODE = /\/static\/dist\/(mechanical|assembly|cad-worker)\.js|occ-kernel|\/pyodide\/.*\.wasm/;
+// junction-engine is the PCB editor's own KiCad engine.
+const CAD_CODE = /\/static\/dist\/(mechanical|assembly|cad-worker)\.js|occ-kernel|\/pyodide\/(?!junction-engine\.wasm).*\.wasm/;
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const errors = [];
 async function open(uid, login) {
@@ -151,6 +152,10 @@ try {
   // Ada, with CAD on, opens the board: her page makes it hold what the link asks for
   {
     const page = await open(adaId, 'cadset-ada');
+    await page.goto(`${BASE}/p/${pid}/edit`);
+    await page.waitForSelector('[data-project-home]');
+    check('a project with a root schematic opens on Home with CAD enabled', page.url().includes('doc=home'));
+    await shot(page, 'on-open-project');
     await page.goto(`${BASE}/p/${pid}/edit?doc=${pcbId}`);
     await onBoard(page);
     await page.waitForFunction(() => { const m = window.JunctionBoardMech.mech.getState(); return m.active && Object.values(m.driven).some((l) => l.length); }, null, { timeout: 45000 });
@@ -201,8 +206,8 @@ try {
     const secondSch = second.docs.find((d) => d.docType === 'kicad_sch').docId;
     await page.goto(`${BASE}/p/${pid}/edit`);
     await page.waitForFunction(() => { const s = window.CollabApp.getState(); return s.view === 'editor' && s.document.hasDoc; }, null, { timeout: 45000 });
-    const toastText = await page.locator('text=/This project has 2 PCBs/').first().textContent({ timeout: 5000 }).catch(() => '');
-    check('a project with two PCBs opens on the root one\'s schematic, and says there are two', (await app(page, () => window.CollabApp.getState().document.docId)) === schId && /Turn on Mechanical CAD/.test(toastText), toastText);
+    const toastText = await page.locator('text=/This project also has another PCB/').first().textContent({ timeout: 5000 }).catch(() => '');
+    check('a project with two PCBs opens on the root one\'s schematic, and names the other PCB', (await app(page, () => window.CollabApp.getState().document.docId)) === schId && /Second.*turn on Mechanical CAD/i.test(toastText), toastText);
     check('… and the editor sees that PCB\'s files only', (await app(page, () => (window.CollabApp.getState().project.docs || []).some((d) => d.path.startsWith('Second/')))) === false);
     await page.goto(`${BASE}/p/${pid}/edit?doc=${secondSch}`);
     await page.waitForFunction((id) => { const s = window.CollabApp.getState(); return s.view === 'editor' && s.document.hasDoc && s.document.docId === id; }, secondSch, { timeout: 45000 });
@@ -252,10 +257,12 @@ try {
   check('the MCP list now has the cad_ tools', (await cadTools(bob)).includes('cad_edit_features'));
   await page.click(`a.hp-item-link[href*="${pid}"]`);
   await page.waitForSelector('#doctabs [data-doc-type=pcb]', { timeout: 30000 });
-  await page.click('#doctabs [data-doc-tab=home]');
+  await page.waitForSelector('[data-project-home]');
+  check('the project list also opens Home with CAD enabled', page.url().includes('doc=home'));
   await page.waitForSelector('#doctabs [data-doc-type=part_studio]', { timeout: 15000 });
-  check('into the project without a reload: the part studios and the assembly have tabs',
-    (await page.evaluate(() => window.__sameLoad)) === 'yes' && (await count(page, '#doctabs [data-doc-type=part_studio]')) === 2 && (await count(page, '#doctabs [data-doc-type=assembly]')) === 1);
+  check('without a reload the assembly and Bracket have tabs and Enclosure is grouped under its PCB',
+    (await page.evaluate(() => window.__sameLoad)) === 'yes' && (await count(page, '#doctabs [data-doc-type=part_studio][data-tab-name=Bracket]')) === 1 &&
+    (await count(page, '#doctabs [data-pcb-cad-count="1"][title*="Enclosure"]')) === 1 && (await count(page, '#doctabs [data-doc-type=assembly]')) === 1);
   await page.waitForSelector('[data-project-home] [data-row-type=part_studio]');
   check('Home has no note, and offers a part studio and an assembly', (await count(page, '[data-cad-off-note]')) === 0 && (await count(page, '[data-create=part_studio]')) >= 1);
   await shot(page, 'on-home');

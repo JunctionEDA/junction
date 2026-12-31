@@ -27494,6 +27494,23 @@ ${key3}`);
     return { id: "board-setup", kind: "MODIFIED", typeName: BOARD_SETUP_TYPE, properties };
   }
 
+  // web/domains/pcb/parts/passive-value.ts
+  function parseValue(raw, kind) {
+    const s = String(raw || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
+    if (!s || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s)) return null;
+    const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
+    let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s);
+    if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
+    m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s);
+    if (!m) return null;
+    let v = parseFloat(m[1]);
+    let unit4 = m[2];
+    if (unit4 === "m" && kind === "R") unit4 = "m";
+    if (unit4 === "M" && kind !== "R") unit4 = "m";
+    v *= mult[unit4] ?? 1;
+    return isFinite(v) ? v : null;
+  }
+
   // web/domains/pcb/viewer3d/outline.ts
   var TAU = Math.PI * 2;
   var num5 = (v, d = 0) => typeof v === "number" && isFinite(v) ? v : d;
@@ -27780,21 +27797,6 @@ ${key3}`);
   var isChip = (f5) => /^(U|IC|M|MOD|Q)\d/i.test(f5.ref);
   var padName = (p) => `${p.fp.ref}.${p.number}`;
   var r3 = (v) => Math.round(v * 1e3) / 1e3;
-  function parseValue(raw, kind) {
-    const s = String(raw || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
-    if (!s || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s)) return null;
-    const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
-    let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s);
-    if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
-    m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s);
-    if (!m) return null;
-    let v = parseFloat(m[1]);
-    let unit4 = m[2];
-    if (unit4 === "m" && kind === "R") unit4 = "m";
-    if (unit4 === "M" && kind !== "R") unit4 = "m";
-    v *= mult[unit4] ?? 1;
-    return isFinite(v) ? v : null;
-  }
   function bandOf(m, chainParts) {
     const text5 = (fs) => fs.map((f5) => `${f5.lib} ${f5.value} ${f5.props.get("MPN") || ""} ${f5.props.get("Description") || ""}`).join(" ");
     const local2 = text5(chainParts), all = text5(m.footprints);

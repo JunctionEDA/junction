@@ -37,7 +37,7 @@
 #include <set>
 #include <memory>
 #include <nlohmann/json.hpp>
-#include <collab/collab_vendor_parts.h>
+#include <collab/vendor_search_filters.h>
 
 class wxPanel;
 class wxTimer;
@@ -174,8 +174,7 @@ protected:
     void applyShownSources();
     void setVendorGroup( const wxString& aDesc, bool aSearching = false );
     void showVendorResults( const nlohmann::json& aAnswer, bool aDone = true );
-    /// Lists the vendor parts placed lately in the Vendors group (the search box is empty).
-    void showRecentVendorParts();
+    void searchVendors();
     /// The pane under the tree that describes the selected item, whichever window owns it.
     HTML_WINDOW* detailsCtrl() const;
 
@@ -290,10 +289,9 @@ protected:
     std::set<std::string>     m_vendorFetching;       ///< parts whose drawings are on their way
     wxTimer*                  m_vendorTimer = nullptr;
     std::shared_ptr<std::atomic<bool>> m_vendorAlive;
-    unsigned                  m_vendorGeneration = 0;
-    wxString                  m_vendorQuery;          ///< what the list shows results for
-    wxString                  m_vendorTypedQuery;     ///< the search text last seen by onSearchText
-    wxString                  m_vendorSearchingFor;   ///< the text being searched for, while busy
+    VENDOR_SEARCH_FILTERS*    m_vendorFilters = nullptr;
+    std::optional<wxString>   m_vendorQuery;  ///< Unset while waiting for typing to stop
+    wxString                  m_vendorTypedQuery;
     wxString                  m_vendorNickname;       ///< the project's vendor library
     nlohmann::json            m_vendorResults;        ///< the search answer's "results"
     std::map<std::string, nlohmann::json> m_vendorParts; ///< fetched parts, by vendor:id

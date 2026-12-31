@@ -3185,7 +3185,7 @@ var PRODUCT_VERSION;
 var init_product_version = __esm({
   "web/domains/pcb/generated/product-version.ts"() {
     "use strict";
-    PRODUCT_VERSION = "2.4.4";
+    PRODUCT_VERSION = "2.4.5";
   }
 });
 
@@ -50741,10 +50741,10 @@ var require_pcb_tools = __commonJS({
       var shift3 = (b, d) => [b[0] + d[0], b[1] + d[1], b[2] + d[0], b[3] + d[1]];
       var overlap2 = (a0, a1, b0, b1) => a0 < b1 - EPS3 && b0 < a1 - EPS3;
       var SmartGuides2 = class {
-        constructor(targets, settings3) {
+        constructor(targets, settings4) {
           this.mids = [null, null];
           this.targets = targets;
-          this.s = smartGuideSettings2(settings3);
+          this.s = smartGuideSettings2(settings4);
           const ax = (axis) => {
             const f52 = [];
             targets.forEach((t, i) => f52.push(...features2(axis, t.box, t.courtyard, t.points, this.s, i, t.outline, t.vertices)));
@@ -53373,14 +53373,14 @@ var require_pcb_tools = __commonJS({
         }
         for (const b of bends) {
           if (b.poly.length < 3) continue;
-          const host5 = flex2.find((f52) => f52.poly.length >= 3 && b.poly.every((p) => covers2(f52.poly, p)));
-          if (!host5) {
+          const host6 = flex2.find((f52) => f52.poly.length >= 3 && b.poly.every((p) => covers2(f52.poly, p)));
+          if (!host6) {
             push("bend_outside_flex", mid2(b.poly), `${b.name} is not inside one flex region: only flex can bend`, [b.id]);
           } else {
-            const st3 = stackOf22(host5);
+            const st3 = stackOf22(host6);
             if (st3 && b.bend) {
               const need = minBendRadius(st3, s2);
-              if (b.bend.radius + 1e-9 < need) push("bend_radius_too_small", mid2(b.poly), `${b.name}: radius ${fmtMm(b.bend.radius)} mm is under the ${fmtMm(need)} mm "${st3.name}" can take (${fmtMm(flexThickness(st3))} mm thick \xD7 ${st3.dynamic ? s2.bendFactors.dynamic : st3.layers.length <= 1 ? s2.bendFactors.single : st3.layers.length === 2 ? s2.bendFactors.double : s2.bendFactors.multi}${st3.dynamic ? ", dynamic" : ""})`, [b.id, host5.id]);
+              if (b.bend.radius + 1e-9 < need) push("bend_radius_too_small", mid2(b.poly), `${b.name}: radius ${fmtMm(b.bend.radius)} mm is under the ${fmtMm(need)} mm "${st3.name}" can take (${fmtMm(flexThickness(st3))} mm thick \xD7 ${st3.dynamic ? s2.bendFactors.dynamic : st3.layers.length <= 1 ? s2.bendFactors.single : st3.layers.length === 2 ? s2.bendFactors.double : s2.bendFactors.multi}${st3.dynamic ? ", dynamic" : ""})`, [b.id, host6.id]);
             }
           }
           const line5 = bendLine(b.poly);
@@ -56003,6 +56003,21 @@ ${key32}`);
         }
         return { id: "board-setup", kind: "MODIFIED", typeName: BOARD_SETUP_TYPE2, properties };
       }
+      function parseValue2(raw2, kind) {
+        const s2 = String(raw2 || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
+        if (!s2 || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s2)) return null;
+        const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
+        let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s2);
+        if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
+        m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s2);
+        if (!m) return null;
+        let v = parseFloat(m[1]);
+        let unit4 = m[2];
+        if (unit4 === "m" && kind === "R") unit4 = "m";
+        if (unit4 === "M" && kind !== "R") unit4 = "m";
+        v *= mult[unit4] ?? 1;
+        return isFinite(v) ? v : null;
+      }
       var TAU2 = Math.PI * 2;
       var num52 = (v, d = 0) => typeof v === "number" && isFinite(v) ? v : d;
       function polyArea22(pts2) {
@@ -56284,21 +56299,6 @@ ${key32}`);
       var isChip4 = (f52) => /^(U|IC|M|MOD|Q)\d/i.test(f52.ref);
       var padName4 = (p) => `${p.fp.ref}.${p.number}`;
       var r312 = (v) => Math.round(v * 1e3) / 1e3;
-      function parseValue2(raw2, kind) {
-        const s2 = String(raw2 || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
-        if (!s2 || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s2)) return null;
-        const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
-        let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s2);
-        if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
-        m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s2);
-        if (!m) return null;
-        let v = parseFloat(m[1]);
-        let unit4 = m[2];
-        if (unit4 === "m" && kind === "R") unit4 = "m";
-        if (unit4 === "M" && kind !== "R") unit4 = "m";
-        v *= mult[unit4] ?? 1;
-        return isFinite(v) ? v : null;
-      }
       function bandOf3(m, chainParts) {
         const text52 = (fs2) => fs2.map((f52) => `${f52.lib} ${f52.value} ${f52.props.get("MPN") || ""} ${f52.props.get("Description") || ""}`).join(" ");
         const local2 = text52(chainParts), all2 = text52(m.footprints);
@@ -64700,8 +64700,8 @@ ${key32}`);
         const g2 = stackGeometry2(doc2), copper = doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"];
         const parts = fps.map((it) => {
           const layer4 = embeddedLayerOf2(it.node), at32 = kid13(it.node, "at"), x = at32 ? num26(at32[1]) : 0, y = at32 ? num26(at32[2]) : 0, side = kid13(it.node, "layer");
-          const host5 = cavs.find((c) => c.spec.floor === layer4 && c.poly.length >= 3 && pointInPoly52([x, y], c.poly));
-          return { id: it.id, ref: it.ref || "", layer: layer4, facing: side && str20(side[1]) === "B.Cu" ? "bottom" : "top", cavity: host5 ? host5.id : null, x, y };
+          const host6 = cavs.find((c) => c.spec.floor === layer4 && c.poly.length >= 3 && pointInPoly52([x, y], c.poly));
+          return { id: it.id, ref: it.ref || "", layer: layer4, facing: side && str20(side[1]) === "B.Cu" ? "bottom" : "top", cavity: host6 ? host6.id : null, x, y };
         });
         return { cavities: cavs.map((c) => ({ id: c.id, name: c.name, poly: c.poly, spec: c.spec, side: cavitySide2(copper, c.spec), depth: cavityDepth2(g2, c.spec), area: Math.round(polyArea32(c.poly) * 1e3) / 1e3, parts: parts.filter((p) => p.cavity === c.id).map((p) => p.ref) })), parts, settings: { depthTolerance: 0.05 } };
       }
@@ -76256,12 +76256,12 @@ ECHAR
           };
           for (const z22 of rf.zones) rfZones.push({ name: gen2(`ZONE_${z22.name}`, "ZONE"), stackup: stackupFor(z22.stackup, null), poly: z22.poly, layers: m.copper.filter((l) => z22.stackup.layers.includes(l) && layerIncluded(l)).map(layerName5) });
           for (const t of rf.stiffeners) {
-            const host5 = rf.zones.find((z22) => t.poly.every((p) => inPoly4(p, z22.poly)));
-            if (!host5) {
+            const host6 = rf.zones.find((z22) => t.poly.every((p) => inPoly4(p, z22.poly)));
+            if (!host6) {
               warnings.push(`${t.name} is not inside a flex region: it is left out of the stackup zones.`);
               continue;
             }
-            rfZones.push({ name: gen2(`ZONE_${t.name}`, "ZONE"), stackup: stackupFor(host5.stackup, t), poly: t.poly, layers: m.copper.filter((l) => host5.stackup.layers.includes(l) && layerIncluded(l)).map(layerName5) });
+            rfZones.push({ name: gen2(`ZONE_${t.name}`, "ZONE"), stackup: stackupFor(host6.stackup, t), poly: t.poly, layers: m.copper.filter((l) => host6.stackup.layers.includes(l) && layerIncluded(l)).map(layerName5) });
           }
         }
         const step = cad.add("Step").a("name", stepName);
@@ -91305,13 +91305,13 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const cavs = cavityAreas2(doc2);
         const fps = Array.from(doc2.items.values()).filter((it) => it.kind === "footprint" && embeddedLayerOf2(it.node));
         if (!cavs.length && !fps.length) return null;
-        const copper = boardCopper(doc2), stack2 = stackGeometry2(doc2), settings3 = embeddedSettings(pro ?? null);
+        const copper = boardCopper(doc2), stack2 = stackGeometry2(doc2), settings4 = embeddedSettings(pro ?? null);
         const parts = fps.map((it) => {
-          const layer4 = embeddedLayerOf2(it.node), host5 = hostOf(cavs, layer4, padCorners(it)), h3 = partHeight(it);
-          return { id: it.id, ref: it.ref || "", layer: layer4, facing: sideOf2(it) === "B.Cu" ? "bottom" : "top", cavity: host5 ? host5.id : null, height: h3.height, heightSource: h3.source, x: r642(K23.atOf(it.node)[0]), y: r642(K23.atOf(it.node)[1]) };
+          const layer4 = embeddedLayerOf2(it.node), host6 = hostOf(cavs, layer4, padCorners(it)), h3 = partHeight(it);
+          return { id: it.id, ref: it.ref || "", layer: layer4, facing: sideOf2(it) === "B.Cu" ? "bottom" : "top", cavity: host6 ? host6.id : null, height: h3.height, heightSource: h3.source, x: r642(K23.atOf(it.node)[0]), y: r642(K23.atOf(it.node)[1]) };
         });
         const cavities = cavs.map((c) => ({ ...c, side: cavitySide2(copper, c.spec), depth: cavityDepth2(stack2, c.spec), area: Math.round(polyArea32(c.poly) * 1e3) / 1e3, parts: parts.filter((p) => p.cavity === c.id).map((p) => p.ref), removed: removedLayers(copper, c.spec) }));
-        return { cavities, parts, settings: settings3, stack: stack2 };
+        return { cavities, parts, settings: settings4, stack: stack2 };
       }
       var EMBEDDED_RULES = [
         ["cavity_bad_layers", "error", "Cavity floor or ceiling layers that cannot be built"],
@@ -91430,30 +91430,30 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           const off2 = pads.filter((p) => p.layers.some((l) => /\.Cu$/.test(l) && l !== layer4));
           if (off2.length) push("embedded_pad_layers", [off2[0].x, off2[0].y], `${ref} is embedded on ${layer4} but pad ${off2[0].number} has copper on ${off2[0].layers.filter((l) => /\.Cu$/.test(l) && l !== layer4).join(", ")} (Place > Embedded Components > Place on Inner Layer puts it right)`, [it.id]);
           const corners22 = padCorners(it), facing22 = sideOf2(it) === "B.Cu" ? "bottom" : "top";
-          const host5 = hostOf(good.map((g2) => g2.c), layer4, corners22);
-          if (!host5) {
+          const host6 = hostOf(good.map((g2) => g2.c), layer4, corners22);
+          if (!host6) {
             const any = good.find((g2) => g2.c.spec.floor === layer4 && corners22.some((P7) => P7.some((q42) => pointInPoly52(q42, g2.c.poly))));
             push("embedded_no_cavity", at32, any ? `${ref} reaches out of ${any.c.name}: all its pads must be inside it` : `${ref} is embedded on ${layer4} but no cavity with its floor on ${layer4} is around it (Place > Embedded Components > Draw Cavity)`, any ? [it.id, any.c.id] : [it.id]);
             continue;
           }
-          used.add(host5.id);
-          const d = good.find((g2) => g2.c.id === host5.id).d;
+          used.add(host6.id);
+          const d = good.find((g2) => g2.c.id === host6.id).d;
           if (d.side !== facing22) {
-            push("embedded_facing", at32, `${ref} faces ${facing22 === "top" ? "up" : "down"} but ${host5.name} opens ${d.side === "top" ? "up" : "down"}: flip the part to the ${d.side === "top" ? "front" : "back"}`, [it.id, host5.id]);
+            push("embedded_facing", at32, `${ref} faces ${facing22 === "top" ? "up" : "down"} but ${host6.name} opens ${d.side === "top" ? "up" : "down"}: flip the part to the ${d.side === "top" ? "front" : "back"}`, [it.id, host6.id]);
             continue;
           }
           let worst = Infinity, wp = at32;
           for (const P7 of corners22) for (const q42 of P7) {
-            const g2 = edgeDist(q42, host5.poly);
+            const g2 = edgeDist(q42, host6.poly);
             if (g2 < worst) {
               worst = g2;
               wp = q42;
             }
           }
-          if (worst < s2.wallClearance - 1e-9) push("embedded_wall_clearance", wp, `${ref}'s pads come ${fmt42(worst)} mm from the wall of ${host5.name} (keep ${fmt42(s2.wallClearance)} mm: the routed wall is not exact)`, [it.id, host5.id]);
+          if (worst < s2.wallClearance - 1e-9) push("embedded_wall_clearance", wp, `${ref}'s pads come ${fmt42(worst)} mm from the wall of ${host6.name} (keep ${fmt42(s2.wallClearance)} mm: the routed wall is not exact)`, [it.id, host6.id]);
           const h3 = partHeight(it), est = h3.source === "estimate" ? " (estimated from its size: give it a Height field)" : "";
-          if (!host5.spec.open && h3.height + s2.heightMargin > d.height + 1e-9) push("embedded_height", at32, `${ref} is ${fmt42(h3.height)} mm tall${est}; ${host5.name} has ${fmt42(d.height)} mm of room (with ${fmt42(s2.heightMargin)} mm to spare it needs ${fmt42(h3.height + s2.heightMargin)} mm)`, [it.id, host5.id]);
-          else if (host5.spec.open && h3.height > d.height + 1e-9) push("embedded_protrudes", at32, `${ref} is ${fmt42(h3.height)} mm tall${est} and stands ${fmt42(h3.height - d.height)} mm out of ${host5.name} (${fmt42(d.height)} mm deep)`, [it.id, host5.id]);
+          if (!host6.spec.open && h3.height + s2.heightMargin > d.height + 1e-9) push("embedded_height", at32, `${ref} is ${fmt42(h3.height)} mm tall${est}; ${host6.name} has ${fmt42(d.height)} mm of room (with ${fmt42(s2.heightMargin)} mm to spare it needs ${fmt42(h3.height + s2.heightMargin)} mm)`, [it.id, host6.id]);
+          else if (host6.spec.open && h3.height > d.height + 1e-9) push("embedded_protrudes", at32, `${ref} is ${fmt42(h3.height)} mm tall${est} and stands ${fmt42(h3.height - d.height)} mm out of ${host6.name} (${fmt42(d.height)} mm deep)`, [it.id, host6.id]);
         }
         for (const { c } of good) if (!used.has(c.id) && !embedded.some((it) => hostOf([c], embeddedLayerOf2(it.node) || "", padCorners(it)))) push("cavity_empty", centre(c.poly), `${c.name} holds no embedded part (Place > Embedded Components > Place on Inner Layer puts one in)`, [c.id]);
         return out2;
@@ -98210,16 +98210,16 @@ Press <esc> to cancel all; double-click to finish`;
         }
         return out2.sort((p, q42) => p.x - q42.x || p.y - q42.y);
       }
-      function drc(doc2, settings3, opts2) {
+      function drc(doc2, settings4, opts2) {
         const was = setDrcUnits(opts2 && opts2.units);
         try {
-          return drcRun(doc2, settings3, opts2);
+          return drcRun(doc2, settings4, opts2);
         } finally {
           setDrcUnits(was);
         }
       }
-      function drcRun(doc2, settings3, opts2) {
-        const s2 = settings3 && settings3.netclasses ? settings3 : designSettings2(settings3);
+      function drcRun(doc2, settings4, opts2) {
+        const s2 = settings4 && settings4.netclasses ? settings4 : designSettings2(settings4);
         opts2 = opts2 || {};
         const out2 = [];
         const nl = netlist(doc2);
@@ -120672,8 +120672,8 @@ ${formatComponentList(target2.components)}`);
           return true;
         });
       }
-      function inspectClearance(doc2, idA, idB, settings3) {
-        const s2 = settings3 && settings3.netclasses ? settings3 : designSettings2(settings3);
+      function inspectClearance(doc2, idA, idB, settings4) {
+        const s2 = settings4 && settings4.netclasses ? settings4 : designSettings2(settings4);
         const conds2 = conductors(doc2).filter((c) => c.kind !== "zone");
         const A2 = conds2.filter((c) => c.id === idA), B3 = conds2.filter((c) => c.id === idB);
         if (!A2.length || !B3.length) return null;
@@ -122252,8 +122252,8 @@ ${formatComponentList(target2.components)}`);
         return r ? K23.num(r[1], 0) : 0;
       };
       function pePtsNode(node2) {
-        const host5 = node2[0] === "zone" ? K23.kid(node2, "polygon") : node2;
-        return host5 ? K23.kid(host5, "pts") : null;
+        const host6 = node2[0] === "zone" ? K23.kid(node2, "polygon") : node2;
+        return host6 ? K23.kid(host6, "pts") : null;
       }
       function pePolyPts(node2) {
         const p = pePtsNode(node2);
@@ -130990,8 +130990,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         }
         return sel;
       }
-      function trackEditChanges(doc2, ids, edit, settings3) {
-        const s2 = settings3 || designSettings2(null);
+      function trackEditChanges(doc2, ids, edit, settings4) {
+        const s2 = settings4 || designSettings2(null);
         const NT = netTable(doc2);
         return transformChanges(doc2, ids, (n22, it) => {
           if (it.kind === "segment" || it.kind === "arc") {
@@ -133175,7 +133175,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       act2("cleanupTracks", "Cleanup Tracks & Vias\u2026", "", (ctx) => {
         if (!canEdit2(ctx)) return true;
         const doc2 = ctx.doc;
-        const settings3 = settingsOf22(ctx), selNow = new Set(expandGroups2(doc2, Array.from(S8.sel)));
+        const settings4 = settingsOf22(ctx), selNow = new Set(expandGroups2(doc2, Array.from(S8.sel)));
         const netName4 = (it) => netOf3(it.node).name;
         const layerOf6 = (it) => {
           const l = K23.kid(it.node, "layer");
@@ -133190,11 +133190,11 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           merge: o.merge,
           dangling: o.dangling,
           inPads: o.inPads,
-          filter: (it) => o.selectedOnly && !selNow.has(it.id) || o.net !== null && netName4(it) !== o.net || o.netclass !== null && !netInNetclass(settings3, netName4(it), o.netclass) || o.layer !== null && layerOf6(it) !== o.layer
+          filter: (it) => o.selectedOnly && !selNow.has(it.id) || o.net !== null && netName4(it) !== o.net || o.netclass !== null && !netInNetclass(settings4, netName4(it), o.netclass) || o.layer !== null && layerOf6(it) !== o.layer
         });
         const req = {
           nets: boardNets(doc2).map((n22) => n22.name),
-          netclasses: ["Default", ...Object.keys(settings3.netclasses).filter((n22) => n22 !== "Default")],
+          netclasses: ["Default", ...Object.keys(settings4.netclasses).filter((n22) => n22 !== "Default")],
           copper: copperOf4(doc2),
           activeLayer: ctx.activeLayer || S8.layer,
           highlightNet: typeof S8.highlightNet === "string" ? S8.highlightNet : null,
@@ -143881,15 +143881,15 @@ Please remove the objects that use these layers first.`, page: 1 };
         const sub10 = Object.assign({}, doc2, { items, __bc: {} });
         return { sub: sub10, area: area7, ids };
       }
-      function liveDrc(doc2, settings3, changed2, opts2) {
+      function liveDrc(doc2, settings4, changed2, opts2) {
         const t0 = Date.now();
         const { sub: sub10, area: area7, ids } = liveDrcRegion(doc2, changed2, opts2 && opts2.margin !== void 0 ? opts2.margin : 2);
         if (!area7 || !ids.size) return { markers: [], checked: 0, ms: 0 };
         let ms;
         try {
-          ms = drc(sub10, settings3, { rules: opts2 && opts2.rules ? opts2.rules : null, unconnected: false, footprintOwn: true });
+          ms = drc(sub10, settings4, { rules: opts2 && opts2.rules ? opts2.rules : null, unconnected: false, footprintOwn: true });
         } catch {
-          ms = drc(sub10, settings3, { unconnected: false, footprintOwn: true });
+          ms = drc(sub10, settings4, { unconnected: false, footprintOwn: true });
         }
         const inside7 = grow42(area7, 0.01);
         const out2 = ms.filter((m) => !SKIP.has(m.code) && ((m.ids || []).some((id) => ids.has(id) || ids.has(String(id).split("#")[0])) || m.x >= inside7[0] && m.x <= inside7[2] && m.y >= inside7[1] && m.y <= inside7[3])).map((m) => ({ x: m.x, y: m.y, severity: m.severity, text: m.text, ids: m.ids || [], code: m.code, live: true }));
@@ -146676,8 +146676,8 @@ ${setEnd3(b.name)}`);
           if (!rule22) return null;
           const ids = /* @__PURE__ */ new Set();
           for (const it of ruleItems(doc2)) {
-            const host5 = it.item || it.parent;
-            if (host5 && !ids.has(host5.id) && ruleMatches(rule22, doc2, s2, it, null)) ids.add(host5.id);
+            const host6 = it.item || it.parent;
+            if (host6 && !ids.has(host6.id) && ruleMatches(rule22, doc2, s2, it, null)) ids.add(host6.id);
           }
           return [...ids];
         },
@@ -161143,8 +161143,8 @@ function embeddedOut(doc2) {
   const g2 = stackGeometry(doc2), copper = doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"];
   const parts = fps.map((it) => {
     const layer4 = embeddedLayerOf(it.node), at7 = kid(it.node, "at"), x = at7 ? num(at7[1]) : 0, y = at7 ? num(at7[2]) : 0, side = kid(it.node, "layer");
-    const host5 = cavs.find((c) => c.spec.floor === layer4 && c.poly.length >= 3 && pointInPoly4([x, y], c.poly));
-    return { id: it.id, ref: it.ref || "", layer: layer4, facing: side && str(side[1]) === "B.Cu" ? "bottom" : "top", cavity: host5 ? host5.id : null, x, y };
+    const host6 = cavs.find((c) => c.spec.floor === layer4 && c.poly.length >= 3 && pointInPoly4([x, y], c.poly));
+    return { id: it.id, ref: it.ref || "", layer: layer4, facing: side && str(side[1]) === "B.Cu" ? "bottom" : "top", cavity: host6 ? host6.id : null, x, y };
   });
   return { cavities: cavs.map((c) => ({ id: c.id, name: c.name, poly: c.poly, spec: c.spec, side: cavitySide(copper, c.spec), depth: cavityDepth(g2, c.spec), area: Math.round(polyArea3(c.poly) * 1e3) / 1e3, parts: parts.filter((p) => p.cavity === c.id).map((p) => p.ref) })), parts, settings: { depthTolerance: 0.05 } };
 }
@@ -163282,10 +163282,13 @@ function collect(K23, doc2, isSch4, others = []) {
     const v = vendorRef(f5);
     const value = f5.Value || it.value || "";
     const footprint = isSch4 ? f5.Footprint || "" : K23.str(it.node[1]);
-    const key4 = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}`;
+    const lib = isSch4 && K23.kid(it.node, "lib_id");
+    const name = [f5["Part Name"], f5.Name, f5.Symbol].find((s2) => s2 && s2 !== "~") || (lib ? K23.str(lib[1]).split(":").pop() : "");
+    const identity = name || v.manufacturer ? `|${name || ""}|${v.manufacturer}` : "";
+    const key4 = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}${identity}`;
     let line3 = lines.get(key4);
     if (!line3) {
-      line3 = { key: key4, refs: [], ids: [], value, footprint, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f5["Part Choices"] || void 0, fields: f5 };
+      line3 = { key: key4, refs: [], ids: [], value, footprint, ...name ? { name } : {}, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f5["Part Choices"] || void 0, fields: f5 };
       lines.set(key4, line3);
     } else if (!line3.choices && f5["Part Choices"]) line3.choices = f5["Part Choices"];
     line3.refs.push(ref);
@@ -163632,8 +163635,8 @@ var init_jobfs = __esm({
 function engineEnabled() {
   return ASKED !== "ts";
 }
-function installEngine(host5) {
-  S3.host = host5;
+function installEngine(host6) {
+  S3.host = host6;
 }
 function send(msg, transfer, onEvent) {
   const w = S3.worker;
@@ -163775,8 +163778,8 @@ function engineSync0() {
   return p;
 }
 async function sync() {
-  const host5 = S3.host;
-  if (!host5 || S3.phase === "off" || S3.phase === "failed") return false;
+  const host6 = S3.host;
+  if (!host6 || S3.phase === "off" || S3.phase === "failed") return false;
   if (S3.phase === "base") {
     const text7 = S3.baseText;
     if (text7 === null) return false;
@@ -163784,14 +163787,14 @@ async function sync() {
     startWorker();
     let v = "";
     try {
-      const meta2 = await (await fetch(host5.base + "junction-engine.json", { cache: "no-cache" })).json();
+      const meta2 = await (await fetch(host6.base + "junction-engine.json", { cache: "no-cache" })).json();
       v = String(meta2.sha256 || "").slice(0, 16);
     } catch (e) {
       throw new Error("this server has no engine");
     }
-    const booted = await send({ t: "boot", base: host5.base, v });
+    const booted = await send({ t: "boot", base: host6.base, v });
     S3.analyses = new Set((booted.version || {}).analyses || []);
-    const files = await host5.projectFiles();
+    const files = await host6.projectFiles();
     if (S3.phase !== "loading") return false;
     const fonts = await newFonts();
     if (S3.phase !== "loading") return false;
@@ -163842,12 +163845,12 @@ function noteEcho(changes) {
   }
 }
 async function heal(ids) {
-  const host5 = S3.host, doc2 = host5.doc();
+  const host6 = S3.host, doc2 = host6.doc();
   if (!doc2) return false;
   const changes = [];
   for (const id of new Set(ids)) {
     if (!id) return false;
-    const sexpr = doc2.items.has(id) ? host5.serializeItem(id) : null;
+    const sexpr = doc2.items.has(id) ? host6.serializeItem(id) : null;
     changes.push(sexpr ? { id, kind: "ADDED", sexpr } : { id, kind: "REMOVED" });
   }
   const r = await send({ t: "apply", changes });
@@ -163931,11 +163934,11 @@ function engineHasAnalysis2(kind) {
 function engineUsable() {
   return engineEnabled() && !!S3.host && S3.phase !== "off" && S3.phase !== "failed";
 }
-async function engineJob(job, settings3, output = "", o = {}) {
+async function engineJob(job, settings4, output = "", o = {}) {
   if (S3.routing || !await engineSync()) return null;
   try {
     await syncProject();
-    const r = await send({ t: "job", request: { job, settings: settings3, output, vars: o.vars || {} } });
+    const r = await send({ t: "job", request: { job, settings: settings4, output, vars: o.vars || {} } });
     return { answer: r.answer, files: r.files };
   } catch (e) {
     console.warn("engine job:", e);
@@ -163968,10 +163971,10 @@ function schStop(e) {
   SCH2.fpTried.clear();
 }
 function schBoot() {
-  const host5 = S3.host;
-  if (!host5 || !host5.schWorkerUrl) return Promise.reject(new Error("no schematic engine"));
+  const host6 = S3.host;
+  if (!host6 || !host6.schWorkerUrl) return Promise.reject(new Error("no schematic engine"));
   if (!SCH2.booted) {
-    const w = new Worker(host5.schWorkerUrl, { name: "junction-sch-engine" });
+    const w = new Worker(host6.schWorkerUrl, { name: "junction-sch-engine" });
     w.onmessage = (ev) => {
       const r = ev.data, p = SCH2.waiting.get(r.id);
       if (p) {
@@ -163987,12 +163990,12 @@ function schBoot() {
     SCH2.booted = (async () => {
       let v = "";
       try {
-        const meta2 = await (await fetch(host5.base + "junction-sch-engine.json", { cache: "no-cache" })).json();
+        const meta2 = await (await fetch(host6.base + "junction-sch-engine.json", { cache: "no-cache" })).json();
         v = String(meta2.sha256 || "").slice(0, 16);
       } catch (e) {
         throw new Error("this server has no schematic engine");
       }
-      await schSend({ t: "boot", base: host5.base, v });
+      await schSend({ t: "boot", base: host6.base, v });
     })();
     SCH2.booted.catch((e) => {
       schStop(e instanceof Error ? e : new Error(String(e)));
@@ -164014,13 +164017,13 @@ async function engineDatasheet(request4, pdf) {
 function schEngineUsable() {
   return engineEnabled() && !!S3.host && !!S3.host.schWorkerUrl && !!S3.host.schProject;
 }
-async function schEngineJob(job, settings3, output = "", o = {}) {
+async function schEngineJob(job, settings4, output = "", o = {}) {
   if (!schEngineUsable()) return null;
   try {
     const project5 = await S3.host.schProject();
     if (!project5) return null;
     await schBoot();
-    const ask2 = (footprints) => schSend({ t: "job", project: project5.files, fonts: o.fonts || {}, footprints, request: { job, settings: settings3, output, root: project5.root, vars: o.vars || {} } });
+    const ask2 = (footprints) => schSend({ t: "job", project: project5.files, fonts: o.fonts || {}, footprints, request: { job, settings: settings4, output, root: project5.root, vars: o.vars || {} } });
     let r = await ask2({});
     const missing = (r.answer.footprints_missing || []).filter((id) => !SCH2.fpTried.has(id));
     if (missing.length && S3.host.footprintFiles) {
@@ -164034,16 +164037,16 @@ async function schEngineJob(job, settings3, output = "", o = {}) {
     return null;
   }
 }
-async function engineImport(kind, name, data, settings3 = {}, output = "") {
+async function engineImport(kind, name, data, settings4 = {}, output = "") {
   try {
     if (kind === "sch") {
       if (!engineEnabled() || !S3.host || !S3.host.schWorkerUrl) return null;
       await schBoot();
-      const r5 = await schSend({ t: "job", project: {}, inputs: { [name]: data }, request: { job: "sch_import", settings: settings3, output, input: name } });
+      const r5 = await schSend({ t: "job", project: {}, inputs: { [name]: data }, request: { job: "sch_import", settings: settings4, output, input: name } });
       return { answer: r5.answer, files: r5.files };
     }
     if (S3.routing || !await engineSync()) return null;
-    const r = await send({ t: "job", inputs: { [name]: data }, request: { job: "pcb_import", settings: settings3, output, input: name } });
+    const r = await send({ t: "job", inputs: { [name]: data }, request: { job: "pcb_import", settings: settings4, output, input: name } });
     return { answer: r.answer, files: r.files };
   } catch (e) {
     console.warn("engine import:", e);
@@ -164642,8 +164645,8 @@ function toSide(child2, side) {
 function planSilk(doc2, opts2 = {}) {
   const k = K6(), P5 = PCB2();
   if (!P5 || !P5.boardElements) throw new Error("The board tools are not loaded.");
-  const settings3 = P5.designSettings(ED() && ED().proSettings || null);
-  const ruleMin = typeof settings3.minTextHeight === "number" && settings3.minTextHeight > 0 ? settings3.minTextHeight : 0.8;
+  const settings4 = P5.designSettings(ED() && ED().proSettings || null);
+  const ruleMin = typeof settings4.minTextHeight === "number" && settings4.minTextHeight > 0 ? settings4.minTextHeight : 0.8;
   const top2 = Math.max(0.5, opts2.size || 1), low = Math.min(top2, Math.max(0.4, opts2.minSize || ruleMin));
   const sizes2 = [top2, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4].filter((s2, i) => i === 0 || s2 < top2 && s2 >= low - 1e-9);
   if (low < top2 && !sizes2.some((s2) => Math.abs(s2 - low) < 1e-9)) sizes2.push(low);
@@ -164667,7 +164670,7 @@ function planSilk(doc2, opts2 = {}) {
     mine.set(fp.id, p);
   }
   const obs = { F: [], B: [] };
-  const els = P5.boardElements(doc2, settings3, /* @__PURE__ */ new Set(["F.SilkS", "B.SilkS", "F.Mask", "B.Mask"]));
+  const els = P5.boardElements(doc2, settings4, /* @__PURE__ */ new Set(["F.SilkS", "B.SilkS", "F.Mask", "B.Mask"]));
   const netNames2 = /* @__PURE__ */ new Map();
   const NT = P5.netTable(doc2);
   for (const fp of fps) {
@@ -165080,9 +165083,9 @@ function planSilk(doc2, opts2 = {}) {
 function silkBoxes(doc2) {
   const P5 = PCB2();
   if (!P5 || !P5.boardElements) return [];
-  const settings3 = P5.designSettings(ED() && ED().proSettings || null);
+  const settings4 = P5.designSettings(ED() && ED().proSettings || null);
   const out2 = [];
-  for (const e of P5.boardElements(doc2, settings3, /* @__PURE__ */ new Set(["F.SilkS", "B.SilkS"]))) if (isFinite(e.bbox[0])) out2.push([r42(e.bbox[0]), r42(e.bbox[1]), r42(e.bbox[2]), r42(e.bbox[3]), e.layer]);
+  for (const e of P5.boardElements(doc2, settings4, /* @__PURE__ */ new Set(["F.SilkS", "B.SilkS"]))) if (isFinite(e.bbox[0])) out2.push([r42(e.bbox[0]), r42(e.bbox[1]), r42(e.bbox[2]), r42(e.bbox[3]), e.layer]);
   return out2;
 }
 var W4, PCB2, r42, sideOf, hit2, grow3, hiddenText, Frame, shortNet;
@@ -166179,10 +166182,10 @@ function customRulesSummary(text7) {
   if (fab) out2.fab_process = fab[1];
   return out2;
 }
-function boardDrc(doc2, settings3) {
+function boardDrc(doc2, settings4) {
   const P5 = PCB3();
   if (!P5 || !P5.drc) throw new ToolError("The DRC is not available.");
-  const s2 = settings3 || P5.designSettings(ED().proSettings || null);
+  const s2 = settings4 || P5.designSettings(ED().proSettings || null);
   const rules = ED() && ED().druText || null;
   let markers;
   try {
@@ -167867,11 +167870,11 @@ var init_smart_guides = __esm({
     shift2 = (b, d) => [b[0] + d[0], b[1] + d[1], b[2] + d[0], b[3] + d[1]];
     overlap = (a0, a1, b0, b1) => a0 < b1 - EPS2 && b0 < a1 - EPS2;
     SmartGuides = class {
-      constructor(targets, settings3) {
+      constructor(targets, settings4) {
         /** the pair each axis was centred between in the last solve */
         this.mids = [null, null];
         this.targets = targets;
-        this.s = smartGuideSettings(settings3);
+        this.s = smartGuideSettings(settings4);
         const ax = (axis) => {
           const f5 = [];
           targets.forEach((t, i) => f5.push(...features(axis, t.box, t.courtyard, t.points, this.s, i, t.outline, t.vertices)));
@@ -170003,7 +170006,7 @@ function hotkeyCyclePopup(title, items, selection) {
     list.appendChild(row3);
   });
   box.replaceChildren(head3, list);
-  const host5 = document.getElementById("stage") || document.getElementById("canvas"), r = host5 ? host5.getBoundingClientRect() : null;
+  const host6 = document.getElementById("stage") || document.getElementById("canvas"), r = host6 ? host6.getBoundingClientRect() : null;
   box.style.visibility = "hidden";
   box.style.display = "block";
   const w = box.offsetWidth, h3 = box.offsetHeight;
@@ -170045,7 +170048,7 @@ function chainPopup(prefix, rows3) {
   foot.style.cssText = "margin-top:4px;color:var(--ink-3);font-size:var(--fs-2xs)";
   foot.textContent = "Esc cancels";
   chainBox.replaceChildren(head3, list, foot);
-  const host5 = document.getElementById("stage") || document.getElementById("canvas"), r = host5 ? host5.getBoundingClientRect() : null;
+  const host6 = document.getElementById("stage") || document.getElementById("canvas"), r = host6 ? host6.getBoundingClientRect() : null;
   chainBox.style.display = "block";
   chainBox.style.left = Math.round((r ? r.left : 0) + 12) + "px";
   chainBox.style.top = Math.round((r ? r.bottom : window.innerHeight) - chainBox.offsetHeight - 12) + "px";
@@ -171466,8 +171469,8 @@ function form2(rows3, wide) {
   return f5;
 }
 function notebook(pages, opts2) {
-  const bar = h2("div", { class: "pd-tabs" }), host5 = h2("div", opts2 && opts2.fill ? { style: "flex:1 1 auto;min-height:0;display:flex;flex-direction:column" } : null);
-  const el5 = h2("div", opts2 && opts2.fill ? { style: "display:flex;flex-direction:column;flex:1 1 auto;min-height:0" } : null, bar, host5);
+  const bar = h2("div", { class: "pd-tabs" }), host6 = h2("div", opts2 && opts2.fill ? { style: "flex:1 1 auto;min-height:0;display:flex;flex-direction:column" } : null);
+  const el5 = h2("div", opts2 && opts2.fill ? { style: "display:flex;flex-direction:column;flex:1 1 auto;min-height:0" } : null, bar, host6);
   const built = pages.map(() => null), tabs = [];
   let cur2 = -1;
   const show6 = (i) => {
@@ -171480,7 +171483,7 @@ function notebook(pages, opts2) {
       built[i] = p;
       pages[i].build(p);
     }
-    host5.replaceChildren(p);
+    host6.replaceChildren(p);
     if (opts2 && opts2.onShow) opts2.onShow(i);
   };
   pages.forEach((pg, i) => {
@@ -181940,10 +181943,10 @@ function zoneSettingsPanel(v, ro) {
     ["Display Overrides", form2([["Outline display:", outline.el], ["Outline hatch pitch:", pitch.el, unitLabel()]])],
     ["Hatched Fill", h2("div", null, hatched.el, form2([["Orientation:", orient.el, unitLabel("deg")], ["Hatch width:", hw.el, unitLabel()], ["Hatch gap:", hg.el, unitLabel()], ["Smoothing effort:", level.el, null, "Value of smoothing effort\n0 = no smoothing\n1 = chamfer\n2 = round corners\n3 = round corners (finer shape)"], ["Smoothing amount:", amount.el, null, "Ratio between smoothed corners size and the gap between lines\n0 = no smoothing\n1.0 = max radius/chamfer size (half gap value)"]]))]
   ];
-  const bar = h2("div", { class: "pd-tabs" }), host5 = h2("div", { style: "padding:4px 2px 8px" });
+  const bar = h2("div", { class: "pd-tabs" }), host6 = h2("div", { style: "padding:4px 2px 8px" });
   const show6 = (i) => {
     Array.from(bar.children).forEach((b, k) => b.classList.toggle("on", k === i));
-    host5.replaceChildren(pages[i][1]);
+    host6.replaceChildren(pages[i][1]);
   };
   pages.forEach(([label], i) => {
     const b = h2("button", { type: "button", class: "pd-tab", "data-k": "tab-" + i }, label);
@@ -181951,7 +181954,7 @@ function zoneSettingsPanel(v, ro) {
     bar.append(b);
   });
   show6(0);
-  tabs.append(bar, host5);
+  tabs.append(bar, host6);
   const lower2 = h2("div", { class: "pd-form" }, h2("label", null, "Corner smoothing:"), smooth.el, h2("span"), ...radiusRow, h2("label", null, "Remove islands:"), islands.el, h2("span"), ...areaRow);
   const el5 = h2("div", { class: "pd-zonepanel" }, tabs, lower2);
   sync2();
@@ -182038,7 +182041,7 @@ function tuningProfilesPage(ctx) {
     const ro = ctx.roPro;
     const calcs = /* @__PURE__ */ new WeakMap();
     const profiles = arr2(obj2(ctx.pro.tuning_profiles).tuning_profiles_impedance_geometric).map((p) => JSON.parse(JSON.stringify(obj2(p))));
-    const bar = h2("div", { class: "pd-tabs" }), host5 = h2("div");
+    const bar = h2("div", { class: "pd-tabs" }), host6 = h2("div");
     let cur2 = -1;
     const commits = [];
     const cu = () => copperNames2(ctx).map((c) => c[0]);
@@ -182046,10 +182049,10 @@ function tuningProfilesPage(ctx) {
       for (const c of commits.splice(0)) c();
       cur2 = i;
       Array.from(bar.children).forEach((b, k) => b.classList.toggle("on", k === i));
-      host5.replaceChildren();
+      host6.replaceChildren();
       const p = profiles[i];
       if (!p) {
-        host5.append(note2("No tuning profiles. Use the + button to add one."));
+        host6.append(note2("No tuning profiles. Use the + button to add one."));
         return;
       }
       const name = textField(strOr(p.profile_name, ""), { ro, key: "profileName" });
@@ -182104,7 +182107,7 @@ function tuningProfilesPage(ctx) {
       const vopts = [["", ""], ...lopts.slice(1)];
       const gv = grid([{ label: "Signal Layer From", key: "sf", type: "select", options: vopts }, { label: "Signal Layer To", key: "st", type: "select", options: vopts }, { label: "Via Layer From", key: "vf", type: "select", options: vopts }, { label: "Via Layer To", key: "vt", type: "select", options: vopts }, { label: "Delay", key: "delay", type: "num" }], vias2, { ro, height: "110px" });
       const unitTxt = unitLabel("ps/cm");
-      host5.append(
+      host6.append(
         form2([["Name:", name.el], ["Type:", type.el], ["Target impedance:", imp.el, unitLabel("ohms")], ["Frequency:", h2("span", { class: "pd-inline" }, freq.el, freqU.el)]]),
         td.el,
         mask.el,
@@ -182156,7 +182159,7 @@ function tuningProfilesPage(ctx) {
     };
     tabs();
     showProfile(profiles.length ? 0 : -1);
-    put2(el5, bar, host5, h2("div", { class: "pd-gridbar" }, iconButton("plus", "Add tuning profile", addP, ro), h2("span", { style: "flex:1" }), iconButton("trash", "Remove tuning profile", delP, ro)));
+    put2(el5, bar, host6, h2("div", { class: "pd-gridbar" }, iconButton("plus", "Add tuning profile", addP, ro), h2("span", { style: "flex:1" }), iconButton("trash", "Remove tuning profile", delP, ro)));
     ctx.register("Tuning Profiles", () => {
       for (const c of commits) c();
       return [{ path: ["tuning_profiles", "tuning_profiles_impedance_geometric"], value: profiles }];
@@ -182167,7 +182170,7 @@ function tuningProfilesPage(ctx) {
       const i = names2.findIndex((n3, k) => !n3 || names2.indexOf(n3) !== k);
       if (i >= 0) {
         showProfile(i);
-        return { msg: names2[i] ? `Tuning profile name '${names2[i]}' already in use.` : "Tuning profile must have a name.", ctrl: host5.querySelector("[data-k=profileName]") };
+        return { msg: names2[i] ? `Tuning profile name '${names2[i]}' already in use.` : "Tuning profile must have a name.", ctrl: host6.querySelector("[data-k=profileName]") };
       }
       for (let k = 0; k < profiles.length; k++) {
         const seen = /* @__PURE__ */ new Set(), rows3 = arr2(profiles[k].layer_entries).map(obj2);
@@ -182179,7 +182182,7 @@ function tuningProfilesPage(ctx) {
         });
         if (dup2 >= 0) {
           showProfile(k);
-          return { msg: "Duplicated signal layer configuration in tuning profile", ctrl: host5.querySelector(".pd-grid"), row: dup2, col: 0 };
+          return { msg: "Duplicated signal layer configuration in tuning profile", ctrl: host6.querySelector(".pd-grid"), row: dup2, col: 0 };
         }
       }
       return null;
@@ -184563,7 +184566,7 @@ function constraintRulesPage(ctx, section) {
     }
   };
   const conditionsPanel = () => {
-    const two = typeById(draft2.type).two, host5 = h2("div", { "data-k": "conditions" });
+    const two = typeById(draft2.type).two, host6 = h2("div", { "data-k": "conditions" });
     const draw3 = () => {
       if (!draft2.conds.length) draft2.conds.push({ op: "&&", obj: "A", kind: "any", value: "" });
       const rows3 = draft2.conds.map((c, i) => {
@@ -184605,7 +184608,7 @@ function constraintRulesPage(ctx, section) {
         }, { key: "removeCond" + i, disabled: ctx.ro || draft2.conds.length < 2 }));
         return h2("div", { class: "crp-cond" }, ...parts);
       });
-      host5.replaceChildren(
+      host6.replaceChildren(
         h2("div", { class: "pd-lbl" }, two ? "Where conditions match:" : "Where object matches:"),
         ...rows3,
         bitmapButton("small_plus", "Add another condition", () => {
@@ -184616,7 +184619,7 @@ function constraintRulesPage(ctx, section) {
       );
     };
     draw3();
-    return host5;
+    return host6;
   };
   const buildForm = () => {
     if (!formHost) return;
@@ -185569,10 +185572,10 @@ async function openBoardSetup(ctx, startPage) {
     "Dwgs.User": "If you want a layer for documentation drawings"
   };
   const layersPage = (el5) => {
-    const host5 = h2("div", { class: "pd-layers" });
+    const host6 = h2("div", { class: "pd-layers" });
     const boxes = /* @__PURE__ */ new Map();
     const draw3 = () => {
-      host5.replaceChildren();
+      host6.replaceChildren();
       boxes.clear();
       const table4 = h2("table", { class: "pd-layertable" });
       for (const r of layerRows4) {
@@ -185611,7 +185614,7 @@ async function openBoardSetup(ctx, startPage) {
         } else type = h2("span", { class: "desc" }, r.description);
         table4.append(h2("tr", { class: r.copper ? "cu" : "" }, h2("td", { class: "chk" }, cb), h2("td", null, name), h2("td", null, type)));
       }
-      put2(host5, table4);
+      put2(host6, table4);
     };
     refreshLayers = draw3;
     draw3();
@@ -185634,7 +185637,7 @@ async function openBoardSetup(ctx, startPage) {
         draw3();
       }, { listLabel: "Select layer to add:", child: true });
     });
-    put2(el5, h2("div", { class: "pd-row" }, add5), host5, roBoard ? null : note2(BOARD_NOTE));
+    put2(el5, h2("div", { class: "pd-row" }, add5), host6, roBoard ? null : note2(BOARD_NOTE));
   };
   let stack2 = null, impedance = null;
   let pendingFlex = null;
@@ -185682,7 +185685,7 @@ async function openBoardSetup(ctx, startPage) {
       touched = true;
     } });
     let touched = false, selRow = -1;
-    const host5 = h2("div"), total2 = h2("span", { class: "pd-value", "data-k": "stackupThickness" });
+    const host6 = h2("div"), total2 = h2("span", { class: "pd-value", "data-k": "stackupThickness" });
     const vendor = selectField(fabApplied ? fabApplied.vendor : VENDORS[0].name, VENDORS.map((v) => [v.name, v.name]), { key: "stackup-vendor", onChange: showBuilds });
     const initialType = stack2?.some((l) => /coverlay|polyimide|PET\b/i.test(l.material || "")) ? stack2.some((l) => /FR4/i.test(l.material || "")) ? "rigid-flex" : "flex" : stack2?.some((l) => /alumini?um|metal core/i.test(l.material || "")) ? "metal" : "rigid";
     const type = selectField(fabApplied ? fabApplied.type : initialType, BOARD_TYPES.map(([id, label]) => [id, label]), { key: "stackup-board-type", onChange: showBuilds });
@@ -185826,9 +185829,9 @@ async function openBoardSetup(ctx, startPage) {
     const ICON = { copper: "rgb(220,180,30)", dielectric: "rgb(75,120,75)", paste: "rgb(200,200,200)" };
     const kindOf2 = (l) => l.type === "core" || l.type === "prepreg" ? "dielectric" : /Solder Mask/.test(l.type) ? "mask" : /Silk/.test(l.type) ? "silk" : /Paste/.test(l.type) ? "paste" : "copper";
     const draw3 = () => {
-      host5.replaceChildren();
+      host6.replaceChildren();
       if (!stack2 || !stack2.length) {
-        host5.append(note2("This board has no physical stackup."));
+        host6.append(note2("This board has no physical stackup."));
         total2.textContent = "";
         return;
       }
@@ -185962,7 +185965,7 @@ async function openBoardSetup(ctx, startPage) {
         (l.subs || []).forEach((s2, i) => mk(l, s2, i + 1));
       }
       table4.append(body);
-      host5.append(h2("div", { class: "pd-grid pd-stackup", style: "max-height:330px", "data-k": "stackupGrid" }, table4));
+      host6.append(h2("div", { class: "pd-grid pd-stackup", style: "max-height:330px", "data-k": "stackupGrid" }, table4));
       total2.textContent = fmtLenU(BS().stackupLayersThickness(stack2));
     };
     refreshStackup = draw3;
@@ -186029,7 +186032,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       el5,
       box2("Stackup source", sourceRow, mfg),
       h2("div", { class: "pd-row" }, h2("label", null, "Copper layers:"), count3.el, impedance.el, h2("span", { style: "flex:1" }), addBtn, removeBtn),
-      host5,
+      host6,
       h2("div", { class: "pd-row" }, h2("label", null, "Board thickness from stackup:"), total2, h2("span", { style: "flex:1" }), h2("button", { type: "button", class: "btn", disabled: roBoard, onclick: adjust }, "Adjust Dielectric Thickness"), h2("button", { type: "button", class: "btn", onclick: exportClip }, "Export to Clipboard")),
       stackupCavitiesBox(),
       roBoard ? null : note2(BOARD_NOTE)
@@ -186040,7 +186043,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
         const msgs = [];
         if (all2.some((o) => o.epsilonR !== void 0 && !(o.epsilonR >= 0))) msgs.push("Incorrect value for Epsilon R (Epsilon R must be positive or null if not used)");
         if (all2.some((o) => o.lossTangent !== void 0 && !(o.lossTangent >= 0))) msgs.push("Incorrect value for Loss tg (Loss tg must be positive or null if not used)");
-        const freqs = Array.from(host5.querySelectorAll("input[data-k=specFreq]"));
+        const freqs = Array.from(host6.querySelectorAll("input[data-k=specFreq]"));
         if (freqs.some((i) => i.stackupFreq && i.stackupFreq() == null)) msgs.push("Incorrect value for specified frequency (must be positive or null if not used)");
         if (all2.some((o) => o.thickness !== void 0 && o.thickness < 0)) msgs.push("A layer thickness is < 0. Fix it");
         if (msgs.length) return { msg: msgs.join("\n") };
@@ -189310,6 +189313,7 @@ function registerSource(source) {
     id: source.id,
     label: String(source.label || source.id),
     kinds: Array.isArray(source.kinds) && source.kinds.length ? source.kinds : ["symbol", "footprint"],
+    configuredVendors: typeof source.configuredVendors === "function" ? source.configuredVendors.bind(source) : void 0,
     search: source.search.bind(source),
     fetch: source.fetch.bind(source),
     accepted: typeof source.accepted === "function" ? source.accepted.bind(source) : void 0
@@ -192191,9 +192195,9 @@ function modelLibItems(lib, done2) {
   return void 0;
 }
 function modelPreview(opts2 = {}) {
-  const host5 = h2("div", { class: "pd-3dprev", "data-k": opts2.key || "preview3d", style: `height:${opts2.height || "100%"}` });
+  const host6 = h2("div", { class: "pd-3dprev", "data-k": opts2.key || "preview3d", style: `height:${opts2.height || "100%"}` });
   const status = h2("div", { class: "pd-3dprev-msg" }, "Loading 3D viewer...");
-  host5.append(status);
+  host6.append(status);
   let viewer = null, pending4 = null, gone = false, fit4 = true, thickness = opts2.thickness && opts2.thickness > 0 ? opts2.thickness : 1.6, bodyShown = opts2.board !== false;
   const draw3 = (text7) => {
     if (!viewer) {
@@ -192212,7 +192216,7 @@ function modelPreview(opts2 = {}) {
   Promise.resolve().then(() => (init_viewer3d_loader(), viewer3d_loader_exports)).then((m) => m.loadViewer()).then((g2) => {
     if (gone || !g2.embed) return;
     status.remove();
-    viewer = g2.embed(host5, { wheel: true });
+    viewer = g2.embed(host6, { wheel: true });
     viewer.useModels(true);
     if (pending4 !== null) {
       const t = pending4;
@@ -192222,7 +192226,7 @@ function modelPreview(opts2 = {}) {
   }).catch(() => {
     status.textContent = "The 3D viewer could not be loaded.";
   });
-  let el5 = host5;
+  let el5 = host6;
   if (opts2.buttons) {
     const btn = (icon2, tip, fn, k) => bitmapButton(icon2, tip, fn, { key: k, cls: "pd-iconbtn" });
     const ortho = btn("ortho", "Enable/disable orthographic projection", () => {
@@ -192243,7 +192247,7 @@ function modelPreview(opts2 = {}) {
       fit4 = true;
       if (opts2.reload) opts2.reload();
     }, "prev-reload");
-    const settings3 = btn("options_3drender", "", () => {
+    const settings4 = btn("options_3drender", "", () => {
       const f5 = lenField(thickness, { key: "boardThickness", min: 0 });
       openDialog2({
         title: "3D Preview Options",
@@ -192277,9 +192281,9 @@ function modelPreview(opts2 = {}) {
       view("bottom", "Bottom"),
       h2("div", { style: "height:20px" }),
       reload,
-      settings3
+      settings4
     );
-    el5 = h2("div", { class: "pd-3dwrap" }, host5, col);
+    el5 = h2("div", { class: "pd-3dwrap" }, host6, col);
   }
   return { el: el5, update: draw3, thickness: () => thickness, dispose() {
     gone = true;
@@ -192553,7 +192557,7 @@ Check the file name and try again.` : "Select a file.", [{ label: "OK" }]);
 }
 function models3dPanel(o) {
   const ro = o.ro;
-  const host5 = { projectModels: o.projectModels, footprintText: o.footprintText };
+  const host6 = { projectModels: o.projectModels, footprintText: o.footprintText };
   const models = o.models.map((x) => ({ ...x, offset: x.offset.slice(), scale: x.scale.slice(), rotate: x.rotate.slice() }));
   const modelRows = models.map((x, i) => ({ i, file: x.file, show: x.show }));
   let modelSel = -1;
@@ -192563,7 +192567,7 @@ function models3dPanel(o) {
   for (const k of ["ox", "oy", "oz"]) mf[k] = lenField(0, { ro, key: "model-" + k });
   const opacity = h2("input", { type: "range", min: "0", max: "100", value: "50", disabled: ro, "data-k": "model-opacity", style: "width:100%" });
   const fpEmbedded2 = o.embedded;
-  const modelEnv = () => ({ projectFiles: host5.projectModels ? host5.projectModels() : [], embedded: fpEmbedded2(), libItems: (lib) => modelLibItems(lib, () => modelGrid.refresh()) });
+  const modelEnv = () => ({ projectFiles: host6.projectModels ? host6.projectModels() : [], embedded: fpEmbedded2(), libItems: (lib) => modelLibItems(lib, () => modelGrid.refresh()) });
   const saveModel = () => {
     const x = models[modelSel];
     if (!x) return;
@@ -192582,9 +192586,9 @@ function models3dPanel(o) {
   const extruded = () => exEnable.get() ? { show: exShow.get(), height: exHeight.get(), standoff: isFinite(exStandoff.get()) ? exStandoff.get() : 0, layer: exLayer.get(), material: exMaterial.get(), color: exColor } : null;
   let preview3 = null;
   const updatePreview = () => {
-    if (!preview3 || !host5.footprintText) return;
+    if (!preview3 || !host6.footprintText) return;
     saveModel();
-    preview3.update(previewBoardText(host5.footprintText(), models.filter((x) => x.file).map((x) => ({ file: x.file, show: x.show, opacity: x.opacity, offset: x.offset, scale: x.scale, rotate: x.rotate })), preview3.thickness(), void 0, extrudedSexpr(extruded())));
+    preview3.update(previewBoardText(host6.footprintText(), models.filter((x) => x.file).map((x) => ({ file: x.file, show: x.show, opacity: x.opacity, offset: x.offset, scale: x.scale, rotate: x.rotate })), preview3.thickness(), void 0, extrudedSexpr(extruded())));
   };
   const showModel = (i) => {
     saveModel();
@@ -192599,7 +192603,7 @@ function models3dPanel(o) {
     return p && p.icon ? { icon: p.icon === "warning" ? "ercwarn" : "ercerr", title: p.text } : null;
   };
   const repick = (r, _i, set2) => {
-    void pick3DModel({ current: String(r.file || ""), start: pathChoice.get(), projectFiles: host5.projectModels ? host5.projectModels() : [], embedded: fpEmbedded2() }).then((p) => {
+    void pick3DModel({ current: String(r.file || ""), start: pathChoice.get(), projectFiles: host6.projectModels ? host6.projectModels() : [], embedded: fpEmbedded2() }).then((p) => {
       if (p) {
         set2(p);
         syncModels();
@@ -192636,7 +192640,7 @@ function models3dPanel(o) {
     const spin = (k) => stepper(mf[k], k[0] === "s" ? stepScale : k[0] === "r" ? stepRotation : (v, sg, fine) => stepOffset(v, sg, fine, units2()), updatePreview);
     const xyz2 = (label, a, b, c, unit2) => box2(label, form2([["X:", spin(a), unitSpan(unit2)], ["Y:", spin(b), unitSpan(unit2)], ["Z:", spin(c), unitSpan(unit2)]]));
     const browse = () => {
-      void pick3DModel({ start: pathChoice.get(), projectFiles: host5.projectModels ? host5.projectModels() : [], embedded: fpEmbedded2() }).then((p) => {
+      void pick3DModel({ start: pathChoice.get(), projectFiles: host6.projectModels ? host6.projectModels() : [], embedded: fpEmbedded2() }).then((p) => {
         if (!p) return;
         modelGrid.rows().push({ i: -1, file: p, show: true });
         modelGrid.refresh();
@@ -192842,6 +192846,14 @@ var init_item_props = __esm({
   }
 });
 
+// web/domains/pcb/library/chooser-search.ts
+var init_chooser_search = __esm({
+  "web/domains/pcb/library/chooser-search.ts"() {
+    "use strict";
+    init_core2();
+  }
+});
+
 // web/domains/pcb/library/preview.ts
 function sizeToBox(canvas3) {
   const dpr = window.devicePixelRatio || 1, w = Math.max(1, canvas3.clientWidth), h3 = Math.max(1, canvas3.clientHeight);
@@ -192942,11 +192954,19 @@ var init_pinned = __esm({
   }
 });
 
+// web/domains/pcb/parts/transport.ts
+var init_transport = __esm({
+  "web/domains/pcb/parts/transport.ts"() {
+    "use strict";
+  }
+});
+
 // web/domains/pcb/library/shown-sources.ts
-var PART_SOURCES, VENDOR_IDS2;
+var PART_SOURCES, VENDOR_IDS2, host, settings, listeners4;
 var init_shown_sources = __esm({
   "web/domains/pcb/library/shown-sources.ts"() {
     "use strict";
+    init_transport();
     PART_SOURCES = [
       { id: "kicad", label: "KiCad Libraries" },
       { id: "lcsc", label: "LCSC" },
@@ -192955,6 +192975,29 @@ var init_shown_sources = __esm({
       { id: "farnell", label: "Farnell" }
     ];
     VENDOR_IDS2 = PART_SOURCES.filter((s2) => s2.id !== "kicad").map((s2) => s2.id);
+    host = globalThis;
+    settings = host.KiCadPartSources ??= { hidden: null, loading: null, listeners: /* @__PURE__ */ new Set() };
+    ({ listeners: listeners4 } = settings);
+  }
+});
+
+// web/domains/pcb/library/part-filters.ts
+var init_part_filters = __esm({
+  "web/domains/pcb/library/part-filters.ts"() {
+    "use strict";
+    init_menufit();
+    init_shown_sources();
+  }
+});
+
+// web/domains/pcb/library/chooser-filters.ts
+var saving;
+var init_chooser_filters = __esm({
+  "web/domains/pcb/library/chooser-filters.ts"() {
+    "use strict";
+    init_part_filters();
+    init_shown_sources();
+    saving = Promise.resolve();
   }
 });
 
@@ -192964,6 +193007,7 @@ var init_chooser = __esm({
   "web/domains/pcb/library/chooser.ts"() {
     "use strict";
     init_core2();
+    init_chooser_search();
     init_preview();
     init_sources();
     init_fpchoice();
@@ -192976,6 +193020,8 @@ var init_chooser = __esm({
     init_viewer3d_loader();
     init_kicon_dom();
     init_pinned();
+    init_part_filters();
+    init_chooser_filters();
     init_shown_sources();
     ROW_H2 = 22;
     CSS9 = `
@@ -192988,6 +193034,17 @@ var init_chooser = __esm({
 .klib-search { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
 .klib-search .klib-filter { flex: 1; min-width: 0; margin-bottom: 0; }
 .klib-search .klib-vsep { width: 1px; align-self: stretch; margin: 3px 0; background: var(--line); }
+.klib-source-filters { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; padding: 0 4px 7px; font: 12px/18px var(--font); }
+.klib-source-filters > span { color: var(--ink-2); font-weight: 600; text-align: right; }
+.klib-source-filters > button { align-self: start; padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.klib-source-filters > button::before { display: inline-block; content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; margin: 0 6px 3px 1px; transform: rotate(45deg); }
+.klib-source-filters.collapsed > button::before { transform: rotate(-45deg); margin-bottom: 2px; }
+.klib-source-filters > .klib-source-summary { font-weight: 400; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.klib-source-filters:not(.collapsed) > .klib-source-summary, .klib-source-filters.collapsed > :not(button):not(.klib-source-summary) { display: none; }
+.klib-source-filters > div { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.klib-source-filters label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
+.klib-source-filters input[type=checkbox] { flex: none; width: 13px; height: 13px; margin: 0; }
+.klib-source-filters label:has(:disabled) { color: var(--ink-3); cursor: default; }
 .klib-filter .klib-recent { cursor: pointer; }
 .klib-bodysel { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
 .klib-bodysel k-select { flex: 1; min-width: 0; }
@@ -192998,11 +193055,11 @@ var init_chooser = __esm({
 .klib-filter .klib-clear { cursor: pointer; color: var(--ink-2); padding: 0 2px; visibility: hidden; }
 .klib-filter.has-text .klib-clear { visibility: visible; }
 .klib-head { display: grid; grid-template-columns: var(--klib-cols, var(--klib-col, 46%) 1fr); border: 1px solid var(--line); border-bottom: 0; background: var(--panel-2); font-weight: 600; color: var(--ink-2); }
-.klib-head span { padding: 3px 8px; border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+.klib-head span { padding: 3px 2px 3px 8px; border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
 .klib-head span:last-child { border-right: 0; }
 .klib-head span:first-child { position: relative; overflow: visible; }
 .klib-colgrip { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; cursor: col-resize; z-index: 1; }
-.klib-tree { flex: 1; min-height: 80px; overflow: auto; border: 1px solid var(--line); background: var(--panel); outline: 0; position: relative; }
+.klib-tree { scrollbar-gutter: stable; overflow-anchor: none; flex: 1; min-height: 80px; overflow: auto; border: 1px solid var(--line); background: var(--panel); outline: 0; position: relative; }
 .klib-rows { position: relative; }
 .klib-row { position: absolute; left: 0; right: 0; height: ${ROW_H2}px; line-height: ${ROW_H2}px; display: grid; grid-template-columns: var(--klib-cols, var(--klib-col, 46%) 1fr); cursor: default; white-space: nowrap; user-select: none; }
 .klib-row:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
@@ -193041,10 +193098,11 @@ var init_chooser = __esm({
 .klib-fpsel { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
 .klib-fpsel k-select { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-2); padding: 3px 6px; color: var(--ink); font: 12px var(--font); }
 .klib-foot { align-items: center; }
+.klib-foot button[hidden] { display: none; }
 .klib-foot label { display: flex; gap: 6px; align-items: center; margin-right: 14px; white-space: nowrap; }
 .klib-foot input[type=checkbox] { width: auto; margin: 0; }
 .klib-foot .klib-vsep { width: 1px; align-self: stretch; margin: 3px 4px; background: var(--line); }
-.klib-status { color: var(--ink-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.klib-status { min-width: 0; color: var(--ink-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .klib-cols-dlg { width: 560px; }
 .klib-cols-body { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 8px; padding: 10px 12px; align-items: center; }
 .klib-cols-body .klib-colbox { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -194583,7 +194641,7 @@ function openPreferences(page, staged) {
   const snappingPage = (pg, ed) => {
     buildSnappingPage(pg, ed, p);
   };
-  const galPanel = (host5, ed) => {
+  const galPanel = (host6, ed) => {
     const g2 = p.gal[ed], pre = `kd-pref-${ed}-gal`;
     const radios = (name, rows3, value, set2) => h(
       "div",
@@ -194604,7 +194662,7 @@ function openPreferences(page, staged) {
       if (spacing.value.trim() !== "" && isFinite(v)) g2.minSpacing = Math.max(R4.min, Math.min(R4.max, v));
       spacing.value = String(g2.minSpacing);
     });
-    KD().staticBox(host5, "Grid Display").append(
+    KD().staticBox(host6, "Grid Display").append(
       h(
         "div",
         { style: "display:grid;grid-template-columns:max-content max-content max-content;gap:6px 10px;align-items:center" },
@@ -194630,7 +194688,7 @@ function openPreferences(page, staged) {
         p.grids[ed].axes = on2;
       }, { id: `kd-pref-${ed}-gridaxes` }))
     );
-    KD().staticBox(host5, "Cursor").append(
+    KD().staticBox(host6, "Cursor").append(
       radios("cursor", [["small", "Small crosshairs"], ["full", "Full window crosshairs"], ["45", "45 degree crosshairs"]], g2.crosshair, (v) => {
         g2.crosshair = v;
       }),
@@ -195025,7 +195083,7 @@ function openPreferences(page, staged) {
           } },
           // not a KiCad panel: Junction's WakaTime heartbeats (the desktop app has the same page)
           { label: "WakaTime", build(pg) {
-            waka = wakatimePage(pg, (host5, title) => KD().staticBox(host5, title));
+            waka = wakatimePage(pg, (host6, title) => KD().staticBox(host6, title));
           } },
           // PANEL_MAINTENANCE: the settings KiCad keeps in its files are this browser's storage here
           { label: "Maintenance", build(pg) {
@@ -195690,10 +195748,10 @@ function schDisplayPage(L, R4, p, v) {
     });
     return i;
   };
-  const head3 = (host5, title) => {
+  const head3 = (host6, title) => {
     const box3 = h("div", { style: "margin-bottom:10px" });
     box3.append(h("div", { style: "font-weight:600;margin:4px 0 2px" }, title), h("div", { style: "border-top:1px solid var(--line);margin:0 0 6px" }));
-    host5.append(box3);
+    host6.append(box3);
     return box3;
   };
   const grid2 = (...rows3) => h("div", { style: "display:grid;grid-template-columns:max-content max-content max-content;gap:4px 8px;align-items:center;margin:4px 0 4px 4px" }, ...rows3.flatMap(([l, c, u]) => [h("label", null, l), c, h("span", { class: "ro" }, u || "")]));
@@ -195759,14 +195817,14 @@ function schDisplayPage(L, R4, p, v) {
 }
 function simulatorPage(pg, p) {
   const box3 = KD().staticBox(pg, "Scroll Gestures");
-  const host5 = h("div");
+  const host6 = h("div");
   const draw3 = () => {
-    host5.replaceChildren();
+    host6.replaceChildren();
     const s2 = p.sim;
     const row3 = (mod, key4, acts) => [h("label", null, mod), select(acts, s2[key4], (v) => {
       s2[key4] = v;
     }, { id: "kd-pref-sim-" + key4, style: "width:200px" })];
-    host5.append(
+    host6.append(
       h("div", { style: "font-weight:600;margin:2px 0 6px" }, "Vertical Touchpad or Scroll Wheel Movement"),
       h(
         "div",
@@ -195800,7 +195858,7 @@ function simulatorPage(pg, p) {
       )
     );
   };
-  box3.append(host5);
+  box3.append(host6);
   draw3();
 }
 function schEditingPage(pg, p) {
@@ -195917,18 +195975,18 @@ ${shiftK} and ${ctrlK}`;
     h("div", { style: "display:grid;grid-template-columns:max-content 1fr;gap:3px 16px;margin-left:8px" }, ...cmds.flatMap(([k, d]) => [h("span", null, k), h("span", null, d)]))
   ];
 }
-function snapSection(host5, title) {
+function snapSection(host6, title) {
   const box3 = h("div", { style: "margin-bottom:12px" });
   box3.append(h("div", { style: "font-weight:600;margin:4px 0 2px" }, title), h("div", { style: "border-top:1px solid var(--line);margin:0 0 8px" }));
-  host5.append(box3);
+  host6.append(box3);
   return box3;
 }
 function buildSnappingPage(pg, ed, p) {
   const sn = p.snapping[ed], pre = `kd-pref-${ed}-snap`;
   const row3 = (label, ctl) => [h("label", { style: "color:var(--ink-2);white-space:nowrap" }, label), ctl];
-  const gridBox = (host5) => {
+  const gridBox = (host6) => {
     const g2 = h("div", { style: "display:grid;grid-template-columns:max-content minmax(0,260px);gap:6px 8px;align-items:center" });
-    host5.append(g2);
+    host6.append(g2);
     return g2;
   };
   const gs = select([["always", "Always"], ["withGrid", "When grid shown"], ["never", "Never"]], sn.grid, (v) => {
@@ -198368,11 +198426,11 @@ function el3(tag, cls2, text7) {
 function panel() {
   let p = document.getElementById("propPanel");
   if (!p) {
-    const host5 = document.getElementById("cmtPanel")?.parentElement;
-    if (!host5) return null;
+    const host6 = document.getElementById("cmtPanel")?.parentElement;
+    if (!host6) return null;
     p = el3("div");
     p.id = "propPanel";
-    host5.appendChild(p);
+    host6.appendChild(p);
     for (const type of ["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "click", "dblclick", "wheel", "contextmenu", "keydown"]) p.addEventListener(type, (ev) => ev.stopPropagation());
   }
   return p;
@@ -200258,7 +200316,7 @@ function describeItem(doc2, id) {
   }
 }
 async function collectMarkers(doc2, parity, allTrackErrors = false, units2 = "mm") {
-  const s2 = settings();
+  const s2 = settings2();
   if (!s2.boardSetup) {
     try {
       const h3 = await loadBoardHeader();
@@ -200670,7 +200728,7 @@ function openDrc(ctx) {
             if (prefs2.parity) {
               const res = await projectNetlist();
               if (!("error" in res)) {
-                const s2 = settings();
+                const s2 = settings2();
                 for (const p of NL().schematicParity(doc2, res.netlist)) {
                   const sev = s2.severities[p.code] || (DRC_ITEMS.find((i) => i[1] === p.code) || ["", "", "warning"])[2];
                   if (sev !== "ignore") markers.push({ ...p, severity: sev, text: p.text.startsWith(drcItemTitle(p.code)) ? p.text : `${drcItemTitle(p.code)}: ${p.text}` });
@@ -200970,7 +201028,7 @@ function pickBoardMarker(drawn) {
   if (src && live2) live2.selectMarker(src);
   else if (showMarkers && live2) showMarkers();
 }
-var PT8, settings, board2, UNCONNECTED, PARITY, last2, prefs2, libraryParitySkipped, XA, sessionExclusions, exclusions, DS2, sevOverride, severityOf2, errorText, OPT_KEY, opts, saveOpts, live2, showMarkers;
+var PT8, settings2, board2, UNCONNECTED, PARITY, last2, prefs2, libraryParitySkipped, XA, sessionExclusions, exclusions, DS2, sevOverride, severityOf2, errorText, OPT_KEY, opts, saveOpts, live2, showMarkers;
 var init_inspect = __esm({
   "web/domains/pcb/editor/pcbdialogs/inspect.ts"() {
     "use strict";
@@ -200998,7 +201056,7 @@ var init_inspect = __esm({
     init_bridge();
     init_projectfile();
     PT8 = () => window.PcbTools;
-    settings = () => PT8().designSettings(E.proSettings || null);
+    settings2 = () => PT8().designSettings(E.proSettings || null);
     board2 = () => E.kdoc && E.kdoc.type === "pcb" ? E.kdoc : null;
     UNCONNECTED = /* @__PURE__ */ new Set(["unconnected_items"]);
     PARITY = new Set(DRC_ITEMS.slice(DRC_ITEMS.findIndex((i) => i[0] === "Schematic Parity") + 1, DRC_ITEMS.findIndex((i) => i[0] === "Signal Integrity")).map((i) => i[1]).filter((c) => c !== "unconnected_items"));
@@ -201010,7 +201068,7 @@ var init_inspect = __esm({
     exclusions = () => sessionExclusions || XA().projectExclusions(E.proSettings || null);
     DS2 = ["board", "design_settings"];
     sevOverride = {};
-    severityOf2 = (code) => sevOverride[code] || settings().severities[code] || (DRC_ITEMS.find((i) => i[1] === code) || ["", "", "error"])[2];
+    severityOf2 = (code) => sevOverride[code] || settings2().severities[code] || (DRC_ITEMS.find((i) => i[1] === code) || ["", "", "error"])[2];
     errorText = (code) => drcItemTitle(code);
     OPT_KEY = "kc.drc.options";
     opts = (() => {
@@ -201035,9 +201093,9 @@ var init_inspect = __esm({
 });
 
 // web/domains/pcb/editor/pcbdialogs/plot-out.ts
-async function engineOutput(fab, job, settings3, output, zipName, say, o = {}) {
+async function engineOutput(fab, job, settings4, output, zipName, say, o = {}) {
   if (o.schematic ? !schEngineUsable() : !engineUsable()) return null;
-  const r = o.schematic ? await schEngineJob(job, settings3, output) : await engineJob(job, settings3, output);
+  const r = o.schematic ? await schEngineJob(job, settings4, output) : await engineJob(job, settings4, output);
   if (!r) return null;
   for (const m of r.answer.messages || []) {
     const t = m.text.replace(/\/out\//g, "").trim();
@@ -201694,7 +201752,7 @@ function show3(fab, ctx, p, stored2, version3, user2, maskAlert, opts2, variants
     return t;
   }
   let lastPlotPath = lastPath;
-  let saving = Promise.resolve(false);
+  let saving2 = Promise.resolve(false);
   function applyPlotSettings() {
     const t = current2();
     const clamp4 = (f5, what) => {
@@ -201728,7 +201786,7 @@ function show3(fab, ctx, p, stored2, version3, user2, maskAlert, opts2, variants
     }
     const temp = Object.assign({}, t, { fineScaleX: void 0, fineScaleY: void 0, widthAdjust: void 0 });
     if (!ro && !P5.samePlotParams(stored2, temp)) {
-      saving = saveToBoard(temp, version3).then((ok2) => {
+      saving2 = saveToBoard(temp, version3).then((ok2) => {
         if (ok2) Object.assign(stored2, temp);
         return ok2;
       });
@@ -201745,7 +201803,7 @@ function show3(fab, ctx, p, stored2, version3, user2, maskAlert, opts2, variants
     }
     busy2 = true;
     try {
-      await saving;
+      await saving2;
       if (user2.checkZones && !ro && zoneFillsDirty() && [...doc2.items.values()].some((it) => it.kind === "zone")) {
         status.textContent = "Check Zones";
         await runZoneFill(ctx, { ids: [...doc2.items.values()].filter((it) => it.kind === "zone").map((it) => it.id), title: null, status, label: "Fill Zone(s)", all: true, check: true });
@@ -203397,7 +203455,7 @@ async function openDrcRuleEditor(ctx) {
     }
   };
   const conditionsPanel = (r) => {
-    const t = typeById(r.type), host5 = h2("div", { "data-k": "conditions" });
+    const t = typeById(r.type), host6 = h2("div", { "data-k": "conditions" });
     const draw3 = () => {
       if (!r.conds.length) r.conds.push({ op: "&&", obj: "A", kind: "any", value: "" });
       const rowsEl = r.conds.map((c, i) => {
@@ -203464,10 +203522,10 @@ async function openDrcRuleEditor(ctx) {
         draw3();
         changed2(r);
       }, { key: "addCond", disabled: ro });
-      host5.replaceChildren(h2("div", { class: "pd-lbl" }, t.two ? "Where conditions match:" : "Where object matches:"), ...rowsEl, add5);
+      host6.replaceChildren(h2("div", { class: "pd-lbl" }, t.two ? "Where conditions match:" : "Where object matches:"), ...rowsEl, add5);
     };
     draw3();
-    return host5;
+    return host6;
   };
   const syntaxHelp2 = () => {
     const html = rulesHelpHtml();
@@ -208506,8 +208564,8 @@ function trackWidthPage(pg) {
   const [cols, Lc, Rc] = cols2();
   pg.append(cols);
   KD().staticBox(Lc, "Parameters").append(rows2([curL, cur2, unitText2("A")], [lbl("Temperature rise (\u0394T):"), dTin, unitText2("\xB0C")], [lbl("Conductor length:"), lenF.input, lenF.unit], [lbl("Copper resistivity:"), rhoIn, unitText2("\u03A9\u22C5m")]));
-  const side = (host5, title, pre, w, th, wl) => {
-    const o = outs[pre], B = KD().staticBox(host5, title);
+  const side = (host6, title, pre, w, th, wl) => {
+    const o = outs[pre], B = KD().staticBox(host6, title);
     B.append(rows2(
       [wl, w.input, w.unit],
       [lbl("Track thickness (H):"), th.input, th.unit],
@@ -210703,7 +210761,7 @@ var init_datasheet = __esm({
 });
 
 // web/domains/pcb/editor/pcbdialogs/fp-editor.ts
-function footprintPropertiesDialog(ctx, host5 = {}) {
+function footprintPropertiesDialog(ctx, host6 = {}) {
   const doc2 = ctx.doc;
   if (!doc2) return false;
   const ro = !!ctx.viewOnly;
@@ -210747,13 +210805,13 @@ function footprintPropertiesDialog(ctx, host5 = {}) {
     ro,
     models: m.models,
     extruded: m.extruded ?? null,
-    projectModels: host5.projectModels,
+    projectModels: host6.projectModels,
     embedded: fpEmbedded2,
-    footprintText: host5.footprintText,
+    footprintText: host6.footprintText,
     previewKey: "fpPreview3d",
     footprintId: () => {
       const own = name.get().trim();
-      return own.includes(":") ? { lib: own.split(":")[0], name: own.slice(own.indexOf(":") + 1) } : { lib: String(host5.libName || ""), name: own };
+      return own.includes(":") ? { lib: own.split(":")[0], name: own.slice(own.indexOf(":") + 1) } : { lib: String(host6.libName || ""), name: own };
     }
   });
   let api6 = null;
@@ -210776,7 +210834,7 @@ function footprintPropertiesDialog(ctx, host5 = {}) {
       ], fieldRows2, { ro, height: "180px" });
       const bar = gridButtons(
         fg,
-        () => toRow(FPP().newFieldRow({ fields: fg.rows() }, host5.activeLayer || "F.Fab", host5.textStyle || (() => ({ w: 1, h: 1, thick: 0.15, italic: false })))),
+        () => toRow(FPP().newFieldRow({ fields: fg.rows() }, host6.activeLayer || "F.Fab", host6.textStyle || (() => ({ w: 1, h: 1, thick: 0.15, italic: false })))),
         { ro, addTip: "Add field", delTip: "Delete field", canDelete: (r) => {
           if (FPP().isMandatoryName(String(r.name)) && r.id) {
             const n3 = fg.rows().filter((x) => FPP().isMandatoryName(String(x.name)) && x.id).length;
@@ -210889,7 +210947,7 @@ function footprintPropertiesDialog(ctx, host5 = {}) {
     ok() {
       if (ro) return true;
       const v = collect2();
-      const err = FPP().validateFpProps(doc2, v, { fmt: fmtLenU, libHas: host5.libHas });
+      const err = FPP().validateFpProps(doc2, v, { fmt: fmtLenU, libHas: host6.libHas });
       if (err && err.overwrite) {
         const go = () => {
           const e = models3d ? models3d.validate() : null;
@@ -210900,8 +210958,8 @@ function footprintPropertiesDialog(ctx, host5 = {}) {
           }
           commit2(v);
         };
-        messageBox("Confirmation", `Footprint '${err.overwrite}' already exists in library '${host5.libName || ""}'.`, [{ label: "Cancel", fn: go }, { label: "Overwrite", fn: () => {
-          void (host5.overwrite ? host5.overwrite(err.overwrite) : Promise.resolve(true)).then((ok2) => {
+        messageBox("Confirmation", `Footprint '${err.overwrite}' already exists in library '${host6.libName || ""}'.`, [{ label: "Cancel", fn: go }, { label: "Overwrite", fn: () => {
+          void (host6.overwrite ? host6.overwrite(err.overwrite) : Promise.resolve(true)).then((ok2) => {
             if (ok2) go();
           });
         } }], 0);
@@ -211405,7 +211463,7 @@ The footprint could not be drawn: ${e.message || e}`;
     else if (!list.length) messageBox("Footprint Wizard", "No footprint wizards are available. Footprint wizards come from plugins: install one from Manage Plugins.");
   });
 }
-var host, footprintWizards, callWizard, FW_CSS;
+var host2, footprintWizards, callWizard, FW_CSS;
 var init_fpwizard = __esm({
   "web/domains/pcb/editor/fpwizard.ts"() {
     "use strict";
@@ -211416,13 +211474,13 @@ var init_fpwizard = __esm({
     init_ui2();
     init_kselect();
     init_kicon_dom();
-    host = () => window.KiCadPluginWizards || null;
+    host2 = () => window.KiCadPluginWizards || null;
     footprintWizards = () => {
-      const h3 = host();
+      const h3 = host2();
       return h3 ? h3.list() : [];
     };
     callWizard = (plugin, id, req) => {
-      const h3 = host();
+      const h3 = host2();
       return h3 ? h3.call(plugin, id, req) : Promise.reject(new Error("plugins are not available here"));
     };
     FW_CSS = `
@@ -212358,9 +212416,9 @@ function savePrefs3(key4, p) {
   } catch {
   }
 }
-function openLibFieldsTable(host5) {
-  const m = host5.model, ro = host5.readOnly, kind = host5.kind;
-  const prefs3 = loadPrefs2(host5.prefsKey);
+function openLibFieldsTable(host6) {
+  const m = host6.model, ro = host6.readOnly, kind = host6.kind;
+  const prefs3 = loadPrefs2(host6.prefsKey);
   const builtIn = libBuiltInPresets(kind);
   let userPresets = (prefs3.presets || []).filter((p) => p && p.name && Array.isArray(p.fields_ordered));
   let userFmts = (prefs3.fmts || []).filter((p) => p && p.name);
@@ -212374,7 +212432,7 @@ function openLibFieldsTable(host5) {
   let sidebar = prefs3.sidebar !== false;
   m.rebuildsEnabled = false;
   const mandatoryRows = [];
-  for (const f5 of host5.fieldNames()) {
+  for (const f5 of host6.fieldNames()) {
     m.addColumn(f5.name, f5.label, false);
     const c = m.getFieldNameCol(f5.name);
     m.cols[c].show = f5.show;
@@ -212418,7 +212476,7 @@ function openLibFieldsTable(host5) {
       else el5.value = String(v ?? "").replace(/\t/g, "\\t");
     }
   };
-  const remember = () => savePrefs3(host5.prefsKey, { current: Object.assign(m.bomSettings(), { presetName: presetName === UNSAVED ? "" : presetName }), presets: userPresets, fmt: Object.assign(clone6(fmt9), { fmtName: fmtName === UNSAVED ? "" : fmtName }), fmts: userFmts, outFile, sidebar });
+  const remember = () => savePrefs3(host6.prefsKey, { current: Object.assign(m.bomSettings(), { presetName: presetName === UNSAVED ? "" : presetName }), presets: userPresets, fmt: Object.assign(clone6(fmt9), { fmtName: fmtName === UNSAVED ? "" : fmtName }), fmts: userFmts, outFile, sidebar });
   const refreshPreview2 = () => {
     if (previewEl) previewEl.value = m.exportText(fmt9);
   };
@@ -212460,7 +212518,7 @@ function openLibFieldsTable(host5) {
       keepWidth: true,
       sort: m.sortColumn === i ? m.sortAscending ? "asc" : "desc" : void 0,
       ro: (r) => ro || m.isCellReadOnly(r._r, i),
-      button: host5.cellButton ? (r) => host5.cellButton(r._r, i) : void 0
+      button: host6.cellButton ? (r) => host6.cellButton(r._r, i) : void 0
     }))];
     const data = m.rows.map((_row, r) => {
       const o = { _r: r };
@@ -212506,7 +212564,7 @@ function openLibFieldsTable(host5) {
             refreshGrid();
           } },
           { sep: true },
-          ...host5.cellMenu(row3, col, (rebuild2) => {
+          ...host6.cellMenu(row3, col, (rebuild2) => {
             refreshGrid(rebuild2);
             syncPresetSelection();
           })
@@ -212540,7 +212598,7 @@ function openLibFieldsTable(host5) {
   };
   const colWidth = (i) => {
     let w = textWidth4(m.cols[i].label) + 14;
-    const pad2 = 12 + (host5.cellButton && m.rows.length && host5.cellButton(0, i) ? 24 : 0);
+    const pad2 = 12 + (host6.cellButton && m.rows.length && host6.cellButton(0, i) ? 24 : 0);
     if (!m.colIsAttribute(i)) for (let r = 0; r < m.rows.length; r++) w = Math.max(w, textWidth4(m.getResolvedValue(r, i)) + pad2);
     return Math.max(100, Math.min(w + 15, Math.round(DIALOG_WIDTH / 3)));
   };
@@ -212590,7 +212648,7 @@ function openLibFieldsTable(host5) {
     if (busy2) return false;
     busy2 = true;
     try {
-      return await host5.transfer();
+      return await host6.transfer();
     } finally {
       busy2 = false;
       refreshGrid();
@@ -212613,13 +212671,13 @@ function openLibFieldsTable(host5) {
     void messageBox4(`Wrote BOM output to '${name}'`, "Information");
   };
   const api6 = KD().open({
-    title: host5.title,
+    title: host6.title,
     width: DIALOG_WIDTH,
     cls: "kd-wide",
     readOnly: ro,
     extra: [{ label: "Export", fn: () => {
       void doExport();
-    }, id: "kd-lft-export" }, ...ro ? [] : [{ label: host5.applyLabel, id: "kd-lft-apply", fn: () => {
+    }, id: "kd-lft-export" }, ...ro ? [] : [{ label: host6.applyLabel, id: "kd-lft-apply", fn: () => {
       void transfer().then((ok2) => {
         if (ok2) remember();
       });
@@ -212813,7 +212871,7 @@ function openLibFieldsTable(host5) {
         syncPresetSelection();
         refreshGrid();
       }, { id: "kd-lft-filter", placeholder: "Filter", style: "flex:1;min-width:120px;width:auto" });
-      filterScopeSel = select([["reference", host5.nameScopeLabel], ["visible", "Visible"], ["all", "All"]], m.filterScope, (v) => {
+      filterScopeSel = select([["reference", host6.nameScopeLabel], ["visible", "Visible"], ["all", "All"]], m.filterScope, (v) => {
         m.filterScope = v;
         m.rebuildRows();
         syncPresetSelection();
@@ -212829,14 +212887,14 @@ function openLibFieldsTable(host5) {
       const menuBtn = bitmapButton("config", "", () => {
         const r = menuBtn.getBoundingClientRect();
         popupMenu(r.left, r.bottom, [
-          { label: host5.menu.dnp, title: host5.menu.dnpTip, check: true, checked: !m.excludeDNP, run: () => {
+          { label: host6.menu.dnp, title: host6.menu.dnpTip, check: true, checked: !m.excludeDNP, run: () => {
             m.excludeDNP = !m.excludeDNP;
             m.rebuildRows();
             syncPresetSelection();
             refreshGrid();
             refreshPreview2();
           } },
-          { label: host5.menu.bom, title: host5.menu.bomTip, check: true, checked: m.includeExcluded, run: () => {
+          { label: host6.menu.bom, title: host6.menu.bomTip, check: true, checked: m.includeExcluded, run: () => {
             m.includeExcluded = !m.includeExcluded;
             m.rebuildRows();
             syncPresetSelection();
@@ -212848,10 +212906,10 @@ function openLibFieldsTable(host5) {
       menuBtn.removeAttribute("title");
       KD().notebook(right, [
         { label: "Edit", build(page) {
-          const scopeSel = select(host5.scopes.map((s2, i) => [String(i), s2]), String(host5.scope), (v) => {
-            if (host5.onScope) host5.onScope(Number(v));
+          const scopeSel = select(host6.scopes.map((s2, i) => [String(i), s2]), String(host6.scope), (v) => {
+            if (host6.onScope) host6.onScope(Number(v));
             refreshGrid(true);
-          }, { id: "kd-lft-scope", style: "width:180px", disabled: host5.scopes.length < 2 });
+          }, { id: "kd-lft-scope", style: "width:180px", disabled: host6.scopes.length < 2 });
           const vsep = () => h("span", { class: "kbmp-sep", style: "height:22px" });
           page.append(h("div", { class: "kd-row", style: "margin-bottom:6px;flex-wrap:nowrap;align-items:center" }, filterIn, filterScopeSel, vsep(), scopeSel, vsep(), groupCb, vsep(), bitmapButton("small_refresh", "Refresh Grouping", () => refreshGrid(true), { id: "kd-lft-refresh" }), menuBtn));
           gridHost = h("div", { id: "kd-lft-grid", tabindex: -1, style: "outline:none" });
@@ -213528,10 +213586,10 @@ function refreshTitle() {
 function fpPadProperties(ctx, pad2) {
   const mod = CollabTools.pcb;
   if (!mod || !mod.padProperties) return false;
-  const host5 = { id: "__fpedit_host", kind: "footprint", node: ["footprint", "", ["layer", "F.Cu"], ["at", 0, 0], KiCadCanvas.cloneNode(pad2.node)] };
+  const host6 = { id: "__fpedit_host", kind: "footprint", node: ["footprint", "", ["layer", "F.Cu"], ["at", 0, 0], KiCadCanvas.cloneNode(pad2.node)] };
   const proxy = Object.assign({}, ctx, {
     commit(changes, label) {
-      const c = changes.find((x) => x.id === host5.id);
+      const c = changes.find((x) => x.id === host6.id);
       if (!c || !c.sexpr) return;
       const t = KiCadCanvas.parse(c.sexpr);
       const fp = t && (t[0] === "footprint" ? t : KiCadCanvas.kid(t, "footprint"));
@@ -213540,7 +213598,7 @@ function fpPadProperties(ctx, pad2) {
       ctx.commit([PT10().replacedChange(pad2, np)], label);
     }
   });
-  return mod.padProperties(proxy, host5, 0) !== false;
+  return mod.padProperties(proxy, host6, 0) !== false;
 }
 function hookPadDialog() {
   const KD2 = W11.KDialogs;
@@ -215862,9 +215920,9 @@ function pinsTable() {
 }
 function render3() {
   if (typeof document === "undefined") return;
-  const el5 = (host2 && host2.isConnected ? host2 : null) || document.getElementById("pointProbePane");
+  const el5 = (host3 && host3.isConnected ? host3 : null) || document.getElementById("pointProbePane");
   if (!el5) return;
-  host2 = el5;
+  host3 = el5;
   css2();
   if (observed !== el5 && typeof ResizeObserver !== "undefined") {
     observed = el5;
@@ -215925,10 +215983,10 @@ function render3() {
   el5.replaceChildren(h2("div", { class: "pp", "data-point-probe": "" }, bar, main));
 }
 function mountPointProbe(el5) {
-  host2 = el5;
+  host3 = el5;
   render3();
 }
-var S7, MAX_PINS, PANE, DESKTOP, CSS13, cssDone8, rr, isBoard2, paneOpen, hoverEl, installed, SVG2, probeName, host2, observed, lastWidth;
+var S7, MAX_PINS, PANE, DESKTOP, CSS13, cssDone8, rr, isBoard2, paneOpen, hoverEl, installed, SVG2, probeName, host3, observed, lastWidth;
 var init_point_probe = __esm({
   "web/domains/pcb/editor/pcbdialogs/point-probe.ts"() {
     "use strict";
@@ -216000,7 +216058,7 @@ var init_point_probe = __esm({
       const hd = p.ans ? headerOf(p.ans, p.req) : null;
       return `${String.fromCharCode(65 + i)}: ${hd ? hd.item : "Point"}${hd && hd.net ? " " + hd.net : ""}`;
     };
-    host2 = null;
+    host3 = null;
     observed = null;
     lastWidth = 0;
     if (typeof window !== "undefined") window.PcbPointProbe = { mount: mountPointProbe, probeAt, state: () => ({ cur: S7.cur, pins: S7.pins.length, probeMode: S7.probeMode }) };
@@ -221060,7 +221118,7 @@ var init_rescue_symbols_logic = __esm({
 
 // web/domains/pcb/editor/open-cleanup-core.ts
 function setOpenCleanupHost(h3) {
-  host3 = h3;
+  host4 = h3;
 }
 function reset() {
   const p = H2().projectKey();
@@ -221112,16 +221170,16 @@ function takeOpenCleanup(docId3) {
   }
   return { mine, others };
 }
-var host3, H2, recs, session2, swept, K20;
+var host4, H2, recs, session2, swept, K20;
 var init_open_cleanup_core = __esm({
   "web/domains/pcb/editor/open-cleanup-core.ts"() {
     "use strict";
     init_rescue_symbols_logic();
     init_sch_open_cleanup();
-    host3 = null;
+    host4 = null;
     H2 = () => {
-      if (!host3) throw new Error("no open cleanup host");
-      return host3;
+      if (!host4) throw new Error("no open cleanup host");
+      return host4;
     };
     recs = /* @__PURE__ */ new Map();
     session2 = "";
@@ -225141,7 +225199,7 @@ async function load5(face, bold, italic, attempt) {
   if (project4 !== pid) return;
   KiCadCanvas.setFontData(face, bold, italic, { data: bytes, bold: b, italic: i });
   {
-    const d = host4 ? host4.doc() : null;
+    const d = host5 ? host5.doc() : null;
     if (d && d.type === "pcb") loadWriters().catch(() => void 0);
   }
   if (!registered3.has(key4)) {
@@ -225178,15 +225236,15 @@ function loadWriters() {
   return writers;
 }
 async function storeOutlines() {
-  if (!host4) return;
-  const doc2 = host4.doc();
+  if (!host5) return;
+  const doc2 = host5.doc();
   if (!doc2 || doc2.type !== "pcb" || !doc2.items) return;
   try {
     await loadWriters();
   } catch (e) {
     return;
   }
-  if (!owed.size || host4.doc() !== doc2) return;
+  if (!owed.size || host5.doc() !== doc2) return;
   const out2 = [];
   for (const [id, typeName] of [...owed]) {
     const it = doc2.items.get(id);
@@ -225199,7 +225257,7 @@ async function storeOutlines() {
     owed.delete(id);
     out2.push({ id, kind: "MODIFIED", typeName, sexpr });
   }
-  if (out2.length) host4.send(out2);
+  if (out2.length) host5.send(out2);
 }
 async function fontsForPlot(doc2) {
   const want2 = textFaces(doc2).filter(([face, bold, italic]) => !KiCadCanvas.fontData(face, bold, italic));
@@ -225208,7 +225266,7 @@ async function fontsForPlot(doc2) {
 function fontsForProject(id) {
   useProject(id);
 }
-var RETRY_MS, project4, registered3, timers, host4, owed, count2, short2, writers;
+var RETRY_MS, project4, registered3, timers, host5, owed, count2, short2, writers;
 var init_fonts = __esm({
   "web/domains/pcb/editor/fonts.ts"() {
     "use strict";
@@ -225220,7 +225278,7 @@ var init_fonts = __esm({
     project4 = null;
     registered3 = /* @__PURE__ */ new Map();
     timers = /* @__PURE__ */ new Set();
-    host4 = null;
+    host5 = null;
     owed = /* @__PURE__ */ new Map();
     count2 = (s2, what) => s2.split(what).length - 1;
     short2 = (sexpr) => count2(sexpr, '(face "') > count2(sexpr, "(render_cache ");
@@ -225950,7 +226008,7 @@ async function openEditor(id) {
       return;
     }
   }
-  const wanted2 = new URLSearchParams(location.search).get("doc");
+  const params = new URLSearchParams(location.search), wanted2 = params.get("doc");
   if (boundPcb()) rootSchematic();
   if (!shellOn()) {
     await openPcbOnly(wanted2);
@@ -225980,8 +226038,7 @@ async function openEditor(id) {
       return;
     }
   }
-  if (rootPcb && enterPcb(rootPcb, (rootPcb.schematic || rootPcb.boards[0] || rootPcb.pro).docId)) {
-    rootSchematic();
+  if ((params.get("block") || params.get("parts")) && rootPcb && enterPcb(rootPcb, (rootPcb.schematic || rootPcb.boards[0] || rootPcb.pro).docId)) {
     const doc2 = firstDoc(state.docs, state.project.docs, null);
     if (doc2) {
       await openDoc(doc2);
@@ -226350,7 +226407,7 @@ async function openDoc(doc2) {
   }
   setupEditorChrome();
   publishDocs();
-  const several = state.docs.length > 1 || !!(boundPcb() && boundPcb().dir) || shellOn() && allDocs().some((d) => isHostedDoc(d));
+  const several = shellOn() || state.docs.length > 1 || !!(boundPcb() && boundPcb().dir);
   let url = `/p/${state.project.projectId}/edit` + (doc2.docType === "footprint" ? `?fp=${encodeURIComponent(doc2.docId)}` : several ? `?doc=${doc2.docId}` : "");
   const linked = new URLSearchParams(location.search).get("block");
   if (linked) url += (url.includes("?") ? "&" : "?") + "block=" + encodeURIComponent(linked);
@@ -226834,7 +226891,7 @@ function updateMsgPanel() {
   const src = E.proSettings;
   if (src !== settingsSrc) {
     settingsSrc = src;
-    settings2 = P5.designSettings ? P5.designSettings(src || null) : null;
+    settings3 = P5.designSettings ? P5.designSettings(src || null) : null;
   }
   let items = [];
   if (doc2.fpEditor && !ids.length && !rt) {
@@ -226842,7 +226899,7 @@ function updateMsgPanel() {
     return;
   }
   try {
-    items = P5.msgPanelInfo(variantView(doc2), ids, { settings: settings2, units: E.units, route: rt && rt.width ? rt : null, net: pcb && pcb.highlightNet && E.highlightIds ? pcb.highlightNet : null, ellipsize: ellipsizeEnd, toDisplay: (p) => [toDisplayAbsAxis(p[0], "x"), toDisplayAbsAxis(p[1], "y")], activeLayer: E.activeLayer || void 0 });
+    items = P5.msgPanelInfo(variantView(doc2), ids, { settings: settings3, units: E.units, route: rt && rt.width ? rt : null, net: pcb && pcb.highlightNet && E.highlightIds ? pcb.highlightNet : null, ellipsize: ellipsizeEnd, toDisplay: (p) => [toDisplayAbsAxis(p[0], "x"), toDisplayAbsAxis(p[1], "y")], activeLayer: E.activeLayer || void 0 });
   } catch (e) {
     console.warn(e);
   }
@@ -227043,7 +227100,7 @@ function footprintMsgPanel(doc2) {
     { title: `Doc: ${kidText("descr")}`, value: `Keywords: ${kidText("tags")}` }
   ];
 }
-var msgHookList, lastKey4, settingsSrc, settings2, msgPending, measureCtx2, sizesSrc, sizes;
+var msgHookList, lastKey4, settingsSrc, settings3, msgPending, measureCtx2, sizesSrc, sizes;
 var init_msgpanel = __esm({
   "web/domains/pcb/editor/msgpanel.ts"() {
     "use strict";
@@ -227058,7 +227115,7 @@ var init_msgpanel = __esm({
     init_userorigin();
     lastKey4 = "";
     settingsSrc = void 0;
-    settings2 = null;
+    settings3 = null;
     msgPending = 0;
     measureCtx2 = null;
     sizesSrc = void 0;
@@ -233261,13 +233318,13 @@ function build3(input) {
           const [ox, oy] = k.atOf(it.node);
           const x = e.x === void 0 ? ox : num24(e.x, "x"), y = e.y === void 0 ? oy : num24(e.y, "y");
           const tol = e.tolerance === void 0 ? 0.5 : num24(e.tolerance, "tolerance");
-          const settings3 = smartGuideSettings({ enabled: true, points: e.pins !== false, edges: e.edges !== false, centers: e.centers !== false, courtyard: e.courtyard !== false, spacing: e.equal_spacing !== false, geometry: e.geometry !== false, midpoints: e.midpoints !== false, distances: true });
+          const settings4 = smartGuideSettings({ enabled: true, points: e.pins !== false, edges: e.edges !== false, centers: e.centers !== false, courtyard: e.courtyard !== false, spacing: e.equal_spacing !== false, geometry: e.geometry !== false, midpoints: e.midpoints !== false, distances: true });
           const others = doc2.type === "sch" ? SCH9()._.smartDrag.schGuideTargets(doc2, /* @__PURE__ */ new Set([it.id]), null) : PCB6().smartMove.boardGuideTargets(doc2, /* @__PURE__ */ new Set([it.id]), null);
           const conn = doc2.type === "sch" ? (mine.points || [])[0] : null;
           const accept2 = conn ? (axis, off) => SCH9()._.smartDrag.onConnectionGrid(conn[axis], off, 1.27) : void 0;
           const raw2 = [x - ox, y - oy];
           const fb = doc2.type === "sch" && conn ? [Math.round((conn[0] + raw2[0]) / 1.27) * 1.27 - conn[0], Math.round((conn[1] + raw2[1]) / 1.27) * 1.27 - conn[1]] : raw2;
-          const r = new SmartGuides(others, settings3).solve({ box: mine.box, courtyard: mine.courtyard, points: mine.points }, { raw: raw2, fallback: fb, threshold: tol, accept: accept2 });
+          const r = new SmartGuides(others, settings4).solve({ box: mine.box, courtyard: mine.courtyard, points: mine.points }, { raw: raw2, fallback: fb, threshold: tol, accept: accept2 });
           const d = [r46(r.delta[0]), r46(r.delta[1])];
           if (Math.abs(d[0]) < 1e-6 && Math.abs(d[1]) < 1e-6) {
             if (e.if_needed === true) break;
@@ -237714,10 +237771,10 @@ installStrokeFontExt(NEWSTROKE_EXT);
   var shift3 = (b, d) => [b[0] + d[0], b[1] + d[1], b[2] + d[0], b[3] + d[1]];
   var overlap2 = (a0, a1, b0, b1) => a0 < b1 - EPS3 && b0 < a1 - EPS3;
   var SmartGuides2 = class {
-    constructor(targets, settings3) {
+    constructor(targets, settings4) {
       this.mids = [null, null];
       this.targets = targets;
-      this.s = smartGuideSettings2(settings3);
+      this.s = smartGuideSettings2(settings4);
       const ax = (axis) => {
         const f5 = [];
         targets.forEach((t, i) => f5.push(...features2(axis, t.box, t.courtyard, t.points, this.s, i, t.outline, t.vertices)));
@@ -261505,7 +261562,7 @@ var r63 = (v) => {
   return x === 0 ? 0 : x;
 };
 var Router = class _Router {
-  constructor(K23, P5, doc2, settings3, opts2 = {}) {
+  constructor(K23, P5, doc2, settings4, opts2 = {}) {
     this.K = K23;
     this.P = P5;
     this.doc = doc2;
@@ -261591,7 +261648,7 @@ var Router = class _Router {
     this.passes = 0;
     this.W = Object.assign({}, TRAINED, { via: TRAINED.via * VIA_PRICE }, opts2.weights || {});
     this.allowVias = opts2.allowVias !== false;
-    this.s = settings3 && settings3.netclasses ? settings3 : P5.designSettings(settings3);
+    this.s = settings4 && settings4.netclasses ? settings4 : P5.designSettings(settings4);
     this.build();
   }
   /** Everything on the board a new track must keep clear of: copper by net, unplated holes and the board edge. */
@@ -265202,7 +265259,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     const conns = this.conns;
     const alone = (c) => !!c.pair || !!c.pairOnly && this.opts.splitPairs !== true;
     const open6 = () => conns.filter((c) => !c.nodes && !c.moot).sort((a, b) => a.len - b.len || a.id - b.id).map((c) => c.id);
-    const host5 = {
+    const host6 = {
       open: open6,
       routed: (id) => !!conns[id].nodes,
       timeUp,
@@ -265229,8 +265286,8 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       replan: this.gplan ? (ids) => this.replan(ids.map((id) => conns[id]).filter((c) => !alone(c) && c.why !== "budget")) : void 0,
       replanned: (keep) => this.replanned(keep)
     };
-    if (!this.ladderRun) this.ladderRun = new Ladder(host5);
-    else this.ladderRun.h = host5;
+    if (!this.ladderRun) this.ladderRun = new Ladder(host6);
+    else this.ladderRun.h = host6;
     const n3 = this.ladderRun.run();
     this.ladderRep = this.ladderRun.rep;
     return n3 > 0;
@@ -267067,15 +267124,15 @@ function simplify(nodes) {
   }
   return out2;
 }
-function* routeEscapes(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
+function* routeEscapes(K23, P5, doc2, settings4, opts2 = {}, onRouter) {
   const run2 = function* (o) {
-    const r = new Router(K23, P5, doc2, settings3, o);
+    const r = new Router(K23, P5, doc2, settings4, o);
     if (onRouter) onRouter(r);
     const result = yield* r.run();
     return { router: r, result };
   };
   if (opts2.view) {
-    const r = new Router(K23, P5, doc2, settings3, opts2);
+    const r = new Router(K23, P5, doc2, settings4, opts2);
     if (onRouter) onRouter(r);
     const view = r.viewReport();
     const result = r.result();
@@ -267097,8 +267154,8 @@ function* routeEscapes(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
   kept.result.fanout = kept.router.fanReport ? Object.assign({}, kept.router.fanReport, kept.router.fanNote) : kept.router.fanNote;
   return kept;
 }
-function* routeRuns(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
-  let best = yield* routeEscapes(K23, P5, doc2, settings3, opts2, onRouter);
+function* routeRuns(K23, P5, doc2, settings4, opts2 = {}, onRouter) {
+  let best = yield* routeEscapes(K23, P5, doc2, settings4, opts2, onRouter);
   let used = opts2;
   if (opts2.view || opts2.retryOpen === false || !best.result.failed.length || best.router.stopped || best.router.timedOut) return best;
   const adopt = (next) => {
@@ -267110,7 +267167,7 @@ function* routeRuns(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
   const held3 = best.router.heldLayers;
   if (!(opts2.layers && opts2.layers.length) && held3.length) {
     const o = Object.assign({}, opts2, { layers: best.router.G.layers.slice() });
-    const second = yield* routeEscapes(K23, P5, doc2, settings3, o, onRouter);
+    const second = yield* routeEscapes(K23, P5, doc2, settings4, o, onRouter);
     const better = second.result.failed.length < best.result.failed.length && !second.router.stopped;
     const was = best.result.failed.length, now = second.result.failed.length;
     if (better) {
@@ -267126,7 +267183,7 @@ function* routeRuns(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
     for (const f5 of best.result.failed) if (!first.includes(f5.net)) first.push(f5.net);
     for (const n3 of used.order || []) if (!first.includes(n3)) first.push(n3);
     o.order = first;
-    const next = yield* routeEscapes(K23, P5, doc2, settings3, o, onRouter);
+    const next = yield* routeEscapes(K23, P5, doc2, settings4, o, onRouter);
     const better = next.result.failed.length < best.result.failed.length && !next.router.stopped;
     const halt = next.router.stopped;
     const was = best.result.failed.length;
@@ -267140,8 +267197,8 @@ function* routeRuns(K23, P5, doc2, settings3, opts2 = {}, onRouter) {
   }
   return best;
 }
-function route(K23, P5, doc2, settings3, opts2) {
-  const it = routeRuns(K23, P5, doc2, settings3, opts2);
+function route(K23, P5, doc2, settings4, opts2) {
+  const it = routeRuns(K23, P5, doc2, settings4, opts2);
   let s2 = it.next();
   while (!s2.done) s2 = it.next();
   return s2.value.result;
@@ -267811,8 +267868,8 @@ function partOf(K23, P5, doc2, it, spec) {
   const sh = K23.kid(it.node, "sheetname") || K23.kid(it.node, "path");
   return { edgeBox, ref: refOf(K23, it.node), id: it.id, node: it.node, sheet: sh ? K23.str(sh[1]).replace(/\/[^/]*$/, "") : "", cur: cur2, flip, back: wantBack, thru, pads, box: [x0, y0, x1, y1], padBox: pb[0] <= pb[2] ? pb : [x0, y0, x1, y1], holes, spec, movable: false, group: "", x: 0, y: 0, rot: 0, placed: false };
 }
-function place(K23, P5, doc2, settings3, opts2 = {}) {
-  void settings3;
+function place(K23, P5, doc2, settings4, opts2 = {}) {
+  void settings4;
   const gap = opts2.spacing !== void 0 ? Math.max(0, +opts2.spacing) : 0.5;
   const specs = /* @__PURE__ */ new Map();
   for (const s2 of opts2.footprints || []) if (s2 && s2.ref) specs.set(s2.ref, s2);
@@ -268594,7 +268651,7 @@ function placementChanges(K23, P5, doc2, placements2) {
 function placementCost(s2) {
   return +(s2.ratsnest + 50 * (s2.overlaps + s2.courtyardClashes + s2.outside) + 0.02 * s2.area).toFixed(2);
 }
-function placeCandidates(K23, P5, doc2, settings3, base4, n3) {
+function placeCandidates(K23, P5, doc2, settings4, base4, n3) {
   const sp = base4.spacing ?? 0.5, fill3 = base4.maxFill ?? 0.45;
   const choices = [
     ["as given", {}],
@@ -268611,7 +268668,7 @@ function placeCandidates(K23, P5, doc2, settings3, base4, n3) {
     const opts2 = Object.assign({}, base4, o);
     let result;
     try {
-      result = place(K23, P5, doc2, settings3, opts2);
+      result = place(K23, P5, doc2, settings4, opts2);
     } catch {
       continue;
     }
@@ -268625,7 +268682,7 @@ function placeCandidates(K23, P5, doc2, settings3, base4, n3) {
 }
 
 // web/domains/pcb/router/evaluate.ts
-function evaluate(K23, P5, doc2, settings3, opts2 = {}) {
+function evaluate(K23, P5, doc2, settings4, opts2 = {}) {
   void K23;
   const nl = P5.netlist(doc2);
   const rats = P5.ratsnest(doc2, nl);
@@ -268673,7 +268730,7 @@ function evaluate(K23, P5, doc2, settings3, opts2 = {}) {
   if (opts2.drc) {
     const byCode = {};
     let errors = 0, warnings = 0;
-    for (const m of P5.drc(doc2, settings3)) {
+    for (const m of P5.drc(doc2, settings4)) {
       byCode[m.code] = (byCode[m.code] || 0) + 1;
       if (m.severity === "error") errors++;
       else warnings++;
@@ -269627,6 +269684,23 @@ install();
 
 // web/domains/pcb/fab/index.ts
 init_board_setup();
+
+// web/domains/pcb/parts/passive-value.ts
+function parseValue(raw2, kind) {
+  const s2 = String(raw2 || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
+  if (!s2 || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s2)) return null;
+  const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
+  let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s2);
+  if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
+  m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s2);
+  if (!m) return null;
+  let v = parseFloat(m[1]);
+  let unit2 = m[2];
+  if (unit2 === "m" && kind === "R") unit2 = "m";
+  if (unit2 === "M" && kind !== "R") unit2 = "m";
+  v *= mult[unit2] ?? 1;
+  return isFinite(v) ? v : null;
+}
 
 // web/domains/pcb/sim/em-model.ts
 init_outline();
@@ -271714,21 +271788,6 @@ var isPassive2 = (f5) => /^(R|C|L|FB|JP|SJ|NT)\d/i.test(f5.ref) && f5.pads.filte
 var isChip = (f5) => /^(U|IC|M|MOD|Q)\d/i.test(f5.ref);
 var padName = (p) => `${p.fp.ref}.${p.number}`;
 var r32 = (v) => Math.round(v * 1e3) / 1e3;
-function parseValue(raw2, kind) {
-  const s2 = String(raw2 || "").trim().replace(/\s+/g, "").replace(/µ|μ/g, "u");
-  if (!s2 || /^(dnp|dnf|nc|n\/?a|nf)$/i.test(s2)) return null;
-  const mult = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1, "": 1 };
-  let m = /^(\d+)([fpnumkKMGRr])(\d+)/.exec(s2);
-  if (m) return parseFloat(`${m[1]}.${m[3]}`) * (mult[m[2]] ?? 1);
-  m = /^(\d*\.?\d+(?:[eE][-+]?\d+)?)([fpnumkKMGRr]?)/.exec(s2);
-  if (!m) return null;
-  let v = parseFloat(m[1]);
-  let unit2 = m[2];
-  if (unit2 === "m" && kind === "R") unit2 = "m";
-  if (unit2 === "M" && kind !== "R") unit2 = "m";
-  v *= mult[unit2] ?? 1;
-  return isFinite(v) ? v : null;
-}
 function bandOf(m, chainParts) {
   const text7 = (fs2) => fs2.map((f5) => `${f5.lib} ${f5.value} ${f5.props.get("MPN") || ""} ${f5.props.get("Description") || ""}`).join(" ");
   const local = text7(chainParts), all2 = text7(m.footprints);
@@ -293206,12 +293265,12 @@ function writeIpc2581(m, setup, o) {
     };
     for (const z2 of rf.zones) rfZones.push({ name: gen2(`ZONE_${z2.name}`, "ZONE"), stackup: stackupFor(z2.stackup, null), poly: z2.poly, layers: m.copper.filter((l) => z2.stackup.layers.includes(l) && layerIncluded(l)).map(layerName4) });
     for (const t of rf.stiffeners) {
-      const host5 = rf.zones.find((z2) => t.poly.every((p) => inPoly(p, z2.poly)));
-      if (!host5) {
+      const host6 = rf.zones.find((z2) => t.poly.every((p) => inPoly(p, z2.poly)));
+      if (!host6) {
         warnings.push(`${t.name} is not inside a flex region: it is left out of the stackup zones.`);
         continue;
       }
-      rfZones.push({ name: gen2(`ZONE_${t.name}`, "ZONE"), stackup: stackupFor(host5.stackup, t), poly: t.poly, layers: m.copper.filter((l) => host5.stackup.layers.includes(l) && layerIncluded(l)).map(layerName4) });
+      rfZones.push({ name: gen2(`ZONE_${t.name}`, "ZONE"), stackup: stackupFor(host6.stackup, t), poly: t.poly, layers: m.copper.filter((l) => host6.stackup.layers.includes(l) && layerIncluded(l)).map(layerName4) });
     }
   }
   const step = cad.add("Step").a("name", stepName);
@@ -297302,7 +297361,7 @@ function ringPoints(S8, b, off, pitch, margin) {
   side(g2[0], g2[3], g2[0], g2[1]);
   return o ? out2.filter(([x, y]) => x >= o[0] + margin && x <= o[2] - margin && y >= o[1] + margin && y <= o[3] - margin) : out2;
 }
-function reviewPhysics(doc2, P5, k, settings3, add5) {
+function reviewPhysics(doc2, P5, k, settings4, add5) {
   const S8 = survey(doc2, P5, k);
   const { copper, fps, tracksOf, viasOf, padsOf } = S8;
   const gz = S8.zones > 0;
@@ -298157,7 +298216,7 @@ function reviewPhysics(doc2, P5, k, settings3, add5) {
     }
     if (islands.length) add5("pour.islands", "warning", "Tracks have cut these pieces off the ground pour, and no via or through-hole pad joins them to the plane: they hang on whatever ground pads sit in them, or on nothing. Stitch them (board.stitch(), board.ground_pads()) or route the tracks that cut them closer together so the pour stays whole.", few(islands, 10));
   }
-  void settings3;
+  void settings4;
 }
 function viaFits2(S8, P5, x, y, r, clr, net, pads) {
   const o = S8.outline;
@@ -298173,10 +298232,10 @@ function viaFits2(S8, P5, x, y, r, clr, net, pads) {
   }
   return true;
 }
-function physicsPlan(doc2, P5, k, settings3, plan2) {
+function physicsPlan(doc2, P5, k, settings4, plan2) {
   const S8 = survey(doc2, P5, k);
   const size2 = plan2.size > 0 ? plan2.size : 0.6, r = size2 / 2;
-  const clr = Math.max(0.15, settings3 && settings3.clearance || 0.2);
+  const clr = Math.max(0.15, settings4 && settings4.clearance || 0.2);
   const gndNet = Array.from(S8.padsOf.keys()).find((n3) => isGnd2(n3) && /^\/?GND$/i.test(n3)) || Array.from(S8.padsOf.keys()).find(isGnd2) || "GND";
   const find = (ref) => S8.fps.find((f5) => f5.ref.toLowerCase() === String(ref || "").toLowerCase());
   const taken = [];
@@ -298316,11 +298375,11 @@ function physicsPlan(doc2, P5, k, settings3, plan2) {
       outer: outer ? { kind: outer.kind, height: r23(outer.h), epsilon_r: r23(outer.er), reference: outer.reference, width_50_ohm: w50 ? r23(w50) : null } : null
     };
   }
-  if (plan2.what === "rf_feed") return rfFeedPlan(S8, doc2, P5, k, settings3, plan2);
+  if (plan2.what === "rf_feed") return rfFeedPlan(S8, doc2, P5, k, settings4, plan2);
   if (plan2.what === "interfaces") return { what: "interfaces", interfaces: INTERFACES };
   return { error: `Unknown plan "${plan2.what}": antenna, fence, thermal, layout, stackup or interfaces.` };
 }
-function rfFeedPlan(S8, doc2, P5, k, settings3, plan2) {
+function rfFeedPlan(S8, doc2, P5, k, settings4, plan2) {
   const r312 = (v) => Math.round(v * 1e3) / 1e3;
   const want2 = plan2.net ? String(plan2.net) : "";
   const target2 = plan2.impedance > 0 ? plan2.impedance : 50;
@@ -298409,7 +298468,7 @@ function rfFeedPlan(S8, doc2, P5, k, settings3, plan2) {
       const c = cl ? k.num(cl[1], 0.2) : 0.2;
       if (c < best) best = c;
     }
-    if (best < Infinity) gap = Math.max(best, P5.netClearance(settings3, net));
+    if (best < Infinity) gap = Math.max(best, P5.netClearance(settings4, net));
     const radio2 = radioGHz(S8.fps, S8.padsOf.keys());
     const length = segs.reduce((a, tk) => a + tk.length, 0);
     const lambda = 300 / (radio2.ghz || 2.4) / Math.sqrt(3.2);
@@ -299074,7 +299133,7 @@ function walk(t, step, fn) {
     }
   }
 }
-function reviewCraft(doc2, P5, k, settings3, add5) {
+function reviewCraft(doc2, P5, k, settings4, add5) {
   {
     const items = [];
     const turns = /* @__PURE__ */ new Set();
@@ -299149,7 +299208,7 @@ function reviewCraft(doc2, P5, k, settings3, add5) {
     return v;
   };
   const fine = pads.filter((p) => p.type === "smd" && p.fp.pads.length >= 8 && Math.min(p.box[2] - p.box[0], p.box[3] - p.box[1]) <= CRAFT_LIMITS.finePad + 1e-6);
-  const clr = Math.max(0.15, settings3 && settings3.clearance || 0.2);
+  const clr = Math.max(0.15, settings4 && settings4.clearance || 0.2);
   {
     const thin = /* @__PURE__ */ new Map();
     for (const t of tracks) {
@@ -300145,7 +300204,7 @@ async function reviewBoard(doc2, path2) {
   const out2 = [];
   const add5 = (rule2, level, message, items) => out2.push({ rule: rule2, level, message, count: items ? items.length : void 0, items: items && items.length ? few3(items) : void 0 });
   const NT = P5.netTable(doc2);
-  const settings3 = P5.designSettings(ED().proSettings || null);
+  const settings4 = P5.designSettings(ED().proSettings || null);
   const fps = [], tracks = [], vias2 = [], zones = [], silk = [];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const netById = /* @__PURE__ */ new Map();
@@ -300247,8 +300306,8 @@ async function reviewBoard(doc2, path2) {
     if (tracks.length || fps.length > 3) {
       if (!gz.length) add5("ground.planes", "warning", 'The board has no ground plane. Pour ground on both sides: board.zone("GND", layer="F.Cu") and board.zone("GND", layer="B.Cu").');
       else if (copper.length <= 2 && layers.size < 2) add5("ground.planes", "warning", `Ground is poured on ${Array.from(layers).join(", ")} only. Pour it on both sides.`);
-      const tight = gz.filter((z2) => z2.clearance && z2.clearance < settings3.clearance * 1.25 - 1e-6);
-      if (tight.length) add5("ground.planes", "warning", `A ground zone's clearance (${tight[0].clearance} mm) is no larger than the design rule (${settings3.clearance} mm). Give the pour more room than a track gets: about 0.2 mm for a 0.15 mm rule.`);
+      const tight = gz.filter((z2) => z2.clearance && z2.clearance < settings4.clearance * 1.25 - 1e-6);
+      if (tight.length) add5("ground.planes", "warning", `A ground zone's clearance (${tight[0].clearance} mm) is no larger than the design rule (${settings4.clearance} mm). Give the pour more room than a track gets: about 0.2 mm for a 0.15 mm rule.`);
       if (layers.size >= 2 && isFinite(x0)) {
         const area4 = (x1 - x0) * (y1 - y0) / 100;
         const n3 = vias2.filter((v) => isGnd4(v.net)).length + fps.reduce((a, f5) => a + f5.pads.filter((p) => p.type === "thru_hole" && isGnd4(p.net)).length, 0);
@@ -300357,7 +300416,7 @@ async function reviewBoard(doc2, path2) {
       else if (n3 < 3) add5("fiducials", "warning", `The ${side} is machine assembled and has ${n3} fiducial${n3 === 1 ? "" : "s"}; pick and place needs three (board.fiducials()).`);
     }
     try {
-      const marks = boardDrc(doc2, settings3);
+      const marks = boardDrc(doc2, settings4);
       const e = marks.filter((m) => m.severity === "error");
       if (e.length) {
         const kinds = /* @__PURE__ */ new Map();
@@ -300368,12 +300427,12 @@ async function reviewBoard(doc2, path2) {
     }
   }
   try {
-    reviewPhysics(doc2, P5, k, settings3, add5);
+    reviewPhysics(doc2, P5, k, settings4, add5);
   } catch (err) {
     add5("drc", "note", `The layout physics checks could not run: ${err.message}`);
   }
   try {
-    reviewCraft(doc2, P5, k, settings3, add5);
+    reviewCraft(doc2, P5, k, settings4, add5);
   } catch (err) {
     add5("drc", "note", `The layout practice checks could not run: ${err.message}`);
   }
@@ -302975,7 +303034,7 @@ function putFonts(M, fonts) {
   }
   if (fresh2 && M._jx_fonts_changed) M.ccall("jx_fonts_changed", null, [], []);
 }
-async function nodeEngineJob(input, job, settings3, output = "", vars = {}) {
+async function nodeEngineJob(input, job, settings4, output = "", vars = {}) {
   if (!nodeEngineAvailable()) return null;
   const M = await open5();
   putFonts(M, input.fonts);
@@ -302990,7 +303049,7 @@ async function nodeEngineJob(input, job, settings3, output = "", vars = {}) {
     req.input = `${dir}/${stem4}.kicad_pcb`;
     return M.ccall("jx_job", "string", ["string"], [JSON.stringify(req)]);
   };
-  const r = runJob(M.FS, run2, { job, settings: settings3, output, vars });
+  const r = runJob(M.FS, run2, { job, settings: settings4, output, vars });
   return { answer: r.answer, files: r.files, version: M.jxVersion };
 }
 var schHeld = null;
@@ -303041,7 +303100,7 @@ function schOpen() {
   if (schTimer && schTimer.unref) schTimer.unref();
   return schHeld;
 }
-async function nodeSchEngineJob(project5, job, settings3, output = "", vars = {}) {
+async function nodeSchEngineJob(project5, job, settings4, output = "", vars = {}) {
   if (!nodeSchEngineAvailable()) return null;
   const M = await schOpen();
   putFonts(M, project5.fonts);
@@ -303054,7 +303113,7 @@ async function nodeSchEngineJob(project5, job, settings3, output = "", vars = {}
     req.input = "/work/" + project5.root;
     return M.ccall("jx_job", "string", ["string"], [JSON.stringify(req)]);
   };
-  const r = runJob(M.FS, run2, { job, settings: settings3, output, vars });
+  const r = runJob(M.FS, run2, { job, settings: settings4, output, vars });
   return { answer: r.answer, files: r.files, version: M.jxVersion };
 }
 
@@ -303086,14 +303145,14 @@ var base3 = (p) => p.split("/").pop() || p;
 async function runKicadExport(format, a, src) {
   const spec = KICAD_EXPORTS[format];
   if (!spec) throw new ToolError(`format takes: ${Object.keys(KICAD_EXPORTS).join(", ")}.`);
-  const settings3 = Object.assign({}, spec.settings || {}, a.settings && typeof a.settings === "object" ? a.settings : {});
-  if (typeof a.layers === "string" && a.layers.trim() && "layers_arg" in settings3) {
-    settings3.layers_arg = a.layers.trim();
-    if ("use_board_plot_params" in settings3) settings3.use_board_plot_params = false;
+  const settings4 = Object.assign({}, spec.settings || {}, a.settings && typeof a.settings === "object" ? a.settings : {});
+  if (typeof a.layers === "string" && a.layers.trim() && "layers_arg" in settings4) {
+    settings4.layers_arg = a.layers.trim();
+    if ("use_board_plot_params" in settings4) settings4.use_board_plot_params = false;
   }
   if (typeof a.variant === "string" && a.variant) {
-    if (spec.sch) settings3.variant_names = [a.variant];
-    else settings3.variant = a.variant;
+    if (spec.sch) settings4.variant_names = [a.variant];
+    else settings4.variant = a.variant;
   }
   const vars = a.vars && typeof a.vars === "object" ? a.vars : {};
   let r = null, stem4 = "", document2 = "";
@@ -303103,18 +303162,18 @@ async function runKicadExport(format, a, src) {
     if (!proj2) throw new ToolError("This project has no schematic.");
     stem4 = base3(proj2.root).replace(/\.kicad_sch$/, "");
     document2 = proj2.root;
-    r = await nodeSchEngineJob(proj2, spec.job, settings3, spec.out(stem4, settings3), vars);
+    r = await nodeSchEngineJob(proj2, spec.job, settings4, spec.out(stem4, settings4), vars);
     const missing = r ? r.answer.footprints_missing || [] : [];
     if (missing.length && proj2.footprints) {
       const footprints = await proj2.footprints(missing);
-      if (Object.keys(footprints).length) r = await nodeSchEngineJob({ ...proj2, footprints }, spec.job, settings3, spec.out(stem4, settings3), vars);
+      if (Object.keys(footprints).length) r = await nodeSchEngineJob({ ...proj2, footprints }, spec.job, settings4, spec.out(stem4, settings4), vars);
     }
   } else {
     if (!nodeEngineAvailable()) throw new ToolError("KiCad's board engine is not built into this server.");
     const b = await src.board();
     stem4 = base3(b.path).replace(/\.kicad_pcb$/, "");
     document2 = b.path;
-    r = await nodeEngineJob({ pcb: b.pcb, pro: b.pro, dru: b.dru, stem: stem4, files: b.files, fonts: b.fonts }, spec.job, settings3, spec.out(stem4, settings3), vars);
+    r = await nodeEngineJob({ pcb: b.pcb, pro: b.pro, dru: b.dru, stem: stem4, files: b.files, fonts: b.fonts }, spec.job, settings4, spec.out(stem4, settings4), vars);
   }
   if (!r) throw new ToolError("KiCad's engine is not available here.");
   const messages = (r.answer.messages || []).filter((m) => m.severity === "error" || m.severity === "warning").map((m) => `${m.severity}: ${m.text}`).slice(0, 20);

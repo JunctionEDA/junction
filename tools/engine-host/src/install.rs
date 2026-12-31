@@ -892,6 +892,8 @@ fn did_not_start(r: &Ran, must: bool) -> Option<String> {
     }
     match status.code() {
         // a shell that could not run it
+        // macOS sh can report ENOENT as 126, the same code it uses for EACCES.
+        Some(126) if must && r.text.contains("No such file or directory") => Some("a part of it is missing".into()),
         Some(126) if must => Some("a part of it may not be run".into()),
         Some(127) if must => Some("a part of it is missing".into()),
         Some(code) if must && code != 0 => {
@@ -1683,6 +1685,7 @@ mod tests {
         assert_eq!(ran("echo '  '; echo ' no such verb. '; exit 1", true), "no such verb");
         assert_eq!(ran("exit 7", true), "it ended with code 7");
         assert_eq!(ran("kill -SEGV $$", false), "it crashed (signal 11)");
+        assert_eq!(ran("exit 126", true), "a part of it may not be run");
         assert_eq!(ran("exec /no/such/program", true), "a part of it is missing");
         assert_eq!(says("kicad-cli: error while loading shared libraries: libwx_baseu-3.2.so.0: cannot open shared object file: No such file or directory"), "libwx_baseu-3.2.so.0 is missing");
         assert_eq!(says("12:00:00: Error: Failed to load shared library '/a/_pcbnew.kiface': libTKernel.so.7: cannot open shared object file: No such file or directory"), "libTKernel.so.7 is missing");

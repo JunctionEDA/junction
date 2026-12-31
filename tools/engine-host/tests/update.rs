@@ -206,7 +206,26 @@ impl Releases {
                 make_copy(&from.join("Junction.app"), version, odd);
                 #[cfg(unix)]
                 std::os::unix::fs::symlink("/Applications", from.join("Applications")).unwrap();
-                tool("hdiutil", &["create", "-quiet", "-srcfolder", from.to_str().unwrap(), "-volname", "Junction", "-fs", "HFS+", "-format", "UDZO", file.to_str().unwrap()]);
+                // A Finder or indexer holding /Volumes/Junction open can make
+                // create -srcfolder fail at the last step. Mount the writable
+                // image privately, just as the updater mounts the finished one.
+                let raw = dir.join("fixture.dmg");
+                let mount = dir.join("mount");
+                fs::create_dir_all(&mount).unwrap();
+                let mount = mount.to_str().unwrap();
+                // Three copies of this executable, plus space for the filesystem.
+                let mb = fs::metadata(std::env::current_exe().unwrap()).unwrap().len().div_ceil(1 << 20);
+                let size = format!("{}m", 32 + 3 * mb);
+                tool("hdiutil", &["create", "-quiet", "-size", &size, "-fs", "HFS+", "-volname", "Junction", raw.to_str().unwrap()]);
+                tool("hdiutil", &["attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", mount, raw.to_str().unwrap()]);
+                let copied = Command::new("/usr/bin/ditto").arg(&from).arg(mount).status();
+                tool("hdiutil", &["detach", "-quiet", mount]);
+                if Path::new(mount).exists() {
+                    fs::remove_dir(mount).unwrap();
+                }
+                assert!(copied.unwrap().success(), "could not copy the test bundle to its image");
+                tool("hdiutil", &["convert", "-quiet", raw.to_str().unwrap(), "-format", "UDZO", "-o", file.to_str().unwrap()]);
+                fs::remove_file(raw).unwrap();
             }
             "windows" => {
                 fs::copy(std::env::current_exe().unwrap(), &file).unwrap();

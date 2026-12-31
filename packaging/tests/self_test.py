@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 from offer_server import OfferServer
-from update_test import offer, patiently, read
+from update_test import offer, read
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPOSITORY = os.path.dirname(os.path.dirname(HERE))
@@ -97,8 +97,9 @@ def make_package(work, host, makensis):
             run("codesign", "--force", "--sign", "-", os.path.join(programs, name))
         run("codesign", "--force", "--sign", "-", app)
         package = os.path.join(work, "Junction-%s-macos.dmg" % VERSION)
-        patiently(lambda: run("hdiutil", "create", "-srcfolder", stage, "-volname", "Junction", "-format", "UDZO", "-ov",
-                              package), subprocess.CalledProcessError)
+        sys.path.insert(0, os.path.join(REPOSITORY, "packaging", "macos"))
+        from disk_image import make_image
+        make_image(stage, package)
         return package
 
     package = os.path.join(work, "Junction-%s-windows-x64.exe" % VERSION)
@@ -149,6 +150,8 @@ def main():
         offer(server, os.path.join(work, name), package, SYSTEM, VERSION,
               os.path.join(host, "junction-engine-host" + EXE), key)
     common = ["--package", package, "--host", host, "--strict", "--live", live.url]
+    if SYSTEM == "macos":
+        common += ["--place", os.path.join(work, "Junction update test")]
     failed = 0
 
     print("== a stand-in that does everything right", flush=True)

@@ -5,7 +5,7 @@
 // the same result is reached through what the tool modules already offer: the schematic
 // module's carry-on-the-cursor placement and the board module's paste.
 import type { Part } from "./api";
-import { footprintExtent } from "./preview";
+import { canPlace, footprintExtent } from "./preview";
 import { autoSplitSymbol } from "../engine/bridge";
 import { autoSplitPins } from "../dialogs/prefs";
 
@@ -15,15 +15,6 @@ interface LibraryApi {
   registerSource?(src: unknown): void;
 }
 const W = window as unknown as { KiCadLibrary?: LibraryApi; CollabTools?: CollabToolsApi; KiCadCanvas?: KiCadCanvasApi };
-
-export function canPlace(ctx: ToolCtx | null, part: Part | null): string | null {
-  if (!ctx || !ctx.doc) return "Open a schematic or a board to place parts.";
-  if (ctx.viewOnly) return "This project is view-only for you.";
-  if (!part || !part.cad) return "No symbol or footprint is available for this part.";
-  if (ctx.isSch && !part.cad.symbol) return "This part has no schematic symbol.";
-  if (!ctx.isSch && !part.cad.footprint) return "This part has no footprint.";
-  return null;
-}
 
 /** The next free reference designator with this prefix on the board ("U" → "U3"). */
 function nextRef(doc: KDoc, prefix: string): string {

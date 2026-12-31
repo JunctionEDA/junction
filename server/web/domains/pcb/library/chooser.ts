@@ -5,7 +5,8 @@
 // Item / Description columns, the details pane under it, the preview on the right (symbol unit
 // over its default footprint, or the footprint alone), "Place repeated copies" / "Place all
 // units" and Cancel / OK.  A double click or Enter on an item accepts it.
-import { bodyStyleNames, compileLibSearch, footprintDetailsHtml, footprintInfo, isPowerRow, libSearchTerms, parseLibId, pushRecentSearch, scoreItem, strNumCmpNoCase, symbolDetailsHtml, symbolInfo, symbolNodeOf, unitDisplayName } from "./core";
+import { bodyStyleNames, footprintDetailsHtml, footprintInfo, isPowerRow, parseLibId, pushRecentSearch, strNumCmpNoCase, symbolDetailsHtml, symbolInfo, symbolNodeOf, unitDisplayName } from "./core";
+import { ChooserSearch, type RankedItems } from "./chooser-search";
 import type { SymbolInfo } from "./core";
 import { clearPreview, freshView, renderChooserFootprint, renderChooserSymbol, type PaneFrame, type PaneView } from "./preview";
 import { fetchItem, libraryIndex, officialLibraries, onSourcesChanged, placedItems, projectLibraries, recentItems, registeredSources, rememberRecent, symbolUnitNames } from "./sources";
@@ -20,7 +21,9 @@ import { modelPreview, type PreviewApi } from "../editor/pcbdialogs/model3d";
 import { close3DViewer, show3DViewerOn } from "../editor/viewer3d-loader";
 import { bitmapButton, bitmapToggle, ensureIconCss, kicadIcon, CLOSE_MARK_SVG } from "../../../shared/components/kicon-dom";
 import { loadPinnedLibs, savePinnedLibs } from "./pinned";
-import { hiddenSources, hiddenSourcesNow, onShownSourcesChanged, showInSearchItems } from "./shown-sources";
+import { defaultPartFilters, matchesPart, selectedVendors } from "./part-filters";
+import { chooserFilters } from "./chooser-filters";
+import { hiddenSources, hiddenSourcesNow, onShownSourcesChanged, PART_SOURCES, showInSearchItems } from "./shown-sources";
 
 export interface ChooserOptions {
   /** The power tool's chooser: only power symbols. */
@@ -102,6 +105,17 @@ const CSS = `
 .klib-search { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
 .klib-search .klib-filter { flex: 1; min-width: 0; margin-bottom: 0; }
 .klib-search .klib-vsep { width: 1px; align-self: stretch; margin: 3px 0; background: var(--line); }
+.klib-source-filters { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; padding: 0 4px 7px; font: 12px/18px var(--font); }
+.klib-source-filters > span { color: var(--ink-2); font-weight: 600; text-align: right; }
+.klib-source-filters > button { align-self: start; padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.klib-source-filters > button::before { display: inline-block; content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; margin: 0 6px 3px 1px; transform: rotate(45deg); }
+.klib-source-filters.collapsed > button::before { transform: rotate(-45deg); margin-bottom: 2px; }
+.klib-source-filters > .klib-source-summary { font-weight: 400; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.klib-source-filters:not(.collapsed) > .klib-source-summary, .klib-source-filters.collapsed > :not(button):not(.klib-source-summary) { display: none; }
+.klib-source-filters > div { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.klib-source-filters label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
+.klib-source-filters input[type=checkbox] { flex: none; width: 13px; height: 13px; margin: 0; }
+.klib-source-filters label:has(:disabled) { color: var(--ink-3); cursor: default; }
 .klib-filter .klib-recent { cursor: pointer; }
 .klib-bodysel { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
 .klib-bodysel k-select { flex: 1; min-width: 0; }
@@ -112,11 +126,11 @@ const CSS = `
 .klib-filter .klib-clear { cursor: pointer; color: var(--ink-2); padding: 0 2px; visibility: hidden; }
 .klib-filter.has-text .klib-clear { visibility: visible; }
 .klib-head { display: grid; grid-template-columns: var(--klib-cols, var(--klib-col, 46%) 1fr); border: 1px solid var(--line); border-bottom: 0; background: var(--panel-2); font-weight: 600; color: var(--ink-2); }
-.klib-head span { padding: 3px 8px; border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+.klib-head span { padding: 3px 2px 3px 8px; border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
 .klib-head span:last-child { border-right: 0; }
 .klib-head span:first-child { position: relative; overflow: visible; }
 .klib-colgrip { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; cursor: col-resize; z-index: 1; }
-.klib-tree { flex: 1; min-height: 80px; overflow: auto; border: 1px solid var(--line); background: var(--panel); outline: 0; position: relative; }
+.klib-tree { scrollbar-gutter: stable; overflow-anchor: none; flex: 1; min-height: 80px; overflow: auto; border: 1px solid var(--line); background: var(--panel); outline: 0; position: relative; }
 .klib-rows { position: relative; }
 .klib-row { position: absolute; left: 0; right: 0; height: ${ROW_H}px; line-height: ${ROW_H}px; display: grid; grid-template-columns: var(--klib-cols, var(--klib-col, 46%) 1fr); cursor: default; white-space: nowrap; user-select: none; }
 .klib-row:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
@@ -155,10 +169,11 @@ const CSS = `
 .klib-fpsel { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
 .klib-fpsel k-select { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-2); padding: 3px 6px; color: var(--ink); font: 12px var(--font); }
 .klib-foot { align-items: center; }
+.klib-foot button[hidden] { display: none; }
 .klib-foot label { display: flex; gap: 6px; align-items: center; margin-right: 14px; white-space: nowrap; }
 .klib-foot input[type=checkbox] { width: auto; margin: 0; }
 .klib-foot .klib-vsep { width: 1px; align-self: stretch; margin: 3px 4px; background: var(--line); }
-.klib-status { color: var(--ink-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.klib-status { min-width: 0; color: var(--ink-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .klib-cols-dlg { width: 560px; }
 .klib-cols-body { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 8px; padding: 10px 12px; align-items: center; }
 .klib-cols-body .klib-colbox { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -375,7 +390,11 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     let columns = shownColumns(kind, loadJson<unknown>(colsKey, null));
     const leftEl = $<HTMLElement>(".klib-left");
     function layoutColumns(): void {
-      leftEl.style.setProperty("--klib-cols", ["var(--klib-col, " + (columns.length > 2 ? "34%" : "46%") + ")"].concat(columns.slice(1).map(() => "minmax(60px, 1fr)")).join(" "));
+      // Reserve space for a name after the tree indent and supplier badge, even
+      // at the minimum 320px split. Keep an explicitly resized column as-is.
+      const itemWidth = columns.length > 2 ? "max(172px, 40%)" : "max(180px, 46%)";
+      const rest = columns.slice(1).map(c => c === "Description" ? "minmax(82px, 1fr)" : "minmax(48px, 1fr)");
+      leftEl.style.setProperty("--klib-cols", ["var(--klib-col, " + itemWidth + ")", ...rest].join(" "));
       head.innerHTML = columns.map((c) => `<span>${esc(c)}</span>`).join("");
       const grip = document.createElement("i"); grip.className = "klib-colgrip"; grip.title = "Drag to resize the column; double-click to fit";
       (head.firstElementChild as HTMLElement).appendChild(grip);
@@ -390,6 +409,27 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     // PANEL_FOOTPRINT_CHOOSER has no "-- Already Placed --"; SYMBOL_CHOOSER_FRAME's is empty
     const placedGroup: Group | null = isSym ? { key: "@placed", label: "-- Already Placed --", description: "", type: "placed", items: picker ? [] : placedItems(kind, ctx.doc, ctx.otherLibs), loading: false, error: "" } : null;
     const sourceGroups = new Map<string, Group>();
+    const filters = defaultPartFilters();
+    const canFilter = !opts.noSources && !power;
+    const collapsedKey = "kui.chooser.filtersCollapsed";
+    const filterRows = canFilter ? chooserFilters(filters, () => {
+      if (inputTimer) onInput(true);
+      else { searchSources(); refresh(); }
+    }, message => { status.textContent = message; }, loadJson(collapsedKey, false), value => saveJson(collapsedKey, value)) : null;
+    if (filterRows) $<HTMLElement>(".klib-search").after(filterRows.el);
+    const vendorJump = document.createElement("button");
+    vendorJump.type = "button"; vendorJump.className = "btn sm ghost"; vendorJump.hidden = true;
+    vendorJump.onclick = () => {
+      const g = sourceGroups.get("vendors");
+      if (!g) return;
+      userPicked = true;
+      expanded.delete("-" + g.key);
+      buildRows();
+      const first = rows.find((r) => r.group === g && r.item);
+      if (first) { select(first.key); tree.scrollTop = rows.findIndex((r) => r.key === g.key) * ROW_H; }
+      input.focus();
+    };
+    status.after(vendorJump);
     const rebuildGroups = () => {
       const libs = groups.filter((g) => g.type === "lib");
       groups.length = 0;
@@ -401,12 +441,15 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         groups.push(g);
       }
       groups.push(...libs);
+      filterRows?.sync();
+      filterRows?.configure(sourceGroups.get("vendors")?.src?.configuredVendors);
     };
     rebuildGroups();
-    const offSources = onSourcesChanged(() => { rebuildGroups(); searchSources(); refresh(); });
+    const offSources = onSourcesChanged(() => { rebuildGroups(); if (!inputTimer) { searchSources(); refresh(); } });
     // the sources kept in part search: known before the first draw if the server has answered already
-    const offShown = onShownSourcesChanged(() => { if (!closed) refresh(); });
-    if (!hiddenSourcesNow()) void hiddenSources().then((h) => { if (!closed && h.size) refresh(); });
+    const syncShown = () => { if (!closed) { filterRows?.sync(); refresh(); } };
+    const offShown = onShownSourcesChanged(syncShown);
+    if (!hiddenSourcesNow()) void hiddenSources().then(syncShown);
 
     const byPinsBox = dlg.querySelector<HTMLInputElement>(".klib-by-pins"), byFiltersBox = dlg.querySelector<HTMLInputElement>(".klib-by-filters");
     const fpFiltering = (): { pins: boolean; filters: boolean } => ({ pins: !!(byPinsBox && byPinsBox.checked), filters: !!(byFiltersBox && byFiltersBox.checked) });
@@ -420,49 +463,45 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       return items;
     };
     const itemKey = (g: Group, it: LibItem) => g.key + "/" + it.id;
-    /** LIB_TREE_NODE_ITEM's search terms: the item's own, and the shown columns' field values */
-    const fieldsOf = (it: LibItem): Record<string, string> => ({ Value: it.value || it.name, Footprint: it.footprint || "", Keywords: it.keywords || "", Reference: it.reference || "", Datasheet: it.datasheet || "" });
+    let ranking: ChooserSearch | undefined;
     let best: { key: string; score: number; exact: boolean } | null = null;
 
     function buildRows(): void {
       const out: Row[] = [];
-      const matchers = compileLibSearch(query), searching = matchers.length > 0, byScore = searching && sortMode === "best";
-      const ranked: { g: Group; items: { it: LibItem; score: number; exact: boolean }[]; best: number; exact: boolean }[] = [];
+      if (!ranking || ranking.query !== query || ranking.columns !== columns || ranking.sortMode !== sortMode)
+        ranking = new ChooserSearch(kind, query, columns, sortMode);
+      const { searching, byScore } = ranking;
+      const ranked: (RankedItems & { g: Group })[] = [];
       // KiCad's own libraries can be turned off (right-click > Show in Search); project libraries stay
-      const hide = hiddenSourcesNow(), kicadOff = !!hide && hide.has("kicad") && !power;
+      const hide = hiddenSourcesNow(), kicadOff = (!filters.kicad || hide?.has("kicad")) && !power;
       for (const g of groups) {
+        if (g.src?.id === "vendors") {
+          const vendors = selectedVendors(filters, hide || new Set(), query);
+          if (!vendors.length) continue;
+          g.label = "Vendors (" + PART_SOURCES.filter((s) => vendors.includes(s.id)).map((s) => s.label).join(", ") + ")";
+        }
         if (kicadOff && g.type === "lib" && g.entry && g.entry.source !== "project" && !g.key.startsWith("project:")) continue;
-        const all = visibleItems(g);
-        // a registered source filters on its side: its results are taken as they come
-        const scored = all.map((it) => {
-          if (g.type === "source") return { it, score: 1, exact: false };
-          const m = scoreItem(matchers, libSearchTerms({ name: it.name, description: it.description, keywords: it.keywords, library: it.library || parseLibId(it.id).lib, kind, units: it.units, footprint: it.footprint, fields: fieldsOf(it), columns }));
-          return { it, score: m.score, exact: m.exact };
-        }).filter((x) => x.score > 0);
-        // LIB_TREE_NODE::Compare: with "Sort by Best Match" and a search, exact matches, then the score; then the intrinsic
-        // rank: StrNumCmp of the names, the "-- " groups in the order they were handed over
-        const intrinsic = g.type === "lib";
-        scored.sort((a, b) => (byScore && a.exact !== b.exact ? (a.exact ? -1 : 1) : 0) || (byScore ? b.score - a.score : 0) || (intrinsic ? strNumCmpNoCase(a.it.name, b.it.name) : 0));
-        let gBest = 0, gExact = false; for (const x of scored) { if (x.score > gBest) gBest = x.score; gExact = gExact || x.exact; }
-        if (g.type === "lib") { if ((searching || power || filtering()) && !scored.length) continue; }
-        else if (g.type === "source") { if (!scored.length && !g.loading && !g.error && !searching) continue; }
-        else if (searching && !scored.length) continue;        // the "-- " groups stay in view, empty, without a search
-        ranked.push({ g, items: scored, best: gBest, exact: gExact });
+        const matches = ranking.rank(g.type, visibleItems(g), expanded.has(g.key));
+        if (g.type === "lib") { if ((searching || power || filtering()) && !matches.hasItems) continue; }
+        else if (g.type === "source") { if (!matches.hasItems && !g.loading && !g.error && !searching) continue; }
+        else if (searching && !matches.hasItems) continue;        // the "-- " groups stay in view, empty, without a search
+        ranked.push({ g, ...matches });
       }
+      // Append vendor matches below local search results. The footer jumps directly to them.
       // "-- " groups first, then pinned libraries, then (best match with a search) exact, then score; then the names
-      const tier = (g: Group) => (g.type === "recent" ? 4 : g.type === "placed" ? 3 : g.type === "source" ? 2 : pinned.has(g.label) ? 1 : 0);
+      const tier = (g: Group) => (g.type === "recent" ? 4 : g.type === "placed" ? 3 : g.type === "source" ? (searching && g.src?.id === "vendors" ? -1 : 2) : pinned.has(g.label) ? 1 : 0);
       ranked.sort((a, b) => tier(b.g) - tier(a.g)
         || (byScore && a.exact !== b.exact ? (a.exact ? -1 : 1) : 0) || (byScore ? b.best - a.best : 0)
         || (a.g.type === "lib" && b.g.type === "lib" ? strNumCmpNoCase(a.g.label, b.g.label) : 0));
       best = null;
-      for (const { g, items } of ranked) {
+      for (const { g, items, hasItems } of ranked) {
         const open = searching ? !expanded.has("-" + g.key) : expanded.has(g.key);
-        out.push({ key: g.key, depth: 0, group: g, label: (g.type === "lib" && pinned.has(g.label) ? PIN_MARK : "") + g.label, description: g.description, expandable: (g.items ? items.length : -1) !== 0 || g.loading || !!g.error || !g.items, expanded: open });
+        out.push({ key: g.key, depth: 0, group: g, label: (g.type === "lib" && pinned.has(g.label) ? PIN_MARK : "") + g.label, description: g.description, expandable: hasItems || g.loading || !!g.error || !g.items, expanded: open });
         // showResults: the best item (score above 1; exact over score, the first of equals in display order)
         for (const x of items) if (x.score > 1 && (!best || (x.exact && !best.exact) || (x.exact === best.exact && x.score > best.score))) best = { key: itemKey(g, x.it), score: x.score, exact: x.exact };
         if (!open) continue;
-        // a vendor search keeps its "Searching…" row above the results that have come in so far
-        if (g.loading && (!items.length || g.type === "source")) out.push({ key: g.key + "/@loading", depth: 1, group: g, label: g.type === "source" ? (query ? `Searching ${g.label.replace(/\s*\(.*$/, "")}…` : "Loading recently used…") : "Loading…", description: g.type === "source" && query ? `for "${query}"` : "", expandable: false, expanded: false });
+        // Vendor progress is already in the heading and footer. A transient row shifts all later hits.
+        if (g.loading && !items.length && g.type !== "source") out.push({ key: g.key + "/@loading", depth: 1, group: g, label: "Loading…", description: "", expandable: false, expanded: false });
         if (g.error) out.push({ key: g.key + "/@error", depth: 1, group: g, label: g.error, description: "", expandable: false, expanded: false });
         for (const { it } of items) {
           const k = itemKey(g, it), units = isSym ? it.units || 1 : 1, itemOpen = units > 1 && expanded.has(k);
@@ -510,9 +549,12 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     /** GetItemCount: the items of every top-level node (the "-- " groups too) that pass the chooser's filter */
     function itemCount(): number { let n = 0; for (const g of groups) if (g.type !== "source" && g.items) n += visibleItems(g).length; return n; }
     function setTitle(): void {
-      titleEl.textContent = baseTitle + ` (${itemCount()} items loaded)`;
+      titleEl.textContent = filters.kicad ? baseTitle + ` (${itemCount()} items loaded)` : baseTitle;
+      const hits = sourceGroups.get("vendors")?.items?.length || 0;
+      vendorJump.hidden = !(query && hits && filters.kicad);
+      vendorJump.textContent = `Vendor results (${hits})`;
       const searching = [...sourceGroups.values()].some((g) => g.loading && groups.includes(g));
-      status.textContent = tableError ? tableError : pending > 0 ? `Loading libraries… ${pending} to go` : searching ? "Searching vendor catalogues…" : "";
+      status.textContent = tableError && filters.kicad ? tableError : pending > 0 && filters.kicad ? `Loading libraries… ${pending} to go` : searching ? "Searching vendor catalogues…" : query && !rows.some((r) => r.item) && !rows.some((r) => r.group.error || (r.expandable && !r.expanded)) ? "No matches" : "";
     }
     let refreshTimer = 0, userPicked = false;
     // SetPreselectNode: the caller's item, else the first of the history (with its unit); shown whenever the search is empty
@@ -523,7 +565,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     /** showResults' preselect step: once the library holding the item is in, open it and select the item (or its unit);
      *  true when it took the selection. */
     function applyPreselect(): boolean {
-      if (userPicked) preselectPending = false;   // the user's own pick stands
+      if (userPicked || !filters.kicad) preselectPending = false;   // the user's own pick stands
       if (!preselectPending || query) return false;
       const lib = preselectId.slice(0, preselectId.indexOf(":"));
       let g = groups.find((x) => x.type === "lib" && x.label === lib);
@@ -566,7 +608,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     }
     /** `search`: the search text changed (LIB_TREE::Regenerate( false )): the selection follows showResults. */
     function refresh(search = false): void {
-      if (closed) return;
+      if (closed || inputTimer) return;
       // libraries that load (or open) above the selection push it down: the view follows it
       const before = selKey ? rows.findIndex((r) => r.key === selKey) : -1;
       buildRows();
@@ -584,7 +626,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         if (applyPreselect()) { setTitle(); queueDraw(); return; }
         const after = before >= 0 ? rows.findIndex((r) => r.key === selKey) : -1;
         if (before >= 0 && after >= 0 && after !== before) { growRows(); tree.scrollTop += (after - before) * ROW_H; }
-        if (!selKey && !query && !preselectPending) selectSingleLibrary();
+        if (!selKey && !preselectPending && (!query || !filters.kicad)) selectSingleLibrary();
         else if (selKey && !rows.some((r) => r.key === selKey)) { selKey = ""; showSelection(); }
         // the libraries still coming in: until the user picks a row, the selection follows the best match so far (KiCad
         // searches the whole loaded table at once)
@@ -708,7 +750,12 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
           if (names.some(Boolean) && JSON.stringify(names) !== JSON.stringify(it.unitNames || [])) { it.unitNames = names; queueRefresh(); }
         }
       } catch { /* keeps what the item said */ }
-      if (n > (it.units || 1)) { it.units = n; queueRefresh(); }
+      if (n > (it.units || 1)) {
+        it.units = n;
+        // "units=N" is searchable. Registered sources do their own scoring.
+        if (it.source === "official" || it.source === "project") ranking = undefined;
+        queueRefresh();
+      }
       return n;
     }
     // PANEL_SYMBOL_CHOOSER::populateBodyStyleChoice
@@ -891,20 +938,35 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       preload(project.concat(order));
     }, (e: Error) => { if (closed) return; tableError = "KiCad libraries unavailable: " + (e.message || e); tablesIn = true; preload(project); refresh(!userPicked); });
 
-    let sourceTimer = 0, sourceToken = 0;
+    let sourceTimer = 0, inputTimer = 0, sourceRevision = 0;
+    let sourceRequest: AbortController | undefined;
+    function stopSources(): void {
+      window.clearTimeout(sourceTimer);
+      sourceRequest?.abort();
+      sourceRequest = undefined;
+    }
     function searchSources(): void {
-      const token = ++sourceToken;
+      window.clearTimeout(sourceTimer);
+      // New text cancels the request. Filter changes only replace the visible subset.
+      sourceRequest ??= new AbortController();
+      const { signal } = sourceRequest;
+      const revision = ++sourceRevision;
+      const stale = () => closed || signal.aborted || revision !== sourceRevision;
       for (const g of sourceGroups.values()) {
         if (!g.src || !groups.includes(g)) continue;
         const src = g.src; g.loading = true; g.error = "";
+        if (src.id === "vendors" && g.items?.length) {
+          const ids = selectedVendors(filters, hiddenSourcesNow() || new Set(), query);
+          g.items = g.items.filter((it) => it.origin && ids.includes(it.origin) && matchesPart(filters, { vendor: it.origin, assembly: it.listing?.assembly }));
+        }
         const toItems = (list: unknown): LibItem[] => (Array.isArray(list) ? list : []).map((r): LibItem => ({ id: String(r.id), name: String(r.name), description: r.description, keywords: r.keywords, library: r.library || src.label, source: src.id, origin: typeof r.origin === "string" && r.origin ? r.origin : undefined, listing: r.listing && typeof r.listing === "object" ? r.listing : undefined }));
         // a source may hand over its results as they come in (each vendor as it answers)
-        const partial = (list: unknown) => { if (closed || token !== sourceToken) return; g.items = toItems(list); queueRefresh(); };
-        Promise.resolve().then(() => src.search(query, kind, partial)).then((list) => {
-          if (closed || token !== sourceToken) return;
+        const partial = (list: unknown) => { if (stale()) return; g.items = toItems(list); queueRefresh(); };
+        Promise.resolve().then(() => src.search(query, kind, partial, filters, signal)).then((list) => {
+          if (stale()) return;
           g.items = toItems(list);
           g.loading = false; queueRefresh();
-        }, (e: Error) => { if (closed || token !== sourceToken) return; g.items = []; g.loading = false; g.error = "Search failed: " + (e.message || e); queueRefresh(); });
+        }, (e: Error) => { if (stale()) return; g.items = []; g.loading = false; g.error = "Search failed: " + (e.message || e); queueRefresh(); });
       }
     }
 
@@ -917,7 +979,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
       saveJson(openKey, groups.filter((g) => g.type === "lib" && expanded.has(g.key)).map((g) => g.label));
       const r = dlg.getBoundingClientRect();
       saveJson(sizeKey, { w: Math.round(r.width), h: Math.round(r.height), split: splitPx, details: detailsPx });
-      offSources(); offShown(); window.removeEventListener("keydown", onKey, true); window.clearTimeout(refreshTimer); window.clearTimeout(sourceTimer); window.clearTimeout(inputTimer); for (const t of retryTimers) window.clearTimeout(t); ro.disconnect();
+      stopSources(); offSources(); offShown(); window.removeEventListener("keydown", onKey, true); window.clearTimeout(refreshTimer); window.clearTimeout(inputTimer); for (const t of retryTimers) window.clearTimeout(t); ro.disconnect();
       if (preview3d) { preview3d.dispose(); preview3d = null; }
       if (own3d) { own3d = false; close3DViewer(); }
       ov.remove(); if (openDialog === handle) openDialog = null;
@@ -926,6 +988,7 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     const handle = { close: () => close(null) };
     openDialog = handle;
     function accept(): void {
+      if (inputTimer) return;
       const row = selectedRow(); if (!row || !row.item || opts.viewOnly) return;
       noteSearch();
       const it = row.item;
@@ -1001,11 +1064,13 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     const onFilterToggle = () => { saveFpFilterPrefs(fpFiltering()); refresh(); if (selKey) scrollTo(selKey); };
     if (byPinsBox) byPinsBox.addEventListener("change", onFilterToggle);
     if (byFiltersBox) byFiltersBox.addEventListener("change", onFilterToggle);
-    // LIB_TREE::onQueryText restarts m_queryDebounce (200 ms); onQueryDebounce regenerates the tree
-    let inputTimer = 0;
+    // Invalidate old requests immediately. Local search runs before the longer vendor debounce.
     function onInput(now = false): void {
       filterBox.classList.toggle("has-text", !!input.value);
       window.clearTimeout(inputTimer);
+      stopSources();
+      ++previewToken;
+      okBtn.disabled = true;
       const run = () => {
         inputTimer = 0; if (closed) return;
         const next = input.value.trim();
@@ -1014,14 +1079,13 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
         if (next) expanded.clear();
         else if (query) { const open = rows.filter((r) => r.depth === 0 && r.expanded).map((r) => r.key); for (const k of Array.from(expanded)) if (k.startsWith("-")) expanded.delete(k); for (const k of open) expanded.add(k); }
         query = next;
-        tree.scrollTop = 0; refresh(true);
-        // show the vendor search as busy from the first keystroke, not only once the debounce fires; the
-        // results of the old text go at once (they no longer match what was typed)
-        for (const g of sourceGroups.values()) if (g.src && groups.includes(g)) { g.items = []; g.error = ""; if (query) g.loading = true; }
-        window.clearTimeout(sourceTimer); sourceTimer = window.setTimeout(searchSources, 250);
-        if (query) queueRefresh();
+        preselectPending = !query && filters.kicad && !!preselectId;
+        for (const g of sourceGroups.values()) { g.items = []; g.error = ""; g.loading = query.length >= 2; }
+        tree.scrollTop = 0;
+        refresh(true);
+        if (now) searchSources(); else sourceTimer = window.setTimeout(searchSources, 170);
       };
-      if (now) run(); else inputTimer = window.setTimeout(run, 200);
+      if (now) run(); else inputTimer = window.setTimeout(run, 90);
     }
     input.addEventListener("input", () => onInput());
     $<HTMLElement>(".klib-clear").addEventListener("click", () => { input.value = ""; onInput(true); input.focus(); });
@@ -1038,9 +1102,12 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     // The dialog is modal: it sees every key first, so the editor's hotkeys stay asleep behind it.
     function onKey(ev: KeyboardEvent): void {
       if (closed) return;
+      if ((ev.target as Element | null)?.closest?.(".part-filters")) return;
       if (document.querySelector(".kd-pop")) return;     // a popup menu of the tree (config, recent searches, pin) has the keys
       const overlays = document.querySelectorAll(".kd-overlay"); if (overlays.length && overlays[overlays.length - 1] !== ov) return;   // a message box or the columns dialog over it
       const inDialog = dlg.contains(ev.target as Node), inText = ev.target === input;
+      if (inText && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.stopPropagation(); return; }
+      if (inputTimer && ["Enter", "ArrowUp", "ArrowDown", "PageUp", "PageDown"].includes(ev.key)) onInput(true);
       const page = Math.max(1, Math.floor((tree.clientHeight || 300) / ROW_H) - 1);
       const row = selectedRow();
       let handled = true;
@@ -1118,8 +1185,8 @@ export function openChooser(kind: LibKind, ctx: SourceContext, opts: ChooserOpti
     ro.observe(tree); ro.observe(mainCanvas); if (fpCanvas) ro.observe(fpCanvas);
 
     layoutFpPanes();
-    refresh(true); if (!selKey) blank(); searchSources();
     input.focus(); input.select();
+    refresh(true); if (!selKey) blank(); searchSources();
   });
 }
 

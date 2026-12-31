@@ -645,6 +645,8 @@ void KISTATUSBAR::SetNotificationCount( int aCount )
         cnt = fmt::format( "{}", aCount );
 
     m_notificationsButton->SetBadgeText( cnt );
+    m_notificationsButton->SetToolTip( aCount ? wxString::Format( _( "Notifications (%d)" ), aCount )
+                                              : _( "No notifications" ) );
 
     // force a repaint or it wont until it gets activity
     Refresh();

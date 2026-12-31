@@ -19,7 +19,8 @@
  * @file dialog_vendor_bom.h
  * Tools > Bill of Materials with Vendor Prices... and Tools > Part Libraries... of the board and the schematic
  * editor: the web editor's Vendor Parts dialog's BOM and My Libraries tabs (server/web/domains/pcb/parts/ui.ts,
- * bomview.ts) as native dialogs.  The BOM itself (lines, prices, checks, supply risk) is the shared core
+ * bomview.ts), packaged with the desktop app. Native dialogs remain available without a web view. The BOM itself
+ * (lines, prices, checks, supply risk) is the shared core
  * common/collab/vendor_bom.cpp; the vendors and the saved libraries are the server's (/api/parts, /api/libraries).
  */
 
@@ -59,6 +60,13 @@ struct VENDOR_HOST
     std::function<bool( const std::vector<std::string>& aIds, const nlohmann::json& aFields,
                         const wxString& aLabel )>
             assign;
+    /// Apply a reviewed list of { ids, fields } in a single undo step.
+    std::function<bool( const nlohmann::json& aBatch, const wxString& aLabel )> assignBatch;
+    /// Fields by part ID, or empty if any entry is invalid or repeated sheets disagree.
+    static std::map<std::string, nlohmann::json> BatchFields( const nlohmann::json& aBatch );
+    /// Back both assignment paths with one editor commit. Reviewed batches require all IDs to resolve.
+    void SetAssignments( std::function<bool( const std::map<std::string, nlohmann::json>&,
+                                              const wxString&, bool aRequireAll )> aAssign );
     /// show (select and centre on) the parts with these ids; an empty list clears
     std::function<void( const std::vector<std::string>& aIds )> show;
     /// place a saved library's part (GET /api/parts/part's answer, drawn in library aNickname) on the cursor;
@@ -66,7 +74,12 @@ struct VENDOR_HOST
     std::function<bool( const nlohmann::json& aPart, const wxString& aNickname, wxString& aError )> place;
     /// the online project the editor is in ("" when it is not shared)
     wxString projectId;
+    /// The project library InstallFootprint will write to, distinct from a saved online library.
+    wxString projectLibrary;
 };
+
+/// Open the bundled Vendor Parts dialog at the BOM or My Libraries.
+void ShowVendorParts( wxWindow* aParent, VENDOR_HOST aHost, bool aLibraries );
 
 
 /// Tools > Bill of Materials with Vendor Prices...

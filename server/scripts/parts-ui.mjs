@@ -7,11 +7,14 @@
 // fake-vendors.mjs replaying real LCSC / EasyEDA answers), plus Playwright.
 //
 //   E2E_PG_URL=… E2E_JWT_SECRET=… [SHOTS=/some/dir] node parts-ui.mjs
+//   CHOOSER_ONLY=1 runs the A-key tests with local browser fixtures and no vendor service.
+//   MATCH_ONLY=1 tests BOM matching with two chip parts in the imported copy of the demo.
 //
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import pg from 'pg';
@@ -54,12 +57,25 @@ function zip(files) {
 }
 const demo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'demos', 'pic_programmer');
 const files = Object.fromEntries(['pic_programmer.kicad_pro', 'pic_programmer.kicad_sch', 'pic_sockets.kicad_sch', 'pic_programmer.kicad_pcb'].map((f) => [f, fs.readFileSync(path.join(demo, f), 'utf8')]));
+const matchOnly = process.env.MATCH_ONLY === '1';
+if (matchOnly) {
+  const parts = { R1: ['10K', 'Resistor_SMD:R_0603_1608Metric'], C1: ['100nF', 'Capacitor_SMD:C_0402_1005Metric'] };
+  const sheet = 'pic_programmer.kicad_sch';
+  files[sheet] = files[sheet].replace(/^\t\(symbol\s.*?^\t\)/gms, symbol => {
+    const part = parts[symbol.match(/\(property "Reference" "([^"]+)"/)?.[1]];
+    if (!part) return symbol;
+    return symbol.replace(/\(property "Value" "[^"]*"/, '(property "Value" "' + part[0] + '"')
+      .replace(/\(property "Footprint" "[^"]*"/, '(property "Footprint" "' + part[1] + '"');
+  });
+}
 
 const mkUser = async (ghId, login, name) => (await db.query(
   `INSERT INTO users (github_id, login, name) VALUES ($1, $2, $3) ON CONFLICT (github_id) DO UPDATE SET login = EXCLUDED.login RETURNING id`, [ghId, login, name])).rows[0].id;
 const danaId = await mkUser(9301, 'ui-dana', 'Dana'), samId = await mkUser(9302, 'ui-sam', 'Sam');
-for (const id of [danaId, samId]) { await db.query('DELETE FROM part_libraries WHERE owner_id = $1', [id]); await db.query('DELETE FROM vendor_keys WHERE user_id = $1', [id]); }
-await db.query('DELETE FROM projects WHERE owner_id = $1', [danaId]);
+if (!matchOnly) {
+  for (const id of [danaId, samId]) { await db.query('DELETE FROM part_libraries WHERE owner_id = $1', [id]); await db.query('DELETE FROM vendor_keys WHERE user_id = $1', [id]); }
+  await db.query('DELETE FROM projects WHERE owner_id = $1', [danaId]);
+}
 const dana = mintJwt(danaId, 'ui-dana'), sam = mintJwt(samId, 'ui-sam');
 const fd = new FormData(); fd.append('name', 'PIC programmer'); fd.append('archive', new Blob([zip(files)]), 'p.zip');
 const proj = await (await fetch(`${BASE}/api/projects`, { method: 'POST', headers: { Authorization: `Bearer ${dana}` }, body: fd })).json();
@@ -86,8 +102,335 @@ const choose = (page, sel, value) => page.evaluate(([s, v]) => { const el = docu
 /** Does a canvas hold more than its background? */
 const drawn = (page, sel) => page.evaluate((s) => { const c = document.querySelector(s); if (!c) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const seen = new Set(); for (let i = 0; i < d.length; i += 16) seen.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]); return seen.size > 2; }, sel);
 
+// Cold chooser on the second client. Hold LCSC until the other two rows are on screen,
+// so their position is checked across real separate paints, independent of network timing.
+async function chooserChecks(page) {
+  const query = 'testpart';
+  const symbol = '(symbol "TESTPART" (property "Reference" "U") (property "Value" "TESTPART") (symbol "TESTPART_0_1" (rectangle (start -4 3) (end 4 -3) (stroke (width 0.25) (type default)) (fill (type background)))))';
+  const libraries = /\/api\/libs\/symbols(?:\/.*)?$/;
+  await page.route(libraries, route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/symbols')) return route.fulfill({ json: { ref: 'fixture', libraries: [{ name: 'Test', description: 'Chooser test' }] } });
+    if (path.endsWith('/Test')) return route.fulfill({ json: { symbols: [{ n: 'TESTPART', r: 'U', u: 1, d: 'Local match', k: '' }] } });
+    return route.fulfill({ json: { libId: 'Test:TESTPART', symbol, parents: [] } });
+  });
+  const offers = [
+    { vendor: 'digikey', vendor_name: 'DigiKey', vendor_id: 'T-ND', mpn: 'TESTPART-DK', assembly: '' },
+    { vendor: 'lcsc', vendor_name: 'LCSC', vendor_id: 'C1', mpn: 'TESTPART-B', assembly: 'basic' },
+    { vendor: 'lcsc', vendor_name: 'LCSC', vendor_id: 'C2', mpn: 'TESTPART-E', assembly: 'extended' },
+  ].map(p => ({ ...p, prices: [], stock: 100, manufacturer: 'Fixture', package: '0603', description: 'Fixture part' }));
+  const partUrl = '**/api/parts/part?*', searchUrl = '**/api/parts/search?*', vendorsUrl = '**/api/parts/vendors';
+  const settingsUrl = '**/api/parts/sources';
+  let hidden = [], writes = 0;
+  await page.route(settingsUrl, route => {
+    if (route.request().method() === 'PUT') {
+      hidden = route.request().postDataJSON().hidden;
+      writes++;
+    }
+    return route.fulfill({ json: { hidden } });
+  });
+  const vendors = ['lcsc', 'digikey', 'mouser', 'farnell'].map(id => ({ id, configured: true }));
+  await page.route(vendorsUrl, route => route.fulfill({ json: { vendors } }));
+  await page.route(partUrl, route => {
+    const id = new URL(route.request().url()).searchParams.get('id');
+    const part = offers.find(p => p.vendor_id === id);
+    if (!part) return route.continue();
+    return route.fulfill({ json: { ...part, fields: {}, cad: { symbol: { name: part.mpn, lib_id: 'Test:TESTPART', sexpr: symbol } } } });
+  });
+  const requests = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route(searchUrl, async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('chooser') !== '1') return route.continue();
+    const vendor = params.get('vendor'), assembly = params.get('assembly');
+    requests.push(vendor + (assembly ? '/' + assembly : ''));
+    if (vendor === 'lcsc') await gate;
+    // Deliberately include both classes so a stale/broader reply cannot sneak past the UI filter.
+    const results = offers.filter(p => (vendor === 'all' || p.vendor === vendor) && params.get('q') === query);
+    await route.fulfill({ json: { results, errors: [] } });
+  });
+  const dialog = page.locator('.klib-dialog[data-kind="symbol"]'), input = dialog.locator('.klib-filter input');
+  const row = vendor => dialog.locator(`.klib-row:has([data-origin="${vendor}"])`);
+  const filters = dialog.locator('.klib-source-filters');
+  const disclosure = filters.locator('button[aria-expanded]');
+  const visibleFilters = async expanded => await disclosure.getAttribute('aria-expanded') === String(expanded) &&
+    await filters.locator('input[type=checkbox]:visible').count() === (expanded ? 8 : 0);
+  const inline = id => filters.locator(`input[value="${id}"]`);
+  async function setShown(id, shown) {
+    if (await inline(id).isChecked() === shown) return;
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/parts/sources') && r.request().method() === 'PUT'),
+      inline(id).setChecked(shown),
+    ]);
+    check('inline filter saves ' + id + ' ' + (shown ? 'on' : 'off'), hidden.includes(id) !== shown);
+  }
+  const fits = () => filters.evaluate(el => {
+    const rect = el.getBoundingClientRect(), left = el.closest('.klib-left');
+    return left.querySelector('.klib-search').getBoundingClientRect().bottom <= rect.top + 1 &&
+      left.querySelector('.klib-head').getBoundingClientRect().top >= rect.bottom - 1 &&
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1 &&
+      [...el.querySelectorAll('label')].every(label => {
+        const box = label.getBoundingClientRect();
+        return box.width > 0 && box.left >= rect.left - 1 && box.right <= rect.right + 1;
+      });
+  });
+  const position = async locator => locator.evaluate(el => [el.dataset.i, el.getBoundingClientRect().y].join('/'));
+  try {
+    await page.keyboard.press('Escape');
+    await page.mouse.move(700, 450);
+    await page.keyboard.press('a');
+    await page.keyboard.type(query);
+    check('A followed immediately by typing keeps every character in Choose Symbol', await input.inputValue() === query && await input.evaluate(el => el === document.activeElement));
+    await row('official').waitFor();
+    await row('digikey').waitFor();
+    const local = await position(row('official')), dk = await position(row('digikey'));
+    check('all source and assembly filters are visible between search and the column headings',
+      await visibleFilters(true) && await fits());
+    for (const shown of [false, true]) await setShown('lcsc', shown);
+    release();
+    await row('lcsc').nth(1).waitFor();
+    check('toggling a pending supplier reuses the in-flight search and cached empty replies',
+      requests.sort().join() === 'digikey,farnell,lcsc,mouser', requests.join());
+    check('late LCSC hits leave the selected library item and earlier DigiKey hit in place',
+      await position(row('official')) === local && await position(row('digikey')) === dk && await row('official').evaluate(el => el.classList.contains('sel')));
+    await page.waitForFunction(() => {
+      const c = document.querySelector('.klib-pane-main canvas');
+      const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      return new Uint32Array(data.buffer).some((p, _, colors) => p !== colors[0]);
+    });
+    await shot(page, '00-chooser-arrivals');
+
+    const split = dialog.locator('.klib-split');
+    const start = await split.boundingBox(), pane = await dialog.locator('.klib-main').boundingBox();
+    for (const x of [pane.x + 300, start.x]) {
+      const r = await split.boundingBox();
+      await page.mouse.move(r.x + 2, r.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(x, r.y + 20);
+      await page.mouse.up();
+      if (x !== start.x) {
+        check('all filters fit at the minimum tree width', (await filters.boundingBox()).width <= 321 && await fits());
+        await shot(page, '00-chooser-narrow');
+      }
+    }
+
+    requests.length = 0;
+    for (const shown of [false, true]) {
+      await dialog.locator('.klib-row.lib').filter({ hasText: 'Vendors (' }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Show in Search' }).hover();
+      await page.getByRole('menuitem', { name: 'LCSC', exact: true }).click();
+      await row('lcsc').first().waitFor({ state: shown ? 'visible' : 'hidden' });
+      check('Show in Search updates the inline LCSC checkbox', await inline('lcsc').isChecked() === shown);
+    }
+    check('Show in Search updates the vendor source without fetching again', !requests.length, requests.join());
+
+    async function sources(ids, assembly) {
+      requests.length = 0;
+      // Enable replacements before hiding the last vendor or assembly class.
+      for (const id of ids) await setShown(id, true);
+      for (const id of ['kicad', 'lcsc', 'digikey', 'mouser', 'farnell']) if (!ids.includes(id)) await setShown(id, false);
+      if (ids.length === 1) check('the last selected supplier cannot be unchecked', await inline(ids[0]).isDisabled() && await inline(ids[0]).isChecked());
+      if (ids.includes('lcsc')) {
+        const before = writes;
+        await inline(assembly).check();
+        for (const id of ['basic', 'preferred', 'extended']) if (id !== assembly) await inline(id).uncheck();
+        check('assembly class changes stay local and keep at least one class', writes === before && await inline(assembly).isDisabled());
+      } else check('DigiKey alone disables the LCSC assembly filters', await inline('basic').isDisabled());
+      const wanted = offers.filter(p => ids.includes(p.vendor) && (p.vendor !== 'lcsc' || p.assembly === assembly)).map(p => p.mpn).sort();
+      await page.waitForFunction(names => {
+        const rows = document.querySelectorAll('.klib-rows .klib-row:not(.lib)');
+        return rows.length === names.length && names.every(name => [...rows].some(r => r.textContent.includes(name)));
+      }, wanted);
+      check('chooser filters existing results locally for ' + ids.join(', ') + (assembly ? ' / ' + assembly : ''),
+        !requests.length && await input.inputValue() === query, requests.join());
+      if (assembly) await shot(page, '00-chooser-' + ids.join('-') + '-' + assembly);
+    }
+    await sources(['digikey']);
+    await sources(['lcsc'], 'basic');
+    await sources(['lcsc', 'digikey'], 'extended');
+    await sources(['lcsc', 'digikey'], 'basic');
+    const before = writes, top = (await dialog.locator('.klib-head').boundingBox()).y;
+    await disclosure.click();
+    check('collapsing filters gives space back to the tree', await visibleFilters(false) &&
+      (await dialog.locator('.klib-head').boundingBox()).y < top);
+    check('collapsed summary shows the active suppliers and LCSC class',
+      await filters.locator('.klib-source-summary').innerText() === 'LCSC, DigiKey · Basic');
+    await shot(page, '00-chooser-collapsed');
+    await disclosure.press('Space');
+    check('Space reopens filters with the same choices', await visibleFilters(true) &&
+      await inline('lcsc').isChecked() && await inline('digikey').isChecked() && !await inline('mouser').isChecked() &&
+      await inline('basic').isChecked() && !await inline('extended').isChecked());
+    check('toggling the section preserves the query and matches without saving or searching again',
+      await input.inputValue() === query && await row('digikey').count() === 1 && await row('lcsc').count() === 1 &&
+      (await row('lcsc').innerText()).includes('TESTPART-B') && writes === before && !requests.length, requests.join());
+    await sources(['digikey']);
+    await input.fill('otherpart');
+    await page.waitForRequest(req => req.url().includes('/api/parts/search?') && new URL(req.url()).searchParams.get('q') === 'otherpart');
+    await row('digikey').waitFor({ state: 'hidden' });
+    check('a new chooser query searches only enabled suppliers', requests.join() === 'digikey', requests.join());
+    await input.fill('');
+    for (const id of ['kicad', 'lcsc', 'mouser', 'farnell']) await setShown(id, true);
+    await disclosure.press('Enter');
+    check('Enter collapses filters without accepting the dialog', await visibleFilters(false));
+    await dialog.locator('.klib-cancel').click();
+    const farnell = vendors.find(v => v.id === 'farnell');
+    farnell.configured = false;
+    await page.keyboard.press('a');
+    check('filters stay collapsed when reopening Choose Symbol', await visibleFilters(false));
+    await disclosure.click();
+    await filters.locator('input[value="farnell"]:disabled').waitFor();
+    check('an unconfigured supplier is disabled and unchecked', !await inline('farnell').isChecked());
+    await dialog.locator('.klib-cancel').click();
+    farnell.configured = true;
+    await page.keyboard.press('a');
+    check('filters stay expanded after reopening again', await visibleFilters(true));
+    await dialog.locator('.klib-cancel').click();
+    await page.keyboard.press('Escape');
+    await openDialog(page);
+    await page.fill('#kp-q', query);
+    await page.click('#kp-vendor');
+    const panel = page.locator('dialog.part-filters[open]');
+    const box = id => panel.locator(`input[value="${id}"]`);
+    await box('all').uncheck();
+    check('Vendor Parts requires at least one source', await panel.locator('.primary').isDisabled());
+    await box('digikey').check();
+    await box('lcsc').check();
+    await box('preferred').uncheck();
+    await box('extended').uncheck();
+    requests.length = 0;
+    await panel.locator('.primary').click();
+    await page.waitForSelector('#kp-results tr[data-id="C1"]');
+    check('Vendor Parts requests DigiKey and Basic LCSC together',
+      requests.sort().join() === 'digikey,lcsc/basic' && await page.locator('#kp-results tr.kp-row').count() === 2 &&
+      await page.locator('#kp-results tr[data-id="T-ND"]').count() === 1, requests.join());
+    await shot(page, '00-vendor-parts-filtered');
+    async function toggleVendor(id, shown, count) {
+      await page.click('#kp-vendor');
+      await box(id).setChecked(shown);
+      await panel.locator('.primary').click();
+      await page.waitForFunction(n => document.querySelectorAll('#kp-results tr.kp-row').length === n, count);
+    }
+    requests.length = 0;
+    await toggleVendor('digikey', false, 1);
+    await toggleVendor('digikey', true, 2);
+    check('Vendor Parts hides and restores cached suppliers without searching', !requests.length, requests.join());
+    await toggleVendor('extended', true, 3);
+    await toggleVendor('basic', false, 2);
+    check('widening a restricted assembly search asks LCSC once, subsequent narrowing is local',
+      requests.join() === 'lcsc' && await page.locator('#kp-results tr[data-id="C2"]').count() === 1, requests.join());
+    requests.length = 0;
+    await page.click('#kp-vendor');
+    await panel.locator('.ghost').click();
+    await panel.locator('.primary').click();
+    await page.waitForSelector('#kp-results tr[data-id="C1"]');
+    check('enabling more vendors fetches only missing suppliers',
+      requests.sort().join() === 'farnell,mouser', requests.join());
+    requests.length = 0;
+    await page.click('#kp-go');
+    await page.waitForSelector('#kp-results tr[data-id="C2"]');
+    await toggleVendor('lcsc', false, 1);
+    await toggleVendor('lcsc', true, 3);
+    check('a combined search is reused across supplier toggles', requests.join() === 'all', requests.join());
+    await page.click('.kp-x');
+  } finally {
+    release();
+    await page.unroute(libraries); await page.unroute(partUrl); await page.unroute(searchUrl); await page.unroute(vendorsUrl); await page.unroute(settingsUrl);
+  }
+}
+async function matchChecks(page) {
+  // Both searches get the same mixed reply. A cheaper Extended part, unrelated
+  // parts and insufficient stock must not displace the in-stock Basic part.
+  const resistor = { vendor: 'lcsc', vendor_name: 'LCSC', manufacturer: 'Fixture', assembly: 'basic', stock: 250, lifecycle: 'Active',
+    package: '0603', description: '10KΩ 1% chip resistor', prices: [{ qty: 1, price: 0.02, currency: 'USD' }] };
+  const offers = [
+    { ...resistor, vendor_id: 'C900001', mpn: 'R0805', package: '0805' },
+    { ...resistor, vendor_id: 'C900002', mpn: 'R1K', description: '1KΩ chip resistor' },
+    { ...resistor, vendor_id: 'C900003', mpn: 'R-SHORT', stock: 1 },
+    { ...resistor, vendor_id: 'C900004', mpn: 'R-DK', vendor: 'digikey', vendor_name: 'DigiKey' },
+    { ...resistor, vendor_id: 'C900005', mpn: 'R0603-10K-E', assembly: 'extended', prices: [{ qty: 1, price: 0.01, currency: 'USD' }] },
+    { ...resistor, vendor_id: 'C900006', mpn: 'R0603-10K-B' },
+    { ...resistor, vendor_id: 'C900007', mpn: 'C0402-100N', package: '0402', description: '100nF 16V ceramic capacitor' },
+  ];
+  const requests = [];
+  await page.route('**/api/parts/search?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(params);
+    const q = params.get('q');
+    return route.fulfill({ json: { results: ['10KΩ 0603', '100nF 0402'].includes(q) ? offers : [], errors: [] } });
+  });
+  await page.route('**/api/parts/part?*', route => {
+    const id = new URL(route.request().url()).searchParams.get('id');
+    return route.fulfill({ json: { ...offers.find(p => p.vendor_id === id), fields: {} } });
+  });
+  const symbols = () => page.evaluate(() => {
+    const K = window.KiCadCanvas, rows = [...window.CollabEditor.kdoc.items.values()].filter(i => i.kind === 'symbol' && ['C1', 'R1'].includes(i.ref));
+    return Object.fromEntries(rows.map(i => [i.ref, Object.fromEntries(K.kids(i.node, 'property').map(p => [K.str(p[1]), K.str(p[2])]))]));
+  });
+  const depth = () => page.evaluate(() => window.CollabApp.getState().undo.undo);
+  const edits = async () => (await db.query('SELECT count(*) AS n FROM ops WHERE doc_id = $1', [SCH])).rows[0].n;
+  await goDoc(page, SCH);
+  const initial = await symbols(), undo = await depth(), writes = await edits();
+  await openDialog(page, 'Bill of Materials with Vendor Prices...');
+  await page.fill('#kp-boards', '2');
+  check('BOM offers Auto Match LCSC', await page.locator('#kp-bom-match').innerText() === 'Auto Match LCSC');
+  const review = async () => { await page.click('#kp-bom-match'); await page.waitForSelector('#kp-match-apply'); };
+  await review();
+  check('BOM matching searches only LCSC for the chip values and sizes',
+    requests.every(p => p.get('vendor') === 'lcsc' && !/^220uF|^22uF/.test(p.get('q'))) &&
+    ['10KΩ 0603', '100nF 0402'].every(q => requests.some(p => p.get('q') === q)));
+  const apply = page.locator('#kp-match-apply'), picker = 'k-select[aria-label="Part for R1"]';
+  const choices = await page.locator(picker + ' option').allTextContents();
+  check('only eligible alternatives remain, with Basic first', choices.length === 2 && choices[0].includes('C900006') && choices[1].includes('C900005') &&
+    await page.locator('#kp-matches tbody input:checked').count() === 2 && await apply.innerText() === 'Apply 2 matches', choices.join(', '));
+  await page.click('#kp-match-cancel');
+  await page.waitForSelector('#kp-bom-match:enabled');
+  check('cancel leaves both symbols, undo stack and saved operations unchanged',
+    isDeepStrictEqual(await symbols(), initial) && await depth() === undo && await edits() === writes);
+  await review();
+  const all = page.getByLabel('Select all matches'), cap = page.getByLabel('Assign C1', { exact: true });
+  await cap.uncheck();
+  check('a single line can be excluded', await apply.innerText() === 'Apply 1 match' && await all.evaluate(el => el.indeterminate));
+  await all.click(); await all.uncheck();
+  check('selecting no matches disables Apply', await apply.isDisabled());
+  await all.check();
+  await choose(page, picker, '1');
+  const row = page.locator('#kp-matches tr').filter({ has: page.locator(picker) });
+  check('choosing the Extended resistor updates assembly and price', /extended/i.test(await row.innerText()) && (await row.innerText()).includes('$0.01'));
+  await shot(page, 'match-review');
+  await apply.click();
+  await page.waitForSelector('#kp-bom tr[data-id="C900005"]');
+  await page.waitForSelector('#kp-bom tr[data-id="C900007"]');
+  const saved = await symbols();
+  check('one edit assigns both reviewed choices and their manufacturer fields', await depth() === undo + 1 &&
+    saved.R1.LCSC === 'C900005' && saved.R1.MPN === 'R0603-10K-E' && saved.C1.LCSC === 'C900007' && saved.C1.MPN === 'C0402-100N' &&
+    saved.R1.Manufacturer === 'Fixture' && saved.C1.Manufacturer === 'Fixture');
+  await shot(page, 'match-applied');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#kp-bom-jlc')]);
+  const csv = fs.readFileSync(await download.path(), 'utf8').split(/\r?\n/);
+  check('the JLCPCB CSV uses the selected LCSC numbers and original footprints', csv[0] === 'Comment,Designator,Footprint,LCSC Part #' &&
+    csv.includes('10K,R1,R_0603_1608Metric,C900005') && csv.includes('100nF,C1,C_0402_1005Metric,C900007') && !csv.some(l => l.includes('C900006')));
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.CollabEditor.api.undoLast());
+  const restored = await symbols(), restoredDepth = await depth();
+  check('one undo restores both original sets of symbol fields', restoredDepth === undo && isDeepStrictEqual(restored, initial), JSON.stringify({ restoredDepth, undo, restored, initial }));
+}
+
+if (matchOnly) {
+  try { await matchChecks(A); }
+  catch (e) { await shot(A, 'match-error'); throw e; }
+} else {
+  await goDoc(B, SCH);
+  await chooserChecks(B);
+}
+if (matchOnly || process.env.CHOOSER_ONLY === '1') {
+  await browser.close(); await db.end();
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+}
+
 // ---------------------------------------------------------------- schematic: search, look, place
-await goDoc(A, SCH); await goDoc(B, SCH);
+await goDoc(A, SCH);
 const before = (await items(A)).length;
 await A.click('[data-menu="tools"] > button');
 check('the Tools menu offers vendor parts and part libraries', await A.getByText('Add Part from Vendor...', { exact: true }).isVisible() && await A.getByText('Part Libraries...', { exact: true }).isVisible());
@@ -262,7 +605,9 @@ await A.goto(`${BASE}/?parts=libraries`); await A.waitForSelector('#kp-items tr.
 check('… and the project manager with the libraries', /Motor Board/.test(await A.locator('#kp-libname').innerText()));
 
 // ---------------------------------------------------------------- the project manager page
-await A.goto(BASE + '/'); await A.waitForSelector('#homeParts'); await A.click('#homeParts'); await A.waitForSelector('#kp-items tr.kp-row'); await pick(A, 'C8734');
+await A.goto(BASE + '/'); await A.click('#homeLibrary');
+await A.getByRole('button', { name: 'New part library', exact: true }).click();
+await A.waitForSelector('#kp-items tr.kp-row'); await pick(A, 'C8734');
 check('libraries open from the project manager too, where there is nothing to place into', await A.locator('#kp-place').isDisabled());
 await shot(A, '15-libraries-from-home');
 await A.evaluate(() => { document.documentElement.dataset.theme = 'dark'; }); await A.waitForTimeout(200);

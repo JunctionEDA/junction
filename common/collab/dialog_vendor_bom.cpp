@@ -16,6 +16,7 @@
  */
 
 #include <collab/dialog_vendor_bom.h>
+#include "desktop_vendor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -227,6 +228,40 @@ private:
 };
 
 } // namespace
+
+
+void VENDOR_HOST::SetAssignments( std::function<bool( const std::map<std::string, json>&,
+                                                     const wxString&, bool )> aAssign )
+{
+    assign = [aAssign]( const std::vector<std::string>& aIds, const json& aFields, const wxString& aLabel )
+    {
+        std::map<std::string, json> fields;
+
+        for( const std::string& id : aIds )
+            fields.emplace( id, aFields );
+
+        return aAssign( fields, aLabel, false );
+    };
+
+    assignBatch = [aAssign]( const json& aBatch, const wxString& aLabel )
+    {
+        return aAssign( BatchFields( aBatch ), aLabel, true );
+    };
+}
+
+
+void ShowVendorParts( wxWindow* aParent, VENDOR_HOST aHost, bool aLibraries )
+{
+    wxString server = COLLAB_SESSION::ServerUrl();
+
+    if( ShowDesktopVendorDialog( aParent, aHost, aLibraries, server, COLLAB_AUTH::StoredToken( server ) ) )
+        return;
+
+    if( aLibraries )
+        DIALOG_VENDOR_LIBRARIES( aParent, std::move( aHost ) ).ShowModal();
+    else
+        DIALOG_VENDOR_BOM( aParent, std::move( aHost ) ).ShowModal();
+}
 
 
 // ================================================================================================ the BOM

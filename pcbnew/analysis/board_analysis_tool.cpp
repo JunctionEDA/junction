@@ -16,6 +16,7 @@
  */
 
 #include "board_analysis_tool.h"
+#include <map>
 #include "dialog_route_planner.h"
 #include "dialog_main_paths.h"
 #include "dialog_board_analysis.h"
@@ -41,6 +42,7 @@
 #include "dialog_layout_reuse.h"
 #include "dialog_layout_candidates.h"
 #include "analysis_json.h"
+#include <collab/collab_auth.h>
 #include <collab/collab_session.h>
 #include <widgets/wx_infobar.h>
 #include <wx/weakref.h>
@@ -459,37 +461,34 @@ static VENDOR_HOST boardVendorHost( PCB_EDIT_FRAME* frame, TOOL_MANAGER* aToolMg
     host.what = _( "this board" );
     host.projectName = frame->Prj().GetProjectName();
     host.projectId = collab ? collab->ProjectId() : wxString();
+    host.projectLibrary = COLLAB_VENDOR_PARTS::LibraryNickname( frame->Prj() );
     host.parts = [frame]() { return ANALYSIS::BoardBomParts( frame->GetBoard() ); };
 
-    auto byIds = [frame]( const std::vector<std::string>& aIds )
+    using FIELDS_BY_ID = std::map<std::string, nlohmann::json>;
+
+    // Match the web editor's hidden vendor fields. Resolve a reviewed batch before changing any footprint.
+    host.SetAssignments( [frame]( const FIELDS_BY_ID& aFields, const wxString& aLabel, bool aRequireAll )
     {
-        std::vector<FOOTPRINT*> out;
+        std::map<std::string, FOOTPRINT*> fps;
 
         for( FOOTPRINT* fp : frame->GetBoard()->Footprints() )
         {
-            if( std::find( aIds.begin(), aIds.end(), std::string( fp->m_Uuid.AsString().ToUTF8() ) ) != aIds.end() )
-                out.push_back( fp );
+            std::string id( fp->m_Uuid.AsString().ToUTF8() );
+
+            if( aFields.contains( id ) )
+                fps.emplace( id, fp );
         }
 
-        return out;
-    };
-
-    // bom.ts assignChanges: the vendor field, MPN and Manufacturer, hidden, as a placed vendor part carries them
-    host.assign = [frame, byIds]( const std::vector<std::string>& aIds, const nlohmann::json& aFields,
-                                  const wxString& aLabel )
-    {
-        std::vector<FOOTPRINT*> fps = byIds( aIds );
-
-        if( fps.empty() )
+        if( fps.empty() || ( aRequireAll && fps.size() != aFields.size() ) )
             return false;
 
         BOARD_COMMIT commit( frame );
 
-        for( FOOTPRINT* fp : fps )
+        for( const auto& [id, fp] : fps )
         {
             commit.Modify( fp );
 
-            for( const auto& [name, value] : aFields.items() )
+            for( const auto& [name, value] : aFields.at( id ).items() )
             {
                 if( !value.is_string() || value.get<std::string>().empty() || name == "Datasheet" )
                     continue;
@@ -513,15 +512,18 @@ static VENDOR_HOST boardVendorHost( PCB_EDIT_FRAME* frame, TOOL_MANAGER* aToolMg
 
         commit.Push( aLabel );
         return true;
-    };
+    } );
 
-    host.show = [frame, byIds]( const std::vector<std::string>& aIds )
+    host.show = [frame]( const std::vector<std::string>& aIds )
     {
         frame->GetToolManager()->RunAction( ACTIONS::selectionClear );
         EDA_ITEMS items;
 
-        for( FOOTPRINT* fp : byIds( aIds ) )
-            items.push_back( fp );
+        for( FOOTPRINT* fp : frame->GetBoard()->Footprints() )
+        {
+            if( std::find( aIds.begin(), aIds.end(), std::string( fp->m_Uuid.AsString().ToUTF8() ) ) != aIds.end() )
+                items.push_back( fp );
+        }
 
         if( !items.empty() )
         {
@@ -588,6 +590,9 @@ static VENDOR_HOST boardVendorHost( PCB_EDIT_FRAME* frame, TOOL_MANAGER* aToolMg
         commit.Push( _( "Place Vendor Part" ) );
         frame->Raise();
         frame->GetToolManager()->PostAction( PCB_ACTIONS::placeFootprint, fp );
+
+        wxString server = COLLAB_SESSION::ServerUrl();
+        COLLAB_VENDOR_PARTS::RememberRecent( server, COLLAB_AUTH::StoredToken( server ), aPart );
         return true;
     };
 
@@ -597,18 +602,16 @@ static VENDOR_HOST boardVendorHost( PCB_EDIT_FRAME* frame, TOOL_MANAGER* aToolMg
 
 int BOARD_ANALYSIS_TOOL::VendorBom( const TOOL_EVENT& aEvent )
 {
-    PCB_EDIT_FRAME*   frame = getEditFrame<PCB_EDIT_FRAME>();
-    DIALOG_VENDOR_BOM dlg( frame, boardVendorHost( frame, m_toolMgr ) );
-    dlg.ShowModal();
+    PCB_EDIT_FRAME* frame = getEditFrame<PCB_EDIT_FRAME>();
+    ShowVendorParts( frame, boardVendorHost( frame, m_toolMgr ), false );
     return 0;
 }
 
 
 int BOARD_ANALYSIS_TOOL::VendorLibraries( const TOOL_EVENT& aEvent )
 {
-    PCB_EDIT_FRAME*         frame = getEditFrame<PCB_EDIT_FRAME>();
-    DIALOG_VENDOR_LIBRARIES dlg( frame, boardVendorHost( frame, m_toolMgr ) );
-    dlg.ShowModal();
+    PCB_EDIT_FRAME* frame = getEditFrame<PCB_EDIT_FRAME>();
+    ShowVendorParts( frame, boardVendorHost( frame, m_toolMgr ), true );
     return 0;
 }
 

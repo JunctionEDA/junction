@@ -3,6 +3,8 @@
 import { bestOffer, priceOffer, summarize, supplyRisk, quoteItems, type Offer } from "./supply";
 import { BUILTIN_TEMPLATES, cleanTemplate, fill, ipnOf, plmLines, renderTemplate, templatesOf, templateJson } from "./bom-templates";
 import type { BomLine } from "./bom";
+import { matchTarget, rankMatches } from "./bom-match";
+import { defaultPartFilters, matchesPart, selectedVendors } from "../library/part-filters";
 
 declare const require: (m: string) => unknown;
 declare const process: { exit(code: number): void };
@@ -14,6 +16,37 @@ function test(name: string, fn: () => void): void { try { fn(); passed++; consol
 const offer = (vendor: string, stock: number | null, prices: [number, number][], o: Partial<Offer> = {}): Offer => ({
   vendor, vendor_name: vendor.toUpperCase(), vendor_id: `${vendor}-1`, mpn: "X1", manufacturer: "Maker", description: "", package: "", category: "", datasheet: "", image: "", url: "", stock,
   prices: prices.map(([qty, price]) => ({ qty, price, currency: o.prices && o.prices[0] ? o.prices[0].currency : "USD" })), attributes: {}, assembly: "", lifecycle: "", ...o, ...(o.prices ? {} : {}) } as Offer);
+
+test("part search can combine suppliers without changing the saved hidden list or the next dialog", () => {
+  const f = defaultPartFilters(), hidden = new Set(["mouser"]);
+  f.kicad = false;
+  f.vendors = ["lcsc", "digikey"];
+  assert.deepEqual(selectedVendors(f, hidden, "STM32"), ["lcsc", "digikey"]);
+  assert.deepEqual(selectedVendors(f, hidden, " c25804 "), ["lcsc"]);
+  hidden.add("lcsc");
+  assert.deepEqual(selectedVendors(f, hidden, "C25804"), []);
+  assert.deepEqual(selectedVendors(f, hidden, "STM32"), ["digikey"]);
+  f.vendors = [];
+  assert.deepEqual(selectedVendors(f, hidden), []);
+  assert.deepEqual([...hidden], ["mouser", "lcsc"]);
+  assert.equal(defaultPartFilters().kicad, true);
+  assert.deepEqual(selectedVendors(defaultPartFilters(), hidden), ["digikey", "farnell"]);
+});
+
+test("LCSC assembly filters distinguish Basic, Preferred, Extended and unknown without filtering DigiKey", () => {
+  const f = defaultPartFilters();
+  f.vendors = ["lcsc", "digikey"];
+  const matches = (assembly?: string) => matchesPart(f, { vendor: "lcsc", assembly });
+  assert.equal(matches(), true);
+  for (const selected of [["basic"], ["extended"], ["preferred"], ["basic", "extended"]]) {
+    f.assembly = selected;
+    assert.deepEqual(["basic", "preferred", "extended"].filter(matches), selected);
+    assert.equal(matches(), false);
+    assert.equal(matches(""), false);
+    assert.equal(matchesPart(f, { vendor: "digikey" }), true);
+    assert.equal(matchesPart(f, { vendor: "mouser" }), false);
+  }
+});
 
 test("an offer is priced at the break for the quantity, buying at least the first break", () => {
   const o = offer("mouser", 1000, [[1, 0.1], [100, 0.05], [1000, 0.02]]);
@@ -67,6 +100,54 @@ test("quote items: the line's MPN and the vendor part it names", () => {
 });
 
 const line = (refs: string[], o: Partial<BomLine> = {}): BomLine => ({ key: refs[0], refs, ids: [], value: "10k", footprint: "Resistor_SMD:R_0402_1005Metric", vendor: "lcsc", vendorId: "C25744", mpn: "RC0402FR-0710KL", manufacturer: "YAGEO", part: null, err: "", loading: false, elsewhere: [], fields: { "Part Number": "100-0001", Tolerance: "1%" }, ...o });
+
+const unassigned = { ids: ["1"], vendor: null, vendorId: "", mpn: "", manufacturer: "" };
+test("LCSC matching requires the component value and case, enough stock and an active listing", () => {
+  const target = matchTarget(line(["C2"], { ...unassigned, value: "100 nF", footprint: "Capacitor_SMD:C_0603_1608Metric_Pad1.08x0.95mm_HandSolder" }))!;
+  assert.equal(target.query, "100nF 0603");
+  const cap = offer("lcsc", 4, [[1, 0.02]], { vendor_id: "C1", description: "0.1µF 50V X7R", package: "0603(1608 Metric)", assembly: "extended" });
+  const basic = { ...cap, assembly: "basic", vendor_id: "C2", description: "", attributes: { Capacitance: "100nF" } };
+  const wrong = [{ description: "1100nF" }, { description: "100pF" }, { category: "Diodes" }, { package: "0402" },
+    { package: "0603 Metric" }, { stock: 3 }, { stock: null }, { vendor: "digikey" }, { lifecycle: "Obsolete" }];
+  assert.deepEqual(rankMatches(target, [cap, basic, ...wrong.map(o => ({ ...cap, ...o }))], 4).map(p => p.vendor_id), ["C2", "C1"]);
+});
+test("RKM, scaled units, manufacturer codes and ambiguous lines", () => {
+  const hit = offer("lcsc", 10, [], { vendor_id: "C5", package: "0402", description: "4.7kΩ" });
+  const t = matchTarget(line(["R1"], { ...unassigned, value: "4k7" }))!;
+  assert.equal(t.query, "4.7kΩ 0402");
+  assert.equal(rankMatches(t, [hit, { ...hit, description: "47kΩ" }, { ...hit, category: "Inductors" }], 1).length, 1);
+  assert.equal(rankMatches(t, [hit], 1, "Other").length, 0);
+  assert.equal(matchTarget(line(["L3"], { ...unassigned, value: "2u2", footprint: "L_0805_2012Metric" }))!.query, "2.2uH 0805");
+  assert.equal(matchTarget(line(["C2"], { ...unassigned, value: "220uF", footprint: "CP_Axial_L18.0mm_D6.5mm_P25.00mm" })), null);
+  const ic = matchTarget(line(["U1"], { ...unassigned, value: "LM358", mpn: "LM358DR", footprint: "SOIC-8_3.9x4.9mm_P1.27mm" }))!;
+  const chip = { ...hit, package: "SOIC-8", mpn: "LM358DR" };
+  assert.deepEqual(rankMatches(ic, [chip, { ...chip, mpn: "LM358" }, { ...chip, package: "SOIC-16" }], 1), [chip]);
+  for (const o of [{ vendor: "digikey" }, { ids: [] }, { footprint: "" }, { footprint: "R_Array_0402" }, { value: "10K 1%" }, { value: "DNP" }])
+    assert.equal(matchTarget(line(["R1"], { ...unassigned, ...o })), null);
+});
+
+test("Auto Match LCSC uses the symbol or part name and checks the value and package together", () => {
+  const soic = { ...unassigned, footprint: "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm" };
+  const ic = offer("lcsc", 32, [], { vendor_id: "C12", mpn: "LM358DR", package: "SOIC-8" });
+  for (const identity of [
+    { name: "Amplifier:LM358DR", value: "Op amp" },
+    { fields: { "Part Name": "LM358DR" }, value: "" },
+    { name: "LM358", value: "LM358DR" },
+    { value: "LM358DR" },
+  ]) {
+    const t = matchTarget(line(["U1"], { ...soic, ...identity }))!;
+    assert.equal(t.query, "LM358DR");
+    assert.deepEqual(rankMatches(t, [ic, { ...ic, package: "TSSOP-8" }, { ...ic, mpn: "LM358D" }], 1), [ic]);
+  }
+  const r = { ...unassigned, value: "10K", name: "RC0402FR-0710KL" };
+  const resistor = offer("lcsc", 20, [], { vendor_id: "C25744", mpn: r.name, package: "0402", description: "10kΩ" });
+  const t = matchTarget(line(["R1"], r))!;
+  assert.deepEqual(rankMatches(t, [resistor, { ...resistor, mpn: "OTHER" }, { ...resistor, description: "1kΩ" }], 1), [resistor]);
+  assert.equal(matchTarget(line(["R1"], { ...unassigned, value: "", name: "4K7" }))?.query, "4.7KΩ 0402");
+  assert.equal(matchTarget(line(["R1"], { ...r, name: "20k" })), null);
+  assert.equal(matchTarget(line(["U1"], { ...soic, name: "LM358DR", value: "NE555" })), null);
+  assert.equal(matchTarget(line(["U1"], { ...soic, name: "LM358DR", value: "DNP" })), null);
+});
 
 test("templates: tokens, fields, quoting, one row per reference, SAP numbering", () => {
   const ls = [line(["R1", "R2"]), line(["U1"], { value: "RP2040", mpn: "RP2040", manufacturer: "Raspberry Pi", vendor: null, vendorId: "", fields: { IPN: "200-7" }, footprint: "Package_DFN_QFN:QFN-56" })];

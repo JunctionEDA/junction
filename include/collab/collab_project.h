@@ -93,6 +93,7 @@ KICOMMON_API wxString ParseLinkToken( const wxString& aInput );
  * needed).  Entry paths are sanitized; collab-manifest.json is kept beside the
  * files.  On success the local link file is written so editors auto-rejoin.
  *
+ * @param aProjectFile selects a .kicad_pro by its path from the archive root.
  * @param aProFile is set to the extracted .kicad_pro path (empty if the project
  *                 has none).
  * @param aError is set to a translated message on failure.
@@ -100,7 +101,8 @@ KICOMMON_API wxString ParseLinkToken( const wxString& aInput );
 KICOMMON_API bool DownloadAndExtract( const wxString& aServer, const wxString& aToken,
                                       const wxString& aProjectId, const wxString& aProjectName,
                                       const wxString& aTargetDir, wxString& aProFile,
-                                      wxString& aError );
+                                      wxString& aError,
+                                      const wxString& aProjectFile = wxEmptyString );
 
 /**
  * Create the project-local footprint library folders the project's fp-lib-table names
@@ -121,6 +123,31 @@ KICOMMON_API std::map<wxString, wxString> EnsureLibraryFolders( const wxString& 
  */
 KICOMMON_API void WriteLocalLink( const wxString& aProjectPath, const wxString& aProjectName,
                                   const wxString& aServer, const wxString& aProjectId );
+
+/// Project files from a listing row or a full document list, in archive-relative POSIX form.
+KICOMMON_API std::vector<wxString> ProjectFiles( const nlohmann::json& aProject );
+
+/// Path shown after the online name. Collapse only an unambiguous final folder/name pair.
+KICOMMON_API wxString BoardLabel( const wxString& aFile, const std::vector<wxString>& aFiles );
+
+/// Find the selected file in a downloaded tree, including old copies with just one linked file.
+KICOMMON_API wxString BoardCopy( const wxString& aRecorded, const wxString& aProjectFile,
+                                const std::vector<wxString>& aFiles );
+
+/// Link a verified local copy without replacing files or re-seeding a previous merge base.
+KICOMMON_API bool LinkBoard( const wxString& aProFile, const wxString& aServer,
+                             const wxString& aProjectId, const wxString& aProjectFile,
+                             const std::vector<wxString>& aFiles );
+
+/// POSIX directory of the current board in its online project. Empty for the project root.
+KICOMMON_API wxString RemoteDirectory( const wxString& aProjectPath, const wxString& aProjectName );
+
+/// Translate a path between the local project directory and the online archive. An empty
+/// result means an invalid relative path or a file belonging to another board.
+KICOMMON_API wxString RemotePath( const wxString& aProjectPath, const wxString& aProjectName,
+                                 const wxString& aLocalRelPath );
+KICOMMON_API wxString LocalPath( const wxString& aProjectPath, const wxString& aProjectName,
+                                const wxString& aRemoteRelPath );
 
 /**
  * Keep what an editor needs of the server's description of a project (its id, its owner

@@ -1161,27 +1161,23 @@ void PANEL_SYMBOL_CHOOSER::buildVendorSection()
 
         if( !token.IsEmpty() )
         {
+            auto changed = [this, alive]()
+            {
+                if( alive->load() )
+                    applyShownSources();
+            };
+
+            m_vendorFilters = new VENDOR_SEARCH_FILTERS( m_tree, server, token, changed );
+            m_tree->GetFiltersSizer()->Add( m_vendorFilters, 0, wxEXPAND | wxBOTTOM, FromDIP( 5 ) );
+
             m_adapter->SetLibraryMenu(
-                    []( wxMenu& aMenu )
+                    COLLAB_VENDOR_PARTS::AppendShowInSearch,
+                    [this, changed, server, token]( int aId )
                     {
-                        COLLAB_VENDOR_PARTS::AppendShowInSearch( aMenu );
-                    },
-                    [this, alive, server, token]( int aId )
-                    {
-                        COLLAB_VENDOR_PARTS::PickShowInSearch( aId, this, server, token,
-                                                               [this, alive]()
-                                                               {
-                                                                   if( alive->load() )
-                                                                       applyShownSources();
-                                                               } );
+                        COLLAB_VENDOR_PARTS::PickShowInSearch( aId, this, server, token, changed );
                     } );
 
-            COLLAB_VENDOR_PARTS::FetchHiddenSources( server, token,
-                                                     [this, alive]()
-                                                     {
-                                                         if( alive->load() )
-                                                             applyShownSources();
-                                                     } );
+            COLLAB_VENDOR_PARTS::FetchHiddenSources( server, token, changed );
         }
 
         if( !m_showPower && COLLAB_VENDOR_PARTS::HiddenSources().contains( "kicad" ) )
@@ -1200,7 +1196,6 @@ void PANEL_SYMBOL_CHOOSER::buildVendorSection()
         m_vendorGroup->m_ListedWithoutSearch = true;
 
     // The search box may already hold the last search (else the timer lists the recent parts)
-    m_vendorQuery = wxS( "\x01" );
     m_vendorTimer->StartOnce( 400 );
 }
 
@@ -1216,20 +1211,14 @@ void PANEL_SYMBOL_CHOOSER::applyShownSources()
     if( m_vendorGroup )
         m_vendorGroup->m_Name = COLLAB_VENDOR_PARTS::VendorsGroupName();
 
-    // The vendors are asked again for what is typed (or the recent parts listed again)
-    if( m_vendorTimer )
-    {
-        ++m_vendorGeneration;
-        m_vendorQuery = wxS( "\x01" );
-        clearVendorSelection();
-        m_vendorResults = nlohmann::json::array();
-        setVendorGroup( wxEmptyString );
-        m_vendorTimer->StartOnce( 10 );
-    }
+    m_vendorFilters->Sync();
+
+    // Reuse this query's answers, including any requests still in flight. Leave the
+    // debounce timer alone if the user is still typing.
+    if( m_vendorQuery && m_vendorQuery->length() != 1 )
+        searchVendors();
     else
-    {
         m_tree->Regenerate( true );
-    }
 }
 
 
@@ -1244,23 +1233,22 @@ void PANEL_SYMBOL_CHOOSER::onSearchText( wxCommandEvent& aEvent )
     wxString query = m_tree->GetSearchString();
     query.Trim().Trim( false );
 
-    if( query != m_vendorTypedQuery )
+    if( query == m_vendorTypedQuery )
+        return;
+
+    m_vendorTypedQuery = query;
+    m_vendorQuery.reset();
+
+    if( m_vendorFilters )
+        m_vendorFilters->ClearSearch();
+
+    // Drop stale rows once. The tree is already filtering its libraries on each
+    // keystroke, so don't rebuild it again just to change a busy message.
+    if( !m_vendorRows.rows.empty() || !m_vendorGroup->m_Desc.empty() )
     {
-        m_vendorTypedQuery = query;
-
-        // The parts found for the old text go at once (they no longer match what was typed), and
-        // the group shows it is searching from the first keystroke, as the web chooser does
-        if( !m_vendorResults.empty() || query.length() >= 2 )
-        {
-            ++m_vendorGeneration;
-            m_vendorQuery = wxS( "\x01" ); // so the timer searches again, even for the same text
-            clearVendorSelection();
-            m_vendorResults = nlohmann::json::array();
-
-            bool signedIn = !COLLAB_AUTH::StoredToken( COLLAB_SESSION::ServerUrl() ).IsEmpty();
-            m_vendorSearchingFor = query.length() >= 2 && signedIn ? query : wxString();
-            setVendorGroup( wxEmptyString, !m_vendorSearchingFor.IsEmpty() );
-        }
+        clearVendorSelection();
+        m_vendorResults = nlohmann::json::array();
+        setVendorGroup( wxEmptyString );
     }
 
     m_vendorTimer->StartOnce( 500 );
@@ -1275,9 +1263,7 @@ void PANEL_SYMBOL_CHOOSER::setVendorGroup( const wxString& aDesc, bool aSearchin
     // Rebuilding the group frees its rows: keep the selection by its LIB_ID
     LIB_ID selected = m_tree->GetSelectedLibId();
 
-    wxString query = aSearching ? m_vendorSearchingFor : m_vendorQuery;
-
-    COLLAB_VENDOR_PARTS::BuildTreeRows( m_vendorResults, query, m_vendorRows, aSearching );
+    COLLAB_VENDOR_PARTS::BuildTreeRows( m_vendorResults, m_vendorTypedQuery, m_vendorRows, aSearching );
     m_adapter->SetSourceGroupItems( *m_vendorGroup, aDesc, m_vendorRows.rows, m_vendorRows.origins,
                                     aSearching );
 
@@ -1299,74 +1285,33 @@ void PANEL_SYMBOL_CHOOSER::onVendorTimer( wxTimerEvent& aEvent )
 
     m_vendorQuery = query;
     m_vendorTypedQuery = query;
-    m_vendorSearchingFor.clear();
-    ++m_vendorGeneration;
+    clearVendorSelection();
+    m_vendorResults = nlohmann::json::array();
 
-    if( query.length() < 2 )
+    if( !m_vendorFilters || query.length() == 1 )
     {
-        clearVendorSelection();
-        m_vendorResults = nlohmann::json::array();
-        setVendorGroup( wxEmptyString );
-
-        if( query.IsEmpty() )
-            showRecentVendorParts();
+        if( !m_vendorFilters && query.length() >= 2 )
+            setVendorGroup( _( "Sign in to Junction to search LCSC, Mouser, DigiKey and Farnell" ) );
+        else if( !m_vendorRows.rows.empty() || !m_vendorGroup->m_Desc.empty() )
+            setVendorGroup( wxEmptyString );
 
         return;
     }
 
-    wxString server = COLLAB_SESSION::ServerUrl();
-    wxString token = COLLAB_AUTH::StoredToken( server );
+    if( !query.IsEmpty() )
+        setVendorGroup( wxEmptyString, true );
 
-    if( token.IsEmpty() )
-    {
-        clearVendorSelection();
-        m_vendorResults = nlohmann::json::array();
-        setVendorGroup( _( "Sign in to Junction to search LCSC, Mouser, DigiKey and Farnell" ) );
-        return;
-    }
-
-    // Each vendor's parts show as soon as it answers (only parts with a symbol and footprint)
-    m_vendorSearchingFor = query;
-    setVendorGroup( wxEmptyString, true );
-
-    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
-    unsigned                           generation = m_vendorGeneration;
-
-    COLLAB_VENDOR_PARTS::SearchAllVendors( server, token, query,
-            [this, alive, generation]( const nlohmann::json& aSoFar, bool aDone )
-            {
-                if( !alive->load() || generation != m_vendorGeneration )
-                    return;
-
-                if( aDone )
-                    m_vendorSearchingFor.clear();
-
-                showVendorResults( aSoFar, aDone );
-            } );
+    searchVendors();
 }
 
 
-void PANEL_SYMBOL_CHOOSER::showRecentVendorParts()
+void PANEL_SYMBOL_CHOOSER::searchVendors()
 {
-    // The vendor parts this person placed lately, on the web or here (as the web chooser lists them)
-    wxString server = COLLAB_SESSION::ServerUrl();
-    wxString token = COLLAB_AUTH::StoredToken( server );
-
-    if( token.IsEmpty() || !m_vendorGroup )
-        return;
-
-    std::shared_ptr<std::atomic<bool>> alive = m_vendorAlive;
-    unsigned                           generation = m_vendorGeneration;
-
-    COLLAB_VENDOR_PARTS::FetchRecent( server, token,
-            [this, alive, generation]( const std::optional<nlohmann::json>& aAnswer )
+    m_vendorFilters->Search( *m_vendorQuery,
+            [this, alive = m_vendorAlive]( const nlohmann::json& aAnswer, bool aDone )
             {
-                if( !alive->load() || generation != m_vendorGeneration || !aAnswer )
-                    return;
-
-                m_vendorResults = COLLAB_VENDOR_PARTS::Results( *aAnswer );
-                m_vendorRow = -1;
-                setVendorGroup( COLLAB_VENDOR_PARTS::RecentSummary( *aAnswer ) );
+                if( alive->load() )
+                    showVendorResults( aAnswer, aDone );
             } );
 }
 
@@ -1391,8 +1336,10 @@ void PANEL_SYMBOL_CHOOSER::showVendorResults( const nlohmann::json& aAnswer, boo
         clearVendorSelection();
     }
 
-    if( aDone )
-        setVendorGroup( COLLAB_VENDOR_PARTS::ResultsSummary( aAnswer, m_vendorQuery ) );
+    if( m_vendorTypedQuery.IsEmpty() )
+        setVendorGroup( COLLAB_VENDOR_PARTS::RecentSummary( aAnswer ) );
+    else if( aDone )
+        setVendorGroup( COLLAB_VENDOR_PARTS::ResultsSummary( aAnswer, m_vendorTypedQuery ) );
     else
         setVendorGroup( wxEmptyString, true );
 }

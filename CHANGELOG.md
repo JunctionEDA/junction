@@ -10,6 +10,13 @@ Junction updates itself from this version on. 2.4.4 and older only say that a
 new version is out, so install this one by hand once more.
 
 ### Desktop
+- Open a board straight from Online Projects. When a project contains several
+  boards, each has its own row, with its folder path. Sync follows that board.
+- On systems with a supported web view, Vendor Parts puts Search, My Libraries
+  and the BOM in one window. Select a part to see its photo, symbol and
+  footprint where available. Windows builds without WebView2 support and
+  systems without a compatible web view keep the native dialogs.
+- The notification popup fits the messages in it. A long list scrolls.
 - Automatic updates: when a newer release is out, Junction downloads it while
   you work and installs it when you quit. A bar in the project manager says when
   it is ready; **Restart Now** installs it straight away and opens Junction
@@ -26,6 +33,22 @@ new version is out, so install this one by hand once more.
 - Turn it off in Preferences > Packages and Updates. Copies that cannot replace
   themselves (run from the disk image, in a folder your account cannot change,
   or built by yourself) say that a release is out and link to the download.
+
+### Parts
+- **Auto Match LCSC** suggests parts from the name or value and the footprint.
+  Review the suggestions together and apply the ones you want. Parts you
+  already picked are left alone.
+- In Choose Symbol and Choose Footprint, use the checkboxes under the search
+  bar to show KiCad, LCSC, DigiKey, Mouser or Farnell. Narrow LCSC results to
+  Basic, Preferred or Extended parts. Click **Filters** to collapse the rows
+  and keep the filters active. Hiding a vendor and showing it again reuses
+  the results for the current search.
+- In the browser, start typing as soon as you press **A**. Loading vendor
+  results keeps the symbol chooser in place.
+
+### Projects
+- With CAD enabled, opening a project in the browser takes you to Home so
+  you can choose a board, part, assembly or file. Direct links still work.
 
 ## 2.4.4 (2026-12-20)
 

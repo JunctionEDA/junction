@@ -109,24 +109,30 @@ KICOMMON_API void BuildTreeRows( const nlohmann::json& aResults, const wxString&
                                  bool aSearching = false );
 
 /**
- * Search every vendor for aQuery, each on its own, as the web chooser does, so a vendor's parts
- * show as soon as it answers.  An LCSC number is looked up at LCSC only.
- *
- * @param aUpdate called on the main thread after each vendor answers, with the answers so far
- *                merged into one ({ results, errors, hidden }, results in vendor order) and
- *                whether every vendor has answered.  The caller checks the answer still matters.
+ * One chooser's live search. Keep each vendor's answer (and pending request) until the
+ * query changes so the source checkboxes can hide and restore rows immediately. An empty
+ * query uses the recent parts list, in placement order.
  */
-KICOMMON_API void SearchAllVendors( const wxString& aServerUrl, const wxString& aToken, const wxString& aQuery,
-                                    std::function<void( const nlohmann::json& aSoFar, bool aDone )> aUpdate );
+class KICOMMON_API CHOOSER_SEARCH
+{
+public:
+    /**
+     * @param aAssembly allowed LCSC classes ("basic", "preferred", "extended"). Empty
+     *                  or all three includes unclassified parts as well.
+     * @param aUpdate runs on the main thread with the visible results in arrival order,
+     *                synchronously for cached results and as new vendors answer.
+     */
+    void Search( const wxString& aServerUrl, const wxString& aToken, const wxString& aQuery,
+                 const std::set<std::string>& aAssembly,
+                 std::function<void( const nlohmann::json& aSoFar, bool aDone )> aUpdate );
 
-/**
- * The vendor parts this person placed lately (GET /api/parts/recent), newest first, in the shape of
- * a search answer.  The chooser's Vendors group shows them while the search box is empty, as the
- * web chooser and Vendor Parts dialog do.  aDone runs on the main thread, with nullopt when the
- * list could not be read (signed out, offline).
- */
-KICOMMON_API void FetchRecent( const wxString& aServerUrl, const wxString& aToken,
-                               std::function<void( const std::optional<nlohmann::json>& aAnswer )> aDone );
+    /// Discard this query and ignore its outstanding replies. The next Search starts fresh.
+    void Clear() { m_state.reset(); }
+
+private:
+    struct STATE;
+    std::shared_ptr<STATE> m_state;
+};
 
 /// A vendor part was placed: it goes to the top of the person's recent list (POST /api/parts/recent),
 /// in the background.  Nothing is said when it fails.
@@ -176,6 +182,12 @@ KICOMMON_API const std::set<std::string>& HiddenSources();
 KICOMMON_API void FetchHiddenSources( const wxString& aServerUrl, const wxString& aToken,
                                       std::function<void()> aChanged );
 
+/// Apply immediately, then sync the account preference in the background. aChanged runs
+/// on a change or rollback. At least one vendor must stay visible.
+KICOMMON_API void SetSourceShown( const std::string& aSource, bool aShown, wxWindow* aParent,
+                                   const wxString& aServerUrl, const wxString& aToken,
+                                   std::function<void()> aChanged );
+
 /// The Vendors group's name: the vendors searched, as "Vendors (LCSC, DigiKey)".
 KICOMMON_API wxString VendorsGroupName();
 
@@ -184,7 +196,7 @@ KICOMMON_API void AppendShowInSearch( wxMenu& aMenu );
 
 /**
  * The person picked aId from the menu AppendShowInSearch built: turn that source on or off on the server.
- * aChanged runs on the main thread once the server has it; a refusal (the last vendor) is shown over aParent.
+ * The same rules and notifications as SetSourceShown apply.
  */
 KICOMMON_API void PickShowInSearch( int aId, wxWindow* aParent, const wxString& aServerUrl, const wxString& aToken,
                                     std::function<void()> aChanged );

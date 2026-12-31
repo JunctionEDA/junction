@@ -447,6 +447,33 @@ mod tests {
         }
     }
 
+    // libm on macOS and Linux can differ in the last digits of a turned point or a volume.
+    // Compare only such numbers with a tolerance, including those in the embedded part studio.
+    fn same_fixture(a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::Number(x), Value::Number(y)) if x.is_f64() && y.is_f64() =>
+                (x.as_f64().unwrap() - y.as_f64().unwrap()).abs() < 1e-12,
+            (Value::Array(x), Value::Array(y)) =>
+                x.len() == y.len() && x.iter().zip(y).all(|(l, r)| same_fixture(l, r)),
+            (Value::Object(x), Value::Object(y)) =>
+                x.len() == y.len() && x.iter().all(|(k, l)| y.get(k).is_some_and(|r| {
+                    if let ("studio", Value::String(left), Value::String(right)) = (k.as_str(), l, r) {
+                        same_fixture(&serde_json::from_str(left).unwrap(), &serde_json::from_str(right).unwrap())
+                    } else { same_fixture(l, r) }
+                })),
+            _ => a == b,
+        }
+    }
+
+    #[test]
+    fn fixture_slack_is_only_for_float_roundoff() {
+        let sample = |x: f64| json!({"id": "m", "studio": json!({"x": x}).to_string()});
+        assert!(same_fixture(&sample(1.0), &sample(1.0 + f64::EPSILON)));
+        assert!(!same_fixture(&sample(1.0), &sample(1.0 + 1e-11)));
+        assert!(!same_fixture(&json!({"id": "a"}), &json!({"id": "b"})));
+        assert!(!same_fixture(&json!([1, 2]), &json!([1, 2, 3])));
+    }
+
     /// The part studios the kernel test builds (static/tests/models3d-catalog.test.js), one file per family.
     /// Written with `MODELS3D_WRITE_FIXTURES=1 cargo test fixtures_are_current` (`ONLY=key,key` for some families) and compared otherwise.
     #[test]
@@ -463,7 +490,11 @@ mod tests {
             let text = serde_json::to_string_pretty(&Value::Array(parts)).unwrap() + "\n";
             let path = root.join(format!("{}.json", f.key));
             if std::env::var("MODELS3D_WRITE_FIXTURES").is_ok_and(|v| !v.is_empty()) { std::fs::create_dir_all(&root).unwrap(); std::fs::write(&path, &text).unwrap(); }
-            else { assert!(std::fs::read_to_string(&path).unwrap_or_default() == text, "{}.json is stale: run MODELS3D_WRITE_FIXTURES=1 cargo test fixtures_are_current", f.key); }
+            else {
+                let saved = std::fs::read_to_string(&path).unwrap_or_default();
+                assert!(saved == text || serde_json::from_str(&saved).is_ok_and(|v| same_fixture(&v, &serde_json::from_str(&text).unwrap())),
+                    "{}.json is stale: run MODELS3D_WRITE_FIXTURES=1 cargo test fixtures_are_current", f.key);
+            }
         }
     }
 }

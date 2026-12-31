@@ -1097,6 +1097,8 @@ set( COMMON_SRCS
     clipboard.cpp
     collab/collab_cursor_item.cpp
     collab/collab_proposals.cpp
+    collab/desktop_vendor.cpp
+    collab/vendor_search_filters.cpp
     collab/dialog_requirements.cpp
     collab/dialog_vendor_bom.cpp
     datasheet/dialog_datasheet_part.cpp
@@ -1252,10 +1254,32 @@ list( APPEND COMMON_SRCS
     api/api_handler_libraries.cpp
 )
 
+# Ship the same Vendor Parts UI as the web editor, built by npm and committed under server/static.
+set( vendor_page ${CMAKE_SOURCE_DIR}/server/static/dist/desktop-parts.html )
+set( vendor_header ${CMAKE_CURRENT_BINARY_DIR}/desktop_vendor_page.h )
+add_custom_command(
+    OUTPUT ${vendor_header}
+    COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/collab/desktop_vendor_page.py
+            ${vendor_page} ${vendor_header}
+    DEPENDS ${vendor_page} ${CMAKE_CURRENT_SOURCE_DIR}/collab/desktop_vendor_page.py
+    COMMENT "Embedding the Vendor Parts dialog"
+    VERBATIM
+)
+
 add_library( common STATIC
     ${COMMON_SRCS}
+    ${vendor_header}
     $<TARGET_OBJECTS:netlist_reader_obj>
     )
+target_include_directories( common PRIVATE ${CMAKE_CURRENT_BINARY_DIR} )
+
+if( APPLE )
+    target_sources( common PRIVATE collab/desktop_vendor_webkit.mm )
+    set_source_files_properties( collab/desktop_vendor_webkit.mm
+        PROPERTIES LANGUAGE OBJCXX COMPILE_FLAGS "-fobjc-arc" SKIP_PRECOMPILE_HEADERS ON
+    )
+    target_link_libraries( common "-framework WebKit" )
+endif()
 
 if( KICAD_USE_PCH )
     target_precompile_headers( common

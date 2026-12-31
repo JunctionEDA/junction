@@ -23,10 +23,18 @@ import re
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 CHUNK = 1 << 20
+
+
+class LoopbackServer(ThreadingTCPServer):
+    # HTTPServer resolves the machine name on bind. The test only needs loopback,
+    # and local network prompts on macOS can cover the update screenshots.
+    allow_reuse_address = True
+    daemon_threads = True
 
 
 class OfferServer:
@@ -65,8 +73,7 @@ class OfferServer:
                 server.note(self, 200, "%d bytes" % len(body))
                 server.send(self, 200, b"{}", "application/json")
 
-        self.http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        self.http.daemon_threads = True
+        self.http = LoopbackServer(("127.0.0.1", port), Handler)
         self.port = self.http.server_address[1]
         self.url = "http://127.0.0.1:%d" % self.port
         threading.Thread(target=self.http.serve_forever, daemon=True).start()

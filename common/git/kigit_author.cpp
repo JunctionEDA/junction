@@ -75,11 +75,13 @@ void KIGIT::ReadAuthorConfig( git_repository* aRepo, GitUserConfig& aLocal, GitU
 
     readLevel( config, GIT_CONFIG_LEVEL_LOCAL, aLocal );
 
-    for( git_config_level_t level : { GIT_CONFIG_LEVEL_GLOBAL, GIT_CONFIG_LEVEL_XDG, GIT_CONFIG_LEVEL_SYSTEM,
-                                      GIT_CONFIG_LEVEL_PROGRAMDATA } )
-    {
+    for( git_config_level_t level : { GIT_CONFIG_LEVEL_GLOBAL, GIT_CONFIG_LEVEL_XDG, GIT_CONFIG_LEVEL_SYSTEM } )
         readLevel( config, level, aGlobal );
-    }
+
+#if LIBGIT2_VER_MAJOR < 2
+    // libgit2 2.0 removed the ProgramData configuration level.
+    readLevel( config, GIT_CONFIG_LEVEL_PROGRAMDATA, aGlobal );
+#endif
 }
 
 

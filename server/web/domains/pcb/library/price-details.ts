@@ -11,7 +11,7 @@ const esc = (s: unknown): string => String(s ?? "").replace(/&/g, "&amp;").repla
 const row = (name: string, cell: string): string => `<tr><td><b>${esc(name)}</b></td><td>${cell}</td></tr>`;
 
 /** What a vendor search result tells the chooser beyond its row text. */
-export interface Listing { vendor_name?: string; vendor_id?: string; prices?: unknown; stock?: unknown; url?: string; lead_weeks?: number | null; lifecycle?: string }
+export interface Listing { vendor_name?: string; vendor_id?: string; prices?: unknown; stock?: unknown; url?: string; lead_weeks?: number | null; lifecycle?: string; assembly?: string }
 
 /** The vendor row's price and stock, as rows of the details table. */
 export function listingRows(l: Listing): string {

@@ -911,17 +911,27 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_copy_is_taken_after_the_changes_before_it_and_holds_nothing_up() {
         let Some(pool) = pool(4, 24) else { return };
-        let script = tokio::spawn(pool.call(1, sleep(1500), LIMIT, call(Work::Long, Some("p/design/a/*"))));
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let checkpoint = tokio::spawn(pool.call(1, sleep(0), LIMIT, Call { after: Some("p/*".into()), ..Call::quick() }));
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let began = Instant::now();
-        pool.call(1, sleep(0), LIMIT, Call { after: Some("p/cad/plate.jpart".into()), ..Call::quick() }).await.unwrap();
-        pool.call(1, sleep(0), LIMIT, call(Work::Quick, Some("p/cad/plate.jpart"))).await.unwrap();
-        assert!(began.elapsed() < Duration::from_millis(900) && !checkpoint.is_finished(), "waited {:?}", began.elapsed());
-        checkpoint.await.unwrap().unwrap();
-        assert!(script.is_finished());
-        script.await.unwrap().unwrap();
+        // Hold the write until the unrelated work actually finishes, even on a slow runner.
+        let write = pool.give(1, 0, &call(Work::Long, Some("p/design/a/*")), &mut sleep(0)).unwrap().unwrap();
+        let checkpoint = pool.call(1, sleep(0), LIMIT, Call { after: Some("p/*".into()), ..Call::quick() });
+        tokio::pin!(checkpoint);
+        // Poll the checkpoint first so it really is in line ahead of the unrelated calls.
+        tokio::select! {
+            biased;
+            r = &mut checkpoint => panic!("copy passed an active change: {r:?}"),
+            _ = async {} => {}
+        }
+        let other = async {
+            pool.call(1, sleep(0), LIMIT, Call { after: Some("p/cad/plate.jpart".into()), ..Call::quick() }).await.unwrap();
+            pool.call(1, sleep(0), LIMIT, call(Work::Quick, Some("p/cad/plate.jpart"))).await.unwrap();
+        };
+        tokio::select! {
+            biased;
+            r = &mut checkpoint => panic!("copy passed an active change: {r:?}"),
+            r = tokio::time::timeout(LIMIT, other) => r.expect("independent work waited behind the copy"),
+        }
+        drop(write);
+        tokio::time::timeout(LIMIT, checkpoint).await.unwrap().unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

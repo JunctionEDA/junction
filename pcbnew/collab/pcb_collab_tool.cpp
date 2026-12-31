@@ -454,6 +454,8 @@ void PCB_COLLAB_TOOL::beginSession( const nlohmann::json& aProject, const wxStri
     // Find our doc before touching any existing session: a failed join must not
     // tear down a session eeschema owns.
     wxString file = boardFile();
+    PROJECT& prj = frame<PCB_EDIT_FRAME>()->Prj();
+    wxString remote = COLLAB_PROJECT::RemotePath( prj.GetProjectPath(), prj.GetProjectName(), file );
     wxString docId;
 
     if( aProject.contains( "docs" ) && aProject[ "docs" ].is_array() )
@@ -463,7 +465,7 @@ void PCB_COLLAB_TOOL::beginSession( const nlohmann::json& aProject, const wxStri
             if( doc.value( "docType", "" ) != "kicad_pcb" )
                 continue;
 
-            if( wxString::FromUTF8( doc.value( "path", "" ) ) != file )
+            if( remote.IsEmpty() || wxString::FromUTF8( doc.value( "path", "" ) ) != remote )
                 continue;
 
             wxString candidate = wxString::FromUTF8( doc.value( "docId", "" ) );
@@ -784,6 +786,8 @@ void PCB_COLLAB_TOOL::joinDoc( const wxString& aDocId, const wxString& aDocPath 
 
     m_docId = aDocId;
     m_docPath = aDocPath;
+    m_remoteDocPath = COLLAB_PROJECT::RemotePath( editFrame->Prj().GetProjectPath(),
+                                                   editFrame->Prj().GetProjectName(), aDocPath );
     m_projectId = COLLAB_SESSION::Get().ProjectId();
 
     // The sync engine must exist before the join so it sees the join-time messages.
@@ -1637,6 +1641,7 @@ void PCB_COLLAB_TOOL::leaveDoc()
 
     m_docId.clear();
     m_docPath.clear();
+    m_remoteDocPath.clear();
     m_lastSentState = nlohmann::json();
     m_presenceDirty = false;
 
@@ -1968,12 +1973,16 @@ void PCB_COLLAB_TOOL::onTimer( wxTimerEvent& aEvent )
 
         if( !file.IsEmpty() && docs.is_array() )
         {
+            PROJECT& prj = frame<PCB_EDIT_FRAME>()->Prj();
+            wxString remote = COLLAB_PROJECT::RemotePath( prj.GetProjectPath(), prj.GetProjectName(),
+                                                          file );
+
             for( const nlohmann::json& doc : docs )
             {
                 if( doc.value( "docType", "" ) != "kicad_pcb" )
                     continue;
 
-                if( wxString::FromUTF8( doc.value( "path", "" ) ) != file )
+                if( remote.IsEmpty() || wxString::FromUTF8( doc.value( "path", "" ) ) != remote )
                     continue;
 
                 wxString docId = wxString::FromUTF8( doc.value( "docId", "" ) );
@@ -2059,7 +2068,7 @@ void PCB_COLLAB_TOOL::onTimer( wxTimerEvent& aEvent )
         { "boxes", boxes },
         { "at", at },
         { "ghost", ghost },
-        { "sheetFile", file.ToStdString( wxConvUTF8 ) },
+        { "sheetFile", m_remoteDocPath.ToStdString( wxConvUTF8 ) },
     };
 
     // Re-send unchanged state as a keepalive: the server evicts peers after 30 s
@@ -2464,7 +2473,7 @@ void PCB_COLLAB_TOOL::rebuildOverlay()
         return;
 
     std::vector<REMOTE_PEER_DRAW> draws;
-    wxString                      file = boardFile();
+    const wxString&               file = m_remoteDocPath;
     std::set<KIID>                ghostedNow;
     std::vector<BOARD_ITEM*>      ratsItems;
     VECTOR2I                      ratsOffset;

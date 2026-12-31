@@ -18,7 +18,11 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <map>
 #include <tool/tool_manager.h>
+#include <collab/collab_auth.h>
+#include <collab/collab_session.h>
+#include <collab/collab_vendor_parts.h>
 #include <collab/dialog_requirements.h>
 #include <collab/dialog_vendor_bom.h>
 #include <collab/sch_vendor_parts.h>
@@ -340,6 +344,7 @@ static VENDOR_HOST schVendorHost( SCH_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr 
     host.what = sheets > 1 ? wxString::Format( _( "%d sheets" ), (int) sheets ) : _( "this sheet" );
     host.projectName = frame->Prj().GetProjectName();
     host.projectId = collab ? collab->ProjectId() : wxString();
+    host.projectLibrary = SCH_VENDOR_PARTS::LibraryNickname( frame->Prj() );
 
     host.parts = [frame]()
     {
@@ -359,6 +364,7 @@ static VENDOR_HOST schVendorHost( SCH_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr 
                 part.ref = u8( sym->GetRef( &path ) );
                 part.id = u8( sym->m_Uuid.AsString() );
                 part.value = u8( sym->GetValue( &path, INTERNAL ) );
+                part.symbol = u8( sym->GetLibId().GetLibItemName().wx_str() );
 
                 for( const SCH_FIELD& f : sym->GetFields() )
                 {
@@ -376,43 +382,35 @@ static VENDOR_HOST schVendorHost( SCH_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr 
         return out;
     };
 
-    auto byIds = [frame]( const std::vector<std::string>& aIds )
+    using FIELDS_BY_ID = std::map<std::string, nlohmann::json>;
+
+    host.SetAssignments( [frame]( const FIELDS_BY_ID& aFields, const wxString& aLabel, bool aRequireAll )
     {
-        std::vector<std::pair<SCH_SYMBOL*, SCH_SCREEN*>> out;
-        std::set<SCH_SYMBOL*>                            seen;
+        // Resolve every reviewed symbol before editing. Repeated sheets share the same symbol.
+        std::map<std::string, std::pair<SCH_SYMBOL*, SCH_SCREEN*>> syms;
 
         for( const SCH_SHEET_PATH& path : frame->Schematic().Hierarchy() )
         {
             for( SCH_ITEM* it : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
             {
-                SCH_SYMBOL* sym = static_cast<SCH_SYMBOL*>( it );
+                std::string id( it->m_Uuid.AsString().ToUTF8() );
 
-                if( std::find( aIds.begin(), aIds.end(), std::string( sym->m_Uuid.AsString().ToUTF8() ) ) != aIds.end()
-                    && seen.insert( sym ).second )
-                {
-                    out.push_back( { sym, path.LastScreen() } );
-                }
+                if( aFields.contains( id ) )
+                    syms.emplace( id, std::make_pair( static_cast<SCH_SYMBOL*>( it ), path.LastScreen() ) );
             }
         }
 
-        return out;
-    };
-
-    host.assign = [frame, byIds]( const std::vector<std::string>& aIds, const nlohmann::json& aFields,
-                                  const wxString& aLabel )
-    {
-        auto syms = byIds( aIds );
-
-        if( syms.empty() )
+        if( syms.empty() || ( aRequireAll && syms.size() != aFields.size() ) )
             return false;
 
         SCH_COMMIT commit( frame );
 
-        for( auto& [sym, screen] : syms )
+        for( const auto& [id, target] : syms )
         {
+            auto [sym, screen] = target;
             commit.Modify( sym, screen );
 
-            for( const auto& [name, value] : aFields.items() )
+            for( const auto& [name, value] : aFields.at( id ).items() )
             {
                 if( !value.is_string() || value.get<std::string>().empty() || name == "Datasheet" )
                     continue;
@@ -435,7 +433,7 @@ static VENDOR_HOST schVendorHost( SCH_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr 
 
         commit.Push( aLabel );
         return true;
-    };
+    } );
 
     host.show = [frame]( const std::vector<std::string>& aIds )
     {
@@ -491,6 +489,9 @@ static VENDOR_HOST schVendorHost( SCH_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr 
 
         frame->GetToolManager()->PostAction( SCH_ACTIONS::placeSymbol,
                                              SCH_ACTIONS::PLACE_SYMBOL_PARAMS{ symbol, true, symbol->IsMultiUnit() } );
+
+        wxString server = COLLAB_SESSION::ServerUrl();
+        COLLAB_VENDOR_PARTS::RememberRecent( server, COLLAB_AUTH::StoredToken( server ), aPart );
         return true;
     };
 
@@ -501,10 +502,7 @@ static VENDOR_HOST schVendorHost( SCH_EDIT_FRAME* frame, TOOL_MANAGER* aToolMgr 
 int SCH_INSPECTION_TOOL::VendorBom( const TOOL_EVENT& aEvent )
 {
     if( SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
-    {
-        DIALOG_VENDOR_BOM dlg( frame, schVendorHost( frame, m_toolMgr ) );
-        dlg.ShowModal();
-    }
+        ShowVendorParts( frame, schVendorHost( frame, m_toolMgr ), false );
 
     return 0;
 }
@@ -513,10 +511,7 @@ int SCH_INSPECTION_TOOL::VendorBom( const TOOL_EVENT& aEvent )
 int SCH_INSPECTION_TOOL::VendorLibraries( const TOOL_EVENT& aEvent )
 {
     if( SCH_EDIT_FRAME* frame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame ) )
-    {
-        DIALOG_VENDOR_LIBRARIES dlg( frame, schVendorHost( frame, m_toolMgr ) );
-        dlg.ShowModal();
-    }
+        ShowVendorParts( frame, schVendorHost( frame, m_toolMgr ), true );
 
     return 0;
 }
