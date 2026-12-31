@@ -264,7 +264,7 @@ if( APPLE )
         add_custom_target( junction-dev
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/packaging/macos/package_macos.py
                         ${CMAKE_BINARY_DIR} ${CMAKE_BINARY_DIR}-dev --app-only
-                DEPENDS kicad
+                DEPENDS kicad eeschema gerbview pcb_calculator pcbnew pl_editor
                 COMMENT "Making ${CMAKE_BINARY_DIR}-dev/staging/Junction.app"
                 VERBATIM )
     endif()
