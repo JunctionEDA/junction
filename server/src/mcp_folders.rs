@@ -162,6 +162,32 @@ pub(crate) fn path_key(d: &Document) -> Option<String> {
     Some(base_of(&d.path).to_string()).filter(|b| b.len() > 4)
 }
 
+/// Sheetfile properties, a footprint's (sheetfile ...) and a project's top-level
+/// sheets all give a quoted path. Resolve it from the file that names it. A bare
+/// name on one PCB must never hold a same-named sheet on another PCB in place.
+fn sheet_paths(d: &Document, docs: &[Document], text: &str) -> HashSet<String> {
+    let dir = dir_of(&d.path);
+    let project = docs.iter().filter(|p| p.doc_type == "kicad_pro").map(|p| dir_of(&p.path))
+        .filter(|p| in_folder(&d.path, p)).max_by_key(|p| p.len()).unwrap_or(dir);
+    let mut out = HashSet::new();
+    // text_now appends pending changes as JSON, where a quoted path in an
+    // S-expression ends in an escaped quote. Repeated separators collapse in join.
+    for part in text.split('"').skip(1) {
+        let file = part.trim_end_matches('\\');
+        if !file.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("kicad_sch")) {
+            continue;
+        }
+        let path = file.replace('\\', "/");
+        let (base, rel) = match path.strip_prefix("${KIPRJMOD}/") {
+            Some(rel) => (project, rel),
+            None if path.starts_with('/') => ("", path.as_str()),
+            None => (dir, path.as_str()),
+        };
+        out.insert(crate::sheets::join(base, rel).to_lowercase());
+    }
+    out
+}
+
 /// The documents that find one of `going` by its path and stay where they are: ["Main/Main.kicad_pcb uses
 /// 3d/plug.step"].
 async fn path_users(state: &AppState, docs: &[Document], going: &[&Document]) -> Vec<String> {
@@ -170,14 +196,21 @@ async fn path_users(state: &AppState, docs: &[Document], going: &[&Document]) ->
         return Vec::new();
     }
     let ids: HashSet<Uuid> = going.iter().map(|d| d.id).collect();
+    let moving_sheets = named.iter().any(|(d, _)| d.doc_type == "kicad_sch");
     let mut out = Vec::new();
     for d in docs.iter().filter(|d| !ids.contains(&d.id) && listed(d)) {
         if !matches!(d.doc_type.as_str(), "kicad_pcb" | "kicad_sch" | "kicad_pro" | "footprint" | "lib_table") {
             continue;
         }
         let Some(text) = doc_trash::text_now(state, d).await else { continue };
+        let sheets = moving_sheets.then(|| sheet_paths(d, docs, &text));
         for (g, key) in &named {
-            if text.contains(key.as_str()) {
+            let used = if g.doc_type == "kicad_sch" {
+                sheets.as_ref().is_some_and(|s| s.contains(&g.path.to_lowercase()))
+            } else {
+                text.contains(key.as_str())
+            };
+            if used {
                 out.push(format!("{} uses {}", d.path, g.path));
             }
         }
@@ -492,6 +525,37 @@ mod tests {
         for by_id in ["Case/lid.jpart", "Rig.jasm", "Main/Main.kicad_pcb", "fp-lib-table"] {
             assert_eq!(path_key(&doc(by_id)), None, "{by_id}");
         }
+    }
+
+    #[test]
+    fn moving_a_pcb_does_not_take_a_same_named_sheet_from_another_board() {
+        let other = "flight/01-flight/01_power.kicad_sch";
+        let docs = [doc("main.kicad_pro"), doc("flight/flight.kicad_pro"), doc(other)];
+        let root = doc("main.kicad_sch");
+        let board = doc("main.kicad_pcb");
+        let schematic = sheet_paths(&root, &docs, r#"(sheet (property "Sheetfile" "01-FPGA/01_power.kicad_sch"))"#);
+        let pcb = sheet_paths(&board, &docs, r#"(footprint "x" (sheetfile "01_power.kicad_sch"))"#);
+        assert!(schematic.contains("01-fpga/01_power.kicad_sch"));
+        assert!(!schematic.contains(other));
+        assert!(!pcb.contains(other));
+        let sibling = sheet_paths(&doc("control/main.kicad_sch"), &docs, r#"(property "Sheet file" "01-flight/01_power.kicad_sch")"#);
+        assert!(!sibling.contains(other));
+    }
+
+    #[test]
+    fn moving_a_sheet_still_protects_exact_and_cross_folder_references() {
+        let docs = [doc("main/main.kicad_pro"), doc("flight/flight.kicad_pro")];
+        let sheet = doc("main/sub/logic.kicad_sch");
+        let board = doc("main/main.kicad_pcb");
+        let target = "flight/sheets/power.kicad_sch";
+        let link = r#"(sheet (property "Sheetfile" "../../Flight/./sheets/power.kicad_sch"))"#;
+        let pending = json!([{"kind": "ADDED", "sexpr": link}]).to_string();
+        assert!(sheet_paths(&sheet, &docs, link).contains(target));
+        assert!(sheet_paths(&sheet, &docs, &pending).contains(target));
+        assert!(sheet_paths(&sheet, &docs, r#"(property "Sheet file" "${KIPRJMOD}/../Flight/sheets/power.kicad_sch")"#).contains(target));
+        assert!(sheet_paths(&board, &docs, r#"(sheetfile "..\\Flight\\sheets\\power.kicad_sch")"#).contains(target));
+        assert!(sheet_paths(&docs[1], &docs, r#"{"top_level_sheets":[{"filename":"sheets/power.kicad_sch"}]}"#).contains(target));
+        assert!(sheet_paths(&sheet, &docs, r#"(property "Sheetfile" "power.kicad_sch")"#).contains("main/sub/power.kicad_sch"));
     }
 
     #[test]

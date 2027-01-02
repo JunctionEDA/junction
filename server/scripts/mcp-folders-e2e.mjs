@@ -80,12 +80,13 @@ const P = made.data.project_id, F = (args, token = adaJwt) => call(token, 'folde
 
 // ------------------------------------------------------------------ an empty folder
 {
-  const none = await F({ action: 'list' });
-  check('a new project has no folders', !none.isError && none.data.folders.length === 0 && none.data.files_at_root === 3, none.text);
+  const initial = await F({ action: 'list' });
+  check('the first PCB has its own folder', !initial.isError && initial.data.files_at_root === 0 && initial.data.folders.length === 1 &&
+    initial.data.folders[0].pcb && initial.data.folders[0].path === 'mcp-folders-trial' && initial.data.folders[0].files === 3, initial.text);
   const first = await F({ action: 'create', path: 'Enclosure/Fasteners' });
   check('create makes a folder with its parents, in a project that had no document of its own', !first.isError && first.data.created === true && first.data.path === 'Enclosure/Fasteners', first.text);
   const l = await F({ action: 'list' });
-  check('list shows it and its parent, both empty', l.data.folders.map((f) => `${f.path}:${f.files}`).join() === 'Enclosure:0,Enclosure/Fasteners:0', l.text);
+  check('list shows it and its parent, both empty', l.data.folders.filter((f) => !f.pcb).map((f) => `${f.path}:${f.files}`).join() === 'Enclosure:0,Enclosure/Fasteners:0', l.text);
   const again = await F({ action: 'create', path: 'enclosure/FASTENERS' });
   check('making it again, in other letters, changes nothing and gives its real path', !again.isError && again.data.created === false && again.data.path === 'Enclosure/Fasteners', again.text);
   const got = await call(adaJwt, 'get_project', { project: P });
@@ -100,7 +101,7 @@ const home = await watch(bobJwt, shellDoc.id);
   await F({ action: 'create', path: 'Rev: A' });
   check('another person sees a new folder at once, with a name a file system takes', await until(() => home.folders().includes('Rev_ A')), home.folders());
   console.log(`      (${Date.now() - t0} ms from the call to the other screen)`);
-  for (const bad of [{ action: 'create' }, { action: 'create', path: '../up' }, { action: 'create', path: '.trash.collab' }, { action: 'nope' }, { action: 'create', path: 'mcp-folders-trial.kicad_pro' }]) {
+  for (const bad of [{ action: 'create' }, { action: 'create', path: '../up' }, { action: 'create', path: '.trash.collab' }, { action: 'nope' }, { action: 'create', path: 'mcp-folders-trial/mcp-folders-trial.kicad_pro' }]) {
     const r = await F(bad); check(`refused: ${JSON.stringify(bad)}`, r.isError && !/server could not/.test(r.text), r.text);
   }
 }
@@ -127,7 +128,7 @@ const studio = async (path) => { const r = await api(`/api/projects/${P}/docs`, 
   const before = (await paths(P)).join();
   const clash = await F({ action: 'move_documents', to: 'Enclosure/Fasteners', documents: ['Enclosure/Lid.jpart', 'Extra.jpart'] });
   check('a name clash moves nothing at all', clash.isError && /two documents would be at/.test(clash.text) && (await paths(P)).join() === before, clash.text);
-  for (const bad of [{ to: 'X' }, { to: 'X', documents: [] }, { documents: ['Extra.jpart'] }, { to: 'X', documents: ['mcp-folders-trial.kicad_pcb'] }, { to: 'X', documents: ['project.jproj'] }]) {
+  for (const bad of [{ to: 'X' }, { to: 'X', documents: [] }, { documents: ['Extra.jpart'] }, { to: 'X', documents: ['mcp-folders-trial/mcp-folders-trial.kicad_pcb'] }, { to: 'X', documents: ['project.jproj'] }]) {
     const r = await F({ action: 'move_documents', ...bad }); check(`refused: move_documents ${JSON.stringify(bad)}`, r.isError && !/server could not/.test(r.text), r.text);
   }
 }
@@ -179,9 +180,28 @@ const studio = async (path) => { const r = await api(`/api/projects/${P}/docs`, 
   }
   const l = await F({ action: 'list' });
   check('list marks it', l.data.folders.find((f) => f.path === 'Main')?.pcb === true, l.text);
+  // Two boards use the same sheet name in different folders. Only an actual
+  // link across folders should prevent the second PCB from being renamed.
+  const first = 'mcp-folders-trial';
+  const a = await api(`/api/projects/${P}/docs`, { path: `${first}/logic/power.kicad_sch` });
+  const b = await api(`/api/projects/${P}/docs`, { path: 'Main/flight/power.kicad_sch' });
+  const pending = async (kind, sexpr) => {
+    const doc = (await rows(P)).find((d) => d.path === `${first}/${first}.${kind}`);
+    await db.query(`INSERT INTO ops (doc_id, seq, author_id, client_id, client_op_id, changes)
+      SELECT $1, GREATEST(COALESCE((SELECT max(seq) FROM snapshots WHERE doc_id = $1), 0), COALESCE((SELECT max(seq) FROM ops WHERE doc_id = $1), 0)) + 1, $2, 'e2e', $3, $4`,
+    [doc.id, ada, crypto.randomUUID(), JSON.stringify([{ id: crypto.randomUUID(), kind: 'ADDED', sexpr }])]);
+  };
+  await pending('kicad_sch', '(sheet (property "Sheetfile" "logic/power.kicad_sch"))');
+  await pending('kicad_pcb', '(footprint "x" (sheetfile "power.kicad_sch"))');
   const r = await F({ action: 'move', from: 'Main', to: 'Boards/Power' });
   const now = await rows(P);
   check('renamed, it takes its three files\' names along and they stay the same documents', !r.isError && ['kicad_pro', 'kicad_sch', 'kicad_pcb'].every((t) => now.find((d) => d.id === ids[t])?.path === `Boards/Power/Power.${t}`), r.text);
+  check('the same-named sheets stay with their own PCBs', !r.isError && now.find((d) => d.id === a.data.docId)?.path === `${first}/logic/power.kicad_sch` &&
+    now.find((d) => d.id === b.data.docId)?.path === 'Boards/Power/flight/power.kicad_sch', r.text);
+  await pending('kicad_sch', '(sheet (property "Sheetfile" "../Boards/Power/flight/power.kicad_sch"))');
+  const used = await F({ action: 'move', from: 'Boards/Power', to: 'Next' });
+  check('a link from another PCB still blocks the move', used.isError && used.text.includes(`${first}/${first}.kicad_sch uses Boards/Power/flight/power.kicad_sch`) &&
+    !used.text.includes(`${first}/${first}.kicad_pcb uses`) && (await paths(P)).includes('Boards/Power/flight/power.kicad_sch'), used.text);
 }
 
 // ------------------------------------------------------------------ the trash and back
