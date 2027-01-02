@@ -1900,6 +1900,12 @@ void KICAD_MANAGER_FRAME::DownloadStandardLibraries( bool aOffer )
                                       "continues the next time Junction starts." ),
                                  _( "Standard Libraries" ), wxYES_NO | wxICON_QUESTION );
 
+#ifdef __WXGTK__
+        // The generic rich dialog sizes itself to the whole paragraph and clips
+        // it at the screen edge. Wrap the translated text in the current font.
+        ask.SetMessage( KIUI::WrapText( this, ask.GetMessage(), FromDIP( 480 ) ) );
+#endif
+
         ask.SetYesNoLabels( _( "Download" ), _( "Not Now" ) );
         ask.ShowCheckBox( _( "Do not ask again" ) );
 
