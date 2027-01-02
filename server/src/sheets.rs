@@ -1,4 +1,4 @@
-//! Removing a schematic sheet file that the hierarchy no longer uses.
+//! Reading live sheet references for hierarchy copies and unused-file removal.
 //!
 //! Drawing a sheet makes its file at once (the web editor's Draw Sheet), and deleting the sheet used to leave the
 //! file behind: the hierarchy no longer showed it, but the project still had it, so GitHub sync, downloads and the
@@ -20,46 +20,81 @@ use crate::error::{AppError, AppResult};
 use crate::persist::{self, Document};
 use crate::AppState;
 
-/// The closing parenthesis of the list that opens at `start`, quotes respected.
-fn block_end(text: &str, start: usize) -> Option<usize> {
-    let (mut depth, mut quoted, mut escaped) = (0i32, false, false);
-    for (off, ch) in text[start..].char_indices() {
-        if quoted {
+/// Read lists one level at a time. A schematic can contain a large library and
+/// embedded files. Skip them without building a tree or recursing on file input.
+fn block_end(text: &str) -> Option<usize> {
+    let (mut depth, mut quoted, mut escaped, mut comment) = (0usize, false, false, false);
+    for (i, ch) in text.bytes().enumerate() {
+        if comment {
+            comment = !matches!(ch, b'\r' | b'\n');
+        } else if quoted {
             match ch {
                 _ if escaped => escaped = false,
-                '\\' => escaped = true,
-                '"' => quoted = false,
+                b'\\' => escaped = true,
+                b'"' => quoted = false,
                 _ => {}
             }
-            continue;
-        }
-        match ch {
-            '"' => quoted = true,
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(start + off + 1);
+        } else {
+            match ch {
+                b'#' => comment = text[..i].trim_end_matches([' ', '\t']).ends_with(['\n', '\r']),
+                b'"' => quoted = true,
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
     None
 }
 
-/// A quoted string at the start of `rest` (after whitespace), unescaped, and what follows it.
+/// DSNLEXER treats # as a comment only at the beginning of a line.
+fn skip_blank(mut text: &str) -> &str {
+    loop {
+        let next = text.trim_start();
+        if !next.starts_with('#') || !text[..text.len() - next.len()].contains(['\n', '\r']) {
+            return next;
+        }
+        text = next.trim_start_matches(|c| c != '\n' && c != '\r');
+    }
+}
+
+/// The head and the contents of the next list. Only the root, its children
+/// and a sheet symbol's own children are traversed.
+fn next_list<'a>(rest: &mut &'a str) -> Result<Option<(&'a str, &'a str)>, String> {
+    let text = skip_blank(rest);
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if !text.starts_with('(') {
+        return Err("Expected a schematic list".into());
+    }
+    let end = block_end(text).ok_or("Incomplete schematic list")?;
+    let inner = skip_blank(&text[1..end - 1]);
+    let head = inner.split([' ', '\t', '\r', '\n', '(', '"']).next().unwrap_or("");
+    if head.is_empty() {
+        return Err("Missing schematic list name".into());
+    }
+    *rest = &text[end..];
+    Ok(Some((head, &inner[head.len()..])))
+}
+
+/// Only ordinary quoting is valid in the names and paths we resolve. Never
+/// drop a backslash from an unfamiliar escape and pick a different file.
 fn quoted(rest: &str) -> Option<(String, &str)> {
-    let t = rest.trim_start().strip_prefix('"')?;
+    let t = skip_blank(rest).strip_prefix('"')?;
     let mut out = String::new();
     let mut chars = t.char_indices();
     while let Some((i, c)) = chars.next() {
         match c {
-            '\\' => {
-                if let Some((_, n)) = chars.next() {
-                    out.push(n);
-                }
-            }
+            '\\' => match chars.next()?.1 {
+                ch @ ('\\' | '"') => out.push(ch),
+                _ => return None,
+            },
             '"' => return Some((out, &t[i + 1..])),
             _ => out.push(c),
         }
@@ -67,85 +102,145 @@ fn quoted(rest: &str) -> Option<(String, &str)> {
     None
 }
 
-/// The `(property "Sheetfile" "…")` (or KiCad 5's `Sheet file`) of one sheet block.
-fn sheet_file_of(block: &str) -> Option<String> {
-    let mut idx = 0usize;
-    while let Some(rel) = block[idx..].find("(property") {
-        let p = idx + rel + "(property".len();
-        if let Some((name, rest)) = quoted(&block[p..]) {
-            if name.eq_ignore_ascii_case("sheetfile") || name.eq_ignore_ascii_case("sheet file") {
-                return quoted(rest).map(|(v, _)| v.replace('\\', "/"));
+fn sheet_file_key(key: &str) -> bool {
+    key.eq_ignore_ascii_case("sheetfile") || key.eq_ignore_ascii_case("sheet file")
+}
+
+fn sheet_link(mut body: &str, change_id: Option<&str>) -> Result<(String, String), String> {
+    let (mut id, mut file) = (None, None);
+    while let Some((name, args)) = next_list(&mut body)? {
+        match name {
+            "uuid" => {
+                let arg = args.trim();
+                let uuid = if arg.starts_with('"') {
+                    let (uuid, tail) = quoted(arg).ok_or("Unreadable sheet UUID")?;
+                    if !skip_blank(tail).is_empty() {
+                        return Err("Malformed sheet UUID".into());
+                    }
+                    uuid
+                } else {
+                    arg.to_string() // KiCad 6 and 7
+                };
+                if uuid.is_empty() || uuid.contains(['(', ')', '"']) || uuid.contains(char::is_whitespace) || id.is_some() {
+                    return Err("Missing or ambiguous sheet UUID".into());
+                }
+                id = Some(uuid);
+            }
+            "property" => {
+                let (key, rest) = quoted(args).ok_or("Unreadable sheet property")?;
+                if sheet_file_key(&key) {
+                    let (value, tail) = quoted(rest).ok_or("Unreadable Sheetfile property")?;
+                    let tail = skip_blank(tail);
+                    if value.trim().is_empty() || file.is_some() || !(tail.is_empty() || tail.starts_with('(')) {
+                        return Err("Empty or ambiguous Sheetfile property".into());
+                    }
+                    file = Some(value.replace('\\', "/"));
+                }
+            }
+            _ => {}
+        }
+    }
+    // applyChange supplies the change's id when its item has none.
+    let id = id.or_else(|| change_id.map(str::to_owned)).ok_or("A sheet is missing its UUID")?;
+    let file = file.ok_or_else(|| format!("Sheet {id} is missing its Sheetfile property"))?;
+    Ok((id, file))
+}
+
+/// A saved schematic is one kicad_sch list. The clipboard format used for
+/// changes can also be bare items, optionally preceded by (lib_symbols ...).
+fn read_links(text: &str, document: bool, change_id: Option<&str>) -> Result<HashMap<String, String>, String> {
+    let mut rest = text.trim_start_matches('\u{feff}');
+    if rest.trim_start().starts_with('#') {
+        rest = rest.trim_start().trim_start_matches(|c| c != '\n' && c != '\r');
+    }
+    let mut out = HashMap::new();
+    let first = next_list(&mut rest)?.ok_or("Empty schematic data")?;
+    let mut item = match first {
+        ("kicad_sch", body) if skip_blank(rest).is_empty() => {
+            rest = body;
+            next_list(&mut rest)?
+        }
+        ("kicad_sch", _) => return Err("Unexpected data after schematic".into()),
+        _ if document => return Err("Expected a kicad_sch schematic".into()),
+        _ => Some(first),
+    };
+    while let Some((name, body)) = item {
+        if name == "sheet" {
+            let (id, file) = sheet_link(body, change_id)?;
+            if out.insert(id, file).is_some() {
+                return Err("Two sheet symbols share a UUID".into());
             }
         }
-        idx = p;
+        item = next_list(&mut rest)?;
     }
-    None
+    Ok(out)
 }
 
-/// The first `(uuid "…")` of a block.
-fn uuid_of(block: &str) -> Option<String> {
-    block.find("(uuid").and_then(|p| quoted(&block[p + 5..]).map(|(v, _)| v))
+/// All direct sheet symbols, keyed by UUID. Missing or ambiguous links must
+/// stop a transfer or deletion before it can lose a referenced file.
+pub(crate) fn checked_sheet_files(text: &str) -> Result<HashMap<String, String>, String> {
+    read_links(text, true, None)
 }
 
-/// Every `(sheet …)` of a schematic text (not `sheet_instances`, not inside `lib_symbols`): uuid → its file.
+/// Best-effort lookup for callers that also accept individual item fragments.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn sheet_files(text: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let lib = text.find("(lib_symbols").and_then(|p| block_end(text, p).map(|e| (p, e)));
-    let mut idx = 0usize;
-    while let Some(rel) = text[idx..].find("(sheet") {
-        let start = idx + rel;
-        let after = text[start + "(sheet".len()..].chars().next();
-        if !after.is_some_and(|c| c.is_whitespace() || c == ')') || lib.is_some_and(|(a, b)| start > a && start < b) {
-            idx = start + "(sheet".len();
-            continue;
-        }
-        let Some(end) = block_end(text, start) else { break };
-        let block = &text[start..end];
-        if let (Some(id), Some(file)) = (uuid_of(block), sheet_file_of(block)) {
-            out.insert(id, file);
-        }
-        idx = end;
-    }
-    out
+    read_links(text, false, None).unwrap_or_default()
 }
 
-/// The sheets of a document as they stand now: its stored file's, with every edit made since laid over it (an
-/// added or changed sheet names its file in the edit's text; a removed one is gone).
+/// The sheets of a document as they stand now: its stored file's, with every edit made since laid over it.
 pub async fn live_sheet_files(pool: &sqlx::PgPool, doc: &Document) -> AppResult<HashMap<String, String>> {
+    let invalid = |why: String| AppError::BadRequest(format!("Could not check the sheets in {}: {why}", doc.path));
     let (seq, mut sheets) = match persist::latest_snapshot(pool, doc.id).await? {
-        Some((seq, content)) => (seq, sheet_files(&String::from_utf8_lossy(&content))),
+        Some((seq, content)) => {
+            let text = std::str::from_utf8(&content).map_err(|_| invalid("Invalid UTF-8".into()))?;
+            (seq, checked_sheet_files(text).map_err(invalid)?)
+        }
         None => (0, HashMap::new()),
     };
     for op in persist::ops_since(pool, doc.id, seq).await? {
-        apply_op(&mut sheets, &op.changes);
+        checked_apply_op(&mut sheets, &op.changes).map_err(invalid)?;
     }
     Ok(sheets)
 }
 
-/// One op's changes over the sheet map.
-fn apply_op(sheets: &mut HashMap<String, String>, changes: &Value) {
-    let Some(list) = changes.as_array() else { return };
-    for c in list {
-        let Some(id) = c.get("id").and_then(Value::as_str) else { continue };
-        let kind = c.get("kind").and_then(Value::as_str).unwrap_or("");
+/// Match canvas/ops.ts: removals name the item, fragments replace it, and
+/// property-only position edits leave its Sheetfile untouched.
+pub(crate) fn checked_apply_op(sheets: &mut HashMap<String, String>, changes: &Value) -> Result<(), String> {
+    for c in changes.as_array().ok_or("Invalid schematic change list")? {
+        if c.get("docProps").is_some_and(Value::is_object) {
+            continue;
+        }
+        let id = c.get("id").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or("Missing change id")?;
+        let kind = c.get("kind").and_then(Value::as_str).unwrap_or("").to_ascii_uppercase();
         if kind == "REMOVED" {
             sheets.remove(id);
             continue;
         }
-        let text = c.get("sexpr").or_else(|| c.get("itemSexpr")).and_then(Value::as_str).unwrap_or("");
-        if text.is_empty() {
-            continue; // a property-only change does not rename a sheet's file here
-        }
-        match sheet_files(text).into_values().next() {
-            Some(file) => {
-                sheets.insert(id.to_string(), file);
+        let sheet = c.get("typeName").and_then(Value::as_str) == Some("SCH_SHEET");
+        let text = ["sexpr", "itemSexpr"].into_iter().filter_map(|key| c.get(key)?.as_str()).find(|s| !s.is_empty());
+        let Some(text) = text else {
+            if sheet || sheets.contains_key(id) {
+                let props = c.get("properties").and_then(Value::as_array);
+                if kind != "MODIFIED" || !sheets.contains_key(id) || props.is_none_or(|p| p.is_empty()) {
+                    return Err(format!("Missing sheet data for {id}"));
+                }
+                if props.into_iter().flatten().filter_map(|p| p["name"].as_str()).any(sheet_file_key) {
+                    return Err(format!("Cannot resolve the Sheetfile edit for {id} without its sheet data"));
+                }
             }
-            None if text.trim_start().starts_with("(sheet") => {}
-            None => {
-                sheets.remove(id);
-            }
+            continue;
+        };
+        let mut links = read_links(text, false, Some(id))?;
+        if let Some(file) = links.remove(id) {
+            sheets.insert(id.to_string(), file);
+        } else if sheet || !links.is_empty() {
+            return Err(format!("Sheet change does not match {id}"));
+        } else {
+            sheets.remove(id);
         }
     }
+    Ok(())
 }
 
 /// `rel` from the folder `dir`, with `.` and `..` resolved.
@@ -259,7 +354,11 @@ pub async fn remove_unused_sheet(
     }
     for other in docs.iter().filter(|d| d.doc_type == "kicad_sch" && d.id != doc.id) {
         let dir = dir_of(&other.path);
-        if live_sheet_files(&state.pool, other).await?.values().any(|f| join(dir, f) == doc.path) {
+        let sheets = match live_sheet_files(&state.pool, other).await {
+            Err(AppError::BadRequest(why)) => return kept(why),
+            result => result?,
+        };
+        if sheets.values().any(|f| join(dir, f) == doc.path) {
             return kept(format!("{} still uses it", other.path));
         }
     }
@@ -308,14 +407,69 @@ mod tests {
     }
 
     #[test]
-    fn ops_add_and_remove_sheets() {
-        let mut m = sheet_files(r#"(kicad_sch (sheet (uuid "a") (property "Sheetfile" "a.kicad_sch")))"#);
-        apply_op(&mut m, &json!([{ "id": "b", "kind": "ADDED", "sexpr": "(sheet (at 0 0) (uuid \"b\") (property \"Sheetfile\" \"untitled.kicad_sch\"))" }]));
-        assert_eq!(m.get("b").map(String::as_str), Some("untitled.kicad_sch"));
-        apply_op(&mut m, &json!([{ "id": "b", "kind": "REMOVED", "properties": [] }]));
-        assert!(!m.contains_key("b"));
-        apply_op(&mut m, &json!([{ "id": "a", "kind": "MODIFIED", "sexpr": "(sheet (uuid \"a\") (property \"Sheetfile\" \"ram.kicad_sch\"))" }]));
+    fn reads_only_sheet_symbols_and_their_own_properties() {
+        let text = r#"# leading comment
+            (kicad_sch (version 20211123)
+            # (sheet (uuid commented) (property "Sheetfile" "hidden.kicad_sch"))
+            (text "Ask about (sheet (uuid fake) (property \"Sheetfile\" \"fake.kicad_sch\"))")
+            (lib_symbols (symbol "nested" (sheet (uuid lib) (property "Sheetfile" "lib.kicad_sch"))))
+            (sheet (pin "SCL" (uuid pin)) (uuid 14c7ef21-bc31-44e1-bde0-253ad6df10b6)
+                (property "Sheet name" "P (A)") (property "Sheet file" "sub\\power (A).kicad_sch"))
+            (sheet (uuid "b") (property "Sheetfile" "sub/power (A).kicad_sch"))
+            (sheet_instances (path "/" (page "1"))))"#;
+        let m = checked_sheet_files(text).unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!(m["14c7ef21-bc31-44e1-bde0-253ad6df10b6"], "sub/power (A).kicad_sch");
+        assert_eq!(m["b"], "sub/power (A).kicad_sch");
+        assert!(checked_sheet_files("(kicad_sch)").unwrap().is_empty());
+    }
+
+    #[test]
+    fn refuses_unreadable_or_ambiguous_sheet_links() {
+        for text in [
+            "", "(kicad_pcb)", "(kicad_sch (text \"unterminated))", "(kicad_sch (sheet_instances)", "(kicad_sch) (sheet)",
+            r#"(kicad_sch (sheet (pin "SCL" (uuid pin)) (property "Sheetfile" "missing-id.kicad_sch")))"#,
+            r#"(kicad_sch (sheet (uuid a) (property "Sheetname" "power")))"#,
+            r#"(kicad_sch (sheet (uuid a) (property "Sheetfile" "")))"#,
+            r#"(kicad_sch (sheet (uuid a) (property "Sheetfile" "a" "b")))"#,
+            r#"(kicad_sch (sheet (uuid a) (property "Sheetfile" "a") (property "Sheet file" "b")))"#,
+            r#"(kicad_sch (sheet (uuid a) (property "Sheetfile" "a")) (sheet (uuid "a") (property "Sheetfile" "b")))"#,
+        ] {
+            assert!(checked_sheet_files(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn ops_add_change_and_remove_sheets() {
+        let mut m = checked_sheet_files(r#"(kicad_sch (sheet (uuid "a") (property "Sheetfile" "a.kicad_sch")))"#).unwrap();
+        checked_apply_op(&mut m, &json!([
+            {"id": "b", "kind": "ADDED", "sexpr": "(sheet (at 0 0) (uuid \"b\") (property \"Sheetfile\" \"untitled.kicad_sch\"))"},
+            {"id": "a", "kind": "MODIFIED", "sexpr": "", "itemSexpr": "(kicad_sch (sheet (uuid a) (property \"Sheetfile\" \"ram.kicad_sch\")))"},
+            {"id": "a", "kind": "MODIFIED", "typeName": "SCH_SHEET", "properties": [{"name": "Position X", "after": {"v": 1}}]},
+            {"id": "note", "kind": "ADDED", "sexpr": "(text \"Here is a (sheet)\" (uuid note))"},
+            {"id": "c", "kind": "ADDED", "sexpr": "(sheet (property \"Sheetfile\" \"new.kicad_sch\"))"}
+        ])).unwrap();
+        assert_eq!(m.len(), 3);
         assert_eq!(m["a"], "ram.kicad_sch");
+        assert_eq!(m["b"], "untitled.kicad_sch");
+        assert_eq!(m["c"], "new.kicad_sch");
+        checked_apply_op(&mut m, &json!([{"id": "b", "kind": "REMOVED", "properties": []}])).unwrap();
+        assert!(!m.contains_key("b"));
+    }
+
+    #[test]
+    fn ops_do_not_silently_lose_a_sheet_on_malformed_edits() {
+        let mut m = HashMap::from([("a".to_string(), "a.kicad_sch".to_string())]);
+        for change in [
+            json!({"id": "a", "kind": "MODIFIED", "sexpr": "(sheet (uuid a))"}),
+            json!({"id": "a", "kind": "MODIFIED", "sexpr": "(sheet (uuid a)"}),
+            json!({"id": "a", "kind": "MODIFIED", "sexpr": "(sheet (uuid other) (property \"Sheetfile\" \"other.kicad_sch\"))"}),
+            json!({"id": "a", "kind": "MODIFIED", "properties": [{"name": "Sheetfile", "after": {"v": "other.kicad_sch"}}]}),
+            json!({"id": "b", "kind": "ADDED", "typeName": "SCH_SHEET"}),
+        ] {
+            assert!(checked_apply_op(&mut m, &json!([change])).is_err());
+            assert_eq!(m["a"], "a.kicad_sch");
+        }
     }
 
     #[test]

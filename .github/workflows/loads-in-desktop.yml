@@ -114,6 +114,7 @@ jobs:
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8099/healthz > /dev/null && break; sleep 1; done
           curl -sf http://127.0.0.1:8099/healthz > /dev/null || { cat server.log; exit 1; }
           OUT="$RUNNER_TEMP/files" KICAD_CLI="$HOME/Apps/usr/bin/junction kicad-cli" node scripts/desktop-load-check.mjs
+          node --experimental-strip-types scripts/test-mcp-sheet-copy.ts
 
       - name: Keep the files and the server log when it fails
         if: failure()

@@ -119,13 +119,15 @@
     "name": "copy_to_project",
     "title": "Copy or move to another project",
     "write": true,
-    "description": "Put documents or whole folders of one project in another: as copies, or with move the documents themselves, whose links, comments and history stay. What they need comes along, so nothing in the other project reads from this one: an assembly brings its part studios and the parts those derive from, an enclosure brings its board, and a board, schematic or project file brings its whole PCB with the 3D models and libraries it finds by path. Something both projects have already, such as a standard screw, is used and not copied again. A name the other project has gets a number (\"Lid 2.jpart\"). A copy brings the whole history unless history is false. A move leaves behind what another document still uses (the other project gets a copy of that), and is refused, with the names, when a document that stays would lose what was asked for. dry_run lists everything that would go, where, and why: use it first when more than one document is meant. The other project can be a new one from create_project.",
+    "description": "Copy across projects in this chat. Use sheet for one schematic with its linked child sheets, without the PCB. Use documents for whole designs (a schematic in documents includes its entire PCB, models and libraries) or folders for complete folders. Preview with dry_run first. Sheet copies preserve relative links, never overwrite files, require review before PCB work, and return an add_sheet preview when a parent is found. Other copies bring dependencies, reuse identical supporting files and number conflicting names. A copy includes history for editors unless history is false. Only use move for whole designs, folders or other documents when expressly requested. It keeps links, comments and history and reports blocking references.",
     "input_schema": {
       "type": "object",
       "properties": {
         "project": { "type": "string", "description": "The project they are in: its id or exact name, from list_projects." },
         "to_project": { "type": "string", "description": "The project they go to: its id or exact name." },
-        "documents": { "type": "array", "items": { "type": "string" }, "maxItems": 200, "description": "The documents' exact paths, from get_project." },
+        "sheet": { "type": "string", "description": "Copy just this .kicad_sch path from get_project and its child sheets. Use alone, without documents, folders, move or force. Link it separately on the destination parent with add_sheet." },
+        "filename": { "type": "string", "description": "With sheet, a new filename for the selected root including .kicad_sch. Put its directory in folder. Child names stay unchanged." },
+        "documents": { "type": "array", "items": { "type": "string" }, "maxItems": 200, "description": "Exact paths from get_project. A schematic here brings the whole PCB. Use sheet for just a hierarchy." },
         "folders": { "type": "array", "items": { "type": "string" }, "maxItems": 50, "description": "Folders, each with everything in it." },
         "folder": { "type": "string", "description": "The folder of the other project they go into, made if it is not there; the root when omitted." },
         "move": { "type": "boolean", "description": "Take them out of this project instead of copying (default false)." },

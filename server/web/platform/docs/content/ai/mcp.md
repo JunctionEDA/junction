@@ -37,7 +37,7 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `list_projects`, `get_project`, `create_project` | Find and make projects |
 | `create_pcb` | Another blank PCB in a project, in a folder of its own: the same name again returns the same exact paths; list; remove to the trash |
 | `folders` | Make, rename, move and delete a project's folders, put documents in them, and restore what a delete took. Everyone with the project open sees it at once. A 3D model or sheet that something else finds by its path is not moved away from it unless you agree |
-| `copy_to_project` | Copy or move documents and whole folders to another project, with everything they need: an assembly brings its parts, a board its whole PCB. It can list what would go, and why, first ([Copy and move between projects](/docs/collaboration/copy-to-project)) |
+| `copy_to_project` | [Copy between projects](/docs/collaboration/copy-to-project). Use `sheet` for one schematic and its children, `documents` for a complete PCB or assembly, and `folders` for a folder tree. Preview with `dry_run`. |
 | `cad_move_board_part` | Move, turn or flip a part of the board from the 3D model it stands in: in line with a hole in the enclosure, under a light hole, or to a place on the board ([Move board parts from the model](/docs/mech/move-board-parts)) |
 | `cad_remove_documents`, `cad_trash` | Remove whole part studios, assemblies and STEP models by exact path, with what still uses them listed first; restore from or purge the project's trash |
 | `get_design_overview`, `get_board_info`, `list_components`, `list_nets`, `get_component`, `get_items`, `get_geometry`, `trace_net` | Read the design |

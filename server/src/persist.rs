@@ -198,7 +198,7 @@ pub async fn list_projects_for_user(pool: &PgPool, user_id: i64) -> DbResult<Vec
                 END AS role,
                 p.public,
                 (p.owner_id = $1 OR perm.role = 'editor' OR tm.role IN ('owner', 'admin')
-                 OR (tm.role = 'member' AND t.member_role = 'editor') OR p.viewers_can_copy) AS can_copy,
+                 OR (tm.role = 'member' AND t.member_role = 'editor') OR p.viewers_can_copy) IS TRUE AS can_copy,
                 (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id AND d.path NOT LIKE '.trash.collab/%') AS doc_count,
                 ARRAY(SELECT d.path FROM documents d
                       WHERE d.project_id = p.id AND d.doc_type = 'kicad_pro'

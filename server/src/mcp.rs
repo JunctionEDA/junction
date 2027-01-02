@@ -66,6 +66,7 @@ const INSTRUCTIONS: &str = "Junction: the person's online KiCad projects (schema
 Start with list_projects, then get_design_overview for the project. Every design tool takes the project (id or exact name) and usually a document (a path from get_project, or \"board\"). \
 Read the design with the tools instead of guessing: coordinates are millimetres with Y down, schematic items sit on a 1.27 mm grid, and pins connect only when a wire end or label lands exactly on the pin's connection point. \
 render_view shows a sheet or the board as a picture; scope it (area, refs, nets, layers, view_of a person) to keep it small. \
+Cross-project copies work in this session. Inspect both projects with get_project. Use copy_to_project with sheet for one schematic and its children, documents for a whole PCB. Preview with dry_run first. If that tool is unavailable, use the single apply_changes edit copy_sheet_from_project. Never clear a destination sheet to make room. \
 Before drawing, read get_design_guide (schematic). Apply its formatting rules during generation and cleanup. \
 After any schematic change and before starting PCB design, run check_layout with verify true for every schematic sheet of that PCB. Request each verification_page through verification_pages. Inspect the full render and each section and dense detail, compare connectivity and part data, and resolve formatting issues and ERC errors. \
 Review every warning, correct problems and repeat until clean. Only then repeat check_layout with verify true and inspection describing the actual checks. Wait for pcb_review.passed. Any later edit invalidates review. \
@@ -229,6 +230,12 @@ fn build_catalog() -> Vec<Tool> {
             ordered.insert("title".into(), json!({ "type": "string", "description": "A few words naming the change. It is what the person sees in the list of changes." }));
             ordered.insert("rationale".into(), json!({ "type": "string", "description": "One or two sentences on why, for someone who has not read the conversation." }));
             ordered.insert("edits".into(), props["edits"].clone());
+            // Some clients only surface the editor tools. Keep this operation on
+            // the MCP server so both projects go through the transfer permissions.
+            let edit = &mut ordered["edits"]["items"]["properties"];
+            edit["op"]["enum"].as_array_mut().unwrap().push(json!("copy_sheet_from_project"));
+            edit["source_project"] = json!({"type":"string", "description":"copy_sheet_from_project: source project ID or exact name."});
+            edit["source_sheet"] = json!({"type":"string", "description":"copy_sheet_from_project: exact source .kicad_sch path."});
             ordered.insert("dry_run".into(), json!({ "type": "boolean", "description": "Validate and describe the edits without applying them." }));
             ordered.insert("propose".into(), json!({ "type": "boolean", "description": "Do not apply: show the change to the people in the document, drawn over the design, to Accept or Reject. Use it when the person asked to review changes first, for anything you are unsure of, and for fixes you offer unasked. list_proposals gives the outcome." }));
             ordered.insert("live".into(), json!({ "type": "boolean", "description": "Draw the change a few items at a time with your cursor on them, so people in the document can follow (default false: applied at once)." }));
@@ -236,7 +243,7 @@ fn build_catalog() -> Vec<Tool> {
         }
         schema["required"] = json!(["project", "document", "title", "edits"]);
         out.push(Tool {
-            def: json!({ "name": "apply_changes", "title": "Apply changes", "description": format!("{APPLY_HEAD}{ops}"), "inputSchema": schema, "annotations": annotations("Apply changes", true, true) }),
+            def: json!({ "name": "apply_changes", "title": "Apply changes", "description": format!("{APPLY_HEAD}{ops}\n- copy_sheet_from_project: {{source_project, source_sheet}} alone. Set project to the destination and document to a NEW .kicad_sch path there. Copies current files including child sheets. Preview with dry_run. Creates files only, without undo_changes or linking. Follow with add_sheet on the parent using the relative file."), "inputSchema": schema, "annotations": annotations("Apply changes", true, true) }),
             write: true,
             host: true,
             project: true,
@@ -281,10 +288,10 @@ fn build_catalog() -> Vec<Tool> {
 
     // The order a model reads them in: find the project, read, look, change, then the rest.
     let order = [
-        "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets",
+        "list_projects", "get_project", "get_design_overview", "get_design_guide", "list_components", "get_component", "list_nets", "copy_to_project",
         "get_items", "run_checks", "review_design", "check_layout", "hand_route", "layout_reuse", "layout_candidates", "design_assertions", "get_board_info", "render_view", "highlight", "get_selection", "trace_net", "compare_versions", "get_bom", "bom_export", "plan_routes", "main_paths", "simulate", "simulate_em", "export_fab", "kicad_export", "drawings", "systems", "harnesses", "get_constraints", "set_constraints", "find_datasheets", "read_datasheet", "view_datasheet", "find_parts", "get_library_part", "run_python", "get_run", "cancel_run", "apply_changes", "propose_fixes", "list_proposals",
         "undo_changes", "redo_changes", "list_changes", "read_document", "list_comments", "add_comment", "resolve_comment", "list_checkpoints",
-        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "split_symbol_units", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "create_pcb", "folders", "copy_to_project", "get_geometry",
+        "create_checkpoint", "branches", "releases", "database_libraries", "requirements", "part_libraries", "part_revisions", "mcad_exchange", "hdi", "design_blocks", "footprint_wizard", "part_from_datasheet", "enclosure_from_board", "footprint_libraries", "pin_planning", "split_symbol_units", "import_gerbers", "git_sync", "teams", "team_integrations", "enterprise", "jira", "ideas", "crash_reports", "email_addresses", "create_project", "create_pcb", "folders", "get_geometry",
     ];
     out.sort_by_key(|t| order.iter().position(|n| t.def["name"] == *n).unwrap_or(order.len()));
     out
@@ -1401,6 +1408,27 @@ fn misnamed_edits(tool: &Tool, args: &Value) -> Option<String> {
     Some(format!("Nothing was changed. Every edit is an object that names what it does in `op`.\n- {}{}\nThe ops are: {}.", wrong.join("\n- "), if more > 0 { format!("\n- and {more} more") } else { String::new() }, ops.join(", ")))
 }
 
+/// Translate the destination-first editor form into the same copy request.
+/// Never target an existing sheet or silently discard other edits.
+fn sheet_copy_edit(args: &Value) -> Result<Option<Value>, String> {
+    let Some(edits) = args["edits"].as_array() else { return Ok(None) };
+    let Some(edit) = edits.iter().find(|e| e["op"] == "copy_sheet_from_project") else { return Ok(None) };
+    if edits.len() != 1 || ["live", "propose"].iter().any(|k| args.get(k).is_some_and(|v| v != false)) {
+        return Err("Use copy_sheet_from_project alone, without live or propose. Preview with dry_run first.".into());
+    }
+    if edit.as_object().is_some_and(|obj| obj.keys().any(|k| !matches!(k.as_str(), "op" | "source_project" | "source_sheet"))) {
+        return Err("copy_sheet_from_project takes only source_project and source_sheet. Set document to the new destination file.".into());
+    }
+    let path = args["document"].as_str().map(str::trim).filter(|p| {
+        crate::http::safe_zip_name(p).as_deref() == Some(*p) && p.to_ascii_lowercase().ends_with(".kicad_sch")
+    }).ok_or("Set document to the new .kicad_sch path in the destination project, including its folder.")?;
+    Ok(Some(json!({
+        "project": edit["source_project"], "sheet": edit["source_sheet"], "to_project": args["project"],
+        "folder": crate::mcp_folders::dir_of(path), "filename": crate::mcp_folders::base_of(path),
+        "history": false, "dry_run": args.get("dry_run").cloned().unwrap_or(json!(false)),
+    })))
+}
+
 async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, name: &str, mut args: Value) -> Result<Value, String> {
     // listing the folders asks no more of the connection and the person than reading the project does
     let writes = tool.write && !(name == "folders" && args["action"] == "list");
@@ -1410,6 +1438,13 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
     if let Some(wrong) = misnamed_edits(tool, &args) {
         return Err(wrong);
     }
+    let copy = if name == "apply_changes" { sheet_copy_edit(&args)? } else { None };
+    let name = if let Some(copy) = copy {
+        args = copy;
+        "copy_to_project"
+    } else {
+        name
+    };
     let project = if tool.project { Some(resolve_project(state, caller, &args["project"]).await?) } else { None };
 
     // The person's role on the project decides, whatever the connection was allowed: a

@@ -33,6 +33,28 @@ A part held to an earlier version comes with its history, so it still looks the 
 
 Something both projects have already, such as the same standard screw, is used where it is and not copied again. When the other project has something else under the same name, the one that arrives gets a number: **Lid 2**.
 
+## Copy one schematic through MCP
+
+An assistant with access to both projects can copy a schematic in the same conversation. Ask it to preview the copy first. This example brings over the Instrumentation sheet and any sheets it links to.
+
+```json
+{
+  "project": "Sensors",
+  "sheet": "Sensors/Instrumentation.kicad_sch",
+  "to_project": "Controller",
+  "folder": "MainController",
+  "filename": "instrumentation.kicad_sch",
+  "history": false,
+  "dry_run": true
+}
+```
+
+Pass these arguments to `copy_to_project`. Check the destination paths before repeating without `dry_run`. Only the root filename can change. The copy stops if a child link is missing, leaves the selected folder or crosses into another PCB. If a destination file already exists, choose a different filename or an unused subfolder. The original files stay in place.
+
+If the client only has `apply_changes`, set `project` to the destination and `document` to the new file path. Give the change a title and use a single edit with `op: "copy_sheet_from_project"`, `source_project` and `source_sheet`. This copies the current files without their history.
+
+The new files are independent. To put the copy in the schematic hierarchy, check the parent and preview the returned `link_preview` with `apply_changes` when available. The `add_sheet` edit uses the existing copied file relative to the parent. Review the position, reference designators, global nets and sheet pins. Run the schematic checks before continuing to the PCB.
+
 ## Moving
 
 A moved document keeps its link, its comments and its history, and people who have it open stay in it. What another document in the old project still uses stays there, and the new project gets a copy of that.

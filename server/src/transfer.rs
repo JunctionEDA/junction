@@ -45,6 +45,9 @@ use crate::persist::{self, DbResult, Document, User};
 use crate::shell::{clean_folder, in_folder, restem};
 use crate::AppState;
 
+mod schematic;
+mod sheet_tree;
+
 // ------------------------------------------------------------------ the rows of a copy
 
 /// How much of a document's history its copy has.
@@ -763,6 +766,9 @@ fn leaving(from: &Source<'_>, along: &Along, units: &[String], placed: &[Placed]
 
 #[derive(Deserialize, Default)]
 pub struct TransferRequest {
+    /// Explicit MCP-only sheet selection. `documents` still selects the entire PCB.
+    #[serde(skip)]
+    sheet: Option<schematic::Selection>,
     /// the project it goes into; with `dry_run` none is one that is yet to be made
     pub to: Option<Uuid>,
     /// documents, by exact path or by id; a file of a PCB stands for the PCB
@@ -792,7 +798,8 @@ fn refused(code: &'static str, message: String) -> AppError {
 /// A path that was free a moment ago is not any more: somebody added a file meanwhile.
 fn clash(e: sqlx::Error) -> AppError {
     match e.as_database_error() {
-        Some(d) if d.is_unique_violation() => refused("changed", "The other project changed meanwhile. Nothing was copied or moved; try again.".into()),
+        Some(d) if d.is_unique_violation() || d.code().as_deref() == Some("40001") =>
+            refused("changed", "The other project changed meanwhile. Nothing was copied or moved; try again.".into()),
         _ => e.into(),
     }
 }
@@ -873,13 +880,19 @@ pub(crate) async fn transfer_core(state: &AppState, user: &User, links: Vec<Stri
         }
         asked.push(d.id);
     }
-    if asked.is_empty() {
+    if asked.is_empty() && req.sheet.is_none() {
         return Err(bad("name the documents or the folders to copy".into()));
     }
 
     let texts = Stored(state);
-    let along = gather(&from, &texts, &asked).await;
-    let mut placed = place(&from, &into, &along, &folders, &folder, &texts).await.map_err(bad)?;
+    let mut revisions = HashMap::new();
+    let (along, mut placed) = if let Some(sheet) = &req.sheet {
+        schematic::gather(&state.pool, &docs, &into, sheet, &folder, &mut revisions).await?
+    } else {
+        let along = gather(&from, &texts, &asked).await;
+        let placed = place(&from, &into, &along, &folders, &folder, &texts).await.map_err(bad)?;
+        (along, placed)
+    };
 
     let mut blocked: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
@@ -941,7 +954,12 @@ pub(crate) async fn transfer_core(state: &AppState, user: &User, links: Vec<Stri
         "to": { "project": to, "name": target_name, "folder": folder },
         "warnings": warnings,
     });
+    let depth = if req.history.unwrap_or(true) && here.can_edit() { Depth::Full } else { Depth::Now };
+    out["history"] = json!(req.moves || depth == Depth::Full);
     if req.dry_run {
+        if req.sheet.is_some() {
+            out["sheet"] = json!(&placed[0].path);
+        }
         out["dry_run"] = json!(true);
         out["documents"] = Value::Array(placed.iter().map(|p| entry(p, None)).collect());
         out["blocked"] = json!(blocked);
@@ -962,7 +980,6 @@ pub(crate) async fn transfer_core(state: &AppState, user: &User, links: Vec<Stri
     crate::billing::check_storage(&state.pool, crate::billing::storage_of_project(&state.pool, to).await?, adding).await?;
 
     // one transaction: all of it is there, or none
-    let depth = if req.history.unwrap_or(true) && here.can_edit() { Depth::Full } else { Depth::Now };
     let mut ids: Ids = placed.iter().filter_map(|p| match p.act { Act::Reuse(t) => Some((p.doc, t)), _ => None }).collect();
     let copies: Vec<CopyOf> = placed
         .iter()
@@ -971,6 +988,9 @@ pub(crate) async fn transfer_core(state: &AppState, user: &User, links: Vec<Stri
         .collect();
     let moves: Vec<&Placed> = placed.iter().filter(|p| p.act == Act::Move).collect();
     let mut tx = state.pool.begin().await?;
+    if req.sheet.is_some() {
+        schematic::check_plan(&mut tx, id, to, &copies, &into, &revisions).await?;
+    }
     for p in &moves {
         let there = sqlx::query("UPDATE documents SET project_id = $3, path = $4 WHERE id = $1 AND project_id = $2").bind(p.doc).bind(id).bind(to).bind(&p.path).execute(&mut *tx).await.map_err(clash)?;
         if there.rows_affected() != 1 {
@@ -990,6 +1010,12 @@ pub(crate) async fn transfer_core(state: &AppState, user: &User, links: Vec<Stri
         sqlx::query("DELETE FROM branch_docs WHERE parent_doc_id = ANY($1)").bind(&gone).execute(&mut *tx).await?;
     }
     let made = copy_documents(&mut tx, user.id, to, &copies, depth, "copied", &mut ids).await.map_err(clash)?;
+    if req.sheet.is_some() {
+        // Copied schematics have new document IDs. Sign-off never crosses projects.
+        sqlx::query("INSERT INTO mcp_schematic_reviews (doc_id, agent_edited) SELECT unnest($1::uuid[]), TRUE")
+            .bind(made.iter().map(|d| d.id).collect::<Vec<_>>())
+            .execute(&mut *tx).await.map_err(clash)?;
+    }
     tx.commit().await.map_err(clash)?;
 
     // a document that moved while something it names was copied, or was there already, names that one now
@@ -1013,7 +1039,7 @@ pub(crate) async fn transfer_core(state: &AppState, user: &User, links: Vec<Stri
     if !moves.is_empty() {
         state.access_changed();
     }
-    let said = |one: &str| if req.folders.len() + req.documents.len() == 1 { one.to_string() } else { format!("{} files", placed.len()) };
+    let said = |one: &str| if req.sheet.is_some() || req.folders.len() + req.documents.len() == 1 { one.to_string() } else { format!("{} files", placed.len()) };
     if let Some(p) = moves.first() {
         let d = from.by_id[&p.doc];
         let (path, kind) = if moves.len() == 1 { (d.path.clone(), d.doc_type.as_str()) } else { (said(folders.first().map_or(d.path.as_str(), String::as_str)), "folder") };
@@ -1031,7 +1057,9 @@ pub(crate) async fn transfer_core(state: &AppState, user: &User, links: Vec<Stri
     }
     tracing::info!(from = %id, to = %to, copied = made.len(), moved = moves.len(), "documents transferred");
     out["ok"] = json!(true);
-    out["history"] = json!(req.moves || depth == Depth::Full);
+    if req.sheet.is_some() {
+        schematic::describe(&mut out, &into, &placed[0].path);
+    }
     out["documents"] = Value::Array(placed.iter().map(|p| entry(p, done(p))).collect());
     if !blocked.is_empty() {
         out["left_without"] = json!(blocked);
@@ -1050,6 +1078,7 @@ pub(crate) async fn run(state: &AppState, user: &User, from: Uuid, to: Uuid, arg
     };
     let flag = |key: &str| args[key].as_bool();
     let req = TransferRequest {
+        sheet: schematic::Selection::parse(args)?,
         to: Some(to),
         documents: names("documents"),
         folders: names("folders"),
