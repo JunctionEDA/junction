@@ -42,6 +42,7 @@
 #include <wx/dialog.h>
 #include <wx/display.h>
 #include <wx/gauge.h>
+#include <wx/log.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/clipbrd.h>
@@ -2254,7 +2255,12 @@ void KICAD_MANAGER_FRAME::SaveSettings( APP_SETTINGS_BASE* aCfg )
         KICAD_SETTINGS latest;
         wxFileName     file( GetSettingsManager()->GetPathForSettingsFile( settings ), settings->GetFullFilename() );
 
-        if( latest.LoadFromRawFile( file.GetFullPath() ) )
+        // A second window can close before the first has saved any settings.
+        // This optional read must not open a modal error while quitting, even
+        // if the other process replaces the file between the check and open.
+        wxLogNull quiet;
+
+        if( file.FileExists() && latest.LoadFromRawFile( file.GetFullPath() ) )
             settings->m_OpenProjects = latest.m_OpenProjects;
     }
 #endif
