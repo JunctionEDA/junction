@@ -1,0 +1,7 @@
+2027-01-02T04:51:31.015Z installing Junction 2.4.5 over /tmp/junction-update-test.qls9v27y/Junction update test (waiting for Some(7361), relaunch true)
+2027-01-02T04:51:31.016Z started
+2027-01-02T04:51:31.077Z Junction has ended
+2027-01-02T04:51:31.082Z exchanging /tmp/junction-update-test.qls9v27y/Junction update test/usr and /tmp/junction-update-test.qls9v27y/restart/cache/kicad/10.99/desktop-update/2.4.5/new/usr
+2027-01-02T04:51:31.086Z installed: Junction 2.4.5 was installed.
+2027-01-02T04:51:31.088Z Junction is open again
+2027-01-02T04:51:31.232Z deleted /tmp/junction-update-test.qls9v27y/restart/cache/kicad/10.99/desktop-update/.junction-old-7525

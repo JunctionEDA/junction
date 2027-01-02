@@ -1,0 +1,5 @@
+04:53:47 GET /api/desktop/latest {'platform': 'windows', 'arch': 'x86_64', 'from': '2.0.0'} -> 200 from byte 0, 0 sent 
+04:53:47 GET /api/desktop/engine {'abi': '5', 'sch_abi': '1', 'offer': '2'} -> 404 from byte 0, 0 sent 
+04:53:47 GET /api/desktop/update {'platform': 'windows', 'arch': 'x86_64', 'from': '2.0.0'} -> 200 from byte 0, 0 sent 
+04:53:47 GET /file/Junction-2.4.5-windows-x64.exe {} -> 200 from byte 0, 65546466 sent cut
+04:53:48 GET /file/Junction-2.4.5-windows-x64.exe {} -> 206 from byte 65546466, 98319699 sent ok

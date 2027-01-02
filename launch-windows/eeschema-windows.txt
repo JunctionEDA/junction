@@ -1,0 +1,6 @@
+
+ProcessName     MainWindowTitle
+-----------     ---------------
+eeschema        untitled [Unsaved] — Schematic Editor
+WindowsTerminal C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+

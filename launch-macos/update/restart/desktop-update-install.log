@@ -1,0 +1,7 @@
+2027-01-02T04:51:39.557Z installing Junction 2.4.5 over /Users/runner/Applications/Junction update test/Junction.app (waiting for Some(6458), relaunch true)
+2027-01-02T04:51:39.558Z started
+2027-01-02T04:51:39.708Z Junction has ended
+2027-01-02T04:51:39.713Z exchanging /Users/runner/Applications/Junction update test/Junction.app and /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/junction-update-test.32ei0444/restart/cache/KiCad/10.99/desktop-update/2.4.5/new/Junction.app
+2027-01-02T04:51:39.718Z installed: Junction 2.4.5 was installed.
+2027-01-02T04:51:39.810Z Junction is open again
+2027-01-02T04:51:39.838Z deleted /private/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/junction-update-test.32ei0444/restart/cache/KiCad/10.99/desktop-update/.junction-old-6690

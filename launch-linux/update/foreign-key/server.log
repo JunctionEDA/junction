@@ -1,0 +1,4 @@
+04:53:09 GET /api/desktop/engine {'abi': '5', 'sch_abi': '1', 'offer': '2'} -> 404 from byte 0, 0 sent 
+04:53:09 GET /api/desktop/latest {'platform': 'linux', 'arch': 'x86_64', 'from': '2.0.0'} -> 200 from byte 0, 0 sent 
+04:53:09 GET /api/desktop/update {'platform': 'linux', 'arch': 'x86_64', 'from': '2.0.0'} -> 200 from byte 0, 0 sent 
+04:53:09 GET /file/Junction-2.4.5-linux-x64.tar.gz {} -> 200 from byte 0, 183432307 sent ok

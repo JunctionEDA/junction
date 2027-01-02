@@ -1,0 +1,8 @@
+04:53:15 GET /api/desktop/engine {'abi': '5', 'sch_abi': '1', 'offer': '2'} -> 404 from byte 0, 0 sent 
+04:53:15 GET /api/desktop/latest {'platform': 'macos', 'arch': 'arm64', 'from': '2.0.0'} -> 200 from byte 0, 0 sent 
+04:53:15 GET /api/desktop/update {'platform': 'macos', 'arch': 'arm64', 'from': '2.0.0'} -> 200 from byte 0, 0 sent 
+04:53:15 GET /file/Junction-2.4.5-macos.dmg {} -> 200 from byte 0, 149324068 sent tamper
+04:53:21 GET /api/desktop/engine {'abi': '5', 'sch_abi': '1', 'offer': '2'} -> 404 from byte 0, 0 sent 
+04:53:21 GET /api/desktop/latest {'platform': 'macos', 'arch': 'arm64', 'from': '2.0.0'} -> 200 from byte 0, 0 sent 
+04:53:21 GET /api/desktop/update {'platform': 'macos', 'arch': 'arm64', 'from': '2.0.0'} -> 200 from byte 0, 0 sent 
+04:53:21 GET /file/Junction-2.4.5-macos.dmg {} -> 200 from byte 0, 149324068 sent ok

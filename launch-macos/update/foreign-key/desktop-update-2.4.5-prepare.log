@@ -1,0 +1,2 @@
+2027-01-02T04:53:34.396Z The download is not signed by Junction, so it is not used. (the update's signature does not match a trusted key)
+{"ok":false,"error":"The download is not signed by Junction, so it is not used."}

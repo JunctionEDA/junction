@@ -1,0 +1,7 @@
+{
+  "trouble": {
+    "count": 1,
+    "version": "2.4.5",
+    "why": "The download is not signed by Junction, so it is not used."
+  }
+}

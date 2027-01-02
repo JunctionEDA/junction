@@ -1,0 +1,4 @@
+     0x200121 "Standard Libraries": ("Junction" "Junction")  536x245+531+377  +531+377
+     0x20001b "Junction 2.4.5": ("org.kicad.kicad" "org.kicad.kicad")  1555x612+22+194  +22+194
+     0x200003 "Junction": ("Junction" "Junction")  200x200+0+0  +0+0
+     0x200001 "Junction": ("Junction" "Junction")  10x10+10+10  +10+10

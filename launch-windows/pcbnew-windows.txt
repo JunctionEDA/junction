@@ -1,0 +1,6 @@
+
+ProcessName     MainWindowTitle
+-----------     ---------------
+pcbnew          PCB Editor
+WindowsTerminal C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+

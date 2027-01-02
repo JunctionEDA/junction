@@ -1,0 +1,8 @@
+2027-01-02T04:51:45.457Z installing Junction 2.4.5 over C:\Program Files\Junction update test\bin\junction.exe (waiting for Some(10108), relaunch true)
+2027-01-02T04:51:45.598Z running C:\Users\runneradmin\AppData\Local\Temp\junction-update-test.g5vyp8rl\restart\cache\KiCad\10.99\desktop-update\2.4.5\Junction-2.4.5-windows-x64.exe /S /UPDATE /D=C:\Program Files\Junction update test
+2027-01-02T04:51:45.658Z started
+2027-01-02T04:52:04.744Z the installer ended with Some(0)
+2027-01-02T04:52:04.744Z Junction has ended
+2027-01-02T04:52:04.744Z installed: Junction 2.4.5 was installed.
+2027-01-02T04:52:04.760Z Junction is open again
+2027-01-02T04:52:04.786Z deleted C:\Users\runneradmin\AppData\Local\Temp\junction-update-test.g5vyp8rl\restart\cache\KiCad\10.99\desktop-update\.junction-old-7484

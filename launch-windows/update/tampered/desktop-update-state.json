@@ -1,0 +1,10 @@
+{
+  "attempts": 0,
+  "by_hand": false,
+  "interrupted": 0,
+  "last_error": "",
+  "ready": true,
+  "started": true,
+  "target": "C:\\Program Files\\Junction update test\\bin\\junction.exe",
+  "version": "2.4.5"
+}
