@@ -16,7 +16,7 @@ name = "update"
 harness = false
 
 [dependencies]
-wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "parallel-compilation", "std", "gc", "gc-drc", "threads", "anyhow"] }
+wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "runtime", "parallel-compilation", "std", "gc", "gc-drc", "threads", "anyhow"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
