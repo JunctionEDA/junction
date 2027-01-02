@@ -1,6 +1,7 @@
 // Run the same checks and draw the same views for an applied edit and a requested sheet inspection.
 // These read the current editor, never a proposed or partially staged drawing.
 import { K, runChecks, ToolError } from "../ai/design";
+import { localLabelIssues } from "../ai/labels";
 import { checkLayout, isDivider, pageAreas, passiveFieldShifts, type LayoutInput } from "../ai/layout";
 import { renderPicture } from "./picture";
 import type { DocEntry } from "./session";
@@ -217,8 +218,10 @@ function formatting(doc: any, layout: Layout, limit: number) {
     notes.push({ at: [x, y], text: text.slice(0, 100), issue });
   }
   const rows = <T>(items: T[]) => ({ count: items.length, items: items.slice(0, limit) });
+  const local = localLabelIssues(doc).map(({ run, ...finding }) => finding);
   return {
-    ready: !power.length && !direction.length && !passiveFields.length && !headings.length && !dividers.length,
+    ready: !local.length && !power.length && !direction.length && !passiveFields.length && !headings.length && !dividers.length,
+    local_labels: { severity: "error", ...rows(local) },
     power_labels: { severity: "error", ...rows(power) },
     power_direction: { severity: "error", ...rows(direction) },
     passive_fields: { severity: "error", ...rows(passiveFields) },

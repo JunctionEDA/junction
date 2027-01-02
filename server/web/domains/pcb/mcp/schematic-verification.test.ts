@@ -5,6 +5,7 @@ import { changedSheets, sheetPictures, sheetReport } from "./schematic-verificat
 import { closedCell, dividerSpans } from "../ai/layout";
 import { formatSchematic } from "../ai/schematic-format";
 import { schNets } from "../ai/design";
+import { buildProposal } from "../ai/proposals";
 
 declare const require: (m: string) => any;
 const assert = require("node:assert/strict"), test = require("node:test");
@@ -27,9 +28,73 @@ function symbol(ref: string, x: number, y: number, valueY: number) {
 }
 function sheet(contents: string, extraLib = "") {
   const doc = k.parseDoc(`(kicad_sch (version 20250114) (generator "eeschema") (uuid "root") (paper "A4") ${lib.slice(0, -1)} ${extraLib}) ${contents})`, "kicad_sch");
-  w.CollabEditor = { kdoc: doc, api: { state: { doc: entry, docs: [entry] } } };
+  w.CollabEditor = { kdoc: doc, IU: 1e4, api: { state: { doc: entry, docs: [entry] } } };
   return doc;
 }
+
+const wireAt = (id: string, x: number, end: number, y = 50.8) =>
+  `(wire (pts (xy ${x} ${y}) (xy ${end} ${y})) (uuid "${id}"))`;
+const localAt = (name: string, x: number, angle: number, y = 50.8, size = 1.27) =>
+  `(label "${name}" (at ${x} ${y} ${angle}) (effects (font (size ${size} ${size}))) (uuid "${name}"))`;
+
+test("local names must fit over a continuous horizontal wire on either side of a tap", async () => {
+  const doc = sheet(wireAt("w1", 55.88, 50.8) + wireAt("w2", 55.88, 63.5) + localAt("COIL_12", 50.8, 0) +
+    wireAt("w3", 50.8, 63.5, 63.5) + localAt("SEAL_IN", 63.5, 0, 63.5) +
+    wireAt("w4", 50.8, 63.5, 76.2) + localAt("BIG", 50.8, 0, 76.2, 6.35) +
+    wireAt("w5", 50.8, 52.07, 88.9) + wireAt("w6", 53.34, 76.2, 88.9) + localAt("GAP", 50.8, 0, 88.9) +
+    localAt("UP", 55.88, 90) + localAt("NO_WIRE", 50.8, 0, 101.6) +
+    '(hierarchical_label "PORT" (shape input) (at 10 20 0) (uuid "port"))' +
+    '(global_label "VDD" (shape input) (at 10 50 0) (uuid "global"))');
+  const report = (await sheetReport(doc, {}, true)).formatting;
+  assert.equal(report.ready, false);
+  assert.deepEqual(report.local_labels.items.map(f => f.name), ["SEAL_IN", "BIG", "GAP", "UP", "NO_WIRE"]);
+  assert.equal(report.local_labels.items[0].rotation, 180);
+  assert.equal(report.local_labels.items[2].right_mm, 1.27);
+  assert.equal(report.local_labels.items[4].rotation, undefined);
+  const changes = formatSchematic(doc);
+  assert.deepEqual(k.atOf(changes.get("SEAL_IN")), [63.5, 63.5, 180]);
+  assert.equal(k.atOf(doc.items.get("SEAL_IN").node)[2], 0);
+  assert.equal(changes.has("COIL_12"), false);
+  assert.ok(k.ptsOf(changes.get("w5"))[0][0] < 50.8);
+  assert.equal(k.ptsOf(changes.get("w5"))[1][0], 52.07);
+  assert.equal(changes.has("w6"), false);
+});
+
+test("cleanup extends the free labelled tip by whole grid steps and stops at obstructions", async () => {
+  const stub = wireAt("w", 50.8, 53.34) + localAt("SEAL_IN", 53.34, 0);
+  const doc = sheet(stub);
+  const changes = formatSchematic(doc);
+  const end = k.ptsOf(changes.get("w"))[1][0];
+  assert.ok(end > 53.34 && Math.abs(end / 1.27 - Math.round(end / 1.27)) < 1e-6);
+  assert.deepEqual(k.atOf(changes.get("SEAL_IN")), [end, 50.8, 180]);
+  for (const [id, node] of changes) k.addItem(doc, node, id);
+  assert.equal((await sheetReport(doc, {}, true)).formatting.local_labels.count, 0);
+  assert.equal(formatSchematic(doc).size, 0);
+  for (const obstruction of [
+    '(wire (pts (xy 54.61 48.26) (xy 54.61 53.34)) (uuid "cross"))',
+    '(junction (at 53.34 50.8) (uuid "tap"))',
+    '(no_connect (at 54.61 50.8) (uuid "nc"))'
+  ]) {
+    const blocked = sheet(stub + obstruction);
+    assert.equal(formatSchematic(blocked).has("w"), false);
+    assert.equal((await sheetReport(blocked, {}, true)).formatting.local_labels.count, 1);
+  }
+});
+
+test("add_label faces inward even when its wire comes later in the proposal", async () => {
+  const doc = sheet("");
+  const p = await buildProposal({ edits: [
+    { op: "add_label", text: "SEAL_IN", x: 63.5, y: 50.8 },
+    { op: "add_wire", points: [[50.8, 50.8], [63.5, 50.8]] }
+  ] });
+  assert.equal(doc.items.size, 0);
+  for (const c of p.changes) assert.ok(k.applyChange(doc, c, 1e4));
+  const label = doc.items.get(p.changes[0].id);
+  assert.deepEqual(k.atOf(label.node), [63.5, 50.8, 180]);
+  assert.equal(label.geom[0].h, "right");
+  assert.ok(label.geom[0].y < 50.8);
+  assert.equal((await sheetReport(doc, {}, true)).formatting.local_labels.count, 0);
+});
 
 test("closed section borders accept shared edges, never steps, gaps, or clipped wires", () => {
   type Box = [number, number, number, number];

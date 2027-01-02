@@ -63,6 +63,11 @@ sub-sheets, run `sch.tidy()`. The equivalent MCP edit is `format_schematic`, sen
 `apply_changes` call. Compare every pin, component, value, footprint, unit, intentional no-connect and
 net before and after cosmetic work. Undo and fix any unintended difference.
 
+On every sheet, keep each local net label horizontal and just above its wire. Point the text inward
+from the left end (0°) or right end (180°). Check that the wire runs beneath the entire name. Extend
+a clear end only as far as needed on the grid, or use another horizontal run on the same net.
+Resolve every `formatting.local_labels` finding before PCB work.
+
 For AI work through Junction, review every sheet for the affected PCB after editing and before
 any PCB sync, placement or routing. Include the root sheet and every unreviewed sibling sheet.
 

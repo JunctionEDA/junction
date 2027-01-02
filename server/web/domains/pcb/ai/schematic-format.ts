@@ -1,5 +1,6 @@
 // Geometry-only schematic cleanup. All operations run on a scratch copy first.
 import { K, ToolError, schNets } from "./design";
+import { localLabelIssues } from "./labels";
 import { cellContents, closedCell, decouplingCaps, fieldShifts, isDecouplingCell, isDivider, pageAreas, passiveFieldShifts, pieces, sectionBoxes } from "./layout";
 
 type Point = [number, number];
@@ -159,6 +160,50 @@ function centerCircuits(doc: any, replace: (id: string, node: any) => void) {
   }
 }
 
+// Keep the anchor on its original conductor. A short stub can grow at the
+// labelled end only if no other item touches that end or the new segment.
+// New labels may turn in place. Only the cleanup pass may move a wire.
+export function fitLocalLabels(doc: any, replace: (id: string, node: any) => void, newLabels?: Set<string>) {
+  const k = K(), sch = (window as any).CollabTools.sch._;
+  const { area, title } = pageAreas(doc.page || [297, 210]);
+  for (const { id, at: [x, y], run, rotation, short_mm } of localLabelIssues(doc, newLabels)) {
+    const label = doc.items.get(id);
+    if (!run || locked(label.node)) continue;
+    const node = k.cloneNode(label.node);
+    if (short_mm && !newLabels) {
+      const dir = x === run.left ? -1 : x === run.right ? 1 : 0;
+      if (!dir) continue;
+      const wire = doc.items.get(dir < 0 ? run.first : run.last);
+      if (locked(wire.node)) continue;
+      const end = +(x + dir * Math.ceil(short_mm / 1.27) * 1.27).toFixed(4);
+      const lo = Math.min(x, end), hi = Math.max(x, end);
+      if (lo < area[0] || hi > area[2] || y < area[1] || y > area[3] || (hi >= title[0] && y >= title[1])) continue;
+      const crosses = ([l, t, r, b]: Box) => l <= hi && r >= lo && t <= y && b >= y;
+      let blocked = false;
+      for (const it of doc.items.values()) {
+        if (it.id === id || it.id === wire.id) continue;
+        const [ax, ay] = k.atOf(it.node);
+        if ((it.bbox && crosses(it.bbox)) ||
+            (it.kind === "symbol" && sch.symbolPins(doc, it).some((p: any) => p.y === y && p.x >= lo && p.x <= hi)) ||
+            (ay === y && ax >= lo && ax <= hi)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      const extended = k.cloneNode(wire.node);
+      const pts = k.kids(k.kid(extended, "pts"), "xy");
+      const tip = pts.find((p: any) => k.num(p[1]) === x && k.num(p[2]) === y);
+      if (pts.length !== 2 || !tip) continue;
+      tip[1] = end;
+      k.kid(node, "at")[1] = end;
+      replace(wire.id, extended);
+    }
+    sch.setSpinOfNode("label", node, rotation === 180 ? 2 : 0);
+    replace(id, node);
+  }
+}
+
 function electricalState(doc: any) {
   const k = K();
   const symbols = [...doc.items.values()].filter(it => it.kind === "symbol").map(it => [
@@ -179,6 +224,7 @@ export function formatSchematic(original: any) {
   }
   const before = electricalState(original);
   straighten(doc, replace);
+  fitLocalLabels(doc, replace);
   formatSections(doc, replace);
   for (const it of original.items.values()) {
     if (it.kind !== "symbol" || locked(it.node) || !sch.expectedPowerValue(doc, it)) continue;

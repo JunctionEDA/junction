@@ -82,6 +82,8 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 
 Use **Decoupling** for a section of supply capacitors. Reserve **Bypass** for an actual bypass path or operating mode. Cleanup checks the connected nets before changing a heading. It leaves net names and operating-mode labels alone.
 
+Place local net labels horizontally just above their wires. Turn each label inward so the wire runs under the full name. If the text would overhang, extend a clear end just enough or use a longer horizontal section of the same net. Check `formatting.local_labels` on every sheet.
+
 After an assistant edits a schematic, Junction requires it to check every sheet for that PCB before changing the board. Sibling boards in other project folders stay independent. You can still work in the editors while the assistant reviews the drawing.
 
 1. Use `format_schematic` or `sch.tidy()` to clean up the drawing. Check the pin numbers, no-connects, values, footprints and connections against the design before cleanup.

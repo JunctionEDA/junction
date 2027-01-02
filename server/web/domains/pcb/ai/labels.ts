@@ -7,11 +7,58 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { K, ToolError, schNets } from "./design";
+import { isLabelHidden } from "../canvas/hidden-labels";
 
 const W = window as any;
 const SCH = (): any => (W.CollabTools && W.CollabTools.sch) || null;
 const key = (x: number, y: number) => `${Math.round(x * 100)},${Math.round(y * 100)}`;
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
+
+/** A continuous horizontal run can be split into multiple wires at taps.
+ * Never bridge a gap or count a graphic, a crossing, or a neighbour's line. */
+export function localLabelIssues(doc: any, only?: Set<string>) {
+  type Span = { left: number; right: number; first: string; last: string };
+  const k = K(), rows = new Map<number, Span[]>();
+  for (const it of doc.items.values()) {
+    if (it.kind !== "wire") continue;
+    const pts = k.ptsOf(it.node);
+    for (let i = 1; i < pts.length; i++) {
+      const [a, y] = pts[i - 1], [b, end] = pts[i];
+      if (y !== end || a === b) continue;
+      const row = rows.get(y) || [];
+      row.push({ left: Math.min(a, b), right: Math.max(a, b), first: it.id, last: it.id });
+      rows.set(y, row);
+    }
+  }
+  for (const [y, row] of rows) {
+    const runs: Span[] = [];
+    for (const s of row.sort((a, b) => a.left - b.left)) {
+      const tail = runs[runs.length - 1];
+      if (!tail || s.left > tail.right) runs.push(s);
+      else if (s.right > tail.right) { tail.right = s.right; tail.last = s.last; }
+    }
+    rows.set(y, runs);
+  }
+  const issues = [];
+  for (const { id, kind, node, geom } of doc.items.values()) {
+    if (kind !== "label" || (only && !only.has(id)) || isLabelHidden(node) || k.isBusLabel(k.str(node[1]))) continue;
+    const [x, y, angle] = k.atOf(node);
+    const run = rows.get(y)?.find(s => s.left <= x && x <= s.right);
+    // Measure the actual displayed string, including expanded variables and KiCad markup.
+    const text = geom?.find((g: any) => g.t === "text" && g.layer === "Labels");
+    const width = r4(k.textWidth(text?.text ?? k.str(node[1]), text?.sizeX || text?.size || 1.27, text?.w || 0));
+    const left = run ? r4(x - run.left) : 0, right = run ? r4(run.right - x) : 0;
+    const rot = ((angle % 360) + 360) % 360;
+    if (run && ((rot === 0 && right >= width) || (rot === 180 && left >= width))) continue;
+    const rotation = right >= left ? 0 : 180;
+    const short = r4(Math.max(0, width - Math.max(left, right)));
+    const issue = !run ? "Place on a horizontal wire" : short ? "Extend a clear end or choose a longer run on this net"
+      : "Turn the label inward over its wire";
+    issues.push({ id, name: k.str(node[1]), at: [x, y], issue, width_mm: width,
+      left_mm: left, right_mm: right, rotation: run ? rotation : undefined, short_mm: short, run });
+  }
+  return issues;
+}
 
 /** The direction shape for a label from the pins on its piece of wire, then from the rest of its net. */
 export function shapeFor(here: string[], rest: string[]): string {

@@ -71,6 +71,24 @@ class Blinker(unittest.TestCase):
         finally:
             again.close()
 
+    def test_local_names_on_vertical_pins_get_a_horizontal_run_and_reuse_existing_wires(self):
+        sch = self.project.schematic()
+        sch.place("Device:R", ref="R1", at=(76.2, 76.2))
+        sch.label("R1.1", "COIL_12", kind="label")
+        pin = sch.pin("R1.2")
+        sch.wire(pin.at, (pin["x"] - 15.24, pin["y"]))
+        sch.flush()
+        before = sch.geometry()["wires"]
+        sch.label("R1.2", "SEAL_IN", kind="label")
+        sch.flush()
+        geo = sch.geometry()
+        self.assertEqual(geo["wires"], before)
+        for name, x, y, *_ in geo["labels"]:
+            self.assertTrue(any(w[1] == w[3] == y and x in (w[0], w[2])
+                                and abs(w[2] - w[0]) >= sch._width(name) for w in geo["wires"]), name)
+        self.assertEqual(sch.pin("R1.1")["net"], "COIL_12")
+        self.assertEqual(sch.pin("R1.2")["net"], "SEAL_IN")
+
     def test_a_pour_connects_only_once_it_is_filled(self):
         p = self.project
         sch = p.schematic()

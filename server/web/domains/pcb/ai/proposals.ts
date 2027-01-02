@@ -16,7 +16,7 @@ import { globalizeLabels } from "./labels";
 import { ALIGN_MODES, SmartGuides, alignOffsets, smartGuideSettings, type AlignMode } from "../tools/smart-guides";
 import { ED, K, ToolError, centreOn, fieldsOf, findByRef, openEntry, partModels, schNets } from "./design";
 import { dividerSpans, isDivider, pieces } from "./layout";
-import { formatSchematic } from "./schematic-format";
+import { fitLocalLabels, formatSchematic } from "./schematic-format";
 import { optimizeSymbol } from "./optimize-symbol";
 import { projectDocs, resolveDoc } from "./design";
 import { footprintNode, kicadFootprint, kicadSymbol, vendorPart, vendorSymbol } from "./library";
@@ -171,7 +171,7 @@ function instanceHome(doc: any): { project: string; path: string } | null {
 
 // Work on the proposed nodes only. Include wires and labels drawn later in the same batch when
 // checking for bends and collisions. Each changed symbol still has a single collaboration record.
-function arrangePassives(doc: any, nodes: Map<string, any>, changes: any[]) {
+function arrangeNewItems(doc: any, nodes: Map<string, any>, changes: any[]) {
   if (!nodes.size) return;
   const k = K(), view = { ...doc, items: new Map(doc.items), lib: new Map(doc.lib) };
   for (const c of changes) {
@@ -180,6 +180,14 @@ function arrangePassives(doc: any, nodes: Map<string, any>, changes: any[]) {
     else if (c.sexpr) k.applyChange(view, c, ED().IU);
   }
   for (const [id, node] of nodes) k.addItem(view, node, id);
+  // Honour explicit coordinates in add_label and add_wire. The separate
+  // format_schematic step can lengthen a short stub after checking its net.
+  const labels = new Set([...nodes].filter(([, node]) => node[0] === "label").map(([id]) => id));
+  if (labels.size) fitLocalLabels(view, (id, node) => {
+    nodes.set(id, node);
+    k.addItem(view, node, id);
+  }, labels);
+  if (labels.size === nodes.size) return;
   for (const m of passiveFieldShifts(view, { ids: new Set(nodes.keys()) })) {
     const p = k.kids(nodes.get(m.id), "property").find((p: any) => k.str(p[1]) === m.field);
     const at = p && k.kid(p, "at"); if (!at) continue;
@@ -234,7 +242,7 @@ function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: s
       }
     } catch { /* keep the autoplaced position */ }
   }
-  // Initial two-pin placement. Once the whole batch is known, arrangePassives checks for a free
+  // Initial two-pin placement. Once the whole batch is known, arrangeNewItems checks for a free
   // row along the wire and a clear side for upright parts.
   if (!s._.isPowerSymbol(doc, libId) && s._.bodyBox && s._.symbolPins && k.symbolTransform) {
     try {
@@ -1096,6 +1104,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           }
           if (e.hidden === true) HLB.setLabelHidden(node, true);   // ours: a hidden net label (canvas/hidden-labels.ts)
           const c = added(doc, node); changes.push(c);
+          if (kind === "label" && !e.hidden) placements.set(c.id, node);
           lines.push({ kind: "add", text: `Add ${e.hidden === true ? "hidden " : ""}${kind.replace("_", " ")} "${e.text}" at (${fmt(e.x)}, ${fmt(e.y)})`, ids: [c.id] });
           break;
         }
@@ -1714,7 +1723,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
             let node: any = null; try { node = s._.autoplaceNode(doc, it, { manual: true, compactPower: true }); } catch { node = null; }
             if (node) placed.set(it.id, node);
           }
-          arrangePassives(doc, placed, changes);
+          arrangeNewItems(doc, placed, changes);
           for (const [id, node] of placed) {
             const it = doc.items.get(id);
             if (k.serialize(node) === k.serialize(it.node)) continue;
@@ -2322,8 +2331,11 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
   });
   if (problems.length) throw new ToolError(`No proposal was shown, because ${problems.length === 1 ? "an edit is" : "some edits are"} invalid:\n- ${problems.join("\n- ")}`);
   if (placements.size) {
-    arrangePassives(doc, placements, changes);
-    for (const c of changes) if (placements.has(c.id)) c.sexpr = SCH()._.itemSexpr(doc, "symbol", placements.get(c.id));
+    arrangeNewItems(doc, placements, changes);
+    for (const c of changes) if (placements.has(c.id)) {
+      const node = placements.get(c.id);
+      c.sexpr = SCH()._.itemSexpr(doc, node[0], node);
+    }
   }
   if (dividers.length) {
     // Include every change in the batch, even labels or notes supplied after the divider.

@@ -167814,6 +167814,59 @@ var init_pin_planning = __esm({
 });
 
 // web/domains/pcb/ai/labels.ts
+function localLabelIssues(doc2, only) {
+  const k = K6(), rows3 = /* @__PURE__ */ new Map();
+  for (const it of doc2.items.values()) {
+    if (it.kind !== "wire") continue;
+    const pts2 = k.ptsOf(it.node);
+    for (let i = 1; i < pts2.length; i++) {
+      const [a, y] = pts2[i - 1], [b, end] = pts2[i];
+      if (y !== end || a === b) continue;
+      const row3 = rows3.get(y) || [];
+      row3.push({ left: Math.min(a, b), right: Math.max(a, b), first: it.id, last: it.id });
+      rows3.set(y, row3);
+    }
+  }
+  for (const [y, row3] of rows3) {
+    const runs3 = [];
+    for (const s2 of row3.sort((a, b) => a.left - b.left)) {
+      const tail = runs3[runs3.length - 1];
+      if (!tail || s2.left > tail.right) runs3.push(s2);
+      else if (s2.right > tail.right) {
+        tail.right = s2.right;
+        tail.last = s2.last;
+      }
+    }
+    rows3.set(y, runs3);
+  }
+  const issues = [];
+  for (const { id, kind, node: node2, geom } of doc2.items.values()) {
+    if (kind !== "label" || only && !only.has(id) || isLabelHidden(node2) || k.isBusLabel(k.str(node2[1]))) continue;
+    const [x, y, angle] = k.atOf(node2);
+    const run2 = rows3.get(y)?.find((s2) => s2.left <= x && x <= s2.right);
+    const text7 = geom?.find((g2) => g2.t === "text" && g2.layer === "Labels");
+    const width = r43(k.textWidth(text7?.text ?? k.str(node2[1]), text7?.sizeX || text7?.size || 1.27, text7?.w || 0));
+    const left = run2 ? r43(x - run2.left) : 0, right = run2 ? r43(run2.right - x) : 0;
+    const rot3 = (angle % 360 + 360) % 360;
+    if (run2 && (rot3 === 0 && right >= width || rot3 === 180 && left >= width)) continue;
+    const rotation = right >= left ? 0 : 180;
+    const short3 = r43(Math.max(0, width - Math.max(left, right)));
+    const issue = !run2 ? "Place on a horizontal wire" : short3 ? "Extend a clear end or choose a longer run on this net" : "Turn the label inward over its wire";
+    issues.push({
+      id,
+      name: k.str(node2[1]),
+      at: [x, y],
+      issue,
+      width_mm: width,
+      left_mm: left,
+      right_mm: right,
+      rotation: run2 ? rotation : void 0,
+      short_mm: short3,
+      run: run2
+    });
+  }
+  return issues;
+}
 function shapeFor(here, rest) {
   const has3 = (l, ...t) => l.some((x) => t.includes(x));
   if (has3(here, "output", "power_out") && has3(here, "input")) return "bidirectional";
@@ -167964,6 +168017,7 @@ var init_labels = __esm({
   "web/domains/pcb/ai/labels.ts"() {
     "use strict";
     init_design();
+    init_hidden_labels();
     W9 = window;
     SCH7 = () => W9.CollabTools && W9.CollabTools.sch || null;
     key3 = (x, y) => `${Math.round(x * 100)},${Math.round(y * 100)}`;
@@ -168478,6 +168532,44 @@ function centerCircuits(doc2, replace) {
     }
   }
 }
+function fitLocalLabels(doc2, replace, newLabels) {
+  const k = K6(), sch = window.CollabTools.sch._;
+  const { area: area4, title } = pageAreas(doc2.page || [297, 210]);
+  for (const { id, at: [x, y], run: run2, rotation, short_mm } of localLabelIssues(doc2, newLabels)) {
+    const label = doc2.items.get(id);
+    if (!run2 || locked(label.node)) continue;
+    const node2 = k.cloneNode(label.node);
+    if (short_mm && !newLabels) {
+      const dir = x === run2.left ? -1 : x === run2.right ? 1 : 0;
+      if (!dir) continue;
+      const wire = doc2.items.get(dir < 0 ? run2.first : run2.last);
+      if (locked(wire.node)) continue;
+      const end = +(x + dir * Math.ceil(short_mm / 1.27) * 1.27).toFixed(4);
+      const lo = Math.min(x, end), hi = Math.max(x, end);
+      if (lo < area4[0] || hi > area4[2] || y < area4[1] || y > area4[3] || hi >= title[0] && y >= title[1]) continue;
+      const crosses2 = ([l, t, r, b]) => l <= hi && r >= lo && t <= y && b >= y;
+      let blocked = false;
+      for (const it of doc2.items.values()) {
+        if (it.id === id || it.id === wire.id) continue;
+        const [ax, ay] = k.atOf(it.node);
+        if (it.bbox && crosses2(it.bbox) || it.kind === "symbol" && sch.symbolPins(doc2, it).some((p) => p.y === y && p.x >= lo && p.x <= hi) || ay === y && ax >= lo && ax <= hi) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      const extended = k.cloneNode(wire.node);
+      const pts2 = k.kids(k.kid(extended, "pts"), "xy");
+      const tip = pts2.find((p) => k.num(p[1]) === x && k.num(p[2]) === y);
+      if (pts2.length !== 2 || !tip) continue;
+      tip[1] = end;
+      k.kid(node2, "at")[1] = end;
+      replace(wire.id, extended);
+    }
+    sch.setSpinOfNode("label", node2, rotation === 180 ? 2 : 0);
+    replace(id, node2);
+  }
+}
 function electricalState(doc2) {
   const k = K6();
   const symbols = [...doc2.items.values()].filter((it) => it.kind === "symbol").map((it) => [
@@ -168500,6 +168592,7 @@ function formatSchematic(original) {
   }
   const before = electricalState(original);
   straighten(doc2, replace);
+  fitLocalLabels(doc2, replace);
   formatSections(doc2, replace);
   for (const it of original.items.values()) {
     if (it.kind !== "symbol" || locked(it.node) || !sch.expectedPowerValue(doc2, it)) continue;
@@ -168530,6 +168623,7 @@ var init_schematic_format = __esm({
   "web/domains/pcb/ai/schematic-format.ts"() {
     "use strict";
     init_design();
+    init_labels();
     init_layout();
     key4 = ([x, y]) => x + "," + y;
     locked = (n3) => K6().kid(n3, "locked")?.[1] === "yes" || n3.includes("locked");
@@ -231258,7 +231352,7 @@ function instanceHome(doc2) {
   const path2 = found.path || h3 && h3.home || (doc2.uuid ? "/" + doc2.uuid : "");
   return project5 && path2 ? { project: project5, path: path2 } : null;
 }
-function arrangePassives(doc2, nodes, changes) {
+function arrangeNewItems(doc2, nodes, changes) {
   if (!nodes.size) return;
   const k = K6(), view = { ...doc2, items: new Map(doc2.items), lib: new Map(doc2.lib) };
   for (const c of changes) {
@@ -231267,6 +231361,12 @@ function arrangePassives(doc2, nodes, changes) {
     else if (c.sexpr) k.applyChange(view, c, ED().IU);
   }
   for (const [id, node2] of nodes) k.addItem(view, node2, id);
+  const labels = new Set([...nodes].filter(([, node2]) => node2[0] === "label").map(([id]) => id));
+  if (labels.size) fitLocalLabels(view, (id, node2) => {
+    nodes.set(id, node2);
+    k.addItem(view, node2, id);
+  }, labels);
+  if (labels.size === nodes.size) return;
   for (const m of passiveFieldShifts(view, { ids: new Set(nodes.keys()) })) {
     const p = k.kids(nodes.get(m.id), "property").find((p2) => k.str(p2[1]) === m.field);
     const at7 = p && k.kid(p, "at");
@@ -232557,6 +232657,7 @@ function build3(input) {
           if (e.hidden === true) setLabelHidden(node2, true);
           const c = added(doc2, node2);
           changes.push(c);
+          if (kind === "label" && !e.hidden) placements2.set(c.id, node2);
           lines.push({ kind: "add", text: `Add ${e.hidden === true ? "hidden " : ""}${kind.replace("_", " ")} "${e.text}" at (${fmt8(e.x)}, ${fmt8(e.y)})`, ids: [c.id] });
           break;
         }
@@ -233652,7 +233753,7 @@ function build3(input) {
             }
             if (node2) placed.set(it.id, node2);
           }
-          arrangePassives(doc2, placed, changes);
+          arrangeNewItems(doc2, placed, changes);
           for (const [id, node2] of placed) {
             const it = doc2.items.get(id);
             if (k.serialize(node2) === k.serialize(it.node)) continue;
@@ -234615,8 +234716,11 @@ function build3(input) {
   if (problems.length) throw new ToolError(`No proposal was shown, because ${problems.length === 1 ? "an edit is" : "some edits are"} invalid:
 - ${problems.join("\n- ")}`);
   if (placements2.size) {
-    arrangePassives(doc2, placements2, changes);
-    for (const c of changes) if (placements2.has(c.id)) c.sexpr = SCH9()._.itemSexpr(doc2, "symbol", placements2.get(c.id));
+    arrangeNewItems(doc2, placements2, changes);
+    for (const c of changes) if (placements2.has(c.id)) {
+      const node2 = placements2.get(c.id);
+      c.sexpr = SCH9()._.itemSexpr(doc2, node2[0], node2);
+    }
   }
   if (dividers.length) {
     const scratch = { ...doc2, items: new Map(doc2.items), lib: new Map(doc2.lib) };

@@ -1248,21 +1248,41 @@ class Schematic(_Doc):
             g = self.geometry()
             if any(_same(p.at, (l[1], l[2])) and l[0] == name for l in g["labels"]) or (p["net"] == name and not p.get("hidden")):
                 continue
+            if kind == "label":
+                # Reuse a wire touching the pin before adding a new stub.
+                width = math.ceil((self._width(name) + 0.6) / GRID) * GRID
+                span = next((w for w in g["wires"] if w[1] == w[3] == p["y"]
+                             and min(w[0], w[2]) <= p["x"] <= max(w[0], w[2])
+                             and max(abs(w[0] - p["x"]), abs(w[2] - p["x"])) >= width - 1e-6), None)
+                if span:
+                    rot = 0 if max(span[0], span[2]) - p["x"] >= width - 1e-6 else 180
+                    self._edit({"op": "add_label", "kind": kind, "text": name, "x": p["x"], "y": p["y"], "rotation": rot})
+                    continue
             end = self._stub(p, g, length=STUB if kind == "label" else GRID)
+            if kind == "label" and end and any(_on_segment(end, w[:2], w[2:4]) for w in g["wires"]):
+                end = None
             if end:
                 self._edit({"op": "add_wire", "points": [list(p.at), list(end)]})
             at = end or p.at
-            if kind == "label" and p["side"] in ("left", "right"):
-                # the wire runs on under the whole name: the label sits on the wire's far end and lies back over it
-                w = math.ceil((self._width(name) + 0.6) / 1.27) * 1.27
-                far = (_r(at[0] + (w if p["side"] == "right" else -w)), at[1])
-                if not self._blocked([at, far], g, (at,)):
+            if kind == "label":
+                # A vertical pin needs a short elbow, never vertical text.
+                dx = _DIR[p["side"]][0]
+                rot = 0
+                for sign in ((dx,) if dx else (1, -1)):
+                    far = (_r(at[0] + sign * width), at[1])
+                    if (self._blocked([at, far], g, (at,)) or self._crossings([at, far], g)
+                            or any(_on_segment(far, w[:2], w[2:4]) for w in g["wires"])):
+                        continue
                     self._edit({"op": "add_wire", "points": [list(at), list(far)]})
-                    self._edit({"op": "add_label", "kind": kind, "text": name, "x": far[0], "y": far[1], "rotation": 180 if p["side"] == "right" else 0})
-                    continue
+                    at = far
+                    rot = 180 if sign > 0 else 0
+                    break
+                # A blocked pin may still have a drawn-through wire. Junction
+                # turns the label over it and reports any unresolved overhang.
+                self._edit({"op": "add_label", "kind": kind, "text": name, "x": at[0], "y": at[1], "rotation": rot})
+                continue
             e = {"op": "add_label", "kind": kind, "text": name, "x": at[0], "y": at[1], "rotation": _LABEL_ROT[p["side"]]}
-            if kind != "label":
-                e["shape"] = shape or _SHAPE.get(p.get("type", ""), "passive")
+            e["shape"] = shape or _SHAPE.get(p.get("type", ""), "passive")
             self._edit(e)
 
     def power(self, pin, name: str) -> None:

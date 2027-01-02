@@ -11,6 +11,8 @@ This repository is not KiCad. Junction's issues and pull requests belong on GitH
 When creating, editing or cleaning up an actual schematic, follow the
 [schematic drawing rules](server/web/domains/pcb/mcp/guide.md#drawing-schematics) by default.
 Use **Decoupling** for supply capacitor sections. Reserve **Bypass** for an actual bypass path or mode.
+On every sheet, place each local net label horizontally just above its wire. Turn the label inward
+so the wire runs under the entire name. Extend a clear wire end just enough if needed, preserving connectivity.
 Make cosmetic symbol edits on project-local copies only. Verify every pin, intentional no-connect,
 part identity, value, footprint and net against the pre-cleanup drawing.
 
