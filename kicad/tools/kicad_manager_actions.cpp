@@ -31,6 +31,15 @@
 #undef _
 #define _(s) s
 
+#ifdef __WXMAC__
+TOOL_ACTION KICAD_MANAGER_ACTIONS::newWindow( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.newWindow" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_CTRL + MD_SHIFT + 'N' )
+        .FriendlyName( _( "New Window" ) )
+        .Tooltip( _( "Open another project manager window" ) ) );
+#endif
+
 TOOL_ACTION KICAD_MANAGER_ACTIONS::newProject( TOOL_ACTION_ARGS()
         .Name( "kicad.Control.newProject" )
         .Scope( AS_GLOBAL )

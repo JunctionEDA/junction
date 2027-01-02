@@ -22,6 +22,8 @@
 #include <common.h>
 #include <confirm.h>
 #include <eda_doc.h>
+#include <datasheet/offline.h>
+#include <project.h>
 #include <embedded_files.h>
 #include <gestfich.h>
 #include <settings/common_settings.h>
@@ -67,6 +69,14 @@ bool GetAssociatedDocument( wxWindow* aParent, const wxString& aDocName, PROJECT
 
     // Replace before resolving as we might have a URL in a variable
     docname = ResolveUriByEnvVars( aDocName, aProject );
+
+    if( aProject && !aProject->IsNullProject() )
+    {
+        wxString local = DATASHEET::LocalCopy( aProject->GetProjectDirectory(), docname );
+
+        if( !local.empty() && OpenPDF( local ) )
+            return true;
+    }
 
     // We don't want the wx error message about not being able to open the URI
     {

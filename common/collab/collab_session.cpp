@@ -39,9 +39,9 @@ static double collabNowMs()
 }
 
 // Marshal WS-thread callbacks onto the UI thread (KICAD_API_SERVER pattern).
-wxDEFINE_EVENT( COLLAB_WS_CONNECTED_EVENT, wxCommandEvent );
-wxDEFINE_EVENT( COLLAB_WS_DISCONNECTED_EVENT, wxCommandEvent );
-wxDEFINE_EVENT( COLLAB_WS_MESSAGE_EVENT, wxCommandEvent );
+wxDEFINE_EVENT( COLLAB_WS_CONNECTED_EVENT, wxThreadEvent );
+wxDEFINE_EVENT( COLLAB_WS_DISCONNECTED_EVENT, wxThreadEvent );
+wxDEFINE_EVENT( COLLAB_WS_MESSAGE_EVENT, wxThreadEvent );
 
 static const wxChar* const traceCollab = wxT( "COLLAB" );
 
@@ -66,22 +66,27 @@ void COLLAB_SESSION::Shutdown()
 {
     COLLAB_FONTS::Shutdown();
 
-    if( !s_instance )
-        return;
+    if( s_instance )
+        s_instance->stopWorkers();
+}
 
-    // Join the worker before curl global cleanup: a task mid-request holds
-    // curl state that must not outlive it.
+
+void COLLAB_SESSION::stopWorkers()
+{
     {
-        std::unique_lock<std::mutex> lock( s_instance->m_workMutex );
-        s_instance->m_workStop = true;
+        std::unique_lock<std::mutex> lock( m_workMutex );
+        m_workStop = true;
     }
 
-    s_instance->m_workCv.notify_all();
+    m_workCv.notify_all();
 
-    if( s_instance->m_worker.joinable() )
-        s_instance->m_worker.join();
+    // No more tasks can be queued. Stop the current socket here while the
+    // worker drains outstanding requests and joins any previous sockets.
+    Disconnect();
 
-    s_instance->Disconnect();
+    // No curl user may outlive global cleanup.
+    if( m_worker.joinable() )
+        m_worker.join();
 }
 
 
@@ -163,7 +168,7 @@ COLLAB_SESSION::COLLAB_SESSION()
 
 COLLAB_SESSION::~COLLAB_SESSION()
 {
-    Disconnect();
+    stopWorkers();
 }
 
 
@@ -184,6 +189,10 @@ void COLLAB_SESSION::setState( STATE aState )
 
 void COLLAB_SESSION::Connect( const wxString& aToken, const wxString& aLinkToken )
 {
+    // A pending UI callback must not resurrect a socket during curl cleanup.
+    if( m_workStop )
+        return;
+
     Disconnect();
 
     // A libcurl without ws/wss (e.g. the macOS system one) would otherwise fail
@@ -215,23 +224,31 @@ void COLLAB_SESSION::Connect( const wxString& aToken, const wxString& aLinkToken
 
     COLLAB_WS_CLIENT::CALLBACKS callbacks;
 
-    // All three fire on the WS thread; hand off to the UI thread immediately.
-    callbacks.onConnected = [this]()
+    // The old socket may still be unwinding after a project switch. Stamp
+    // every event with the generation captured here, never the current one.
+    auto post = [this, generation = m_generation]( wxEventType aType,
+                                                   std::shared_ptr<const nlohmann::json> aMsg = {} )
     {
-        wxQueueEvent( this, new wxCommandEvent( COLLAB_WS_CONNECTED_EVENT ) );
-    };
-    callbacks.onDisconnected = [this]()
-    {
-        wxQueueEvent( this, new wxCommandEvent( COLLAB_WS_DISCONNECTED_EVENT ) );
-    };
-    const long generation = m_generation;
+        auto event = std::make_unique<wxThreadEvent>( aType );
+        event->SetExtraLong( generation );
 
-    callbacks.onMessage = [this, generation]( std::string&& aMsg )
+        if( aMsg )
+            event->SetPayload( aMsg );
+
+        wxQueueEvent( this, event.release() );
+    };
+
+    callbacks.onConnected = [post]() { post( COLLAB_WS_CONNECTED_EVENT ); };
+    callbacks.onDisconnected = [post]() { post( COLLAB_WS_DISCONNECTED_EVENT ); };
+    callbacks.onMessage = [post]( std::string&& aMsg )
     {
-        wxCommandEvent* evt = new wxCommandEvent( COLLAB_WS_MESSAGE_EVENT );
-        evt->SetClientData( new std::string( std::move( aMsg ) ) );
-        evt->SetExtraLong( generation );
-        wxQueueEvent( this, evt );
+        // Parse on the socket thread, in wire order. The event owns the result
+        // even if it is discarded without being delivered.
+        nlohmann::json message = nlohmann::json::parse( aMsg, nullptr, false );
+
+        if( !message.is_discarded() )
+            post( COLLAB_WS_MESSAGE_EVENT,
+                  std::make_shared<const nlohmann::json>( std::move( message ) ) );
     };
 
     m_ws->Start( wsUrl.ToStdString( wxConvUTF8 ), std::move( callbacks ) );
@@ -240,14 +257,21 @@ void COLLAB_SESSION::Connect( const wxString& aToken, const wxString& aLinkToken
 
 void COLLAB_SESSION::Disconnect()
 {
-    if( m_ws )
-    {
-        m_ws->Stop();
-        m_ws.reset();
-    }
+    ++m_generation;
 
-    // Any event still queued from the connection we just stopped is stale.
-    m_generation++;
+    if( m_workStop )
+    {
+        m_ws.reset();   // Shutdown: the destructor joins synchronously.
+    }
+    else if( m_ws )
+    {
+        m_ws->RequestStop();
+
+        // RunAsync takes a copyable task. Transfer sole ownership into it so
+        // joining a slow handshake or receive never blocks the editor.
+        std::shared_ptr<COLLAB_WS_CLIENT> old = std::move( m_ws );
+        RunAsync( [old = std::move( old )]() { old->Stop(); } );
+    }
 
     for( auto& [docId, doc] : m_docs )
         doc.peers.clear();
@@ -314,8 +338,11 @@ void COLLAB_SESSION::sendJson( const nlohmann::json& aMsg )
 }
 
 
-void COLLAB_SESSION::onWsConnected( wxCommandEvent& )
+void COLLAB_SESSION::onWsConnected( wxThreadEvent& aEvent )
 {
+    if( aEvent.GetExtraLong() != m_generation )
+        return;
+
     wxLogTrace( traceCollab, wxS( "ws connected; sending hello" ) );
 
     nlohmann::json hello = {
@@ -333,8 +360,11 @@ void COLLAB_SESSION::onWsConnected( wxCommandEvent& )
 }
 
 
-void COLLAB_SESSION::onWsDisconnected( wxCommandEvent& )
+void COLLAB_SESSION::onWsDisconnected( wxThreadEvent& aEvent )
 {
+    if( aEvent.GetExtraLong() != m_generation )
+        return;
+
     wxLogTrace( traceCollab, wxS( "ws disconnected" ) );
 
     for( auto& [docId, doc] : m_docs )
@@ -353,19 +383,14 @@ void COLLAB_SESSION::onWsDisconnected( wxCommandEvent& )
 }
 
 
-void COLLAB_SESSION::onWsMessage( wxCommandEvent& aEvent )
+void COLLAB_SESSION::onWsMessage( wxThreadEvent& aEvent )
 {
-    // unique_ptr regardless of generation: the payload must be freed even when
-    // the message itself is stale.
-    std::unique_ptr<std::string> payload(
-            static_cast<std::string*>( aEvent.GetClientData() ) );
-
-    if( !payload || aEvent.GetExtraLong() != m_generation )
+    if( aEvent.GetExtraLong() != m_generation )
         return;
 
     try
     {
-        routeMessage( nlohmann::json::parse( *payload ) );
+        routeMessage( *aEvent.GetPayload<std::shared_ptr<const nlohmann::json>>() );
     }
     catch( const std::exception& e )
     {

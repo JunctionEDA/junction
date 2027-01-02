@@ -41,6 +41,9 @@ public:
     /// @copydoc TOOL_INTERACTIVE::Reset()
     void Reset( RESET_REASON aReason ) override;
 
+#ifdef __WXMAC__
+    int NewWindow( const TOOL_EVENT& aEvent );
+#endif
     int NewProject( const TOOL_EVENT& aEvent );
     int NewFromRepository( const TOOL_EVENT& aEvent );
     int NewJobsetFile( const TOOL_EVENT& aEvent );

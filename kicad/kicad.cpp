@@ -25,6 +25,7 @@
 
 
 #include <crash_log.h>
+#include <datasheet/offline.h>
 #include <collab/collab_product.h>
 #include <wx/filename.h>
 #include <wx/log.h>
@@ -41,6 +42,7 @@
 #include <kiway.h>
 #include <macros.h>
 #include <paths.h>
+#include <project.h>
 #include <richio.h>
 #include <settings/settings_manager.h>
 #include <settings/kicad_settings.h>
@@ -438,39 +440,53 @@ bool PGM_KICAD::OnPgmInit()
             }
         }
 
-        // If no file was given as an argument, check that there was a file open.
-        if( projToLoad.IsEmpty() && settings->m_OpenProjects.size() && !parser.FoundSwitch( "new" ) )
-        {
-            wxString last_pro = settings->m_OpenProjects.front();
-            settings->m_OpenProjects.erase( settings->m_OpenProjects.begin() );
+        bool restoreSession = projToLoad.empty() && !settings->m_OpenProjects.empty() && !parser.FoundSwitch( "new" );
 
-            if( wxFileExists( last_pro ) )
-            {
-                // Try to open the last opened project,
-                // if a project name is not given when starting Kicad
-                projToLoad = last_pro;
-            }
+#ifdef __WXMAC__
+        // Launch Services' `open -n` starts a new process without passing our own --new switch.
+        if( managerFrame->IsEmptyExtraWindow() )
+            restoreSession = false;
+#endif
+
+        if( restoreSession )
+        {
+            projToLoad = settings->m_OpenProjects.front();
+            settings->m_OpenProjects.erase( settings->m_OpenProjects.begin() );
         }
 
-        loaded = false;
-
-        // Do not attempt to load a non-existent project file.
-        if( !projToLoad.empty() )
+        auto loadProject = [managerFrame, projToLoad]()
         {
             wxFileName fn( projToLoad );
 
-            if( fn.Exists() && (   fn.GetExt() == FILEEXT::ProjectFileExtension
-                                || fn.GetExt() == FILEEXT::LegacyProjectFileExtension ) )
+            if( !projToLoad.empty() && fn.FileExists()
+                    && ( fn.GetExt() == FILEEXT::ProjectFileExtension
+                         || fn.GetExt() == FILEEXT::LegacyProjectFileExtension ) )
             {
                 fn.MakeAbsolute();
 
-                if( appType == KICAD_MAIN_FRAME_T )
-                    loaded = managerFrame->LoadProject( fn );
+                if( managerFrame->LoadProject( fn ) )
+                    return true;
             }
-        }
 
-        if( !loaded && appType == KICAD_MAIN_FRAME_T )
             managerFrame->PreloadAllLibraries();
+            return false;
+        };
+
+#ifdef __WXMAC__
+        // Finder delivers the initial document after OnInit, before the first queued
+        // callback. Give it priority over the saved project on a cold launch.
+        if( restoreSession )
+        {
+            managerFrame->CallAfter(
+                    [managerFrame, loadProject]()
+                    {
+                        if( !managerFrame->IsProjectActive() )
+                            loadProject();
+                    } );
+        }
+        else
+#endif
+            loaded = loadProject();
     }
 
     if( mergetoolFrame )
@@ -544,6 +560,8 @@ void PGM_KICAD::OnPgmExit()
     // setting it here the pool wait below can block for up to 120 seconds.
     m_libraryPreloadAbort.store( true );
 
+    DATASHEET::CancelDownloads();
+
     // Abort and wait on any background jobs, if InitPgm() got far enough to start the pool
     if( m_singleton.m_ThreadPool )
     {
@@ -576,15 +594,62 @@ void PGM_KICAD::OnPgmExit()
 }
 
 
+// An editor or a dialog can be the top window. KiCad frames need C++ RTTI here,
+// as wxDynamicCast would match any wxFrame.
+static KICAD_MANAGER_FRAME* findProjectManager()
+{
+    for( wxWindow* window : wxTopLevelWindows )
+    {
+        if( auto* frame = dynamic_cast<KICAD_MANAGER_FRAME*>( window ) )
+            return frame;
+    }
+
+    return nullptr;
+}
+
+
+#ifdef __WXMAC__
+void PGM_KICAD::MacNewWindow( wxWindow* aParent, const wxString& aProject )
+{
+    // Each manager needs its own KIWAY and active project. Run this bundle's actual
+    // executable so Launch Services cannot redirect the request back to us.
+    wxWCharBuffer executable = wxStandardPaths::Get().GetExecutablePath().wc_str();
+    wxWCharBuffer project = aProject.wc_str();
+    const wchar_t* args[] = { executable.data(), L"--new", aProject.empty() ? nullptr : project.data(), nullptr };
+
+    wxExecuteEnv env;
+    wxGetEnvMap( &env.env );
+    env.env.erase( PROJECT_VAR_NAME );
+
+    if( !wxExecute( args, wxEXEC_ASYNC | wxEXEC_MAKE_GROUP_LEADER, nullptr, &env ) )
+        DisplayErrorMessage( aParent, _( "Could not open a new Junction window." ) );
+}
+#endif
+
+
 void PGM_KICAD::MacOpenFile( const wxString& aFileName )
 {
-#if defined(__WXMAC__)
+#ifdef __WXMAC__
+    KICAD_MANAGER_FRAME* frame = findProjectManager();
 
-    KICAD_MANAGER_FRAME* frame = (KICAD_MANAGER_FRAME*) App().GetTopWindow();
+    if( !frame || !wxFileExists( aFileName ) )
+        return;
 
-    if( !aFileName.empty() && wxFileExists( aFileName ) )
-        frame->LoadProject( wxFileName( aFileName ) );
+    wxFileName file( aFileName );
 
+    if( frame->IsProjectActive() && !file.SameAs( wxFileName( frame->GetProjectFileName() ) ) )
+    {
+        MacNewWindow( frame, aFileName );
+        return;
+    }
+
+    if( frame->IsIconized() )
+        frame->Iconize( false );
+
+    frame->Raise();
+
+    if( !frame->IsProjectActive() )
+        frame->LoadProject( file );
 #endif
 }
 
@@ -707,25 +772,17 @@ struct APP_KICAD : public wxApp
     }
 #endif
 
-    // Route a stashed kicad-collab:// link to the project manager.  The manager
-    // is not necessarily GetTopWindow() (an editor frame can be frontmost), so
-    // search all top-level windows for it.
+    // Route a stashed kicad-collab:// link to the project manager.
     void flushPendingCollabUrl()
     {
         if( m_pendingCollabUrl.IsEmpty() )
             return;
 
-        for( wxWindow* win : wxTopLevelWindows )
+        if( KICAD_MANAGER_FRAME* frame = findProjectManager() )
         {
-            // dynamic_cast, not wxDynamicCast: KiCad frames carry no wx RTTI, so
-            // wxDynamicCast resolves to wxFrame's class info and matches ANY frame.
-            if( KICAD_MANAGER_FRAME* frame = dynamic_cast<KICAD_MANAGER_FRAME*>( win ) )
-            {
-                wxString url = m_pendingCollabUrl;
-                m_pendingCollabUrl.Clear();
-                frame->HandleCollabJoinLink( url );
-                return;
-            }
+            wxString url = m_pendingCollabUrl;
+            m_pendingCollabUrl.Clear();
+            frame->HandleCollabJoinLink( url );
         }
         // Manager not up yet (launched by the URL); OnInit flushes again.
     }

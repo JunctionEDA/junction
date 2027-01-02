@@ -507,7 +507,7 @@ std::optional<nlohmann::json> COLLAB_REST::ListProjectFonts( const wxString& aSe
 
 bool COLLAB_REST::UploadSnapshot( const wxString& aServerUrl, const wxString& aToken,
                                   const wxString& aDocId, long long aSeq,
-                                  const std::string& aBytes )
+                                  const std::string& aBytes, bool* aWritten )
 {
     KICAD_CURL_EASY curl;
     setupRequest( curl,
@@ -522,6 +522,14 @@ bool COLLAB_REST::UploadSnapshot( const wxString& aServerUrl, const wxString& aT
     curl_easy_setopt( curl.GetCurl(), CURLOPT_POSTFIELDSIZE_LARGE,
                       static_cast<curl_off_t>( aBytes.size() ) );
     curl_easy_setopt( curl.GetCurl(), CURLOPT_COPYPOSTFIELDS, aBytes.data() );
+
+    if( aWritten )
+    {
+        // A successful POST can mean the sequence already had a snapshot.
+        auto reply = performJson( curl );
+        *aWritten = reply && reply->is_object() && reply->value( "written", false );
+        return reply && reply->is_object() && reply->value( "ok", false );
+    }
 
     return performOk( curl );
 }
@@ -669,10 +677,22 @@ std::optional<nlohmann::json> COLLAB_REST::CreateBlankProject( const wxString& a
     KICAD_CURL_EASY curl;
     setupRequest( curl, aServerUrl + wxS( "/api/projects/blank" ), aToken );
 
-    nlohmann::json body = { { "name", aName.ToStdString( wxConvUTF8 ) } };
+    // The desktop opens a .kicad_pro even if the account defaults to an empty CAD workspace.
+    setJsonBody( curl, { { "name", aName.utf8_string() }, { "template", "pcb" } } );
+    return performJson( curl, aError );
+}
 
-    setJsonBody( curl, body );
 
+std::optional<nlohmann::json> COLLAB_REST::CreatePcb( const wxString& aServerUrl,
+                                                      const wxString& aToken,
+                                                      const wxString& aProjectId,
+                                                      const wxString& aName, ERROR_INFO* aError )
+{
+    KICAD_CURL_EASY curl;
+    setupRequest( curl, aServerUrl + wxS( "/api/projects/" ) + aProjectId + wxS( "/pcbs" ),
+                  aToken );
+
+    setJsonBody( curl, { { "name", aName.utf8_string() } } );
     return performJson( curl, aError );
 }
 

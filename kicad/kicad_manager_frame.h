@@ -27,6 +27,10 @@
 
 #include <mdw/client/mdw_subscription.h>
 
+#ifdef __WXMAC__
+#include <kiplatform/io.h>
+#endif
+
 class ACTION_TOOLBAR;
 class BITMAP_BUTTON;
 class EDA_BASE_FRAME;
@@ -281,6 +285,10 @@ public:
     const wxString GetProjectFileName() const;
 
     bool IsProjectActive();
+
+#ifdef __WXMAC__
+    bool IsEmptyExtraWindow() const { return m_emptyExtraWindow; }
+#endif
     // read only accessors
     const wxString SchFileName();
     const wxString SchLegacyFileName();
@@ -353,7 +361,11 @@ private:
     /// Report how a restart of the open project's backend ended
     void onConnectionChanged( const wxString& aProjectPath );
 
+    struct SYNC_REQUEST;
+    void showSyncChoices( const std::shared_ptr<SYNC_REQUEST>& aRequest );
+
 private:
+    std::shared_ptr<SYNC_REQUEST> m_syncRequest; ///< Current sync-settings operation, if any.
     COLLAB_AUTH           m_collabAuth;
     bool                  m_collabPublishing = false;   ///< an upload is running in the background
     bool                  m_collabSignedIn = false;
@@ -366,6 +378,11 @@ private:
     bool                  m_active_project;
     bool                  m_showHistoryPanel;
     bool                  m_showGitCommitPanel;
+
+#ifdef __WXMAC__
+    KIPLATFORM::IO::FILE_LOCK m_localProjectLock;
+    bool                      m_emptyExtraWindow;
+#endif
 
     PROJECT_TREE_PANE*    m_projectTreePane;
     LOCAL_HISTORY_PANE*   m_historyPane;

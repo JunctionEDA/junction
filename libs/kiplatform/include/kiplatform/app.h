@@ -124,6 +124,11 @@ namespace KIPLATFORM
          */
         void RegisterURLSchemeHandler( std::function<void( const wxString& aUrl )> aHandler );
 
+#ifdef __APPLE__
+        /// Whether another process is running this same app bundle.
+        bool IsAnotherInstanceRunning();
+#endif
+
         /**
          * Raise or lower the scheduling priority of the calling thread.
          *

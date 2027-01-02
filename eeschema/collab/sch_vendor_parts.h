@@ -65,6 +65,9 @@ std::unique_ptr<LIB_SYMBOL> SymbolFromPart( const nlohmann::json& aPart, const w
 LIB_ID Install( PROJECT& aProject, const nlohmann::json& aPart, const wxString& aNickname,
                 wxString& aError, wxString* aNote = nullptr );
 
+/// Only reuse a saved symbol for the same distributor, order number and manufacturer part.
+bool MatchesListing( const LIB_SYMBOL& aSymbol, const nlohmann::json& aHit );
+
 /// One line for a search result: "C8734  STM32F103C8T6  STMicroelectronics".
 wxString ResultTitle( const nlohmann::json& aResult );
 

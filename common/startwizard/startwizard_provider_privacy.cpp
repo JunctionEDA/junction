@@ -24,6 +24,7 @@
 #include <settings/kicad_settings.h>
 
 #include <startwizard/startwizard_provider_privacy.h>
+#include <datasheet/offline.h>
 #include <dialogs/panel_startwizard_privacy_base.h>
 #include <settings/settings_manager.h>
 
@@ -39,6 +40,11 @@ public:
         // One box for both of Preferences' settings, so it says what happens and not only that something is checked
         m_cbAutoUpdateKiCad->SetLabel( _( "Download new versions of Junction and install them when you quit" ) );
 
+        m_stIntro->SetLabel( _( "Allow Junction to connect to the Internet for these features?" ) );
+        m_cbDownloadDatasheets = new wxCheckBox( m_cbAutoUpdatePCM->GetParent(), wxID_ANY,
+                _( "Download linked datasheet PDFs into local projects for offline use" ) );
+        m_cbAutoUpdatePCM->GetContainingSizer()->Add( m_cbDownloadDatasheets, 0, wxALL, 5 );
+
 #ifndef KICAD_UPDATE_CHECK
         m_cbAutoUpdateKiCad->Hide();
 #endif
@@ -52,6 +58,7 @@ public:
     {
         m_model->m_autoUpdateKiCad = m_cbAutoUpdateKiCad->GetValue();
         m_model->m_autoUpdatePCM   = m_cbAutoUpdatePCM->GetValue();
+        m_model->m_downloadDatasheets = m_cbDownloadDatasheets->GetValue();
         m_model->m_enableApi       = m_cbApi->GetValue();
 
 #ifdef KICAD_USE_SENTRY
@@ -67,6 +74,7 @@ public:
     {
         m_cbAutoUpdateKiCad->SetValue( m_model->m_autoUpdateKiCad );
         m_cbAutoUpdatePCM->SetValue( m_model->m_autoUpdatePCM );
+        m_cbDownloadDatasheets->SetValue( m_model->m_downloadDatasheets );
         m_cbApi->SetValue( m_model->m_enableApi );
 
 #ifdef KICAD_USE_SENTRY
@@ -77,6 +85,7 @@ public:
     }
 
 private:
+    wxCheckBox* m_cbDownloadDatasheets;
     std::shared_ptr<STARTWIZARD_PROVIDER_PRIVACY_MODEL> m_model;
 };
 
@@ -99,6 +108,7 @@ bool STARTWIZARD_PROVIDER_PRIVACY::NeedsUserInput() const
 wxPanel* STARTWIZARD_PROVIDER_PRIVACY::GetWizardPanel( wxWindow* aParent, STARTWIZARD* aWizard )
 {
     m_model = std::make_shared<STARTWIZARD_PROVIDER_PRIVACY_MODEL>();
+    m_model->m_downloadDatasheets = DATASHEET::DownloadsEnabled();
     return new PANEL_STARTWIZARD_PRIVACY( m_model, aParent );
 }
 
@@ -111,6 +121,7 @@ void STARTWIZARD_PROVIDER_PRIVACY::Finish()
     settings->m_KiCadUpdateCheck    = m_model->m_autoUpdateKiCad;
     settings->m_KiCadInstallUpdates = m_model->m_autoUpdateKiCad;
     settings->m_PcmUpdateCheck      = m_model->m_autoUpdatePCM;
+    DATASHEET::SetDownloadsEnabled( m_model->m_downloadDatasheets );
     commonSettings->m_DoNotShowAgain.update_check_prompt = true;
     commonSettings->m_Api.enable_server = m_model->m_enableApi;
 

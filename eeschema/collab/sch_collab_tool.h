@@ -318,6 +318,13 @@ private:
     int                                    m_pinFollowTick = 0;
     std::map<wxString, wxString> m_pathByDocId;
     std::map<wxString, wxString> m_remoteByDocId; ///< project paths as seen by online peers
+    // A newly announced sheet may not yet have its first snapshot.
+    struct SHEET_JOIN
+    {
+        wxLongLong retryAt = 0;
+        unsigned   attempts = 0;
+    };
+    std::map<wxString, SHEET_JOIN> m_sheetJoins;
 
     nlohmann::json m_lastSentState;
     wxString       m_lastSentDocId;
@@ -325,7 +332,7 @@ private:
     wxDateTime     m_lastPresenceSend;  ///< for the idle keepalive
     wxDateTime     m_lastRejectNotice;  ///< throttles the rejected-edit infobar
     bool           m_presenceDirty;
-    wxString       m_autoJoinProject;   ///< project path an auto-join was attempted for
+    wxString       m_autoJoinProject;   ///< project file an auto-join was attempted for
 
     ///< The online project this frame joined, cleared by endSession().  Deliberately
     ///< ours rather than COLLAB_SESSION::ProjectId(): the process-wide value belongs to
@@ -333,6 +340,6 @@ private:
     ///< File > Copy Share Link went on minting invites for a project we had left.
     wxString       m_projectId;
     long long      m_projectOwnerId = 0; ///< owner of the joined online project (0 = unknown)
-    bool           m_publishing = false;  ///< the project is being uploaded in the background
+    bool           m_projectPending = false; ///< publishing or joining by invitation
     bool           m_startedHere = false; ///< this frame published the project / started the session
 };

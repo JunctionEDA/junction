@@ -161,6 +161,15 @@ wxFileName KICAD_MANAGER_CONTROL::newProjectDirectory( wxString* aFileName, bool
 }
 
 
+#ifdef __WXMAC__
+int KICAD_MANAGER_CONTROL::NewWindow( const TOOL_EVENT& aEvent )
+{
+    PgmTop().MacNewWindow( m_frame );
+    return 0;
+}
+#endif
+
+
 int KICAD_MANAGER_CONTROL::NewProject( const TOOL_EVENT& aEvent )
 {
     // The built-in "default" template lives in the stable default user templates path so that it
@@ -1197,6 +1206,9 @@ int KICAD_MANAGER_CONTROL::CheckForUpdates( const TOOL_EVENT& aEvent )
 
 void KICAD_MANAGER_CONTROL::setTransitions()
 {
+#ifdef __WXMAC__
+    Go( &KICAD_MANAGER_CONTROL::NewWindow,          KICAD_MANAGER_ACTIONS::newWindow.MakeEvent() );
+#endif
     Go( &KICAD_MANAGER_CONTROL::NewProject,         KICAD_MANAGER_ACTIONS::newProject.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::NewFromRepository,  KICAD_MANAGER_ACTIONS::newFromRepository.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::NewJobsetFile,      KICAD_MANAGER_ACTIONS::newJobsetFile.MakeEvent() );

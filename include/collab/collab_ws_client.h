@@ -63,6 +63,9 @@ public:
     /// Start the background thread against aWsUrl (ws:// or wss://).
     void Start( const std::string& aWsUrl, CALLBACKS aCallbacks );
 
+    /// Signal cancellation without waiting. Keep the client alive until Stop() joins it.
+    void RequestStop();
+
     /// Stop the thread and close the connection. Safe to call twice.
     void Stop();
 

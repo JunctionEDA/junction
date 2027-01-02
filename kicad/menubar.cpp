@@ -115,6 +115,9 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
     // Ensure the title is up to date after changing language
     openRecentMenu->SetTitle( _( "Open Recent" ) );
 
+#ifdef __WXMAC__
+    fileMenu->Add( KICAD_MANAGER_ACTIONS::newWindow );
+#endif
     fileMenu->Add( KICAD_MANAGER_ACTIONS::newProject );
 
     if( Pgm().GetCommonSettings() && Pgm().GetCommonSettings()->m_Git.enableGit )

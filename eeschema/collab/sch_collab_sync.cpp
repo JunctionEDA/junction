@@ -21,6 +21,7 @@
 #include "sch_collab_tool.h"
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <set>
@@ -443,12 +444,20 @@ const COMMIT::COMMIT_LINE* stagedAddOf( const SCH_COMMIT& aCommit, const KIID& a
 
 /// The absolute file a sheet names, resolved the way KiCad does: against the directory of
 /// the sheet that holds it.
-wxFileName sheetFileOf( const SCH_SHEET* aSheet, const SCH_SCREEN* aParentScreen )
+wxFileName sheetFileOf( const SCH_SHEET* aSheet, const SCH_SCREEN* aParentScreen,
+                        const wxString& aProjectDir )
 {
     wxFileName fn( aSheet->GetFileName() );
 
     if( fn.IsRelative() && aParentScreen && !aParentScreen->GetFileName().IsEmpty() )
-        fn.MakeAbsolute( wxFileName( aParentScreen->GetFileName() ).GetPath() );
+    {
+        wxFileName parent( aParentScreen->GetFileName() );
+
+        if( parent.IsRelative() && !aProjectDir.empty() )
+            parent.MakeAbsolute( aProjectDir );
+
+        fn.MakeAbsolute( parent.GetPath() );
+    }
 
     return fn;
 }
@@ -469,8 +478,23 @@ wxFileName sheetFileOf( const SCH_SHEET* aSheet, const SCH_SCREEN* aParentScreen
  */
 bool attachSheetScreen( SCHEMATIC& aSchematic, SCH_SCREEN* aParentScreen, SCH_SHEET* aSheet )
 {
-    const wxFileName file = sheetFileOf( aSheet, aParentScreen );
+    const wxString projectDir = aSchematic.IsValid() ? aSchematic.Project().GetProjectPath() : wxString();
+    const wxFileName file = sheetFileOf( aSheet, aParentScreen, projectDir );
     SCH_SCREEN*      shared = nullptr;
+
+    // Check the board boundary before attaching a writable screen. Checking
+    // only at registration time leaves Save free to write into another PCB.
+    if( !projectDir.empty() )
+    {
+        wxFileName relative( file );
+
+        if( !relative.MakeRelativeTo( projectDir )
+            || COLLAB_PROJECT::RemotePath( projectDir, aSchematic.Project().GetProjectName(),
+                                            relative.GetFullPath( wxPATH_UNIX ) ).empty() )
+        {
+            return false;
+        }
+    }
 
     for( const SCH_SHEET_PATH& path : aSchematic.Hierarchy() )
     {
@@ -481,8 +505,11 @@ bool attachSheetScreen( SCHEMATIC& aSchematic, SCH_SCREEN* aParentScreen, SCH_SH
 
         wxFileName candidate( screen->GetFileName() );
 
-        if( candidate.IsRelative() != file.IsRelative() ? candidate.GetFullName() == file.GetFullName()
-                                                        : candidate == file )
+        // Different board folders can both contain a power.kicad_sch.
+        if( candidate.IsRelative() && !projectDir.empty() )
+            candidate.MakeAbsolute( projectDir );
+
+        if( candidate == file )
         {
             shared = screen;
             break;
@@ -505,6 +532,30 @@ bool attachSheetScreen( SCHEMATIC& aSchematic, SCH_SCREEN* aParentScreen, SCH_SH
         }
 
         aSheet->SetScreen( shared );
+        return true;
+    }
+
+    // A referenced file may be present but not currently open. Never let an
+    // empty placeholder overwrite it while the first snapshot is in flight.
+    if( file.FileExists() )
+    {
+        wxFFile input( file.GetFullPath(), wxS( "rb" ) );
+
+        if( !input.IsOpened() || input.Length() <= 0 )
+            return false;
+
+        std::string text( input.Length(), '\0' );
+        SCH_SHEET existing;
+        existing.SetScreen( new SCH_SCREEN( &aSchematic ) );
+
+        if( input.Read( text.data(), text.size() ) != text.size()
+            || !looksLikeDocument( text ) || !SCH_COLLAB::ParseIntoScreen( text, existing, nullptr ) )
+        {
+            return false;
+        }
+
+        existing.GetScreen()->SetFileName( file.GetFullPath() );
+        aSheet->SetScreen( existing.GetScreen() );
         return true;
     }
 
@@ -709,6 +760,14 @@ bool SCH_COLLAB::ApplyItemChange( SCHEMATIC& aSchematic, SCH_SCREEN* aScreen,
 
         SCH_ITEM* item = aResolveInScreen ? findInScreen( aScreen, id )
                                           : aSchematic.ResolveItem( id, nullptr, true );
+
+        // Copied sheets can contain identical item IDs. A document-scoped
+        // operation must never target a different screen in the hierarchy.
+        if( item && aScreen && item->GetParent() != aScreen
+            && dynamic_cast<SCH_SCREEN*>( item->GetParent() ) )
+        {
+            item = findInScreen( aScreen, id );
+        }
 
         // Ops address top-level screen items only; a hit on a child (field, pin) means
         // a malformed or unsupported op.
@@ -1152,6 +1211,7 @@ void SCH_COLLAB::ApplyRemoteOp( SCHEMATIC& aSchematic, SCH_SCREEN* aScreen,
 SCH_COLLAB_SYNC::SCH_COLLAB_SYNC( SCH_EDIT_FRAME* aFrame,
                                   const std::map<wxString, wxString>& aDocIdByPath ) :
         m_frame( aFrame ),
+        m_link( aFrame->Prj().GetProjectFullName() ),
         m_docIdByPath( aDocIdByPath ),
         m_applyingRemote( false ),
         m_opCounter( 0 )
@@ -1177,7 +1237,12 @@ wxString SCH_COLLAB_SYNC::relPathForScreen( const SCH_SCREEN* aScreen ) const
         return wxEmptyString;
 
     wxFileName fn( aScreen->GetFileName() );
-    fn.MakeRelativeTo( m_frame->Prj().GetProjectPath() );
+
+    if( fn.IsRelative() )
+        fn.MakeAbsolute( m_frame->Prj().GetProjectPath() );
+
+    if( !fn.MakeRelativeTo( m_frame->Prj().GetProjectPath() ) )
+        return wxEmptyString;
 
     return fn.GetFullPath( wxPATH_UNIX );
 }
@@ -1197,12 +1262,13 @@ wxString SCH_COLLAB_SYNC::relPathForSheet( const SCH_SCREEN* aParentScreen,
     // that holds it, not to the project root.  Registering the raw name instead means a sheet
     // one directory down registers as "power.kicad_sch" while its screen reports
     // "sub/power.kicad_sch", and screenForDocId() never matches it again.
-    wxFileName fn( aSheet->GetFileName() );
+    wxFileName fn = sheetFileOf( aSheet, aParentScreen, m_frame->Prj().GetProjectPath() );
 
-    if( fn.IsRelative() && aParentScreen )
-        fn.MakeAbsolute( wxFileName( aParentScreen->GetFileName() ).GetPath() );
+    if( fn.IsRelative() )
+        fn.MakeAbsolute( m_frame->Prj().GetProjectPath() );
 
-    fn.MakeRelativeTo( m_frame->Prj().GetProjectPath() );
+    if( !fn.MakeRelativeTo( m_frame->Prj().GetProjectPath() ) )
+        return wxEmptyString;
 
     return fn.GetFullPath( wxPATH_UNIX );
 }
@@ -1673,25 +1739,17 @@ void SCH_COLLAB_SYNC::OnSnapshot( const nlohmann::json& aSnapshotMsg )
     if( !m_previewsPushed )
     {
         m_previewsPushed = true;
-        wxTheApp->CallAfter( [this, alive = m_alive]() { if( *alive ) uploadSheetPreviews(); } );
+        queueSheetPreviews();
     }
 
-    // v1: we do not hot-load the snapshot file; the local copy of the project is
-    // assumed to match the server snapshot (true for the uploader and for fresh
-    // archive joins).  The full stale-file resync flow is M5.
     wxString  docId = wxString::FromUTF8( aSnapshotMsg.value( "docId", "" ) );
     long long seq = aSnapshotMsg.value( "seq", 0LL );
 
     if( docId.IsEmpty() )
         return;
 
-    wxLogTrace( traceCollab, wxS( "snapshot for %s at seq %lld (file body ignored in v1)" ),
+    wxLogTrace( traceCollab, wxS( "snapshot for %s at seq %lld" ),
                 docId, seq );
-
-    if( m_lastAppliedSeq[ docId ] < seq )
-        m_lastAppliedSeq[ docId ] = seq;
-
-    COLLAB_SESSION::Get().SetAppliedSeq( docId, m_lastAppliedSeq[ docId ] );
 
     m_resyncPending[ docId ] = false;
 
@@ -1711,37 +1769,15 @@ void SCH_COLLAB_SYNC::OnSnapshot( const nlohmann::json& aSnapshotMsg )
         // The ops since the snapshot are folded into that merge rather than
         // replayed separately, so the merged screen is at the head seq.
         for( const nlohmann::json& opJson : thenOps )
-            m_lastAppliedSeq[ docId ] = std::max( m_lastAppliedSeq[ docId ], opJson.value( "seq", 0LL ) );
+            seq = std::max( seq, opJson.value( "seq", 0LL ) );
 
-        COLLAB_SESSION::Get().SetAppliedSeq( docId, m_lastAppliedSeq[ docId ] );
-
-        m_reconcilePending.erase( docId );
-
-        // What the server refused goes back to the server's version, whatever the base
-        // says about it.
-        std::set<KIID> refused;
-
-        if( auto pendIt = m_pendingRollback.find( docId ); pendIt != m_pendingRollback.end() )
-        {
-            refused.swap( pendIt->second );
-            m_pendingRollback.erase( pendIt );
-        }
-
-        // Everything still in the outbox is an edit made here that the snapshot may not
-        // hold.  The ones not on the wire are not replayed on top of the merge: the
-        // merge publishes the state they left instead, with a deletion made online in
-        // the meantime winning as it does everywhere else.
-        std::set<std::string> ownIds = m_outbox.TouchedIds( docId );
-        size_t                folded = m_outbox.TakeUnsent( docId ).size();
-
-        m_offlineEdits -= std::min( m_offlineEdits, folded );
-
-        reconcileFromSnapshot( docId, aSnapshotMsg.value( "file", "" ), thenOps, ownIds,
-                               refused );
-        caughtUp( docId );
+        m_caughtUp.erase( docId );
+        reconcileFromSnapshot( docId, aSnapshotMsg.value( "file", "" ), thenOps, seq );
     }
     else
     {
+        m_lastAppliedSeq[docId] = std::max( m_lastAppliedSeq[docId], seq );
+        COLLAB_SESSION::Get().SetAppliedSeq( docId, m_lastAppliedSeq[docId] );
         caughtUp( docId );
 
         // Replay the ops since the snapshot through the normal queue.
@@ -1856,12 +1892,11 @@ void SCH_COLLAB_SYNC::OnOpRejected( const wxString& aClientOpId )
 void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
                                              const std::string& aFileText,
                                              const nlohmann::json& aThenOps,
-                                             const std::set<std::string>& aOwnIds,
-                                             const std::set<KIID>& aRefusedIds )
+                                             long long aSeq )
 {
     SCH_SCREEN* screen = screenForDocId( aDocId );
 
-    if( !screen || aFileText.empty() )
+    if( !screen )
         return;
 
     // Screen objects on the heap are owned by their sheet (the paste-path pattern).
@@ -1889,10 +1924,15 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
     };
 
     SCH_SHEET   serverSheet;
-    SCH_SCREEN* serverScreen = loadTemp( aFileText, serverSheet );
+    SCH_SCREEN* serverScreen = aFileText.empty() ? nullptr : loadTemp( aFileText, serverSheet );
 
     if( !serverScreen )
+    {
+        m_resyncPending[aDocId] = true;
+        m_frame->ShowInfoBarError( _( "Could not read the online sheet. Sync paused. "
+                                      "Your local changes are still here." ) );
         return;
+    }
 
     // The server's truth is the snapshot plus every op since it; fold those in
     // headlessly so the merge sees one consistent online state.  Resolve within the
@@ -1946,7 +1986,9 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
     // A screen that was just rebuilt empty (see ensureSheetDocs) has nothing of its own to
     // merge: measured against the base, its emptiness would read as "this user deleted
     // everything" and be sent to the server as exactly that.  The online version wins.
-    if( m_takeServer.erase( aDocId ) )
+    const bool takeServer = m_takeServer.erase( aDocId ) != 0;
+
+    if( takeServer )
         baseText.clear();
 
     SCH_SHEET   baseSheet;
@@ -1969,6 +2011,39 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
 
     if( baseScreen )
         collect( baseScreen, baseItems );
+
+    // With no shared base a partial online file is not evidence that the
+    // missing local items were deleted. A different file UUID with no shared
+    // items is also unsafe, even if a legacy link left a base under this name.
+    const std::set<std::string> ownIds = m_outbox.TouchedIds( aDocId );
+    const std::set<KIID>& refusedIds = m_pendingRollback[aDocId];
+    bool unrelated = !localItems.empty() && screen->GetUuid() != serverScreen->GetUuid();
+    bool wouldDiscard = false;
+
+    for( const auto& [id, item] : localItems )
+    {
+        if( serverItems.count( id ) )
+            unrelated = false;
+        else if( !haveBase && !ownIds.count( id.AsStdString() ) && !refusedIds.count( id ) )
+            wouldDiscard = true;
+    }
+
+    if( !takeServer && ( unrelated || wouldDiscard ) )
+    {
+        m_caughtUp.erase( aDocId );
+        m_docIdByPath.erase( relPath );
+        m_pathByDocId.erase( aDocId );
+        m_ensuredSheetFiles.insert( relPath );
+        COLLAB_SESSION::Get().LeaveDoc( aDocId );
+
+        if( m_sheetRegistered )
+            m_sheetRegistered( relPath, wxString(), aDocId );
+
+        m_frame->ShowInfoBarError( wxString::Format(
+                _( "Sync paused for %s. The online copy could replace local work. "
+                   "Save this copy and compare it with a separate download." ), relPath ) );
+        return;
+    }
 
     auto upsertChange = []( SCH_ITEM* aItem, std::string aSexpr ) -> nlohmann::json
     {
@@ -2071,7 +2146,7 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
             continue;
 
         // An edit of ours the server would not take: its version stands.
-        if( aRefusedIds.count( id ) )
+        if( refusedIds.count( id ) )
         {
             if( R )
                 fromOnline.push_back( upsertChange( R, std::move( rs ) ) );
@@ -2083,7 +2158,7 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
 
         // An item one of our unacknowledged ops touched was changed here, whatever a
         // comparison with the base makes of it.
-        const bool own = aOwnIds.count( id.AsStdString() ) > 0;
+        const bool own = ownIds.count( id.AsStdString() ) > 0;
 
         if( !haveBase )
         {
@@ -2177,6 +2252,14 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
         }
     }
 
+    // Only a validated snapshot can consume offline edits and advance the
+    // catch-up position. A missing or unreadable sheet must keep both intact.
+    m_lastAppliedSeq[aDocId] = std::max( m_lastAppliedSeq[aDocId], aSeq );
+    COLLAB_SESSION::Get().SetAppliedSeq( aDocId, m_lastAppliedSeq[aDocId] );
+    m_reconcilePending.erase( aDocId );
+    m_pendingRollback.erase( aDocId );
+    const size_t folded = m_outbox.TakeUnsent( aDocId ).size();
+    m_offlineEdits -= std::min( m_offlineEdits, folded );
     const size_t updated = fromOnline.size();
 
     if( !fromOnline.empty() )
@@ -2211,6 +2294,7 @@ void SCH_COLLAB_SYNC::reconcileFromSnapshot( const wxString& aDocId,
         m_baseRefreshAfterMerge.insert( aDocId );
 
     m_docProps[ aDocId ] = SCH_COLLAB::DocPropsOf( screen );
+    caughtUp( aDocId );
 
     if( kept || conflicts )
     {
@@ -2466,7 +2550,8 @@ std::string SCH_COLLAB_SYNC::plotSheetPreviewSvg( SCH_SCREEN* aScreen )
     opts.m_useBackgroundColor = true;
 
     wxString tmp = wxFileName::CreateTempFileName( wxS( "collab-sch-preview" ) );
-    tmp += wxS( ".svg" );
+    if( tmp.empty() )
+        return {};
 
     COLLAB_SCH_PLOTTER plotter( m_frame );
     std::string        svg;
@@ -2488,61 +2573,57 @@ std::string SCH_COLLAB_SYNC::plotSheetPreviewSvg( SCH_SCREEN* aScreen )
 }
 
 
-void SCH_COLLAB_SYNC::uploadSheetPreviews()
+void SCH_COLLAB_SYNC::queueSheetPreviews()
 {
-    // Sheet renders ride along for the web app: plot every registered sheet
-    // on the UI thread (schematic access), upload on the worker — the server
-    // has no plotter of its own.
+    // Queue IDs, not screen pointers. A sheet can disappear before the next idle event.
+    for( const SCH_SHEET_PATH& path : m_frame->Schematic().Hierarchy() )
     {
-        std::vector<std::tuple<std::string, long long, std::string>> previews;
-        std::set<const SCH_SCREEN*>                                  seen;
+        wxString id = docIdForScreen( path.LastScreen() );
 
-        for( const SCH_SHEET_PATH& path : m_frame->Schematic().Hierarchy() )
-        {
-            SCH_SCREEN* scr = path.LastScreen();
-            wxString    id = scr ? docIdForScreen( scr ) : wxString();
+        if( !id.empty() )
+            m_previewQueue.insert( id );
 
-            if( id.IsEmpty() || !seen.insert( scr ).second )
-                continue;
-
-            if( previews.size() >= 24 )
-                break;
-
-            std::string svg = plotSheetPreviewSvg( scr );
-
-            if( !svg.empty() )
-                previews.emplace_back( id.ToStdString( wxConvUTF8 ), m_lastAppliedSeq[ id ], std::move( svg ) );
-        }
-
-        if( !previews.empty() )
-        {
-            std::string server = COLLAB_SESSION::ServerUrl().ToStdString( wxConvUTF8 );
-            std::string token =
-                    COLLAB_AUTH::StoredToken( COLLAB_SESSION::ServerUrl() ).ToStdString( wxConvUTF8 );
-
-            COLLAB_SESSION::Get().RunAsync(
-                    [server, token, previews]()
-                    {
-                        for( const auto& [docId, seq, svg] : previews )
-                        {
-                            for( bool fit : { true, false } )
-                            {
-                                COLLAB_REST::UploadPreview( wxString::FromUTF8( server ),
-                                                            wxString::FromUTF8( token ),
-                                                            wxString::FromUTF8( docId ), seq, fit,
-                                                            svg );
-                            }
-                        }
-                    } );
-        }
+        if( m_previewQueue.size() >= 24 )
+            break;
     }
+
+    wxWakeUpIdle();
+}
+
+
+void SCH_COLLAB_SYNC::uploadNextPreview()
+{
+    wxString id = *m_previewQueue.begin();
+    m_previewQueue.erase( m_previewQueue.begin() );
+
+    if( !m_caughtUp.count( id ) || m_outbox.Count( id ) )
+        return;
+
+    std::string svg = plotSheetPreviewSvg( screenForDocId( id ) );
+
+    if( svg.empty() )
+        return;
+
+    std::string server = COLLAB_SESSION::ServerUrl().ToStdString( wxConvUTF8 );
+    std::string token = COLLAB_AUTH::StoredToken( COLLAB_SESSION::ServerUrl() )
+                                .ToStdString( wxConvUTF8 );
+
+    COLLAB_SESSION::Get().RunAsync(
+            [server, token, docId = id.ToStdString( wxConvUTF8 ), seq = m_lastAppliedSeq[id],
+             svg = std::move( svg )]()
+            {
+                for( bool fit : { true, false } )
+                {
+                    COLLAB_REST::UploadPreview( wxString::FromUTF8( server ),
+                                                wxString::FromUTF8( token ),
+                                                wxString::FromUTF8( docId ), seq, fit, svg );
+                }
+            } );
 }
 
 
 void SCH_COLLAB_SYNC::OnSnapshotRequest( const wxString& aDocId )
 {
-    uploadSheetPreviews();
-
     // Serve the sheet that was actually asked for.  Serving whatever happens to be on screen
     // instead means a sheet nobody is displaying never gets a snapshot at all — the actor
     // stamps its cooldown on every request and its join catch-up, /content, gallery preview
@@ -2553,8 +2634,12 @@ void SCH_COLLAB_SYNC::OnSnapshotRequest( const wxString& aDocId )
     if( docId.IsEmpty() )
         docId = docIdForScreen( screen );
 
-    if( docId.IsEmpty() || !screen )
+    if( docId.IsEmpty() || !screen || !m_caughtUp.count( docId ) )
         return;
+
+    // Repeated snapshot requests for one file must not replot the entire project.
+    m_previewQueue.insert( docId );
+    wxWakeUpIdle();
 
     if( m_outbox.Count( docId ) > 0 )
     {
@@ -2595,7 +2680,7 @@ void SCH_COLLAB_SYNC::OnSnapshotRequest( const wxString& aDocId )
         std::string payload = formatter.GetString();
 
         COLLAB_SESSION::Get().RunAsync(
-                [serverStd, token, docIdStd, seq, payload]()
+                [serverStd, token, docIdStd, seq, payload = std::move( payload )]()
                 {
                     COLLAB_REST::UploadSnapshot( wxString::FromUTF8( serverStd ),
                                                  wxString::FromUTF8( token ),
@@ -2638,7 +2723,7 @@ void SCH_COLLAB_SYNC::onIdle( wxIdleEvent& aEvent )
 {
     aEvent.Skip();
 
-    if( m_queue.empty() || m_applyingRemote )
+    if( ( m_queue.empty() && m_previewQueue.empty() ) || m_applyingRemote )
         return;
 
     // Defer while the user is actively interacting: a held mouse button covers drags,
@@ -2658,7 +2743,13 @@ void SCH_COLLAB_SYNC::onIdle( wxIdleEvent& aEvent )
         }
     }
 
-    drainQueue();
+    if( !m_queue.empty() )
+        drainQueue();
+    else
+        uploadNextPreview();
+
+    if( !m_queue.empty() || !m_previewQueue.empty() )
+        aEvent.RequestMore();
 }
 
 
@@ -2666,7 +2757,9 @@ void SCH_COLLAB_SYNC::drainQueue()
 {
     COLLAB_SESSION& session = COLLAB_SESSION::Get();
 
-    while( !m_queue.empty() )
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( 8 );
+
+    while( !m_queue.empty() && std::chrono::steady_clock::now() < deadline )
     {
         PENDING_OP op = std::move( m_queue.front() );
         m_queue.pop_front();
@@ -2928,13 +3021,6 @@ bool SCH_COLLAB_SYNC::ApplyLocalChanges( const wxString& aDocId, const nlohmann:
 }
 
 
-void SCH_COLLAB_SYNC::RegisterDoc( const wxString& aRelPath, const wxString& aDocId )
-{
-    m_docIdByPath[ aRelPath ] = aDocId;
-    m_pathByDocId[ aDocId ] = aRelPath;
-}
-
-
 void SCH_COLLAB_SYNC::ensureSheetDocs( const wxString& aOpDocId, const nlohmann::json& aChanges,
                                        bool aIsAuthor )
 {
@@ -2981,11 +3067,13 @@ void SCH_COLLAB_SYNC::ensureSheetDocs( const wxString& aOpDocId, const nlohmann:
         // being undone or the sheet being moved to another parent).  The document is
         // still joined, so ask for its state again and rebuild the screen from it.
         if( !aIsAuthor && kind == "ADDED" && !file.IsEmpty() && m_docIdByPath.count( file )
-            && sheet->GetScreen() && sheet->GetScreen()->Items().empty() )
+            && sheet->GetScreen()
+            && ( sheet->GetScreen()->Items().empty() || !m_caughtUp.count( m_docIdByPath[file] ) ) )
         {
             const wxString docId = m_docIdByPath[ file ];
 
-            m_takeServer.insert( docId );
+            if( sheet->GetScreen()->Items().empty() )
+                m_takeServer.insert( docId );
             m_resyncPending[ docId ] = true;
             COLLAB_SESSION::Get().RequestResync( docId );
             continue;
@@ -3034,6 +3122,18 @@ void SCH_COLLAB_SYNC::createSheetDoc( const wxString& aFile, SCH_SHEET* aSheet, 
 {
     wxString projectId = COLLAB_SESSION::Get().ProjectId();
     wxString file = aFile;
+    const wxString remote = COLLAB_PROJECT::RemotePath( m_frame->Prj().GetProjectPath(),
+                                                       m_frame->Prj().GetProjectName(), file );
+
+    if( remote.empty() || projectId.empty() || m_link.projectId != projectId
+        || m_link.server != COLLAB_SESSION::ServerUrl()
+        || !m_link.Matches( m_frame->Prj().GetProjectFullName() ) )
+    {
+        m_ensuredSheetFiles.erase( file );
+        m_frame->ShowInfoBarError( wxString::Format(
+                _( "Cannot verify the board and project for %s. This sheet is not syncing." ), file ) );
+        return;
+    }
 
     {
         SCH_SHEET* sheet = aSheet;
@@ -3068,24 +3168,47 @@ void SCH_COLLAB_SYNC::createSheetDoc( const wxString& aFile, SCH_SHEET* aSheet, 
             }
         }
 
+        if( aIsAuthor && content.empty() )
+        {
+            m_ensuredSheetFiles.erase( file );
+            m_frame->ShowInfoBarError( wxString::Format( _( "Could not save %s for sync." ), file ) );
+            return;
+        }
+
         std::shared_ptr<bool> alive = m_alive;
         std::string server = COLLAB_SESSION::ServerUrl().ToStdString( wxConvUTF8 );
         std::string token = COLLAB_AUTH::StoredToken( COLLAB_SESSION::ServerUrl() )
                                     .ToStdString( wxConvUTF8 );
         std::string projectIdStd = projectId.ToStdString( wxConvUTF8 );
         std::string fileStd = file.ToStdString( wxConvUTF8 );
+        std::string remoteStd = remote.ToStdString( wxConvUTF8 );
 
         COLLAB_SESSION::Get().RunAsync(
-                [this, alive, server, token, projectIdStd, fileStd, content, aIsAuthor]()
+                [this, alive, server, token, projectIdStd, fileStd, remoteStd,
+                 content = std::move( content ), aIsAuthor]() mutable
                 {
                     std::optional<nlohmann::json> created = COLLAB_REST::CreateDoc(
                             wxString::FromUTF8( server ), wxString::FromUTF8( token ),
                             wxString::FromUTF8( projectIdStd ),
-                            wxString::FromUTF8( fileStd ) );
+                            wxString::FromUTF8( remoteStd ) );
 
-                    std::string docId = created ? created->value( "docId", "" ) : "";
+                    const bool valid = created && created->is_object()
+                                       && created->value( "path", "" ) == remoteStd
+                                       && created->value( "docType", "" ) == "kicad_sch";
+                    std::string docId = valid ? created->value( "docId", "" ) : "";
+                    bool written = false;
+                    bool failed = docId.empty();
 
-                    if( docId.empty() )
+                    // Another client can create the empty document first. Only
+                    // the author may seed it, and never replace existing data.
+                    if( !failed && aIsAuthor )
+                    {
+                        failed = !COLLAB_REST::UploadSnapshot(
+                                wxString::FromUTF8( server ), wxString::FromUTF8( token ),
+                                wxString::FromUTF8( docId ), 0, content, &written );
+                    }
+
+                    if( failed )
                     {
                         // Out of reach, most likely.  An author tries again when the
                         // connection is back (retrySheetDocs); until then the sheet's
@@ -3099,6 +3222,9 @@ void SCH_COLLAB_SYNC::createSheetDoc( const wxString& aFile, SCH_SHEET* aSheet, 
                                     wxString failedFile = wxString::FromUTF8( fileStd );
 
                                     m_ensuredSheetFiles.erase( failedFile );
+                                    m_frame->ShowInfoBarError( wxString::Format(
+                                            _( "Could not sync %s. The local file was kept." ),
+                                            failedFile ) );
 
                                     if( aIsAuthor )
                                         m_failedSheetFiles.insert( failedFile );
@@ -3107,22 +3233,40 @@ void SCH_COLLAB_SYNC::createSheetDoc( const wxString& aFile, SCH_SHEET* aSheet, 
                         return;
                     }
 
-                    if( aIsAuthor && !content.empty() )
-                    {
-                        COLLAB_REST::UploadSnapshot( wxString::FromUTF8( server ),
-                                                     wxString::FromUTF8( token ),
-                                                     wxString::FromUTF8( docId ), 0, content );
-                    }
-
                     wxTheApp->CallAfter(
-                            [this, alive, docId, fileStd, aIsAuthor]()
+                            [this, alive, docId, fileStd, remoteStd, projectIdStd, aIsAuthor,
+                             written, content = std::move( content )]()
                             {
-                                if( !*alive )
+                                if( !*alive || COLLAB_SESSION::Get().ProjectId()
+                                                       != wxString::FromUTF8( projectIdStd ) )
                                     return;
 
                                 wxString docIdWx = wxString::FromUTF8( docId );
+                                wxString local = wxString::FromUTF8( fileStd );
+                                wxString online = wxString::FromUTF8( remoteStd );
 
-                                RegisterDoc( wxString::FromUTF8( fileStd ), docIdWx );
+                                if( ( aIsAuthor && !written ) || m_pathByDocId.count( docIdWx )
+                                    || m_docIdByPath.count( local )
+                                    || !m_link.Matches( m_frame->Prj().GetProjectFullName() )
+                                    || COLLAB_PROJECT::RemotePath( m_frame->Prj().GetProjectPath(),
+                                               m_frame->Prj().GetProjectName(), local ) != online )
+                                {
+                                    m_frame->ShowInfoBarError( wxString::Format(
+                                            _( "Conflicting online sheet %s. Sync paused for this sheet." ),
+                                            online ) );
+                                    return;
+                                }
+
+                                m_docIdByPath[local] = docIdWx;
+                                m_pathByDocId[docIdWx] = local;
+
+                                if( m_sheetRegistered )
+                                    m_sheetRegistered( local, online, docIdWx );
+
+                                // Edits made while the first upload was in flight
+                                // are newer than this exact copy, even before Save.
+                                if( aIsAuthor )
+                                    m_offlineBase[docIdWx] = content;
 
                                 // A receiver's fresh empty screen fills in from
                                 // the join snapshot via the reconcile.

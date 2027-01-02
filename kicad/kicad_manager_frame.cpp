@@ -126,6 +126,7 @@
 #ifdef __WXMAC__
 #include <MacTypes.h>
 #include <ApplicationServices/ApplicationServices.h>
+#include <picosha2.h>
 #endif
 
 #include "kicad_manager_frame.h"
@@ -225,6 +226,10 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
 
     m_leftWinWidth = defaultLeftWinWidth; // Default value
     m_aboutTitle = "Junction";
+
+#ifdef __WXMAC__
+    m_emptyExtraWindow = KIPLATFORM::APP::IsAnotherInstanceRunning();
+#endif
 
     // JPC: A very ugly hack to fix an issue on Linux: if the wxbase315u_xml_gcc_custom.so is
     // used **only** in PCM, it is not found in some cases at run time.
@@ -1168,6 +1173,9 @@ bool KICAD_MANAGER_FRAME::CloseProject( bool aSave )
     if( !Kiway().PlayersClose( false ) )
         return false;
 
+    // A late reply must not offer, or apply, settings to another project (or a reopen).
+    m_syncRequest.reset();
+
     // Abort any in-progress background load, since the threads depend on the project not changing
     KIFACE* schface = Kiway().KiFACE( KIWAY::FACE_SCH );
     KIFACE* pcbface = Kiway().KiFACE( KIWAY::FACE_PCB );
@@ -1251,6 +1259,9 @@ bool KICAD_MANAGER_FRAME::CloseProject( bool aSave )
         MDW_CLIENT::Get().CloseProject( GetProjectFileName() );
 
         mgr.UnloadProject( &Prj() );
+#ifdef __WXMAC__
+        m_localProjectLock.Release();
+#endif
     }
 
     SetStatusText( "" );
@@ -1389,6 +1400,31 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
 
     wxString fullPath = aProjectFileName.GetFullPath();
 
+#ifdef __WXMAC__
+    // Junction normally leaves the project's directory free of KiCad lock files.
+    // Coordinate our own managers in the local cache, before closing anything here.
+    char       resolved[PATH_MAX];
+    wxFileName project( realpath( fullPath.fn_str(), resolved ) ? wxString::FromUTF8( resolved ) : fullPath );
+    project.SetExt( FILEEXT::ProjectFileExtension );
+
+    if( m_active_project && project.SameAs( wxFileName( GetProjectFileName() ) ) )
+        return true;
+
+    const std::string key = picosha2::hash256_hex_string( project.GetFullPath().utf8_string() );
+    const wxString    path = PATHS::GetUserCachePath() + wxS( "project-" ) + wxString::FromUTF8( key ) + wxS( ".lock" );
+
+    KIPLATFORM::IO::FILE_LOCK localLock;
+    bool                      created;
+
+    if( localLock.Acquire( path, created ) == KIPLATFORM::IO::FILE_LOCK::STATE::BUSY )
+    {
+        wxMessageBox( wxString::Format( _( "Project '%s' is already open in another Junction window." ),
+                                        aProjectFileName.GetFullName() ),
+                      _( "Project Already Open" ), wxOK | wxICON_INFORMATION, this );
+        return false;
+    }
+#endif
+
     // Inspect only; SETTINGS_MANAGER::LoadProject() takes the real lock
     LOCKFILE lockFile = LOCKFILE::Inspect( fullPath );
 
@@ -1413,6 +1449,11 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
     // User is prompted here to close those KIWAY_PLAYERs:
     if( !CloseProject( true ) )
         return false;
+
+#ifdef __WXMAC__
+    m_localProjectLock = std::move( localLock );
+    m_emptyExtraWindow = false;
+#endif
 
     m_active_project = true;
 
@@ -2199,6 +2240,18 @@ void KICAD_MANAGER_FRAME::SaveSettings( APP_SETTINGS_BASE* aCfg )
 
     if( !m_isClosing )
         settings->m_OpenProjects = GetSettingsManager()->GetOpenProjects();
+
+#ifdef __WXMAC__
+    // Closing a spare window mustn't clear the project another window saved for next time.
+    if( m_emptyExtraWindow )
+    {
+        KICAD_SETTINGS latest;
+        wxFileName     file( GetSettingsManager()->GetPathForSettingsFile( settings ), settings->GetFullFilename() );
+
+        if( latest.LoadFromRawFile( file.GetFullPath() ) )
+            settings->m_OpenProjects = latest.m_OpenProjects;
+    }
+#endif
 }
 
 
@@ -2556,8 +2609,11 @@ void KICAD_MANAGER_FRAME::PublishProjectOnline()
 
     auto publish = [this, projectPath, projectName, proFile, server]( const wxString& aToken )
     {
-        if( m_collabPublishing )
+        if( m_collabPublishing || Prj().GetProjectFullName() != proFile
+            || COLLAB_PROJECT::IsLinked( projectPath, projectName ) )
+        {
             return;
+        }
 
         m_collabPublishing = true;
         SetStatusText( wxString::Format( _( "Publishing '%s'..." ), projectName ) );
@@ -2565,7 +2621,7 @@ void KICAD_MANAGER_FRAME::PublishProjectOnline()
         // Zipping and uploading happen off the UI thread: the window stays usable however
         // big the project is and however slow (or absent) the server.
         COLLAB_PROJECT::CreateAndShareAsync( this, server, aToken, projectPath, projectName,
-                [this, projectPath, projectName, proFile, server](
+                [this, proFile, server, aToken](
                         std::optional<nlohmann::json> project, const wxString& url,
                         const wxString& error )
                 {
@@ -2582,7 +2638,16 @@ void KICAD_MANAGER_FRAME::PublishProjectOnline()
         // auto-join the live session and "Open" from the online list comes
         // back here instead of downloading a second copy.
         wxString projectId = wxString::FromUTF8( project->value( "projectId", "" ) );
-        COLLAB_PROJECT::WriteLocalLink( projectPath, projectName, server, projectId );
+        if( COLLAB_AUTH::StoredToken( server ) != aToken
+            || !COLLAB_PROJECT::BindProject( proFile, server, *project,
+                                              COLLAB_PROJECT::LINK_REASON::PUBLISH ) )
+        {
+            wxMessageBox( _( "Published, but the local copy could not be linked. Open the "
+                             "board from Online Projects." ),
+                          _( "Publish Project Online" ), wxOK | wxICON_WARNING, this );
+            return;
+        }
+
         COLLAB_PROJECT::RecordLocalCopy( projectId, proFile );
 
         if( m_onlinePane )
@@ -2643,6 +2708,24 @@ void KICAD_MANAGER_FRAME::PublishProjectOnline()
 }
 
 
+struct KICAD_MANAGER_FRAME::SYNC_REQUEST
+{
+    explicit SYNC_REQUEST( const wxString& aFile ) : link( aFile ) {}
+
+    bool Current( const wxString& aFile ) const
+    {
+        return link.Matches( aFile ) && COLLAB_AUTH::StoredToken( link.server ) == token;
+    }
+
+    COLLAB_PROJECT::LINK_SNAPSHOT link;
+    wxString                      token;
+    wxString                      onlineName;
+    wxString                      role;
+    bool                          owner = false;
+    bool                          available = false;
+};
+
+
 void KICAD_MANAGER_FRAME::ShowCollabSyncDialog()
 {
     if( Prj().IsNullProject() )
@@ -2652,13 +2735,12 @@ void KICAD_MANAGER_FRAME::ShowCollabSyncDialog()
         return;
     }
 
-    wxString projectPath = Prj().GetProjectPath();
-    wxString projectName = Prj().GetProjectName();
-    wxString proFile = Prj().GetProjectFullName();
-    wxString server;
-    wxString projectId = COLLAB_PROJECT::ReadLocalLink( projectPath, projectName, server );
+    if( m_syncRequest )
+        return;
 
-    if( projectId.IsEmpty() )
+    auto request = std::make_shared<SYNC_REQUEST>( Prj().GetProjectFullName() );
+
+    if( request->link.projectId.empty() )
     {
         if( wxMessageBox( _( "This project is local only.\n\nPublish it online to "
                              "collaborate on it?" ),
@@ -2671,31 +2753,84 @@ void KICAD_MANAGER_FRAME::ShowCollabSyncDialog()
         return;
     }
 
-    wxString                      token = COLLAB_AUTH::StoredToken( server );
-    std::optional<nlohmann::json> project;
-    std::optional<nlohmann::json> me;
+    request->token = COLLAB_AUTH::StoredToken( request->link.server );
 
-    if( !token.IsEmpty() )
+    if( request->token.empty() )
     {
-        project = COLLAB_REST::GetProject( server, token, projectId );
-        me = COLLAB_REST::Me( server, token );
+        showSyncChoices( request );
+        return;
     }
 
-    bool     signedIn = !token.IsEmpty();
-    wxString onlineName = project ? wxString::FromUTF8( project->value( "name", "" ) )
-                                  : wxString( signedIn ? _( "(unavailable)" ) : _( "(unknown)" ) );
-    wxString role = project ? wxString::FromUTF8( project->value( "role", "" ) )
-                            : wxString( signedIn ? _( "offline" ) : _( "not signed in" ) );
-    bool     owner = project && me
-                     && project->value( "ownerId", -1LL ) == me->value( "id", -2LL );
+    m_syncRequest = request;
+    SetStatusText( _( "Checking the online project..." ) );
 
-    if( owner )
-        role = _( "the owner" );
+    COLLAB_PROJECT::RunAsync( this,
+            [request, url = request->link.server.utf8_string(),
+             id = request->link.projectId.utf8_string(), bearer = request->token.utf8_string()]()
+            {
+                wxString server = wxString::FromUTF8( url );
+                wxString token = wxString::FromUTF8( bearer );
+                auto project = COLLAB_REST::GetProject( server, token, wxString::FromUTF8( id ) );
+
+                if( !project || project->value( "projectId", "" ) != id )
+                    return false;
+
+                request->onlineName = wxString::FromUTF8( project->value( "name", "" ) );
+                request->role = wxString::FromUTF8( project->value( "role", "" ) );
+
+                if( project->contains( "isOwner" ) )
+                    request->owner = project->at( "isOwner" ).get<bool>();
+                else
+                {
+                    // Older servers did not include isOwner. Never offer a destructive
+                    // action if the account's role could not be established.
+                    auto me = COLLAB_REST::Me( server, token );
+
+                    if( !me )
+                        return false;
+
+                    request->owner = project->value( "ownerId", -1LL ) == me->value( "id", -2LL );
+                }
+
+                return true;
+            },
+            [this, request]( bool aAvailable )
+            {
+                if( m_syncRequest != request )
+                    return;
+
+                m_syncRequest.reset();
+                SetStatusText( wxEmptyString );
+                request->available = aAvailable;
+
+                if( request->Current( Prj().GetProjectFullName() ) )
+                    showSyncChoices( request );
+            } );
+}
+
+
+void KICAD_MANAGER_FRAME::showSyncChoices( const std::shared_ptr<SYNC_REQUEST>& aRequest )
+{
+    const wxString& server = aRequest->link.server;
+    const wxString& proFile = aRequest->link.proFile;
+    const wxString& projectId = aRequest->link.projectId;
+    wxString        projectPath = Prj().GetProjectPath();
+    wxString        projectName = Prj().GetProjectName();
+    bool            signedIn = !aRequest->token.empty();
+    bool            owner = aRequest->owner;
+    wxString        onlineName = aRequest->onlineName;
+    wxString        role = owner ? _( "the owner" ) : aRequest->role;
+
+    if( !aRequest->available )
+    {
+        onlineName = signedIn ? _( "(unavailable)" ) : _( "(unknown)" );
+        role = signedIn ? _( "offline" ) : _( "not signed in" );
+    }
 
     DIALOG_COLLAB_SYNC dlg( this, projectName, onlineName, server, role, owner,
-                            project.has_value(), signedIn, projectPath );
+                            aRequest->available, signedIn, projectPath );
 
-    if( dlg.ShowModal() != wxID_OK )
+    if( dlg.ShowModal() != wxID_OK || !aRequest->Current( Prj().GetProjectFullName() ) )
         return;
 
     auto editorsOpen = [this]()
@@ -2729,6 +2864,9 @@ void KICAD_MANAGER_FRAME::ShowCollabSyncDialog()
             break;
         }
 
+        if( !aRequest->Current( Prj().GetProjectFullName() ) || editorsOpen() )
+            return;
+
         COLLAB_PROJECT::UnlinkLocalProject( projectPath, projectName );
         wxMessageBox( _( "This project is now local only." ), _( "Make Project Local" ),
                       wxOK | wxICON_INFORMATION, this );
@@ -2739,7 +2877,7 @@ void KICAD_MANAGER_FRAME::ShowCollabSyncDialog()
         if( editorsOpen() )
             break;
 
-        if( token.IsEmpty() || !project )
+        if( !signedIn || !aRequest->available )
         {
             wxMessageBox( _( "Sign in and connect to change the online project." ),
                           _( "Online Sync" ), wxOK | wxICON_INFORMATION, this );
@@ -2764,22 +2902,59 @@ void KICAD_MANAGER_FRAME::ShowCollabSyncDialog()
             break;
         }
 
-        bool ok = owner ? COLLAB_REST::DeleteProject( server, token, projectId )
-                        : COLLAB_REST::LeaveProject( server, token, projectId );
+        if( !aRequest->Current( Prj().GetProjectFullName() ) || editorsOpen() )
+            return;
 
-        if( !ok )
-        {
-            wxMessageBox( owner ? _( "Deleting the online project failed." )
-                                : _( "Leaving the online project failed." ),
-                          _( "Make Project Local" ), wxOK | wxICON_ERROR, this );
-            break;
-        }
+        m_syncRequest = aRequest;
+        SetStatusText( owner ? _( "Deleting the online project..." )
+                             : _( "Leaving the online project..." ) );
 
-        COLLAB_PROJECT::UnlinkLocalProject( projectPath, projectName );
-        wxMessageBox( owner ? _( "Online project deleted.  This project is now local only." )
-                            : _( "Left the online project.  This project is now local only." ),
-                      _( "Make Project Local" ), wxOK | wxICON_INFORMATION, this );
-        break;
+        COLLAB_PROJECT::RunAsync( this,
+                [owner, url = server.utf8_string(), bearer = aRequest->token.utf8_string(),
+                 id = projectId.utf8_string()]()
+                {
+                    wxString host = wxString::FromUTF8( url );
+                    wxString token = wxString::FromUTF8( bearer );
+                    wxString project = wxString::FromUTF8( id );
+
+                    return owner ? COLLAB_REST::DeleteProject( host, token, project )
+                                 : COLLAB_REST::LeaveProject( host, token, project );
+                },
+                [this, aRequest, owner, projectPath, projectName, editorsOpen]( bool aOk )
+                {
+                    if( m_syncRequest != aRequest )
+                        return;
+
+                    m_syncRequest.reset();
+                    SetStatusText( wxEmptyString );
+
+                    if( !aRequest->Current( Prj().GetProjectFullName() ) )
+                        return;
+
+                    if( !aOk )
+                    {
+                        wxMessageBox( owner ? _( "Deleting the online project failed." )
+                                            : _( "Leaving the online project failed." ),
+                                      _( "Make Project Local" ), wxOK | wxICON_ERROR, this );
+                        return;
+                    }
+
+                    if( !editorsOpen() )
+                    {
+                        COLLAB_PROJECT::UnlinkLocalProject( projectPath, projectName );
+                        wxMessageBox( owner ? _( "Online project deleted.  This project is now local only." )
+                                            : _( "Left the online project.  This project is now local only." ),
+                                      _( "Make Project Local" ), wxOK | wxICON_INFORMATION, this );
+                    }
+
+                    if( m_onlinePane )
+                    {
+                        m_onlinePane->OnProjectChanged();
+                        m_onlinePane->RefreshList();
+                    }
+                } );
+
+        return;
     }
 
     case DIALOG_COLLAB_SYNC::CHOICE::DELETE_LOCAL:
@@ -2800,7 +2975,7 @@ void KICAD_MANAGER_FRAME::ShowCollabSyncDialog()
             break;
         }
 
-        if( !CloseProject( true ) )
+        if( !aRequest->Current( Prj().GetProjectFullName() ) || !CloseProject( true ) )
             break;
 
         COLLAB_PROJECT::ForgetLocalCopy( projectId );

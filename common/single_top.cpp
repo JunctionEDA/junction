@@ -31,6 +31,7 @@
 
 
 #include <crash_log.h>
+#include <datasheet/offline.h>
 #include <typeinfo>
 #include <wx/app.h>
 #include <wx/cmdline.h>
@@ -85,6 +86,8 @@ static struct PGM_SINGLE_TOP : public PGM_BASE
 
     void OnPgmExit()
     {
+        DATASHEET::CancelDownloads();
+
         // Abort and wait on any background jobs
         GetKiCadThreadPool().purge();
         GetKiCadThreadPool().wait();

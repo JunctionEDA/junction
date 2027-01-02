@@ -3,7 +3,7 @@
 
 Takes the KiCad.app produced in the build tree (which links Homebrew and
 build-tree dylibs by absolute path), copies every non-system dependency into
-Contents/Frameworks, rewrites all install names to @executable_path, ad-hoc
+Contents/Frameworks, rewrites dependencies relative to each loader, ad-hoc
 re-signs, rebrands the bundle so it installs alongside a stock KiCad, and
 wraps the result in a compressed DMG.
 
@@ -73,13 +73,12 @@ def resolve(dep, referrer):
 
 def add_helper_apps(build_dir, contents, version):
     """Put the helper apps in Contents/Applications, as KiCad's own install step does
-    (move_to_main_bundle in kicad/CMakeLists.txt).  They have no libraries of their own:
-    Frameworks links to the main bundle's, so @executable_path/../Frameworks works in
-    them and in the kifaces they load."""
+    (move_to_main_bundle in kicad/CMakeLists.txt). Each helper and its plugins load
+    the outer bundle's frameworks directly, without symlinks outside the helper."""
     for name, folder in HELPER_APPS.items():
         src = os.path.join(build_dir, folder, f"{name}.app")
         if not os.path.isfile(os.path.join(src, "Contents", "MacOS", name)):
-            sys.exit(f"no helper app at {src} — build the '{name}' target first")
+            sys.exit(f"no helper app at {src}. Build the '{name}' target first")
         helper = os.path.join(contents, "Applications", f"{name}.app", "Contents")
         run("ditto", os.path.join(src, "Contents"), helper)
 
@@ -88,12 +87,11 @@ def add_helper_apps(build_dir, contents, version):
             shutil.rmtree(frameworks)
         elif os.path.lexists(frameworks):
             os.remove(frameworks)
-        os.symlink("../../../Frameworks", frameworks)
 
         plist_path = os.path.join(helper, "Info.plist")
         with open(plist_path, "rb") as f:
             plist = plistlib.load(f)
-        plist["CFBundleIdentifier"] = f"{BUNDLE_ID}.{name}"
+        plist["CFBundleIdentifier"] = f"{BUNDLE_ID}.{name.replace('_', '-')}"
         plist["CFBundleShortVersionString"] = version
         # Files opened from the Finder keep going to the project manager (or a stock KiCad).
         plist.pop("CFBundleDocumentTypes", None)
@@ -182,7 +180,12 @@ def main():
 
     fw_dir = os.path.join(contents, "Frameworks")
     os.makedirs(fw_dir, exist_ok=True)
-    fw_ref = "@executable_path/../Frameworks/"
+    # The same libraries are loaded from the manager, CLI, and five nested apps.
+    # @executable_path changes with the entry point. @loader_path follows the
+    # referring binary, even for libraries loaded at runtime.
+    def library_prefix(binary):
+        rel = os.path.relpath(fw_dir, os.path.dirname(binary))
+        return "@loader_path/" if rel == "." else f"@loader_path/{rel}/"
 
     # The dev bundle ships no SharedSupport/schemas; the Plugin and Content
     # Manager errors at startup without pcm.v*.schema.json.  The build tree
@@ -214,8 +217,12 @@ def main():
         if macho in seen:
             continue
         seen.add(macho)
+        fw_ref = library_prefix(macho)
         changes = []
         for dep in deps_of(macho):
+            if dep.startswith("@executable_path/../Frameworks/"):
+                changes.append((dep, fw_ref + os.path.basename(dep)))
+                continue
             real = resolve(dep, macho)
             # build_dir is realpath'd (/tmp -> /private/tmp) but load commands keep
             # the path the linker saw, so compare resolved paths.
@@ -262,6 +269,7 @@ def main():
             real = os.path.realpath(cand)
             name = os.path.basename(real)
             dst = os.path.join(fw_dir, name)
+            fw_ref = library_prefix(dst)
             if not os.path.exists(dst):
                 shutil.copy2(real, dst)
                 os.chmod(dst, 0o755)
@@ -285,6 +293,7 @@ def main():
     # A second full pass catches references between freshly copied dylibs
     # (a copy queued late can still point at a brew path bundled earlier).
     for macho in shipped_machos():
+        fw_ref = library_prefix(macho)
         changes = []
         for dep in deps_of(macho):
             real = resolve(dep, macho)
@@ -346,7 +355,12 @@ def main():
     print("re-signing …")
     for macho in shipped_machos():
         run("codesign", "--force", "--sign", "-", macho)
+    for name in HELPER_APPS:
+        helper = os.path.join(contents, "Applications", f"{name}.app")
+        run("codesign", "--force", "--sign", "-", helper)
+        run("codesign", "--verify", "--deep", "--strict", helper)
     run("codesign", "--force", "--sign", "-", app)
+    run("codesign", "--verify", "--deep", "--strict", app)
 
     if args.app_only:
         print(f"done: {app}")

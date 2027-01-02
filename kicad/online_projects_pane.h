@@ -96,10 +96,8 @@ private:
     ///< which is how the dialog notices a sign-in that happened elsewhere.
     void refresh();
 
-    ///< Take fetched /me + listing results (UI thread).  aMeOk / aListingOk are false
-    ///< when that request failed; aListingError then says why.
-    void populate( const nlohmann::json& aMe, bool aMeOk, const nlohmann::json& aListing,
-                   bool aListingOk, const COLLAB_REST::ERROR_INFO& aListingError );
+    struct LISTING;
+    void populate( LISTING& aListing, bool aOk );
 
     ///< Rebuild the visible rows from m_allProjects and the search text, keeping
     ///< (or, with aSelectProjectId, moving) the selection.
@@ -176,6 +174,10 @@ private:
     ///< Ask for a name, create an empty online project and open it.
     void newBlankProject();
     void createBlankProject( const wxString& aName );
+
+    /// Add a board in its own folder at the selected online project's root.
+    bool canAddPcb() const;
+    void newPcb();
 
     ///< Take a project back out of the Trash (the Undo of a delete, and Restore).
     void restoreProject( const wxString& aProjectId, const wxString& aName );
@@ -327,5 +329,5 @@ private:
     wxString                    m_notice;
     wxString                    m_undoProjectId;   ///< what the notice's Undo restores
     wxString                    m_undoProjectName;
-    wxString                    m_selectAfterRefresh; ///< projectId to re-select
+    wxString                    m_selectAfterRefresh; ///< projectId or exact board row key
 };

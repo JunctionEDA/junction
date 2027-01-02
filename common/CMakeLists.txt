@@ -306,6 +306,8 @@ set( KICOMMON_SRCS
     database/access_fast_exit.cpp
     database/database_autofill.cpp
     database/database_lib_settings.cpp
+    datasheet/offline.cpp
+    datasheet/preferences.cpp
 
     design_block.cpp
     design_block_io.cpp
@@ -613,7 +615,7 @@ endif()
 
 if( WIN32 )
     # access_fast_exit.cpp flushes the OLE clipboard
-    target_link_libraries( kicommon ole32 )
+    target_link_libraries( kicommon ole32 ws2_32 )
 endif()
 
 

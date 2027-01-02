@@ -171,6 +171,8 @@ public:
      * present a share-link token to claim access on connect.
      */
     void Connect( const wxString& aToken, const wxString& aLinkToken = wxEmptyString );
+
+    /// Invalidate this connection immediately. The worker joins its socket thread.
     void Disconnect();
 
     /**
@@ -283,11 +285,12 @@ private:
     COLLAB_SESSION();
     ~COLLAB_SESSION() override;
 
+    void stopWorkers();
     void setState( STATE aState );
     void sendJson( const nlohmann::json& aMsg );
-    void onWsConnected( wxCommandEvent& aEvent );
-    void onWsDisconnected( wxCommandEvent& aEvent );
-    void onWsMessage( wxCommandEvent& aEvent );
+    void onWsConnected( wxThreadEvent& aEvent );
+    void onWsDisconnected( wxThreadEvent& aEvent );
+    void onWsMessage( wxThreadEvent& aEvent );
     void routeMessage( const nlohmann::json& aMsg );
 
     struct JOINED_DOC
@@ -311,6 +314,7 @@ private:
     std::mutex                        m_workMutex;
     std::condition_variable           m_workCv;
     std::deque<std::function<void()>> m_workQueue;
+    // Written only on the UI thread. Other threads read it under m_workMutex.
     bool                              m_workStop = false;
     nlohmann::json                    m_projectDocs;
     wxString                          m_token;

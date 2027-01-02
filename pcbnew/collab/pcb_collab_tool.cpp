@@ -248,12 +248,14 @@ void PCB_COLLAB_TOOL::Reset( RESET_REASON aReason )
 
     if( aReason == SHUTDOWN )
     {
+        *m_alive = false;
+
         // Leave the session while the frame and view are still alive; the tool
         // destructor runs too late to touch either.  Closing the board editor must
         // not disconnect a session eeschema is in, which endSession() now honours
         // on its own -- the connection goes with the last document to leave it.
         m_timer.Stop();
-    m_autoJoinRetry.Stop();
+        m_autoJoinRetry.Stop();
         endSession();
 
         return;
@@ -331,10 +333,15 @@ void PCB_COLLAB_TOOL::withSignIn( std::function<void( const wxString& aToken )> 
 
     wxString error;
 
+    wxString proFile = frame<PCB_EDIT_FRAME>()->Prj().GetProjectFullName();
     bool started = m_auth.SignIn(
             COLLAB_SESSION::ServerUrl(),
-            [this, aContinuation]( bool aSuccess, const wxString& aTokenOrError )
+            [this, alive = m_alive, proFile, aContinuation]( bool aSuccess,
+                                                            const wxString& aTokenOrError )
             {
+                if( !*alive || !frame<PCB_EDIT_FRAME>() || frame<PCB_EDIT_FRAME>()->Prj().GetProjectFullName() != proFile )
+                    return;
+
                 if( aSuccess )
                     aContinuation( aTokenOrError );
                 else
@@ -349,36 +356,61 @@ void PCB_COLLAB_TOOL::withSignIn( std::function<void( const wxString& aToken )> 
 
 void PCB_COLLAB_TOOL::joinWithToken( const wxString& aToken, const wxString& aLinkToken )
 {
-    wxString error;
-
-    std::optional<nlohmann::json> project =
-            COLLAB_PROJECT::ClaimAndFetch( COLLAB_SESSION::ServerUrl(), aToken, aLinkToken,
-                                           error );
-
-    if( !project )
-    {
-        frame<PCB_EDIT_FRAME>()->ShowInfoBarError( error );
+    if( m_projectPending )
         return;
-    }
 
-    // A folder syncs with one online project (see SCH_COLLAB_TOOL::joinWithToken).
-    if( !COLLAB_PROJECT::ConfirmRelink( frame<PCB_EDIT_FRAME>(),
-                                        frame<PCB_EDIT_FRAME>()->Prj().GetProjectPath(),
-                                        frame<PCB_EDIT_FRAME>()->Prj().GetProjectName(),
-                                        wxString::FromUTF8( project->value( "projectId", "" ) ) ) )
-    {
-        return;
-    }
+    auto* editFrame = frame<PCB_EDIT_FRAME>();
+    COLLAB_PROJECT::LINK_SNAPSHOT link( editFrame->Prj().GetProjectFullName() );
+    wxString server = COLLAB_SESSION::ServerUrl();
 
-    // Remember the pairing so this copy rejoins automatically next time.
-    COLLAB_PROJECT::WriteLocalLink( frame<PCB_EDIT_FRAME>()->Prj().GetProjectPath(),
-                                    frame<PCB_EDIT_FRAME>()->Prj().GetProjectName(),
-                                    COLLAB_SESSION::ServerUrl(),
-                                    wxString::FromUTF8( project->value( "projectId", "" ) ) );
-    COLLAB_PROJECT::RecordLocalCopy( wxString::FromUTF8( project->value( "projectId", "" ) ),
-                                     frame<PCB_EDIT_FRAME>()->Prj().GetProjectFullName() );
+    m_projectPending = true;
+    editFrame->ShowInfoBarMsg( _( "Joining the shared project..." ) );
 
-    beginSession( *project, aToken, aLinkToken );
+    COLLAB_PROJECT::ClaimAndFetchAsync( editFrame, server, aToken, aLinkToken,
+            [this, alive = m_alive, editFrame, link, server, aToken, aLinkToken](
+                    std::optional<nlohmann::json> aProject, const wxString& aError )
+            {
+                if( !*alive )
+                    return;
+
+                m_projectPending = false;
+                auto current = [&]()
+                {
+                    return *alive && frame<PCB_EDIT_FRAME>() == editFrame && !sessionActive()
+                           && link.Matches( editFrame->Prj().GetProjectFullName() )
+                           && server == COLLAB_SESSION::ServerUrl()
+                           && COLLAB_AUTH::StoredToken( server ) == aToken;
+                };
+
+                if( !current() )
+                    return;
+
+                if( !aProject )
+                {
+                    editFrame->ShowInfoBarError( aError );
+                    return;
+                }
+
+                wxString id = wxString::FromUTF8( aProject->value( "projectId", "" ) );
+
+                if( !COLLAB_PROJECT::ConfirmRelink( editFrame, editFrame->Prj().GetProjectPath(),
+                                                   editFrame->Prj().GetProjectName(), id )
+                    || !current() )
+                {
+                    return;
+                }
+
+                if( !COLLAB_PROJECT::BindProject( link.proFile, server, *aProject,
+                                                   COLLAB_PROJECT::LINK_REASON::JOIN ) )
+                {
+                    editFrame->ShowInfoBarError( _( "Could not identify this board. Open its "
+                                                   "entry in Online Projects to sync it." ) );
+                    return;
+                }
+
+                COLLAB_PROJECT::RecordLocalCopy( id, link.proFile );
+                beginSession( *aProject, aToken, aLinkToken );
+            } );
 }
 
 
@@ -394,20 +426,34 @@ void PCB_COLLAB_TOOL::startWithToken( const wxString& aToken )
         return;
     }
 
-    if( m_publishing )
+    if( m_projectPending )
         return;
 
-    m_publishing = true;
+    m_projectPending = true;
     editFrame->ShowInfoBarMsg( _( "Publishing the project..." ) );
 
     // Off the UI thread: see SCH_COLLAB_TOOL::startWithToken.
-    COLLAB_PROJECT::CreateAndShareAsync( editFrame, COLLAB_SESSION::ServerUrl(), aToken,
+    wxString proFile = editFrame->Prj().GetProjectFullName();
+    wxString server = COLLAB_SESSION::ServerUrl();
+
+    COLLAB_PROJECT::CreateAndShareAsync( editFrame, server, aToken,
                                          editFrame->Prj().GetProjectPath(),
                                          editFrame->Prj().GetProjectName(),
-            [this, aToken]( std::optional<nlohmann::json> aProject, const wxString& aUrl,
-                            const wxString& aError )
+            [this, alive = m_alive, proFile, server, aToken](
+                    std::optional<nlohmann::json> aProject, const wxString& aUrl,
+                    const wxString& aError )
             {
-                m_publishing = false;
+                if( !*alive )
+                    return;
+
+                m_projectPending = false;
+
+                if( !frame<PCB_EDIT_FRAME>() || frame<PCB_EDIT_FRAME>()->Prj().GetProjectFullName() != proFile
+                    || sessionActive() || COLLAB_AUTH::StoredToken( server ) != aToken )
+                {
+                    return;
+                }
+
                 finishStart( aProject, aToken, aUrl, aError );
             } );
 }
@@ -425,15 +471,19 @@ void PCB_COLLAB_TOOL::finishStart( const std::optional<nlohmann::json>& project,
         return;
     }
 
-    bool copied = copyLinkToClipboard( url );
+    wxString proFile = editFrame->Prj().GetProjectFullName();
 
-    // Remember the pairing so this copy rejoins automatically next time.
-    COLLAB_PROJECT::WriteLocalLink( editFrame->Prj().GetProjectPath(),
-                                    editFrame->Prj().GetProjectName(),
-                                    COLLAB_SESSION::ServerUrl(),
-                                    wxString::FromUTF8( project->value( "projectId", "" ) ) );
+    if( !COLLAB_PROJECT::BindProject( proFile, COLLAB_SESSION::ServerUrl(), *project,
+                                     COLLAB_PROJECT::LINK_REASON::PUBLISH ) )
+    {
+        editFrame->ShowInfoBarError( _( "Published, but this copy could not be linked. "
+                                        "Open the board from Online Projects." ) );
+        return;
+    }
+
+    bool copied = copyLinkToClipboard( url );
     COLLAB_PROJECT::RecordLocalCopy( wxString::FromUTF8( project->value( "projectId", "" ) ),
-                                     editFrame->Prj().GetProjectFullName() );
+                                     proFile );
 
     beginSession( *project, aToken, wxEmptyString );
     m_startedHere = true;   // we published it: we host it
@@ -451,6 +501,15 @@ void PCB_COLLAB_TOOL::finishStart( const std::optional<nlohmann::json>& project,
 void PCB_COLLAB_TOOL::beginSession( const nlohmann::json& aProject, const wxString& aToken,
                                     const wxString& aLinkToken )
 {
+    if( !COLLAB_PROJECT::BindProject( frame<PCB_EDIT_FRAME>()->Prj().GetProjectFullName(),
+                                     COLLAB_SESSION::ServerUrl(), aProject,
+                                     COLLAB_PROJECT::LINK_REASON::REJOIN ) )
+    {
+        frame<PCB_EDIT_FRAME>()->ShowInfoBarError( _( "Could not identify this board. Open its entry "
+                                         "in Online Projects to sync it." ) );
+        return;
+    }
+
     // Find our doc before touching any existing session: a failed join must not
     // tear down a session eeschema owns.
     wxString file = boardFile();
@@ -534,10 +593,12 @@ void PCB_COLLAB_TOOL::tryAutoJoin()
 
     wxString projectPath = editFrame->Prj().GetProjectPath();
 
-    if( projectPath.IsEmpty() || m_autoJoinProject == projectPath )
+    wxString proFile = editFrame->Prj().GetProjectFullName();
+
+    if( projectPath.IsEmpty() || m_autoJoinProject == proFile )
         return;
 
-    m_autoJoinProject = projectPath;
+    m_autoJoinProject = proFile;
 
     wxString server;
     wxString projectId = COLLAB_PROJECT::ReadLocalLink( projectPath,
@@ -557,42 +618,17 @@ void PCB_COLLAB_TOOL::tryAutoJoin()
         return;
     }
 
-    // Off the UI thread: with no network to speak of the request can take as long as
-    // its timeout, and this runs as the board opens.
-    std::shared_ptr<bool> alive = m_alive;
-    std::string           serverUtf8 = server.ToStdString( wxConvUTF8 );
-    std::string           tokenUtf8 = token.ToStdString( wxConvUTF8 );
-    std::string           projectIdUtf8 = projectId.ToStdString( wxConvUTF8 );
-    std::string           pathUtf8 = projectPath.ToStdString( wxConvUTF8 );
-    std::string           nameUtf8 = editFrame->Prj().GetProjectName().ToStdString( wxConvUTF8 );
-
-    COLLAB_SESSION::Get().RunAsync(
-            [this, alive, serverUtf8, tokenUtf8, projectIdUtf8, pathUtf8, nameUtf8]()
+    COLLAB_PROJECT::FetchForRejoinAsync( editFrame, proFile, server, projectId, token,
+            [this, alive = m_alive, proFile, server, projectPath, projectId, token](
+                    const std::optional<nlohmann::json>& aProject )
             {
-                std::optional<nlohmann::json> project = COLLAB_REST::GetProject(
-                        wxString::FromUTF8( serverUtf8 ), wxString::FromUTF8( tokenUtf8 ),
-                        wxString::FromUTF8( projectIdUtf8 ) );
-
-                // Files renamed in the local folder since the last session keep their online
-                // documents: the server is told before the documents are matched by path.
-                if( project )
+                if( !*alive || !frame<PCB_EDIT_FRAME>() || frame<PCB_EDIT_FRAME>()->Prj().GetProjectFullName() != proFile
+                    || m_projectPending || COLLAB_AUTH::StoredToken( server ) != token )
                 {
-                    COLLAB_PROJECT::ReconcileLocalRenames(
-                            wxString::FromUTF8( serverUtf8 ), wxString::FromUTF8( tokenUtf8 ),
-                            wxString::FromUTF8( pathUtf8 ), wxString::FromUTF8( nameUtf8 ),
-                            *project );
+                    return;
                 }
 
-                wxTheApp->CallAfter(
-                        [this, alive, tokenUtf8, projectIdUtf8, pathUtf8, project]()
-                        {
-                            if( *alive )
-                            {
-                                finishAutoJoin( wxString::FromUTF8( pathUtf8 ),
-                                                wxString::FromUTF8( projectIdUtf8 ),
-                                                wxString::FromUTF8( tokenUtf8 ), project );
-                            }
-                        } );
+                finishAutoJoin( projectPath, projectId, token, aProject );
             } );
 }
 
@@ -653,7 +689,7 @@ void PCB_COLLAB_TOOL::retryAutoJoin()
     PCB_EDIT_FRAME* editFrame = frame<PCB_EDIT_FRAME>();
 
     if( !editFrame || sessionActive()
-        || editFrame->Prj().GetProjectPath() != m_autoJoinProject )
+        || editFrame->Prj().GetProjectFullName() != m_autoJoinProject )
     {
         return;
     }
@@ -770,7 +806,7 @@ void PCB_COLLAB_TOOL::unlinkFromOnline()
     wxString projectPath = editFrame->Prj().GetProjectPath();
 
     COLLAB_PROJECT::UnlinkLocalProject( projectPath, editFrame->Prj().GetProjectName() );
-    m_autoJoinProject = projectPath;    // and no auto-join for it from now on
+    m_autoJoinProject = editFrame->Prj().GetProjectFullName();    // and no auto-join for it from now on
 
     m_offlineBanner = false;
     editFrame->GetInfoBar()->Dismiss();
@@ -1974,6 +2010,27 @@ void PCB_COLLAB_TOOL::onTimer( wxTimerEvent& aEvent )
         if( !file.IsEmpty() && docs.is_array() )
         {
             PROJECT& prj = frame<PCB_EDIT_FRAME>()->Prj();
+            wxString server;
+
+            if( session.ProjectId().empty()
+                || COLLAB_PROJECT::ReadLocalLink( prj.GetProjectPath(), prj.GetProjectName(),
+                                                  server ) != session.ProjectId()
+                || server != COLLAB_SESSION::ServerUrl() )
+            {
+                return;
+            }
+
+            // An already connected schematic can bypass our ordinary rejoin. Resolve
+            // legacy links here as well before looking up an identically named PCB.
+            nlohmann::json project = { { "projectId", session.ProjectId().utf8_string() },
+                                       { "docs", docs } };
+
+            if( !COLLAB_PROJECT::BindProject( prj.GetProjectFullName(), server, project,
+                                              COLLAB_PROJECT::LINK_REASON::REJOIN ) )
+            {
+                return;
+            }
+
             wxString remote = COLLAB_PROJECT::RemotePath( prj.GetProjectPath(), prj.GetProjectName(),
                                                           file );
 

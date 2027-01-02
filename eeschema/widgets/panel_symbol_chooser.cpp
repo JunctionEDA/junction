@@ -787,11 +787,9 @@ void PANEL_SYMBOL_CHOOSER::onCloseTimer( wxTimerEvent& aEvent )
     }
     else
     {
-        // A vendor part is kept in the project first; when it cannot be, the chooser stays open
-        if( m_vendorRow >= 0 && !AcceptVendorPart() )
-            return;
-
-        AcceptSelection();
+        // A late vendor reply or another selection can replace the activated row.
+        if( m_activatedLibId == m_tree->GetSelectedLibId() )
+            AcceptSelection();
     }
 }
 
@@ -1059,14 +1057,9 @@ void PANEL_SYMBOL_CHOOSER::onSymbolSelected( wxCommandEvent& aEvent )
 
 void PANEL_SYMBOL_CHOOSER::onSymbolChosen( wxCommandEvent& aEvent )
 {
-    if( m_vendorRow >= 0 && LIB_TREE_MODEL_ADAPTER::IsSourceLibId( m_tree->GetSelectedLibId() ) )
-    {
-        // A vendor part is kept in the project before the dialog closes
-        vendorChosen();
-        return;
-    }
+    m_activatedLibId = m_tree->GetSelectedLibId();
 
-    if( m_tree->GetSelectedLibId().IsValid() )
+    if( m_activatedLibId.IsValid() )
     {
         // Got a selection. We can't just end the modal dialog here, because wx leaks some events
         // back to the parent window (in particular, the MouseUp following a double click).
@@ -1357,13 +1350,14 @@ std::string PANEL_SYMBOL_CHOOSER::vendorKey( int aRow ) const
 void PANEL_SYMBOL_CHOOSER::clearVendorSelection()
 {
     m_vendorShownKey.clear();
+    m_vendorPendingKey.clear();
+    m_savedVendorId = LIB_ID();
 
     if( m_vendorRow < 0 )
         return;
 
     m_vendorRow = -1;
     m_vendorLibId = LIB_ID();
-    m_vendorAcceptWhenFetched = false;
 
     if( m_fp_sel_ctrl )
         m_fp_sel_ctrl->Enable();
@@ -1393,9 +1387,11 @@ void PANEL_SYMBOL_CHOOSER::selectVendorRow( int aRow )
         m_vendorRow = aRow;
         m_vendorShownKey = key;
         m_vendorLibId = LIB_ID();
-        m_vendorAcceptWhenFetched = false;
+        m_vendorPendingKey.clear();
+        m_savedVendorId = LIB_ID();
         m_curSymbolId = LIB_ID();
         m_field_edits.clear();
+        m_fp_override.clear();
     }
 
     if( m_vendorNickname.IsEmpty() )
@@ -1408,6 +1404,17 @@ void PANEL_SYMBOL_CHOOSER::selectVendorRow( int aRow )
     }
 
     const nlohmann::json& hit = m_vendorResults[aRow];
+
+    if( m_savedVendorId.IsValid() )
+    {
+        if( LIB_SYMBOL* symbol = savedVendorSymbol( hit ) )
+        {
+            showVendorPart( hit, symbol );
+            return;
+        }
+
+        m_savedVendorId = LIB_ID();
+    }
 
     // What the search already knows, until the drawings arrive
     if( HTML_WINDOW* details = detailsCtrl() )
@@ -1431,8 +1438,8 @@ void PANEL_SYMBOL_CHOOSER::selectVendorRow( int aRow )
     if( !m_vendorFetching.insert( key ).second )
         return;
 
-    wxString vendor = wxString::FromUTF8( hit.value( "vendor", std::string() ) );
-    wxString id = wxString::FromUTF8( hit.value( "vendor_id", std::string() ) );
+    wxString vendor = COLLAB_VENDOR_PARTS::Text( hit, "vendor" );
+    wxString id = COLLAB_VENDOR_PARTS::Text( hit, "vendor_id" );
     wxString server = COLLAB_SESSION::ServerUrl();
     wxString token = COLLAB_AUTH::StoredToken( server );
     wxString nickname = m_vendorNickname;
@@ -1445,47 +1452,112 @@ void PANEL_SYMBOL_CHOOSER::selectVendorRow( int aRow )
                 COLLAB_REST::ERROR_INFO       error;
                 std::optional<nlohmann::json> part = COLLAB_REST::GetPart( server, token, vendor, id, nickname, &error );
 
+                if( !alive->load() || !wxTheApp )
+                    return;
+
                 wxTheApp->CallAfter(
-                        [this, alive, key, part, error]()
+                        [this, alive, key, part = std::move( part ), error]()
                         {
-                            if( !alive->load() )
-                                return;
-
-                            m_vendorFetching.erase( key );
-
-                            if( part )
-                                m_vendorParts[key] = *part;
-
-                            // Only the row still selected is shown
-                            if( vendorKey( m_vendorRow ) != key )
-                                return;
-
-                            if( !part )
-                            {
-                                m_symbol_preview->SetStatusText( COLLAB_REST::DescribeError( error ) );
-                                m_vendorAcceptWhenFetched = false;
-                                return;
-                            }
-
-                            showVendorPart( *part );
-
-                            if( m_vendorAcceptWhenFetched )
-                            {
-                                m_vendorAcceptWhenFetched = false;
-
-                                if( AcceptVendorPart() )
-                                    m_acceptHandler();
-                            }
+                            if( alive->load() )
+                                vendorFetchFinished( key, part, part ? wxString() : COLLAB_REST::DescribeError( error ) );
                         } );
             } )
             .detach();
 }
 
 
-void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart )
+LIB_SYMBOL* PANEL_SYMBOL_CHOOSER::savedVendorSymbol( const nlohmann::json& aHit )
+{
+    // The project copy works without the server. An MPN alone is not proof of a match.
+    if( !COLLAB_VENDOR_PARTS::LibraryPath( m_frame->Prj(), m_vendorNickname, wxS( ".kicad_sym" ) ).FileExists() )
+        return nullptr;
+
+    for( const char* field : { "mpn", "vendor_id" } )
+    {
+        wxString name = COLLAB_VENDOR_PARTS::Text( aHit, field );
+
+        if( name.empty() )
+            continue;
+
+        LIB_ID      id( m_vendorNickname, LIB_ID::FixIllegalLibItemChars( name ) );
+        LIB_SYMBOL* saved = m_frame->GetLibSymbol( id );
+
+        if( saved && SCH_VENDOR_PARTS::MatchesListing( *saved, aHit ) )
+            return saved;
+    }
+
+    return nullptr;
+}
+
+
+void PANEL_SYMBOL_CHOOSER::vendorFetchFinished( const std::string& aKey,
+                                                const std::optional<nlohmann::json>& aPart,
+                                                const wxString& aError )
+{
+    m_vendorFetching.erase( aKey );
+    const bool accept = m_vendorPendingKey == aKey;
+
+    if( accept )
+        m_vendorPendingKey.clear();
+
+    // Selection events are posted. Recheck the actual tree, including when filters reshuffled the results.
+    int row = m_vendorRows.RowOf( m_tree->GetSelectedLibId() );
+
+    if( vendorKey( row ) != aKey || m_vendorShownKey != aKey )
+        return;
+
+    m_vendorRow = row;
+    wxString reason = aError;
+
+    if( aPart )
+    {
+        if( COLLAB_VENDOR_PARTS::Text( *aPart, "vendor" ) == COLLAB_VENDOR_PARTS::Text( m_vendorResults[row], "vendor" )
+            && COLLAB_VENDOR_PARTS::Text( *aPart, "vendor_id" ) == COLLAB_VENDOR_PARTS::Text( m_vendorResults[row], "vendor_id" ) )
+        {
+            showVendorPart( *aPart );
+
+            if( !m_vendorPreview )
+                return;
+
+            // A successful preview is enough to place the part, even if the connection drops.
+            if( m_vendorParts.size() >= 24 )
+                m_vendorParts.erase( m_vendorParts.begin() );
+
+            m_vendorParts[aKey] = *aPart;
+        }
+        else
+        {
+            reason = _( "The server returned a different part." );
+        }
+    }
+    else if( LIB_SYMBOL* saved = savedVendorSymbol( m_vendorResults[row] ) )
+    {
+        m_savedVendorId = saved->GetLibId();
+        showVendorPart( m_vendorResults[row], saved );
+        reason.clear();
+    }
+
+    if( !reason.empty() )
+    {
+        wxString message = reason + wxS( " " ) + _( "Select OK to try again." );
+        m_symbol_preview->SetStatusText( message );
+
+        if( HTML_WINDOW* details = detailsCtrl() )
+            details->SetPage( EscapeHTML( message ) );
+
+        return;
+    }
+
+    if( accept )
+        AcceptSelection();
+}
+
+
+void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart, LIB_SYMBOL* aSaved )
 {
     wxString error;
-    m_vendorPreview = SCH_VENDOR_PARTS::SymbolFromPart( aPart, m_vendorNickname, error );
+    m_vendorPreview = aSaved ? std::make_unique<LIB_SYMBOL>( *aSaved )
+                             : SCH_VENDOR_PARTS::SymbolFromPart( aPart, m_vendorNickname, error );
 
     updateBodyStyleChoice( m_vendorPreview.get() );
 
@@ -1502,7 +1574,7 @@ void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart )
         // (passives) is in KiCad's libraries already.
         if( fpid.IsEmpty() )
             m_fp_preview->SetStatusText( _( "No footprint specified" ) );
-        else if( fpid.StartsWith( m_vendorNickname + wxS( ":" ) ) )
+        else if( !aSaved && fpid.StartsWith( m_vendorNickname + wxS( ":" ) ) )
         {
             // The vendor's footprint is in no library until the part is kept: draw it from
             // the part's own drawing
@@ -1577,7 +1649,11 @@ void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart )
                  << _( "Vendor page" ) << wxS( "</a><br>" );
         }
 
-        if( m_vendorPreview )
+        if( aSaved )
+            html << wxS( "<br>" ) << _( "Using the copy saved in this project." );
+        else if( !m_vendorPreview )
+            html << wxS( "<br>" ) << EscapeHTML( error ) << wxS( " " ) << _( "Select OK to try again." );
+        else
         {
             html << wxS( "<br>" )
                  << wxString::Format( _( "Kept in the project as %s when you place it." ),
@@ -1589,62 +1665,58 @@ void PANEL_SYMBOL_CHOOSER::showVendorPart( const nlohmann::json& aPart )
 }
 
 
-
-
-void PANEL_SYMBOL_CHOOSER::vendorChosen()
-{
-    if( vendorKey( m_vendorRow ).empty() )
-        return;
-
-    // Still on its way: place it when it lands
-    if( !m_vendorParts.count( vendorKey( m_vendorRow ) ) )
-    {
-        m_vendorAcceptWhenFetched = true;
-        return;
-    }
-
-    // Closed from the timer, as a library symbol is (see onSymbolChosen)
-    m_dbl_click_timer->StartOnce( PANEL_SYMBOL_CHOOSER::DBLCLICK_DELAY );
-}
-
-
 bool PANEL_SYMBOL_CHOOSER::AcceptVendorPart()
 {
-    if( m_vendorRow < 0 )
+    // OK may run before the posted preview event. The selected source ID is a tree key,
+    // never a library symbol the drawing tool can put on the cursor.
+    const LIB_ID selected = m_tree->GetSelectedLibId();
+
+    if( !LIB_TREE_MODEL_ADAPTER::IsSourceLibId( selected ) )
+    {
+        if( m_vendorRow >= 0 && !selected.IsValid() )
+            return false;
+
+        clearVendorSelection();
         return true;
+    }
+
+    const int         row = m_vendorRows.RowOf( selected );
+    const std::string key = vendorKey( row );
+
+    if( key.empty() )
+        return false;
+
+    m_pickedPart.reset();
+
+    if( key != m_vendorShownKey || row != m_vendorRow )
+        selectVendorRow( row );
 
     if( m_vendorLibId.IsValid() )
         return true;
 
-    std::string key = vendorKey( m_vendorRow );
+    if( m_savedVendorId.IsValid() )
+    {
+        if( LIB_SYMBOL* saved = savedVendorSymbol( m_vendorResults[row] ) )
+        {
+            m_vendorLibId = saved->GetLibId();
+            return true;
+        }
 
-    if( key.empty() )
-        return true;
+        m_savedVendorId = LIB_ID();
+    }
 
     auto it = m_vendorParts.find( key );
 
     if( it == m_vendorParts.end() )
     {
-        // OK before the drawings arrived: fetch them now
-        wxBusyCursor            busy;
-        const nlohmann::json&   hit = m_vendorResults[m_vendorRow];
-        wxString                server = COLLAB_SESSION::ServerUrl();
-        COLLAB_REST::ERROR_INFO error;
+        // Join the preview request, or start a fresh one after a failure. Never block
+        // the UI on a second, synchronous GetPart.
+        m_vendorPendingKey = key;
 
-        std::optional<nlohmann::json> part =
-                COLLAB_REST::GetPart( server, COLLAB_AUTH::StoredToken( server ),
-                                      wxString::FromUTF8( hit.value( "vendor", std::string() ) ),
-                                      wxString::FromUTF8( hit.value( "vendor_id", std::string() ) ),
-                                      m_vendorNickname, &error );
+        if( !m_vendorFetching.contains( key ) )
+            selectVendorRow( row );
 
-        if( !part )
-        {
-            DisplayErrorMessage( this, _( "The vendor part could not be fetched." ),
-                                 COLLAB_REST::DescribeError( error ) );
-            return false;
-        }
-
-        it = m_vendorParts.emplace( key, *part ).first;
+        return false;
     }
 
     wxString error;
@@ -1659,6 +1731,14 @@ bool PANEL_SYMBOL_CHOOSER::AcceptVendorPart()
     if( !id.IsValid() )
     {
         DisplayErrorMessage( this, _( "The vendor part could not be added to the project." ), error );
+        return false;
+    }
+
+    // PlaceSymbol loads this exact ID after the dialog closes. Keep the dialog here
+    // if the project library could not be reloaded, so the selection is not lost.
+    if( !m_frame->GetLibSymbol( id ) )
+    {
+        DisplayErrorMessage( this, _( "The saved vendor symbol could not be loaded." ), id.Format().wx_str() );
         return false;
     }
 
@@ -1677,6 +1757,13 @@ bool PANEL_SYMBOL_CHOOSER::AcceptVendorPart()
 
 void PANEL_SYMBOL_CHOOSER::AcceptSelection()
 {
+    // The OK button calls this directly and EndModal bypasses TransferDataFromWindow.
+    // Use the same installation and retry path for OK, Enter and double click.
+    m_dbl_click_timer->Stop();
+
+    if( !AcceptVendorPart() )
+        return;
+
     LIB_TREE_NODE*                     node = m_tree->GetCurrentTreeNode();
     size_t                             group = 0;
     const WORKSPACE_PARTS_SEARCH::ROW* row = workspaceRow( node, &group );

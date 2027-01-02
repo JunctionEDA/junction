@@ -265,6 +265,8 @@ if( APPLE )
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/packaging/macos/package_macos.py
                         ${CMAKE_BINARY_DIR} ${CMAKE_BINARY_DIR}-dev --app-only
                 DEPENDS kicad eeschema gerbview pcb_calculator pcbnew pl_editor
+                        kicad-cli kicad-mdw-git cvpcb_kiface bitmap_archive_build
+                        s3d_plugin_idf s3d_plugin_oce s3d_plugin_vrml
                 COMMENT "Making ${CMAKE_BINARY_DIR}-dev/staging/Junction.app"
                 VERBATIM )
     endif()

@@ -35,11 +35,29 @@ class wxWindow;
 /**
  * Project-level collaboration plumbing shared by the editors: packaging a
  * project for upload, and the REST sequences behind "Start Collaboration
- * Session" and "Join Shared Project".  Everything here is synchronous and
- * free of UI; the caller reports aError however it likes.
+ * Session" and "Join Shared Project". The Async helpers return to the owning
+ * window's UI thread. The caller reports aError however it likes.
  */
 namespace COLLAB_PROJECT
 {
+
+/// Run blocking project work on the session worker, delivering success (false on exception)
+/// on the UI thread only while the requesting window still exists.
+KICOMMON_API void RunAsync( wxWindow* aOwner, std::function<bool()> aWork,
+                            std::function<void( bool )> aDone );
+
+/// The local copy and its online binding at the start of a request. Recheck on the UI
+/// thread before applying a reply, including when two boards share an online project.
+struct KICOMMON_API LINK_SNAPSHOT
+{
+    explicit LINK_SNAPSHOT( const wxString& aProFile );
+    bool Matches( const wxString& aProFile ) const;
+
+    wxString proFile;
+    wxString server;
+    wxString projectId;
+    wxString projectFile;
+};
 
 /// Zip the shareable files in aProjectPath (recursive); empty on failure.
 KICOMMON_API std::string ZipProjectFiles( const wxString& aProjectPath );
@@ -83,6 +101,18 @@ KICOMMON_API std::optional<nlohmann::json> ClaimAndFetch( const wxString& aServe
                                                           const wxString& aToken,
                                                           const wxString& aLinkToken,
                                                           wxString& aError );
+
+/// As CreateAndShareAsync, but for joining from an invite.
+KICOMMON_API void ClaimAndFetchAsync(
+        wxWindow* aOwner, const wxString& aServer, const wxString& aToken,
+        const wxString& aLinkToken,
+        std::function<void( std::optional<nlohmann::json>, const wxString& )> aDone );
+
+/// Fetch a linked project, establishing its board scope before reconciling renames.
+KICOMMON_API void FetchForRejoinAsync(
+        wxWindow* aOwner, const wxString& aProFile, const wxString& aServer,
+        const wxString& aProjectId, const wxString& aToken,
+        std::function<void( const std::optional<nlohmann::json>& )> aDone );
 
 /// "https://host/j/TOKEN", "kicad-collab://join/TOKEN" or a bare token -> TOKEN
 /// (empty if unparseable).
@@ -138,6 +168,30 @@ KICOMMON_API wxString BoardCopy( const wxString& aRecorded, const wxString& aPro
 KICOMMON_API bool LinkBoard( const wxString& aProFile, const wxString& aServer,
                              const wxString& aProjectId, const wxString& aProjectFile,
                              const std::vector<wxString>& aFiles );
+
+enum class LINK_REASON
+{
+    REJOIN,  ///< Only refresh an existing link to this project.
+    JOIN,    ///< Explicit join after ConfirmRelink().
+    PUBLISH  ///< A new upload rooted at this project's folder.
+};
+
+/// Resolve the project's board before matching documents. An ambiguous old link must
+/// be opened from its own row in Online Projects instead of guessing by sheet name.
+KICOMMON_API bool BindProject( const wxString& aProFile, const wxString& aServer,
+                               const nlohmann::json& aProject, LINK_REASON aReason );
+
+/// Read once for a batch of document lookups. The remote path includes the board folder.
+struct KICOMMON_API BOARD_SCOPE
+{
+    wxString              file;
+    wxString              prefix;
+    std::vector<wxString> projects;
+
+    wxString Local( const wxString& aRemote ) const;
+};
+
+KICOMMON_API BOARD_SCOPE BoardScope( const wxString& aPath, const wxString& aName );
 
 /// POSIX directory of the current board in its online project. Empty for the project root.
 KICOMMON_API wxString RemoteDirectory( const wxString& aProjectPath, const wxString& aProjectName );
@@ -232,18 +286,16 @@ KICOMMON_API void RefreshSyncBaseFromDisk( const wxString& aProjectPath,
                                            const wxString& aProjectName,
                                            const wxString& aRelPath );
 
-/// Base every board and schematic of the project on its current on-disk state —
-/// right after an upload or a download, when both sides are known to match.
+/// Record the exact project, board and schematic files after a fresh download.
+/// An upload takes its bases directly from the archive to preserve later edits.
 KICOMMON_API void SeedSyncBases( const wxString& aProjectPath, const wxString& aProjectName );
 
 /**
  * Files of the local copy that were renamed on disk since it last matched the online
  * project: (old project-relative path, new one) for each project file, schematic and board
  * the online project lists (aDocs: [ { path, docType, ... } ]) that is gone from the folder
- * while a file of the same kind the project does not list has appeared.  A file identical
- * to the sync base of a missing one is that one; otherwise a pair is made only when exactly
- * one file of a kind is missing and exactly one is new.  A board or schematic this copy
- * never held (it has no sync base) is never taken for a renamed one.
+ * while a file of the same kind the project does not list has appeared. Only an exact
+ * match to the previous sync base, unique in both directions, qualifies.
  */
 KICOMMON_API std::vector<std::pair<wxString, wxString>>
 FindLocalRenames( const wxString& aProjectPath, const wxString& aProjectName,

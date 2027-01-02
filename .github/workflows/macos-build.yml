@@ -114,6 +114,16 @@ jobs:
       - name: Package DMG
         run: |
           python3 packaging/macos/package_macos.py build dist
+          contents=dist/staging/Junction.app/Contents
+          for tool in Junction kicad-cli kicad-mdw-git junction-engine-host; do
+            test -x "$contents/MacOS/$tool"
+          done
+          for module in cvpcb eeschema gerbview pcb_calculator pcbnew pl_editor; do
+            test -s "$contents/PlugIns/_$module.kiface"
+          done
+          for plugin in idf oce vrml; do
+            test -s "$contents/PlugIns/3d/libs3d_plugin_$plugin.so"
+          done
           ls -la dist
 
       - name: Check the bundle loads nothing from Homebrew

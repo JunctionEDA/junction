@@ -27,6 +27,9 @@
 class KICAD_MANAGER_ACTIONS : public ACTIONS
 {
 public:
+#ifdef __WXMAC__
+    static TOOL_ACTION newWindow;
+#endif
     static TOOL_ACTION newProject;
     static TOOL_ACTION newFromRepository;
     static TOOL_ACTION newJobsetFile;

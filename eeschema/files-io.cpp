@@ -23,10 +23,16 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
+
+#ifdef __APPLE__
+#include <unistd.h>
+#endif
 
 #include <confirm.h>
 #include <common.h>
 #include <connection_graph.h>
+#include <datasheet/offline.h>
 #include <dialog_migrate_buses.h>
 #include <dialog_symbol_remap.h>
 #include <dialog_import_choose_project.h>
@@ -63,9 +69,11 @@
 #include <sch_draw_panel.h>
 #include <sch_io/kicad_legacy/sch_io_kicad_legacy.h>
 #include <sch_file_versions.h>
+#include <sch_field.h>
 #include <sch_line.h>
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
+#include <sch_symbol.h>
 #include <schematic.h>
 #include <settings/settings_manager.h>
 #include <sim/simulator_frame.h>
@@ -101,6 +109,32 @@
 #include "widgets/filedlg_hook_save_project.h"
 #include "widgets/panel_remote_symbol.h"
 #include "save_project_utils.h"
+
+
+static void cacheSchematicDatasheets( PROJECT& aProject, SCHEMATIC& aSchematic )
+{
+    if( aProject.IsReadOnly() || !DATASHEET::DownloadsEnabled() )
+        return;
+
+    // A sheet may be instantiated many times. Read each screen's literal fields once,
+    // without expanding project variables or sending any design data to the downloader.
+    SCH_SCREENS           screens( aSchematic.Root() );
+    std::vector<wxString> urls;
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+    {
+        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+            wxString    url = symbol->GetField( FIELD_T::DATASHEET )->GetText();
+
+            if( !url.empty() && url != wxS( "~" ) )
+                urls.push_back( std::move( url ) );
+        }
+    }
+
+    DATASHEET::DownloadMissing( aProject.GetProjectPath(), urls );
+}
 
 
 bool SCH_EDIT_FRAME::ReloadFromDisk()
@@ -923,6 +957,7 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     RefreshGitCommitPane();
 
     ShowTeamLibraryNotice( this, Prj() );
+    cacheSchematicDatasheets( Prj(), Schematic() );
     return true;
 }
 
@@ -1237,7 +1272,12 @@ static bool saveAsSheetPaths( SCHEMATIC& aSchematic, SCH_SCREEN* aScreen, const 
     if( !aSrc.IsAbsolute() )
         aSrc.MakeAbsolute( aOldRoot.GetPath() );
 
-    bool internalSheet = aSrc.GetPath().StartsWith( aOldRoot.GetPath() );
+    // Compare directories, not a bare prefix: a sibling such as "radio-old" is external to "radio".
+    aSrc.Normalize( wxPATH_NORM_DOTS );
+    const wxString root = aOldRoot.GetPathWithSep();
+    const wxString path = aSrc.GetPathWithSep();
+    bool internalSheet = wxFileName::IsCaseSensitive() ? path.StartsWith( root )
+                                                        : path.Lower().StartsWith( root.Lower() );
 
     aDest.Clear();
 
@@ -1294,12 +1334,60 @@ bool PrepareSaveAsFiles( SCHEMATIC& aSchematic, SCH_SCREENS& aScreens, const wxF
                          const wxFileName& aNewRoot, bool aSaveCopy, bool aCopySubsheets, bool aIncludeExternSheets,
                          std::unordered_map<SCH_SCREEN*, wxString>& aFilenameMap, wxString& aErrorMsg )
 {
-    SCH_SCREEN* screen;
+    struct SHEET_PATHS
+    {
+        SCH_SCREEN* screen;
+        wxFileName  src;
+        wxFileName  dest;
+    };
+
+    std::vector<SHEET_PATHS>     sheets;
+    std::map<wxString, wxString> destinations;
+
+#ifdef __APPLE__
+    // wxFileName reports Unix path syntax as case sensitive even on a case-insensitive APFS volume.
+    const bool caseSensitive = ::pathconf( aNewRoot.GetPath().fn_str(), _PC_CASE_SENSITIVE ) == 1;
+#else
+    const bool caseSensitive = wxFileName::IsCaseSensitive();
+#endif
+
+    // Two external sheets can have the same basename, even when no destination exists yet.
+    // Check the paths the writer will actually use, including legacy extension conversion.
+    auto reservePath =
+            [&]( const wxFileName& aSource, wxFileName aTarget )
+            {
+                aTarget.SetExt( FILEEXT::KiCadSchematicFileExtension );
+
+                std::error_code ec;
+                wxString key = FromFsPath( std::filesystem::weakly_canonical( ToFsPath( aTarget.GetFullPath() ), ec ) );
+
+                if( ec )
+                {
+                    aErrorMsg.Printf( _( "Could not resolve the sheet destination '%s'." ), aTarget.GetFullPath() );
+                    return false;
+                }
+
+                if( !caseSensitive )
+                    key.MakeLower();
+
+                auto [it, inserted] = destinations.emplace( key, aSource.GetFullPath() );
+
+                if( !inserted )
+                {
+                    aErrorMsg.Printf( _( "Sheets '%s' and '%s' would both be saved as '%s'.\n\n"
+                                         "Rename one of the sheets or choose a different destination." ),
+                                      it->second, aSource.GetFullPath(), aTarget.GetFullPath() );
+                }
+
+                return inserted;
+            };
+
+    if( !reservePath( aOldRoot, aNewRoot ) )
+        return false;
 
     for( size_t i = 0; i < aScreens.GetCount(); i++ )
     {
-        screen = aScreens.GetScreen( i );
-
+        SCH_SCREEN* screen = aScreens.GetScreen( i );
         wxCHECK2( screen, continue );
 
         wxFileName src;
@@ -1311,18 +1399,41 @@ bool PrepareSaveAsFiles( SCHEMATIC& aSchematic, SCH_SCREENS& aScreens, const wxF
             continue;
         }
 
+        // Save Copy skips sheets left in place. Standalone Save As writes them back to their source.
+        if( ( dest.IsOk() || !aSaveCopy ) && !reservePath( src, dest.IsOk() ? dest : src ) )
+            return false;
+
+        sheets.push_back( { screen, src, dest } );
+    }
+
+    // Finish preflight before renaming even the root screen or changing a sheet reference.
+    for( const auto& [screen, src, dest] : sheets )
+    {
+        if( dest.IsOk() && !dest.DirExists() && !dest.Mkdir() )
+        {
+            aErrorMsg.Printf( _( "Folder '%s' could not be created.\n\n"
+                                 "Make sure you have write permissions and try again." ),
+                             dest.GetPath() );
+            return false;
+        }
+    }
+
+    if( aSaveCopy )
+    {
+        aFilenameMap[aSchematic.RootScreen()] = aNewRoot.GetFullPath();
+    }
+    else if( aSchematic.RootScreen()->GetFileName() != aNewRoot.GetFullPath() )
+    {
+        aSchematic.Root().SetFileName( aNewRoot.GetFullName() );
+        aSchematic.RootScreen()->SetFileName( aNewRoot.GetFullPath() );
+    }
+
+    for( const auto& [screen, src, dest] : sheets )
+    {
         if( dest.IsOk() )
         {
             wxLogTrace( tracePathsAndFiles, wxS( "Moving schematic from '%s' to '%s'." ),
                         screen->GetFileName(), dest.GetFullPath() );
-
-            if( !dest.DirExists() && !dest.Mkdir() )
-            {
-                aErrorMsg.Printf( _( "Folder '%s' could not be created.\n\n"
-                                     "Make sure you have write permissions and try again." ),
-                                 dest.GetPath() );
-                return false;
-            }
 
             if( aSaveCopy )
                 aFilenameMap[screen] = dest.GetFullPath();
@@ -1460,15 +1571,7 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
             return false;
 
         if( !saveCopy )
-        {
-            Schematic().Root().SetFileName( newFileName.GetFullName() );
-            Schematic().RootScreen()->SetFileName( newFileName.GetFullPath() );
             updateFileHistory = true;
-        }
-        else
-        {
-            filenameMap[Schematic().RootScreen()] = newFileName.GetFullPath();
-        }
 
         if( !PrepareSaveAsFiles( Schematic(), screens, fn, newFileName, saveCopy, copySubsheets, includeExternSheets,
                                  filenameMap, msg ) )
@@ -1750,6 +1853,9 @@ bool SCH_EDIT_FRAME::SaveProject( bool aSaveAs )
 
     if( success )
         RefreshGitCommitPane();
+
+    if( success && !saveCopy )
+        cacheSchematicDatasheets( Prj(), Schematic() );
 
     return success;
 }

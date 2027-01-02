@@ -62,6 +62,10 @@ if( JUNCTION_ENGINE_HOST )
 
         add_custom_target( junction-engine-host ALL DEPENDS ${_JX_HOST_OUT_DIR}/${_JX_HOST_EXE} )
 
+        if( TARGET junction-dev )
+            add_dependencies( junction-dev junction-engine-host )
+        endif()
+
         if( APPLE )
             install( PROGRAMS ${_JX_HOST_BIN} DESTINATION ${OSX_BUNDLE_INSTALL_BIN_DIR} COMPONENT binary )
         else()

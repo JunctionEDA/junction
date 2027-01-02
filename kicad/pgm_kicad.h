@@ -51,6 +51,10 @@ public:
 
     void MacOpenFile( const wxString& aFileName ) override;
 
+#ifdef __WXMAC__
+    void MacNewWindow( wxWindow* aParent, const wxString& aProject = {} );
+#endif
+
     APP_SETTINGS_BASE* PgmSettings()       { return m_bm.m_config; }
 
     SEARCH_STACK&      SysSearch()         { return m_bm.m_search; }

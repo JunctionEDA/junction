@@ -127,6 +127,7 @@ BOOST_AUTO_TEST_CASE( ARenamedProjectFileKeepsItsLink )
     wxString   server;
 
     // The project file takes a new name; the link was written under the old one.
+    COLLAB_PROJECT::SeedSyncBases( dir.GetPath(), "Widget" );
     wxRenameFile( pro, wxFileName( dir.GetPath(), wxS( "Gizmo.kicad_pro" ) ).GetFullPath() );
 
     BOOST_CHECK_EQUAL( COLLAB_PROJECT::ReadLocalLink( dir.GetPath(), wxS( "Gizmo" ), server ),
@@ -145,6 +146,29 @@ BOOST_AUTO_TEST_CASE( ARenamedProjectFileKeepsItsLink )
     BOOST_CHECK( COLLAB_PROJECT::ReadLocalLink( dir.GetPath(), wxS( "Other" ), server ).IsEmpty() );
     BOOST_CHECK_EQUAL( COLLAB_PROJECT::ReadLocalLink( dir.GetPath(), wxS( "Gizmo" ), server ),
                        wxString( wxS( "proj-1" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( OrphanedSyncFoldersRequireAnUnambiguousSavedProject )
+{
+    using namespace COLLAB_PROJECT;
+    SCRATCH_DIR projects( wxS( "sync-orphan" ) );
+    wxString    pro = makeLocalCopy( projects.path, "Widget", "proj-1" );
+    wxString    dir = wxFileName( pro ).GetPath();
+    wxString    server;
+    wxString    other = wxFileName( dir, "Other.kicad_pro" ).GetFullPath();
+    BOOST_REQUIRE( wxRenameFile( pro, other ) );
+    BOOST_CHECK( ReadLocalLink( dir, "Other", server ).empty() );
+
+    WriteSyncBase( dir, "Widget", "Widget.kicad_pro", "different" );
+    BOOST_CHECK( ReadLocalLink( dir, "Other", server ).empty() );
+
+    WriteSyncBase( dir, "Widget", "Widget.kicad_pro", "{}" );
+    wxFFile copy( wxFileName( dir, "Copy.kicad_pro" ).GetFullPath(), wxS( "w" ) );
+    BOOST_REQUIRE( copy.Write( wxS( "{}" ) ) && copy.Close() );
+    BOOST_CHECK( ReadLocalLink( dir, "Other", server ).empty() );
+    BOOST_CHECK( ReadLocalLink( dir, "Copy", server ).empty() );
+    BOOST_CHECK_EQUAL( ReadLocalLink( dir, "Widget", server ), wxString( "proj-1" ) );
 }
 
 
@@ -212,9 +236,10 @@ BOOST_AUTO_TEST_CASE( FilesRenamedInTheFolderAreFoundAsRenames )
     for( const auto& [from, to] : COLLAB_PROJECT::FindLocalRenames( dir, wxS( "main" ), docs ) )
         found[from] = to;
 
-    BOOST_CHECK_EQUAL( found.size(), 5 );
+    BOOST_CHECK_EQUAL( found.size(), 4 );
     BOOST_CHECK_EQUAL( found[wxS( "kb.kicad_pro" )], wxString( wxS( "main.kicad_pro" ) ) );
-    BOOST_CHECK_EQUAL( found[wxS( "kb.kicad_pcb" )], wxString( wxS( "main.kicad_pcb" ) ) );
+    // Editing changed the only candidate. A missing file alone is not proof of identity.
+    BOOST_CHECK( found.count( wxS( "kb.kicad_pcb" ) ) == 0 );
     BOOST_CHECK_EQUAL( found[wxS( "kb.kicad_sch" )], wxString( wxS( "main.kicad_sch" ) ) );
     BOOST_CHECK_EQUAL( found[wxS( "sheets/psu.kicad_sch" )],
                        wxString( wxS( "sheets/power.kicad_sch" ) ) );
@@ -362,6 +387,116 @@ BOOST_AUTO_TEST_CASE( MultiBoardLinksAreScopedAcrossReopensAndRenames )
     RecordLocalCopyIn( projects.path, id, renamed );
     BOOST_CHECK_EQUAL( FindLocalCopyIn( projects.path, id ), renamed );
     BOOST_CHECK_EQUAL( ReadSyncBase( dir, "renamed", "module.kicad_pcb" ), "rev B" );
+}
+
+
+BOOST_AUTO_TEST_CASE( AsyncRepliesRespectTheOriginalBoardAndAccountLink )
+{
+    using namespace COLLAB_PROJECT;
+    SCRATCH_DIR projects( wxS( "sync-context" ) );
+    wxString    file = makeLocalCopy( projects.path, "board", "id" );
+    wxString    other = makeLocalCopy( projects.path, "other", "id" );
+    wxFileName  pro( file );
+
+    LINK_SNAPSHOT original( file );
+    BOOST_CHECK( original.Matches( file ) );
+    BOOST_CHECK( !original.Matches( other ) );
+    BOOST_REQUIRE( LinkBoard( file, "http://server.test", "id", "board.kicad_pro",
+                              { "board.kicad_pro", "other/other.kicad_pro" } ) );
+    BOOST_CHECK( !original.Matches( file ) );
+
+    LINK_SNAPSHOT scoped( file );
+    BOOST_CHECK( scoped.Matches( file ) );
+    WriteLocalLink( pro.GetPath(), pro.GetName(), "http://server.test", "different" );
+    BOOST_CHECK( !scoped.Matches( file ) );
+    BOOST_CHECK( !original.Matches( file ) );
+    WriteLocalLink( pro.GetPath(), pro.GetName(), "http://elsewhere.test", "id" );
+    BOOST_CHECK( !original.Matches( file ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( LegacyRejoinAndPublishIsolateSameNamedSheets )
+{
+    using namespace COLLAB_PROJECT;
+    SCRATCH_DIR projects( wxS( "sync-boards" ) );
+    wxString    server = "http://server.test";
+    wxString    root = wxFileName( projects.path, "cookie (2)" ).GetFullPath();
+    wxString    nested = wxFileName( root, "MainController" ).GetFullPath();
+    BOOST_REQUIRE( wxFileName::Mkdir( nested, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) );
+
+    auto put = []( const wxString& aDir, const wxString& aName, const wxString& aText )
+               {
+                   wxString path = wxFileName( aDir, aName ).GetFullPath();
+                   wxFFile  out( path, wxS( "w" ) );
+                   BOOST_REQUIRE( out.Write( aText ) && out.Close() );
+                   return path;
+               };
+
+    wxString top = put( root, "Carrier Telemetry.kicad_pro", "{}" );
+    wxString child = put( nested, "MainController.kicad_pro", "{}" );
+    put( root, "cookie.kicad_sch", "root" );
+    put( root, "cookie.kicad_pcb", "board" );
+    put( root, "power.kicad_sch", "root power" );
+    put( nested, "power.kicad_sch", "nested power" );
+
+    auto project = nlohmann::json::parse( R"({
+        "projectId": "boards", "docs": [
+            {"path":"Carrier Telemetry.kicad_pro"}, {"path":"cookie.kicad_sch"},
+            {"path":"cookie.kicad_pcb"}, {"path":"power.kicad_sch"},
+            {"path":"MainController/MainController.kicad_pro"},
+            {"path":"MainController/power.kicad_sch"}
+        ] })" );
+
+    BOOST_REQUIRE( BindProject( top, server, project, LINK_REASON::PUBLISH ) );
+    BOOST_CHECK( !BindProject( top, server, project, LINK_REASON::PUBLISH ) );
+    BOOST_CHECK( BindProject( top, server, project, LINK_REASON::REJOIN ) );
+    auto scope = BoardScope( root, "Carrier Telemetry" );
+    BOOST_CHECK_EQUAL( scope.file, wxString( "Carrier Telemetry.kicad_pro" ) );
+    BOOST_CHECK_EQUAL( scope.Local( "cookie.kicad_sch" ), wxString( "cookie.kicad_sch" ) );
+    BOOST_CHECK_EQUAL( scope.Local( "power.kicad_sch" ), wxString( "power.kicad_sch" ) );
+    BOOST_CHECK( scope.Local( "MainController/power.kicad_sch" ).empty() );
+
+    BOOST_CHECK( !BindProject( child, server, project, LINK_REASON::REJOIN ) );
+    WriteLocalLink( nested, "MainController", server, "boards" );
+    BOOST_REQUIRE( BindProject( child, server, project, LINK_REASON::REJOIN ) );
+    scope = BoardScope( nested, "MainController" );
+    BOOST_CHECK_EQUAL( scope.Local( "MainController/power.kicad_sch" ), wxString( "power.kicad_sch" ) );
+    BOOST_CHECK( scope.Local( "power.kicad_sch" ).empty() );
+    BOOST_CHECK( scope.Local( "cookie.kicad_sch" ).empty() );
+    BOOST_CHECK( !BindProject( child, "http://other.test", project, LINK_REASON::REJOIN ) );
+
+    // A same-named sheet wrongly placed at the archive root is never moved to a
+    // nested board merely because the latter now has one on disk.
+    project["docs"].erase( 5 );
+    BOOST_CHECK( FindLocalRenames( nested, "MainController", project["docs"] ).empty() );
+    BOOST_CHECK( FindLocalRenames( root, "Carrier Telemetry", project["docs"] ).empty() );
+
+    wxString ambiguous = makeLocalCopy( projects.path, "ambiguous", "boards" );
+    project["docs"].push_back( { { "path", "ambiguous.kicad_pro" } } );
+    project["docs"].push_back( { { "path", "ambiguous/ambiguous.kicad_pro" } } );
+    BOOST_CHECK( !BindProject( ambiguous, server, project, LINK_REASON::REJOIN ) );
+    BOOST_CHECK( !BindProject( ambiguous, server, project, LINK_REASON::JOIN ) );
+    BOOST_CHECK( LINK_SNAPSHOT( ambiguous ).projectFile.empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RenameRequiresOneUniqueSavedBase )
+{
+    using namespace COLLAB_PROJECT;
+    SCRATCH_DIR projects( wxS( "sync-ambiguous" ) );
+    wxString    file = makeLocalCopy( projects.path, "board", "id" );
+    wxString    dir = wxFileName( file ).GetPath();
+    auto docs = nlohmann::json::parse( R"([{"path":"a.kicad_sch"},{"path":"b.kicad_sch"}])" );
+
+    WriteSyncBase( dir, "board", "a.kicad_sch", "identical" );
+    WriteSyncBase( dir, "board", "b.kicad_sch", "identical" );
+    wxFFile out( wxFileName( dir, "new.kicad_sch" ).GetFullPath(), wxS( "w" ) );
+    BOOST_REQUIRE( out.Write( wxS( "identical" ) ) && out.Close() );
+    BOOST_CHECK( FindLocalRenames( dir, "board", docs ).empty() );
+    docs.erase( 1 );
+    BOOST_CHECK_EQUAL( FindLocalRenames( dir, "board", docs ).size(), 1 );
+    WriteSyncBase( dir, "board", "a.kicad_sch", "different" );
+    BOOST_CHECK( FindLocalRenames( dir, "board", docs ).empty() );
 }
 
 

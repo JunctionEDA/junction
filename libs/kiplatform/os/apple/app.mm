@@ -151,6 +151,27 @@ void KIPLATFORM::APP::RegisterURLSchemeHandler(
 }
 
 
+bool KIPLATFORM::APP::IsAnotherInstanceRunning()
+{
+    NSRunningApplication* current = [NSRunningApplication currentApplication];
+    NSString*             identifier = current.bundleIdentifier;
+
+    if( !identifier )
+        return false;
+
+    for( NSRunningApplication* app in [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier] )
+    {
+        if( app.processIdentifier != current.processIdentifier && !app.terminated
+                && [app.executableURL isEqual:current.executableURL] )
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
 bool KIPLATFORM::APP::SetCurrentThreadPriority( bool aRaise )
 {
     sched_param param{};

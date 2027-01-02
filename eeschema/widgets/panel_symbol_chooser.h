@@ -181,8 +181,10 @@ protected:
     void selectVendorRow( int aRow );
     /// The price and stock of a symbol whose fields name a part, under its details (quoted in the background).
     void appendSymbolPrice( LIB_SYMBOL* aSymbol );
-    void vendorChosen();
-    void showVendorPart( const nlohmann::json& aPart );
+    void showVendorPart( const nlohmann::json& aPart, LIB_SYMBOL* aSaved = nullptr );
+    void vendorFetchFinished( const std::string& aKey, const std::optional<nlohmann::json>& aPart,
+                              const wxString& aError );
+    LIB_SYMBOL* savedVendorSymbol( const nlohmann::json& aHit );
     void clearVendorSelection();
     std::string vendorKey( int aRow ) const;
 
@@ -296,7 +298,9 @@ protected:
     nlohmann::json            m_vendorResults;        ///< the search answer's "results"
     std::map<std::string, nlohmann::json> m_vendorParts; ///< fetched parts, by vendor:id
     int                       m_vendorRow = -1;       ///< the selected row, or -1
-    bool                      m_vendorAcceptWhenFetched = false;
+    std::string               m_vendorPendingKey;    ///< part requested by OK/Enter while its drawing loads
+    LIB_ID                    m_activatedLibId;      ///< tree selection when the double-click timer started
+    LIB_ID                    m_savedVendorId;       ///< exact project copy available when the request failed
     LIB_ID                    m_vendorLibId;          ///< the kept part, after AcceptVendorPart()
     std::unique_ptr<LIB_SYMBOL> m_vendorPreview;
     std::unique_ptr<WORKSPACE_PARTS_SEARCH> m_workspaceParts;

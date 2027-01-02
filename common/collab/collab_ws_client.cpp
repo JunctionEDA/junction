@@ -94,9 +94,15 @@ void COLLAB_WS_CLIENT::Start( const std::string& aWsUrl, CALLBACKS aCallbacks )
 }
 
 
-void COLLAB_WS_CLIENT::Stop()
+void COLLAB_WS_CLIENT::RequestStop()
 {
     m_running.store( false, std::memory_order_release );
+}
+
+
+void COLLAB_WS_CLIENT::Stop()
+{
+    RequestStop();
 
     if( m_thread.joinable() )
         m_thread.join();
@@ -223,8 +229,7 @@ void COLLAB_WS_CLIENT::runConnection()
     curl_easy_setopt( curl, CURLOPT_CONNECT_ONLY, 2L );
     curl_easy_setopt( curl, CURLOPT_CONNECTTIMEOUT, CONNECT_TIMEOUT_SECS );
 
-    // Lets Stop() abort a connect/handshake in flight; otherwise its join()
-    // blocks the UI thread until the connect times out.
+    // Let RequestStop() abort a connect/handshake in flight.
     easy.SetTransferCallback(
             [this]( size_t, size_t, size_t, size_t ) -> int
             {
@@ -262,6 +267,9 @@ void COLLAB_WS_CLIENT::runConnection()
 
         for( std::string& frame : toSend )
         {
+            if( !m_running.load( std::memory_order_acquire ) )
+                break;
+
             size_t offset = 0;
             auto   lastProgress = std::chrono::steady_clock::now();
 
@@ -308,7 +316,7 @@ void COLLAB_WS_CLIENT::runConnection()
         // Receive whatever is pending.
         bool sawData = false;
 
-        while( alive )
+        while( alive && m_running.load( std::memory_order_acquire ) )
         {
             size_t                     rlen = 0;
             const struct curl_ws_frame* meta = nullptr;
@@ -361,7 +369,7 @@ void COLLAB_WS_CLIENT::runConnection()
             }
         }
 
-        if( !alive )
+        if( !alive || !m_running.load( std::memory_order_acquire ) )
             break;
 
         if( !sawData )
@@ -665,6 +673,9 @@ void COLLAB_WS_CLIENT::runOwnFraming()
 
         for( const std::string& text : toSend )
         {
+            if( !m_running.load( std::memory_order_acquire ) )
+                break;
+
             if( !sendAll( buildFrame( WS_TEXT, text.data(), text.size(), rng ) ) )
             {
                 alive = false;
@@ -677,7 +688,7 @@ void COLLAB_WS_CLIENT::runOwnFraming()
 
         bool sawData = false;
 
-        while( alive )
+        while( alive && m_running.load( std::memory_order_acquire ) )
         {
             size_t   got = 0;
             CURLcode rc = curl_easy_recv( curl, buf, sizeof( buf ), &got );
@@ -699,7 +710,7 @@ void COLLAB_WS_CLIENT::runOwnFraming()
         // Take every whole frame out of what has arrived.
         size_t at = 0;
 
-        while( alive )
+        while( alive && m_running.load( std::memory_order_acquire ) )
         {
             size_t have = inbox.size() - at;
 
@@ -803,7 +814,7 @@ void COLLAB_WS_CLIENT::runOwnFraming()
         if( at > 0 )
             inbox.erase( 0, at );
 
-        if( !alive )
+        if( !alive || !m_running.load( std::memory_order_acquire ) )
             break;
 
         if( !sawData )

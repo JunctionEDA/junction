@@ -26,6 +26,7 @@
 #include <widgets/ui_common.h>
 #include <engine_host/engine_host.h>
 #include <crash_log.h>
+#include <datasheet/offline.h>
 
 #include <wx/checkbox.h>
 #include <wx/sizer.h>
@@ -81,6 +82,13 @@ PANEL_PACKAGES_AND_UPDATES::PANEL_PACKAGES_AND_UPDATES( wxWindow* parent ) :
                                               "the version and system; never your designs)" ) );
     sizer->Insert( at + 3, m_cbSendCrashReports, 0, wxTOP | wxBOTTOM | wxLEFT, 5 );
 
+    m_cbDownloadDatasheets = new wxCheckBox( m_cbKicadUpdate->GetParent(), wxID_ANY,
+            _( "Download part PDFs to the project's datasheets folder for offline use" ) );
+    m_cbDownloadDatasheets->SetToolTip( _( "When you open or save a local design, Junction fetches missing "
+                                           "PDFs from the parts' datasheet links. Turning this off keeps "
+                                           "existing copies." ) );
+    sizer->Insert( at + 4, m_cbDownloadDatasheets, 0, wxTOP | wxBOTTOM | wxLEFT, 5 );
+
     if( ENGINE_BUNDLES::HostExecutable().IsEmpty() )
     {
         m_cbNewerEngines->Hide();
@@ -111,6 +119,7 @@ bool PANEL_PACKAGES_AND_UPDATES::TransferDataToWindow()
 
     m_cbNewerEngines->SetValue( ENGINE_BUNDLES::UseNewerEngines() );
     m_cbSendCrashReports->SetValue( CRASH_LOG::SendReports() );
+    m_cbDownloadDatasheets->SetValue( DATASHEET::DownloadsEnabled() );
 
     wxString inUse = wxString::Format( _( "In use: %s" ), ENGINE_BUNDLES::Describe() );
     wxString failure = ENGINE_BUNDLES::LastFailure();
@@ -139,6 +148,9 @@ bool PANEL_PACKAGES_AND_UPDATES::TransferDataFromWindow()
 
     if( m_cbSendCrashReports->GetValue() != CRASH_LOG::SendReports() )
         CRASH_LOG::SetSendReports( m_cbSendCrashReports->GetValue() );
+
+    if( m_cbDownloadDatasheets->GetValue() != DATASHEET::DownloadsEnabled() )
+        DATASHEET::SetDownloadsEnabled( m_cbDownloadDatasheets->GetValue() );
 
     if( m_cbNewerEngines->GetValue() != ENGINE_BUNDLES::UseNewerEngines() )
     {

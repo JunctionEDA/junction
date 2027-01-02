@@ -363,8 +363,8 @@ class DIALOG_COLLAB_COMMENTS* m_commentsDlg = nullptr;
     wxDateTime     m_lastRejectNotice;  ///< throttles the rejected-edit infobar
     bool           m_presenceDirty;
     bool           m_ownsSession; ///< this tool connected the session, rather than eeschema
-    wxString       m_autoJoinProject;   ///< project path an auto-join was attempted for
+    wxString       m_autoJoinProject;   ///< project file an auto-join was attempted for
     long long      m_projectOwnerId = 0; ///< owner of the joined online project (0 = unknown)
-    bool           m_publishing = false;  ///< the project is being uploaded in the background
+    bool           m_projectPending = false; ///< publishing or joining by invitation
     bool           m_startedHere = false; ///< this frame published the project / started the session
 };

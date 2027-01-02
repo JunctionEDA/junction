@@ -354,7 +354,8 @@ jobs:
           # the programs Junction starts by itself (FindKicadFile in common/gestfich.cpp)
           fail=0
           for tool in pcb_calculator gerbview pl_editor eeschema pcbnew; do
-            "$app/Contents/Applications/$tool.app/Contents/MacOS/$tool" > shots/$tool.log 2>&1 &
+            # Skip the startup wizard so each screenshot shows the tool itself.
+            JX_SMOKE_TEST="" "$app/Contents/Applications/$tool.app/Contents/MacOS/$tool" > shots/$tool.log 2>&1 &
             pid=$!
             sleep 20
             screencapture -x shots/$tool.png || true

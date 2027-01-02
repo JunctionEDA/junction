@@ -163,7 +163,7 @@ KICOMMON_API std::optional<std::string> DownloadArchive( const wxString& aServer
 /// POST /api/docs/{id}/snapshots?seq=N with a raw document body.
 KICOMMON_API bool UploadSnapshot( const wxString& aServerUrl, const wxString& aToken,
                                   const wxString& aDocId, long long aSeq,
-                                  const std::string& aBytes );
+                                  const std::string& aBytes, bool* aWritten = nullptr );
 
 /// GET /api/projects -> { projects: [ { projectId, name, description, ownerId, ownerLogin,
 /// ownerAvatarUrl, role, public, docCount, memberCount, starred, createdAt, updatedAt } ] },
@@ -214,12 +214,19 @@ KICOMMON_API bool TransferProject( const wxString& aServerUrl, const wxString& a
                                    const wxString& aProjectId, long long aUserId,
                                    ERROR_INFO* aError = nullptr );
 
-/// POST /api/projects/blank { name } -> { projectId, name, docs: [ { docId, path, docType } ] }:
-/// a new project holding an empty .kicad_pro, schematic and board.
+/// POST /api/projects/blank { name, template: "pcb" } returns the project and its first PCB.
 KICOMMON_API std::optional<nlohmann::json> CreateBlankProject( const wxString& aServerUrl,
                                                                const wxString& aToken,
                                                                const wxString& aName,
                                                                ERROR_INFO* aError = nullptr );
+
+/// POST /api/projects/{id}/pcbs { name } -> { dir, name, docs }. The server chooses
+/// a free folder at the project root and creates the project, schematic and PCB in it.
+KICOMMON_API std::optional<nlohmann::json> CreatePcb( const wxString& aServerUrl,
+                                                      const wxString& aToken,
+                                                      const wxString& aProjectId,
+                                                      const wxString& aName,
+                                                      ERROR_INFO* aError = nullptr );
 
 /// POST /api/projects/{id}/clone -> { projectId, name }: a private copy, owned by the
 /// caller, of a project the caller can see.

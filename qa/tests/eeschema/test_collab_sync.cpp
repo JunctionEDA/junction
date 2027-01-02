@@ -448,6 +448,21 @@ BOOST_AUTO_TEST_CASE( SecondSheetOfAFileSharesItsScreen )
     BOOST_REQUIRE( landedOther->GetScreen() );
     BOOST_CHECK( landedOther->GetScreen() != landedLeft->GetScreen() );
 
+    // A relative name from an older checkout must never match a second
+    // board's absolute path just because both files are called power.
+    landedOther->GetScreen()->SetFileName( wxS( "one/power.kicad_sch" ) );
+    SCH_SHEET* another = makeSheet( wxS( "Power" ), wxS( "two/power.kicad_sch" ), 13000 );
+    m_authoring->RefreshHierarchy();
+    SCH_COLLAB::ApplyRemoteOp( *m_receiving, twinScreen, addOp( another ), {}, &toolMgr );
+    auto* power = dynamic_cast<SCH_SHEET*>( FindTwin( *m_receiving, another->m_Uuid, nullptr ) );
+    BOOST_REQUIRE( power && power->GetScreen() );
+    BOOST_CHECK( power->GetScreen() != landedOther->GetScreen() );
+
+    // A deletion on the second screen cannot remove the first screen's item.
+    BOOST_REQUIRE( SCH_COLLAB::ApplyItemChange( *m_receiving, power->GetScreen(),
+                                               MakeChange( inner, "REMOVED" ), nullptr ) );
+    BOOST_CHECK( FindTwin( *m_receiving, innerId, nullptr ) == inner );
+
     // Deleting one of the two leaves the shared screen with the other.
     nlohmann::json removal = nlohmann::json::array();
     removal.push_back( MakeChange( right, "REMOVED" ) );

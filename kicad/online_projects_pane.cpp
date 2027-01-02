@@ -78,6 +78,7 @@ enum ONLINE_PROJECT_MENU_ID
     ID_ONLINE_RESTORE,
     ID_ONLINE_NEW_PUBLISH,
     ID_ONLINE_NEW_BLANK,
+    ID_ONLINE_NEW_PCB,
     ID_ONLINE_NEW_FOLDER
 };
 
@@ -102,6 +103,7 @@ static constexpr int MAX_SIBLING_COPIES = 500;
 
 /// What the server accepts for a project's name (characters) and description (bytes).
 static constexpr int    MAX_PROJECT_NAME_CHARS = 120;
+static constexpr int    MAX_PCB_NAME_CHARS = 80;
 static constexpr size_t MAX_PROJECT_DESCRIPTION_BYTES = 2000;
 
 /// The sort order the list was left in.  Kept in a small file beside the other user
@@ -335,6 +337,59 @@ static wxString rowName( const nlohmann::json& aRow )
 }
 
 
+// Adding a board online can make a new path match an unrelated local project.
+// An unlinked sibling is only safe to adopt if the original download included it.
+static wxString localBoardCopy( const wxString& aRecorded, const wxString& aProjectId,
+                                const wxString& aFile, const std::vector<wxString>& aFiles )
+{
+    wxString copy = COLLAB_PROJECT::BoardCopy( aRecorded, aFile, aFiles );
+
+    if( copy.empty() || copy == aRecorded )
+        return copy;
+
+    wxFileName pro( copy );
+    wxFileName link( pro.GetPath(), wxS( "link.json" ) );
+    link.AppendDir( pro.GetName() + wxS( ".collab" ) );
+
+    if( link.FileExists() )
+    {
+        wxString server;
+        wxString id = COLLAB_PROJECT::ReadLocalLink( pro.GetPath(), pro.GetName(), server );
+        return id == aProjectId && server == COLLAB_SESSION::ServerUrl() ? copy : wxString();
+    }
+
+    // Older clients linked only the first project in an archive.
+    size_t depth = wxFileName( aFile, wxPATH_UNIX ).GetDirCount();
+
+    if( pro.GetDirCount() <= depth )
+        return wxString();
+
+    for( size_t i = 0; i < depth; ++i )
+        pro.RemoveLastDir();
+
+    pro.SetFullName( wxS( "collab-manifest.json" ) );
+
+    if( !pro.FileExists() || wxFileName::Exists( pro.GetFullPath(), wxFILE_EXISTS_SYMLINK ) )
+        return wxString();
+
+    wxFFile  in( pro.GetFullPath(), wxS( "rb" ) );
+    wxString text;
+
+    if( !in.IsOpened() || in.Length() > 16 * 1024 * 1024 || !in.ReadAll( &text, wxConvUTF8 ) )
+        return wxString();
+
+    auto manifest = nlohmann::json::parse( text.utf8_string(), nullptr, false );
+
+    if( jsonStr( manifest, "projectId" ) == aProjectId && manifest.contains( "docs" )
+        && manifest["docs"].contains( aFile.utf8_string() ) )
+    {
+        return copy;
+    }
+
+    return wxString();
+}
+
+
 /// The .kicad_pro in aDir that is linked to the online project aProjectId, or empty.
 static wxString linkedProFile( const wxString& aDir, const wxString& aProjectId,
                                 const wxString& aFile, const std::vector<wxString>& aFiles )
@@ -354,7 +409,7 @@ static wxString linkedProFile( const wxString& aDir, const wxString& aProjectId,
         if( COLLAB_PROJECT::ReadLocalLink( pro.GetPath(), pro.GetName(), linkedServer )
             == aProjectId && linkedServer == COLLAB_SESSION::ServerUrl() )
         {
-            wxString copy = COLLAB_PROJECT::BoardCopy( proFile, aFile, aFiles );
+            wxString copy = localBoardCopy( proFile, aProjectId, aFile, aFiles );
 
             if( !copy.empty() )
                 return copy;
@@ -1451,13 +1506,13 @@ void ONLINE_PROJECTS_PANE::updatePublishable()
     // menu can.
     if( m_publishBlocked.IsEmpty() )
     {
-        m_newButton->SetToolTip( _( "Publish the project open here or one from a folder, "
-                                    "or start a blank online project" ) );
+        m_newButton->SetToolTip( _( "Publish a project, start a blank one or add a PCB to "
+                                    "the selected online project" ) );
     }
     else
     {
-        m_newButton->SetToolTip( wxString::Format( _( "Publish a project from a folder or "
-                                                      "start a blank online project.  "
+        m_newButton->SetToolTip( wxString::Format( _( "Publish a folder, start a blank project "
+                                                      "or add a PCB to the selected project.  "
                                                       "Publish Current Project is not "
                                                       "available: %s" ),
                                                    m_publishBlocked ) );
@@ -1688,6 +1743,72 @@ void ONLINE_PROJECTS_PANE::runAsync( const wxString& aStatus, ASYNC_WORK aWork,
 }
 
 
+// Transfer the complete listing in one handoff. A recorded copy can be on a slow
+// volume, and resolving each board in an old download can touch several directories.
+struct ONLINE_PROJECTS_PANE::LISTING
+{
+    std::vector<nlohmann::json> rows;
+    std::map<wxString, wxString> copies;
+    COLLAB_REST::ERROR_INFO     error;
+    std::optional<nlohmann::json> me;
+
+    void LoadRows( const nlohmann::json& aListing, bool aTrash, const wxString& aRegistry )
+    {
+        if( aListing.is_object() && aListing.contains( "projects" )
+            && aListing[ "projects" ].is_array() )
+        {
+            for( const nlohmann::json& project : aListing[ "projects" ] )
+            {
+                wxString projectId = jsonStr( project, "projectId" );
+
+                if( projectId.IsEmpty() )
+                    continue;
+
+                auto     files = COLLAB_PROJECT::ProjectFiles( project );
+                wxString recorded = COLLAB_PROJECT::FindLocalCopyIn( aRegistry, projectId );
+
+                // A trashed project is restored or purged as a whole. Projects with zero or one
+                // KiCad project file keep their existing name and actions.
+                if( aTrash || files.empty() )
+                {
+                    rows.push_back( project );
+
+                    if( !recorded.empty() )
+                        copies[projectId] = recorded;
+
+                    continue;
+                }
+
+                for( const wxString& file : files )
+                {
+                    nlohmann::json row = project;
+                    row["_projectFile"] = file.ToStdString( wxConvUTF8 );
+
+                    if( files.size() > 1 )
+                        row["_boardLabel"] = COLLAB_PROJECT::BoardLabel( file, files ).ToStdString( wxConvUTF8 );
+
+                    // Do the filesystem lookup once per listing, never on search keystrokes.
+                    wxString copy = localBoardCopy( recorded, projectId, file, files );
+
+                    if( !copy.empty() )
+                        copies[rowKey( row )] = copy;
+
+                    rows.push_back( std::move( row ) );
+                }
+            }
+        }
+
+        // Starred projects lead, as on the web; within each group the server's order
+        // (most recently edited first) stands until a column header says otherwise.
+        std::stable_partition( rows.begin(), rows.end(),
+                               []( const nlohmann::json& aProject )
+                               {
+                                   return jsonBool( aProject, "starred" );
+                               } );
+    }
+};
+
+
 void ONLINE_PROJECTS_PANE::refresh()
 {
     wxString server = COLLAB_SESSION::ServerUrl();
@@ -1731,144 +1852,67 @@ void ONLINE_PROJECTS_PANE::refresh()
     beginBusy( m_showTrash ? _( "Loading the Trash..." )
                            : _( "Loading your online projects..." ) );
 
-    // Fetch off the UI thread: an unreachable server must not freeze the
-    // dialog for the whole curl timeout.
-    std::shared_ptr<bool> alive = m_alive;
-    std::string           serverStd = server.ToStdString( wxConvUTF8 );
-    std::string           tokenStd = token.ToStdString( wxConvUTF8 );
-    bool                  trash = m_showTrash;
+    auto listing = std::make_shared<LISTING>();
 
-    // Written by the worker, read by the completion: never by both at once.
-    std::shared_ptr<COLLAB_REST::ERROR_INFO> error = std::make_shared<COLLAB_REST::ERROR_INFO>();
-
-    COLLAB_SESSION::Get().RunAsync(
-            [this, alive, generation, serverStd, tokenStd, trash, error]()
+    COLLAB_PROJECT::RunAsync( this,
+            [listing, url = server.utf8_string(), bearer = token.utf8_string(),
+             trash = m_showTrash, registry = PATHS::GetUserSettingsPath().utf8_string()]()
             {
-                nlohmann::json meJson = nlohmann::json::object();
-                nlohmann::json listingJson = nlohmann::json::object();
-                bool           meOk = false;
-                bool           listingOk = false;
+                wxString host = wxString::FromUTF8( url );
+                wxString auth = wxString::FromUTF8( bearer );
 
-                // The completion below must be queued whatever happens: the
-                // worker swallows exceptions and the dialog would stay busy.
-                try
+                listing->me = COLLAB_REST::Me( host, auth );
+                auto projects = trash ? COLLAB_REST::ListTrash( host, auth, &listing->error )
+                                      : COLLAB_REST::ListProjects( host, auth, &listing->error );
+
+                if( !projects )
+                    return false;
+
+                listing->LoadRows( *projects, trash, wxString::FromUTF8( registry ) );
+                return true;
+            },
+            [this, listing, generation, server, token]( bool aOk )
+            {
+                endBusy();
+
+                if( generation != m_refreshGeneration )
+                    return;
+
+                if( COLLAB_AUTH::StoredToken( server ) != token )
                 {
-                    wxString serverUrl = wxString::FromUTF8( serverStd );
-                    wxString bearer = wxString::FromUTF8( tokenStd );
-
-                    std::optional<nlohmann::json> me = COLLAB_REST::Me( serverUrl, bearer );
-                    std::optional<nlohmann::json> listing =
-                            trash ? COLLAB_REST::ListTrash( serverUrl, bearer, error.get() )
-                                  : COLLAB_REST::ListProjects( serverUrl, bearer, error.get() );
-
-                    if( me )
-                    {
-                        meJson = *me;
-                        meOk = true;
-                    }
-
-                    if( listing )
-                    {
-                        listingJson = *listing;
-                        listingOk = true;
-                    }
-                }
-                catch( ... )
-                {
-                    listingJson = nlohmann::json::object();
-                    listingOk = false;
-                    error->status = -1;
-                    error->message = _( "An unexpected error occurred." );
+                    refresh();
+                    return;
                 }
 
-                wxTheApp->CallAfter(
-                        [this, alive, generation, meJson, meOk, listingJson, listingOk, error]()
-                        {
-                            if( !*alive )
-                                return;
-
-                            endBusy();
-
-                            if( generation != m_refreshGeneration )
-                                return;
-
-                            populate( meJson, meOk, listingJson, listingOk, *error );
-                        } );
+                populate( *listing, aOk );
             } );
 }
 
 
-void ONLINE_PROJECTS_PANE::populate( const nlohmann::json& aMe, bool aMeOk,
-                                       const nlohmann::json& aListing, bool aListingOk,
-                                       const COLLAB_REST::ERROR_INFO& aListingError )
+void ONLINE_PROJECTS_PANE::populate( LISTING& aListing, bool aOk )
 {
     // A failed /api/me keeps what an earlier refresh learned (signing out resets
-    // it): guessing "not the owner" would turn Delete into a Leave that the
-    // server refuses.
-    if( aMeOk )
+    // it): guessing "not the owner" would turn Delete into a Leave the server refuses.
+    if( aListing.me )
     {
-        m_myLogin = jsonStr( aMe, "login" );
-        m_myUserId = jsonInt( aMe, "id", -1LL );
+        m_myLogin = jsonStr( *aListing.me, "login" );
+        m_myUserId = jsonInt( *aListing.me, "id", -1LL );
     }
 
     m_loaded = true;
-    m_loadFailed = !aListingOk;
-    m_loadError = aListingError;
+    m_loadFailed = !aOk;
+    m_loadError = aListing.error;
 
-    m_allProjects.clear();
-    m_localCopies.clear();
-
-    if( aListingOk && aListing.is_object() && aListing.contains( "projects" )
-        && aListing[ "projects" ].is_array() )
+    if( aOk )
     {
-        for( const nlohmann::json& project : aListing[ "projects" ] )
-        {
-            wxString projectId = jsonStr( project, "projectId" );
-
-            if( projectId.IsEmpty() )
-                continue;
-
-            auto     files = COLLAB_PROJECT::ProjectFiles( project );
-            wxString recorded = COLLAB_PROJECT::FindLocalCopy( projectId );
-
-            // A trashed project is restored or purged as a whole. Projects with zero or one
-            // KiCad project file keep their existing name and actions.
-            if( m_showTrash || files.empty() )
-            {
-                m_allProjects.push_back( project );
-
-                if( !recorded.empty() )
-                    m_localCopies[projectId] = recorded;
-
-                continue;
-            }
-
-            for( const wxString& file : files )
-            {
-                nlohmann::json row = project;
-                row["_projectFile"] = file.ToStdString( wxConvUTF8 );
-
-                if( files.size() > 1 )
-                    row["_boardLabel"] = COLLAB_PROJECT::BoardLabel( file, files ).ToStdString( wxConvUTF8 );
-
-                // Do the filesystem lookup once per listing, never on search keystrokes.
-                wxString copy = COLLAB_PROJECT::BoardCopy( recorded, file, files );
-
-                if( !copy.empty() )
-                    m_localCopies[rowKey( row )] = copy;
-
-                m_allProjects.push_back( std::move( row ) );
-            }
-        }
+        m_allProjects = std::move( aListing.rows );
+        m_localCopies = std::move( aListing.copies );
     }
-
-    // Starred projects lead, as on the web; within each group the server's order
-    // (most recently edited first) stands until a column header says otherwise.
-    std::stable_partition( m_allProjects.begin(), m_allProjects.end(),
-                           []( const nlohmann::json& aProject )
-                           {
-                               return jsonBool( aProject, "starred" );
-                           } );
+    else
+    {
+        m_allProjects.clear();
+        m_localCopies.clear();
+    }
 
     wxString select = m_selectAfterRefresh;
     m_selectAfterRefresh.clear();
@@ -1959,8 +2003,10 @@ void ONLINE_PROJECTS_PANE::applyFilter( const wxString& aSelectProjectId )
         key.owner = owner;
         key.edited = edited;
 
-        if( !keepId.IsEmpty() && projectId == keepId
-            && ( selectRow == wxNOT_FOUND || rowKey( project ) == keepKey ) )
+        if( !keepId.IsEmpty()
+            && ( rowKey( project ) == keepId
+                 || ( projectId == keepId
+                      && ( selectRow == wxNOT_FOUND || rowKey( project ) == keepKey ) ) ) )
         {
             selectRow = (int) m_projects.size();
         }
@@ -2310,6 +2356,8 @@ void ONLINE_PROJECTS_PANE::showProjectMenu( wxWindow* aBelow )
         menu.Append( ID_ONLINE_OPEN_IN_FOLDER, _( "Open in Folder..." ) );
         menu.Append( ID_ONLINE_OPEN_IN_BROWSER, _( "Open in Web Browser" ) );
         menu.AppendSeparator();
+        menu.Append( ID_ONLINE_NEW_PCB, _( "New PCB..." ) );
+        menu.Enable( ID_ONLINE_NEW_PCB, canAddPcb() );
         menu.Append( ID_ONLINE_SHARE, _( "Share..." ) );
         menu.Append( ID_ONLINE_COPY_WEB_LINK, _( "Copy Web Link" ) );
         menu.AppendSeparator();
@@ -2345,6 +2393,7 @@ void ONLINE_PROJECTS_PANE::showProjectMenu( wxWindow* aBelow )
     case ID_ONLINE_RESTORE:         onOpen( dummy );          break;
     case ID_ONLINE_OPEN_IN_FOLDER:  onOpenInFolder( dummy );  break;
     case ID_ONLINE_OPEN_IN_BROWSER: onOpenInBrowser( dummy ); break;
+    case ID_ONLINE_NEW_PCB:         newPcb();                 break;
     case ID_ONLINE_SHARE:           onShare( dummy );         break;
     case ID_ONLINE_COPY_WEB_LINK:   onCopyWebLink( dummy );   break;
     case ID_ONLINE_TOGGLE_STAR:     onToggleStar( dummy );    break;
@@ -2414,8 +2463,8 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
     if( file.empty() && !files.empty() )
         file = files.front();
 
-    wxString recorded = COLLAB_PROJECT::BoardCopy( COLLAB_PROJECT::FindLocalCopy( projectId ),
-                                                   file, files );
+    wxString recorded = localBoardCopy( COLLAB_PROJECT::FindLocalCopy( projectId ), projectId,
+                                         file, files );
     auto reuse =
             [&]( const wxString& aCopy )
             {
@@ -2435,7 +2484,7 @@ void ONLINE_PROJECTS_PANE::openProject( const nlohmann::json& aProject, bool aCh
                     if( sibling == file )
                         continue;
 
-                    wxString copy = COLLAB_PROJECT::BoardCopy( aCopy, sibling, files );
+                    wxString copy = localBoardCopy( aCopy, projectId, sibling, files );
 
                     if( !copy.empty() )
                         COLLAB_PROJECT::LinkBoard( copy, server, projectId, sibling, files );
@@ -3182,6 +3231,10 @@ void ONLINE_PROJECTS_PANE::onNewProject( wxCommandEvent& )
                     "sync from now on" ) );
     menu.Append( ID_ONLINE_NEW_BLANK, _( "Blank Project..." ),
                  _( "Start an empty project online and open it" ) );
+    menu.AppendSeparator();
+    menu.Append( ID_ONLINE_NEW_PCB, _( "New PCB..." ),
+                 _( "Add a PCB in its own folder in the selected online project" ) );
+    menu.Enable( ID_ONLINE_NEW_PCB, canAddPcb() );
 
     // Why it is greyed out is in the button's tooltip: see updatePublishable().
     menu.Enable( ID_ONLINE_NEW_PUBLISH, m_publishBlocked.IsEmpty() );
@@ -3192,6 +3245,7 @@ void ONLINE_PROJECTS_PANE::onNewProject( wxCommandEvent& )
     case ID_ONLINE_NEW_PUBLISH: publishCurrentProject(); break;
     case ID_ONLINE_NEW_FOLDER:  publishFolder();         break;
     case ID_ONLINE_NEW_BLANK:   newBlankProject();       break;
+    case ID_ONLINE_NEW_PCB:     newPcb();                break;
     default:                                             break;
     }
 }
@@ -3205,9 +3259,10 @@ void ONLINE_PROJECTS_PANE::publishCurrentProject()
     // Signed out, the sign-in is ours to run: the frame's own would finish behind this
     // dialog's back and leave it showing "Not signed in" over a published project.
     whenSignedIn(
-            [this]()
+            [this, file = m_frame->Prj().GetProjectFullName()]()
             {
-                uploadCurrentProject();
+                if( file == m_frame->Prj().GetProjectFullName() )
+                    uploadCurrentProject();
             } );
 }
 
@@ -3342,7 +3397,7 @@ void ONLINE_PROJECTS_PANE::uploadProject( const wxString& projectPath,
                 *projectOut = *published;
                 return true;
             },
-            [this, projectPathStd, projectNameStd, proFileStd, projectOut, urlOut, errorOut](
+            [this, proFileStd, projectOut, urlOut, errorOut](
                     bool aOk, const COLLAB_REST::ERROR_INFO& )
             {
                 m_publishing = false;
@@ -3369,10 +3424,19 @@ void ONLINE_PROJECTS_PANE::uploadProject( const wxString& projectPath,
                 // This folder is the project's local copy from now on, exactly as after
                 // File > Publish Project Online: the editors join the live session and
                 // Open comes back here instead of downloading a second copy.
-                COLLAB_PROJECT::WriteLocalLink( wxString::FromUTF8( projectPathStd ),
-                                                wxString::FromUTF8( projectNameStd ),
-                                                COLLAB_SESSION::ServerUrl(), projectId );
-                COLLAB_PROJECT::RecordLocalCopy( projectId, wxString::FromUTF8( proFileStd ) );
+                wxString file = wxString::FromUTF8( proFileStd );
+
+                if( !COLLAB_PROJECT::BindProject( file, COLLAB_SESSION::ServerUrl(), *projectOut,
+                                                  COLLAB_PROJECT::LINK_REASON::PUBLISH ) )
+                {
+                    wxMessageBox( _( "Published, but the local copy could not be linked. "
+                                     "Open the board from Online Projects." ),
+                                  _( "Publish Project Online" ), wxOK | wxICON_WARNING, this );
+                    refresh();
+                    return;
+                }
+
+                COLLAB_PROJECT::RecordLocalCopy( projectId, file );
 
                 wxString url = wxString::FromUTF8( *urlOut );
                 bool     copied = false;
@@ -3392,6 +3456,117 @@ void ONLINE_PROJECTS_PANE::uploadProject( const wxString& projectPath,
                 setNotice( copied ? _( "Project published.  Share link copied to the "
                                        "clipboard." )
                                   : _( "Project published.  Choose Share to invite people." ) );
+            } );
+}
+
+
+bool ONLINE_PROJECTS_PANE::canAddPcb() const
+{
+    const nlohmann::json* project = selectedProject();
+
+    return m_signedIn && !m_signingIn && !m_busy && !m_showTrash && project
+           && jsonStr( *project, "role" ) == wxS( "editor" );
+}
+
+
+void ONLINE_PROJECTS_PANE::newPcb()
+{
+    if( !canAddPcb() )
+        return;
+
+    // A refresh can replace the selected row while the prompt is open.
+    wxString projectId = selectedProjectId();
+    wxString projectName = jsonStr( *selectedProject(), "name" );
+    wxString server = COLLAB_SESSION::ServerUrl();
+    auto     token = COLLAB_AUTH::StoredToken( server ).utf8_string();
+
+    if( projectId.empty() || token.empty() )
+        return;
+
+    wxTextEntryDialog dlg( this, wxString::Format(
+            _( "Name the new PCB. It will have its own folder in '%s'." ), projectName ),
+            _( "New PCB" ) );
+    dlg.SetMaxLength( MAX_PCB_NAME_CHARS );
+    wxString name;
+
+    for( ;; )
+    {
+        if( dlg.ShowModal() != wxID_OK )
+            return;
+
+        name = dlg.GetValue();
+        name.Trim( true ).Trim( false );
+        wxString lower = name.Lower();
+
+        if( !name.empty() && sanitizeDirName( name ) == name && !name.Contains( wxS( ".." ) )
+            && !lower.EndsWith( wxS( ".collab" ) ) && !lower.EndsWith( wxS( "-backups" ) )
+            && !lower.EndsWith( wxS( ".kicad_block" ) ) )
+        {
+            break;
+        }
+
+        wxMessageBox( _( "Choose a valid folder name for the PCB." ), _( "New PCB" ),
+                      wxOK | wxICON_WARNING, this );
+    }
+
+    if( !canAddPcb() || selectedProjectId() != projectId
+        || COLLAB_AUTH::StoredToken( server ).utf8_string() != token )
+    {
+        return;
+    }
+
+    auto file = std::make_shared<std::string>();
+
+    runAsync( wxString::Format( _( "Creating PCB '%s'..." ), name ),
+            [id = projectId.utf8_string(), board = name.utf8_string(), file](
+                    const wxString& aServer, const wxString& aToken, COLLAB_REST::ERROR_INFO& aError )
+            {
+                auto result = COLLAB_REST::CreatePcb( aServer, aToken, wxString::FromUTF8( id ),
+                                                       wxString::FromUTF8( board ), &aError );
+
+                if( !result )
+                    return false;
+
+                // Existing names get a number on the server. Use the returned path
+                // for the selection and notice, even if someone created a PCB meanwhile.
+                auto     files = COLLAB_PROJECT::ProjectFiles( *result );
+                wxString dir = jsonStr( *result, "dir" );
+
+                if( files.size() != 1 || dir.empty() || dir.Contains( '/' )
+                    || files.front() != dir + wxS( "/" ) + dir + wxS( ".kicad_pro" ) )
+                {
+                    aError.message = _( "The server did not return a PCB folder." );
+                    return false;
+                }
+
+                *file = files.front().utf8_string();
+                return true;
+            },
+            [this, id = projectId.utf8_string(), token, file](
+                    bool aOk, const COLLAB_REST::ERROR_INFO& aError )
+            {
+                if( COLLAB_AUTH::StoredToken( COLLAB_SESSION::ServerUrl() ).utf8_string() != token )
+                {
+                    refresh();
+                    return;
+                }
+
+                if( !aOk )
+                {
+                    showFailure( _( "Could not confirm PCB creation. Check the list before "
+                                    "trying again." ), _( "New PCB" ), aError );
+                    refresh();
+                    return;
+                }
+
+                // Only Open downloads the board. Never unpack a project over local edits
+                // or switch away from the project the user has open.
+                wxString path = wxString::FromUTF8( *file );
+                m_search->ChangeValue( wxEmptyString );
+                m_selectAfterRefresh = wxString::FromUTF8( id ) + wxS( "/" ) + path;
+                setNotice( wxString::Format( _( "Created PCB '%s'. Choose Open to download it." ),
+                                             path.BeforeFirst( '/' ) ) );
+                refresh();
             } );
 }
 

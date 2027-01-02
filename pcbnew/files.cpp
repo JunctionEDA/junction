@@ -29,6 +29,7 @@
 #include <core/arraydim.h>
 #include <core/profile.h>
 #include <thread_pool.h>
+#include <datasheet/offline.h>
 #include <gestfich.h>
 #include <local_history.h>
 #include <pcb_edit_frame.h>
@@ -55,6 +56,7 @@
 #include <tool/tool_manager.h>
 #include <board.h>
 #include <footprint.h>
+#include <pcb_field.h>
 #include <collectors.h>
 #include <component_classes/component_class_manager.h>
 #include <kiplatform/app.h>
@@ -519,6 +521,28 @@ bool PCB_EDIT_FRAME::ReloadFromDisk()
     GetScreen()->SetContentModified( false );
     ReleaseFile();
     return OpenProjectFiles( std::vector<wxString>( 1, fileName ), KICTL_REVERT );
+}
+
+
+static void cacheBoardDatasheets( PROJECT& aProject, const BOARD& aBoard )
+{
+    if( aProject.IsReadOnly() || !DATASHEET::DownloadsEnabled() )
+        return;
+
+    std::vector<wxString> urls;
+
+    for( const FOOTPRINT* footprint : aBoard.Footprints() )
+    {
+        if( const PCB_FIELD* field = footprint->GetField( FIELD_T::DATASHEET ) )
+        {
+            wxString url = field->GetText();
+
+            if( !url.empty() && url != wxS( "~" ) )
+                urls.push_back( std::move( url ) );
+        }
+    }
+
+    DATASHEET::DownloadMissing( aProject.GetProjectPath(), urls );
 }
 
 
@@ -1091,6 +1115,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
 
     UpdateWorkspacePill();
     ShowTeamLibraryNotice( this, Prj() );
+    cacheBoardDatasheets( Prj(), *GetBoard() );
     return true;
 }
 
@@ -1270,6 +1295,7 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
 
     MDW_CLIENT::Get().NoteSaved( Prj(), logicalPath );
     RefreshGitCommitPane();
+    cacheBoardDatasheets( Prj(), *GetBoard() );
 
     return true;
 }

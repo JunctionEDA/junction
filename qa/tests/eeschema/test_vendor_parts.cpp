@@ -162,6 +162,30 @@ BOOST_AUTO_TEST_CASE( StandardSymbolIsKeptUnderThePartsName )
 }
 
 
+BOOST_AUTO_TEST_CASE( OfflineCopyMustMatchTheSelectedVendorListing )
+{
+    wxString error;
+    auto part = lcscPart();
+    auto symbol = SCH_VENDOR_PARTS::SymbolFromPart( part, wxS( "LCSC" ), error );
+    BOOST_REQUIRE_MESSAGE( symbol, error.ToStdString() );
+
+    nlohmann::json hit = { { "vendor", "lcsc" }, { "vendor_id", "C6186" }, { "mpn", "AMS1117-3.3" } };
+    BOOST_CHECK( SCH_VENDOR_PARTS::MatchesListing( *symbol, hit ) );
+    hit["vendor"] = "digikey";
+    BOOST_CHECK( !SCH_VENDOR_PARTS::MatchesListing( *symbol, hit ) );
+    hit["vendor"] = "lcsc";
+    hit["vendor_id"] = "C1234";
+    BOOST_CHECK( !SCH_VENDOR_PARTS::MatchesListing( *symbol, hit ) );
+    hit["vendor_id"] = "C6186";
+    hit["mpn"] = "AMS1117-5.0";
+    BOOST_CHECK( !SCH_VENDOR_PARTS::MatchesListing( *symbol, hit ) );
+
+    part["cad"]["symbol"]["sexpr"] = nullptr;
+    BOOST_CHECK( !SCH_VENDOR_PARTS::SymbolFromPart( part, wxS( "LCSC" ), error ) );
+    BOOST_CHECK( !error.empty() );
+}
+
+
 BOOST_AUTO_TEST_CASE( PartWithoutDrawingsSaysWhy )
 {
     nlohmann::json part = { { "vendor", "mouser" }, { "vendor_id", "511-STM32F103C8T6" }, { "cad", nullptr } };

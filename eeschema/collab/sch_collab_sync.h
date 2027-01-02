@@ -28,6 +28,7 @@
 #include <vector>
 
 #include <collab/collab_outbox.h>
+#include <collab/collab_project.h>
 #include <kiid.h>
 #include <nlohmann/json.hpp>
 #include <wx/event.h>
@@ -298,17 +299,9 @@ private:
     ///< item), undoing our optimistic local application.
     void rollbackFromSnapshot( const wxString& aDocId, const std::string& aFileText );
 
-    ///< Reconcile a whole screen against the server's snapshot: upsert items
-    ///< that differ or are missing locally, remove local items the server does
-    ///< not have.  Used after a doc reset (checkpoint restore).
-    ///<
-    ///< @param aOwnIds     items our unacknowledged ops touched: changed here, whatever
-    ///<                    the base says
-    ///< @param aRefusedIds items of ops the server refused: its version stands
+    /// Merge a validated snapshot plus its tail and acknowledge it only after success.
     void reconcileFromSnapshot( const wxString& aDocId, const std::string& aFileText,
-                                const nlohmann::json& aThenOps,
-                                const std::set<std::string>& aOwnIds = {},
-                                const std::set<KIID>&        aRefusedIds = {} );
+                                const nlohmann::json& aThenOps, long long aSeq );
 
     ///< Record aDocId's screen as its sync base (it matches the server now).
     void writeSyncBase( const wxString& aDocId );
@@ -344,8 +337,8 @@ public:
     /// discovers mid-session (new sheet files).
     void SetAdapter( COLLAB_DOC_ADAPTER* aAdapter ) { m_adapter = aAdapter; }
 
-    /// Register a mid-session document in the path maps.
-    void RegisterDoc( const wxString& aRelPath, const wxString& aDocId );
+    using REGISTER_SHEET = std::function<void( const wxString&, const wxString&, const wxString& )>;
+    void SetSheetRegisteredHandler( REGISTER_SHEET aHandler ) { m_sheetRegistered = std::move( aHandler ); }
 
     /**
      * The project was just saved while live: every doc with no op of ours in
@@ -409,8 +402,10 @@ private:
     ///< Plot one sheet to SVG (the editor's own theme) for the web app; empty on failure.
     std::string plotSheetPreviewSvg( SCH_SCREEN* aScreen );
 
-    ///< Plot every registered sheet and push the renders (UI thread plots, worker uploads).
-    void uploadSheetPreviews();
+    /// Plot at most one sheet per idle callback. Upload the result on the worker.
+    void queueSheetPreviews();
+    void uploadNextPreview();
+    std::set<wxString> m_previewQueue;
 
     bool m_previewsPushed = false;   ///< first join already pushed renders
 
@@ -421,6 +416,7 @@ private:
 
 private:
     SCH_EDIT_FRAME*              m_frame;
+    const COLLAB_PROJECT::LINK_SNAPSHOT m_link;
     std::map<wxString, wxString> m_docIdByPath;    ///< project-relative path -> server doc id
     std::map<wxString, wxString> m_pathByDocId;
 
@@ -478,6 +474,7 @@ private:
     bool m_baseRefreshWanted = false;
 
     COLLAB_DOC_ADAPTER*         m_adapter = nullptr;
+    REGISTER_SHEET              m_sheetRegistered;
 
     ///< Sheet files already being ensured this session (dedupe).
     std::set<wxString>          m_ensuredSheetFiles;

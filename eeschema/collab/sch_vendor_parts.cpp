@@ -86,7 +86,8 @@ std::unique_ptr<LIB_SYMBOL> SCH_VENDOR_PARTS::SymbolFromPart( const nlohmann::js
     const nlohmann::json sym = cad.is_object() ? cad.value( "symbol", nlohmann::json() ) : nlohmann::json();
     const nlohmann::json fp = cad.is_object() ? cad.value( "footprint", nlohmann::json() ) : nlohmann::json();
 
-    std::string text = sym.is_object() ? sym.value( "sexpr", std::string() ) : std::string();
+    std::string text = sym.is_object() && sym.contains( "sexpr" ) && sym["sexpr"].is_string()
+                               ? sym["sexpr"].get<std::string>() : std::string();
 
     if( text.empty() )
     {
@@ -259,6 +260,19 @@ LIB_ID SCH_VENDOR_PARTS::Install( PROJECT& aProject, const nlohmann::json& aPart
                 id.Format().wx_str() );
 
     return id;
+}
+
+
+bool SCH_VENDOR_PARTS::MatchesListing( const LIB_SYMBOL& aSymbol, const nlohmann::json& aHit )
+{
+    const wxString   vendor = COLLAB_VENDOR_PARTS::VendorName( aHit );
+    const wxString   id = str( aHit, "vendor_id" );
+    const wxString   mpn = str( aHit, "mpn" );
+    const SCH_FIELD* order = vendor.empty() ? nullptr : aSymbol.GetField( vendor );
+    const SCH_FIELD* part = aSymbol.GetField( wxS( "MPN" ) );
+
+    return order && !id.empty() && order->GetText() == id
+           && ( mpn.empty() || ( part && part->GetText() == mpn ) );
 }
 
 
