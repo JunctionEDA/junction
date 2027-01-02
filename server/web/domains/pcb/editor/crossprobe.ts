@@ -18,6 +18,7 @@ import { prefs } from "../dialogs/prefs";
 import { expandStacked } from "../canvas/stacked-pins";
 import { highlightRemote, loadSheets, netMap, currentInstance, goTo, netProbe } from "./schnets";
 import { toolCtx } from "./tools";
+import { scopeKey } from "./pcbscope";
 
 /** A SelectionSpec: a footprint (symbol) by reference, a pad (pin) by reference and number, a sheet by its full path. */
 interface Spec { footprint?: string; pad?: { ref: string; number: string }; sheetPath?: string[] }
@@ -36,11 +37,13 @@ function projectId(): string | null {
 }
 function bus(): BroadcastChannel | null {
   if (typeof BroadcastChannel === "undefined") return null;
-  const id = projectId(); if (!id) return null;
+  const id = scopeKey(projectId()); if (!id) return null;
   if (channel && channelFor === id) return channel;
   if (channel) channel.close();
   channel = new BroadcastChannel("kc-crossprobe:" + id); channelFor = id;
-  channel.onmessage = (ev: MessageEvent<Probe>) => { if (ev.data && ev.data.window !== WINDOW) void receiveProbe(ev.data); };
+  channel.onmessage = (ev: MessageEvent<Probe>) => {
+    if (id === scopeKey(projectId()) && ev.data && ev.data.window !== WINDOW) void receiveProbe(ev.data);
+  };
   return channel;
 }
 
@@ -222,10 +225,15 @@ function findSchItems(items: Spec[]): SchFound | null {
 }
 
 async function receiveSch(p: Probe, o: ReturnType<typeof crossOpts>): Promise<void> {
+  const scope = scopeKey(projectId()), source = E.kdoc;
   await loadSheets();
+  if (scope !== scopeKey(projectId()) || E.kdoc !== source) return;
   const found = findSchItems(p.items); if (!found) return;
   const c = netMap(), cur = currentInstance(c);
-  if (!cur || cur.index !== found.inst) { await goTo(found.inst, null); if (!E.kdoc || !isSch()) return; }
+  if (!cur || cur.index !== found.inst) {
+    await goTo(found.inst, null);
+    if (!E.kdoc || !isSch() || scope !== scopeKey(projectId()) || state.doc?.path !== c?.instances[found.inst]?.file) return;
+  }
   const doc = E.kdoc as KDoc;
   const select = (): void => {
     clearAllSelection(false);
@@ -307,6 +315,12 @@ export async function receiveProbe(p: Probe): Promise<void> {
   if (!o.select && !p.explicit) return;   // CPS_DISABLED: implicit selection sync disabled by the user
   if (!p.items || !p.items.length) return;
   if (sch) await receiveSch(p, o); else receivePcb(p, o);
+}
+
+/** Follow a PCB or history change even if this tab only receives selections. */
+export function resetProbeScope(): void {
+  lastSent = "";
+  if (channel) bus();
 }
 
 export function installCrossProbe(): void {

@@ -2,7 +2,7 @@
 import { pcbsOf, sheetWritePath } from "../../../platform/doctabs/pcbs";
 import { sheetAtPath, sheetPath } from "../sheet-path";
 import { rootSchematicOf, topLevelSheetsOf } from "./bootpick";
-import { bindPcb, installPathScope, viewOf } from "./pcbscope";
+import { bindPcb, installPathScope, scopeKey, viewOf } from "./pcbscope";
 import { E } from "./state";
 
 function check(ok: unknown, message: string): void {
@@ -21,6 +21,7 @@ const resolve = (parent: string, file: string) => sheetAtPath(view(), parent, fi
 
 async function run(): Promise<void> {
   bindPcb("p", root);
+  const rootScope = scopeKey("p");
   check(root.schematic?.docId === "id/main.kicad_sch" && rootSchematicOf(view(), view())?.docId === root.schematic.docId, "pick the root beside its project");
   check(resolve("sensor/main.kicad_sch", "power.kicad_sch") === "id/sensor/power.kicad_sch", "resolve beside the parent");
   check(resolve("sensor/main.kicad_sch", "..\\motor\\power.kicad_sch") === "id/motor/power.kicad_sch", "explicit relative reference");
@@ -50,6 +51,8 @@ async function run(): Promise<void> {
   const create = (path: string) => window.fetch("/api/projects/p/docs", { method: "POST", body: JSON.stringify({ path, docType: "kicad_sch" }) });
   check(!(await create("daughter/new.kicad_sch")).ok && !sent.length, "root editor cannot create in a nested PCB");
   bindPcb("p", daughter);
+  const daughterScope = scopeKey("p");
+  check(rootScope !== daughterScope, "cross-probing keeps the same reference on different PCBs separate");
   check(resolve("main.kicad_sch", "power.kicad_sch") === "id/daughter/power.kicad_sch", "switching PCB picks its own matching sheet");
   check(!(await create("../power.kicad_sch")).ok && !sent.length, "out-of-scope sheet never reaches the network");
   check(!(await create("../daughter/power.kicad_sch")).ok && !sent.length, "no path leaving and re-entering the PCB");
@@ -61,7 +64,10 @@ async function run(): Promise<void> {
   reply = "power.kicad_sch";
   check(!(await create("power.kicad_sch")).ok, "wrong-folder response is never handed to a writer");
   E.history = { point: { key: "saved" } };
+  check(scopeKey("p") !== daughterScope, "historical selections do not reach the live PCB");
   check(!(await create("missing.kicad_sch")).ok && sent.length === 2, "history cannot create a missing sheet");
+  E.history = null;
+  check(scopeKey("p") === daughterScope, "returning to current restores the live probe scope");
   console.log("Sheet paths passed.");
 }
 void run();

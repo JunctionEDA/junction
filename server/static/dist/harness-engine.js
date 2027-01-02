@@ -18926,22 +18926,22 @@ function isEscaped(s2, pos2) {
   }
   return n3 % 2 === 1;
 }
-function isBusVector(bus) {
-  const len = bus.length;
+function isBusVector(bus2) {
+  const len = bus2.length;
   let i = 0, nest = 0, inQuotes = false, prefix = "", tmp = "", begin = 0, end = 0, parsedEnd = false;
   for (; i < len; ++i) {
-    const c = bus[i];
-    if (c === '"' && !isEscaped(bus, i)) {
+    const c = bus2[i];
+    if (c === '"' && !isEscaped(bus2, i)) {
       inQuotes = !inQuotes;
       continue;
     }
     if (inQuotes) {
-      if (c === "\\" && i + 1 < len) prefix += bus[++i];
+      if (c === "\\" && i + 1 < len) prefix += bus2[++i];
       else prefix += c;
       continue;
     }
     if (c === "{") {
-      if (i > 0 && isSuperSubOverbar(bus[i - 1])) {
+      if (i > 0 && isSuperSubOverbar(bus2[i - 1])) {
         nest++;
         prefix += "{";
         continue;
@@ -18953,8 +18953,8 @@ function isBusVector(bus) {
       prefix += "}";
       continue;
     }
-    if (c === "\\" && i + 1 < len && bus[i + 1] === " ") {
-      prefix += bus[++i];
+    if (c === "\\" && i + 1 < len && bus2[i + 1] === " ") {
+      prefix += bus2[++i];
       continue;
     }
     if (c === " " || c === "]") return false;
@@ -18964,31 +18964,31 @@ function isBusVector(bus) {
   i++;
   if (i >= len) return false;
   for (; i < len; ++i) {
-    if (bus[i] === "." && i + 1 < len && bus[i + 1] === ".") {
+    if (bus2[i] === "." && i + 1 < len && bus2[i + 1] === ".") {
       if (!tmp) return false;
       begin = parseInt(tmp, 10);
       i += 2;
       break;
     }
-    if (!isDigit3(bus[i])) return false;
-    tmp += bus[i];
+    if (!isDigit3(bus2[i])) return false;
+    tmp += bus2[i];
   }
   tmp = "";
   if (i >= len) return false;
   for (; i < len; ++i) {
-    if (bus[i] === "]") {
+    if (bus2[i] === "]") {
       if (!tmp) return false;
       end = parseInt(tmp, 10);
       parsedEnd = true;
       ++i;
       break;
     }
-    if (!isDigit3(bus[i])) return false;
-    tmp += bus[i];
+    if (!isDigit3(bus2[i])) return false;
+    tmp += bus2[i];
   }
   if (!parsedEnd) return false;
   for (; i < len; ++i) {
-    const c = bus[i];
+    const c = bus2[i];
     if (c === "}") nest--;
     else if (c !== "+" && c !== "-" && c !== "P" && c !== "N") return false;
   }
@@ -19070,22 +19070,22 @@ function isBusLabel(text7) {
   }
   return v;
 }
-function parseBusVector(bus) {
-  const len = bus.length;
+function parseBusVector(bus2) {
+  const len = bus2.length;
   let i = 0, nest = 0, inQuotes = false, prefix = "", suffix = "", tmp = "", begin = 0, end = 0, parsedEnd = false, fmtWrapsName = false, padded = false, width = 0;
   for (; i < len; ++i) {
-    const c = bus[i];
-    if (c === '"' && !isEscaped(bus, i)) {
+    const c = bus2[i];
+    if (c === '"' && !isEscaped(bus2, i)) {
       inQuotes = !inQuotes;
       continue;
     }
     if (inQuotes) {
-      if (c === "\\" && i + 1 < len) prefix += bus[++i];
+      if (c === "\\" && i + 1 < len) prefix += bus2[++i];
       else prefix += c;
       continue;
     }
     if (c === "{") {
-      if (i > 0 && isSuperSubOverbar(bus[i - 1])) {
+      if (i > 0 && isSuperSubOverbar(bus2[i - 1])) {
         nest++;
         prefix += "{";
         continue;
@@ -19097,8 +19097,8 @@ function parseBusVector(bus) {
       prefix += "}";
       continue;
     }
-    if (c === "\\" && i + 1 < len && bus[i + 1] === " ") {
-      prefix += bus[++i];
+    if (c === "\\" && i + 1 < len && bus2[i + 1] === " ") {
+      prefix += bus2[++i];
       continue;
     }
     if (c === " " || c === "]") return null;
@@ -19117,7 +19117,7 @@ function parseBusVector(bus) {
   i++;
   if (i >= len) return null;
   for (; i < len; ++i) {
-    if (bus[i] === "." && i + 1 < len && bus[i + 1] === ".") {
+    if (bus2[i] === "." && i + 1 < len && bus2[i + 1] === ".") {
       if (!tmp) return null;
       begin = parseInt(tmp, 10);
       width = tmp.length;
@@ -19125,13 +19125,13 @@ function parseBusVector(bus) {
       i += 2;
       break;
     }
-    if (!isDigit3(bus[i])) return null;
-    tmp += bus[i];
+    if (!isDigit3(bus2[i])) return null;
+    tmp += bus2[i];
   }
   tmp = "";
   if (i >= len) return null;
   for (; i < len; ++i) {
-    if (bus[i] === "]") {
+    if (bus2[i] === "]") {
       if (!tmp) return null;
       end = parseInt(tmp, 10);
       padded = padded || tmp.length > 1 && tmp[0] === "0";
@@ -19140,12 +19140,12 @@ function parseBusVector(bus) {
       ++i;
       break;
     }
-    if (!isDigit3(bus[i])) return null;
-    tmp += bus[i];
+    if (!isDigit3(bus2[i])) return null;
+    tmp += bus2[i];
   }
   if (!parsedEnd) return null;
   for (; i < len; ++i) {
-    const c = bus[i];
+    const c = bus2[i];
     if (c === "}") {
       nest--;
       if (fmtWrapsName) suffix += c;
@@ -19282,11 +19282,11 @@ function busConnection(label, aliases, depth2 = 0) {
   }
   return out2;
 }
-function matchBusMember(bus, search2) {
-  if (bus.type === "vector") return bus.members.findIndex((m) => m.vectorIndex === search2.vectorIndex);
-  const byName3 = bus.members.findIndex((m) => m.local === search2.local);
+function matchBusMember(bus2, search2) {
+  if (bus2.type === "vector") return bus2.members.findIndex((m) => m.vectorIndex === search2.vectorIndex);
+  const byName3 = bus2.members.findIndex((m) => m.local === search2.local);
   if (byName3 >= 0) return byName3;
-  return search2.vectorIndex >= 0 && search2.vectorIndex < bus.members.length ? search2.vectorIndex : -1;
+  return search2.vectorIndex >= 0 && search2.vectorIndex < bus2.members.length ? search2.vectorIndex : -1;
 }
 function busMemberNames(label, aliases) {
   const c = busConnection(label, aliases);
@@ -24848,14 +24848,14 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
         }
       }
     }
-    const lineEndsAt = (p, bus) => {
+    const lineEndsAt = (p, bus2) => {
       const out2 = [];
-      for (const li of ends.get(pkey(p)) || []) if (lines[li].bus === bus) out2.push(lines[li].node);
+      for (const li of ends.get(pkey(p)) || []) if (lines[li].bus === bus2) out2.push(lines[li].node);
       return out2;
     };
-    const linesThrough = (p, bus) => {
-      const out2 = lineEndsAt(p, bus);
-      for (const l of lines) if (l.bus === bus && distSeg(p, l.a, l.b) <= 1e-3) out2.push(l.node);
+    const linesThrough = (p, bus2) => {
+      const out2 = lineEndsAt(p, bus2);
+      for (const l of lines) if (l.bus === bus2 && distSeg(p, l.a, l.b) <= 1e-3) out2.push(l.node);
       return out2;
     };
     for (const l of lines) for (const p of [l.a, l.b]) for (const n3 of lineEndsAt(p, l.bus)) link(l.node, n3);
@@ -24863,14 +24863,14 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
     for (const it of doc2.items.values()) {
       if (it.kind !== "junction") continue;
       const p = atOf(it.node).slice(0, 2);
-      for (const bus of [false, true]) {
-        const ns2 = linesThrough(p, bus);
+      for (const bus2 of [false, true]) {
+        const ns2 = linesThrough(p, bus2);
         for (let k = 1; k < ns2.length; k++) link(ns2[0], ns2[k]);
       }
       junctions.push({ id: it.id, p });
       junctionAt.add(pkey(p));
     }
-    const linesAt = (p, bus) => junctionAt.has(pkey(p)) ? linesThrough(p, bus) : lineEndsAt(p, bus);
+    const linesAt = (p, bus2) => junctionAt.has(pkey(p)) ? linesThrough(p, bus2) : lineEndsAt(p, bus2);
     const points2 = /* @__PURE__ */ new Map();
     const connectGlobal = (n3, name, prio, src) => {
       uf.union(n3, keyNode(`${I}|local:${name}`));
@@ -24880,10 +24880,10 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
     const fieldClasses = (n3, node2, k, shape2) => {
       for (const p of kids(node2, "property")) if (str(p[1]) === "Netclass") addClass(n3, netText(str(p[2]), node2, k, inst2, shape2));
     };
-    const terminal = (p, bus, through = false) => {
+    const terminal = (p, bus2, through = false) => {
       const n3 = uf.add();
-      for (const ln of through ? linesThrough(p, bus) : linesAt(p, bus)) link(n3, ln);
-      const key4 = (bus ? "b" : "w") + pkey(p);
+      for (const ln of through ? linesThrough(p, bus2) : linesAt(p, bus2)) link(n3, ln);
+      const key4 = (bus2 ? "b" : "w") + pkey(p);
       const l = points2.get(key4);
       if (l) {
         link(l[0], n3);
@@ -24897,14 +24897,14 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
       const n3 = it.node, k = it.kind;
       if (k === "label" || k === "global_label" || k === "hierarchical_label") {
         const shape2 = kidStr2(n3, "shape");
-        const text7 = netText(str(n3[1]), n3, k, inst2, shape2), p = atOf(n3).slice(0, 2), bus = isBusLabel(text7);
-        const t = terminal(p, bus, true);
+        const text7 = netText(str(n3[1]), n3, k, inst2, shape2), p = atOf(n3).slice(0, 2), bus2 = isBusLabel(text7);
+        const t = terminal(p, bus2, true);
         addMem(t, { inst: I, id: it.id, kind: k, text: text7 });
         const src = { kind: k, inst: I, id: it.id, prio: k === "label" ? KP_LOCAL : k === "global_label" ? KP_GLOBAL : KP_HIER, x: p[0], y: p[1], text: text7 };
         addSg(t, src);
         fieldClasses(t, n3, k, shape2);
         areaPoints.push({ node: t, p });
-        if (bus) {
+        if (bus2) {
           const l = busLabels.get(t) || [];
           busLabels.set(t, l);
           l.push({ text: text7, prio: k === "label" ? P_LOCAL : k === "global_label" ? P_GLOBAL : P_HIER, inst: inst2, conn: busConnection(text7, busAliases) });
@@ -24929,12 +24929,12 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
         const owner = child2 !== void 0 ? instances[child2] : { sheet: inst2.sheet, uuidPath: [...inst2.uuidPath, it.id], human: inst2.human + sheetName + "/", depth: inst2.depth + 1, index: -1, sheetUuids: [], name: sheetName, netPrefix: "", parent: inst2, sheetNode: n3 };
         for (const pin of kids(n3, "pin")) {
           const shape2 = typeof pin[2] === "string" ? str(pin[2]) : "";
-          const text7 = netText(str(pin[1]), pin, "sheet_pin", owner, shape2), p = atOf(pin).slice(0, 2), bus = isBusLabel(text7);
-          const t = terminal(p, bus);
+          const text7 = netText(str(pin[1]), pin, "sheet_pin", owner, shape2), p = atOf(pin).slice(0, 2), bus2 = isBusLabel(text7);
+          const t = terminal(p, bus2);
           addMem(t, { inst: I, id: it.id, kind: "sheet_pin", pin: str(pin[1]), text: sheetName });
           const src = { kind: "sheet_pin", inst: I, id: it.id, prio: KP_SHEET_PIN, x: p[0], y: p[1], sheetPin: str(pin[1]), text: text7 };
           addSg(t, src);
-          if (bus) {
+          if (bus2) {
             const l = busLabels.get(t) || [];
             busLabels.set(t, l);
             l.push({ text: text7, prio: P_SHEET_PIN, inst: inst2, conn: busConnection(text7, busAliases), shape: shape2 });
@@ -25315,21 +25315,21 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
     return g2 ? nameOf3(g2) : "";
   };
   for (const [r, members] of memberRoots) {
-    const bus = busRoots.get(r);
-    const name = bus ? bus.name : groupName(r);
+    const bus2 = busRoots.get(r);
+    const name = bus2 ? bus2.name : groupName(r);
     if (!name) continue;
     let e = netMap2.get(name);
     if (!e) {
-      e = { name, bus: !!bus, members: [], busMembers: [] };
+      e = { name, bus: !!bus2, members: [], busMembers: [] };
       netMap2.set(name, e);
     }
-    if (!bus && !e.driver) {
+    if (!bus2 && !e.driver) {
       const g2 = groups.get(r), nm5 = g2 ? named.get(g2) : void 0;
       if (nm5 && nm5.src) e.driver = nm5.src;
     }
     e.members.push(...members);
-    if (bus && bus.aliases.length) e.aliases = bus.aliases;
-    if (bus) for (const m of bus.members) {
+    if (bus2 && bus2.aliases.length) e.aliases = bus2.aliases;
+    if (bus2) for (const m of bus2.members) {
       const mn = groupName(uf.find(m));
       if (mn && !e.busMembers.includes(mn)) e.busMembers.push(mn);
     }
@@ -25388,13 +25388,13 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
     else netclassLabels.set(name, new Set(cs));
   };
   for (const [n3, cs] of classAt) {
-    const r = uf.find(n3), bus = busRoots.get(r);
-    if (!bus) {
+    const r = uf.find(n3), bus2 = busRoots.get(r);
+    if (!bus2) {
       assign(groupName(r), cs);
       continue;
     }
-    assign(bus.name, cs);
-    for (const m of bus.members) assign(groupName(uf.find(m)), cs);
+    assign(bus2.name, cs);
+    for (const m of bus2.members) assign(groupName(uf.find(m)), cs);
   }
   const instOut = instances.map((i) => ({ index: i.index, human: i.human, file: i.sheet.file, uuidPath: i.uuidPath, sheetName: i.name }));
   return { components: Array.from(components2.values()), nets: nets2, warnings, netMap: netMap2, instances: instOut, pinDrivers, netclassLabels, pinMapFootprints: Array.from(pinMapFps) };
@@ -60958,8 +60958,8 @@ ${key32}`);
         const u = bare5(net).toUpperCase();
         const tail = u.replace(/^.*[/.]/, "");
         const ddrPrefix = /(^|[/._-])(LP)?DDR\d?L?([_.-]|$)|SDRAM|DRAM/.test(u);
-        const bus = /^(DQ\d|DQS|DM\d|MA\d|BA\d|BG\d)/.test(tail) || ddrPrefix && /^(?:(?:LP)?DDR\d?L?_?|MEM_?)?(DQ\d+|DQS\w*|DM\d*|A\d+|MA\d+|BA\d|BG\d|RAS\W?N?|CAS\W?N?|WE\W?N?|CS\d*\W?N?|CKE\d*|ODT\d*|ACT\W?N?|PAR(ITY)?|CK\w*|CLK\w*)$/.test(tail);
-        if (bus) {
+        const bus2 = /^(DQ\d|DQS|DM\d|MA\d|BA\d|BG\d)/.test(tail) || ddrPrefix && /^(?:(?:LP)?DDR\d?L?_?|MEM_?)?(DQ\d+|DQS\w*|DM\d*|A\d+|MA\d+|BA\d|BG\d|RAS\W?N?|CAS\W?N?|WE\W?N?|CS\d*\W?N?|CKE\d*|ODT\d*|ACT\W?N?|PAR(ITY)?|CK\w*|CLK\w*)$/.test(tail);
+        if (bus2) {
           const ddr4 = /DDR4/.test(u);
           const vdd = ddr4 ? 1.2 : /DDR2/.test(u) ? 1.8 : /DDR3L/.test(u) ? 1.35 : 1.5;
           const data = /^(?:(?:LP)?DDR\d?L?_?|MEM_?)?(DQ|DM)/.test(tail);
@@ -62144,18 +62144,18 @@ ${key32}`);
       }
       function ddrTiming2(m, o = {}) {
         const names2 = Array.from(new Set(m.tracks.map((t) => t.net || "").concat(m.footprints.flatMap((f52) => f52.pads.map((p) => p.net))))).filter(Boolean);
-        const bus = names2.map((n22) => ({ net: n22, g: ddrGroup2(n22) })).filter((x) => x.g);
-        if (!bus.length) throw new TopologyError2("No DDR nets were found by name (DQ0, DQS0_P, DM0, A0, BA0, CK_P \u2026).");
-        if (!bus.some((x) => x.g.group === "dqs") && !(bus.some((x) => x.g.group === "ck" && !x.g.neg) && bus.some((x) => x.g.group === "ck" && x.g.neg)))
-          throw new TopologyError2(`${bus.length} nets are named like a memory bus (${bus.slice(0, 3).map((x) => bare5(x.net)).join(", ")} \u2026) but there is no data strobe (DQS) or differential clock (CK_P / CK_N): this is not a DDR bus, so its DDR timing is not checked.`);
-        const family = o.family || (bus.some((x) => /DDR4/i.test(x.net)) ? "ddr4" : bus.some((x) => /LPDDR4/i.test(x.net)) ? "lpddr4" : bus.some((x) => /DDR2/i.test(x.net)) ? "ddr2" : "ddr3");
+        const bus2 = names2.map((n22) => ({ net: n22, g: ddrGroup2(n22) })).filter((x) => x.g);
+        if (!bus2.length) throw new TopologyError2("No DDR nets were found by name (DQ0, DQS0_P, DM0, A0, BA0, CK_P \u2026).");
+        if (!bus2.some((x) => x.g.group === "dqs") && !(bus2.some((x) => x.g.group === "ck" && !x.g.neg) && bus2.some((x) => x.g.group === "ck" && x.g.neg)))
+          throw new TopologyError2(`${bus2.length} nets are named like a memory bus (${bus2.slice(0, 3).map((x) => bare5(x.net)).join(", ")} \u2026) but there is no data strobe (DQS) or differential clock (CK_P / CK_N): this is not a DDR bus, so its DDR timing is not checked.`);
+        const family = o.family || (bus2.some((x) => /DDR4/i.test(x.net)) ? "ddr4" : bus2.some((x) => /LPDDR4/i.test(x.net)) ? "lpddr4" : bus2.some((x) => /DDR2/i.test(x.net)) ? "ddr2" : "ddr3");
         const rate = o.rate_mts || TOP2[family];
         const ui = 1e6 / rate;
         const tck = 2 * ui;
         const count3 = /* @__PURE__ */ new Map();
         for (const f52 of m.footprints) {
           if (!/^(U|IC)\d/i.test(f52.ref)) continue;
-          const n22 = f52.pads.filter((p) => bus.some((x) => x.net === p.net)).length;
+          const n22 = f52.pads.filter((p) => bus2.some((x) => x.net === p.net)).length;
           if (n22) count3.set(f52, n22);
         }
         const chips = Array.from(count3.entries()).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
@@ -62180,7 +62180,7 @@ ${key32}`);
         const findings = [];
         const simulate = o.simulate !== false;
         const nets2 = [];
-        for (const { net, g: g2 } of bus) {
+        for (const { net, g: g2 } of bus2) {
           const drv = ctrl.pads.find((p) => p.net === net);
           if (!drv) continue;
           const out2 = { net: bare5(net), group: g2.group, lane: g2.lane, to: [] };
@@ -162279,12 +162279,12 @@ function fontEmbeddingPermission(bytes) {
   }
   return "restricted";
 }
-async function fetchFontFiles(projectId5, faces2, uploads = []) {
+async function fetchFontFiles(projectId6, faces2, uploads = []) {
   const out2 = [], seen = /* @__PURE__ */ new Set();
   for (const [family, bold, italic] of faces2) {
     let r;
     try {
-      r = await fetch(`/api/projects/${projectId5}/fonts/file?family=${encodeURIComponent(family)}&bold=${bold ? 1 : 0}&italic=${italic ? 1 : 0}`);
+      r = await fetch(`/api/projects/${projectId6}/fonts/file?family=${encodeURIComponent(family)}&bold=${bold ? 1 : 0}&italic=${italic ? 1 : 0}`);
     } catch {
       continue;
     }
@@ -176292,34 +176292,34 @@ var init_rawfetch = __esm({
 function boundPcb() {
   return bound;
 }
-function scopeKey(projectId5) {
-  if (!projectId5) return "";
-  const pcb = bound && bound.projectId === projectId5 ? projectId5 + "#" + bound.key : projectId5;
+function scopeKey(projectId6) {
+  if (!projectId6) return "";
+  const pcb = bound && bound.projectId === projectId6 ? projectId6 + "#" + bound.key : projectId6;
   const point = historyPoint();
   return point ? pcb + "@" + point.key : pcb;
 }
-function pcbBoundBefore(projectId5) {
-  return last.get(projectId5);
+function pcbBoundBefore(projectId6) {
+  return last.get(projectId6);
 }
 function unbindPcb() {
   bound = null;
 }
-function bindPcb(projectId5, pcb) {
-  if (stale.has(projectId5)) return "reload";
-  if (bound && bound.projectId === projectId5 && bound.key === pcb.key) {
+function bindPcb(projectId6, pcb) {
+  if (stale.has(projectId6)) return "reload";
+  if (bound && bound.projectId === projectId6 && bound.key === pcb.key) {
     bound.dir = pcb.dir;
     bound.name = pcb.name;
     return "same";
   }
-  last.set(projectId5, pcb.key);
-  bound = { projectId: projectId5, key: pcb.key, dir: pcb.dir, name: pcb.name };
+  last.set(projectId6, pcb.key);
+  bound = { projectId: projectId6, key: pcb.key, dir: pcb.dir, name: pcb.name };
   return "bound";
 }
-function viewOf(all2, projectId5, projectName2) {
+function viewOf(all2, projectId6, projectName2) {
   const pcbs = pcbsOf(all2, projectName2);
-  const pcb = bound && bound.projectId === projectId5 && pcbs.find((p) => p.key === bound.key) || null;
+  const pcb = bound && bound.projectId === projectId6 && pcbs.find((p) => p.key === bound.key) || null;
   if (pcb && bound) {
-    if (bound.dir !== pcb.dir) stale.add(projectId5);
+    if (bound.dir !== pcb.dir) stale.add(projectId6);
     bound.dir = pcb.dir;
     bound.name = pcb.name;
   }
@@ -176810,6 +176810,25 @@ var init_schnets = __esm({
 });
 
 // web/domains/pcb/editor/crossprobe.ts
+function projectId() {
+  const p = state.project;
+  if (p && p.projectId) return p.projectId;
+  const m = location.pathname.match(/^\/p\/([0-9a-f-]{36})/i);
+  return m ? m[1] : null;
+}
+function bus() {
+  if (typeof BroadcastChannel === "undefined") return null;
+  const id = scopeKey(projectId());
+  if (!id) return null;
+  if (channel && channelFor === id) return channel;
+  if (channel) channel.close();
+  channel = new BroadcastChannel("kc-crossprobe:" + id);
+  channelFor = id;
+  channel.onmessage = (ev) => {
+    if (id === scopeKey(projectId()) && ev.data && ev.data.window !== WINDOW2) void receiveProbe(ev.data);
+  };
+  return channel;
+}
 function selectionSpecs() {
   if (!E.kdoc) return [];
   const doc2 = E.kdoc, out2 = [];
@@ -177002,13 +177021,15 @@ function findSchItems(items) {
   return null;
 }
 async function receiveSch(p, o) {
+  const scope = scopeKey(projectId()), source = E.kdoc;
   await loadSheets();
+  if (scope !== scopeKey(projectId()) || E.kdoc !== source) return;
   const found = findSchItems(p.items);
   if (!found) return;
   const c = netMap(), cur2 = currentInstance(c);
   if (!cur2 || cur2.index !== found.inst) {
     await goTo2(found.inst, null);
-    if (!E.kdoc || !isSch()) return;
+    if (!E.kdoc || !isSch() || scope !== scopeKey(projectId()) || state.doc?.path !== c?.instances[found.inst]?.file) return;
   }
   const doc2 = E.kdoc;
   const select2 = () => {
@@ -177124,7 +177145,11 @@ async function receiveProbe(p) {
   if (sch) await receiveSch(p, o);
   else receivePcb(p, o);
 }
-var WINDOW2, lastSent, applying, schMod2, pcbTools, K8, specKey, union4, boardMoving, flashTimer;
+function resetProbeScope() {
+  lastSent = "";
+  if (channel) bus();
+}
+var WINDOW2, channel, channelFor, lastSent, applying, schMod2, pcbTools, K8, specKey, union4, boardMoving, flashTimer;
 var init_crossprobe = __esm({
   "web/domains/pcb/editor/crossprobe.ts"() {
     "use strict";
@@ -177136,7 +177161,10 @@ var init_crossprobe = __esm({
     init_stacked_pins();
     init_schnets();
     init_tools();
+    init_pcbscope();
     WINDOW2 = Math.random().toString(36).slice(2);
+    channel = null;
+    channelFor = "";
     lastSent = "";
     applying = false;
     schMod2 = () => CollabTools.sch;
@@ -178273,7 +178301,7 @@ async function listShares(pid) {
   }
 }
 function openFabShare(zip2, summary) {
-  const pid = projectId();
+  const pid = projectId2();
   if (!pid) {
     toast("Sharing needs a project stored on the server");
     return;
@@ -178374,7 +178402,7 @@ function openFabShare(zip2, summary) {
     }
   });
 }
-var CSS4, projectId, day;
+var CSS4, projectId2, day;
 var init_fab_share = __esm({
   "web/domains/pcb/editor/fab-share.ts"() {
     "use strict";
@@ -178389,7 +178417,7 @@ var init_fab_share = __esm({
 .fsh table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}.fsh th,.fsh td{padding:3px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .fsh td.gone{color:var(--ink-3);text-decoration:line-through}.fsh .note{color:var(--ink-3);font-size:var(--fs-2xs)}
 `;
-    projectId = () => {
+    projectId2 = () => {
       const p = state.project;
       return p ? p.projectId : null;
     };
@@ -187385,12 +187413,12 @@ function importSettingsDialog(onImport) {
     ok() {
       const v = from.value;
       if (!v) return false;
-      const [projectId5, docId3] = v.split("|");
+      const [projectId6, docId3] = v.split("|");
       const sel = checks.filter((c) => c.f.get()).map((c) => c.k);
       void (async () => {
         let board3 = "", proT = null, rulesT = null;
         try {
-          const info = await api4(`/api/projects/${projectId5}/info`);
+          const info = await api4(`/api/projects/${projectId6}/info`);
           board3 = String(await api4(`/api/docs/${docId3}/content`));
           const proDoc2 = (info.docs || []).find((d) => d.docType === "kicad_pro"), druDoc = (info.docs || []).find((d) => d.docType === "design_rules");
           if (proDoc2) proT = String(await api4(`/api/docs/${proDoc2.docId}/content`));
@@ -187633,7 +187661,7 @@ function listPick(title, label, header, items) {
     });
   });
 }
-var EMPTY_APPEARANCE, S5, subs, panelStore, projectId2, projectName, openDocs, currentDocId, kdoc, isSchDoc2, KC, tctx;
+var EMPTY_APPEARANCE, S5, subs, panelStore, projectId3, projectName, openDocs, currentDocId, kdoc, isSchDoc2, KC, tctx;
 var init_core = __esm({
   "web/domains/pcb/editor/panels/core.ts"() {
     "use strict";
@@ -187678,7 +187706,7 @@ var init_core = __esm({
         };
       }
     };
-    projectId2 = () => state.project && state.project.projectId || "";
+    projectId3 = () => state.project && state.project.projectId || "";
     projectName = () => state.project && state.project.name || "";
     openDocs = () => state.docs || [];
     currentDocId = () => state.docId || null;
@@ -188426,18 +188454,18 @@ var init_table = __esm({
 
 // web/domains/pcb/dialogs/font-picker.ts
 function setFontProject(id) {
-  if (id !== projectId3) {
-    projectId3 = id;
+  if (id !== projectId4) {
+    projectId4 = id;
     projectReq = null;
   }
 }
-var projectId3, projectReq;
+var projectId4, projectReq;
 var init_font_picker = __esm({
   "web/domains/pcb/dialogs/font-picker.ts"() {
     "use strict";
     init_dom2();
     init_kicon_dom();
-    projectId3 = null;
+    projectId4 = null;
     projectReq = null;
   }
 });
@@ -188819,24 +188847,24 @@ function schDocs2() {
   return openDocs().filter((d) => d.docType === "kicad_sch");
 }
 async function loadSheets2(stale2, remote2 = false) {
-  if (cacheProject !== scopeKey(projectId2())) {
+  if (cacheProject !== scopeKey(projectId3())) {
     cache7.clear();
     pending3.clear();
     live = null;
-    cacheProject = scopeKey(projectId2());
+    cacheProject = scopeKey(projectId3());
   }
   if (stale2) {
     pending3.delete(stale2);
     if (!remote2 && live && live.docId === stale2 && stale2 !== currentDocId()) cache7.set(stale2, { doc: live.doc, sheets: sheetsOf2(live.doc), page: String(live.doc.pageNumber || "1") });
     else cache7.delete(stale2);
   }
-  const pid = scopeKey(projectId2());
+  const pid = scopeKey(projectId3());
   const want2 = schDocs2().filter((d) => d.docId !== currentDocId() && !cache7.has(d.docId));
   await Promise.all(want2.map(({ docId: docId3 }) => {
     const inFlight = pending3.get(docId3);
     if (inFlight) return inFlight;
     const request4 = readSavedSchematic(docId3).then((doc2) => {
-      if (doc2 && pid === scopeKey(projectId2()) && pending3.get(docId3) === request4) {
+      if (doc2 && pid === scopeKey(projectId3()) && pending3.get(docId3) === request4) {
         cache7.set(docId3, { doc: doc2, sheets: sheetsOf2(doc2), page: String(doc2.pageNumber || "1") });
       }
     }).catch(() => {
@@ -197356,7 +197384,7 @@ var init_appearance = __esm({
     BACK_TECH2 = FRONT_TECH2.map((l) => "B" + l.slice(1));
     USER_KEY = "kui.appearance";
     fpEditor = () => !!kdoc()?.fpEditor;
-    projKey = () => "kui.appearance." + (fpEditor() ? "fp." : "") + (projectId2() || "x");
+    projKey = () => "kui.appearance." + (fpEditor() ? "fp." : "") + (projectId3() || "x");
     user = Object.assign(
       { colors: {}, objHidden: OBJECTS.filter((o) => o.defaultHidden).map((o) => o.id), objOpacity: {}, netColorMode: "ratsnest", ratsnestMode: "all" },
       loadJson(USER_KEY, {})
@@ -197871,7 +197899,7 @@ var init_part_marks = __esm({
 // web/domains/pcb/editor/chat.ts
 async function loadChat(force = false) {
   hookOnce();
-  const pid = projectId4();
+  const pid = projectId5();
   if (!pid) {
     store.set({ chat: EMPTY });
     return;
@@ -197884,7 +197912,7 @@ async function loadChat(force = false) {
   store.set({ chat: Object.assign({}, EMPTY, { projectId: pid, loading: true }) });
   try {
     const j = await request(`/api/projects/${pid}/chat?limit=100`);
-    if (n3 !== loadN || projectId4() !== pid) return;
+    if (n3 !== loadN || projectId5() !== pid) return;
     setChat({ messages: j.messages || [], more: !!j.more, lastReadId: j.lastReadId || 0, unread: j.unread || 0, canWrite: !!j.canWrite, loading: false });
   } catch (e) {
     if (n3 !== loadN) return;
@@ -198144,7 +198172,7 @@ function leaveCursorChat() {
   }
   E.chatSay = null;
 }
-var request, EMPTY, me, projectId4, chat, setChat, attach, pendingId, loadN, chatOpen, watching, readTimer, wasOpen, hooked2, IU3, docPath, refOf2, nm4, bubble, sayClear;
+var request, EMPTY, me, projectId5, chat, setChat, attach, pendingId, loadN, chatOpen, watching, readTimer, wasOpen, hooked2, IU3, docPath, refOf2, nm4, bubble, sayClear;
 var init_chat = __esm({
   "web/domains/pcb/editor/chat.ts"() {
     "use strict";
@@ -198159,7 +198187,7 @@ var init_chat = __esm({
     request = api4;
     EMPTY = { projectId: null, messages: [], loading: false, more: false, error: null, lastReadId: 0, unread: 0, canWrite: false, link: null };
     me = () => state.me;
-    projectId4 = () => state.project ? state.project.projectId : null;
+    projectId5 = () => state.project ? state.project.projectId : null;
     chat = () => store.get().chat || EMPTY;
     setChat = (patch) => store.set({ chat: Object.assign({}, chat(), patch) });
     attach = false;
@@ -198514,13 +198542,13 @@ function saveVersionDialog() {
   if (saved) openDialog3({ kind: "rename", versionId: saved.id, name: saved.name || "", description: saved.description });
   else openDialog3(v ? { kind: "save", at: v.anchor } : { kind: "save" });
 }
-function branchUrl(projectId5) {
+function branchUrl(projectId6) {
   const docId3 = app2().docId;
   const path2 = docId3 ? projectPathOf(docId3) : null;
   const s2 = slice2();
-  const docs = projectId5 === (s2.main && s2.main.projectId) ? null : (s2.branches.find((b) => b.projectId === projectId5) || { docs: [] }).docs;
+  const docs = projectId6 === (s2.main && s2.main.projectId) ? null : (s2.branches.find((b) => b.projectId === projectId6) || { docs: [] }).docs;
   const twin = path2 && docs ? docs.find((d) => d.path === path2) : null;
-  return `/p/${projectId5}/edit` + (twin ? `?doc=${twin.docId}` : "");
+  return `/p/${projectId6}/edit` + (twin ? `?doc=${twin.docId}` : "");
 }
 function versionsCommand(a) {
   const p = app2().project;
@@ -214818,10 +214846,10 @@ async function canLeaveFootprint() {
   const what = isFpReadOnlyLib() && FP.lib ? FP.lib.name : FP.board ? FP.board.reference : "";
   return confirmBox("Footprint Editor", `Save changes to '${what}' before closing?`, "Discard Changes");
 }
-function rememberFootprint(projectId5, docId3) {
+function rememberFootprint(projectId6, docId3) {
   if (docId3.startsWith("board:")) return;
   try {
-    localStorage.setItem(lastKey(projectId5), docId3);
+    localStorage.setItem(lastKey(projectId6), docId3);
   } catch {
   }
 }
@@ -215069,7 +215097,7 @@ var init_fpedit = __esm({
         toast("", 1);
       }
     });
-    lastKey = (projectId5) => `kc.fpedit.last.${projectId5}`;
+    lastKey = (projectId6) => `kc.fpedit.last.${projectId6}`;
     handlersRef = null;
     window.addEventListener("kc-libtable-changed", ((ev) => {
       if (ev.detail && ev.detail.kind === "footprint") void libTableRows2(true).then(() => publishLibs());
@@ -216592,13 +216620,13 @@ function schUnfold() {
   const u = m && m._;
   return u && typeof u.unfoldEntries === "function" ? u : null;
 }
-function unfoldPopup(entries, bus, at7, title) {
+function unfoldPopup(entries, bus2, at7, title) {
   const U = schUnfold();
   if (!U) return [];
-  if (!bus) return [{ label: "No bus selected", disabled: true }];
+  if (!bus2) return [{ label: "No bus selected", disabled: true }];
   if (!entries.length) return [{ label: "Bus has no members", disabled: true }];
   const run2 = (net) => () => {
-    U.unfoldAction(toolCtx3(), { bus, member: net, at: at7 });
+    U.unfoldAction(toolCtx3(), { bus: bus2, member: net, at: at7 });
     requestRender();
   };
   const out2 = title ? [{ label: "Unfold from Bus", disabled: true }] : [];
@@ -217117,9 +217145,9 @@ var init_contextmenu = __esm({
       runners.set(++token, fn);
       return token;
     };
-    E.hooks.busUnfoldMenu = (entries, bus, at7) => {
+    E.hooks.busUnfoldMenu = (entries, bus2, at7) => {
       const c = E.lastClient || [window.innerWidth / 2, window.innerHeight / 2];
-      openPopupMenu(c[0], c[1], unfoldPopup(entries, bus, at7, true));
+      openPopupMenu(c[0], c[1], unfoldPopup(entries, bus2, at7, true));
     };
     fieldId = (fpId, name) => `${fpId}@field:${name}`;
     candidateHover = (id) => id.includes("#") ? id.slice(0, id.indexOf("#")) : id.includes("@field:") ? id.slice(0, id.indexOf("@field:")) : id;
@@ -217674,9 +217702,9 @@ var init_gestures = __esm({
 });
 
 // web/domains/pcb/editor/comments.ts
-function jiraLinks(projectId5, fresh2 = false) {
-  if (fresh2 || !jiraFor || jiraFor.id !== projectId5 || Date.now() - jiraFor.at > 6e4)
-    jiraFor = { id: projectId5, at: Date.now(), links: request3(`/api/projects/${projectId5}/jira`).then((j) => j, () => null) };
+function jiraLinks(projectId6, fresh2 = false) {
+  if (fresh2 || !jiraFor || jiraFor.id !== projectId6 || Date.now() - jiraFor.at > 6e4)
+    jiraFor = { id: projectId6, at: Date.now(), links: request3(`/api/projects/${projectId6}/jira`).then((j) => j, () => null) };
   return jiraFor.links;
 }
 function jiraRow(root8, thread, write) {
@@ -217732,10 +217760,10 @@ function jiraRow(root8, thread, write) {
   fill3(false);
   return row3;
 }
-function people(projectId5) {
-  if (peopleFor && peopleFor.id === projectId5) return peopleFor.logins;
-  const logins = fetch(`/api/projects/${projectId5}/members`, { credentials: "same-origin" }).then((r) => r.ok ? r.json() : {}).then((j) => Array.from(/* @__PURE__ */ new Set([...j.owner ? [j.owner.login] : [], ...(j.members || []).map((m) => m.login)])).sort()).catch(() => []);
-  peopleFor = { id: projectId5, logins };
+function people(projectId6) {
+  if (peopleFor && peopleFor.id === projectId6) return peopleFor.logins;
+  const logins = fetch(`/api/projects/${projectId6}/members`, { credentials: "same-origin" }).then((r) => r.ok ? r.json() : {}).then((j) => Array.from(/* @__PURE__ */ new Set([...j.owner ? [j.owner.login] : [], ...(j.members || []).map((m) => m.login)])).sort()).catch(() => []);
+  peopleFor = { id: projectId6, logins };
   return logins;
 }
 function taskRow(root8, write) {
@@ -225360,10 +225388,10 @@ function preloadPcbToolsWhenIdle() {
   if (ric) ric(go, { timeout: 3e3 });
   else setTimeout(go, 800);
 }
-function noteBoardOpened(docId3, projectId5) {
+function noteBoardOpened(docId3, projectId6) {
   try {
     const ids = (localStorage.getItem(BOARD_HINT) || "").split(" ").filter(Boolean);
-    for (const id of [docId3, projectId5]) {
+    for (const id of [docId3, projectId6]) {
       if (!id) continue;
       const at7 = ids.indexOf(id);
       if (at7 >= 0) ids.splice(at7, 1);
@@ -225626,30 +225654,30 @@ var init_engine_host = __esm({
 });
 
 // web/domains/pcb/editor/github-pull.ts
-function pullGithubChanges(projectId5) {
-  return api4(`/api/projects/${projectId5}/github/pull`, { method: "POST", body: JSON.stringify({ automatic: true }) });
+function pullGithubChanges(projectId6) {
+  return api4(`/api/projects/${projectId6}/github/pull`, { method: "POST", body: JSON.stringify({ automatic: true }) });
 }
-function githubPullNotice(projectId5, message) {
+function githubPullNotice(projectId6, message) {
   toast(message, 8e3, { text: "GitHub sync", run: () => {
-    location.href = `/p/${projectId5}/github`;
+    location.href = `/p/${projectId6}/github`;
   } });
 }
-function watchGithubChanges(projectId5, update) {
+function watchGithubChanges(projectId6, update) {
   let stopped = false, busy2 = false, linked = true, lastNotice = "";
   const check4 = async (focused = false) => {
-    if (stopped || busy2 || document.hidden || !linked && !focused || state.view !== "editor" || state.project?.projectId !== projectId5 || !state.me || E.viewOnly || E.pendingOps.size || E.drag || E.tool !== "select" || E.history || document.querySelector(".kd-overlay, [role='dialog']")) return;
+    if (stopped || busy2 || document.hidden || !linked && !focused || state.view !== "editor" || state.project?.projectId !== projectId6 || !state.me || E.viewOnly || E.pendingOps.size || E.drag || E.tool !== "select" || E.history || document.querySelector(".kd-overlay, [role='dialog']")) return;
     busy2 = true;
     try {
-      const result = await pullGithubChanges(projectId5);
-      if (stopped || state.project?.projectId !== projectId5) return;
+      const result = await pullGithubChanges(projectId6);
+      if (stopped || state.project?.projectId !== projectId6) return;
       linked = result.linked !== false;
       if (result.updated.length) await update(result);
       setAttention(GITHUB_PULL, linked && result.skipped.length ? `GitHub has ${result.skipped.length} change${result.skipped.length === 1 ? "" : "s"} to pull that need${result.skipped.length === 1 ? "s" : ""} your review on the GitHub sync page.` : null);
       const notice = result.skipped.map((s2) => `${s2.path}: ${s2.reason}`).join("\n");
-      if (notice && notice !== lastNotice) githubPullNotice(projectId5, "Some GitHub changes need review before they can be pulled.");
+      if (notice && notice !== lastNotice) githubPullNotice(projectId6, "Some GitHub changes need review before they can be pulled.");
       lastNotice = notice;
     } catch {
-      if (!stopped && lastNotice !== "error") githubPullNotice(projectId5, "Couldn't check GitHub for changes. You can retry on the sync page.");
+      if (!stopped && lastNotice !== "error") githubPullNotice(projectId6, "Couldn't check GitHub for changes. You can retry on the sync page.");
       lastNotice = "error";
     } finally {
       busy2 = false;
@@ -226156,9 +226184,9 @@ function leaveEditor() {
   state.docId = null;
   setConn("offline", "");
 }
-function takeBoot(key4, projectId5) {
+function takeBoot(key4, projectId6) {
   const boot = window.__kcBoot;
-  if (!boot || !boot[key4] || projectId5 !== void 0 && boot.projectId !== projectId5) return void 0;
+  if (!boot || !boot[key4] || projectId6 !== void 0 && boot.projectId !== projectId6) return void 0;
   const v = boot[key4];
   delete boot[key4];
   return v;
@@ -226200,6 +226228,7 @@ function enterPcb(pcb, docId3) {
   return true;
 }
 function resetPcbContext() {
+  resetProbeScope();
   E.proSettings = null;
   E.druText = null;
   hierarchyLearned = null;
@@ -226957,7 +226986,8 @@ function navigateDocs(dir) {
 }
 function switchEditor() {
   const sheetFile = selectedSchematicFile();
-  const target2 = isSch() ? state.docs.find((d) => d.docType === "kicad_pcb") : sheetFile ? findSheetDoc(sheetFile, state.doc?.path || "") : rootSchematic();
+  let target2 = isSch() ? state.docs.find((d) => d.docType === "kicad_pcb") : sheetFile ? findSheetDoc(sheetFile, state.doc?.path || "") : rootSchematic();
+  if (!target2 && sheetFile && !isSch() && !/[/\\:]/.test(sheetFile)) target2 = rootSchematic();
   if (!target2 && sheetFile && !isSch()) {
     toast(`The sheet file '${sheetFile}' is not in this PCB`);
     return;
@@ -227348,9 +227378,9 @@ function connectionOf(it, pin) {
   if (!r || !r.name) return null;
   const c = netMap();
   const e = c ? c.map.get(r.name) : null;
-  const bus = !!(e && e.bus);
+  const bus2 = !!(e && e.bus);
   let netclass = "Default", wireWidth;
-  if (!bus) {
+  if (!bus2) {
     const PS = KiCadCanvas.pcbSizes;
     if (PS) {
       try {
@@ -227369,7 +227399,7 @@ function connectionOf(it, pin) {
     netChain = chainNameForNet(r.name);
   } catch (e2) {
   }
-  return { name: r.name, bus, netclass, wireWidth, aliases: bus && e && e.aliases ? e.aliases : void 0, netChain };
+  return { name: r.name, bus: bus2, netclass, wireWidth, aliases: bus2 && e && e.aliases ? e.aliases : void 0, netChain };
 }
 function netclassWireWidth(names2) {
   let classes = [];
@@ -232717,24 +232747,24 @@ function build3(input) {
             if (i2.kind === "via") vias2++;
             else segs++;
           }
-          const bus = a.bus || {};
+          const bus2 = a.bus || {};
           details.push({ [e.op]: {
             nets: a.total,
             routed: a.routed,
             segments: segs,
             vias: vias2,
-            layer: bus.layer,
-            bundle_width_mm: bus.width,
-            gap_mm: bus.gap,
-            order: bus.nets,
-            centre_line: bus.centre,
+            layer: bus2.layer,
+            bundle_width_mm: bus2.width,
+            gap_mm: bus2.gap,
+            order: bus2.nets,
+            centre_line: bus2.centre,
             open_end: e.op === "route_multiple" ? !!a.open_end : void 0,
             members: a.members,
             unrouted: failed2.length ? failed2 : void 0,
             notes: Array.isArray(a.notes) && a.notes.length ? a.notes : void 0,
             note: "start/end of a member: direct = a straight run and one 45 degree jog onto its lane; routed = finished by the autorouter; open = still to connect. Check with run_checks and render_view."
           } });
-          lines.push({ kind: "add", text: `${e.op === "route_bus" ? "Route bus" : e.op === "route_multiple" ? "Route multiple tracks" : "Sketch route"} ${(bus.nets || []).join(", ") || "along the path"}: ${a.routed} of ${a.total} net${a.total === 1 ? "" : "s"}, ${segs} track segment${segs === 1 ? "" : "s"}${vias2 ? `, ${vias2} via${vias2 === 1 ? "" : "s"}` : ""}${failed2.length ? ` (${failed2.length} left open)` : ""}`, ids });
+          lines.push({ kind: "add", text: `${e.op === "route_bus" ? "Route bus" : e.op === "route_multiple" ? "Route multiple tracks" : "Sketch route"} ${(bus2.nets || []).join(", ") || "along the path"}: ${a.routed} of ${a.total} net${a.total === 1 ? "" : "s"}, ${segs} track segment${segs === 1 ? "" : "s"}${vias2 ? `, ${vias2} via${vias2 === 1 ? "" : "s"}` : ""}${failed2.length ? ` (${failed2.length} left open)` : ""}`, ids });
           break;
         }
         case "sketch_place": {
@@ -239456,23 +239486,23 @@ installStrokeFontExt(NEWSTROKE_EXT);
         const dx = sz ? num25(sz[1]) : 2.54, dy = sz ? num25(sz[2]) : 2.54;
         const e0 = [x, y], e1 = [x + dx, y + dy];
         if (!overlapsLine(e0, e1, lineW(n3, "wire") + 2e-4, p)) continue;
-        let bus = null;
+        let bus2 = null;
         for (const o of doc2.items.values()) {
           if (o.kind !== "bus") continue;
           const q6 = ptsOf4(o.node);
           if (q6.length >= 2 && (onSegment4(e0, q6[0], q6[1]) || onSegment4(e1, q6[0], q6[1]))) {
-            bus = q6;
+            bus2 = q6;
             break;
           }
         }
-        if (!bus) continue;
-        const ba = lineAngle(bus[0], bus[1]);
+        if (!bus2) continue;
+        const ba = lineAngle(bus2[0], bus2[1]);
         if (ba === 90) {
-          if (p[0] < bus[0][0]) ret = SPIN_LEFT;
-          else if (p[0] > bus[0][0]) ret = SPIN_RIGHT;
+          if (p[0] < bus2[0][0]) ret = SPIN_LEFT;
+          else if (p[0] > bus2[0][0]) ret = SPIN_RIGHT;
         } else if (ba === 0) {
-          if (p[1] < bus[0][1]) ret = SPIN_UP;
-          else if (p[1] > bus[0][1]) ret = SPIN_BOTTOM;
+          if (p[1] < bus2[0][1]) ret = SPIN_UP;
+          else if (p[1] > bus2[0][1]) ret = SPIN_BOTTOM;
         }
       } else if (it.kind === "wire" || it.kind === "bus" || it.kind === "polyline") {
         const q6 = ptsOf4(n3);
@@ -253697,17 +253727,17 @@ was dropped because the destination already has the sheet or one of its subsheet
       const bundle = claims.length ? isBusConn(claims[0]) : hasBusLine;
       const kindConflict = hasWire && (hasBusLine || bundle) || hasBusLine && !bundle || (hasWire || hasSignalLabel) && hasBusLabel || hasBusLine && hasSignalLabel;
       if (kindConflict) {
-        let net = null, bus = null;
+        let net = null, bus2 = null;
         for (const v of vs) {
           let isBus;
           if (v.kind === "wire" || v.kind === "bus") isBus = v.kind === "bus";
           else if (LABELISH.has(v.kind)) isBus = v.prio > 0 && isBusConn(v);
           else continue;
-          if (isBus && !bus) bus = v;
+          if (isBus && !bus2) bus2 = v;
           else if (!isBus && !net) net = v;
-          if (net && bus) break;
+          if (net && bus2) break;
         }
-        if (net && bus) mark("bus_to_net_conflict", "error", net.pos, "Invalid connection between bus and net items", [net.it.id, bus.it.id], [refOf4(net), refOf4(bus)]);
+        if (net && bus2) mark("bus_to_net_conflict", "error", net.pos, "Invalid connection between bus and net items", [net.it.id, bus2.it.id], [refOf4(net), refOf4(bus2)]);
       }
       const schemas = claims.filter((v) => isBusConn(v));
       const first = schemas[0], second = first ? schemas.find((v) => v.label.conn.type !== first.label.conn.type) : void 0;
@@ -253796,10 +253826,10 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return null;
   }
-  function busLabelsOf(doc2, bus) {
+  function busLabelsOf(doc2, bus2) {
     const out2 = [];
     const aliases = busAliasesOf(doc2);
-    for (const id of netItems(doc2, bus)) {
+    for (const id of netItems(doc2, bus2)) {
       const it = doc2.items.get(id);
       if (it && (it.kind === "label" || it.kind === "global_label" || it.kind === "hierarchical_label")) {
         const m = busMembers(it.node[1], aliases);
@@ -253808,7 +253838,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return out2;
   }
-  function unfoldEntries(doc2, bus) {
+  function unfoldEntries(doc2, bus2) {
     const out2 = [], seen = /* @__PURE__ */ new Set();
     const add5 = (e) => {
       const k = (e.bus ? "b:" : "n:") + e.name;
@@ -253817,7 +253847,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       out2.push(e);
     };
     const aliases = busAliasesOf(doc2);
-    for (const id of netItems(doc2, bus)) {
+    for (const id of netItems(doc2, bus2)) {
       const it = doc2.items.get(id);
       if (!it || !(it.kind === "label" || it.kind === "global_label" || it.kind === "hierarchical_label")) continue;
       const text7 = str20(it.node[1]).trim(), m = busMembers(text7, aliases);
@@ -253868,9 +253898,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return best;
   }
-  function unfoldMembers(doc2, bus) {
+  function unfoldMembers(doc2, bus2) {
     const seen = /* @__PURE__ */ new Set(), out2 = [];
-    for (const b of busLabelsOf(doc2, bus)) for (const m of b.members) if (!seen.has(m)) {
+    for (const b of busLabelsOf(doc2, bus2)) for (const m of b.members) if (!seen.has(m)) {
       seen.add(m);
       out2.push(m);
     }
@@ -253887,9 +253917,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return best;
   }
-  function unfoldBus(ctx, bus, member, at24) {
+  function unfoldBus(ctx, bus2, member, at24) {
     const doc2 = ctx.doc, c = at24 || cursorOf(ctx), snapped = ctx.snap([c[0], c[1]]).map(r47);
-    const p = nearestOnLine(bus, snapped);
+    const p = nearestOnLine(bus2, snapped);
     if (!p) return null;
     const dx = 2.54, dy = 2.54, end = [r47(p[0] + dx), r47(p[1] + dy)];
     const lnode = labelNode("label", member, end, S8.unfoldSpin || 0), size2 = labelDefaults2().textSize;
@@ -253907,19 +253937,19 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (!editable(ctx)) return false;
     opts2 = opts2 || {};
     const doc2 = ctx.doc;
-    const bus = opts2.bus ? typeof opts2.bus === "string" ? doc2.items.get(opts2.bus) : opts2.bus : busForUnfolding(ctx);
-    const members = bus ? unfoldMembers(doc2, bus) : [];
+    const bus2 = opts2.bus ? typeof opts2.bus === "string" ? doc2.items.get(opts2.bus) : opts2.bus : busForUnfolding(ctx);
+    const members = bus2 ? unfoldMembers(doc2, bus2) : [];
     if (opts2.member) {
-      if (bus && members.includes(opts2.member)) unfoldBus(ctx, bus, opts2.member, opts2.at);
+      if (bus2 && members.includes(opts2.member)) unfoldBus(ctx, bus2, opts2.member, opts2.at);
       return true;
     }
     const hk = root8.CollabEditor && root8.CollabEditor.hooks;
     if (hk && hk.busUnfoldMenu) {
-      hk.busUnfoldMenu(bus ? unfoldEntries(doc2, bus) : [], bus || null, opts2.at || cursorOf(ctx));
+      hk.busUnfoldMenu(bus2 ? unfoldEntries(doc2, bus2) : [], bus2 || null, opts2.at || cursorOf(ctx));
       return true;
     }
-    if (!bus || !members.length) return false;
-    unfoldBus(ctx, bus, members[0], opts2.at);
+    if (!bus2 || !members.length) return false;
+    unfoldBus(ctx, bus2, members[0], opts2.at);
     return true;
   }
   var fieldText22 = (n3, name) => {
@@ -258680,22 +258710,22 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return n3 % 2 === 1;
   }
-  function parseBusVector2(bus) {
-    const len2 = bus.length;
+  function parseBusVector2(bus2) {
+    const len2 = bus2.length;
     let i = 0, nest = 0, inQuotes = false, prefix = "", suffix = "", tmp = "", begin = 0, end = 0, parsedEnd = false, fmtWrapsName = false, padded = false, width = 0;
     for (; i < len2; ++i) {
-      const c = bus[i];
-      if (c === '"' && !isEscaped2(bus, i)) {
+      const c = bus2[i];
+      if (c === '"' && !isEscaped2(bus2, i)) {
         inQuotes = !inQuotes;
         continue;
       }
       if (inQuotes) {
-        if (c === "\\" && i + 1 < len2) prefix += bus[++i];
+        if (c === "\\" && i + 1 < len2) prefix += bus2[++i];
         else prefix += c;
         continue;
       }
       if (c === "{") {
-        if (i > 0 && isSuperSubOverbar2(bus[i - 1])) {
+        if (i > 0 && isSuperSubOverbar2(bus2[i - 1])) {
           nest++;
           prefix += "{";
           continue;
@@ -258707,8 +258737,8 @@ was dropped because the destination already has the sheet or one of its subsheet
         prefix += "}";
         continue;
       }
-      if (c === "\\" && i + 1 < len2 && bus[i + 1] === " ") {
-        prefix += bus[++i];
+      if (c === "\\" && i + 1 < len2 && bus2[i + 1] === " ") {
+        prefix += bus2[++i];
         continue;
       }
       if (c === " " || c === "]") return null;
@@ -258727,7 +258757,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     i++;
     if (i >= len2) return null;
     for (; i < len2; ++i) {
-      if (bus[i] === "." && i + 1 < len2 && bus[i + 1] === ".") {
+      if (bus2[i] === "." && i + 1 < len2 && bus2[i + 1] === ".") {
         if (!tmp) return null;
         begin = parseInt(tmp, 10);
         width = tmp.length;
@@ -258735,13 +258765,13 @@ was dropped because the destination already has the sheet or one of its subsheet
         i += 2;
         break;
       }
-      if (!isDigit32(bus[i])) return null;
-      tmp += bus[i];
+      if (!isDigit32(bus2[i])) return null;
+      tmp += bus2[i];
     }
     tmp = "";
     if (i >= len2) return null;
     for (; i < len2; ++i) {
-      if (bus[i] === "]") {
+      if (bus2[i] === "]") {
         if (!tmp) return null;
         end = parseInt(tmp, 10);
         padded = padded || tmp.length > 1 && tmp[0] === "0";
@@ -258750,12 +258780,12 @@ was dropped because the destination already has the sheet or one of its subsheet
         ++i;
         break;
       }
-      if (!isDigit32(bus[i])) return null;
-      tmp += bus[i];
+      if (!isDigit32(bus2[i])) return null;
+      tmp += bus2[i];
     }
     if (!parsedEnd) return null;
     for (; i < len2; ++i) {
-      const c = bus[i];
+      const c = bus2[i];
       if (c === "}") {
         nest--;
         if (fmtWrapsName) suffix += c;
@@ -264160,16 +264190,16 @@ var Router = class _Router {
       if (members.length) groups.push({ name: g2.nets.join(", "), members, tol: tolOf(g2.tolerance), length: g2.length });
     }
     const planned2 = new Set((this.opts.match || []).flatMap((g2) => g2.nets));
-    const bus = /* @__PURE__ */ new Map();
+    const bus2 = /* @__PURE__ */ new Map();
     for (const pr of pairs2) {
       if (planned2.has(pr.p.key)) continue;
       const k = pairName(pr.p.key).base.replace(/~.*$/, "").replace(/[_\-]?(D|TX|RX|TD|RD|CLK|CK|LANE|L|MDI|DATA|TMDS)?_?\d*$/i, "").replace(/[_\-]+$/, "");
       if (!k || /^\/?$/.test(k)) continue;
-      const e = bus.get(k) || [];
-      bus.set(k, e);
+      const e = bus2.get(k) || [];
+      bus2.set(k, e);
       e.push({ nets: [pr.p.key, pr.n.key], pr, conns: [pr.cp, pr.cn] });
     }
-    for (const [k, members] of bus) if (members.length > 1) groups.push({ name: k, members, tol: 0.25 });
+    for (const [k, members] of bus2) if (members.length > 1) groups.push({ name: k, members, tol: 0.25 });
     {
       const bare5 = (k) => k.replace(/^.*\//, "");
       const memOf = /* @__PURE__ */ new Map();
@@ -269336,8 +269366,8 @@ async function sketchRoute(ctx, o) {
   if (ctx.requestRender) ctx.requestRender();
   return a;
 }
-function sketchRouteText(r, bus) {
-  const what = bus ? "Route Bus" : "Sketch Route";
+function sketchRouteText(r, bus2) {
+  const what = bus2 ? "Route Bus" : "Sketch Route";
   if (r.error && !(r.items && r.items.length)) return `${what}: ${r.error}`;
   let t = `${what}: ${r.routed} of ${plural3(r.total, "net")} routed, ${plural3(r.segments || 0, "track segment")}, ${plural3(r.vias || 0, "via")}`;
   if (r.failed && r.failed.length) t += `. Left open: ${r.failed.slice(0, 4).map((f5) => f5.net.replace(/^\//, "")).join(", ")}${r.failed.length > 4 ? "\u2026" : ""}`;
@@ -276687,8 +276717,8 @@ function ifaceDefaults(net) {
   const u = bare(net).toUpperCase();
   const tail = u.replace(/^.*[/.]/, "");
   const ddrPrefix = /(^|[/._-])(LP)?DDR\d?L?([_.-]|$)|SDRAM|DRAM/.test(u);
-  const bus = /^(DQ\d|DQS|DM\d|MA\d|BA\d|BG\d)/.test(tail) || ddrPrefix && /^(?:(?:LP)?DDR\d?L?_?|MEM_?)?(DQ\d+|DQS\w*|DM\d*|A\d+|MA\d+|BA\d|BG\d|RAS\W?N?|CAS\W?N?|WE\W?N?|CS\d*\W?N?|CKE\d*|ODT\d*|ACT\W?N?|PAR(ITY)?|CK\w*|CLK\w*)$/.test(tail);
-  if (bus) {
+  const bus2 = /^(DQ\d|DQS|DM\d|MA\d|BA\d|BG\d)/.test(tail) || ddrPrefix && /^(?:(?:LP)?DDR\d?L?_?|MEM_?)?(DQ\d+|DQS\w*|DM\d*|A\d+|MA\d+|BA\d|BG\d|RAS\W?N?|CAS\W?N?|WE\W?N?|CS\d*\W?N?|CKE\d*|ODT\d*|ACT\W?N?|PAR(ITY)?|CK\w*|CLK\w*)$/.test(tail);
+  if (bus2) {
     const ddr4 = /DDR4/.test(u);
     const vdd = ddr4 ? 1.2 : /DDR2/.test(u) ? 1.8 : /DDR3L/.test(u) ? 1.35 : 1.5;
     const data = /^(?:(?:LP)?DDR\d?L?_?|MEM_?)?(DQ|DM)/.test(tail);
@@ -277878,18 +277908,18 @@ function ddrGroup(net) {
 }
 function ddrTiming(m, o = {}) {
   const names2 = Array.from(new Set(m.tracks.map((t) => t.net || "").concat(m.footprints.flatMap((f5) => f5.pads.map((p) => p.net))))).filter(Boolean);
-  const bus = names2.map((n3) => ({ net: n3, g: ddrGroup(n3) })).filter((x) => x.g);
-  if (!bus.length) throw new TopologyError("No DDR nets were found by name (DQ0, DQS0_P, DM0, A0, BA0, CK_P \u2026).");
-  if (!bus.some((x) => x.g.group === "dqs") && !(bus.some((x) => x.g.group === "ck" && !x.g.neg) && bus.some((x) => x.g.group === "ck" && x.g.neg)))
-    throw new TopologyError(`${bus.length} nets are named like a memory bus (${bus.slice(0, 3).map((x) => bare(x.net)).join(", ")} \u2026) but there is no data strobe (DQS) or differential clock (CK_P / CK_N): this is not a DDR bus, so its DDR timing is not checked.`);
-  const family = o.family || (bus.some((x) => /DDR4/i.test(x.net)) ? "ddr4" : bus.some((x) => /LPDDR4/i.test(x.net)) ? "lpddr4" : bus.some((x) => /DDR2/i.test(x.net)) ? "ddr2" : "ddr3");
+  const bus2 = names2.map((n3) => ({ net: n3, g: ddrGroup(n3) })).filter((x) => x.g);
+  if (!bus2.length) throw new TopologyError("No DDR nets were found by name (DQ0, DQS0_P, DM0, A0, BA0, CK_P \u2026).");
+  if (!bus2.some((x) => x.g.group === "dqs") && !(bus2.some((x) => x.g.group === "ck" && !x.g.neg) && bus2.some((x) => x.g.group === "ck" && x.g.neg)))
+    throw new TopologyError(`${bus2.length} nets are named like a memory bus (${bus2.slice(0, 3).map((x) => bare(x.net)).join(", ")} \u2026) but there is no data strobe (DQS) or differential clock (CK_P / CK_N): this is not a DDR bus, so its DDR timing is not checked.`);
+  const family = o.family || (bus2.some((x) => /DDR4/i.test(x.net)) ? "ddr4" : bus2.some((x) => /LPDDR4/i.test(x.net)) ? "lpddr4" : bus2.some((x) => /DDR2/i.test(x.net)) ? "ddr2" : "ddr3");
   const rate = o.rate_mts || TOP[family];
   const ui = 1e6 / rate;
   const tck = 2 * ui;
   const count3 = /* @__PURE__ */ new Map();
   for (const f5 of m.footprints) {
     if (!/^(U|IC)\d/i.test(f5.ref)) continue;
-    const n3 = f5.pads.filter((p) => bus.some((x) => x.net === p.net)).length;
+    const n3 = f5.pads.filter((p) => bus2.some((x) => x.net === p.net)).length;
     if (n3) count3.set(f5, n3);
   }
   const chips = Array.from(count3.entries()).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
@@ -277914,7 +277944,7 @@ function ddrTiming(m, o = {}) {
   const findings = [];
   const simulate = o.simulate !== false;
   const nets2 = [];
-  for (const { net, g: g2 } of bus) {
+  for (const { net, g: g2 } of bus2) {
     const drv = ctrl.pads.find((p) => p.net === net);
     if (!drv) continue;
     const out2 = { net: bare(net), group: g2.group, lane: g2.lane, to: [] };

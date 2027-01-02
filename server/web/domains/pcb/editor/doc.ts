@@ -6,7 +6,7 @@ import { GENERATOR_VERSION, SEXPR_SCHEMATIC_FILE_VERSION } from "../canvas/forma
 import { KICAD_LAYERS, SCH_LAYERS, setStatusBar, setToggle, state, store } from "./appstore";
 import { centerOn, closeThread, drawComments, loadComments, renderThreads } from "./comments";
 import { leaveCursorChat, loadChat } from "./chat";
-import { probeForSwitch, receiveProbe, selectedSchematicFile } from "./crossprobe";
+import { probeForSwitch, receiveProbe, resetProbeScope, selectedSchematicFile } from "./crossprobe";
 import { loadProposals } from "./proposals";
 import { $ } from "./dom";
 import { pruneSelection, resetInteraction } from "./gestures";
@@ -504,6 +504,7 @@ function enterPcb(pcb: Pcb<DocEntry>, docId: string): boolean {
 
 /** Settings, sheet names and paths belong to one PCB at one point in its history. */
 export function resetPcbContext(): void {
+  resetProbeScope();
   E.proSettings = null; E.druText = null; hierarchyLearned = null;
   sheetNames.clear(); sheetPages.clear(); sheetHumanPaths.clear(); subSheetDocs.clear();
 }
@@ -1164,8 +1165,12 @@ export function navigateDocs(dir: number) {
 
 export function switchEditor() {
   const sheetFile = selectedSchematicFile();
-  const target = isSch() ? state.docs!.find((d) => d.docType === "kicad_pcb")
+  let target = isSch() ? state.docs!.find((d) => d.docType === "kicad_pcb")
     : sheetFile ? findSheetDoc(sheetFile, state.doc?.path || "") : rootSchematic();
+  // A footprint's sheetfile is often just a basename, or the root's name
+  // before a PCB was renamed. Start at this PCB's root in that case and let
+  // receiveProbe follow its hierarchy. Never search other folders by name.
+  if (!target && sheetFile && !isSch() && !/[/\\:]/.test(sheetFile)) target = rootSchematic();
   if (!target && sheetFile && !isSch()) { toast(`The sheet file '${sheetFile}' is not in this PCB`); return; }
   if (target) openDoc(target); else toast(isSch() ? "This project has no board yet" : "This project has no schematic yet");
 }
