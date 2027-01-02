@@ -139,15 +139,37 @@ for (const demo of WANT) {
   if (!check(`demo ${demo} uploads without its libraries`, up.status === 200 && !!made.projectId, JSON.stringify(made).slice(0, 300))) continue;
   verify(`demo ${demo}, as uploaded`, await download(made.projectId, `demo-${demo}`));
 
-  // an edit on the first sheet and on the first board, folded into the files by the next download
+  // Exercise the board writer on the original demo. Once the sheet changes, a
+  // second board write must wait for review, even in a downloaded archive.
   const sch = made.docs.find((d) => d.docType === 'kicad_sch'), pcb = made.docs.find((d) => d.docType === 'kicad_pcb');
-  let edited = 0;
-  if (sch) { const r = await tool('apply_changes', { project: made.projectId, document: sch.path, title: 'Load check', edits: [{ op: 'add_text', text: 'Edited for the desktop load check', x: 25.4, y: 25.4 }] }); if (check(`demo ${demo}: an edit to ${sch.path}`, !r.isError, r.text)) edited++; }
-  if (pcb) { const r = await tool('apply_changes', { project: made.projectId, document: pcb.path, title: 'Load check', edits: [{ op: 'add_text', text: 'LOAD CHECK', x: 20, y: 20 }] }); if (check(`demo ${demo}: an edit to ${pcb.path}`, !r.isError, r.text)) edited++; }
-  if (edited) {
+  const addText = (doc, text, x, y) => tool('apply_changes', {
+    project: made.projectId, document: doc.path, title: 'Load check',
+    edits: [{ op: 'add_text', text, x, y }],
+  });
+  const boardMark = 'LOAD CHECK', sheetMark = 'Edited for the desktop load check', blockedMark = 'UNREVIEWED PCB EDIT';
+  if (pcb) {
+    const r = await addText(pcb, boardMark, 20, 20);
+    check(`demo ${demo}: an edit to ${pcb.path}`, !r.isError, r.text);
+  }
+  if (sch) {
+    const r = await addText(sch, sheetMark, 25.4, 25.4);
+    check(`demo ${demo}: an edit to ${sch.path}`, !r.isError, r.text);
+    if (pcb && !r.isError) {
+      const blocked = await addText(pcb, blockedMark, 30, 30);
+      check(`demo ${demo}: PCB waits for schematic review`,
+        blocked.isError && blocked.text.includes('waiting for schematic verification') && blocked.text.includes(sch.path), blocked.text);
+    }
+  }
+  if (sch || pcb) {
     const dir = await download(made.projectId, `demo-${demo}-edited`);
-    const kept = walk(dir).filter((f) => /\.(kicad_sch|kicad_pcb)$/.test(f)).some((f) => /Edited for the desktop load check|LOAD CHECK/.test(fs.readFileSync(f, 'utf8')));
-    check(`demo ${demo}: the downloaded files hold the edits`, kept);
+    const files = walk(dir);
+    for (const [doc, mark] of [[pcb, boardMark], [sch, sheetMark]]) {
+      if (!doc) continue;
+      const suffix = path.sep + path.normalize(doc.path);
+      const file = files.find((f) => f.endsWith(suffix));
+      const contents = file ? fs.readFileSync(file, 'utf8') : '';
+      check(`demo ${demo}: ${doc.path} keeps only the accepted edit`, contents.includes(mark) && !contents.includes(blockedMark));
+    }
     verify(`demo ${demo}, edited`, dir);
   }
 }
